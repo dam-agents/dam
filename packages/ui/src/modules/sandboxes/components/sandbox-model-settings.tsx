@@ -79,11 +79,14 @@ export function SandboxModelSettings({ agentId }: { agentId: string }) {
     );
   }
 
+  const modelReadOnly = hasRun && !!status && !status.modelRouter;
+
   return (
     <ModelSettingsPanel
       agentId={agentId}
       draft={draft}
       disabled={!operable || apply.isPending}
+      modelReadOnly={modelReadOnly}
       headerAction={
         operable ? undefined : (
           <WakeToEditButton agentId={agentId} comingUp={comingUp} />

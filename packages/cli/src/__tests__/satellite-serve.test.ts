@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TRPCClientError } from "@trpc/client";
 import type { CompatService, ConfigService } from "../modules/cli/index.js";
 import type { CompatVerdict } from "../modules/cli/domain/compat.js";
 import type {
@@ -11,7 +10,6 @@ import {
   EXIT_RUNTIME_FAILURE,
 } from "../modules/shared/exit-codes.js";
 import { serve, transportFor } from "../modules/satellite/commands/shared.js";
-import { FenceUnsupportedError } from "../modules/satellite/services/worker.js";
 import { runTool } from "../modules/satellite/services/command-backend.js";
 import { parseCommandSurface } from "../modules/satellite/domain/command-surface.js";
 import { resolveActiveHost } from "../modules/shared/preflight.js";
@@ -271,14 +269,6 @@ describe("starting the worker", () => {
       satellites: {
         connect: { mutate: async () => ({ incarnation: "reg-1" }) },
         connectFenced: { mutate: async () => ({ incarnation: "reg-1" }) },
-        claim: {
-          mutate: async () => {
-            claims.push(1);
-            if (claims.length === 1) return [];
-            await new Promise((resolve) => setTimeout(resolve, 500));
-            return [];
-          },
-        },
         claimFenced: {
           mutate: async () => {
             claims.push(1);
@@ -287,10 +277,9 @@ describe("starting the worker", () => {
             return [];
           },
         },
-        heartbeat: { mutate: async () => {} },
         heartbeatFenced: { mutate: async () => {} },
-        report: { mutate: async () => {} },
-        drain: { mutate: async () => {} },
+        reportFenced: { mutate: async () => {} },
+        drainFenced: { mutate: async () => {} },
       },
     };
 
@@ -347,148 +336,7 @@ function runToolFixture() {
   return runTool(parsed.value);
 }
 
-describe("a platform that does not enforce registrations", () => {
-  const registrationId = "22222222-2222-4222-8222-222222222222";
-
-  function noProcedure(): Error {
-    return TRPCClientError.from({
-      error: {
-        code: -32004,
-        message: 'No procedure found on path "satellites.reportFenced"',
-        data: { code: "NOT_FOUND" },
-      },
-    } as never);
-  }
-
-  function clientWith(overrides: {
-    report?: (input: unknown) => Promise<void>;
-    reportFenced?: (input: unknown) => Promise<void>;
-    drain?: (input: unknown) => Promise<void>;
-    drainFenced?: (input: unknown) => Promise<void>;
-  }) {
-    const calls: { procedure: string; input: unknown }[] = [];
-    const record =
-      (procedure: string, work?: (input: unknown) => Promise<void>) =>
-      async (input: unknown) => {
-        calls.push({ procedure, input });
-        if (work !== undefined) return work(input);
-      };
-    const client = {
-      satellites: {
-        connect: { mutate: async () => ({ incarnation: registrationId }) },
-        claim: { mutate: async () => [] },
-        heartbeat: { mutate: async () => {} },
-        report: { mutate: record("report", overrides.report) },
-        reportFenced: {
-          mutate: record("reportFenced", overrides.reportFenced),
-        },
-        drain: { mutate: record("drain", overrides.drain) },
-        drainFenced: { mutate: record("drainFenced", overrides.drainFenced) },
-      },
-    };
-    return { client: client as never, calls };
-  }
-
-  const outcome = {
-    satellite: "gpu-box",
-    sequence: 1,
-    incarnation: registrationId,
-    outcome: {
-      status: "done" as const,
-      isError: false,
-      exitCode: 0,
-      output: "ok",
-      images: [],
-      truncated: false,
-    },
-  };
-
-  /**
-   * TEST_SCENARIO: A report that names its registration goes to the procedure
-   * that requires one, so the endpoint performing the write is the one that
-   * enforces the fence. A rolling deployment cannot answer the connect with one
-   * version and then quietly read and ignore the identity here.
-   */
-  it("sends a fenced report to the fenced procedure", async () => {
-    const { client, calls } = clientWith({});
-    await transportFor(client).report(outcome);
-    expect(calls.map((call) => call.procedure)).toEqual(["reportFenced"]);
-  });
-
-  /**
-   * TEST_SCENARIO: An older server has no fenced procedure and refuses the call
-   * by name. Refusing is the point: the worker is told the platform cannot
-   * enforce a registration, and nothing unfenced is sent in its place — that
-   * would settle whichever machine holds the name now.
-   */
-  it("refuses a fenced report rather than sending an unfenced one", async () => {
-    const { client, calls } = clientWith({
-      reportFenced: async () => {
-        throw noProcedure();
-      },
-    });
-    await expect(transportFor(client).report(outcome)).rejects.toBeInstanceOf(
-      FenceUnsupportedError,
-    );
-    expect(
-      calls.filter((call) => call.procedure === "report"),
-      "no unfenced report is sent while an identity is in hand",
-    ).toEqual([]);
-  });
-
-  it("sends a fenced drain to the fenced procedure", async () => {
-    const { client, calls } = clientWith({});
-    await transportFor(client).drain({
-      satellite: "gpu-box",
-      incarnation: registrationId,
-    });
-    expect(calls.map((call) => call.procedure)).toEqual(["drainFenced"]);
-  });
-
-  /**
-   * TEST_SCENARIO: The older drain answers that it does not exist. Falling back
-   * to the bare-name drain would drain a registration that replaced this one, so
-   * the refusal is what the worker sees and it never sends the unfenced form.
-   */
-  it("refuses a fenced drain rather than draining unfenced", async () => {
-    const { client, calls } = clientWith({
-      drainFenced: async () => {
-        throw noProcedure();
-      },
-    });
-    await expect(
-      transportFor(client).drain({
-        satellite: "gpu-box",
-        incarnation: registrationId,
-      }),
-    ).rejects.toBeInstanceOf(FenceUnsupportedError);
-    expect(
-      calls.filter((call) => call.procedure === "drain"),
-      "no unfenced drain is sent while an identity is in hand",
-    ).toEqual([]);
-  });
-
-  /**
-   * TEST_SCENARIO: A worker that never learned a registration — one talking to
-   * the platform as it was before any of this — keeps the legacy call it has
-   * always made. The fenced procedures are for what can be fenced; the plain
-   * ones are the compatibility path.
-   */
-  it("keeps the legacy calls for a worker that names no registration", async () => {
-    const { client, calls } = clientWith({});
-    await transportFor(client).report({
-      ...outcome,
-      incarnation: undefined,
-    } as never);
-    await transportFor(client).drain({ satellite: "gpu-box" });
-    expect(calls.map((call) => call.procedure)).toEqual(["report", "drain"]);
-    expect(
-      calls.map((call) => (call.input as { incarnation?: string }).incarnation),
-    ).toEqual([undefined, undefined]);
-  });
-});
-
-describe("a worker that knows the registration it serves", () => {
+describe("transportFor procedure routing", () => {
   const registrationId = "22222222-2222-4222-8222-222222222222";
   const manifest = {
     name: "gpu-box",
@@ -496,24 +344,13 @@ describe("a worker that knows the registration it serves", () => {
     tools: [{ name: "run", inputSchema: {} }],
   };
 
-  function noProcedure(path: string): Error {
-    return TRPCClientError.from({
-      error: {
-        code: -32004,
-        message: `No procedure found on path "${path}"`,
-        data: { code: "NOT_FOUND" },
-      },
-    } as never);
-  }
-
-  function clientWith(
-    overrides: Record<string, (input: never) => Promise<never>>,
-  ) {
+  function clientWith() {
     const calls: { procedure: string; input: unknown }[] = [];
     const record = (procedure: string) => async (input: unknown) => {
       calls.push({ procedure, input });
-      const work = overrides[procedure];
-      if (work !== undefined) return work(input as never);
+      if (procedure === "connect" || procedure === "connectFenced")
+        return { incarnation: registrationId };
+      if (procedure === "claimFenced") return [];
       return undefined as never;
     };
     return {
@@ -522,90 +359,66 @@ describe("a worker that knows the registration it serves", () => {
         satellites: {
           connect: { mutate: record("connect") },
           connectFenced: { mutate: record("connectFenced") },
-          claim: { mutate: record("claim") },
           claimFenced: { mutate: record("claimFenced") },
-          heartbeat: { mutate: record("heartbeat") },
           heartbeatFenced: { mutate: record("heartbeatFenced") },
-          report: { mutate: record("report") },
           reportFenced: { mutate: record("reportFenced") },
-          drain: { mutate: record("drain") },
           drainFenced: { mutate: record("drainFenced") },
         },
       } as never,
     };
   }
 
-  /**
-   * TEST_SCENARIO: A resumed registration names the one it served, so it goes to
-   * the procedure that requires that name. An older replica would drop the field
-   * and register a removed name again, which is the opposite of what a reconnect
-   * after a removal must do; the refusal is reported as a fence it cannot
-   * enforce, and no plain connect is made in its place.
-   */
-  it("resumes through the fenced procedure, never the plain one", async () => {
-    const { client, calls } = clientWith({
-      connectFenced: async () => {
-        throw noProcedure("satellites.connectFenced");
-      },
-    });
-    await expect(
-      transportFor(client).connect({
-        manifest,
-        host: "gpu-box.internal",
-        resume: registrationId,
-      }),
-    ).rejects.toBeInstanceOf(FenceUnsupportedError);
-    expect(calls.map((call) => call.procedure)).toEqual(["connectFenced"]);
-  });
-
-  it("registers for the first time through the plain procedure", async () => {
-    const { client, calls } = clientWith({});
-    await transportFor(client).connect({ manifest, host: "gpu-box.internal" });
-    expect(calls.map((call) => call.procedure)).toEqual(["connect"]);
-  });
-
-  /**
-   * TEST_SCENARIO: A claim that names its registration goes to the procedure
-   * that requires one, so an old replica cannot lease the Jobs of a machine that
-   * replaced this one. Its refusal is a fence it cannot enforce, and nothing is
-   * claimed through the plain procedure.
-   */
-  it("claims and renews through the fenced procedures, never the plain ones", async () => {
-    const { client, calls } = clientWith({
-      claimFenced: async () => {
-        throw noProcedure("satellites.claimFenced");
-      },
-      heartbeatFenced: async () => {
-        throw noProcedure("satellites.heartbeatFenced");
-      },
-    });
+  it("registers for the first time through plain connect and resumes through connectFenced", async () => {
+    const { client, calls } = clientWith();
     const transport = transportFor(client);
-    await expect(
-      transport.claim({
-        satellite: "gpu-box",
-        capacity: 1,
-        waitMs: 0,
-        incarnation: registrationId,
-      }),
-    ).rejects.toBeInstanceOf(FenceUnsupportedError);
-    await expect(
-      transport.heartbeat({
-        satellite: "gpu-box",
-        running: [1],
-        incarnation: registrationId,
-      }),
-    ).rejects.toBeInstanceOf(FenceUnsupportedError);
+    await transport.connect({ manifest, host: "gpu-box.internal" });
+    await transport.connect({
+      manifest,
+      host: "gpu-box.internal",
+      resume: registrationId,
+    });
     expect(calls.map((call) => call.procedure)).toEqual([
-      "claimFenced",
-      "heartbeatFenced",
+      "connect",
+      "connectFenced",
     ]);
   });
 
-  it("claims and renews through the plain procedures when it names nothing", async () => {
-    const { client, calls } = clientWith({});
+  it("routes all post-connect operations through the fenced procedures", async () => {
+    const { client, calls } = clientWith();
     const transport = transportFor(client);
-    await transport.claim({ satellite: "gpu-box", capacity: 1, waitMs: 0 });
-    await transport.heartbeat({ satellite: "gpu-box", running: [] });
-    expect(calls.map((call) => call.procedure)).toEqual(["claim", "heartbeat"]);
+    await transport.claim({
+      satellite: "gpu-box",
+      capacity: 1,
+      waitMs: 0,
+      incarnation: registrationId,
+    });
+    await transport.heartbeat({
+      satellite: "gpu-box",
+      running: [1],
+      incarnation: registrationId,
+    });
+    await transport.report({
+      satellite: "gpu-box",
+      sequence: 1,
+      incarnation: registrationId,
+      outcome: {
+        status: "done",
+        isError: false,
+        exitCode: 0,
+        output: "ok",
+        images: [],
+        truncated: false,
+      },
+    });
+    await transport.drain({
+      satellite: "gpu-box",
+      incarnation: registrationId,
+    });
+    expect(calls.map((call) => call.procedure)).toEqual([
+      "claimFenced",
+      "heartbeatFenced",
+      "reportFenced",
+      "drainFenced",
+    ]);
   });
 });

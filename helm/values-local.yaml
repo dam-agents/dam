@@ -147,7 +147,6 @@ starterKits:
       # Both presets share the one locally built skydiscover image.
       adaevolve: { enabled: false, image: platform-skydiscover:latest }
       evox: { enabled: false, image: platform-skydiscover:latest }
-      k-search: { enabled: false, image: platform-k-search:latest }
 
 # Environment endpoints at `<endpoint>-<environment>.env.localhost:4444`.
 environments:

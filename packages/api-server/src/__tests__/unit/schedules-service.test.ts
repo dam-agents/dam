@@ -969,6 +969,29 @@ describe("a schedule's profile", () => {
     ).rejects.toMatchObject({
       message: "that profile cannot run: AWS Bedrock is not connected",
     });
+
+    const { service: nonRouted, getSavedSpec } = makeDeps(
+      makeCurrent(),
+      async () => "update this agent's image to change models",
+      async () =>
+        ({
+          profile: { id: "p2", name: "Other" },
+          pair: {
+            harness: "claude-code",
+            provider: "conn-1",
+            model: "ibm/aws/claude-sonnet-5-5",
+          },
+          unavailable: null,
+          subagent: null,
+          subagentUnavailable: null,
+        }) as unknown as ResolvedProfile,
+    );
+    await expect(
+      nonRouted.updateRRule({ ...baseUpdate, profile: "p2" }),
+    ).rejects.toMatchObject({
+      message: "update this agent's image to change models",
+    });
+    expect(getSavedSpec()).toBeUndefined();
   });
 });
 

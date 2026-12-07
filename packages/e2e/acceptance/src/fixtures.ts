@@ -6,13 +6,12 @@ import {
   connectionEgressPlaceholder,
   E2E_PERFORM_FETCH_MAX_TIMEOUT_MS,
 } from "api-server-api";
+import { signInViaUi } from "e2e-shared";
 
 import { acpRequest, promptOnce, promptWhenSettled } from "./acp.js";
 import { browserControl, watchBrowser } from "./browser.js";
-import { signInThroughTheBrowser } from "./auth.js";
 import { mockTemplateId } from "./config.js";
 import { requestOf, waitingApprovals } from "./egress.js";
-import { agentFiles } from "./kb.js";
 import { apiDriver } from "./drivers/api/index.js";
 import type { Driver, Surface } from "./drivers/driver.js";
 import { uiDriver } from "./drivers/ui/index.js";
@@ -22,7 +21,6 @@ import {
   type Person,
   personas,
   preparePerson,
-  warmKnowledgeBase,
   warmMockAgent,
 } from "./people.js";
 import { customHeader, World } from "./world.js";
@@ -33,6 +31,78 @@ const mockReplyEnv = "MOCK_DEFAULT_REPLY";
 const mockToolEnv = "MOCK_TOOL_CALL";
 const mockShellEnv = "MOCK_SHELL";
 
+async function setAndVerifyEnv(
+  world: World,
+  owner: Person,
+  agentId: string,
+  wanted: ReadonlyMap<string, string | null>,
+  agentName?: string,
+): Promise<void> {
+  const env = (await owner.api.agents.get.query({ id: agentId })).env ?? [];
+  await owner.api.agents.setEnv.mutate({
+    id: agentId,
+    env: [
+      ...env.filter((v) => !wanted.has(v.name)),
+      ...[...wanted]
+        .filter(([, value]) => value !== null)
+        .map(([envName, value]) => ({ name: envName, value: value! })),
+    ],
+  });
+  for (const [envName, value] of wanted)
+    await expect
+      .poll(
+        async () =>
+          (
+            await owner.api.e2e.getEnv
+              .query({ agentId, name: envName })
+              .catch(() => undefined)
+          )?.value ?? null,
+        {
+          timeout: 120_000,
+          intervals: [250, 500, 1_000],
+          message: `${owner.persona}'s agent never took ${envName}`,
+        },
+      )
+      .toBe(value);
+  for (const [envName, value] of wanted) {
+    const expected =
+      value === null ? `[env ${envName} unset]` : `[env ${envName}] ${value}`;
+    await expect
+      .poll(
+        async () => {
+          const turn = await promptWhenSettled(
+            agentId,
+            await owner.token(),
+            `__ENV__ ${envName}`,
+          ).catch(() => undefined);
+          if (turn === undefined) return "";
+          if (agentName !== undefined) {
+            world.opened(
+              owner.persona,
+              agentName,
+              `__ENV__ ${envName}`,
+              turn.sessionId,
+            );
+          } else {
+            world.made.push({
+              kind: "session",
+              owner: owner.persona,
+              id: turn.sessionId,
+              agentId,
+            });
+          }
+          return turn.reply.trim();
+        },
+        {
+          timeout: 120_000,
+          intervals: [2_000],
+          message: `${owner.persona}'s agent never ran with ${envName}`,
+        },
+      )
+      .toBe(expected);
+  }
+}
+
 interface Cast {
   person(persona: Persona): Promise<Person>;
   storageState(persona: Persona): Promise<string>;
@@ -41,7 +111,6 @@ interface Cast {
   retireWarm(persona: Persona, id: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: puts every warm agent of the slot to sleep that the running example does not hold, and answers how many it put to sleep. The next example that takes one wakes it again. */
   makeRoom(keep: ReadonlySet<string>): Promise<number>;
-  warmKnowledgeBase(persona: Persona): Promise<string>;
 }
 
 interface Setup {
@@ -143,11 +212,9 @@ async function signIn(
 ): Promise<string> {
   const context = await browser.newContext();
   try {
-    await signInThroughTheBrowser(
-      await context.newPage(),
-      person.account,
-      person.acceptedTerms,
-    );
+    await signInViaUi(await context.newPage(), person.account, {
+      acceptTerms: person.acceptedTerms,
+    });
     await context.storageState({ path });
   } finally {
     await context.close();
@@ -179,7 +246,6 @@ export const test = base.extend<
       const people = new Map<Persona, Promise<Person>>();
       const states = new Map<Persona, Promise<string>>();
       const warm = new Map<Persona, string[]>();
-      const knowledgeBases = new Map<Persona, Promise<string>>();
       mkdirSync(".auth", { recursive: true });
       const person = (persona: Persona) => {
         if (!people.has(persona))
@@ -221,14 +287,6 @@ export const test = base.extend<
             }
           }
           return slept;
-        },
-        warmKnowledgeBase: async (persona) => {
-          if (!knowledgeBases.has(persona))
-            knowledgeBases.set(
-              persona,
-              warmKnowledgeBase(await person(persona)),
-            );
-          return knowledgeBases.get(persona)!;
         },
         warmAgent: async (persona, index) => {
           const agents = warm.get(persona) ?? [];
@@ -461,29 +519,24 @@ export const test = base.extend<
         world.opened(persona, agent, text, turn.sessionId);
       },
       knowledgeBase: async (persona, name, folder) => {
-        if (folder !== "wiki")
-          throw new Error(
-            `the warm knowledge base shares "wiki", not "${folder}"`,
-          );
         const owner = await cast.person(persona);
-        const id = await cast.warmKnowledgeBase(persona);
-        if ((await owner.api.agents.get.query({ id })).state !== "running")
-          await owner.api.agents.wake.mutate({ id }).catch(() => {});
-        await expect
-          .poll(async () => (await owner.api.agents.get.query({ id })).state, {
-            timeout: 240_000,
-            intervals: [1_000, 2_000],
-            message: `${persona}'s knowledge base did not come up`,
-          })
-          .toBe("running");
-        const { name: shown } = await owner.api.agents.get.query({ id });
-        world.agents.set(name, { owner: persona, name: shown, id });
-        world.undo.push(async () => {
-          await owner.api.kbShares.revoke
-            .mutate({ agentId: id })
-            .catch(() => {});
-          for (const dir of ["work/wiki", "work/notes"])
-            await agentFiles(owner, id, "remove", { path: dir }).catch(() => 0);
+        const made = await owner.api.agents.create.mutate({
+          name: world.unique(name),
+          templateId: mockTemplateId,
+          kbShareRoots: [folder],
+        });
+        world.agents.set(name, {
+          owner: persona,
+          name: made.name,
+          id: made.id,
+        });
+        world.made.push({ kind: "agent", owner: persona, id: made.id });
+        world.note({
+          step: "knowledge base made",
+          persona,
+          name: made.name,
+          id: made.id,
+          folder,
         });
       },
       freshBrowser: async (agent) => {
@@ -517,60 +570,26 @@ export const test = base.extend<
           (await owner.api.agents.get.query({ id: record.id })).env ?? [];
         const previous =
           env.find((v) => v.name === mockShellEnv)?.value ?? null;
-        const shellIs = async (value: string | null) => {
-          const now =
-            (await owner.api.agents.get.query({ id: record.id })).env ?? [];
-          await owner.api.agents.setEnv.mutate({
-            id: record.id,
-            env: [
-              ...now.filter((v) => v.name !== mockShellEnv),
-              ...(value === null ? [] : [{ name: mockShellEnv, value }]),
-            ],
-          });
-          await expect
-            .poll(
-              async () =>
-                (
-                  await owner.api.e2e.getEnv
-                    .query({ agentId: record.id, name: mockShellEnv })
-                    .catch(() => undefined)
-                )?.value ?? null,
-              { timeout: 120_000, intervals: [250, 500, 1_000] },
-            )
-            .toBe(value);
-          const expected =
-            value === null
-              ? `[env ${mockShellEnv} unset]`
-              : `[env ${mockShellEnv}] ${value}`;
-          await expect
-            .poll(
-              async () => {
-                const turn = await promptWhenSettled(
-                  record.id,
-                  await owner.token(),
-                  `__ENV__ ${mockShellEnv}`,
-                ).catch(() => undefined);
-                if (turn === undefined) return "";
-                world.opened(
-                  record.owner,
-                  agent,
-                  `__ENV__ ${mockShellEnv}`,
-                  turn.sessionId,
-                );
-                return turn.reply.trim();
-              },
-              { timeout: 120_000, intervals: [2_000] },
-            )
-            .toBe(expected);
-        };
-        await shellIs(script);
+        await setAndVerifyEnv(
+          world,
+          owner,
+          record.id,
+          new Map([[mockShellEnv, script]]),
+          agent,
+        );
         const turn = await promptWhenSettled(
           record.id,
           await owner.token(),
           world.unique("open the tabs"),
         );
         world.opened(record.owner, agent, "open the tabs", turn.sessionId);
-        await shellIs(previous);
+        await setAndVerifyEnv(
+          world,
+          owner,
+          record.id,
+          new Map([[mockShellEnv, previous]]),
+          agent,
+        );
         let frontId = "";
         await expect
           .poll(
@@ -796,62 +815,7 @@ export const test = base.extend<
           ],
         ]);
         wanted.set(mockShellEnv, shell ?? null);
-        const env = (await owner.api.agents.get.query({ id })).env ?? [];
-        await owner.api.agents.setEnv.mutate({
-          id,
-          env: [
-            ...env.filter((v) => !wanted.has(v.name)),
-            ...[...wanted]
-              .filter(([, value]) => value !== null)
-              .map(([envName, value]) => ({ name: envName, value: value! })),
-          ],
-        });
-        for (const [envName, value] of wanted)
-          await expect
-            .poll(
-              async () =>
-                (
-                  await owner.api.e2e.getEnv
-                    .query({ agentId: id, name: envName })
-                    .catch(() => undefined)
-                )?.value ?? null,
-              {
-                timeout: 120_000,
-                intervals: [250, 500, 1_000],
-                message: `${persona}'s agent never took ${envName}`,
-              },
-            )
-            .toBe(value);
-        for (const [envName, value] of wanted) {
-          const expected =
-            value === null
-              ? `[env ${envName} unset]`
-              : `[env ${envName}] ${value}`;
-          await expect
-            .poll(
-              async () => {
-                const turn = await promptWhenSettled(
-                  id,
-                  await owner.token(),
-                  `__ENV__ ${envName}`,
-                ).catch(() => undefined);
-                if (turn === undefined) return "";
-                world.made.push({
-                  kind: "session",
-                  owner: persona,
-                  id: turn.sessionId,
-                  agentId: id,
-                });
-                return turn.reply.trim();
-              },
-              {
-                timeout: 120_000,
-                intervals: [2_000],
-                message: `${persona}'s agent never ran with ${envName}`,
-              },
-            )
-            .toBe(expected);
-        }
+        await setAndVerifyEnv(world, owner, id, wanted);
         world.agents.set(name, { owner: persona, name: unique, id });
         world.undo.unshift(async () => {
           for (const a of await waitingApprovals(owner, id))
@@ -928,10 +892,6 @@ export const test = base.extend<
   ],
 
   driver: async ({ surface, world, pages }, use) => {
-    if (surface === "cli")
-      throw new Error(
-        "no CLI driver yet: tag no scenario @cli before it exists",
-      );
     await use(
       surface === "ui" ? uiDriver(world, pages) : apiDriver(world, pages),
     );

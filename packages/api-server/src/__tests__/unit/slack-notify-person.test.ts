@@ -1,55 +1,26 @@
 // TEST_OVERVIEW: The platform's own Slack send to a person: one direct message per linked Slack identity, posted as the app, and nothing for a user with no link, no reachable workspace or no im:write.
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { configureLogger } from "../../core/logger.js";
-import type { AcpClient } from "../../core/acp-client.js";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import type { ExternalLink } from "../../modules/channels/services/identity-link-service.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
 configureLogger({ level: "error", write: () => {} });
 
 async function harness(links: ExternalLink[], workspaces: string[]) {
-  const gw = createFakeSlackGateway();
-  const worker = createSlackWorker({
-    makeAcpClient: () => ({}) as AcpClient,
-    createGateway: () => gw,
-    agents: () => ({}) as AgentsService,
-    identityLinks: {
-      resolve: async () => null,
-      externalUsersOf: async () => links.map((l) => l.externalUserId),
-      externalLinksOf: async () => links,
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => null,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [],
-      resolveSlackChannelsByInstance: async () => [],
+  const { gw, worker } = slackWorkerHarness({
+    deps: {
+      identityLinks: {
+        resolve: async () => null,
+        externalUsersOf: async () => links.map((l) => l.externalUserId),
+        externalLinksOf: async () => links,
+      } as never,
+      getInstanceOwner: async () => null,
+      channelRegistry: {
+        resolveSlackBindings: async () => [],
+        resolveSlackChannelsByInstance: async () => [],
+      },
+      listWorkspaces: async () => workspaces,
     },
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => workspaces,
-    emit: () => {},
   });
   await worker.connect();
   const dms = () => gw.readOutbound().filter((r) => r.kind === "message");
@@ -73,6 +44,41 @@ describe("slack notifyPerson", () => {
       { channel: "D-U1", teamId: "T1", text: "storage is full" },
       { channel: "D-U2", teamId: "T2", text: "storage is full" },
     ]);
+  });
+
+  /**
+   * TEST_SCENARIO: one linked identity cannot be reached, and the failure names
+   * the reason in Slack's own sentence beside a code the platform knows. The
+   * line the operator reads names the person's id and that code, nothing more.
+   */
+  it("keeps Slack's text out of a failed notice", async () => {
+    const h = await harness(
+      [{ externalUserId: "U1", teamId: "T1", source: "oauth" as const }],
+      ["T1"],
+    );
+    h.gw.openDirectMessage = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "cannot_dm_bot" },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    let sent: number;
+    try {
+      sent = (await h.worker.notifyPerson("kc|a", "storage is full")).sent;
+    } finally {
+      process.stderr.write = write;
+    }
+
+    expect(sent).toBe(0);
+    expect(written.join("")).toContain(
+      "[slack] could not notify U1 (cannot_dm_bot)",
+    );
+    expect(written.join("")).not.toContain("provider-marker");
   });
 
   // TEST_SCENARIO: An unlinked user has nobody to message; the call answers zero and posts nothing.

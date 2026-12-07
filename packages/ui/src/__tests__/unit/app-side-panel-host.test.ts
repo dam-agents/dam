@@ -1,29 +1,26 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The pages beside an Agent's chat take their room from the whole window: the shell draws no right column and no rail, and only a docked artifact brings the column back. The page stays inside the shell's own column in every state, so a panel that opens or closes never remounts it and its scroll and search text survive.
+// TEST_OVERVIEW: Pages outside an Agent's chat take the full window until an artifact docks on the Artifacts page. Docking, maximizing, hiding a dirty draft, closing on mobile, and closing the dock never remount the page.
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "../../components/ui/tooltip.js";
 
 const fake = vi.hoisted(() => ({
+  desktop: true,
   store: {
     dock: null as { kind: string; id: string } | null,
-    openArtifactDirty: false,
+    dockDirty: false,
     sidePanelTab: null as string | null,
     sidePanelMaximized: null as string | null,
-    mobileScreen: "chat" as "chat" | "files",
     view: "home",
-    agentId: null as string | null,
-    selectedAgent: null as string | null,
-    sessionId: null as string | null,
-    settingsTab: null as string | null,
-    sandboxSection: null as string | null,
-    starterKitCatalog: null as string | null,
-    starterKitId: null as string | null,
-    setSidePanelTab: () => {},
-    setSidePanelMaximized: () => {},
-    setMobileScreen: () => {},
+    setSidePanelTab: vi.fn((tab: string | null) => {
+      fake.store.sidePanelTab = tab;
+    }),
+    setSidePanelMaximized: vi.fn((view: string | null) => {
+      fake.store.sidePanelMaximized = view;
+    }),
+    setMobileScreen: vi.fn(),
   },
 }));
 
@@ -32,15 +29,11 @@ const page = vi.hoisted(() => ({ mounts: 0 }));
 vi.mock("../../store.js", () => ({
   useStore: (select: (s: unknown) => unknown) => select(fake.store),
 }));
-vi.mock("@/hooks/use-is-desktop", () => ({ useIsDesktop: () => true }));
-vi.mock("../../modules/sessions/hooks/use-app-side-panel-tabs.js", () => ({
-  useAppSidePanelTabs: () => ({ gettingStarted: false, icons: {}, badges: {} }),
-}));
-vi.mock("../../modules/artifacts/components/chat-artifacts-panel.js", () => ({
-  ChatArtifactsPanel: () => null,
+vi.mock("@/hooks/use-is-desktop", () => ({
+  useIsDesktop: () => fake.desktop,
 }));
 vi.mock("../../modules/artifacts/components/docked-artifact-panel.js", () => ({
-  DockedArtifactPanel: () => null,
+  DockedArtifactPanel: () => createElement("div", { "data-testid": "docked" }),
 }));
 
 const { AppSidePanelHost } =
@@ -57,6 +50,18 @@ function Page() {
   });
 }
 
+const roots: ReturnType<typeof createRoot>[] = [];
+let resizeCallback: ResizeObserverCallback | null = null;
+
+function triggerHostWidth(width: number) {
+  act(() => {
+    resizeCallback?.(
+      [{ contentRect: { width } } as ResizeObserverEntry],
+      {} as ResizeObserver,
+    );
+  });
+}
+
 function mountHost(): {
   container: HTMLElement;
   render: () => void;
@@ -64,6 +69,7 @@ function mountHost(): {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
+  roots.push(root);
   const render = () =>
     act(() =>
       root.render(
@@ -79,11 +85,37 @@ function mountHost(): {
 }
 
 beforeEach(() => {
+  resizeCallback = null;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  window.localStorage.clear();
+  fake.desktop = true;
   fake.store.dock = null;
-  fake.store.openArtifactDirty = false;
+  fake.store.dockDirty = false;
   fake.store.sidePanelTab = null;
+  fake.store.sidePanelMaximized = null;
   fake.store.view = "home";
+  fake.store.setSidePanelTab.mockClear();
+  fake.store.setSidePanelMaximized.mockClear();
+  fake.store.setMobileScreen.mockClear();
   page.mounts = 0;
+});
+
+afterEach(() => {
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    act(() => root.unmount());
+  }
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
 
 // TEST_SCENARIO: with nothing docked, a page fills the window and no column or rail stands beside it.
@@ -94,7 +126,7 @@ it("leaves the page the whole window while nothing is docked", () => {
   expect(container.querySelector('[data-testid="side-panel-bar"]')).toBeNull();
 });
 
-// TEST_SCENARIO: opening a docked artifact brings the column and its rail back, and the page beside them keeps its own instance: opening and closing the artifact never remounts the page, so its search text and scroll survive.
+// TEST_SCENARIO: opening and closing a docked artifact shows and hides the panel without remounting the page or rendering a side-panel rail.
 it("docks and closes an artifact without remounting the page", () => {
   const { container, render } = mountHost();
   expect(page.mounts).toBe(1);
@@ -104,6 +136,7 @@ it("docks and closes an artifact without remounting the page", () => {
   fake.store.view = "artifacts";
   render();
   expect(container.querySelector('[data-testid="side-panel"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="side-panel-bar"]')).toBeNull();
   expect(page.mounts).toBe(1);
 
   fake.store.dock = null;
@@ -111,4 +144,113 @@ it("docks and closes an artifact without remounting the page", () => {
   render();
   expect(container.querySelector('[data-testid="side-panel"]')).toBeNull();
   expect(page.mounts).toBe(1);
+});
+
+// TEST_SCENARIO: maximizing a docked artifact toggles its maximize key and hides the main column on desktop.
+it("toggles maximize on a docked artifact", () => {
+  fake.store.dock = { kind: "artifact", id: "artifact-1" };
+  fake.store.sidePanelTab = "artifacts";
+  fake.store.view = "artifacts";
+  const { container, render } = mountHost();
+
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '[data-testid="side-panel-maximize"]',
+  );
+  expect(toggle).not.toBeNull();
+  act(() => toggle!.click());
+  expect(fake.store.setSidePanelMaximized).toHaveBeenCalledWith(
+    "artifact:artifact-1",
+  );
+
+  render();
+  const panel = container.querySelector('[data-testid="side-panel"]');
+  expect(panel?.className).toContain("md:flex-1");
+});
+
+// TEST_SCENARIO: on a phone, a docked artifact opens as a full-screen overlay and Escape closes it.
+it("shows a full-screen mobile overlay and closes on Escape", () => {
+  fake.desktop = false;
+  fake.store.dock = { kind: "artifact", id: "artifact-1" };
+  fake.store.sidePanelTab = "artifacts";
+  fake.store.view = "artifacts";
+  const { container } = mountHost();
+
+  const panel = container.querySelector('[data-testid="side-panel"]');
+  expect(panel?.className).toContain("max-md:inset-0");
+  expect(
+    container.querySelector('button[aria-label="Close side panel"]'),
+  ).not.toBeNull();
+
+  act(() => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(fake.store.setSidePanelTab).toHaveBeenCalledWith(null);
+  expect(fake.store.setMobileScreen).toHaveBeenCalledWith("chat");
+});
+
+// TEST_SCENARIO: a dirty artifact stays mounted while hidden so its unsaved draft survives closing the panel.
+it("keeps a dirty docked artifact mounted while hidden", () => {
+  fake.store.dock = { kind: "artifact", id: "artifact-1" };
+  fake.store.dockDirty = true;
+  fake.store.sidePanelTab = null;
+  fake.store.view = "artifacts";
+  const { container } = mountHost();
+
+  const panel = container.querySelector('[data-testid="side-panel"]');
+  expect(panel).not.toBeNull();
+  expect(panel?.className.split(" ")).toContain("hidden");
+  expect(container.querySelector('[data-testid="docked"]')).not.toBeNull();
+});
+
+// TEST_SCENARIO: on a narrow desktop host (660 px, where hostWidth - MAIN_MIN_W < PANEL_MIN_W), the dock fills the full host width and hides the main column and resize handle.
+it("fills the host on narrow desktop widths where main and dock do not fit", () => {
+  fake.store.dock = { kind: "artifact", id: "artifact-1" };
+  fake.store.sidePanelTab = "artifacts";
+  fake.store.view = "artifacts";
+  const { container } = mountHost();
+
+  triggerHostWidth(660);
+
+  const panel = container.querySelector('[data-testid="side-panel"]');
+  const pageCol = container.querySelector(
+    '[data-testid="page"]',
+  )?.parentElement;
+  expect(panel?.className).toContain("md:flex-1");
+  expect(panel?.className).toContain("md:min-w-0");
+  expect(pageCol?.className).toContain("md:!hidden");
+  expect(container.querySelector('[role="separator"]')).toBeNull();
+  expect(
+    container.querySelector('[data-testid="side-panel-maximize"]'),
+  ).toBeNull();
+});
+
+// TEST_SCENARIO: with no saved width on a tight desktop host (700 px), the dock clamps its rendered width to hostWidth - MAIN_MIN_W (340 px) so dragging never snaps smaller.
+it("clamps an unsaved dock to the available max width on tight desktop hosts", () => {
+  fake.store.dock = { kind: "artifact", id: "artifact-1" };
+  fake.store.sidePanelTab = "artifacts";
+  fake.store.view = "artifacts";
+  const { container } = mountHost();
+
+  triggerHostWidth(700);
+
+  const panel = container.querySelector<HTMLElement>(
+    '[data-testid="side-panel"]',
+  );
+  const separator = container.querySelector<HTMLElement>('[role="separator"]');
+  expect(panel?.style.getPropertyValue("--file-max-w")).toBe("340px");
+  expect(panel?.className).toContain("md:max-w-[var(--file-max-w)]");
+  expect(separator).not.toBeNull();
+
+  Object.defineProperty(panel!, "offsetWidth", {
+    value: 340,
+    configurable: true,
+  });
+  act(() => {
+    separator!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+    );
+  });
+  expect(panel?.style.getPropertyValue("--file-w")).toBe("340px");
 });

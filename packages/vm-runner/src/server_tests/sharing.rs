@@ -258,6 +258,47 @@ async fn a_sleeping_machine_is_granted_nothing_and_its_wake_looks_again() {
     }
 }
 
+// TEST_SCENARIO: a look writes a grant into every machine's share, and each write fsyncs the file and the share's directory on the owner's claim. A stopped machine is granted nothing, and its own start takes a look before its guest boots, so a zero grant already written is left as it is; a running machine keeps a new grant at every look, since platform-init counts its writes from the grant it was given.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_leaves_a_sleeping_machines_zero_grant_alone() {
+    let (h, claim) = with_claim("storage-sleeping-grant");
+    for id in ["m1", "m2"] {
+        h.server.put(id, spec(true)).unwrap();
+        h.until(id, "running", |s| s.state == STATE_RUNNING).await;
+    }
+    h.server.put("m2", spec(false)).unwrap();
+    h.until("m2", "stopped", |s| s.state == STATE_STOPPED).await;
+    *locked(&claim) = filled(55);
+    let grant = |id: &str| {
+        std::fs::read_to_string(
+            h.dir
+                .join("machines")
+                .join(id)
+                .join(SHARE_DIR)
+                .join(share::STORAGE_ROOM_FILE),
+        )
+        .unwrap()
+    };
+    h.server.check_storage();
+    let (asleep, awake) = (grant("m2"), grant("m1"));
+    assert_eq!(
+        asleep.split_whitespace().nth(1),
+        Some("0"),
+        "a sleeping machine was granted room: {asleep}"
+    );
+    h.server.check_storage();
+    assert_eq!(
+        grant("m2"),
+        asleep,
+        "a look rewrote a sleeping machine's zero grant"
+    );
+    assert_ne!(
+        grant("m1"),
+        awake,
+        "a running machine was not granted again: {awake}"
+    );
+}
+
 // TEST_SCENARIO: the two halves of a look count different machines. The room is granted to every machine that is up, so a starting machine boots on it as a running one does. The shortage is asked back of the running machines alone, since only a guest that runs can free its scratch, so a starting sibling does not halve what a running one is asked for.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_running_and_a_starting_machine_both_get_the_room_but_only_the_running_one_sheds() {

@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: Scripted agent creation requires a model-provider Connection and includes its grant in the create request before waiting for readiness.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ConnectionView } from "api-server-api";
 import { buildCreateCommand } from "../modules/agent/commands/create.js";
 import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
@@ -8,6 +8,13 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../modules/shared/exit-codes.js";
+import {
+  captureCommandOutput,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
+
+captureCommandOutput();
 
 const provider: ConnectionView = {
   id: "conn-provider",
@@ -35,29 +42,21 @@ function setup(connections: ConnectionView[] = [provider]) {
   const create = vi.fn().mockResolvedValue(agent);
   const getAgent = vi.fn().mockResolvedValue({ ok: true, value: agent });
   const trpc = {
+    templates: {
+      list: {
+        query: vi
+          .fn()
+          .mockResolvedValue([
+            { id: "claude-code", name: "Claude Code", image: agent.image },
+          ]),
+      },
+    },
     connections: { list: { query: listConnections } },
     agents: { create: { mutate: create } },
   } as unknown as TrpcClient;
   const command = buildCreateCommand({
-    compatService: {
-      check: async () => ({
-        ok: true,
-        value: {
-          kind: "ok",
-          localCli: "1.0.0",
-          serverVersion: "1.0.0",
-          serverMinClient: undefined,
-          serverRecommendedClient: undefined,
-        },
-      }),
-    },
-    configService: {
-      getResolved: async () => ({
-        ok: true,
-        value: { server: "http://localhost:4444" },
-      }),
-      set: vi.fn(),
-    },
+    ...okPreflightDeps(),
+    buildTrpc: () => trpc,
     createAgentService: () => ({
       list: vi.fn(),
       get: getAgent,
@@ -69,39 +68,21 @@ function setup(connections: ConnectionView[] = [provider]) {
       runtimeFleet: vi.fn(),
       kept: vi.fn(),
     }),
-    createTemplateService: () => ({
-      list: async () => ({
-        ok: true,
-        value: [{ id: "claude-code", name: "Claude Code", image: agent.image }],
-      }),
-    }),
-    createTrpcClient: () => trpc,
     createKitService: () => {
       throw new Error("no kit in a plain create");
     },
   });
 
-  async function run(args: string[], exitCode: number) {
-    await expect(
-      command.parseAsync(["via cli", "--template", "claude-code", ...args], {
-        from: "user",
-      }),
-    ).rejects.toThrow(`exit ${exitCode}`);
-  }
+  const run = (args: string[], exitCode: number) =>
+    runCommand(
+      command,
+      ["via cli", "--template", "claude-code", ...args],
+      exitCode,
+    );
   return { run, create, listConnections, getAgent };
 }
 
 describe("dam agent create provider selection (#3786)", () => {
-  beforeEach(() => {
-    vi.spyOn(process, "exit").mockImplementation((code) => {
-      throw new Error(`exit ${code}`);
-    });
-    vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  });
-
-  afterEach(() => vi.restoreAllMocks());
-
   /** TEST_SCENARIO: Without --provider the create names none, and the
    * platform grants the caller's default provider Connection itself. */
   it("creates without a provider when none is named, leaving the default to the platform", async () => {
@@ -308,16 +289,6 @@ describe("dam agent create provider selection (#3786)", () => {
 });
 
 describe("dam agent create --harness, --model and what it starts on (#6527)", () => {
-  beforeEach(() => {
-    vi.spyOn(process, "exit").mockImplementation((code) => {
-      throw new Error(`exit ${code}`);
-    });
-    vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  });
-
-  afterEach(() => vi.restoreAllMocks());
-
   const startsOn = (harness: string, runs: string[]) => ({
     harness,
     model: "anthropic/claude-mythos-5-2",
@@ -421,16 +392,6 @@ describe("dam agent create --harness, --model and what it starts on (#6527)", ()
 describe("dam agent create --wait on a refused start (#4760)", () => {
   const shortfall =
     "the owner's VM runner has 512 MiB free and this machine needs 2048 MiB";
-
-  beforeEach(() => {
-    vi.spyOn(process, "exit").mockImplementation((code) => {
-      throw new Error(`exit ${code}`);
-    });
-    vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    vi.spyOn(process.stderr, "write").mockReturnValue(true);
-  });
-
-  afterEach(() => vi.restoreAllMocks());
 
   function refused(extra: Record<string, unknown>) {
     const { run, create, getAgent } = setup();

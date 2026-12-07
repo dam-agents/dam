@@ -6,25 +6,55 @@ import (
 	"sync"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the Agent should be running, read from the record its reconcile keeps on its gateway Service, and from the gateway's own replicas for an Agent that has not written one yet.
-func (r *AgentReconciler) agentDesiredUp(ctx context.Context, name string) (bool, error) {
-	if up, ok, err := r.servedDesiredUp(ctx, name); err != nil || ok {
-		return up, err
+// UNIT_BOUNDARY_DESCRIPTION: whether an Agent's pair should be running, decided from the desired-up record on its gateway Services where one exists, and otherwise from its StatefulSets' replicas (unset replicas default to one in Kubernetes). A pair with neither record nor StatefulSet reports unknown.
+func gatewayDesiredUpFrom(sets []appsv1.StatefulSet, gateways []corev1.Service) (up, known bool) {
+	for i := range gateways {
+		if u, ok := desiredUpRecord(&gateways[i]); ok {
+			up, known = u, true
+		}
 	}
-	ss, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
+	if known {
+		return up, true
+	}
+	if len(sets) == 0 {
+		return false, false
+	}
+	for i := range sets {
+		if sets[i].Spec.Replicas == nil || *sets[i].Spec.Replicas != 0 {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+func gatewayDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, name string) (up, known bool, err error) {
+	if up, ok, err := servedDesiredUp(ctx, kube, namespace, name); err != nil || ok {
+		return up, ok, err
+	}
+	ss, err := kube.AppsV1().StatefulSets(namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
 	if errors.IsNotFound(err) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("reading the gateway statefulset: %w", err)
+		return false, false, fmt.Errorf("reading the gateway statefulset: %w", err)
 	}
-	return ss.Spec.Replicas != nil && *ss.Spec.Replicas >= 1, nil
+	up, known = gatewayDesiredUpFrom([]appsv1.StatefulSet{*ss}, nil)
+	return up, known, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the Agent should be running, read from the record its reconcile keeps on its gateway Service, and from the gateway's own replicas for an Agent that has not written one yet.
+func (r *AgentReconciler) gatewayDesiredUp(ctx context.Context, name string) (bool, error) {
+	up, _, err := gatewayDesiredUp(ctx, r.client, r.config.Namespace, name)
+	return up, err
 }
 
 func (r *AgentReconciler) recordParkedRetry(name string) {

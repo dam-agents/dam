@@ -14,7 +14,6 @@ function makeService(owned = true) {
       return row;
     },
     clearRule: async (agentId) => void rules.delete(agentId),
-    listAgentIds: async () => [...rules.keys()],
   };
   return createWebSearchService({
     repo,

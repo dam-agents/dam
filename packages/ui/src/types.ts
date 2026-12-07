@@ -211,7 +211,6 @@ export interface AgentView {
       | "createdAt"
     >)[];
   kbTemplateId: string | null;
-  kbShareRoots?: string[];
   starterKit: string | null;
   starterKitOnboarded: string | null;
   onboardingSteps?: OnboardingStep[];

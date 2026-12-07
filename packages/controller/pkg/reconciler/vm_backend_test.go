@@ -64,8 +64,6 @@ type fakeNode struct {
 	// UNIT_BOUNDARY_DESCRIPTION: what the controller this test builds asked the runner, so a test can hold a reconcile or a memory pass to the reads it costs: one status read per machine is work a usage read that lists every machine already answers.
 	statusReads int
 	usageReads  int
-	// UNIT_BOUNDARY_DESCRIPTION: answers the usage read a runner release older than the per-machine memory figures did, which lists each machine without them and without the mark that says they are there.
-	legacyUsage bool
 	// UNIT_BOUNDARY_DESCRIPTION: a status read holds the runner's lock nowhere while it runs, so a test can hold one answer back and let a reconcile record the runner's next answer meanwhile.
 	onGet func(id string)
 	// UNIT_BOUNDARY_DESCRIPTION: the usage read answers from the machines it listed before the test was told, so a test can hold the answer back and let a reconcile record the runner's next answer meanwhile.
@@ -140,7 +138,7 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			}
 			usage := n.usage
 			usage.Machines = n.usageMachines()
-			usage.MachineFigures = !n.legacyUsage
+			usage.MachineFigures = true
 			if hook := n.usageHook; hook != nil {
 				n.mu.Unlock()
 				hook()
@@ -272,18 +270,29 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 	return n, srv
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the machines a usage read lists, built from the statuses the runner holds as its own read builds them from what it recorded, without their memory figures when the runner is older than them.
+// UNIT_BOUNDARY_DESCRIPTION: the machines a usage read lists, built from the statuses the runner holds as its own read builds them from what it recorded.
 func (n *fakeNode) usageMachines() []vmrunner.MachineUsage {
 	out := []vmrunner.MachineUsage{}
 	for id, st := range n.statuses {
-		m := vmrunner.MachineUsage{ID: id, State: st.State, UsedMiB: st.UsedMiB, DiskGiB: st.DiskGiB}
-		if !n.legacyUsage {
-			m.CPUs, m.MemoryMiB, m.Warming = st.CPUs, st.MemoryMiB, st.Warming
-		}
-		out = append(out, m)
+		out = append(out, vmrunner.MachineUsage{
+			ID:        id,
+			State:     st.State,
+			CPUs:      st.CPUs,
+			MemoryMiB: st.MemoryMiB,
+			UsedMiB:   st.UsedMiB,
+			Warming:   st.Warming,
+			DiskGiB:   st.DiskGiB,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+func (r *AgentReconciler) watchingMachine(name string) bool {
+	r.machineWatchMu.Lock()
+	defer r.machineWatchMu.Unlock()
+	_, ok := r.machineWatches[name]
+	return ok
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether a machine the fake runner holds is one a boot replaces rather than one asking for new room.
@@ -373,11 +382,6 @@ func (n *fakeNode) set(id string, st vmrunner.MachineStatus) {
 	n.version++
 	st.Version = n.version
 	n.statuses[id] = st
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: makes the node an older runner that already holds the machine and reports no disk size, so the disk is sized from the Agent's spec.
-func (n *fakeNode) holdsOnAnOlderRelease(id string) {
-	n.set(id, vmrunner.MachineStatus{State: vmrunner.StateStopped})
 }
 
 func (n *fakeNode) current(id string) uint64 {

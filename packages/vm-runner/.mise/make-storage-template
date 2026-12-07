@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# <path of the uncompressed template> <path of the compressed one>
+# Its recipe is hashed into the runtime id, as .mise/runtime-id reads it here.
+set -euo pipefail
+truncate -s 256M "$1"
+mkfs.btrfs -q -M -d single -m single -L smolvm --nodiscard "$1"
+zstd -q -19 --rm "$1" -o "$2"

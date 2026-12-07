@@ -18,21 +18,13 @@ import {
   artifactPromptChoiceInputSchema,
   artifactSendPromptInputSchema,
   artifactSharingInputSchema,
-  artifactTouchListInputSchema,
   artifactUpdateInputSchema,
-  artifactUploadUrlInputSchema,
   folderCreateInputSchema,
   folderIdInputSchema,
   folderUpdateInputSchema,
 } from "./schemas.js";
 
 export const artifactLibraryRouter = t.router({
-  touches: readBoundAgentProcedure
-    .input(artifactTouchListInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.artifactLibrary.listTouches(input);
-    }),
   list: readBoundAgentProcedure
     .input(artifactListInputSchema.optional())
     .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
@@ -90,12 +82,6 @@ export const artifactLibraryRouter = t.router({
   delete: manageAgentsProcedure
     .input(artifactIdInputSchema)
     .mutation(({ ctx, input }) => ctx.artifactLibrary.delete(input.id)),
-
-  createUploadUrl: manageAgentsProcedure
-    .input(artifactUploadUrlInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.artifactLibrary.createUploadUrl(input.fileName),
-    ),
 
   listFolders: readOwnerProcedure.query(({ ctx }) =>
     ctx.artifactLibrary.listFolders(),

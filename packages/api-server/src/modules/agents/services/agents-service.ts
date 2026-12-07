@@ -92,7 +92,6 @@ import {
 } from "../domain/agent-instructions.js";
 import type { ReadTemplateSpec } from "../../templates/index.js";
 import { ok, err, type Result } from "../../../core/result.js";
-import { runtimeFeaturesOf, type RuntimeFeatures } from "agent-runtime-api";
 import type { UnitOfWork, Tx } from "../../../core/unit-of-work.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
@@ -102,7 +101,6 @@ export interface ContributionsStatus {
   failures: DriverFailure[];
   preparingWorkspace: boolean;
   workspaceFailures: WorkspaceFailure[];
-  features: RuntimeFeatures;
   unsupportedKinds: ContributionKind[];
 }
 
@@ -807,11 +805,11 @@ export function createAgentsService(deps: {
         asOwner?: ReadonlySet<string>;
       },
     ): Promise<void>;
-    /* UNIT_BOUNDARY_DESCRIPTION: how the launching Agent holds these Connections: the scopes of its scoped grants, which a child carries on its own grants, and the Connections it holds with no scope, so a child holds the platform Connection as its owner only when its launcher does. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child of the launching Agent carries on its grants of these Connections: the launcher's own scopes, and the child's own scope on the DAM Connection whichever way the launcher holds it, so a launcher that acts as its owner never passes that on. */
     inherited(
       parentAgentId: string,
       connectionIds: readonly string[],
-    ): Promise<{ scopes: Map<string, GrantScope>; asOwner: string[] }>;
+    ): Promise<Map<string, GrantScope>>;
     /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
     platformConnection(): Promise<string | null>;
     /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
@@ -1061,7 +1059,6 @@ export function createAgentsService(deps: {
         failures: [],
         preparingWorkspace: false,
         workspaceFailures: [],
-        features: runtimeFeaturesOf(null),
         unsupportedKinds: [],
       };
     }
@@ -1183,7 +1180,6 @@ export function createAgentsService(deps: {
       deps.agentIdleTimeoutMinutes,
       status.preparingWorkspace,
       templateUpdate,
-      status.features,
       status.unsupportedKinds,
       status.workspaceFailures,
       checklists.get(infra.id),
@@ -1436,7 +1432,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         status.preparingWorkspace,
         templateUpdate,
-        status.features,
         status.unsupportedKinds,
         status.workspaceFailures,
         (await deps.onboardingChecklists.readMany([id])).get(id),
@@ -1491,7 +1486,6 @@ export function createAgentsService(deps: {
               infra.imageUpdateRefused,
             )
           : undefined,
-        status?.features ?? runtimeFeaturesOf(null),
         status?.unsupportedKinds ?? [],
         status?.workspaceFailures ?? [],
         checklistMap.get(infra.id),
@@ -1841,7 +1835,9 @@ export function createAgentsService(deps: {
       const scopes = new Map<string, GrantScope>();
       const deferred = new Set<string>();
       const asOwner = new Set<string>(
-        input.platformAsOwner ? grantSel.connectionIds : [],
+        input.platformAsOwner && launcher === undefined
+          ? grantSel.connectionIds
+          : [],
       );
       if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
         const granted = new Set(grantSel.connectionIds);
@@ -1852,11 +1848,10 @@ export function createAgentsService(deps: {
             launcher,
             grantSel.connectionIds,
           );
-          for (const [id, scope] of inherited.scopes) scopes.set(id, scope);
-          for (const id of inherited.asOwner) asOwner.add(id);
+          for (const [id, scope] of inherited) scopes.set(id, scope);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning or a launcher that holds it as its owner says otherwise. A child that keeps in step with its parent's Connections follows the parent instead, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections holds it only when its parent does, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()
@@ -2071,7 +2066,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         false,
         undefined,
-        runtimeFeaturesOf(null),
         [],
         [],
       );

@@ -1,5 +1,4 @@
 // TEST_OVERVIEW: what makes the UI announce "<agent> crashed". It fires on podTerminationReason, which is derived from the AgentPodReady condition — and the vm backend publishes a message on that condition for ordinary progressing states, so deriving it from "a message is present" turned every VM runner start into a crash toast. That cause is cleared once the restarted agent is ready again, so the UI also watches the restart count and its cause, and both must reach the agent view.
-import type { RuntimeFeatures } from "agent-runtime-api";
 import { toAgentView } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -63,19 +62,7 @@ describe("podTerminationReason", () => {
 
 function viewOf(status: Record<string, unknown>) {
   const infra = parseInfraAgent({ metadata: { name: "a" }, status });
-  return toAgentView(
-    assembleAgent(
-      infra,
-      [],
-      [],
-      5,
-      false,
-      undefined,
-      {} as RuntimeFeatures,
-      [],
-      [],
-    ),
-  );
+  return toAgentView(assembleAgent(infra, [], [], 5, false, undefined, [], []));
 }
 
 describe("restart count on the agent view", () => {

@@ -3,6 +3,8 @@
   "reasons": [
     "MachineNotReady",
     "MachineOutOfCapacity",
+    "MachineImageCacheFull",
+    "MachineOutOfPorts",
     "MachineAwaitingAllocation",
     "MachineImageUnavailable",
     "MachineImageCacheUnreachable",
@@ -14,6 +16,5 @@
     "MachineOOMKilled",
     "MachineSeccompKilled"
   ],
-  "seedExitPermanent": 3,
   "releaseHolds": ["unstaged", "runtime", "reboot", "failed"]
 }

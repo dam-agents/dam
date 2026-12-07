@@ -24,7 +24,6 @@ const NO_PUSH_PATHS: readonly KeyPath[] = [
   ["skills", "getSkillContent"],
   ["skills", "state"],
   ["satellites", "list"],
-  ["metrics", "spendBreakdown"],
   ["providerStatus", "list"],
   ["telemetry", "turns"],
   ["telemetry", "turn"],

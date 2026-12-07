@@ -294,16 +294,30 @@ export function useFocusTrap(
 
     let grabRaf = 0;
     const reassertUntil = performance.now() + 500;
+    let lastFocusedInside = container.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement)
+      : null;
+    const remember = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement) lastFocusedInside = e.target;
+    };
+    container.addEventListener("focusin", remember);
     const grab = () => {
       if (!container.contains(document.activeElement)) {
-        const focusables = focusablesIn(container);
-        const target =
-          focusables.find(
-            (el) =>
-              !el.hasAttribute("data-dialog-close") &&
-              el.closest("[data-dialog-noautofocus]") === null,
-          ) ?? focusables[0];
-        target?.focus();
+        if (
+          lastFocusedInside?.isConnected &&
+          container.contains(lastFocusedInside)
+        ) {
+          lastFocusedInside.focus();
+        } else {
+          const focusables = focusablesIn(container);
+          const target =
+            focusables.find(
+              (el) =>
+                !el.hasAttribute("data-dialog-close") &&
+                el.closest("[data-dialog-noautofocus]") === null,
+            ) ?? focusables[0];
+          target?.focus();
+        }
       }
       if (performance.now() < reassertUntil)
         grabRaf = requestAnimationFrame(grab);
@@ -334,6 +348,7 @@ export function useFocusTrap(
     container.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(grabRaf);
+      container.removeEventListener("focusin", remember);
       container.removeEventListener("keydown", onKey);
       const back = previouslyFocused.current;
       // UNIT_BOUNDARY_DESCRIPTION: the opener may be gone by the time the trap closes, as the rail's Expand tile is when the pane it opened replaces the rail, so the caller names what takes the keyboard then.

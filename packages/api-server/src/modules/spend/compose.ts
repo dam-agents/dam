@@ -24,6 +24,7 @@ import { createOtelPriceMetrics } from "./infrastructure/price-metrics.js";
 import {
   createModelInfoPriceFetch,
   hasPriceListing,
+  type PriceFetchImpl,
 } from "./infrastructure/model-info-prices.js";
 import { createProviderPriceStore } from "./infrastructure/provider-prices.js";
 import { createLivePriceBook } from "./infrastructure/price-book.js";
@@ -62,7 +63,6 @@ import {
   type AgentPayers,
   type ConnectionNames,
   type InvocationTasks,
-  type OwnedAgentAges,
   type SessionCategories,
   type SpendQuestionCloser,
 } from "./services/spend-service.js";
@@ -130,11 +130,10 @@ export function composeSpendSystem(deps: {
   connectionNames: ConnectionNames;
   agentNames: AgentNames;
   invocationTasks: InvocationTasks;
-  ownedAgents: OwnedAgentAges;
   sessions: SessionOwnership & SessionCategories;
   subAgents: SpawnedSubAgents;
-  telemetryStoreOn: boolean;
   pricedConnections: PricedConnections;
+  fetchImpl: PriceFetchImpl;
 }): SpendSystem {
   const ledger = createSpendLedger(deps.db);
   const counters = createRedisDayCounters(deps.redis);
@@ -169,7 +168,7 @@ export function composeSpendSystem(deps: {
   });
   const prices = createPriceReader({
     connections: deps.pricedConnections,
-    fetch: createModelInfoPriceFetch(),
+    fetch: createModelInfoPriceFetch({ fetchImpl: deps.fetchImpl }),
     store: priceStore,
     operatorPrices: fixed.operatorPrices,
     metrics,
@@ -286,9 +285,6 @@ export function composeSpendSystem(deps: {
           lastKnownNames.namesOf(owner.ownerSub, agentIds),
         invocationTasks: (agentIds) =>
           deps.invocationTasks.tasksOf(owner.ownerSub, agentIds),
-        ownedAgentCreatedBefore: (at) =>
-          deps.ownedAgents.anyCreatedBefore(owner.ownerSub, at),
-        telemetryStoreOn: deps.telemetryStoreOn,
         ...owner,
       }),
     ceilingsForOperator: createSpendCeilingsAdmin({
@@ -297,15 +293,4 @@ export function composeSpendSystem(deps: {
       defaultMicros: deps.defaultCeilingMicros,
     }),
   };
-}
-
-export function createSpendLimitsCleanupHook(
-  db: Db,
-): (agentId: string) => Promise<void> {
-  const limits = createSpendLimits(db);
-  return (agentId) => limits.deleteForAgent(agentId);
-}
-
-export function listSpendLimitAgentIds(db: Db): Promise<string[]> {
-  return createSpendLimits(db).listAgentIds();
 }

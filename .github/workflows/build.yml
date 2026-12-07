@@ -603,12 +603,12 @@ jobs:
           quay-password: ${{ secrets.QUAY_PASSWORD }}
 
   build-workloads:
-    # One job per arch, beside build-agents: image:ci-build builds the small
-    # workloads in one run and k-search in a run of its own, so the job packs
-    # the default image twice, and each workload is packed onto that image, not
-    # onto a published one. Every workload builds even after one fails,
-    # but merge-workloads then merges none. A PR builds none: image:resolve
-    # lists no workload for it, and this job pushes, which a PR must not.
+    # One job per arch, beside build-agents: image:ci-build builds every
+    # workload in one oci run, so the job packs the default image once and
+    # packs each workload onto it, not onto a published one; the first failed
+    # workload stops that run, and merge-workloads then merges none. A PR
+    # builds none: image:resolve lists no workload for it, and this job pushes,
+    # which a PR must not.
     needs: [changes]
     if: ${{ !inputs.verify && needs.changes.outputs.workloads != '[]' && !cancelled() && !failure() }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}

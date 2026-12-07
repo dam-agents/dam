@@ -44,6 +44,9 @@ use crate::storage::StorageUse;
 pub const FRESH_BOOT_PROBE: Duration = Duration::from_millis(100);
 pub const BOOT_PROBE: Duration = Duration::from_millis(500);
 pub const STEADY_PROBE: Duration = Duration::from_secs(10);
+
+// UNIT_BOUNDARY_DESCRIPTION: how often the prober comes back to a machine whose port is not published: its own cadence or this, whichever is shorter, for as long as the port stays unpublished and with no retry limit. The probe is the full one, so a port that never binds keeps the guest's health checked too.
+const REPUBLISH_PROBE: Duration = Duration::from_secs(1);
 const PROBE_TICK: Duration = Duration::from_millis(50);
 const PROBES_IN_FLIGHT: usize = 16;
 
@@ -118,7 +121,7 @@ struct Seen {
     error: Option<String>,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the runner knows about one machine beyond its files. `asked` counts the specs stored in `desired`, so a worker can tell that a newer one arrived while its action ran. `seeding` is set while a seed is uploaded into the machine's share, and no worker starts while it is. `version` changes whenever the status this entry reports changes, which is what a waiting status read answers on. `looked` counts every change to `seen`, so a probe that ran while something newer was recorded drops its older answer. `secrets` holds every env value this machine was given, because a guest that prints its environment puts them on the console, and the console outlives a spec change. `cancel` is the machine's own child of the runner's lifetime, cancelled by a delete so the action in flight stops waiting on its fetch. `acting_mib` is the memory of the spec the action in flight runs with, which a newer spec stored behind it does not change. `resident_mib` is what the prober last measured the running machine's VMM holding, kept beside `seen` rather than in it, so a figure that moves at every probe does not move the status version and wake every waiting read. `resident_stale` is whether the last probe of the machine could not read that figure or the machine's state, which admission counts at least at the warm-up floor while it stands, because a figure from before the failure is not what the machine holds now. `warming_since` is when the machine's last boot began, which admission counts it at the warm-up floor for WARMUP after. `deletes` counts the delete calls in progress, and `deleting` stays set after one gave up waiting, and while any runtime call it waited on still runs, so the worker still takes no further action and no ensure clears it. `calls` is held by every start, stop or delete call into the runtime until that call returns, also after the runner gave up waiting for it, so it counts one more holder per call still running. `gave_up` is when the runner last restarted the machine for going quiet, which holds its next such restart back. `killed` is the signal that took the machine's VMM down, which the status reports until the guest answers again. `restarts` counts those restarts since the controller last asked the machine stopped: the controller publishes no count for a hibernated Agent, so one kept across the stop would read after the wake as a crash the user never had.
+// UNIT_BOUNDARY_DESCRIPTION: what the runner knows about one machine beyond its files. `asked` counts the specs stored in `desired`, so a worker can tell that a newer one arrived while its action ran. `seeding` is set while a seed is uploaded into the machine's share, and no worker starts while it is. `version` changes whenever the status this entry reports changes, which is what a waiting status read answers on. `looked` counts every change to `seen`, so a probe that ran while something newer was recorded drops its older answer. `secrets` holds every env value this machine was given, because a guest that prints its environment puts them on the console, and the console outlives a spec change. `cancel` is the machine's own child of the runner's lifetime, cancelled by a delete so the action in flight stops waiting on its fetch. `acting_mib` is the memory of the spec the action in flight runs with, which a newer spec stored behind it does not change. `resident_mib` is what the prober last measured the running machine's VMM holding, kept beside `seen` rather than in it, so a figure that moves at every probe does not move the status version and wake every waiting read. `resident_stale` is whether the last probe of the machine could not read that figure or the machine's state, which admission counts at least at the warm-up floor while it stands, because a figure from before the failure is not what the machine holds now. `warming_since` is when the machine's last boot began, which admission counts it at the warm-up floor for WARMUP after. `deletes` counts the delete calls in progress, and `deleting` stays set after one gave up waiting, and while any runtime call it waited on still runs, so the worker still takes no further action and no ensure clears it. `calls` is held by every start, stop or delete call into the runtime until that call returns, also after the runner gave up waiting for it, so it counts one more holder per call still running. `gave_up` is when the runner last restarted the machine for going quiet, which holds its next such restart back. `killed` is the signal that took the machine's VMM down, which the status reports until the guest answers again. `restarts` counts those restarts since the controller last asked the machine stopped: the controller publishes no count for a hibernated Agent, so one kept across the stop would read after the wake as a crash the user never had. `unpublished` is whether the machine's port has no listener, which the prober retries at REPUBLISH_PROBE.
 #[derive(Default)]
 struct MachineEntry {
     desired: Option<MachineSpec>,
@@ -154,6 +157,7 @@ struct MachineEntry {
     cancel: Option<CancellationToken>,
     deletes: u32,
     calls: Arc<()>,
+    unpublished: bool,
 }
 
 impl MachineEntry {
@@ -175,14 +179,21 @@ fn probe_every(entry: &MachineEntry) -> Option<Duration> {
             BOOT_PROBE
         }
     });
-    if let Some(action) = entry.action {
-        return reads_ready(action.state()).then_some(booting.unwrap_or(BOOT_PROBE));
-    }
-    match &entry.seen {
-        None => Some(Duration::ZERO),
-        Some(seen) if matches!(seen.state, State::Absent | State::Stopped) => None,
-        Some(_) => Some(booting.unwrap_or(STEADY_PROBE)),
-    }
+    let every = match entry.action {
+        Some(action) => reads_ready(action.state()).then_some(booting.unwrap_or(BOOT_PROBE)),
+        None => match &entry.seen {
+            None => Some(Duration::ZERO),
+            Some(seen) if matches!(seen.state, State::Absent | State::Stopped) => None,
+            Some(_) => Some(booting.unwrap_or(STEADY_PROBE)),
+        },
+    };
+    every.map(|every| {
+        if entry.unpublished {
+            every.min(REPUBLISH_PROBE)
+        } else {
+            every
+        }
+    })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the runner's memory pressure as its sampler last read it. `signalled` is when its version last moved while pressure lasted. `oom_group` is the cgroup's own memory.oom.group at that same sample, since a node's kubelet can change it under a running runner.
@@ -221,6 +232,8 @@ struct OomKills {
     credits: Vec<Instant>,
     // UNIT_BOUNDARY_DESCRIPTION: a kill owed to one machine's own boot or grow, by machine, with the credit it was given once the count reached it, or nothing while no count has arrived yet: the action saw its own VMM end by a SIGKILL, so this kill is that death's, and a recovery that stops a machine and boots it whole outlives a credit's window. A hold outlives the pool's window because it is evidence about one machine rather than a guess about a count, and it is out of the pool so it takes no room a later kill needs.
     holds: std::collections::HashMap<String, Option<Instant>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the figure `keep_oom_kills` last wrote for the next runner, or nothing before this runner wrote one: the tick samples the count every second and the file sits on the owner's claim, so a figure it has already written is not written again.
+    kept: Option<u64>,
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: where the count this runner last read is kept for the runner that replaces it, so a kill counted between the two — while the old runner exits and the new one has not sampled yet — is still credited to its victim instead of being taken for the new runner's starting point.
@@ -237,14 +250,23 @@ fn oom_kills_seen_before(state_dir: &std::path::Path, cgroup: Option<&std::path:
         .map_or(counted, |last: u64| last.min(counted))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: keeps, for the next runner, the kills this one accounted for and no longer owes — reported, or dropped when their credit aged out — since a kill still owed to a machine has to be credited again after a hand-off, and one already named or given up on must not be. Best-effort: a runner that cannot write it only loses the handoff window's credits, which is what it had before the file existed.
-fn persist_oom_kills(state_dir: &std::path::Path, counted: u64) {
+// UNIT_BOUNDARY_DESCRIPTION: keeps, for the next runner, the kills this one accounted for and no longer owes — reported, or dropped when their credit aged out — since a kill still owed to a machine has to be credited again after a hand-off, and one already named or given up on must not be. Answers whether the file now holds the figure, so a caller never records one it did not write: the write is synced and replaced whole, since a figure the claim does not hold would let the next runner credit a kill twice, and a failed write is retried at the next tick.
+fn persist_oom_kills(state_dir: &std::path::Path, counted: u64) -> bool {
     if counted == OOM_KILLS_UNREAD {
-        return;
+        return false;
     }
     let _ = std::fs::create_dir_all(state_dir);
-    if let Err(e) = std::fs::write(state_dir.join(OOM_KILL_COUNT), counted.to_string()) {
-        tracing::warn!(error = %e, "vm runner: could not keep the OOM kill count for the next runner");
+    let written = crate::files::write(
+        &state_dir.join(OOM_KILL_COUNT),
+        counted.to_string().as_bytes(),
+        0o644,
+    );
+    match written {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(error = %e, "vm runner: could not keep the OOM kill count for the next runner");
+            false
+        }
     }
 }
 
@@ -497,14 +519,15 @@ impl Server {
         );
         let lifetime = CancellationToken::new();
         // UNIT_BOUNDARY_DESCRIPTION: the OOM kill count this runner starts from is read now, before the machine API serves, and against what the runner it replaces last read, so an OOM kill that lands while the machines are handed over is still counted and still names the machine it took.
-        let oom = OomKills {
+        let mut oom = OomKills {
             seen: oom_kills_seen_before(&config.state_dir, config.cgroup_dir.as_deref()),
             credits: Vec::new(),
             holds: std::collections::HashMap::new(),
+            kept: None,
         };
         // UNIT_BOUNDARY_DESCRIPTION: the count this runner starts from is kept at once, so the runner that replaces it knows which kills were already accounted for while these machines were handed over.
-        if config.cgroup_dir.is_some() {
-            persist_oom_kills(&config.state_dir, oom.seen);
+        if config.cgroup_dir.is_some() && persist_oom_kills(&config.state_dir, oom.seen) {
+            oom.kept = Some(oom.seen);
         }
         let server = Arc::new(Self {
             config,
@@ -536,12 +559,6 @@ impl Server {
             metrics: Metrics::default(),
         });
         for id in state::machine_ids(&server.config.state_dir)? {
-            let port = state::port(&server.config.state_dir, &id);
-            if port != 0 {
-                if let Err(e) = server.forwarder.publish(&id, port) {
-                    tracing::warn!(machine = %id, error = %e, "republishing machine port");
-                }
-            }
             if let Some(spec) = read_spec(&server.config.state_dir, &id) {
                 server.serve_link(&id, &spec);
             }
@@ -550,7 +567,7 @@ impl Server {
                     let resident = server.runtime.resident_mib(&id);
                     locked(&server.machines)
                         .entries
-                        .entry(id)
+                        .entry(id.clone())
                         .or_default()
                         .resident_mib = resident;
                 }
@@ -558,7 +575,11 @@ impl Server {
                 Ok(_) => {}
                 Err(e) => {
                     if server.runtime.holds_vmm(&id) {
-                        locked(&server.machines).entries.entry(id).or_default().seen = Some(Seen {
+                        locked(&server.machines)
+                            .entries
+                            .entry(id.clone())
+                            .or_default()
+                            .seen = Some(Seen {
                             state: State::Unknown,
                             ready: false,
                             error: Some(format!("{e:#}")),
@@ -566,6 +587,8 @@ impl Server {
                     }
                 }
             }
+            // UNIT_BOUNDARY_DESCRIPTION: after the match, so a running machine already has the entry that remembers a port this runner could not bind, and the prober comes back to it sooner than its steady cadence.
+            server.republish(&id);
         }
         server.hold_images();
         server.every(HOLD_REFRESH, |server| server.hold_images());
@@ -788,11 +811,17 @@ impl Server {
         self.credit_oom(counted);
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: writes what the next runner starts from, from inside a critical section that already holds the count's lock: the kills accounted for, less the ones still owed to a machine.
-    fn keep_oom_kills(&self, oom: &OomKills) {
+    // UNIT_BOUNDARY_DESCRIPTION: writes what the next runner starts from, from inside a critical section that already holds the count's lock: the kills accounted for, less the ones still owed to a machine. The figure moves when a kill is counted, when a credit expires and when one is spent; until it does, the write is skipped, since a tick samples an idle runner every second. Only a figure the file took is recorded as kept, so a write that failed is retried at the next tick.
+    fn keep_oom_kills(&self, oom: &mut OomKills) {
         let held = oom.holds.values().filter(|credit| credit.is_some()).count();
         let owed = u64::try_from(oom.credits.len() + held).unwrap_or(u64::MAX);
-        persist_oom_kills(&self.config.state_dir, oom.seen.saturating_sub(owed));
+        let accounted = oom.seen.saturating_sub(owed);
+        if oom.kept == Some(accounted) {
+            return;
+        }
+        if persist_oom_kills(&self.config.state_dir, accounted) {
+            oom.kept = Some(accounted);
+        }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: one sample of the count turned into credits, in the same critical section that moves the count it was worked out from: a boot, a grow and the tick each sample the count, and two of them in the other order would credit the same kills twice. A sample below the count already read is a cgroup the kernel recreated, which starts afresh. The pool holds only kills counted inside their window, and the cap bounds that pool alone, so a machine's held kill cannot refuse a kill counted since.
@@ -804,7 +833,7 @@ impl Server {
             .retain(|at| now.saturating_duration_since(*at) < OOM_CREDIT_TTL);
         if oom.seen == OOM_KILLS_UNREAD {
             oom.seen = counted;
-            self.keep_oom_kills(&oom);
+            self.keep_oom_kills(&mut oom);
             return;
         }
         if counted > oom.seen {
@@ -817,15 +846,15 @@ impl Server {
         }
         // UNIT_BOUNDARY_DESCRIPTION: each kill a machine's own boot or grow is already known to have died of takes the count first, inside this same critical section, so a recovery that outlives every window still names it and one count reaches one machine.
         Self::give_hold_credits(&mut oom);
-        self.keep_oom_kills(&oom);
+        self.keep_oom_kills(&mut oom);
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: records that a machine's own boot or grow saw its VMM end by a signal, so the counted kill that death was is owed to this machine and to no other: called where the death itself is captured — before a reboot replaces the pid, and before a launch's failure becomes a reason — since a recovery can outlast every credit's window and the killed VMM's identity does not survive it. Nothing here asks whether a pid is alive: a stop kills its own VMM deliberately, and another machine's death says nothing about this one.
+    // UNIT_BOUNDARY_DESCRIPTION: records that a machine's own boot or grow saw its VMM end by a signal, so the counted kill that death was is owed to this machine and to no other: called where the death itself is captured, before its failure becomes a reason, since a recovery can outlast every credit's window and the killed VMM's identity does not survive it. Nothing here asks whether a pid is alive: a stop kills its own VMM deliberately, and another machine's death says nothing about this one.
     fn claim_own_kill(&self, id: &str) {
         let mut oom = locked(&self.oom);
         oom.holds.entry(id.to_string()).or_insert(None);
         Self::give_hold_credits(&mut oom);
-        self.keep_oom_kills(&oom);
+        self.keep_oom_kills(&mut oom);
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: hands the pool's credits to the machines still waiting for one, inside the count's own critical section: a machine waiting for a count and a sample that brings one are written by different callers and different threads, and this is what makes each count reach exactly one machine once.
@@ -870,7 +899,7 @@ impl Server {
             None => oom.credits.pop().is_some(),
         };
         // UNIT_BOUNDARY_DESCRIPTION: what this runner owes is written whenever it changes — a kill it named, and one whose credit just aged out of the vector — so the runner that replaces it credits neither again.
-        self.keep_oom_kills(&oom);
+        self.keep_oom_kills(&mut oom);
         spent
     }
 
@@ -878,13 +907,17 @@ impl Server {
     fn release_hold(&self, id: &str) {
         let mut oom = locked(&self.oom);
         if oom.holds.remove(id).is_some() {
-            self.keep_oom_kills(&oom);
+            self.keep_oom_kills(&mut oom);
         }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the machines whose collected death can be reported now, with the machine, its pid and the signal: one its owner asked to run, with no action in flight, not converging or deleting, not already saying a kill, and no runtime call still holding it after its wait gave up. A death collected for any other machine is kept, not dropped — the call in flight is what will make it reportable next tick. They come in the order of their names, not of a hash map's buckets: with one OOM count between two deaths the kernel says which process it took by nothing the host can read, so the same two deaths must be blamed the same way on every runner, and a machine's own name is the part of that which does not change.
     fn reportable_kills(&self) -> Vec<(String, i32, i32)> {
         let exits = locked(&self.exits);
+        // UNIT_BOUNDARY_DESCRIPTION: a death collected by the tick is what this pass reports, so an empty map has nothing to name and settles nothing: it returns before its own scan of the machines, which would read every machine's VMM pid, a record of that machine, a second time under this map's lock and the machines' lock.
+        if exits.is_empty() {
+            return Vec::new();
+        }
         let machines = locked(&self.machines);
         let mut found = Vec::new();
         let mut ids: Vec<&String> = machines.entries.keys().collect();
@@ -1246,7 +1279,7 @@ impl Server {
         self.bump(entry);
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: removes a machine, its disks and its state, and answers only once they are gone. It marks the machine as being deleted, so its worker takes no further action and any spec stored behind the current one is dropped, cancels the machine's token so an action waiting on a fetch returns now, then waits up to DELETE_WAIT for the action in flight to return. The same wait, polled since such a call returns on a thread that cannot signal it, covers a runtime call the worker gave up on at RUNTIME_CALL_LIMIT, which still holds the runtime's lock on the machine, and the runtime's own delete, which gets only what is left of DELETE_WAIT. A call still running then is answered with a 503, and the delete starts no runtime call of its own behind it, so a VMM stuck for good costs one blocked thread rather than one per retry; the mark stays, so the worker ends when its call returns, and the controller's next delete finds it gone.
+    // UNIT_BOUNDARY_DESCRIPTION: removes a machine, its disks and its state, and answers only once they are gone. It marks the machine as being deleted, so its worker takes no further action and any spec stored behind the current one is dropped, cancels the machine's token so an action waiting on a fetch returns now, then waits up to DELETE_WAIT for the action in flight to return. A probe in flight is waited out the same way, since one that read the port before the delete would otherwise bind it again after the delete unpublished it, and the next machine given that port could not bind it. The same wait, polled since such a call returns on a thread that cannot signal it, covers a runtime call the worker gave up on at RUNTIME_CALL_LIMIT, which still holds the runtime's lock on the machine, and the runtime's own delete, which gets only what is left of DELETE_WAIT. A call still running then is answered with a 503, and the delete starts no runtime call of its own behind it, so a VMM stuck for good costs one blocked thread rather than one per retry; the mark stays, so the worker ends when its call returns, and the controller's next delete finds it gone.
     pub fn delete(&self, id: &str) -> Result<(), Rejected> {
         self.delete_within(id, DELETE_WAIT)
     }
@@ -1263,18 +1296,22 @@ impl Server {
                 .cancel
                 .get_or_insert_with(|| self.lifetime.child_token())
                 .cancel();
-            while let Some(action) = machines
-                .entries
-                .get(id)
-                .filter(|e| e.converging || Arc::strong_count(&e.calls) > 1)
-                .map(|e| e.action.filter(|_| e.converging))
-            {
+            while let Some(doing) = machines.entries.get(id).and_then(|e| {
+                let busy = e.converging || e.probing || Arc::strong_count(&e.calls) > 1;
+                let doing = if e.converging {
+                    e.action.map_or("in a runtime call", Action::label)
+                } else if e.probing {
+                    "probing its port"
+                } else {
+                    "in a runtime call"
+                };
+                busy.then_some(doing)
+            }) {
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
                     if let Some(entry) = machines.entries.get_mut(id) {
                         entry.deletes -= 1;
                     }
-                    let doing = action.map_or("in a runtime call", Action::label);
                     return Err(Rejected::unavailable(format!(
                         "the machine is still {doing}; it is deleted once that returns, so ask again"
                     )));
@@ -1679,7 +1716,8 @@ impl Server {
             self.config.init.as_deref(),
             self.config.runc.as_deref(),
         )?;
-        let applied = read_spec(&self.config.state_dir, id);
+        let applied = state::read_applied_spec(&self.config.state_dir, id)
+            .map_err(|e| anyhow::anyhow!("reading the machine's applied spec: {e}"))?;
         if spec.running {
             self.hold_images();
         }
@@ -1894,7 +1932,7 @@ impl Server {
             size
         };
         let port = state::port(&self.config.state_dir, id);
-        // UNIT_BOUNDARY_DESCRIPTION: the grow's own death is the evidence a hold is made of, so the hold is taken inside the call, at the moment the grow's failure is read and before the reboot replaces the pid. A flag consumed once the call answers would be too late to be a claim: the recovery below can outlive every credit's window, and the count the death belongs to is sampled and expired by the tick while the call still runs, so a hold made afterwards has nothing left to be assigned from.
+        // UNIT_BOUNDARY_DESCRIPTION: the grow's own death is the evidence a hold is made of, so the hold is taken inside the call, at the moment the grow's failure is read. A flag consumed once the call answers would be too late to be a claim: the count the death belongs to is sampled and expired by the tick while the call still runs, so a hold made afterwards has nothing left to be assigned from.
         let claiming = self.clone();
         let claimed = id.to_string();
         let result = self.runtime_call(id, "the runtime's start", RUNTIME_CALL_LIMIT, move || {
@@ -1909,14 +1947,9 @@ impl Server {
         });
         self.metrics
             .start(action, started.elapsed(), result.is_ok());
-        if let Ok(Booted { whole, killed }) = &result {
-            if let Some((pid, signal)) = killed {
-                self.report_kill(id, *pid, *signal);
-            }
-            if *whole {
-                if let Err(e) = crate::files::write(&marker, own.as_bytes(), state::PORT_MODE) {
-                    tracing::warn!(machine = %id, error = %format!("{e:#}"), "could not record that the machine cannot grow");
-                }
+        if let Ok(true) = &result {
+            if let Err(e) = crate::files::write(&marker, own.as_bytes(), state::PORT_MODE) {
+                tracing::warn!(machine = %id, error = %format!("{e:#}"), "could not record that the machine cannot grow");
             }
         }
         if let (Ok(_), Some(own)) = (&result, &self.config.runtime) {
@@ -2164,7 +2197,7 @@ impl Server {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: one look at the claim, every STORAGE_CHECK and at every start. Every machine's share gets a new grant of the bytes its guest may still add to the claim (StorageUse::guest_room), which platform-init holds the guest to, one at a time: the whole room above the claim's reserve to every machine that is neither stopped nor absent, not a part of it, so an agent that needs the room gets it beside idle siblings, and guests writing at once overcommit into the reserve until the next look. A stopping machine counts, since its guest can still write until the VMM is gone, and so does one whose recorded state is unknown, or not yet read, since a running guest granted nothing is held to the floor. A machine that is stopped or absent is granted nothing, because a grant outlives the look that wrote it: a stopped machine that is started before the next look would boot on a room its share held while it was stopped, which the claim may no longer have. A grant of nothing is the floor platform-init keeps for a guest held at nothing, room for SSH keys, a shell and the agent's own state, so a wake that finds no look of its own writes no further, and a start publishes the room again before its guest boots. A claim that cannot be measured grants nothing, so no guest is held to the claim at all: the runner says so in the log, once per change, and its storage gauges read as no level rather than as an empty claim. While it is short, every machine's share carries a request that its guest give back scratch: an id and the bytes asked of each running machine, its even part of what brings the claim SHED_STEP_PERCENT back under SHORT_PERCENT. A guest serves each request once, so a new one goes out only when the claim has filled SHED_STEP_PERCENT further since the last: the claim is mostly the agents' homes, which no guest gives back, and repeating the request would only have every guest delete its scratch again and again. What the guests keep beyond that is not the runner's to free.
+    // UNIT_BOUNDARY_DESCRIPTION: one look at the claim, every STORAGE_CHECK and at every start. Every machine's share gets a grant of the bytes its guest may still add to the claim (StorageUse::guest_room), which platform-init holds the guest to, one at a time: the whole room above the claim's reserve to every machine that is neither stopped nor absent, not a part of it, so an agent that needs the room gets it beside idle siblings, and guests writing at once overcommit into the reserve until the next look. A stopping machine counts, since its guest can still write until the VMM is gone, and so does one whose recorded state is unknown, or not yet read, since a running guest granted nothing is held to the floor. A machine that is stopped or absent is granted nothing, because a grant outlives the look that wrote it: a stopped machine that is started before the next look would boot on a room its share held while it was stopped, which the claim may no longer have. A grant of nothing is the floor platform-init keeps for a guest held at nothing, room for SSH keys, a shell and the agent's own state, so a wake that finds no look of its own writes no further, and a start publishes the room again before its guest boots. A machine that is stopped and already holds a grant of nothing is left as it is, since its start takes a fresh look before its guest boots; a machine that is up is written at every look, a grant of nothing included, since platform-init counts its guest's writes from the grant it was given. A claim that cannot be measured grants nothing, so no guest is held to the claim at all: the runner says so in the log, once per change, and its storage gauges read as no level rather than as an empty claim. While it is short, every machine's share carries a request that its guest give back scratch: an id and the bytes asked of each running machine, its even part of what brings the claim SHED_STEP_PERCENT back under SHORT_PERCENT. A guest serves each request once, so a new one goes out only when the claim has filled SHED_STEP_PERCENT further since the last: the claim is mostly the agents' homes, which no guest gives back, and repeating the request would only have every guest delete its scratch again and again. What the guests keep beyond that is not the runner's to free.
     fn check_storage(&self) {
         // UNIT_BOUNDARY_DESCRIPTION: a look scans the machines and then writes every share, and the periodic look and a start's look run at once on different threads, so the whole of one holds this: a look that scanned before another must not write after it, which would leave a machine's guest with the room of a look that is no longer true, and the shares of a group summing past the room.
         let _looking = locked(&self.storage_look);
@@ -2201,14 +2234,13 @@ impl Server {
         let storage = (self.config.measure_storage)();
         let look = self.versions.fetch_add(1, Ordering::Relaxed);
         for (id, share) in &shares {
-            let grant = storage.map(|storage| {
-                let bytes = if up.contains(id.as_str()) {
-                    storage.guest_room()
-                } else {
-                    0
-                };
-                format!("{look} {bytes}\n")
-            });
+            let stopped = !up.contains(id.as_str());
+            let room = storage.map(|storage| if stopped { 0 } else { storage.guest_room() });
+            // UNIT_BOUNDARY_DESCRIPTION: a stopped machine already holding a grant of nothing is not written again: its guest reads none, and its start takes a look of its own before that guest boots, so the write would only fsync the file and the share's directory on the owner's claim at every look of an idle runner. A machine that is up keeps a new grant at every look, a grant of nothing included, since platform-init counts its writes from the grant it was given.
+            if stopped && room == Some(0) && share::granted_room(share) == Some(0) {
+                continue;
+            }
+            let grant = room.map(|bytes| format!("{look} {bytes}\n"));
             if let Err(e) = share::grant_storage_room(share, grant.as_deref()) {
                 tracing::warn!(machine = %id, error = %e, "vm runner: cannot grant the machine's guest its room on the claim");
             }
@@ -2584,6 +2616,29 @@ impl Server {
         }
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: gives a machine's port another try, and remembers whether it still has no listener so the prober comes back at REPUBLISH_PROBE instead of at the steady cadence. Nothing else would republish it: a guest that keeps answering plans no action, and the controller sends no new spec for a machine that already matches its own. The start of an episode is said once, since a machine no Service can reach is worth a line, and not once per retry; a machine the prober has no entry for is a stopped one, whose port nothing reaches and whose next start publishes it and fails loudly if it cannot.
+    fn republish(&self, id: &str) {
+        let port = state::port(&self.config.state_dir, id);
+        let error = (port != 0 && !self.forwarder.is_published(id))
+            .then(|| self.forwarder.publish(id, port).err())
+            .flatten();
+        let failed = error.is_some();
+        let said = {
+            let mut machines = locked(&self.machines);
+            match machines.entries.get_mut(id) {
+                Some(entry) => {
+                    let said = entry.unpublished != failed;
+                    entry.unpublished = failed;
+                    said
+                }
+                None => false,
+            }
+        };
+        if let Some(e) = error.filter(|_| said) {
+            tracing::warn!(machine = %id, error = %format!("{e:#}"), "could not publish the machine's port; retrying it");
+        }
+    }
+
     // UNIT_BOUNDARY_DESCRIPTION: one probe of one machine. While an action is in flight the runtime is not asked — the action is the state — but the guest is, because it can answer before the start call that booted it returns. A probe that finds the machine quiet past its limit restarts it at once, by ensuring the latest spec the controller sent, rather than waiting for the controller's next reconcile to do the same. A probe whose read of the resident memory fails keeps the figure the last one read, as the adoption of a handed-off machine does, and one whose read of the machine's state fails keeps both figures too, since the runtime did not say the VMM stopped: neither a failed measurement nor an unread state is a machine holding nothing, and either leaves a figure no probe could refresh, which admission counts at least at the warm-up floor. A machine known not to be running holds none, so no figure outlives its VMM.
     fn probe(self: &Arc<Self>, id: &str) {
         let Some((action, looked)) = locked(&self.machines)
@@ -2611,6 +2666,7 @@ impl Server {
             .map(|usec| (Instant::now(), usec));
         self.record(id, seen, Some(looked));
         if running {
+            self.republish(id);
             self.note_guest_room(id);
         }
         if let Some(entry) = locked(&self.machines).entries.get_mut(id) {
@@ -2873,13 +2929,7 @@ const COPYING_DISK: &str =
 // UNIT_BOUNDARY_DESCRIPTION: the VM runtime that could not grow the machine, kept beside its spec. While it names this runner's runtime, the machine boots whole: a guest that cannot grow would otherwise pay a small boot and a failed grow on every start. A runner release with another runtime tries the grow again. It goes with the machine on delete.
 pub const BOOT_WHOLE_FILE: &str = "boot-whole";
 
-// UNIT_BOUNDARY_DESCRIPTION: what a boot left behind: whether the machine has to boot whole from now on, and a VMM a signal took on the way. The kill is handed back rather than reported here because the grow's failure is often the machine dying under it, and the reboot that follows gives the machine a new pid, which no reaper could match the collected death to.
-struct Booted {
-    whole: bool,
-    killed: Option<(i32, i32)>,
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: boots a machine with `boot` MiB of guest RAM and then grows it to its `size`, and answers whether the grow failed. A guest's kernel writes a page descriptor for every page of its RAM before it runs anything, and under nested virtualization that costs 65 to 85 ms per GiB, so a 12 GiB machine booted whole spends most of a second on RAM it does not need yet. The grow runs as soon as the start returns, while the workload is starting, and readiness does not wait for it: the prober reports the guest ready when it answers. A machine that cannot grow and whose guest has not answered yet is booted again at its full size. A guest that already answered is left running at its boot size, because the agent reads ready by then, and a reboot would drop a prompt sent to it; its next start boots it whole.
+// UNIT_BOUNDARY_DESCRIPTION: boots a machine with `boot` MiB of guest RAM and then grows it to its `size`, and answers whether the grow failed. A guest's kernel writes a page descriptor for every page of its RAM before it runs anything, and under nested virtualization that costs 65 to 85 ms per GiB, so a 12 GiB machine booted whole spends most of a second on RAM it does not need yet. The grow runs as soon as the start returns, while the workload is starting, and readiness does not wait for it: the prober reports the guest ready when it answers. A machine that cannot grow and whose guest has not answered yet is booted again at its full size. A guest that already answered is left running at its boot size, because the agent reads ready by then, and a reboot would drop a prompt sent to it; its next start boots it whole. A grow whose VMM a signal took is handed back as the start's failure instead, carrying the pid and signal that were read: one kill says nothing about whether the machine can grow, so the machine is neither booted again whole nor recorded as one that cannot grow, and its next start boots it small and grows it again.
 fn boot_and_grow(
     runtime: &dyn Runtime,
     id: &str,
@@ -2887,21 +2937,15 @@ fn boot_and_grow(
     size: i32,
     answered: impl Fn() -> bool,
     claim: impl Fn(),
-) -> anyhow::Result<Booted> {
+) -> anyhow::Result<bool> {
     runtime.start(id, boot, size)?;
     if boot == size {
-        return Ok(Booted {
-            whole: false,
-            killed: None,
-        });
+        return Ok(false);
     }
     let Err(e) = runtime.grow(id, size) else {
-        return Ok(Booted {
-            whole: false,
-            killed: None,
-        });
+        return Ok(false);
     };
-    // UNIT_BOUNDARY_DESCRIPTION: the RAM a grow asks for is the memory that most often kills the machine asking, and one read is all there is of that death: the reboot below replaces the pid, and a status nothing kept is gone.
+    // UNIT_BOUNDARY_DESCRIPTION: one read is all there is of the death a grow may have ended in, whether the kernel took the machine for memory or its seccomp filter killed it: it is read by the pid the machine still names, and the error below is where that pid and signal are carried, since nothing else reads them for an action in flight.
     let killed = runtime.vmm_pid(id).and_then(|pid| {
         let signal = match ended(pid) {
             Ended::Signalled(signal) => Some(signal),
@@ -2910,33 +2954,22 @@ fn boot_and_grow(
         };
         signal.map(|signal| (pid, signal))
     });
-    // UNIT_BOUNDARY_DESCRIPTION: the grow's own death, claimed the moment it is read: the reboot below replaces the pid, and a recovery can outlive a credit's window, so a hold made later would have no evidence left to make it from.
-    if killed
-        .as_ref()
-        .is_some_and(|(_, signal)| *signal == libc::SIGKILL)
-    {
+    let Some((pid, signal)) = killed else {
+        if answered() {
+            tracing::warn!(machine = id, error = %format!("{e:#}"), boot_mib = boot, memory_mib = size, "the guest could not grow to its size and already answered; it runs at its boot size until its next start");
+            return Ok(true);
+        }
+        tracing::warn!(machine = id, error = %format!("{e:#}"), boot_mib = boot, memory_mib = size, "the guest could not grow to its size; booting it again whole");
+        runtime.stop(id)?;
+        runtime.start(id, size, size)?;
+        return Ok(true);
+    };
+    // UNIT_BOUNDARY_DESCRIPTION: a grow that ended in a SIGKILL made a counted kill, claimed the moment it is read: the error carrying it is reported only once the start's call returns, and the tick samples and expires that count in the meantime, so a hold made later would have nothing left to be assigned from.
+    if signal == libc::SIGKILL {
         claim();
     }
-    if answered() {
-        tracing::warn!(machine = id, error = %format!("{e:#}"), boot_mib = boot, memory_mib = size, "the guest could not grow to its size and already answered; it runs at its boot size until its next start");
-        return Ok(Booted {
-            whole: true,
-            killed,
-        });
-    }
-    tracing::warn!(machine = id, error = %format!("{e:#}"), boot_mib = boot, memory_mib = size, "the guest could not grow to its size; booting it again whole");
-    runtime.stop(id)?;
-    // UNIT_BOUNDARY_DESCRIPTION: the reboot is a boot of its own and can fail on its own, and the kill this grow read is what explains why the machine had to boot again at all: it rides in the error the reboot returns, as a boot's own launch kill does, so a failed reboot still names the death it was restarted for rather than reading as a boot that broke.
-    if let Err(e) = runtime.start(id, size, size) {
-        return Err(match killed {
-            Some((pid, signal)) => e.context(crate::runtime::VmmKilled { pid, signal }),
-            None => e,
-        });
-    }
-    Ok(Booted {
-        whole: true,
-        killed,
-    })
+    tracing::warn!(machine = id, error = %format!("{e:#}"), pid, signal, boot_mib = boot, memory_mib = size, "a signal killed the machine's VMM while it grew; it is not booted again whole, and its next start grows it again");
+    Err(e.context(crate::runtime::VmmKilled { pid, signal }))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a seed capability may seed, beyond the machine it is signed for. The machine must be marked as created for a migration in the latest spec the runner holds for it, so a capability never reaches a machine that is not being migrated. Its disk must hold no home yet — no guest has answered from it — so a capability never replaces a home. A seed already stored but not yet booted from may be replaced: an attempt can store its seed and still fail, its answer lost, and only the next Job's fresh capability can then finish the copy, since the controller removes a seed only once the guest has booted from it. The controller moves past the copy only after a Job succeeds, and drops the migration mark then, so no capability reaches a seed it has accepted. And the capability must not have been spent: each one seeds once, recorded on the runner's claim beside the machine, where it outlives a runner restart.

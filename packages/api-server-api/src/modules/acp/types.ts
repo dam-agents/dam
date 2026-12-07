@@ -111,7 +111,6 @@ export const steerRequestParamsSchema = z.object({
     }),
   }),
 });
-export type SteerRequestParams = z.infer<typeof steerRequestParamsSchema>;
 
 export const sessionSteeringSchema = z.enum(["native", "interrupt"]);
 export type SessionSteering = z.infer<typeof sessionSteeringSchema>;
@@ -627,17 +626,11 @@ export const platformRemoveQueuedParamsSchema = z.object({
   sessionId: z.string().min(1),
   promptId: z.string().min(1),
 });
-export type PlatformRemoveQueuedParams = z.infer<
-  typeof platformRemoveQueuedParamsSchema
->;
 
 export const platformSteerQueuedParamsSchema = z.object({
   sessionId: z.string().min(1),
   promptId: z.string().min(1),
 });
-export type PlatformSteerQueuedParams = z.infer<
-  typeof platformSteerQueuedParamsSchema
->;
 
 export const platformRewriteFromParamsSchema = z
   .object({

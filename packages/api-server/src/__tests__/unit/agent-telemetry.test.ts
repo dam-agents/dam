@@ -6,12 +6,12 @@ import {
   agentTelemetryInputSchema,
 } from "api-server-api";
 import type { AgentSpend, AgentSpendQuery } from "api-server-api";
-import { createAgentTelemetry } from "../../modules/metrics/index.js";
+import { createAgentTelemetry } from "../../modules/telemetry/index.js";
 import type {
   AgentSpendPort,
   MetricsReader,
-  MetricsWindow,
-} from "../../modules/metrics/index.js";
+  TelemetryWindow,
+} from "../../modules/telemetry/index.js";
 
 // TEST_OVERVIEW: The agent-facing reads are how an agent sees its own runs — what they cost, the per-call context, the records it emitted and its span shape. Each must pin the query to exactly the calling agent (the isolation boundary: an agent may never reach another's figures), take its cost figures from the measured spend in UTC days, bound the window and the row count at the schemas the tools parse with, carry a session narrowing through, and degrade to an explicit available=false for the telemetry-backed parts when no telemetry backend is installed.
 
@@ -52,7 +52,7 @@ function spendPort(answer: AgentSpend = measuredSpend()) {
 
 interface Seen {
   ids: string[];
-  window: MetricsWindow;
+  window: TelemetryWindow;
   limit?: number;
 }
 
@@ -63,7 +63,7 @@ function reader(
   const seen: Seen[] = [];
   const note = (
     ids: readonly string[],
-    window: MetricsWindow,
+    window: TelemetryWindow,
     limit?: number,
   ) =>
     seen.push({
@@ -72,9 +72,7 @@ function reader(
       ...(limit === undefined ? {} : { limit }),
     });
   const r: MetricsReader = {
-    tokenSpendByModel: async () => [],
-    tokenSpendByProvider: async () => [],
-    runtimeBySession: async () => [],
+    modelsRanBy: async () => [],
     contextPerCall: async (ids, window, limit) => {
       note(ids, window, limit);
       return rowsFor(limit) as never;
@@ -91,9 +89,6 @@ function reader(
       note(ids, window, limit);
       return rowsFor(limit) as never;
     },
-    spendByAgent: async () => [],
-    spendByDay: async () => [],
-    spendBySession: async () => [],
   };
   return { r, seen };
 }

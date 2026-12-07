@@ -121,21 +121,66 @@ async fn a_machine_that_cannot_grow_is_booted_again_whole() {
     assert_eq!(*locked(&h.fake.booted_mib), vec![1024, 2048, 2048]);
 }
 
-// TEST_SCENARIO: the RAM a grow asks for is what most often kills the machine asking, and the reboot that follows a failed grow is a boot that can fail on its own. The kill the grow read rides in the error the reboot returns, so the machine names the death it was restarted for rather than a boot that broke, and the OOM count that death spent is not left to label a later kill.
+// TEST_SCENARIO: the RAM a grow asks for is what most often kills the machine asking, and one kill says nothing about whether the machine can grow. So a start whose grow ended with a killed VMM fails with that death named and the OOM count it made spent, and the machine is neither booted again at its full size right after the kill nor recorded as one that cannot grow. The next ensure retries it, which boots it small and grows it again.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_grow_that_failed_on_a_kill_names_it_even_when_the_reboot_fails() {
-    let h = Harness::with("grow-kill-reboot", |c| c.boot_mib = 1024);
-    *locked(&h.fake.fail_grow_once) = Some("the VMM did not add the RAM".into());
-    *locked(&h.fake.fail_start_at) = Some((2, "the boot after the grow broke".into()));
-    let mut vmm = stand_in_vmm();
-    let pid = i32::try_from(vmm.id()).unwrap();
-    h.fake.set_vmm("m1", pid);
-    h.fake.keep_signal(pid, libc::SIGKILL);
+async fn a_grow_whose_vmm_was_killed_is_not_booted_again_whole() {
+    let cgroup = std::env::temp_dir().join(format!("vmr-grow-killed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&cgroup);
+    fs::create_dir_all(&cgroup).unwrap();
+    counted(&cgroup, 0);
+    let h = Harness::with("grow-killed", |config| {
+        config.boot_mib = 1024;
+        config.cgroup_dir = Some(cgroup.clone());
+    });
+    // TEST_SCENARIO: the kernel counts the grow's victim, and this runner last read a count of zero, so the failed start has the one kill to name its death with.
+    counted(&cgroup, 1);
+    *locked(&h.fake.grow_killed) = Some(libc::SIGKILL);
     h.server.put("m1", spec(true)).unwrap();
     let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_STOPPED, "{status:?}");
     assert_eq!(status.reason, REASON_OOM_KILLED, "{status:?}");
-    let _ = vmm.kill();
-    let _ = vmm.wait();
+    assert!(
+        status.message.contains("free memory"),
+        "the message names the memory: {status:?}"
+    );
+    assert_eq!(
+        h.fake.calls(),
+        vec!["create m1", "start m1", "grow m1 2048"],
+        "the machine was booted again whole after its grow was killed"
+    );
+    assert!(
+        !h.dir.join("machines/m1").join(BOOT_WHOLE_FILE).exists(),
+        "a kill was recorded as a machine that cannot grow"
+    );
+    // TEST_SCENARIO: the count the death owned is spent and nothing waits on another, so a later kill of another machine is not blamed on this one.
+    {
+        let oom = locked(&h.server.oom);
+        assert!(
+            oom.credits.is_empty(),
+            "the count the failed start read was left unmatched"
+        );
+        assert!(
+            !oom.holds.contains_key("m1"),
+            "a hold was left for the machine"
+        );
+    }
+
+    // TEST_SCENARIO: the next ensure asks for the same running machine, which starts it at the boot estimate again rather than paying for a full boot.
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(*locked(&h.fake.booted_mib), vec![1024, 1024]);
+    assert_eq!(*locked(&h.fake.start_sizes), vec![2048, 2048]);
+    assert_eq!(
+        h.fake.calls(),
+        vec![
+            "create m1",
+            "start m1",
+            "grow m1 2048",
+            "update m1",
+            "start m1",
+            "grow m1 2048"
+        ]
+    );
 }
 
 // TEST_SCENARIO: readiness does not wait for the grow, so a guest can answer, and the agent read ready, before its grow fails. A reboot then would make the agent flap and lose a prompt sent to it. So the guest is left running at its boot size, and its next start boots it whole.
@@ -206,6 +251,85 @@ async fn a_stopped_machine_whose_tree_is_gone_resolves_its_image_again() {
         h.fake.last_update().image.map(PathBuf::from),
         Some(h.entry("m1").join(ROOTFS_DIR)),
         "the record was not moved to the new tree"
+    );
+}
+
+// TEST_SCENARIO: only a tree that is not there makes a wake resolve the image again. A tree the runner cannot look up for another reason stops the wake before the tag is resolved and before the machine is updated or started: the tag may have moved to an image of another root generation, and booting that one would clear the machine's kept root although its own tree was never evicted. Once the tree can be looked up again, the wake boots it without resolving the tag.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tree_that_cannot_be_looked_up_stops_the_wake_before_the_tag_is_resolved() {
+    let h = Harness::new("unreadable-tree");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let tree = h.entry("m1");
+    let aside = tree.with_extension("aside");
+    fs::rename(&tree, &aside).unwrap();
+    fs::write(&tree, b"").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_ne!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        status.message.contains("looking up the image tree"),
+        "the wake did not stop on the failed lookup: {status:?}"
+    );
+    assert_eq!(h.fake.calls(), ["create m1", "start m1", "stop m1"]);
+
+    fs::remove_file(&tree).unwrap();
+    fs::rename(&aside, &tree).unwrap();
+    wakes_on_its_own_tree(&h).await;
+}
+
+// TEST_SCENARIO: a machine's applied spec decides whether a wake boots the tree the machine holds or resolves the tag again, which it does when no spec is there or the spec cannot be parsed. A spec the disk fails to read is neither: the wake stops before the tag is resolved and before the machine is updated or started, since the tag may have moved to an image of another root generation. Once the spec reads again, the wake boots the machine's own tree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spec_that_cannot_be_read_stops_the_wake_before_the_tag_is_resolved() {
+    let h = Harness::new("spec-read-error");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let applied = h.dir.join("machines/m1/spec.json");
+    let body = fs::read(&applied).unwrap();
+    fs::remove_file(&applied).unwrap();
+    fs::create_dir(&applied).unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_ne!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        status
+            .message
+            .contains("reading the machine's applied spec"),
+        "the wake did not stop on the unreadable spec: {status:?}"
+    );
+    assert_eq!(h.fake.calls(), ["create m1", "start m1", "stop m1"]);
+
+    fs::remove_dir(&applied).unwrap();
+    fs::write(&applied, &body).unwrap();
+    wakes_on_its_own_tree(&h).await;
+
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::write(&applied, b"{not json").unwrap();
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(h.entry("m1").join(ROOTFS_DIR)),
+        "a spec that cannot be parsed no longer resolves the image again"
+    );
+}
+
+async fn wakes_on_its_own_tree(h: &Harness) {
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
+    assert_eq!(h.fake.calls().last().map(String::as_str), Some("start m1"));
+    assert_eq!(
+        h.fake.last_update().image,
+        None,
+        "the wake resolved the tag and moved the machine off its tree"
     );
 }
 
@@ -372,6 +496,57 @@ async fn a_new_image_that_cannot_be_fetched_leaves_the_machine_running() {
         read_spec(&h.dir.join("machines"), "m1").unwrap().image,
         "quay.io/x/vm:1"
     );
+}
+
+// TEST_SCENARIO: an image the node's cache has no room for is the node's shortage, not the owner's memory: the new image is refused before the old machine is touched, so the machine keeps running on the tree it has, and the refusal carries the cache's own reason so the controller hibernates no agent for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_image_the_cache_has_no_room_for_leaves_the_machine_running() {
+    let h = Harness::with("cache-full", |c| {
+        let dir = c
+            .state_dir
+            .parent()
+            .expect("the harness directory")
+            .to_path_buf();
+        let cache = node_cache_in(&dir, c.image_budget);
+        c.images = Some(Arc::new(NoRoomFor {
+            cache,
+            reference: "quay.io/x/vm:2",
+        }));
+    });
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    let mut upgraded = spec(true);
+    upgraded.image = "quay.io/x/vm:2".into();
+    h.server.put("m1", upgraded).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.reason, REASON_CACHE_FULL, "{status:?}");
+    assert_eq!(h.fake.calls(), ["create m1", "start m1"]);
+    assert_eq!(h.fake.state("m1").unwrap(), State::Running);
+    assert_eq!(
+        read_spec(&h.dir.join("machines"), "m1").unwrap().image,
+        "quay.io/x/vm:1"
+    );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the node cache with no room for one reference, as a cache whose every held tree fills it past its ceiling answers the next image. Every other reference is served by the cache in this process, so only the image the test names is refused.
+struct NoRoomFor {
+    cache: Arc<dyn Images>,
+    reference: &'static str,
+}
+
+impl Images for NoRoomFor {
+    fn resolve(&self, reference: &str, auths: &[String]) -> crate::imagecache::Lookup {
+        if reference == self.reference {
+            return crate::imagecache::Lookup::failed(crate::fetch::cache_full(
+                "the node's image cache has no room for it",
+            ));
+        }
+        self.cache.resolve(reference, auths)
+    }
+
+    fn hold(&self, digests: &std::collections::BTreeSet<String>) -> anyhow::Result<()> {
+        self.cache.hold(digests)
+    }
 }
 
 // TEST_SCENARIO: a delete that arrives while a boot is running waits for it, then removes the machine; the spec stored behind the boot is dropped rather than carried out on a machine that is gone.

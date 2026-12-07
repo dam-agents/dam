@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-05
+Last verified: 2026-12-07
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -111,6 +111,8 @@ The same check passes a granted model provider's own hosts, enforces [spend limi
 The check decides on the name, and Envoy then dials whatever the name resolves to.
 So the gateway's egress NetworkPolicy admits only public addresses, the DNS pods and the platform pods the gateway needs.
 An install can open more with `controller.gatewayEgress`, but never a metadata endpoint.
+For NAT64, the policy closes private IPv4 and metadata addresses only under the well-known prefix `64:ff9b::/96`.
+An install using a network-specific NAT64 prefix must enforce those exclusions at its translator.
 
 An Invocation target without egress of its own is judged under its driver's rules, up the chain to the first agent that is not a target ([invocations](invocations.md)).
 It gains its driver's reach, never its driver's credentials, and fails closed once its driver is gone.

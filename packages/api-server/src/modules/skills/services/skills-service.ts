@@ -63,6 +63,7 @@ import {
 import type { RuntimeMutator } from "../../runtime-delivery/index.js";
 import type { UnitOfWork } from "../../../core/unit-of-work.js";
 import {
+  PublicArchiveLinkError,
   PublicArchiveNotFoundError,
   PublicArchiveTooLargeError,
   SkillSourcePathError,
@@ -437,6 +438,8 @@ async function runScanForSource(
       );
       return { skills, scannedAt, viaPod: false, visibility: "public" };
     } catch (err) {
+      if (err instanceof PublicArchiveLinkError)
+        throw scanFailureError("source_has_links");
       if (err instanceof PublicArchiveTooLargeError)
         throw scanFailureError("source_too_large");
       if (!(err instanceof PublicArchiveNotFoundError)) throw err;
@@ -1234,14 +1237,6 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
           message: "skill source not found",
         });
       deps.invalidateScan(source.gitUrl, source.path);
-    },
-
-    async listLocal(agentId: string): Promise<LocalSkill[]> {
-      const infra = await deps.agentsRepo.get(agentId, deps.owner);
-      if (!infra) return [];
-      if (computeAgentState(infra) !== "running") return [];
-      const tracked = await deps.agentSkillsRepo.listSkills(agentId);
-      return standaloneFor(deps, agentId, tracked);
     },
 
     async getState(agentId: string): Promise<SkillsState> {

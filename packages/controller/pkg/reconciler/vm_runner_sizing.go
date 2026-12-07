@@ -153,7 +153,7 @@ func (r *AgentReconciler) peerShouldRun(ctx context.Context, name string) (bool,
 	if running, ok := r.vmRunning.Load(name); ok {
 		return running.(bool), nil
 	}
-	return r.agentDesiredUp(ctx, name)
+	return r.gatewayDesiredUp(ctx, name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the last word on the agent's machine, as the reason it carried. The runner's own answer governs: it is recorded where the runner gave it, under the owner's lock, so a refusal counts before the Agent's status carries it, and a machine the runner admitted counts while it boots, before it is a live machine. The status is read only when no answer is recorded, for a refusal this controller did not see. A machine that runs anyway counts as any other, whatever a refusal from an attempt before says.
@@ -200,11 +200,12 @@ func answerReason(st vmrunner.MachineStatus) string {
 	return ""
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a missing seed, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
+// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a full node cache, a port it has none of, a missing seed, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
 func refusedReason(reason string) bool {
 	switch reason {
 	case vmrunner.ReasonOutOfCapacity, vmrunner.ReasonStorageFull, vmrunner.ReasonHomeFull,
 		vmrunner.ReasonImageUnavailable, vmrunner.ReasonImageCacheUnreachable,
+		vmrunner.ReasonImageCacheFull, vmrunner.ReasonOutOfPorts,
 		vmrunner.ReasonSeedMissing, vmrunner.ReasonBootFailed:
 		return true
 	}

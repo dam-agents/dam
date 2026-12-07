@@ -5,12 +5,14 @@ import {
   type ArtifactVisibility,
   type LibraryArtifact,
 } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { ArtifactService } from "../services/artifact-service.js";
 
 interface ShareOptions {
   add: string[];
@@ -66,11 +68,7 @@ function renderSharing(artifact: LibraryArtifact): string {
   return `${artifact.title} is ${level}.\n${viewers}`;
 }
 
-export function buildShareCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createArtifactService: (host: string) => ArtifactService;
-}): Command {
+export function buildShareCommand(deps: TrpcCommandDeps): Command {
   return new Command("share")
     .description(
       "Show who can open an artifact, or share it with named people by email and change who is on the list. Without flags it only shows",
@@ -108,10 +106,12 @@ export function buildShareCommand(deps: {
     .action(async (id: string, opts: ShareOptions) => {
       const sharing = sharingOf(opts);
       const host = await resolveActiveHost(deps, opts.server);
-      const service = deps.createArtifactService(host);
+      const trpc = deps.buildTrpc(host);
       const result = await (sharing === null
-        ? service.get(id)
-        : service.setSharing(id, sharing));
+        ? trpcCall(() => trpc.artifactLibrary.get.query({ id }))
+        : trpcCall(() =>
+            trpc.artifactLibrary.setSharing.mutate({ id, ...sharing }),
+          ));
       exitOnServiceError(result, host);
       const artifact = result.value;
       if (opts.json) {

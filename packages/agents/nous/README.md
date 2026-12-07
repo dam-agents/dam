@@ -24,7 +24,7 @@ On top it adds:
 - `NOUS_ALLOW_AUTO_APPROVE=1` so `--auto-approve` runs are unconditional in this pod (the design/findings human gates auto-pass) — the only approval mode this pod runs in (see `AGENTS.md`).
 - `NOUS_CAMPAIGN_PARENT=/home/agent/nous-campaigns` (on the persist:true `$HOME` mount) so campaign artifacts survive pod restarts and stay out of target repos (Nous issue #239).
 - A Nous-oriented [`AGENTS.md`](./rootfs/etc/AGENTS.md) as the chat-mode system context, plus the [`nous` skill](./rootfs/app/working-dir/.agents/skills/nous/SKILL.md) (CLI + campaign-authoring reference) shipped into the workspace.
-- The Nous **wiki** commands (`post-campaign`, `index-wiki`, `visualize-campaign`, `visualize-registry`, `suggest-next`) vendored from the upstream repo as skills into `~/.agents/skills/` (`mise run :sync-skills`), with their render scripts in `~/scripts/`.
+- The Nous **wiki** commands (`post-campaign`, `index-wiki`, `visualize-campaign`, `visualize-registry`, `suggest-next`) vendored from the upstream repo as skills into `~/.agents/skills/` (`mise run :sync-skills`), with their render and validation scripts (`visualize_campaign.py`, `visualize_registry.py`, `validate_concepts.py`, `retrieve_wiki_context.py`) installed at image build time from the pinned release tarball into `/app/working-dir/scripts/` (seeded to `~/scripts/`).
   They turn finished campaigns' `ledger.json`/`principles.json` into a cross-campaign knowledge graph under `~/.nous/wiki/` so findings compound across runs.
 
 ## How the agent operates (chat mode)

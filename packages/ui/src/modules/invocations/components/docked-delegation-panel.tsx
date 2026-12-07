@@ -2,6 +2,7 @@ import { AddComment, Bot, Locked } from "@carbon/icons-react";
 import { type DelegationNode, delegationTitle } from "api-server-api";
 import { useMemo } from "react";
 
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -49,7 +50,7 @@ export function DockedDelegationPanel({ driverAgentId, id }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <DockedPanelHeader>
         <span
           aria-hidden
           className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md bg-accent-light text-accent"
@@ -64,7 +65,7 @@ export function DockedDelegationPanel({ driverAgentId, id }: Props) {
         </span>
         {node && <DelegationStatePill state={delegationState(node, target)} />}
         <SidePanelCloseButton onClose={() => setDock(null)} />
-      </div>
+      </DockedPanelHeader>
       {node ? (
         <PanelBody
           node={node}

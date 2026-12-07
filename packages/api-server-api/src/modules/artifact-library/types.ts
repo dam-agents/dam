@@ -122,19 +122,7 @@ export interface FolderUpdateInput {
   name?: string;
 }
 
-export interface ArtifactUploadTicket {
-  url: string;
-  uploadRef: string;
-  expiresSeconds: number;
-  maxBytes: number;
-}
-
 export interface ArtifactLibraryService {
-  listTouches(input: {
-    agentId: string;
-    sessionIds: readonly string[];
-    limit?: number;
-  }): Promise<ArtifactTouch[]>;
   list(filter?: ArtifactListFilter): Promise<LibraryArtifact[]>;
   get(id: string): Promise<LibraryArtifact | null>;
   getContent(id: string, version?: number): Promise<ArtifactContent | null>;
@@ -155,7 +143,6 @@ export interface ArtifactLibraryService {
   ): Promise<LibraryArtifact>;
   setSharing(id: string, input: ArtifactSharingInput): Promise<LibraryArtifact>;
   delete(id: string): Promise<void>;
-  createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
 
   listFolders(): Promise<ArtifactFolder[]>;
   createFolder(name: string): Promise<ArtifactFolder>;
@@ -188,14 +175,6 @@ export interface ArtifactPromptChoiceRow {
   id: string;
   title: string;
   choice: SessionChoiceSlots;
-}
-
-export interface ArtifactTouch {
-  artifactId: string;
-  version: number;
-  sessionId: string;
-  touchedAt: string;
-  fileName: string;
 }
 
 export interface ArtifactTouchService {

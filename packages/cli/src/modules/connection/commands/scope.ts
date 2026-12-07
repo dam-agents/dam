@@ -1,4 +1,4 @@
-import { Command, Option } from "commander";
+import { Command } from "commander";
 import {
   DAM_TEMPLATE_ID,
   type ConnectionToolAccess,
@@ -65,7 +65,6 @@ interface ScopeOpts extends ScopeFlags {
   resetTool: string[];
   asItself?: boolean;
   asOwner?: boolean;
-  clear?: boolean;
   server?: string;
   json?: boolean;
 }
@@ -148,7 +147,6 @@ export function buildScopeCommand(deps: {
       "--as-owner",
       "with --agent, on the platform's own connection: the agent calls the platform as you again, with everything you can do",
     )
-    .addOption(new Option("--clear").hideHelp())
     .option(
       "--server <url>",
       "override the configured server URL for this call",
@@ -215,13 +213,6 @@ export function buildScopeCommand(deps: {
     )
     .action(async (ref: string, opts: ScopeOpts) => {
       const json = opts.json ?? false;
-      if (opts.clear) {
-        process.stderr.write(
-          "error: --clear is gone; an agent reaches everything only when you choose it:\n" +
-            "  pass --full-access with --agent for that, or the scope flags to limit the agent\n",
-        );
-        process.exit(EXIT_INVALID_INPUT);
-      }
       if (opts.fullAccess && hasScopeFlags(opts)) {
         process.stderr.write(`error: ${FULL_ACCESS_CONFLICT}\n`);
         process.exit(EXIT_INVALID_INPUT);

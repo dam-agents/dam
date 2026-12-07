@@ -10,10 +10,7 @@ import {
   choiceSlots,
   type GrantedProvider,
 } from "../../modules/harness-config/domain/session-pair.js";
-import {
-  createHarnessConfigService,
-  sessionModelChoices,
-} from "../../modules/harness-config/services/harness-config-service.js";
+import { createHarnessConfigService } from "../../modules/harness-config/services/harness-config-service.js";
 import {
   harnessConfigSupported,
   runSubagentSettings,
@@ -30,7 +27,6 @@ type MergeCall = {
 
 function makeService(opts?: {
   owned?: boolean;
-  settled?: boolean;
   capabilities?: unknown;
   snapshot?: HarnessConfigSnapshot | null;
   granted?: GrantedProvider[];
@@ -138,7 +134,6 @@ function makeService(opts?: {
     isOwnedAgent: async () => opts?.owned ?? true,
     specHarness: async () => undefined,
     getCapabilities: async () => opts?.capabilities,
-    isSettled: async () => opts?.settled ?? true,
     hiddenHarnesses: async () => new Set(opts?.hidden),
   });
   return { service, calls };
@@ -198,31 +193,45 @@ describe("harness-config service: harnesses chosen per session", () => {
     });
   });
 
-  /** TEST_SCENARIO: The pair a person picks is remembered only when the
-   * harness can run on the chosen provider. */
-  it("remembers a pair only on a provider its harness can run on", async () => {
+  /** TEST_SCENARIO: A booted runtime without Model Router refuses harnessConfig.set model changes (including qualified names and unsets) with a clear image-update error while still allowing non-model config changes. */
+  it("refuses apply model changes on a booted runtime without Model Router", async () => {
+    const { service, calls } = makeService({
+      capabilities: { harnessConfig: true, modelRouter: false },
+    });
+    await expect(
+      service.apply("a1", { model: "ibm/aws/claude-sonnet-5-5" }),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "update this agent's image to change models",
+    });
+    await expect(
+      service.apply("a1", { unset: ["model"] }),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "update this agent's image to change models",
+    });
+    expect(calls.queues).toEqual([]);
+    await service.apply("a1", { configOptions: { effort: "high" } });
+    expect(calls.queues).toHaveLength(1);
+  });
+
+  /** TEST_SCENARIO: An agent that has booted on a runtime without Model Router refuses model changes with a clear image-update error. */
+  it("refuses model changes on a booted runtime without Model Router", async () => {
     const { service, calls } = makeService({
       capabilities: CARRIES_CODEX,
-      granted: [
-        { id: "lite", type: "ibm-litellm" },
-        { id: "oai", type: "openai" },
-      ],
+      granted: [{ id: "oai", type: "openai" }],
     });
     await expect(
       service.rememberSessionPair("a1", "chat", {
         harness: "codex",
-        provider: "lite",
-        model: "x",
+        provider: "oai",
+        model: "gpt-5",
       }),
-    ).rejects.toThrow(/cannot run on that provider/);
-    await service.rememberSessionPair("a1", "chat", {
-      harness: "codex",
-      provider: "oai",
-      model: "gpt-5",
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "update this agent's image to change models",
     });
-    expect(calls.pairs).toEqual([
-      { harness: "codex", provider: "oai", model: "gpt-5" },
-    ]);
+    expect(calls.pairs).toEqual([]);
   });
 });
 
@@ -331,13 +340,6 @@ describe("harness-config service", () => {
     expect(calls.enqueues).toHaveLength(0);
   });
 
-  it("rejects settled for an agent the caller doesn't own", async () => {
-    const { service } = makeService({ owned: false });
-    await expect(service.settled("a1")).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
-  });
-
   it("status maps the agent's advertised harnessConfig capability", async () => {
     expect(
       await makeService({
@@ -424,30 +426,6 @@ describe("harnessConfigSupported", () => {
     expect(harnessConfigSupported({ contributions: [], events: [] })).toBe(
       false,
     );
-  });
-});
-
-describe("sessionModelChoices", () => {
-  const capabilities = {
-    sessionModel: true,
-    harnessConfigCatalog: {
-      options: [
-        {
-          id: "model",
-          name: "Model",
-          category: "model",
-          choices: [{ value: "sonnet", name: "Sonnet" }],
-        },
-      ],
-    },
-  };
-
-  // TEST_SCENARIO: an agent on a gateway such as LiteLLM lists its real models only through discovery, so a one-time task must accept what the Config panel offers rather than the static tiers alone.
-  it("offers the discovered models when the provider listed any", () => {
-    expect(
-      sessionModelChoices(capabilities, [{ value: "claude/haiku-x" }]),
-    ).toEqual(["claude/haiku-x"]);
-    expect(sessionModelChoices(capabilities, null)).toEqual(["sonnet"]);
   });
 });
 

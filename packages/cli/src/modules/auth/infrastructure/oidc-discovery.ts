@@ -16,6 +16,7 @@ export interface OidcDiscovery {
 const TIMEOUT_MS = 5000;
 
 const oidcDiscoverySchema = z.object({
+  issuer: z.string().min(1),
   token_endpoint: z.string().min(1),
   revocation_endpoint: z.string().min(1),
   device_authorization_endpoint: z.string().min(1).optional(),
@@ -28,7 +29,10 @@ export function createOidcDiscovery(): OidcDiscovery {
 
       let res: Response;
       try {
-        res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+        res = await fetch(url, {
+          redirect: "error",
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
       } catch (e) {
         return err({
           kind: "oidc-discovery",
@@ -62,6 +66,14 @@ export function createOidcDiscovery(): OidcDiscovery {
           kind: "oidc-discovery",
           code: "malformed-response",
           message: zodIssuesMessage(parsed.error),
+        });
+      }
+
+      if (parsed.data.issuer !== issuer) {
+        return err({
+          kind: "oidc-discovery",
+          code: "issuer-mismatch",
+          message: `${url} names an issuer other than ${issuer}`,
         });
       }
 

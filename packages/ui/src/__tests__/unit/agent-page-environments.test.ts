@@ -100,7 +100,7 @@ vi.mock("../../modules/sandboxes/components/sandbox-home-header.js", () => ({
 vi.mock("../../modules/sandboxes/components/agent-config-sections.js", () => ({
   AgentModelSettingsSection: () => null,
 }));
-vi.mock("../../modules/metrics/components/sandbox-usage-section.js", () => ({
+vi.mock("../../modules/spend/components/sandbox-usage-section.js", () => ({
   SandboxUsageSection: () => null,
 }));
 

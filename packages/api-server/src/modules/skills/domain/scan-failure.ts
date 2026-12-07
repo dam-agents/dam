@@ -38,7 +38,13 @@ const COPY: Record<ScanFailureCode, Omit<ScanFailure, "code">> = {
   source_too_large: {
     title: "This source is too large to scan",
     detail:
-      "The whole repository archive is read to scan a source, and this one is past a limit: 50 MB downloaded, 200 MB unpacked, 20,000 entries, or far more expanded than downloaded. Use a smaller repository.",
+      "The whole repository archive is read to scan a source, and this one is past a limit: 50 MB downloaded, 200 MB unpacked, 20,000 entries, more read across nested skills than the unpacked limit, or far more expanded than downloaded. Use a smaller repository.",
+  },
+  source_has_links: {
+    title: "This source has a linked file",
+    detail:
+      "A skill's SKILL.md, or another file in the repository archive, is a link to another file, and a scan reads no links. " +
+      "Replace the link with a regular file, then re-scan.",
   },
   other: {
     title: "Can't load skills from this source",

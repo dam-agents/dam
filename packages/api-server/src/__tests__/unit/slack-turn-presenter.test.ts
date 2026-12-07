@@ -155,6 +155,37 @@ describe("turn presenter — status arc", () => {
   });
 
   /**
+   * TEST_SCENARIO: a status write and the clear at the end both fail with
+   * Slack's own sentence beside a code the platform knows. The debug lines name
+   * the step and that code, never the sentence.
+   */
+  it("keeps Slack's text out of a failed status line", async () => {
+    const failure = () =>
+      Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "invalid_arguments" },
+      });
+    const declared: string[] = [];
+    configureLogger({ level: "debug", write: (line) => declared.push(line) });
+    const gw = spyGateway({
+      setStatus: vi.fn(async () => {
+        throw failure();
+      }),
+    });
+    const p = createTurnPresenter(gw, baseOpts);
+
+    p.setThinking();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await p.clearStatus();
+    configureLogger({ level: "error", write: () => {} });
+
+    const log = declared.join("");
+    expect(log).toContain("slack.status.failed");
+    expect(log).toContain("slack status clear errored");
+    expect(log).toContain('"code":"invalid_arguments"');
+    expect(log).not.toContain("provider-marker");
+  });
+
+  /**
    * TEST_SCENARIO: A status write fails during the turn, for example on a
    * network error, and the presenter stops updating the status. The turn
    * still clears it when it ends: a session left in `processing` keeps its

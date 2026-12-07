@@ -1,23 +1,16 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, beforeEach } from "vitest";
 import { slackThreadKey, type AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import type { ChannelTurnOpening } from "../../core/turn-attendance.js";
 import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
+import type { SendPromptOpts } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import {
-  EventType,
-  type ChannelTurnRelayed,
-  type DomainEvent,
-} from "../../events.js";
+import { EventType, type ChannelTurnRelayed } from "../../events.js";
 import { AgentWakeTimeoutError } from "../../modules/agents/index.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
-
-const OWNER = "kc|owner-1";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 const STRANGER = "U-STRANGER";
 const signed = (t: string) => `:robot_face: *agent-1*\n\n${t}`;
 
@@ -42,8 +35,6 @@ function harness(opts: {
   ensureReady?: AgentsService["ensureReady"];
   wakePatienceMs?: number;
 }) {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const prompts: Array<string | ContentBlock[]> = [];
   const nudges: Array<string | ContentBlock[]> = [];
   const sendOpts: SendPromptOpts[] = [];
@@ -64,76 +55,53 @@ function harness(opts: {
           },
         ]
       : [];
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (prompt, o) => {
-      o.onSession?.("sess-ambient");
-      if (String(prompt).includes("<turn-undelivered>")) {
-        nudges.push(prompt);
-        return "nudged";
-      }
-      prompts.push(prompt);
-      sendOpts.push(o);
-      return opts.respond ? await opts.respond(prompt) : "the answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
   const agents = {
     ensureReady: opts.ensureReady ?? (async () => {}),
   } as unknown as AgentsService;
 
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => opts.linkedSub ?? null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () =>
-        toRoster(
-          opts.resolveBinding ? await opts.resolveBinding() : opts.binding,
-        ),
-      resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async (
-      agentId: string,
-      channelId: string,
-      ambient: boolean,
-    ) => {
-      ambientCalls.push({ agentId, channelId, ambient });
-    },
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async (sub) => opts.termsAccepted?.(sub) ?? true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: {
-      ...stubTurnAttendance(),
-      openChannelTurn: (_agentId, turn) => {
-        openedTurns.push(turn);
-        return () => {};
+  const { gw, events, worker, settled } = slackWorkerHarness({
+    linkedSub: opts.linkedSub ?? undefined,
+    makeAcp: (base) => ({
+      ...base,
+      sendPrompt: async (prompt, o) => {
+        o.onSession?.("sess-ambient");
+        if (String(prompt).includes("<turn-undelivered>")) {
+          nudges.push(prompt);
+          return "nudged";
+        }
+        prompts.push(prompt);
+        sendOpts.push(o);
+        return opts.respond ? await opts.respond(prompt) : "the answer";
       },
-    },
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
-    settleMs: 0,
-    wakeWait: {
-      patienceMs: opts.wakePatienceMs ?? 60_000,
-      sleep: async () => {},
+    }),
+    deps: {
+      agents: () => agents,
+      channelRegistry: {
+        resolveSlackBindings: async () =>
+          toRoster(
+            opts.resolveBinding ? await opts.resolveBinding() : opts.binding,
+          ),
+        resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
+      } as never,
+      setSlackChannelAmbient: async (
+        agentId: string,
+        channelId: string,
+        ambient: boolean,
+      ) => {
+        ambientCalls.push({ agentId, channelId, ambient });
+      },
+      isTermsAccepted: async (sub) => opts.termsAccepted?.(sub) ?? true,
+      attendance: {
+        ...stubTurnAttendance(),
+        openChannelTurn: (_agentId, turn) => {
+          openedTurns.push(turn);
+          return () => {};
+        },
+      },
+      wakeWait: {
+        patienceMs: opts.wakePatienceMs ?? 60_000,
+        sleep: async () => {},
+      },
     },
   });
 
@@ -176,10 +144,7 @@ function harness(opts: {
       return gw.fireCommand({ text, userId, channelId: "C1" });
     },
     async settled(done: () => boolean) {
-      for (let i = 0; i < 100 && !done(); i++) {
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      expect(done()).toBe(true);
+      expect(await settled(done)).toBe(true);
     },
     messages: () => gw.readOutbound().filter((r) => r.kind === "message"),
     reactions: () => gw.readOutbound().filter((r) => r.kind === "reaction"),

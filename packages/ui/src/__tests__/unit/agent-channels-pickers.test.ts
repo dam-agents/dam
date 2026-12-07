@@ -80,6 +80,7 @@ vi.mock(
   async (importOriginal) => ({
     ...(await importOriginal<typeof HarnessConfig>()),
     useHarnessConfigStatus: () => ({ data: undefined }),
+    useResolvedHarnessConfig: () => ({ hasRun: false }),
   }),
 );
 vi.mock("../../modules/profiles/api/queries.js", async (importOriginal) => ({

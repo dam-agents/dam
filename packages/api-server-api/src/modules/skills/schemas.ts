@@ -50,6 +50,7 @@ const scanFailureCodes = [
   "source_path_not_found",
   "source_path_empty",
   "source_too_large",
+  "source_has_links",
   "other",
 ] as const;
 
@@ -248,10 +249,6 @@ export const skillApplyBatchInputSchema = z
       message: `one batch carries at most ${MAX_SKILL_BATCH_ENTRIES} skills, install and uninstall combined`,
     },
   );
-
-export const skillListLocalInputSchema = z.object({
-  agentId: z.string().min(1),
-});
 
 export const skillStateInputSchema = z.object({
   agentId: z.string().min(1),

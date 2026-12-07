@@ -178,6 +178,7 @@ function makeRepoFake(initial: Connection) {
       rows.delete(id);
     },
     grant: async () => {},
+    grantSet: async () => {},
     revoke: async () => {},
     setPreferred: async () => {},
     listAgentGrants: async () => [],
@@ -260,6 +261,11 @@ function makeService(
     s3CredentialProbe: {
       probe: async () => {
         throw new Error("Unexpected dependency: s3CredentialProbe");
+      },
+    },
+    providerModelCatalog: {
+      read: async () => {
+        throw new Error("Unexpected dependency: providerModelCatalog");
       },
     },
     providerBalance: {
@@ -408,7 +414,7 @@ describe("GitHub user token scoping — engine", () => {
         permissions: { issues: "read" },
         repositorySelection: "all",
         repositories: [],
-        repositoriesUnavailable: '404 {"message":"Not Found"}',
+        repositoriesUnavailable: "HTTP 404",
       },
     ]);
   });

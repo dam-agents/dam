@@ -1,5 +1,5 @@
 export type { AppRouter } from "./router.js";
-export type { AgentActing, ApiContext, UserIdentity } from "./context.js";
+export type { ApiContext, UserIdentity } from "./context.js";
 
 export { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 
@@ -22,13 +22,10 @@ export type {
   TemplateHarness,
   TemplateSpec,
   TemplatesService,
-  Resources,
 } from "./modules/templates/types.js";
 
 export type {
   SlackChannelChoiceView,
-  SlackChannelChoicesView,
-  SlackDmBridgeState,
   SlackDmConnectView,
   SlackDmDisconnectView,
   SlackDmStatusView,
@@ -51,12 +48,8 @@ export {
   type ChildEgressRule,
   spawnInvocationRequestSchema,
   spawnScriptInvocationRequestSchema,
-  MAX_STOP_REASON_CHARS,
   stopReasonSchema,
   stopInvocationRequestSchema,
-  MAX_OWNER_ANSWER_CHARS,
-  MAX_OWNER_OPTIONS,
-  ownerAnswerSchema,
   ownerQuestionInputSchema,
   invocationOutputStreamSchema,
   INVOCATION_OUTPUT_STREAMS,
@@ -68,11 +61,8 @@ export { delegationTitle } from "./modules/invocations/delegation-title.js";
 export {
   MAX_SCRIPT_OUTPUT_BYTES,
   SCRIPT_FAILURE_MAX_CHARS,
-  scriptReportInputSchema,
   type InvocationScriptReports,
   type ScriptReportInput,
-  type ScriptReportResult,
-  type ScriptUploadsResult,
 } from "./modules/invocations/harness.js";
 export type {
   SpawnInvocationRequest,
@@ -94,7 +84,6 @@ export type {
   KeptSubAgent,
   DelegationAnswer,
   DelegationNode,
-  DelegationQuestion,
   DelegationStopped,
   OwnerQuestion,
   OwnerQuestionInput,
@@ -132,7 +121,6 @@ export type {
   DiscoverySource,
   HarnessBinding,
   HarnessOffer,
-  MetadataSource,
   ModelDialect,
   ModelDiscovery,
   ModelDiscoveryOutcome,
@@ -143,11 +131,9 @@ export type {
   OwnerModelCatalogView,
   PriceTable,
   PriceTableEntry,
-  ProviderCatalogModel,
   ProviderCatalogView,
   ProviderListingSpec,
   ProviderListingStatus,
-  ProviderModelInfo,
 } from "./modules/model-catalog/index.js";
 
 export type {
@@ -203,7 +189,6 @@ export type {
   ConnectSlackResult,
   BindSlackChannelResult,
   BindTelegramChatResult,
-  ListTelegramChatsResult,
   UnbindTelegramChatResult,
   SlackBindingModes,
   SlackChannel,
@@ -215,9 +200,6 @@ export type {
   RuntimeFleetAgent,
   AgentAccess,
   AgentWithAccess,
-  AgentListScope,
-  SetAgentEditorsResult,
-  LeaveAgentResult,
   ChildInheritance,
   ChildEgressRuleSeed,
 } from "./modules/agents/types.js";
@@ -226,14 +208,9 @@ export {
   agentCreateInputSchema,
   avatarSchema,
   agentKindSchema,
-  agentPatchSchema,
   agentUpdateInputSchema,
 } from "./modules/agents/schemas.js";
-export type {
-  AgentSetup,
-  AgentSetupResources,
-  AgentSetupSeed,
-} from "./modules/agents/setup.js";
+export type { AgentSetup, AgentSetupSeed } from "./modules/agents/setup.js";
 export {
   AGENT_UNREACHABLE,
   type AgentUnreachableBody,
@@ -243,17 +220,9 @@ export {
   TELEMETRY_IDENTITY_ENV,
   TerminationCode,
 } from "./modules/agents/types.js";
-export {
-  listedAgents,
-  toAgentView,
-  toListedAgentView,
-} from "./modules/agents/view.js";
+export { listedAgents, toAgentView } from "./modules/agents/view.js";
 export { editorEmailOf } from "./modules/agents/editor-email.js";
-export {
-  agentPageUrl,
-  SANDBOX_SECTIONS,
-  type SandboxSection,
-} from "./modules/agents/agent-page.js";
+export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
 export {
   AGENT_PERMISSIONS,
   type AgentPermission,
@@ -271,8 +240,6 @@ export {
 export {
   LOGIN_TESTIMONIAL_LIMITS,
   LOGIN_TESTIMONIALS_MAX,
-  loginTestimonialInputSchema,
-  loginTestimonialPhotoIdSchema,
   loginTestimonialsSaveInputSchema,
 } from "./modules/login-testimonials/schemas.js";
 export type {
@@ -314,9 +281,6 @@ export {
   SPEND_SESSIONS_MAX,
   SPEND_SUB_AGENTS_MAX,
   SPEND_SUB_AGENTS_PAGE,
-  SPEND_CALLS_MAX,
-  spendAtWindowSchema,
-  spendCallsInputSchema,
   spendCeilingSetInputSchema,
   spendCeilingUsdTextSchema,
   spendCeilingUserSchema,
@@ -340,8 +304,6 @@ export {
 } from "./modules/spend/turn-windows.js";
 export {
   HARNESS_CALL_COSTS_MAX,
-  harnessCallCostsInputSchema,
-  type HarnessCallCostsInput,
   type SpendCallCostReader,
 } from "./modules/spend/harness.js";
 export type {
@@ -381,7 +343,6 @@ export type {
   SubAgentSpendRow,
   SpendStatus,
   SpendStatusInput,
-  SpendStopped,
   SpendStoppedAgent,
   SpendStoppedLimit,
   SpendTotal,
@@ -453,7 +414,6 @@ export {
   onboardingStepSchema,
   starterKitApplyInputSchema,
   starterKitApplyToAgentInputSchema,
-  starterKitCatalogEntrySchema,
   starterKitCatalogSchema,
   starterKitEgressRuleSchema,
   starterKitScheduleOverrideSchema,
@@ -466,16 +426,11 @@ export { requirementAccepts } from "./modules/starter-kits/types.js";
 export { resolveKitSchedulePrecheck } from "./modules/starter-kits/types.js";
 export type {
   KbShareCreateInput,
-  KbShareDefaults,
   KbSharePublishState,
   KbShareRefreshInput,
-  KbShareResolveInput,
-  KbShareResolveResult,
-  KbShareSetNameInput,
   KbShareStringResult,
   KbSharesService,
   KbShareView,
-  KbShareWorkspaceListing,
 } from "./modules/kb-shares/types.js";
 export {
   KB_SHARE_STRING_PREFIX,
@@ -495,13 +450,10 @@ export type {
   ArtifactUpdateInput,
   ArtifactSharingInput,
   FolderUpdateInput,
-  ArtifactUploadTicket,
   ArtifactLibraryService,
-  ArtifactTouch,
   ArtifactTouchService,
   ArtifactCallAgentApiInput,
   ArtifactCallAgentApiResult,
-  ArtifactSendPromptInput,
   ArtifactSendPromptResult,
   ArtifactPromptChoiceInput,
   ArtifactPromptChoiceRow,
@@ -528,7 +480,6 @@ export {
   type ArtifactWhoamiResponseMessage,
 } from "./modules/artifact-library/prompt.js";
 export {
-  ARTIFACT_ICON_MAX_LENGTH,
   ARTIFACT_ICON_RULE,
   artifactIconDataUrl,
   artifactIconSvg,
@@ -540,7 +491,6 @@ export {
   artifactSharingInputSchema,
   viewerEmailSchema,
   ARTIFACT_TITLE_MAX_LENGTH,
-  artifactIconSchema,
   INLINE_CONTENT_MAX_BYTES,
   ARTIFACT_TOUCH_MARKER_VERSION,
   artifactTouchPayloadSchema,
@@ -553,7 +503,6 @@ export {
 } from "./modules/artifact-library/types.js";
 export type {
   FeatureId,
-  FeatureEntry,
   FeatureFlags,
   FeatureLevel,
   FeatureMode,
@@ -562,7 +511,6 @@ export type {
 } from "./modules/features/types.js";
 export {
   featureIdSchema,
-  featureLevelSchema,
   featureModeSchema,
 } from "./modules/features/schemas.js";
 export {
@@ -572,22 +520,16 @@ export {
   hiddenHarnessesFor,
 } from "./modules/features/modes.js";
 export type {
-  AssistantFirstResult,
   AssistantFirstResultInput,
   AssistantState,
   AssistantsService,
   FirstResultKind,
 } from "./modules/assistants/types.js";
+export { firstResultKindSchema } from "./modules/assistants/schemas.js";
 export {
-  assistantFirstResultInputSchema,
-  firstResultKindSchema,
-} from "./modules/assistants/schemas.js";
-export {
-  ASSISTANT_IDEAS,
   ASSISTANT_LEARN_LINE,
   ASSISTANT_ONBOARDING_RULES,
   type AssistantIdea,
-  type AssistantNames,
   assistantGreetingOpening,
   assistantIdeas,
   assistantInstructions,
@@ -621,7 +563,7 @@ export {
   localDateTimeIn,
   onceState,
 } from "./modules/schedules/once.js";
-export type { LocalDateTime, OnceState } from "./modules/schedules/once.js";
+export type { OnceState } from "./modules/schedules/once.js";
 export {
   ALL_DAYS,
   buildRRule,
@@ -739,9 +681,7 @@ export type {
   ProfilesService,
   ProfileWithUsage,
   NewAgentDefaultView,
-  ProfileUsage,
   ProfileCreateInput,
-  ProfileUpdateInput,
 } from "./modules/profiles/types.js";
 export { PROFILE_NAME_MAX_LENGTH } from "./modules/profiles/schemas.js";
 
@@ -769,7 +709,6 @@ export {
   agentTelemetryInputSchema,
 } from "./modules/metrics/schemas.js";
 export {
-  AGENT_METRICS_MAX_HOURS,
   AGENT_TELEMETRY_DEFAULT_DAYS,
   AGENT_TELEMETRY_MAX_DAYS,
   AGENT_TELEMETRY_MAX_LIMIT,
@@ -781,13 +720,6 @@ export type {
   MetricsService,
   MetricsQuery,
   MetricsOverview,
-  TokenSpendByModel,
-  TokenSpendByProvider,
-  SpendByAgent,
-  SpendByDay,
-  SpendBySessionType,
-  SpendCategory,
-  SessionRuntime,
   CallContext,
 } from "./modules/metrics/types.js";
 
@@ -831,10 +763,7 @@ export type {
   SecretRequestView,
   SecretRequestsService,
 } from "./modules/connections/types.js";
-export {
-  CREDENTIAL_EXPIRES_SOON_MS,
-  credentialExpiresSoon,
-} from "./modules/connections/credential-expiry.js";
+export { credentialExpiresSoon } from "./modules/connections/credential-expiry.js";
 export {
   authConfig as connectionAuthConfigSchema,
   connectionToolAccessRecord as connectionToolAccessRecordSchema,
@@ -842,7 +771,6 @@ export {
   toolRule as toolRuleSchema,
   grantToolAccess as grantToolAccessSchema,
   grantScope as grantScopeSchema,
-  derivedCredential as derivedCredentialSchema,
   providerKeyCheck as providerKeyCheckSchema,
   credentialCheck as credentialCheckSchema,
 } from "./modules/connections/types.js";
@@ -850,6 +778,7 @@ export {
   CONNECTION_ENV_NAME_HINT,
   CONNECTION_ENV_NAME_RE,
   connectionCreateInputSchema,
+  connectionDiscoverMcpInputSchema,
   connectionHeaderNameSchema,
   connectionNameSchema,
   isGatewayHostname,
@@ -875,7 +804,6 @@ export {
   slackThreadKey,
 } from "./modules/sessions/types.js";
 export type {
-  AttentionDismissal,
   AttentionItem,
   AttentionList,
   AttentionListCursor,
@@ -907,9 +835,7 @@ export type {
   SecurityChecksService,
 } from "./modules/security-checks/types.js";
 export {
-  SECURITY_CHECK_MAX_PROBLEMS,
   SECURITY_CHECK_PROBLEM_MAX_LENGTH,
-  securityCheckLevelSchema,
   securityCheckReportInputSchema,
 } from "./modules/security-checks/schemas.js";
 export type { SessionCategory, SessionView } from "./modules/sessions/types.js";
@@ -932,7 +858,6 @@ export {
   DEFAULT_RECONNECT_POLICY,
   RECONNECT_BACKOFF_MS,
   RECONNECT_GIVE_UP_MS,
-  describeTerminalDrop,
   nextReconnectDelay,
   planReconnect,
   terminalDropRetries,
@@ -995,8 +920,6 @@ export type {
   OwnerRoute,
   RefusedIn,
   SpendLimitPayload,
-  EgressProposalPayload,
-  WebSearchPayload,
   McpToolCallPayload,
   SlackPostPayload,
   AcpPermissionOption,
@@ -1017,12 +940,8 @@ export {
   messageVerb,
   placeOf,
   targetName,
-  threadPlace,
 } from "./modules/approvals/tool-call-titles.js";
-export {
-  EGRESS_PROPOSAL_REASON_MAX,
-  egressProposalInputSchema,
-} from "./modules/approvals/schemas.js";
+export { egressProposalInputSchema } from "./modules/approvals/schemas.js";
 export type { EgressProposalInput } from "./modules/approvals/schemas.js";
 export {
   acpNativeRowId,
@@ -1085,7 +1004,6 @@ export type {
   WebSearchStateView,
   WebSearchVerdict,
 } from "./modules/web-search/types.js";
-export { webSearchVerdictSchema } from "./modules/web-search/schemas.js";
 export {
   WEB_SEARCH_FOLLOW_UP_QUERIES,
   WEB_SEARCH_HARNESSES_COVERED,
@@ -1169,7 +1087,6 @@ export {
 export type {
   JsonRpcFrame,
   JsonRpcId,
-  JsonRpcNotification,
   JsonRpcRequest,
   JsonRpcResponse,
   PlatformTurnEndedParams,
@@ -1193,7 +1110,6 @@ export type {
   PlatformUpdateQueuedParams,
   PlatformRewriteFromParams,
   SessionSteering,
-  SteerRequestParams,
 } from "./modules/acp/types.js";
 
 export { brandSchema } from "./modules/brand/types.js";
@@ -1311,7 +1227,6 @@ export type {
   TelemetryTurnsQuery,
   TelemetryTurnQuery,
   TelemetryInvocationTurnsQuery,
-  TelemetryLogsQuery,
   TelemetryExportSignal,
   TurnSummary,
   TurnGrouping,
@@ -1322,7 +1237,6 @@ export type {
   TelemetryTurnsResult,
   TelemetryTurnResult,
   TelemetryInvocationTurnsResult,
-  TelemetryLogsResult,
 } from "./modules/telemetry/types.js";
 
 export {
@@ -1338,27 +1252,16 @@ export {
   drainInputSchema,
   reportFencedInputSchema,
   MAX_JOB_OUTPUT_BYTES,
-  PAYLOAD_ENVELOPE_BYTES,
-  SATELLITE_FILE_ERRNOS,
-  SATELLITE_FILE_MAX_DATA_CHARS,
-  SATELLITE_FILE_MAX_PATH,
   SATELLITE_FILE_MAX_READDIR,
-  SATELLITE_FILE_MAX_READ_BYTES,
-  SATELLITE_FILE_MAX_RESULT_BYTES,
   SATELLITE_IMAGE_MIME_TYPES,
   escapedTextBytes,
   fileResultInputSchema,
   formatJobRef,
-  isBase64,
   reportInputSchema,
-  satelliteFileErrnoSchema,
   satelliteFileOpMutates,
   satelliteFileOpSchema,
-  satelliteFilesSchema,
   satelliteImageOf,
-  satelliteKindSchema,
   satelliteConnectInputSchema,
-  satelliteImageSchema,
   satelliteImagesSchema,
   satelliteNameSchema,
   storedPayloadBytes,
@@ -1373,7 +1276,6 @@ export type {
 } from "./modules/satellites/schemas.js";
 export type {
   CallWorkItem,
-  CancelWorkItem,
   ClaimInput,
   FileResultInput,
   FileWorkItem,

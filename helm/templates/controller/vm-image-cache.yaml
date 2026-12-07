@@ -148,56 +148,11 @@ spec:
               mountPath: /etc/vm-image-cache/pull-secrets
               readOnly: true
             {{- end }}
-        {{- if $cache.legacyPath }}
-        {{- /*
-        The window an upgrade that moves the cache directory needs. The rollout
-        holds back a runner whose owner has a busy agent — up to
-        `runner.rollout.idleWait`, a day by default — and that runner goes on
-        mounting the directory the release before this one gave it, and dials
-        the socket inside it. This service answers on that socket from that
-        directory, so such a runner keeps booting the trees it holds and
-        fetching the ones it does not, until the roll reaches it and
-        `imageCache.legacyPath` comes out.
-        No `--images`: this one pins nothing, so the window costs a second
-        service over the old trees rather than a second copy of the harness
-        images. It needs none of the pull Secrets either, which preload alone
-        reads.
-        */}}
-        - name: vm-image-cache-legacy
-          image: {{ include "platform.vmRunner.image" $ | quote }}
-          imagePullPolicy: {{ $v.runner.image.pullPolicy | default "IfNotPresent" }}
-          command: ["vm-image-cache"]
-          args:
-            - --image-dir=/var/lib/platform/images-legacy
-            - --socket=/var/lib/platform/images-legacy/.cache.sock
-            - --image-budget={{ $cache.budget }}
-            - --min-free-percent={{ $cache.minFreePercent }}
-            - --interval={{ $cache.preloadInterval }}
-            {{- if .Values.openshift.enabled }}
-            - --selinux-label=system_u:object_r:container_file_t:s0
-            {{- end }}
-          readinessProbe:
-            exec:
-              command: ["test", "-S", "/var/lib/platform/images-legacy/.cache.sock"]
-          securityContext:
-            {{- include "platform.vmImageCache.securityContext" . | nindent 12 }}
-          resources:
-            {{- toYaml $cache.resources | nindent 12 }}
-          volumeMounts:
-            - name: image-cache-legacy
-              mountPath: /var/lib/platform/images-legacy
-        {{- end }}
       volumes:
         - name: image-cache
           hostPath:
             path: {{ include "platform.vmImageCache.dir" . }}
             type: DirectoryOrCreate
-        {{- if $cache.legacyPath }}
-        - name: image-cache-legacy
-          hostPath:
-            path: {{ $cache.legacyPath }}
-            type: DirectoryOrCreate
-        {{- end }}
         {{- if $pullSecrets }}
         {{- /*
         One directory per Secret, numbered in list order so the service tries

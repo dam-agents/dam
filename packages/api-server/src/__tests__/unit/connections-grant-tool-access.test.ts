@@ -48,7 +48,11 @@ function harness(
     lock?: XactLock;
     children?: Record<string, string[]>;
     subsetChildren?: Record<string, string[]>;
-    fanOutApply?: (agentId: string) => Promise<void>;
+    grantSetFails?: (connectionId: string) => boolean;
+    fanOutApply?: (
+      agentId: string,
+      ownedSourceIds: ReadonlySet<string>,
+    ) => Promise<void>;
     fanOutPublish?: (agentId: string) => Promise<void>;
     fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
   } = {},
@@ -66,6 +70,7 @@ function harness(
     ...(opts.ownerId ? { ownerId: opts.ownerId } : {}),
     ...(opts.store ? { store: opts.store } : {}),
     ...(opts.lock ? { lock: opts.lock } : {}),
+    ...(opts.grantSetFails ? { grantSetFails: opts.grantSetFails } : {}),
     ...(opts.fanOutApply ? { fanOutApply: opts.fanOutApply } : {}),
     ...(opts.fanOutPublish ? { fanOutPublish: opts.fanOutPublish } : {}),
     ...(opts.fanOutProject ? { fanOutProject: opts.fanOutProject } : {}),
@@ -90,6 +95,31 @@ async function connectNotes(h: Harness): Promise<Connection> {
     value: "notes-key",
   });
   return h.rows.get(id)!;
+}
+
+function credentialedMcp(id: string): Connection {
+  return {
+    id,
+    ownerId: "owner",
+    templateId: "custom-mcp-none",
+    name: id,
+    inputs: {},
+    auth: {
+      kind: "header",
+      valueRef: { storeId: "test", path: `secret-of-${id}`, field: "value" },
+      headerName: "Authorization",
+      valueFormat: "Bearer {value}",
+    },
+    contributions: [
+      {
+        kind: "egress-inject",
+        host: "made.example.com",
+        headerName: "Authorization",
+        valueFormat: "Bearer {value}",
+      },
+      { kind: "mcp-entry", name: id, url: "https://made.example.com/mcp" },
+    ],
+  } as unknown as Connection;
 }
 
 async function connectSlack(h: Harness): Promise<Connection> {
@@ -358,6 +388,91 @@ describe("revoking a grant", () => {
     expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
     expect(published).toEqual([{ agentId: "agent-1", stillHeld: false }]);
   });
+});
+
+// TEST_SCENARIO: the second Connection of a set fails to be written. The rows of one set are written together, so neither lands, and the grants the Agent already held stay as they were.
+it("grants nothing when one grant of the set fails", async () => {
+  let failing: string | null = null;
+  const h = harness({ grantSetFails: (id) => id === failing });
+  const notes = await connectNotes(h);
+  const slack = await connectSlack(h);
+  await h.svc.setAgentConnections("agent-2", [notes.id]);
+  await h.svc.setGrantToolAccess({
+    agentId: "agent-2",
+    connectionId: notes.id,
+    access: ALLOW_ALL,
+  });
+  failing = slack.id;
+  await expect(
+    h.svc.setAgentConnections("agent-1", [notes.id, slack.id]),
+  ).rejects.toThrow(/grant failed/);
+  expect(h.grants.has(`${notes.id}|agent-1`)).toBe(false);
+  expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+  expect(h.grantAccess.get(`${notes.id}|agent-2`)).toEqual(ALLOW_ALL);
+});
+
+// TEST_SCENARIO: a Connection the owner makes while the set is written is granted to the Agent and taken away again by the same write. The owner's Connections the egress sync reads come from inside the lock, so the sync removes that Connection's derived allow rule rather than skipping it as a Connection the owner no longer has.
+it("tells the egress sync about a Connection made while the set was written", async () => {
+  const store = newConnectionsStore();
+  let appear: { row: Connection; grant: string } | null = null;
+  const lock: XactLock = async (key, fn) => {
+    if (appear && key === "agent:connections:agent-1") {
+      store.rows.set(appear.row.id, appear.row);
+      store.grants.add(appear.grant);
+      appear = null;
+    }
+    return fn();
+  };
+  let ownedSourceIds: ReadonlySet<string> = new Set();
+  const h = harness({
+    store,
+    lock,
+    fanOutApply: async (agentId, owned) => {
+      if (agentId === "agent-1") ownedSourceIds = owned;
+    },
+  });
+  const notes = await connectNotes(h);
+  await h.svc.setAgentConnections("agent-1", [notes.id]);
+  const made = await h.svc.createFromTemplate({
+    templateId: "custom-mcp-none",
+    authKind: "none",
+    name: "my-made",
+    url: "https://made.example.com/mcp",
+    headerName: "X-Api-Key",
+    value: "made-key",
+  });
+  appear = {
+    row: store.rows.get(made)!,
+    grant: `${made}|agent-1`,
+  };
+  store.rows.delete(made);
+  ownedSourceIds = new Set();
+
+  await h.svc.setAgentConnections("agent-1", [notes.id]);
+  expect(ownedSourceIds.has(made)).toBe(true);
+  expect(h.grants.has(`${made}|agent-1`)).toBe(false);
+});
+
+// TEST_SCENARIO: the owner makes a Connection and the set keeps it while the write runs, so the Connection is in the set but was not in the owner's Connections the set read before its lock. The set must grant it rather than refuse it as one the owner does not have.
+it("grants a Connection made while the set was written", async () => {
+  const store = newConnectionsStore();
+  let appear: { row: Connection; grant: string } | null = null;
+  const lock: XactLock = async (key, fn) => {
+    if (appear && key === "agent:connections:agent-1") {
+      store.rows.set(appear.row.id, appear.row);
+      appear = null;
+    }
+    return fn();
+  };
+  const h = harness({ store, lock });
+  const notes = await connectNotes(h);
+  const made = "conn-made";
+  appear = { row: credentialedMcp(made), grant: `${made}|agent-1` };
+
+  await h.svc.setAgentConnections("agent-1", [notes.id, made]);
+  expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
+  expect(h.grants.has(`${made}|agent-1`)).toBe(true);
+  expect(h.grantAccess.get(`${made}|agent-1`)).toEqual(ASK_WRITES);
 });
 
 describe("the tool access a new grant starts with", () => {

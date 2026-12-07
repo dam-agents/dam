@@ -8,7 +8,6 @@
   },
   "dependencies": {
     "@ibm/plex": "^6.4.1",
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "keycloakify": "^11.16.4",
     "react": "^19.3.1",

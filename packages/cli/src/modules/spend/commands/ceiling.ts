@@ -6,19 +6,17 @@ import {
   type SpendCeilingList,
   type SpendCeilingUser,
 } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { SpendService } from "../services/spend-service.js";
 
-interface CeilingDeps {
-  compatService: CompatService;
-  configService: ConfigService;
-  createSpendService: (host: string) => SpendService;
-}
+type CeilingDeps = TrpcCommandDeps;
 
 interface CeilingOptions {
   user?: string;
@@ -81,7 +79,9 @@ async function saveCeiling(
   if (!input.success) {
     fail(input.error.issues[0]?.message ?? "invalid spend ceiling");
   }
-  const saved = await deps.createSpendService(host).setCeiling(input.data);
+  const saved = await trpcCall(() =>
+    deps.buildTrpc(host).spend.ceilings.set.mutate(input.data),
+  );
   exitOnServiceError(saved, host);
   return saved.value;
 }
@@ -98,7 +98,9 @@ function buildListCommand(deps: CeilingDeps): Command {
     .option("--json", "emit the default and the ceilings as JSON")
     .action(async (opts: CeilingOptions) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const list = await deps.createSpendService(host).listCeilings();
+      const list = await trpcCall(() =>
+        deps.buildTrpc(host).spend.ceilings.list.query(),
+      );
       exitOnServiceError(list, host);
       return writeStdoutAndExit(
         opts.json ? `${JSON.stringify(list.value)}\n` : renderList(list.value),
@@ -163,7 +165,9 @@ function buildClearCommand(deps: CeilingDeps): Command {
           EXIT_SUCCESS,
         );
       }
-      const list = await deps.createSpendService(host).listCeilings();
+      const list = await trpcCall(() =>
+        deps.buildTrpc(host).spend.ceilings.list.query(),
+      );
       exitOnServiceError(list, host);
       const who = opts.user ?? "";
       return writeStdoutAndExit(

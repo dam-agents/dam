@@ -34,6 +34,33 @@ describe("wakeFailureUserCopy for a start failure", () => {
     expect(copy).not.toContain("crashed");
   });
 
+  // TEST_SCENARIO: a node cache with no room and a runner with no port free are
+  // TEST_SCENARIO: the node's shortage, not the owner's memory, so the reader is
+  // TEST_SCENARIO: sent to an admin and never told the owner's agents are full.
+  it("sends a reader to an admin for a node cache with no room", () => {
+    const copy = wakeFailureUserCopy(
+      classifyWakeFailure({
+        ...notReady,
+        machineNotReadyReason: "MachineImageCacheFull",
+      }),
+    );
+    expect(copy).toContain("image cache");
+    expect(copy).toContain("admin");
+    expect(copy).not.toContain("crashed");
+  });
+
+  it("sends a reader to an admin for a runner with no port free", () => {
+    const copy = wakeFailureUserCopy(
+      classifyWakeFailure({
+        ...notReady,
+        machineNotReadyReason: "MachineOutOfPorts",
+      }),
+    );
+    expect(copy).toContain("port");
+    expect(copy).toContain("admin");
+    expect(copy).not.toContain("crashed");
+  });
+
   // TEST_SCENARIO: every machine reason this module ends a wake on has its own
   // TEST_SCENARIO: sentence, the one a container that exited gets standing in
   // TEST_SCENARIO: for the generic one: the generic one would tell a reader

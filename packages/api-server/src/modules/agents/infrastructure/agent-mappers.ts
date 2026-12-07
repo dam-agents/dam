@@ -10,7 +10,6 @@ import {
   NODE_FAULT_REASONS,
   MACHINE_FAILURE_REASONS,
 } from "../domain/wake-failure.js";
-import { type RuntimeFeatures } from "agent-runtime-api";
 import type {
   WorkspaceFailure,
   OnboardingStep,
@@ -432,7 +431,6 @@ export function assembleAgent(
   idleTimeoutMinutes: number,
   preparingWorkspace: boolean,
   templateUpdate: TemplateUpdate | undefined,
-  features: RuntimeFeatures,
   unsupportedContributionKinds: ContributionKind[],
   workspaceFailures: WorkspaceFailure[],
   onboardingSteps?: OnboardingStep[],
@@ -481,7 +479,7 @@ export function assembleAgent(
     kitUpdatePending: infra.kitUpdatePending,
     kitUpdateSkipped: infra.kitUpdateSkipped,
     ...(onboardingSteps ? { onboardingSteps } : {}),
-    features,
+    features: { liveUpdates: true },
   };
 }
 

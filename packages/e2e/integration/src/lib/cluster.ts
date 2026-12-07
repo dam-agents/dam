@@ -6,7 +6,7 @@ export const AGENT_NS = process.env.E2E_AGENT_NS ?? "platform-agents";
 export const RELEASE_NS = process.env.E2E_RELEASE_NS ?? "default";
 export const RELEASE = process.env.E2E_RELEASE_NAME ?? "platform";
 
-function kubeconfig(): string {
+export function kubeconfig(): string {
   if (process.env.KUBECONFIG) return process.env.KUBECONFIG;
   if (process.env.IS_SANDBOX) return "/etc/rancher/k3s/k3s.yaml";
   const limaHome = process.env.LIMA_HOME ?? join(homedir(), ".lima");
@@ -26,28 +26,10 @@ export function kubectlWithin(
   timeoutMs: number | undefined,
   ...args: string[]
 ): string {
-  return runKubectl(args, "ignore", timeoutMs);
-}
-
-function runKubectl(
-  args: string[],
-  stdin: "ignore" | string,
-  timeoutMs?: number,
-): string {
-  return execFileSync("kubectl", ["--kubeconfig", kubeconfig(), ...args], {
-    encoding: "utf8",
-    stdio: [stdin === "ignore" ? stdin : "pipe", "pipe", "pipe"],
-    ...(stdin === "ignore" ? {} : { input: stdin }),
-    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
-  }).trim();
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a whole log read, which can be larger than the 1 MiB a buffered child process allows by default: the controller logs every reconcile at debug, and a tail of the run's log is several megabytes. A read that hits that limit throws ENOBUFS, which is a read that failed, not a log with no lines.
-export function kubectlLarge(...args: string[]): string {
   return execFileSync("kubectl", ["--kubeconfig", kubeconfig(), ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    maxBuffer: 64 * 1024 * 1024,
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
   }).trim();
 }
 
@@ -59,109 +41,20 @@ export function kubectlOrEmpty(...args: string[]): string {
   }
 }
 
-function get(kind: string, name: string, jsonpath: string): string {
+export function podField(name: string, jsonpath: string): string {
   return kubectlOrEmpty(
     "-n",
     AGENT_NS,
     "get",
-    kind,
+    "pod",
     name,
     "-o",
     `jsonpath={${jsonpath}}`,
   );
 }
 
-export function statefulSetField(name: string, jsonpath: string): string {
-  return get("sts", name, jsonpath);
-}
-
-export function podField(name: string, jsonpath: string): string {
-  return get("pod", name, jsonpath);
-}
-
-export function psql(query: string): string {
-  return kubectl(
-    "-n",
-    RELEASE_NS,
-    "exec",
-    "platform-postgres-0",
-    "--",
-    "psql",
-    "-U",
-    "platform",
-    "-d",
-    "platform",
-    "-tAc",
-    query,
-  );
-}
-
-function conditionPath(type: string): string {
-  return `.status.conditions[?(@.type=="${type}")].status`;
-}
-
-export function agentConditionStatus(agent: string, type: string): string {
-  return psql(
-    `select status from control.agent_conditions where agent_id = '${agent}' and type = '${type}'`,
-  ).trim();
-}
-
 export function podIsReady(name: string): boolean {
-  return get("pod", name, conditionPath("Ready")) === "True";
-}
-
-export function podEvents(name: string): string {
-  return kubectlOrEmpty(
-    "-n",
-    AGENT_NS,
-    "get",
-    "events",
-    "--field-selector",
-    `involvedObject.name=${name}`,
-    "-o",
-    "custom-columns=REASON:.reason,MSG:.message",
-    "--no-headers",
+  return (
+    podField(name, '.status.conditions[?(@.type=="Ready")].status') === "True"
   );
-}
-
-export function deleteAgentRow(name: string): void {
-  kubectlOrEmpty(
-    "-n",
-    RELEASE_NS,
-    "exec",
-    "platform-postgres-0",
-    "--",
-    "psql",
-    "-U",
-    "platform",
-    "-d",
-    "platform",
-    "-c",
-    `delete from control.agents where id = '${name}'`,
-  );
-}
-
-export function scaleController(replicas: 0 | 1): void {
-  const selector = `app.kubernetes.io/instance=${RELEASE},app.kubernetes.io/component=controller`;
-  kubectl(
-    "-n",
-    RELEASE_NS,
-    "scale",
-    "deploy",
-    "-l",
-    selector,
-    `--replicas=${replicas}`,
-  );
-  if (replicas === 0) {
-    kubectlOrEmpty(
-      "-n",
-      RELEASE_NS,
-      "wait",
-      "--for=delete",
-      "pod",
-      "-l",
-      selector,
-      "--timeout=60s",
-    );
-  }
 }

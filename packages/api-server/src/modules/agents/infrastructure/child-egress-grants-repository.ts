@@ -4,8 +4,6 @@ import { agentChildEgressGrants, eq } from "db";
 export interface ChildEgressGrantsRepository {
   isGranted(agentId: string): Promise<boolean>;
   set(agentId: string, on: boolean, decidedBy: string): Promise<void>;
-  deleteForAgent(agentId: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
 }
 
 export function createChildEgressGrantsRepository(
@@ -32,19 +30,6 @@ export function createChildEgressGrantsRepository(
         .insert(agentChildEgressGrants)
         .values({ agentId, grantedBy: decidedBy })
         .onConflictDoNothing();
-    },
-
-    async deleteForAgent(agentId) {
-      await db
-        .delete(agentChildEgressGrants)
-        .where(eq(agentChildEgressGrants.agentId, agentId));
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .select({ agentId: agentChildEgressGrants.agentId })
-        .from(agentChildEgressGrants);
-      return rows.map((r) => r.agentId);
     },
   };
 }

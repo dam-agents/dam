@@ -8,17 +8,13 @@ import {
   avatarSvg,
 } from "api-server-api/avatar/svg";
 import type { AgentsService } from "api-server-api";
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { configureLogger } from "../../core/logger.js";
-import type { AcpClient } from "../../core/acp-client.js";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { agentIconUrl } from "../../modules/channels/infrastructure/agent-avatar-icons.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const BOUND = "C-BOUND";
 configureLogger({ level: "error", write: () => {} });
 
@@ -27,48 +23,23 @@ function harness(
   avatar?: string,
   customEmoji?: string[],
 ) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels([{ id: BOUND, name: "agent-home", botIsMember: true }]);
-  gw.setGrantedScopes(scopes);
-  const agents = {
-    get: async () => ({ name: "Scout", spec: { avatar } }),
-  } as unknown as AgentsService;
-  const worker = createSlackWorker({
-    makeAcpClient: () => ({}) as AcpClient,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [],
-      resolveSlackChannelsByInstance: async () => [
-        { id: BOUND, teamId: "", customEmoji },
-      ],
+  const { gw, worker } = slackWorkerHarness({
+    channels: [{ id: BOUND, name: "agent-home", botIsMember: true }],
+    deps: {
+      agents: () =>
+        ({
+          get: async () => ({ name: "Scout", spec: { avatar } }),
+        }) as unknown as AgentsService,
+      channelRegistry: {
+        resolveSlackBindings: async () => [],
+        resolveSlackChannelsByInstance: async () => [
+          { id: BOUND, teamId: "", customEmoji },
+        ],
+      },
+      wakeWait: {},
     },
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
-    settleMs: 0,
-    wakeWait: {},
   });
+  gw.setGrantedScopes(scopes);
   return {
     gw,
     async post() {

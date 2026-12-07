@@ -1,23 +1,21 @@
 import { Command } from "commander";
 import { securityCheckReportInputSchema } from "api-server-api";
 
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { SecurityCheckService } from "../services/security-check-service.js";
 
 const collect = (value: string, previous: string[]): string[] => [
   ...previous,
   value,
 ];
 
-export function buildReportCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createSecurityCheckService: (host: string) => SecurityCheckService;
-}): Command {
+export function buildReportCommand(deps: TrpcCommandDeps): Command {
   return new Command("report")
     .description(
       "Report what the security check of the person's setup found: one --problem per problem, or none when the setup is fine, which clears the alert",
@@ -55,8 +53,9 @@ export function buildReportCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
         const host = await resolveActiveHost(deps, opts.server);
-        const service = deps.createSecurityCheckService(host);
-        const result = await service.report(parsed.data);
+        const result = await trpcCall(() =>
+          deps.buildTrpc(host).securityChecks.report.mutate(parsed.data),
+        );
         exitOnServiceError(result, host);
         const report = result.value;
         if (opts.json)

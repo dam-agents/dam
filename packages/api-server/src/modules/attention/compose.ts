@@ -7,7 +7,6 @@ import type {
   OwnerQuestionNotice,
   SecurityCheckReport,
 } from "api-server-api";
-import type { RuntimeFeatures } from "agent-runtime-api";
 import type { Db } from "db";
 
 import type { InfraAgent } from "../agents/infrastructure/agent-mappers.js";
@@ -97,9 +96,6 @@ export function composeSessionWatcher(deps: {
   db: Db;
   namespace: string;
   listAgents: () => Promise<InfraAgent[]>;
-  runtimeFeaturesFor: (
-    agentIds: string[],
-  ) => Promise<Map<string, RuntimeFeatures>>;
   onTurnEnded: (agentId: string, sessionId: string) => void;
   onSessionsGone: (agentId: string, sessionIds: readonly string[]) => void;
   log: (message: string) => void;
@@ -108,7 +104,6 @@ export function composeSessionWatcher(deps: {
     listAgents: deps.listAgents,
     onTurnEnded: deps.onTurnEnded,
     onSessionsGone: deps.onSessionsGone,
-    runtimeFeaturesFor: deps.runtimeFeaturesFor,
     sessions: createSessionWatchClient(deps.namespace, deps.log),
     repo: createAttentionRepository(deps.db),
     log: deps.log,

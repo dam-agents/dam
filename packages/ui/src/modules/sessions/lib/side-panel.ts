@@ -17,16 +17,6 @@ export type DockedItems = {
   delegation: boolean;
 };
 
-export const NOTHING_DOCKED: DockedItems = {
-  file: false,
-  artifact: false,
-  processOutput: false,
-  changes: false,
-  processes: false,
-  browser: false,
-  delegation: false,
-};
-
 export type SidePanelAvailability = {
   agent: boolean;
   artifacts: boolean;
@@ -60,57 +50,6 @@ export function dockedItemTab(docked: DockedItems): SidePanelTab | null {
   if (docked.changes) return "changes";
   if (docked.processes || docked.processOutput) return "processes";
   return null;
-}
-
-export function visibleSidePanelTab(
-  tab: SidePanelTab | null,
-  docked: DockedItems,
-  hidden: ReadonlySet<SidePanelTab>,
-): SidePanelTab | null {
-  if (tab === null || hidden.has(tab)) return null;
-  switch (tab) {
-    case "browser":
-      return docked.browser ? tab : null;
-    case "changes":
-      return docked.changes ? tab : null;
-    case "delegation":
-      return docked.delegation ? tab : null;
-    default:
-      return tab;
-  }
-}
-
-export type SidePanelSelection =
-  | { kind: "collapse" }
-  | { kind: "open-changes" }
-  | { kind: "open-browser" }
-  | { kind: "show"; tab: SidePanelTab };
-
-export function selectSidePanelTab(
-  tab: SidePanelTab,
-  active: SidePanelTab | null,
-  docked: DockedItems,
-): SidePanelSelection {
-  if (tab === active) return { kind: "collapse" };
-  if (tab === "changes" && !docked.changes) return { kind: "open-changes" };
-  if (tab === "browser" && !docked.browser) return { kind: "open-browser" };
-  return { kind: "show", tab };
-}
-
-export const SIDE_PANEL_MIN_W = 280;
-const VIEW_MIN_W: Partial<Record<SidePanelTab, number>> = { browser: 480 };
-
-export function sidePanelMinWidth(tab: SidePanelTab | null): number {
-  return (tab && VIEW_MIN_W[tab]) ?? SIDE_PANEL_MIN_W;
-}
-
-export function shownSidePanelWidth(
-  saved: number,
-  min: number,
-  max: number | null,
-): number {
-  const wanted = Math.max(saved, min);
-  return max === null ? wanted : Math.min(wanted, Math.max(min, max));
 }
 
 export function maximizableView(

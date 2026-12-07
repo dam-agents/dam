@@ -95,27 +95,39 @@ export function createKeycloakUserDirectory(
       client_id: config.clientId,
       client_secret: config.clientSecret,
     });
-    const res = await fetch(
-      `${config.keycloakUrl}/realms/${config.keycloakRealm}/protocol/openid-connect/token`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: params,
-        redirect: "error",
-        signal,
-      },
-    );
-    if (!res.ok) {
-      const body = await res.text();
+    let res: Response;
+    try {
+      res = await fetch(
+        `${config.keycloakUrl}/realms/${config.keycloakRealm}/protocol/openid-connect/token`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: params,
+          redirect: "error",
+          signal,
+        },
+      );
+    } catch (err) {
       throw new Error(
-        `Keycloak admin token request failed: ${res.status} ${body}`,
+        err instanceof Error && err.name === "TimeoutError"
+          ? "Keycloak admin token request timed out"
+          : "Keycloak admin token request failed",
       );
     }
-    const data = (await res.json()) as {
-      access_token: string;
-      expires_in?: number;
-    };
-    const expiresAt = Math.floor(Date.now() / 1000) + (data.expires_in ?? 60);
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`Keycloak admin token request failed: ${res.status}`);
+    }
+    const data = (await res.json().catch(() => null)) as {
+      access_token?: unknown;
+      expires_in?: unknown;
+    } | null;
+    if (!data || typeof data.access_token !== "string") {
+      throw new Error("Keycloak admin token response was not usable");
+    }
+    const expiresIn =
+      typeof data.expires_in === "number" ? data.expires_in : 60;
+    const expiresAt = Math.floor(Date.now() / 1000) + expiresIn;
     tokenCache = { accessToken: data.access_token, expiresAt };
     return data.access_token;
   }
@@ -125,13 +137,21 @@ export function createKeycloakUserDirectory(
     signal?: AbortSignal,
   ): Promise<Response> {
     const token = await getAdminToken(signal);
-    return fetch(
-      `${config.keycloakUrl}/admin/realms/${config.keycloakRealm}${path}`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        signal,
-      },
-    );
+    try {
+      return await fetch(
+        `${config.keycloakUrl}/admin/realms/${config.keycloakRealm}${path}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        },
+      );
+    } catch (err) {
+      throw new Error(
+        err instanceof Error && err.name === "TimeoutError"
+          ? "Keycloak admin request timed out"
+          : "Keycloak admin request failed",
+      );
+    }
   }
 
   async function fetchUser(sub: string): Promise<DirectoryUser | null> {
@@ -154,12 +174,19 @@ export function createKeycloakUserDirectory(
         });
         return null;
       }
-      const user = toDirectoryUser((await res.json()) as KeycloakUserRecord);
+      const raw = (await res.json().catch(() => null)) as unknown;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        process.stderr.write(
+          `[keycloak-user-directory] user lookup ${sub} was not usable\n`,
+        );
+        return null;
+      }
+      const user = toDirectoryUser(raw as KeycloakUserRecord);
       boundedSet(subCache, sub, { user, expiresAt: now + LOOKUP_TTL_MS });
       return user;
-    } catch (err) {
+    } catch {
       process.stderr.write(
-        `[keycloak-user-directory] user lookup ${sub} errored: ${err}\n`,
+        `[keycloak-user-directory] user lookup ${sub} errored\n`,
       );
       return null;
     }
@@ -174,14 +201,15 @@ export function createKeycloakUserDirectory(
       const query = new URLSearchParams({ email, exact: "true" });
       const res = await adminFetch(`/users?${query}`);
       if (!res.ok) {
-        const body = await res.text();
-        throw new Error(
-          `Keycloak user lookup by email failed: ${res.status} ${body}`,
-        );
+        await res.body?.cancel();
+        throw new Error(`Keycloak user lookup by email failed: ${res.status}`);
       }
-      const users = (await res.json()) as Array<
+      const users = (await res.json().catch(() => null)) as Array<
         { id: string } & KeycloakUserRecord
-      >;
+      > | null;
+      if (!Array.isArray(users)) {
+        throw new Error("Keycloak user lookup by email was not usable");
+      }
       const sub =
         users.find((u) => u.email?.toLowerCase() === email.toLowerCase())?.id ??
         null;
@@ -217,7 +245,9 @@ export function createKeycloakUserDirectory(
           AbortSignal.timeout(USER_LOOKUP_TIMEOUT_MS),
         );
         if (!res.ok) return null;
-        const parsed = verifiedEmailRecordSchema.safeParse(await res.json());
+        const parsed = verifiedEmailRecordSchema.safeParse(
+          await res.json().catch(() => null),
+        );
         if (!parsed.success) {
           process.stderr.write(
             `[keycloak-user-directory] verified email lookup ${sub} was not usable\n`,
@@ -227,9 +257,9 @@ export function createKeycloakUserDirectory(
         const { enabled, emailVerified, email } = parsed.data;
         if (enabled !== true || emailVerified !== true) return null;
         return email.trim().length > 0 ? email : null;
-      } catch (err) {
+      } catch {
         process.stderr.write(
-          `[keycloak-user-directory] verified email lookup ${sub} errored: ${err}\n`,
+          `[keycloak-user-directory] verified email lookup ${sub} errored\n`,
         );
         return null;
       }
@@ -243,12 +273,15 @@ export function createKeycloakUserDirectory(
       const res = await adminFetch(`/users/${encodeURIComponent(sub)}`);
       if (res.status === 404) return false;
       if (!res.ok) {
-        const body = await res.text();
-        throw new Error(
-          `Keycloak user lookup by sub failed: ${res.status} ${body}`,
-        );
+        await res.body?.cancel();
+        throw new Error(`Keycloak user lookup by sub failed: ${res.status}`);
       }
-      const user = (await res.json()) as { enabled?: boolean };
+      const user = (await res.json().catch(() => null)) as {
+        enabled?: boolean;
+      } | null;
+      if (!user || typeof user !== "object" || Array.isArray(user)) {
+        throw new Error("Keycloak user lookup by sub was not usable");
+      }
       if (user.enabled === false) return false;
       const requiredRole = config.requiredRole;
       if (!requiredRole) return true;
@@ -256,14 +289,12 @@ export function createKeycloakUserDirectory(
         `/users/${encodeURIComponent(sub)}/role-mappings/realm/composite`,
       );
       if (!roles.ok) {
-        const body = await roles.text();
-        throw new Error(
-          `Keycloak role lookup by sub failed: ${roles.status} ${body}`,
-        );
+        await roles.body?.cancel();
+        throw new Error(`Keycloak role lookup by sub failed: ${roles.status}`);
       }
       const held = z
         .array(z.object({ name: z.string() }))
-        .safeParse(await roles.json());
+        .safeParse(await roles.json().catch(() => null));
       if (!held.success) {
         throw new Error("Keycloak role lookup by sub was not usable");
       }
@@ -309,10 +340,15 @@ export function createKeycloakUserDirectory(
       });
       const res = await adminFetch(`/users?${query}`);
       if (!res.ok) {
-        const body = await res.text();
-        throw new Error(`Keycloak user search failed: ${res.status} ${body}`);
+        await res.body?.cancel();
+        throw new Error(`Keycloak user search failed: ${res.status}`);
       }
-      const users = (await res.json()) as Array<{ id: string }>;
+      const users = (await res.json().catch(() => null)) as Array<{
+        id: string;
+      }> | null;
+      if (!Array.isArray(users)) {
+        throw new Error("Keycloak user search was not usable");
+      }
       return new Set(users.map((u) => u.id));
     },
 

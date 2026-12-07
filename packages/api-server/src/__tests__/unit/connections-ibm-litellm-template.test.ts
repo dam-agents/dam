@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { contribution as contributionSchema } from "agent-runtime-api";
 import { describe, it, expect } from "vitest";
 import type { Contribution, SecretRef } from "api-server-api";
 import { buildConnection } from "../../modules/connections/domain/build-connection.js";
@@ -45,30 +43,6 @@ describe("ibm-litellm connection template", () => {
     expect(envOf(curveBender.contributions, DISABLE_BETAS)).toMatchObject({
       placeholder: "1",
     });
-  });
-
-  // TEST_SCENARIO: a Connection stores the preset's contributions when it is created, so the Connections made before the preset dropped the flag keep it until the migration takes it out — from those Connections only, and the agents holding one are sent their state again.
-  it("takes the flag out of the Connections made before the preset dropped it", async () => {
-    const migration = readFileSync(
-      new URL(
-        "../../../../db/drizzle/0093_drop_litellm_disable_experimental_betas.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    const dropped = migration.match(
-      /\(item ->> 'name'\) IS DISTINCT FROM '([A-Z0-9_]+)'/,
-    )?.[1];
-    const templateId = migration.match(/c\.template_id = '([a-z-]+)'/)?.[1];
-
-    expect(dropped).toBe(DISABLE_BETAS);
-    expect(templateId).toBe("ibm-litellm");
-    expect(
-      (await buildIbmLitellm()).contributions.some(
-        (c) => c.kind === "env" && c.name === dropped,
-      ),
-    ).toBe(false);
-    expect(migration).toContain("UPDATE runtime_state_outbox");
   });
 
   // TEST_SCENARIO: an agent granted this connection runs Bob against the proxy, so the gateway URL and a key placeholder must ride along — and the placeholder stays inert, since a key-shaped one has meant a different backend to some Bob versions.
@@ -167,29 +141,6 @@ describe("curve-bender connection template", () => {
     expect(
       envOf(ete.contributions, "CLAUDE_CODE_AUTO_MODE_SERVER"),
     ).toBeUndefined();
-  });
-
-  // TEST_SCENARIO: a stored Connection keeps the preset it was created with, so this backfill rewrites its whole env from the preset as it stands — the preset is that env's only writer — and the list must be the preset's list, name for name, or a preset change leaves stored Connections on the old model and window.
-  it("backfills existing connections with the preset's whole env", async () => {
-    const migration = readFileSync(
-      new URL(
-        "../../../../db/drizzle/0104_curve_bender_deepseek_defaults.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    const defaults = contributionSchema
-      .array()
-      .parse(
-        JSON.parse(
-          migration.match(/SELECT '(\[[\s\S]*?\])'::jsonb/)?.[1] ?? "null",
-        ),
-      );
-    const { contributions } = await buildIbmLitellm("curve-bender");
-    const env = contributions.filter((c) => c.kind === "env");
-    expect(defaults).toHaveLength(env.length);
-    for (const contribution of env)
-      expect(defaults).toContainEqual(contribution);
   });
 
   // TEST_SCENARIO: Pi applies one model config to every model the endpoint lists, so it must be told these are reasoning models with a context no larger than the supported deployment window — otherwise it drops their thinking and compacts too late.

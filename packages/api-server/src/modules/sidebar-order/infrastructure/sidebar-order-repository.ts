@@ -4,8 +4,6 @@ import type { SidebarOrder } from "api-server-api";
 export interface SidebarOrderRepository {
   find(owner: string): Promise<SidebarOrder>;
   replaceAgents(owner: string, agentIds: readonly string[]): Promise<void>;
-  listAgentIds(): Promise<string[]>;
-  deleteForAgent(agentId: string): Promise<void>;
 }
 
 export function createSidebarOrderRepository(db: Db): SidebarOrderRepository {
@@ -31,19 +29,6 @@ export function createSidebarOrderRepository(db: Db): SidebarOrderRepository {
             agentIds.map((agentId, position) => ({ owner, agentId, position })),
           );
       });
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .selectDistinct({ agentId: sidebarAgentOrder.agentId })
-        .from(sidebarAgentOrder);
-      return rows.map((row) => row.agentId);
-    },
-
-    async deleteForAgent(agentId) {
-      await db
-        .delete(sidebarAgentOrder)
-        .where(eq(sidebarAgentOrder.agentId, agentId));
     },
   };
 }

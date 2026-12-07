@@ -1,6 +1,7 @@
 import { kcSanitize } from "keycloakify/lib/kcSanitize";
 import type { PageProps } from "keycloakify/login/pages/PageProps";
 
+import { buttonClass } from "../../components/button.js";
 import type { I18n } from "../i18n.js";
 import type { KcContext } from "../KcContext.js";
 
@@ -30,7 +31,11 @@ export default function Error(
           <a
             id="backToApplication"
             href={client.baseUrl}
-            className="border-input bg-background hover:bg-muted focus-visible:ring-ring inline-flex h-11 w-full items-center justify-center gap-2 rounded-md border px-8 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+            className={buttonClass({
+              variant: "outline",
+              size: "lg",
+              className: "w-full",
+            })}
           >
             {msg("backToApplication")}
           </a>

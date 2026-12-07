@@ -423,4 +423,56 @@ describe("createModelDiscovery", () => {
     expect(outcome).toMatchObject({ status: "observed", via: "BEDROCK_URL" });
     expect(urls).toEqual(["https://bedrock/v1/models"]);
   });
+
+  // TEST_SCENARIO: model discovery logs report only the discovery source name and HTTP status or a fixed reason, never the configured URL or raw fetch/JSON parser errors.
+  it("keeps configured URLs and raw parser or fetch errors out of discovery logs", async () => {
+    const logs: string[] = [];
+    const base = "https://disc-user:disc-secret-pw@proxy.example.com";
+
+    const statusDiscover = createModelDiscovery({
+      log: (m) => logs.push(m),
+      fetchImpl: (async () =>
+        new Response("err", {
+          status: 502,
+        })) as unknown as typeof globalThis.fetch,
+    });
+    await statusDiscover({ urlEnv: ["MY_PROXY_URL"] }, { MY_PROXY_URL: base });
+
+    const emptyDiscover = createModelDiscovery({
+      log: (m) => logs.push(m),
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+        })) as unknown as typeof globalThis.fetch,
+    });
+    await emptyDiscover({ urlEnv: ["MY_PROXY_URL"] }, { MY_PROXY_URL: base });
+
+    const badJsonDiscover = createModelDiscovery({
+      log: (m) => logs.push(m),
+      fetchImpl: (async () =>
+        new Response("S3CR3T66 not json", {
+          status: 200,
+        })) as unknown as typeof globalThis.fetch,
+    });
+    await badJsonDiscover({ urlEnv: ["MY_PROXY_URL"] }, { MY_PROXY_URL: base });
+
+    const throwDiscover = createModelDiscovery({
+      log: (m) => logs.push(m),
+      fetchImpl: (async () => {
+        throw new TypeError(`fetch failed for ${base}`);
+      }) as unknown as typeof globalThis.fetch,
+    });
+    await throwDiscover({ urlEnv: ["MY_PROXY_URL"] }, { MY_PROXY_URL: base });
+
+    const joined = logs.join("\n");
+    expect(joined).toContain("MY_PROXY_URL");
+    expect(joined).toContain("502");
+    expect(joined).toContain("empty model list");
+    expect(joined).toContain("invalid JSON");
+    expect(joined).toContain("request failed");
+    expect(joined).not.toContain("disc-user");
+    expect(joined).not.toContain("disc-secret-pw");
+    expect(joined).not.toContain("proxy.example.com");
+    expect(joined).not.toContain("S3CR3T66");
+  });
 });

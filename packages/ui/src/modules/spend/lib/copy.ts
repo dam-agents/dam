@@ -4,10 +4,9 @@ import { match } from "ts-pattern";
 import { formatDateTime } from "@/lib/format-time";
 
 import { getBrand } from "../../../brand.js";
-import { formatTokens } from "../../metrics/lib/format.js";
 import { joinNames } from "./coverage.js";
 import type { SpendBucket } from "./day-buckets.js";
-import { bareSpend, formatSpend } from "./format.js";
+import { bareSpend, formatSpend, formatTokens } from "./format.js";
 import { formatDay, formatRange, formatSoFar } from "./range-label.js";
 import type { PresetPeriod } from "./spend-period.js";
 import type { DayRange } from "./utc-day.js";
@@ -273,21 +272,6 @@ export const NO_SPEND_IN_PERIOD = "No API spend in this period.";
 
 export const SPEND_LOAD_ERROR = "Spend could not be loaded.";
 
-export function meteringNoticeTitle(startDay: string): string {
-  return `From ${formatDay(startDay)}, ${getBrand().name} measures the cost of each model call itself.`;
-}
-
-export const METERING_NOTICE_DETAIL =
-  "Before that, it only had estimates from the agents, so earlier days are not shown.";
-
-export const DISMISS_NOTICE = "Dismiss this notice";
-
-export function dismissNoticeHelp(earlierEstimatesOpen: boolean): string {
-  return earlierEstimatesOpen
-    ? "Hide this notice in this browser. The earlier estimates stay on Settings › Usage."
-    : "Hide this notice in this browser.";
-}
-
 export const SHOW_PLAN_USE = "Show what subscriptions cover";
 
 export const PLAN_USE_HELP =
@@ -396,17 +380,6 @@ export const NO_PRICE_YET = "No price yet";
 export function noPriceYetHelp(): string {
   const brand = getBrand().name;
   return `${brand} has no price yet for the model of these calls, so they count $0. When ${brand} gets the price, it prices them from their tokens, and these figures go up. Your operator can set a price sooner.`;
-}
-
-export const VIEW_EARLIER_ESTIMATES = "View the earlier estimates";
-
-export const HIDE_EARLIER_ESTIMATES = "Hide the earlier estimates";
-
-export const EARLIER_ESTIMATES_HEADING =
-  "Earlier estimates, reported by the agents";
-
-export function earlierEstimatesText(closesOn: string): string {
-  return `Each agent reported these figures about itself. They are estimates at list prices, and they include calls that a subscription covers. No spend limit uses them. This view closes on ${formatDay(closesOn)}.`;
 }
 
 export const MODEL_TIME = "Sum of call times";

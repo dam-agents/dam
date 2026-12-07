@@ -522,10 +522,10 @@ export function createSlackDmBridgeService(
     let channelId: string;
     try {
       channelId = await deps.openDirectMessage(slackUserId, teamId);
-    } catch (err) {
+    } catch {
       return refusal(
         "slack-failed",
-        `Slack could not open the direct message: ${err instanceof Error ? err.message : String(err)}`,
+        "Slack could not open the direct message.",
       );
     }
     const info = await deps.conversationInfo(channelId, teamId);

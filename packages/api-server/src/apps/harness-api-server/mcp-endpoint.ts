@@ -99,7 +99,7 @@ import {
 import {
   registerAgentTelemetryTools,
   type AgentTelemetryService,
-} from "../../modules/metrics/index.js";
+} from "../../modules/telemetry/index.js";
 import {
   DEFAULT_SATELLITE_WAIT_MS,
   registerSatelliteTools,

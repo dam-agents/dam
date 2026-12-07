@@ -1,4 +1,1 @@
-export {
-  composeSecurityChecksForOwner,
-  createAssistantSchedulesCleanup,
-} from "./compose.js";
+export { composeSecurityChecksForOwner } from "./compose.js";

@@ -262,13 +262,16 @@ func (r *AgentReconciler) writeRunnerUsageSecret(ctx context.Context, name, ns s
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels, OwnerReferences: refs},
 			Data:       data,
 		}, metav1.CreateOptions{})
-		if k8serrors.IsAlreadyExists(err) {
-			return nil
+		if !k8serrors.IsAlreadyExists(err) {
+			return err
 		}
-		return err
+		existing, err = secrets.Get(ctx, name, metav1.GetOptions{})
 	}
 	if err != nil {
 		return err
+	}
+	if existing.DeletionTimestamp != nil {
+		return errRunnerTerminating
 	}
 	/* UNIT_BOUNDARY_DESCRIPTION: a Secret already at this name that does not carry the runner's own marker belongs to someone else, and writing would overwrite its data: the controller leaves it alone and reports the name it could not take. */
 	if existing.Labels[vmRunnerUsageLabel] != "true" {
@@ -435,7 +438,11 @@ func (r *AgentReconciler) ensureRunnerToken(ctx context.Context, owner string, r
 	}
 	created, err := r.client.CoreV1().Secrets(ns).Create(ctx, sec, metav1.CreateOptions{})
 	if k8serrors.IsAlreadyExists(err) {
-		return r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		existing, err = r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err == nil && existing.DeletionTimestamp != nil {
+			return nil, errRunnerTerminating
+		}
+		return existing, err
 	}
 	return created, err
 }
@@ -842,11 +849,13 @@ type runnerRef struct {
 
 // UNIT_BOUNDARY_DESCRIPTION: one object a runner owns, as the removal and the leftover inventory both name it: its kind for the Event written when it cannot be deleted, the reason that Event carries, and the delete itself.
 type runnerObject struct {
-	apiVersion string
-	kind       string
-	name       string
-	reason     string
-	remove     func() error
+	apiVersion  string
+	kind        string
+	name        string
+	reason      string
+	usageSecret bool
+	checkedUID  *types.UID
+	remove      func() error
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the sweep needs a client for every runner, and each client needs that runner's token and TLS Secrets. Reading them one at a time is two Gets per runner on every sweep, so the runners' Secrets are listed once by their component label, which both carry. A runner whose Secrets are not both in that list, because the list failed or they were written after it, is resolved the ordinary way, which reads them by name. A runner that cannot be resolved at all is still returned, with no client, so the sweep can tell an unreachable runner from one that does not exist.
@@ -930,6 +939,10 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 				}
 				for _, object := range left.objects {
 					if err := object.remove(); err != nil && !k8serrors.IsNotFound(err) {
+						if k8serrors.IsConflict(err) {
+							slog.Info("runner leftovers: object changed before delete, leaving it to the next sweep", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
+							continue
+						}
 						slog.Warn("runner leftovers: an object was not removed", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
 						r.leftoverEvent(ctx, object, ns, "the owner's VM runner was deleted and this object refuses its delete; an operator removes it when the runner's owner has no Agent left")
 					}
@@ -999,20 +1012,22 @@ func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, namespace st
 func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListOptions, live map[string]bool) map[string]ownerRunnerLeftovers {
 	ns := r.config.Namespace
 	type listed struct {
-		owner string
-		name  string
-		uid   types.UID
+		owner           string
+		name            string
+		uid             types.UID
+		resourceVersion string
+		usageMarked     bool
 	}
-	owned := func(kind, owner, name string) bool {
+	owned := func(kind string, item listed) bool {
 		switch kind {
 		case "Service":
-			return name == r.runnerName(owner)
+			return item.name == r.runnerName(item.owner)
 		case "Certificate":
-			return name == r.runnerTLSName(owner)
+			return item.name == r.runnerTLSName(item.owner)
 		case "Secret":
-			return name == r.runnerName(owner) || name == r.runnerTLSName(owner) || name == r.runnerUsageName(owner)
+			return item.name == r.runnerName(item.owner) || item.name == r.runnerTLSName(item.owner) || (item.name == r.runnerUsageName(item.owner) && item.usageMarked)
 		case "NetworkPolicy":
-			return name == r.runnerName(owner)+"-ingress"
+			return item.name == r.runnerName(item.owner)+"-ingress"
 		}
 		return false
 	}
@@ -1065,7 +1080,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range certs.Items {
-				out = append(out, listed{certs.Items[i].GetLabels()[envoyOwnerLabel], certs.Items[i].GetName(), certs.Items[i].GetUID()})
+				out = append(out, listed{owner: certs.Items[i].GetLabels()[envoyOwnerLabel], name: certs.Items[i].GetName(), uid: certs.Items[i].GetUID()})
 			}
 			return out, nil
 		}, func(item listed) error {
@@ -1078,10 +1093,23 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range secrets.Items {
-				out = append(out, listed{secrets.Items[i].Labels[envoyOwnerLabel], secrets.Items[i].Name, secrets.Items[i].UID})
+				s := &secrets.Items[i]
+				out = append(out, listed{
+					owner:           s.Labels[envoyOwnerLabel],
+					name:            s.Name,
+					uid:             s.UID,
+					resourceVersion: s.ResourceVersion,
+					usageMarked:     s.Labels[vmRunnerUsageLabel] == "true",
+				})
 			}
 			return out, nil
 		}, func(item listed) error {
+			if item.name == r.runnerUsageName(item.owner) {
+				uid, rv := item.uid, item.resourceVersion
+				return r.client.CoreV1().Secrets(ns).Delete(ctx, item.name, metav1.DeleteOptions{
+					Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
+				})
+			}
 			return r.client.CoreV1().Secrets(ns).Delete(ctx, item.name, byUID(item))
 		}},
 		{"v1", "Service", func() ([]listed, error) {
@@ -1091,7 +1119,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range services.Items {
-				out = append(out, listed{services.Items[i].Labels[envoyOwnerLabel], services.Items[i].Name, services.Items[i].UID})
+				out = append(out, listed{owner: services.Items[i].Labels[envoyOwnerLabel], name: services.Items[i].Name, uid: services.Items[i].UID})
 			}
 			return out, nil
 		}, func(item listed) error {
@@ -1104,7 +1132,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range policies.Items {
-				out = append(out, listed{policies.Items[i].Labels[envoyOwnerLabel], policies.Items[i].Name, policies.Items[i].UID})
+				out = append(out, listed{owner: policies.Items[i].Labels[envoyOwnerLabel], name: policies.Items[i].Name, uid: policies.Items[i].UID})
 			}
 			return out, nil
 		}, func(item listed) error {
@@ -1118,14 +1146,27 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			continue
 		}
 		for _, item := range items {
-			if item.owner == "" || live[item.owner] || !owned(kind.kind, item.owner, item.name) {
+			if item.owner == "" || live[item.owner] || !owned(kind.kind, item) {
 				continue
 			}
-			leave(item.owner, ownerRunnerLeftovers{
-				objects: []runnerObject{{kind.apiVersion, kind.kind, item.name, reasonRunnerObjectLeftBehind, func() error {
+			isUsage := kind.kind == "Secret" && item.name == r.runnerUsageName(item.owner)
+			obj := runnerObject{
+				apiVersion:  kind.apiVersion,
+				kind:        kind.kind,
+				name:        item.name,
+				reason:      reasonRunnerObjectLeftBehind,
+				usageSecret: isUsage,
+				remove: func() error {
 					return kind.remove(item)
-				}}},
-				usageSecret: kind.kind == "Secret" && item.name == r.runnerUsageName(item.owner),
+				},
+			}
+			if isUsage {
+				uid := item.uid
+				obj.checkedUID = &uid
+			}
+			leave(item.owner, ownerRunnerLeftovers{
+				objects:     []runnerObject{obj},
+				usageSecret: isUsage,
 			})
 		}
 	}
@@ -1153,22 +1194,35 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		return false
 	}
 	r.forgetRunnerHandoffUnstaged(name)
+	var checkedUsageUID types.UID
 	for _, left := range []runnerObject{
-		{"cert-manager.io/v1", "Certificate", r.runnerTLSName(owner), reasonRunnerObjectLeftBehind, func() error {
+		{apiVersion: "cert-manager.io/v1", kind: "Certificate", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
 			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)
 		}},
-		{"v1", "Secret", name, reasonRunnerObjectLeftBehind, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) }},
-		{"v1", "Secret", r.runnerTLSName(owner), reasonRunnerObjectLeftBehind, func() error {
+		{apiVersion: "v1", kind: "Secret", name: name, reason: reasonRunnerObjectLeftBehind, remove: func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) }},
+		{apiVersion: "v1", kind: "Secret", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
 			return r.client.CoreV1().Secrets(ns).Delete(ctx, r.runnerTLSName(owner), opts)
 		}},
-		{"v1", "Secret", r.runnerUsageName(owner), reasonRunnerObjectLeftBehind, func() error {
-			return r.client.CoreV1().Secrets(ns).Delete(ctx, r.runnerUsageName(owner), opts)
+		{apiVersion: "v1", kind: "Secret", name: r.runnerUsageName(owner), reason: reasonRunnerObjectLeftBehind, usageSecret: true, checkedUID: &checkedUsageUID, remove: func() error {
+			secrets := r.client.CoreV1().Secrets(ns)
+			usage, err := secrets.Get(ctx, r.runnerUsageName(owner), metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if usage.Labels[vmRunnerUsageLabel] != "true" {
+				return nil
+			}
+			uid, rv := usage.UID, usage.ResourceVersion
+			checkedUsageUID = uid
+			return secrets.Delete(ctx, usage.Name, metav1.DeleteOptions{
+				Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
+			})
 		}},
-		{"v1", "Service", name, reasonRunnerObjectLeftBehind, func() error { return r.client.CoreV1().Services(ns).Delete(ctx, name, opts) }},
-		{"networking.k8s.io/v1", "NetworkPolicy", name + "-ingress", reasonRunnerObjectLeftBehind, func() error {
+		{apiVersion: "v1", kind: "Service", name: name, reason: reasonRunnerObjectLeftBehind, remove: func() error { return r.client.CoreV1().Services(ns).Delete(ctx, name, opts) }},
+		{apiVersion: "networking.k8s.io/v1", kind: "NetworkPolicy", name: name + "-ingress", reason: reasonRunnerObjectLeftBehind, remove: func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts)
 		}},
-		{"v1", "PersistentVolumeClaim", name, reasonRunnerObjectLeftBehind, func() error {
+		{apiVersion: "v1", kind: "PersistentVolumeClaim", name: name, reason: reasonRunnerObjectLeftBehind, remove: func() error {
 			if keepClaim {
 				return r.markRunnerClaimKept(ctx, owner)
 			}
@@ -1176,6 +1230,10 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		}},
 	} {
 		if err := left.remove(); err != nil && !k8serrors.IsNotFound(err) {
+			if k8serrors.IsConflict(err) {
+				slog.Info("removing a VM runner: object changed before delete, leaving it to the next sweep", "owner", owner, "kind", left.kind, "name", left.name, "error", err)
+				continue
+			}
 			slog.Warn("removing a VM runner left an object behind", "owner", owner, "kind", left.kind, "name", left.name, "error", err)
 			r.leftoverEvent(ctx, left, ns, "the owner's VM runner was deleted, so this object was left behind; the runner sweep removes it once the owner has no Agent left, and a claim it only reports")
 		}
@@ -1208,9 +1266,15 @@ func (r *AgentReconciler) leftoverUID(ctx context.Context, left runnerObject, na
 		}
 		return claim.UID, nil
 	case "Secret":
+		if left.usageSecret && (left.checkedUID == nil || *left.checkedUID == "") {
+			return "", nil
+		}
 		secret, err := core.Secrets(namespace).Get(ctx, left.name, metav1.GetOptions{})
 		if err != nil {
 			return "", err
+		}
+		if left.usageSecret && (secret.Labels[vmRunnerUsageLabel] != "true" || secret.UID != *left.checkedUID) {
+			return "", nil
 		}
 		return secret.UID, nil
 	case "Service":

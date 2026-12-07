@@ -1,6 +1,6 @@
 # Owner model catalog
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 The **owner catalog** lists the models of every model provider Connection an owner holds, with no agent involved.
 The api-server keeps it beside each agent's own catalog.
@@ -13,6 +13,7 @@ A chat picker also uses it to offer the owner's providers that the agent does no
 
 A provider Connection holds its endpoint addresses and its stored credential.
 The api-server calls the provider's listing endpoint with that credential itself, as it already does for the key check and the balance lookup.
+Those calls follow the outbound address and redirect rules on [Connections](connections.md#guarantees).
 The credential stays in the api-server for the length of the call and is never returned.
 Credential injection at the gateway is only how a machine's traffic gets the key.
 

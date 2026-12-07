@@ -6,6 +6,7 @@ import { checkChannelBlocks } from "../../modules/channels/domain/channel-blocks
 import { assistantDmGreeting } from "../../modules/channels/domain/slack-onboarding.js";
 import type { SlackOAuthPending } from "../../modules/channels/infrastructure/slack.js";
 import { slackWorkerHarness } from "../helpers/slack-worker.js";
+import { configureLogger } from "../../core/logger.js";
 
 const DM = "D0PERSON";
 const PERSON = "U0PERSON";
@@ -110,6 +111,34 @@ describe("a DM nothing answers yet", () => {
     await h.worker.welcomeDm("agent-1", "", DM);
     await quiet();
     expect(h.prompts).toHaveLength(1);
+  });
+
+  /**
+   * TEST_SCENARIO: the greeting cannot be posted, and the failure the worker
+   * keeps for the agent names what Slack said. The operator's line names the
+   * greeting and the workspace's DM, never that text.
+   */
+  it("keeps a failed greeting's own text out of the log", async () => {
+    const lines: string[] = [];
+    configureLogger({ level: "warn", write: (line) => lines.push(line) });
+    const h = onboarding();
+    await h.worker.connect();
+    h.bind();
+    h.gw.postMessage = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "channel_not_found" },
+      });
+    };
+
+    await h.worker.welcomeDm("agent-1", "", DM);
+    await quiet();
+    configureLogger({ level: "error", write: () => {} });
+
+    const logged = lines.filter((line) =>
+      String(JSON.parse(line).msg).startsWith("slack.welcome.greeting_failed"),
+    );
+    expect(logged).toHaveLength(1);
+    expect(logged.join("")).not.toContain("provider-marker");
   });
 
   // TEST_SCENARIO: AC-5 — a click on a starting idea of the greeting reaches the assistant as a turn carrying that idea's request.

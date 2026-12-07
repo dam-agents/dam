@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{
-    REASON_BOOT_FAILED, REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY,
-    REASON_SEED_MISSING, REASON_STORAGE_FULL,
+    REASON_BOOT_FAILED, REASON_CACHE_FULL, REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE,
+    REASON_OUT_OF_PORTS, REASON_SEED_MISSING, REASON_STORAGE_FULL,
 };
 use crate::cache::{repository, PULL_TIMEOUT};
 use crate::command::{self, PipelineFailure};
@@ -52,9 +52,19 @@ pub fn unusable(detail: impl std::fmt::Display) -> anyhow::Error {
     .into()
 }
 
-pub fn out_of_capacity(detail: impl std::fmt::Display) -> anyhow::Error {
+// UNIT_BOUNDARY_DESCRIPTION: the node image cache has no room for the image. It is not the owner's memory, so it is refused under a reason of its own: the controller does not hibernate an agent for cache space — an eviction frees the trees no machine runs — and a machine already running is left on the tree it holds.
+pub fn cache_full(detail: impl std::fmt::Display) -> anyhow::Error {
     Refusal {
-        reason: REASON_OUT_OF_CAPACITY,
+        reason: REASON_CACHE_FULL,
+        message: detail.to_string(),
+    }
+    .into()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every port in this runner's range is allocated; stopping a machine keeps its port, deleting its record releases it. This carries a reason of its own rather than the memory one the controller reclaims for, since sleeping a machine releases no port.
+pub fn out_of_ports(detail: impl std::fmt::Display) -> anyhow::Error {
+    Refusal {
+        reason: REASON_OUT_OF_PORTS,
         message: detail.to_string(),
     }
     .into()
@@ -284,7 +294,7 @@ pub fn gzip_trailer(
     Some(u32::from_le_bytes(body.try_into().ok()?))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the bytes this platform's image is taken to stream unpacked, from its manifest and each gzip layer's trailer. OCI metadata names only compressed sizes, so the real size is read from the end of each gzip blob, with the bearer token crane gets for the repository from the credential that read the config. A registry crane gets no token from, such as one that takes basic auth, is read anonymously. Every layer whose size cannot be read is taken at UNPACKED_RATIO, so a failed read never fails the fetch, and the reads stop once `cancel` is. It is what a fetch reserves against the node's ceiling, checks the disk against before it downloads anything, and may unpack at most. A trailer counts only the last gzip member of its blob, and holds its size mod 2^32, so a layer of several members, or one that inflates past 4 GiB, can unpack past what it reads; the second size is the one a fetch retries at when the unpack passes the first, each layer at the larger of its measured size and UNPACKED_RATIO. A manifest that cannot be read, or is an index with no layers, gives nothing, and the fetch goes on with the whole budget as its cap.
+// UNIT_BOUNDARY_DESCRIPTION: the bytes this platform's image is taken to stream unpacked, from its manifest and each gzip layer's trailer. OCI metadata names only compressed sizes, so the real size is read from the end of each gzip blob, with the bearer token crane gets for the repository from the credential that read the config. A registry crane gets no token from, such as one that takes basic auth, is read anonymously. Every layer whose size cannot be read is taken at UNPACKED_RATIO, so a failed read never fails the fetch, and the reads stop once `cancel` is. It is what a fetch reserves against the node's ceiling, checks the disk against before it downloads anything, and may unpack at most. A trailer counts only the last gzip member of its blob, and holds its size mod 2^32, so a layer of several members, or one that inflates past 4 GiB, can unpack past what it reads; the second size is the one a fetch retries at when the unpack passes the first, each layer at the larger of its measured size and UNPACKED_RATIO. A manifest that cannot be read, or is an index with no layers, gives nothing, and the fetch goes on with half the budget as its cap.
 pub fn unpacked_size(
     crane: &str,
     reference: &str,
@@ -483,7 +493,7 @@ pub fn unpack(
     let message = format!("{step} {reference}: {}", first_lines(&detail));
     if ran_out_of_room(&detail, rootfs) {
         tracing::warn!(image = reference, "image unpack ran out of disk");
-        return Err(out_of_capacity(format!(
+        return Err(cache_full(format!(
             "the image cache ran out of disk: {message}"
         )));
     }
@@ -542,6 +552,7 @@ impl Drop for DockerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::REASON_OUT_OF_CAPACITY;
 
     // TEST_SCENARIO: a manifest read decides whether a machine may boot a private entry, and a registry that never answers must not hold that decision open for the pull timeout. The budget is pinned so a change to it is deliberate. A step never runs past the deadline of the resolve it is part of.
     #[test]
@@ -761,15 +772,22 @@ mod tests {
         assert!(rootfs.join("kept").exists());
     }
 
-    // TEST_SCENARIO: the reason is what the controller matches on to decide what the person is told — an image to fix, a runner that is full, or a boot to retry. A typed failure keeps its own reason, even under added context, and anything untyped is a boot to retry. The typed failures' own wording reaches the Agent's status, so it is pinned too. A disk that filled is a capacity problem, however the pipe reported it.
+    // TEST_SCENARIO: the reason is what the controller matches on to decide what the person is told — an image to fix, a runner that is full, or a boot to retry. A typed failure keeps its own reason, even under added context, and anything untyped is a boot to retry. The typed failures' own wording reaches the Agent's status, so it is pinned too. A disk that filled is a capacity problem, however the pipe reported it. The three shortages are three reasons: the controller hibernates an idle agent for the owner's memory alone, and never for cache space, while a port is freed only by deleting a machine.
     #[test]
     fn failures_are_reported_under_the_reason_the_controller_matches() {
         assert_eq!(IMAGE_UNUSABLE, "the image cannot be run");
         assert_eq!(failure_reason(&unusable("x")), REASON_IMAGE_UNAVAILABLE);
         assert_eq!(
-            failure_reason(&out_of_capacity("no free machine port")),
-            REASON_OUT_OF_CAPACITY
+            failure_reason(&cache_full("the image cache ran out of disk")),
+            REASON_CACHE_FULL
         );
+        assert_eq!(
+            failure_reason(&out_of_ports("no free machine port")),
+            REASON_OUT_OF_PORTS
+        );
+        assert_ne!(REASON_CACHE_FULL, REASON_OUT_OF_CAPACITY);
+        assert_ne!(REASON_OUT_OF_PORTS, REASON_OUT_OF_CAPACITY);
+        assert_ne!(REASON_CACHE_FULL, REASON_OUT_OF_PORTS);
         assert_eq!(
             failure_reason(&unusable("x").context("creating the machine")),
             REASON_IMAGE_UNAVAILABLE
@@ -802,8 +820,8 @@ mod tests {
         let denied = anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EACCES));
         assert_eq!(failure_reason(&denied), REASON_BOOT_FAILED);
         assert_eq!(
-            failure_reason(&out_of_capacity("the image cache ran out of disk")),
-            REASON_OUT_OF_CAPACITY
+            failure_reason(&cache_full("the image cache ran out of disk")),
+            REASON_CACHE_FULL
         );
     }
 

@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 
 import { getBrand } from "./brand.js";
-import { ConnectionBanner } from "./components/connection-banner.js";
 import { DialogOverlay } from "./components/dialog-overlay.js";
 import { useAppViewport } from "./hooks/use-app-viewport.js";
 import { useIsDesktop } from "./hooks/use-is-desktop.js";
@@ -27,6 +26,7 @@ import {
   ClassicPageActions,
   ClassicPagePanels,
 } from "./modules/platform/components/classic-page-panels.js";
+import { ConnectionBanner } from "./modules/platform/components/connection-banner.js";
 import { AppTopBar } from "./modules/platform/components/sidebar/app-top-bar.js";
 import { MobileNavDrawer } from "./modules/platform/components/sidebar/mobile-nav-drawer.js";
 import { Sidebar } from "./modules/platform/components/sidebar/sidebar.js";

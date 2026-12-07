@@ -27,6 +27,13 @@ export class PublicArchiveTooLargeError extends Error {
   }
 }
 
+export class PublicArchiveLinkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PublicArchiveLinkError";
+  }
+}
+
 export class SkillSourcePathError extends Error {
   constructor(
     readonly reason: SourcePathReason,
@@ -76,6 +83,7 @@ export async function scanPublicGithubArchive(
   subPath?: string,
   ref = "HEAD",
   maxEntries = MAX_TARBALL_ENTRIES,
+  maxReadBytes = MAX_UNPACKED_BYTES,
 ): Promise<Skill[]> {
   const host = parseGithubRepo(gitUrl);
   if (!host)
@@ -130,14 +138,21 @@ export async function scanPublicGithubArchive(
     let entries = 0;
     let unpacked = 0;
     let overLimit: PublicArchiveTooLargeError | null = null;
+    let linked: PublicArchiveLinkError | null = null;
     try {
       await tar.x({
         file: tgz,
         cwd: tmp,
         maxDecompressionRatio: MAX_DECOMPRESSION_RATIO,
         maxReadSize: MAX_ARCHIVE_READ_BYTES,
-        filter: (_entryPath, entry) => {
-          if (overLimit !== null) return false;
+        filter: (entryPath, entry) => {
+          if (linked !== null || overLimit !== null) return false;
+          if ("type" in entry && entry.type === "Link") {
+            linked = new PublicArchiveLinkError(
+              `tarball has a hard link: ${entryPath}`,
+            );
+            return false;
+          }
           entries += 1;
           unpacked += entry.size;
           if (entries > maxEntries)
@@ -152,6 +167,7 @@ export async function scanPublicGithubArchive(
         },
       });
     } catch (err) {
+      if (linked !== null) throw linked;
       if (overLimit !== null) throw overLimit;
       if (err instanceof Error && /decompression ratio/i.test(err.message))
         throw new PublicArchiveTooLargeError(
@@ -159,6 +175,7 @@ export async function scanPublicGithubArchive(
         );
       throw err;
     }
+    if (linked !== null) throw linked;
     if (overLimit !== null) throw overLimit;
     await fs.rm(tgz);
 
@@ -169,33 +186,49 @@ export async function scanPublicGithubArchive(
       throw new Error("tarball contained no directories");
     const repoDir = path.join(tmp, extracted[0].name);
 
-    const found = await findSkillDirs(repoDir, subPath);
+    const found = await findSkillDirs(repoDir, subPath, {
+      anyManifestEntry: true,
+    });
     if (found.kind !== "found") {
       throw new SkillSourcePathError(found.kind, found.subPath, version);
     }
     const skillDirs = found.dirs;
-    const scanned = await Promise.all(
-      skillDirs.map(async (rel) => {
-        const absDir = path.join(repoDir, rel);
-        const manifest = path.join(absDir, "SKILL.md");
-        const { size } = await fs.stat(manifest);
-        if (size > MAX_SKILL_MD_BYTES)
-          throw new PublicArchiveTooLargeError(
-            `SKILL.md too large: more than ${MAX_SKILL_MD_BYTES} bytes`,
-          );
-        const content = await fs.readFile(manifest, "utf8");
-        const fm = parseFrontmatter(content);
-        const contentHash = await hashSkillDir(absDir);
-        return {
-          source: gitUrl,
-          name: fm.name?.trim() || path.basename(rel),
-          description: fm.description?.trim() || "",
-          version,
-          contentHash,
-          dir: rel,
-        };
-      }),
-    );
+    let readBytes = 0;
+    const charge = (bytes: number): void => {
+      readBytes += bytes;
+      if (readBytes > maxReadBytes)
+        throw new PublicArchiveTooLargeError(
+          `scan reads more than ${maxReadBytes} bytes`,
+        );
+    };
+    for (const rel of skillDirs) {
+      const manifest = path.join(repoDir, rel, "SKILL.md");
+      const stat = await fs.lstat(manifest);
+      if (stat.isSymbolicLink())
+        throw new PublicArchiveLinkError(`SKILL.md is a symbolic link: ${rel}`);
+      if (!stat.isFile())
+        throw new Error(`SKILL.md is not a regular file: ${rel}`);
+      if (stat.size > MAX_SKILL_MD_BYTES)
+        throw new PublicArchiveTooLargeError(
+          `SKILL.md too large: more than ${MAX_SKILL_MD_BYTES} bytes`,
+        );
+      charge(stat.size);
+    }
+    const scanned: Skill[] = [];
+    for (const rel of skillDirs) {
+      const absDir = path.join(repoDir, rel);
+      const content = await fs.readFile(path.join(absDir, "SKILL.md"), "utf8");
+      const fm = parseFrontmatter(content);
+      const contentHash = await hashSkillDir(absDir, charge);
+      scanned.push({
+        source: gitUrl,
+        name: fm.name?.trim() || path.basename(rel),
+        description: fm.description?.trim() || "",
+        version,
+        contentHash,
+        dir: rel,
+      });
+    }
     const { kept, dropped } = dedupeByName(scanned);
     for (const d of dropped) {
       getLogger().warn(

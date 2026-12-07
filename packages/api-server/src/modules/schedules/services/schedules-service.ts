@@ -297,13 +297,15 @@ export function createSchedulesService(deps: {
     );
     if (subagent.refused)
       throw badRequest(`that profile cannot run: ${subagent.refused}`);
-    if (!subagent.settings) return;
+    const settings = subagent.settings
+      ? { ...resolved.pair.settings, ...subagent.settings }
+      : resolved.pair.settings;
     await ensureSessionChoices(
       agentId,
       {
         harness: resolved.pair.harness,
         ...(resolved.pair.model ? { model: resolved.pair.model } : {}),
-        settings: { ...resolved.pair.settings, ...subagent.settings },
+        ...(settings && Object.keys(settings).length > 0 ? { settings } : {}),
       },
       origin,
     );

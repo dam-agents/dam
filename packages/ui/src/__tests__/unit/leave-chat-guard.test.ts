@@ -36,20 +36,20 @@ describe("leaving the chat with a docked artifact", () => {
   // TEST_SCENARIO: a sidebar Agent click with an unsaved edit asks, and "Keep editing" stays in the same chat with the artifact still open.
   it("keeps an unsaved edit when the user cancels", async () => {
     const store = chatStore();
-    store.getState().setOpenArtifactDirty(true);
+    store.getState().setDockDirty(true);
     store.getState().selectAgent("a2");
     expect(store.getState().dialog?.open).toBe(true);
     store.getState().closeDialog(false);
     await settle();
     expect(store.getState().selectedAgent).toBe("a1");
     expect(store.getState().dock).toEqual({ kind: "artifact", id: "art-1" });
-    expect(store.getState().openArtifactDirty).toBe(true);
+    expect(store.getState().dockDirty).toBe(true);
   });
 
   // TEST_SCENARIO: leaving for another page asks the same question, and "Discard" closes the artifact and navigates.
   it("discards and leaves when the user confirms", async () => {
     const store = chatStore();
-    store.getState().setOpenArtifactDirty(true);
+    store.getState().setDockDirty(true);
     store.getState().setView("home");
     store.getState().closeDialog(true);
     await settle();

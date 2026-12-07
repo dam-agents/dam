@@ -215,7 +215,7 @@ export function makeFakeApprovalsBus(): FakeBus {
 }
 
 export const noToolAccessLimit: ToolAccessGate = {
-  check: async () => ({ kind: "pass" }),
+  check: async () => ({ kind: "pass", connectionIds: [] }),
   stillHeld: async () => true,
 };
 

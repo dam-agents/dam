@@ -1,16 +1,14 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ApprovalService } from "../services/approval-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { durableOrOnce, printOutcomeAndExit } from "./outcome.js";
 
-export function buildApproveCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createApprovalService: (host: string) => ApprovalService;
-}): Command {
+export function buildApproveCommand(deps: TrpcCommandDeps): Command {
   return new Command("approve")
     .description("Approve a pending request from the inbox")
     .argument("<id>", "approval id (copy from `dam approval list`)")
@@ -50,14 +48,17 @@ export function buildApproveCommand(deps: {
 
         const host = await resolveActiveHost(deps, opts.server);
 
-        const service = deps.createApprovalService(host);
+        const trpc = deps.buildTrpc(host);
         const result = await (opts.once
-          ? service.approveOnce(id)
+          ? trpcCall(() => trpc.approvals.approveOnce.mutate({ id }))
           : opts.entireHost
-            ? service.approveHost(id)
+            ? trpcCall(() => trpc.approvals.approveHost.mutate({ id }))
             : durableOrOnce(
-                () => service.approvePermanent(id),
-                () => service.approveOnce(id),
+                () =>
+                  trpcCall(() =>
+                    trpc.approvals.approvePermanent.mutate({ id }),
+                  ),
+                () => trpcCall(() => trpc.approvals.approveOnce.mutate({ id })),
               ));
         exitOnServiceError(result, host);
 

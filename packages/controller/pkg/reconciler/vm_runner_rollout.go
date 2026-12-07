@@ -185,21 +185,17 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 		dep.Annotations[annRunnerAwaiting] = strings.Join(ready, ",")
 	}
 	dep.ResourceVersion, dep.Status = existing.ResourceVersion, existing.Status
-	updated, err := cli.Update(ctx, dep, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, dep); err != nil {
 		return false, err
 	}
 	r.forgetRunnerHandoffUnstaged(dep.Name)
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
-	}
 	if !slices.Contains(rolling, dep.Name) {
 		r.runnerRoll.rolling = append(rolling, dep.Name)
 		sort.Strings(r.runnerRoll.rolling)
 	}
 	slog.Info("vm runner: rolling the pod", "owner", owner, "template", hash, "machines", dep.Annotations[annRunnerAwaiting])
 	if over.reason != "" {
-		r.runnerEvent(ctx, updated, corev1.EventTypeWarning, over.reason, over.message)
+		r.runnerEvent(ctx, dep, corev1.EventTypeWarning, over.reason, over.message)
 	}
 	if reboots && len(interrupted) > 0 {
 		slog.Warn("vm runner: the roll ended the turns of the owner's busy agents, as the release reboots the machines booted before it", "owner", owner, "release", r.config.VM.Runner.Image, "busy", interrupted)
@@ -231,16 +227,12 @@ func (r *AgentReconciler) startRunnerFromZero(ctx context.Context, owner string,
 	dep.Spec.Template.Annotations[annRunnerStartedAt] = time.Now().UTC().Format(time.RFC3339Nano)
 	r.presizeRunnerTemplate(dep, up)
 	preferRunnerNode(dep, existing.Annotations[annRunnerLastNode])
-	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, dep, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, dep); err != nil {
 		return err
 	}
 	r.forgetRunnerHandoffUnstaged(dep.Name)
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
-	}
 	r.resetRunnerRollView()
-	r.fenceRetiredRunnerPods(owner, updated.UID, retired)
+	r.fenceRetiredRunnerPods(owner, dep.UID, retired)
 	slog.Info("vm runner: scaling the owner's runner up from zero", "owner", owner, "node", existing.Annotations[annRunnerLastNode], "machines", up.memoryMiB)
 	return nil
 }
@@ -265,7 +257,7 @@ func (r *AgentReconciler) repairRunnerDeploymentMeta(ctx context.Context, owner 
 	if !changed && !waited && !cacheDown {
 		return nil
 	}
-	if _, err := r.client.AppsV1().Deployments(existing.Namespace).Update(ctx, existing, metav1.UpdateOptions{}); err != nil {
+	if err := r.updateRunnerDeployment(ctx, existing); err != nil {
 		return err
 	}
 	slog.Info("vm runner: repaired the runner's own fields", "owner", owner)
@@ -414,15 +406,11 @@ func (r *AgentReconciler) annotateRunner(ctx context.Context, existing *appsv1.D
 	} else {
 		dep.Annotations[key] = value
 	}
-	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, dep, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, dep); err != nil {
 		slog.Warn("vm runner: recording the runner's roll state", "runner", dep.Name, "annotation", key, "error", err)
 		return nil
 	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
-	}
-	return updated
+	return dep
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether the owner's runner says right now that it cannot reach the node's image cache service, and what it says about the socket. A runner that cannot be asked at all is not this case: it may have a working cache, and its absence is its own fault that the roll's settle timeout handles.
@@ -542,15 +530,11 @@ func (r *AgentReconciler) runnersMidRoll(ctx context.Context) (rolling []string,
 func (r *AgentReconciler) clearRunnerStallMark(ctx context.Context, dep *appsv1.Deployment) *appsv1.Deployment {
 	cleared := dep.DeepCopy()
 	delete(cleared.Annotations, annRunnerStalled)
-	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, cleared, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, cleared); err != nil {
 		slog.Warn("vm runner: clearing the mark of a roll whose pod is ready", "runner", dep.Name, "error", err)
 		return dep
 	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
-	}
-	return updated
+	return cleared
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an Event on the runner's Deployment, so a roll held back, or let through, is legible in `kubectl get events` and across the fleet without reading the controller's log and without one line per reconcile. Its name carries the nanosecond, as the controller's other Events do, so two transitions write two Events. An Event that cannot be written is logged and never fails the roll.
@@ -583,19 +567,15 @@ func (r *AgentReconciler) markRunnerRollStalled(ctx context.Context, dep *appsv1
 	owner := dep.Labels[envoyOwnerLabel]
 	stalled := dep.DeepCopy()
 	stalled.Annotations[annRunnerStalled] = time.Now().UTC().Format(time.RFC3339)
-	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, stalled, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, stalled); err != nil {
 		slog.Warn("vm runner: marking a stalled roll", "runner", dep.Name, "error", err)
 		return nil
 	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
-	}
 	slog.Error("vm runner: the rolled pod is not ready after the settle timeout; the roll is halted until it is ready or the runner pod changes again",
-		"owner", owner, "runner", dep.Name, "rolledAt", updated.Annotations[annRunnerRolledAt], "timeout", timeout)
+		"owner", owner, "runner", dep.Name, "rolledAt", stalled.Annotations[annRunnerRolledAt], "timeout", timeout)
 	telemetry.RunnerRollStalled(ctx)
-	r.runnerEvent(ctx, updated, corev1.EventTypeWarning, reasonRollStalled, fmt.Sprintf("this runner's new pod is not ready %s after the roll started: the roll is halted here, so the release goes no further until the pod becomes ready or the pod changes again, and its place is given up %s after the roll started if it does not and another runner is ready on this pod", timeout, runnerStalledTimeout(r.config.VM.Runner)))
-	return updated
+	r.runnerEvent(ctx, stalled, corev1.EventTypeWarning, reasonRollStalled, fmt.Sprintf("this runner's new pod is not ready %s after the roll started: the roll is halted here, so the release goes no further until the pod becomes ready or the pod changes again, and its place is given up %s after the roll started if it does not and another runner is ready on this pod", timeout, runnerStalledTimeout(r.config.VM.Runner)))
+	return stalled
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether a roll whose new pod never became ready has held its place past `rollout.stalledTimeout` while another owner's runner is ready on the same pod shape. The stalled mark has to be there already: it is what keeps saying, after the place is gone, that this runner's release went no further. Without a ready peer no runner has ever started on the new pod, which is what a broken release looks like, so the place is kept for good and the fleet stays halted: giving it up would take every owner's runner down in turn.
@@ -609,19 +589,15 @@ func (r *AgentReconciler) giveUpRunnerRoll(ctx context.Context, dep *appsv1.Depl
 	given := dep.DeepCopy()
 	delete(given.Annotations, annRunnerRolledAt)
 	delete(given.Annotations, annRunnerAwaiting)
-	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, given, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, given); err != nil {
 		slog.Warn("vm runner: giving up the place of a roll whose pod never became ready", "runner", dep.Name, "error", err)
 		return nil
-	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
 	}
 	rolledAt, _ := time.Parse(time.RFC3339, dep.Annotations[annRunnerRolledAt])
 	held := time.Since(rolledAt)
 	slog.Warn("vm runner: the rolled pod is still not ready past the stalled timeout, giving up its place in the roll so the next runner may roll", "owner", dep.Labels[envoyOwnerLabel], "runner", dep.Name, "rolledAt", dep.Annotations[annRunnerRolledAt], "stalledAt", dep.Annotations[annRunnerStalled], "held", held)
-	r.runnerEvent(ctx, updated, corev1.EventTypeWarning, reasonRollStallGivenUp, fmt.Sprintf("this runner's new pod has not become ready in %s, so the roll gives up its place and other runners may roll: this runner still targets the pod that did not start, its Deployment keeps the stalled mark until a pod is ready, and it runs no machine until then", held.Truncate(time.Minute)))
-	return updated
+	r.runnerEvent(ctx, given, corev1.EventTypeWarning, reasonRollStallGivenUp, fmt.Sprintf("this runner's new pod has not become ready in %s, so the roll gives up its place and other runners may roll: this runner still targets the pod that did not start, its Deployment keeps the stalled mark until a pod is ready, and it runs no machine until then", held.Truncate(time.Minute)))
+	return given
 }
 
 func (r *AgentReconciler) runnerRollSettled(ctx context.Context, dep *appsv1.Deployment, timeout time.Duration) (settled, stalled bool) {
@@ -738,16 +714,12 @@ func (r *AgentReconciler) releaseRunnerRoll(ctx context.Context, dep *appsv1.Dep
 	delete(settled.Annotations, annRunnerRolledAt)
 	delete(settled.Annotations, annRunnerAwaiting)
 	delete(settled.Annotations, annRunnerStalled)
-	updated, err := r.client.AppsV1().Deployments(dep.Namespace).Update(ctx, settled, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, settled); err != nil {
 		slog.Warn("vm runner: clearing a settled roll", "runner", dep.Name, "why", why, "error", err)
 		return nil
 	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
-	}
 	r.resetRunnerRollView()
-	return updated
+	return settled
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a runner can hold its place by two records at once, a pod roll and a hand-off, and one settling says nothing of the other. So a settle drops the kept view, and the next decision reads both records again.

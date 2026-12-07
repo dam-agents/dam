@@ -10,17 +10,12 @@ add it to the include list in `platform.validate`.
 
 {{- define "platform.validate" -}}
 {{- include "platform.validate.vmRunnerNeedsAMemoryLimit" . -}}
-{{- include "platform.validate.openShiftSignalMoved" . -}}
 {{- include "platform.validate.openShiftSccForPrivilegedVMPieces" . -}}
 {{- include "platform.validate.vmRunnersHaveANodeImageCache" . -}}
 {{- include "platform.validate.vmImageCachePathIsItsOwn" . -}}
-{{- include "platform.validate.vmImageCacheLegacyPath" . -}}
 {{- include "platform.validate.vmImageCacheEgress" . -}}
 {{- include "platform.validate.vmValuesTheControllerCanUse" . -}}
 {{- include "platform.validate.vmRunnerPodsNeedAReleaseDirectory" . -}}
-{{- include "platform.validate.vmValuesThisChartNoLongerReads" . -}}
-{{- include "platform.validate.templatesRenamedFromAgentTemplates" . -}}
-{{- include "platform.validate.templateDefaultsRenamed" . -}}
 {{- include "platform.validate.controllerConfigKeys" . -}}
 {{- include "platform.validate.termsRequired" . -}}
 {{- include "platform.validate.signUps" . -}}
@@ -298,19 +293,6 @@ first evicted — taking every machine with it.
 {{- end -}}
 
 {{/*
-The OpenShift signal moved from `openshift.scc.anyuidCapNet.enabled` to
-`openshift.enabled` when the chart stopped rendering an SCC. A values file that
-still carries the old key would render a vanilla-Kubernetes install on an
-OpenShift cluster, and admission would then refuse the runner for its hostPath,
-so it fails here instead of at the first runner.
-*/}}
-{{- define "platform.validate.openShiftSignalMoved" -}}
-{{- if hasKey (.Values.openshift | default dict) "scc" -}}
-{{- fail "openshift.scc.anyuidCapNet is gone: the chart renders no SCC any more. Set openshift.enabled=true instead — the same signal, under the name it now means." -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
 On OpenShift no SCC the chart renders admits a hostPath volume, so without a
 built-in SCC bound as well, admission refuses the runner. The chart renders no
 SCC.
@@ -364,36 +346,6 @@ same directory as `a/b`.
 {{- $release = printf "%s/" ($release | clean) -}}
 {{- if or (hasPrefix $release (printf "%s/" $dir)) (hasPrefix (printf "%s/" $dir) $release) -}}
 {{- fail (printf "virtualization.imageCache.hostPath %q puts this install's cache directory %q in the release directory %q: the release stager prunes every entry there that is not one of its own releases, which would delete the cached trees a machine is booting from. Give the cache a root outside it." $root $dir ($release | trimSuffix "/")) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-An upgrade that moves the cache directory reaches every runner that rolls,
-and the rollout waits out a busy owner's turn — `runner.rollout.idleWait`, a
-day by default — so for that long a runner still mounts the directory the
-previous release gave it. That directory's socket is gone once the service
-serves the new one, and a runner that dials it boots only the trees its own
-machines already hold. `imageCache.legacyPath` is that old directory, kept
-alive by a second cache service over it until the roll reaches every runner.
-It has to be the whole host directory a previous release served, and share no
-directory with this install's own: one service over a directory that holds the
-other's trees evicts them as its own least recently written.
-*/}}
-{{- define "platform.validate.vmImageCacheLegacyPath" -}}
-{{- $v := .Values.virtualization -}}
-{{- $legacy := (($v.imageCache | default dict).legacyPath | default "") | toString -}}
-{{- if and (not $v.runner.hostAddress) $legacy -}}
-{{- if not (hasPrefix "/" $legacy) -}}
-{{- fail (printf "virtualization.imageCache.legacyPath %q is not an absolute path: it is the host directory a previous release served on every runner node, so it starts at /." $legacy) -}}
-{{- end -}}
-{{- $dir := include "platform.vmImageCache.dir" . | clean -}}
-{{- if $dir -}}
-{{- $old := printf "%s/" ($legacy | clean) -}}
-{{- $new := printf "%s/" $dir -}}
-{{- if or (eq ($legacy | clean) $dir) (hasPrefix $new $old) (hasPrefix $old $new) -}}
-{{- fail (printf "virtualization.imageCache.legacyPath %q shares a directory with the cache directory %q this install serves: the window runs a second service over the legacy directory, and one over a directory that holds the other's trees evicts them as its own least recently written. Name the old directory alone, outside %q." $legacy $dir $dir) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -544,9 +496,6 @@ is not a percentage stops the image cache service on every node.
 */}}
 {{- define "platform.validate.vmValuesTheControllerCanUse" -}}
 {{- $v := .Values.virtualization -}}
-{{- if ($v.devicePlugin | default dict).enabled -}}
-{{- fail "virtualization.devicePlugin is gone: the chart no longer ships a KVM device plugin, because a plugin is per node and a cluster runs one for every install on it. Run one on the cluster (e.g. squat's generic-device-plugin, as helm/extra/kvm-device-plugin.yaml does for local dev), set virtualization.runner.devices to the resource it publishes (squat.ai/kvm: \"1\"), and drop virtualization.devicePlugin." -}}
-{{- end -}}
 {{- $dns := ($v.imageCache | default dict).dnsPolicy | default "Default" -}}
 {{- if not (has $dns (list "Default" "ClusterFirst")) -}}
 {{- fail (printf "virtualization.imageCache.dnsPolicy %q is not one the image cache service supports — use `Default` (the node's resolver) or `ClusterFirst`. See the comment on it in values.yaml for which one." $dns) -}}
@@ -578,44 +527,6 @@ none.
 {{- $v := .Values.virtualization -}}
 {{- if and (not $v.runner.hostAddress) (not $v.runner.releaseHostPath) -}}
 {{- fail "virtualization.runner.releaseHostPath is required: the release stager copies each runner release there, and every runner pod's loader takes a new runner image from it without rebooting a machine (unless that release declares another reboot key than the pod's release, which rolls the pods and reboots them; a pod whose release declares no key takes it in place). Set it to a node directory such as /var/lib/platform-vm-runner-releases; each install stages into its own subdirectory of it." -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Virtualization values the chart no longer reads. Helm keeps a value nothing
-reads without a word, so an install that still sets one would be quietly given
-something else: the node image cache service can no longer be switched off and
-runs where the runners do, the runner admits sources by its NetworkPolicy
-alone, every owner's runner runs `runner.image`, and a runner neither caches
-on its own claim, resolves any name, nor reaches anything but its gateways.
-Fail at render instead, naming what took each one's place.
-*/}}
-{{- define "platform.validate.vmValuesThisChartNoLongerReads" -}}
-{{- $v := .Values.virtualization | default dict -}}
-{{- $cache := $v.imageCache | default dict -}}
-{{- $runner := $v.runner | default dict -}}
-{{- if hasKey $cache "preload" -}}
-{{- fail "virtualization.imageCache.preload is no longer read. The node image cache service is the only writer of the directory it serves, so it always runs where imageCache.hostPath is set, on the runners' own nodeSelector and tolerations; its interval is virtualization.imageCache.preloadInterval and its resources virtualization.imageCache.resources. Remove the preload block." -}}
-{{- end -}}
-{{- if hasKey $runner "ingressCidrs" -}}
-{{- fail "virtualization.runner.ingressCidrs is no longer read. The runner's NetworkPolicy is the only gate on its published ports, admitting the api-server and the controller. Remove the key." -}}
-{{- end -}}
-{{- if hasKey $runner "releaseSameRuntimeOnly" -}}
-{{- fail "virtualization.runner.releaseSameRuntimeOnly is no longer read: a runner release built against another VM runtime is handed off in place (unless it declares another reboot key than the pod's release, which rolls the pods instead; a pod whose release declares no key takes it in place), and a machine whose runtime errors, or whose guest goes quiet, is rebooted onto the runner's own runtime. To leave the new runtime, configure the previous runner image again. Remove the key." -}}
-{{- end -}}
-{{- if or (hasKey $runner "dnsCidrs") (hasKey $runner "clusterDns") -}}
-{{- fail "virtualization.runner.dnsCidrs and virtualization.runner.clusterDns are no longer read. A runner never resolves a name: the node image cache service (virtualization.imageCache) fetches every image, so the runner's NetworkPolicy admits no resolver. Remove the keys." -}}
-{{- end -}}
-{{- if hasKey $runner "dnsPolicy" -}}
-{{- fail "virtualization.runner.dnsPolicy is no longer read. A runner never resolves a name; the image cache service, which fetches every image, takes virtualization.imageCache.dnsPolicy instead. Move the value there." -}}
-{{- end -}}
-{{- if or (hasKey $runner "egressCidrs") (hasKey $runner "egressExceptCidrs") -}}
-{{- fail "virtualization.runner.egressCidrs and virtualization.runner.egressExceptCidrs are no longer read. A runner dials nothing but its owner's gateways, so its NetworkPolicy admits those alone, always. Remove the keys." -}}
-{{- end -}}
-{{- if hasKey $runner "imageArchiveHostPath" -}}
-{{- fail "virtualization.runner.imageArchiveHostPath is no longer read. Staged image trees live in the node image cache directory the chart derives from virtualization.imageCache.hostPath, beside the trees its service fetches; `mise run image:stage-vm` stages there. Remove the key, or move its directory to imageCache.hostPath." -}}
-{{- end -}}{{- if or (hasKey $runner "canaryImage") (hasKey $runner "canary") -}}
-{{- fail "virtualization.runner.canaryImage and virtualization.runner.canary are no longer read: every runner runs virtualization.runner.image, rolled across owners by virtualization.runner.rollout. Remove the keys." -}}
 {{- end -}}
 {{- end -}}
 
@@ -749,34 +660,6 @@ it creates.
 {{- end -}}
 
 {{/*
-The Templates were renamed from `agentTemplates` with no alias. Helm keeps the
-old map and reads none of it, so an install that kept the key renders no
-Template it declares and no pull Secret one of them brings, while the Agents
-created from those Templates still name that Secret — their machines then
-fetch the image anonymously and fail. Fail at render instead, naming the key
-to rename.
-*/}}
-{{- define "platform.validate.templatesRenamedFromAgentTemplates" -}}
-{{- if hasKey .Values "agentTemplates" -}}
-{{- fail "agentTemplates is no longer read: the key was renamed to harnessTemplates with no alias, so this install would render none of the Templates it declares and no pull Secret one of them brings, while the Agents created from those Templates still name it. Rename the key to harnessTemplates in every values file." -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-The chart-wide defaults were renamed from `controller.agent.templateDefaults`
-to `controller.agent.harnessTemplateDefaults` with no alias. Helm keeps the old
-map and reads none of it, so an install that kept the key renders the chart's
-own defaults instead of its own: every Agent built from a harness template
-silently takes the wrong disk size, mounts, env and nesting ask. Fail at render
-instead, naming the key to rename.
-*/}}
-{{- define "platform.validate.templateDefaultsRenamed" -}}
-{{- if hasKey .Values.controller.agent "templateDefaults" -}}
-{{- fail "controller.agent.templateDefaults is no longer read: the key was renamed to harnessTemplateDefaults with no alias, so this install would render the chart's defaults instead of its own for every agent built from a harness template. Rename the key to harnessTemplateDefaults in every values file." -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
 The controller decodes AGENT_BASE, AGENT_HARNESS_TEMPLATE_DEFAULTS, AGENT_VM and
 GATEWAY_EGRESS with DisallowUnknownFields and exits on a key its structs do not
 declare, and on a value of another kind than the field it lands in, so an
@@ -861,8 +744,6 @@ refuses. A null is neither: Helm drops it and the decoder takes it.
 {{- range $key, $item := .value -}}
 {{- if hasKey $fields $key -}}
 {{- include "platform.validate.controllerConfigKeysIn" (dict "value" $item "keys" (index $fields $key) "path" (printf "%s.%s" $path $key) "env" $env) -}}
-{{- else if and (eq $env "AGENT_BASE") (has $key (list "accessMode" "affinity" "containerSecurityContext" "extraAnnotations" "extraLabels" "idleTimeout" "iptablesInit" "nodeSelector" "npGateInit" "podSecurityContext" "priorityClassName" "probes" "runtimeClassName" "storageClass" "terminationGracePeriod" "tolerations" "topologySpreadConstraints")) -}}
-{{- fail (printf "%s.%s is not a key the controller reads: it configured the agent pod, which went with the container backend, and the controller exits on a key its config does not declare — so this install would crash-loop. Delete it." $path $key) -}}
 {{- else -}}
 {{- fail (printf "%s.%s is not a key the controller reads: it decodes %s strictly and exits on an unknown field, so this install would crash-loop. Delete it, or fix the spelling." $path $key $env) -}}
 {{- end -}}

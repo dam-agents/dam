@@ -1,0 +1,32 @@
+{{/*
+Self-signed cert-manager CA chains. Each chain creates a bootstrap
+ClusterIssuer, a CA Certificate in cert-manager's cluster-resource-namespace,
+and a CA ClusterIssuer backed by that Certificate's Secret:
+  1. envoy-mitm: signs per-agent gateway leaf certs for credential injection.
+  2. vm-runner: signs each VM runner's serving certificate, kept separate from
+     envoy-mitm so a gateway leaf for a user-supplied host can never pass for a
+     runner.
+*/}}
+{{- $mitm := .Values.controller.envoyMitm }}
+{{- $runner := .Values.virtualization.runnerCA }}
+{{- include "platform.certManager.caChain" (dict
+      "root" .
+      "component" "envoy-mitm"
+      "commonName" "platform MITM CA"
+      "bootstrapIssuerName" $mitm.bootstrapIssuerName
+      "issuerName" $mitm.caIssuerName
+      "secretName" $mitm.caSecretName
+      "secretNamespace" $mitm.caSecretNamespace
+      "duration" $mitm.caDuration
+      "renewBefore" $mitm.caRenewBefore) }}
+---
+{{ include "platform.certManager.caChain" (dict
+      "root" .
+      "component" "vm-runner"
+      "commonName" "platform VM runner CA"
+      "bootstrapIssuerName" $runner.bootstrapIssuerName
+      "issuerName" $runner.issuerName
+      "secretName" $runner.secretName
+      "secretNamespace" $runner.secretNamespace
+      "duration" $runner.duration
+      "renewBefore" $runner.renewBefore) }}

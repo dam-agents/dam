@@ -109,12 +109,6 @@ export async function listChannelsByAgentTx(
   return rows.map(toChannelConfig);
 }
 
-export function deleteChannelsByAgent(db: Db) {
-  return async (agentId: string): Promise<void> => {
-    await db.delete(channels).where(eq(channels.agentId, agentId));
-  };
-}
-
 export function deleteChannelByType(db: Db, owner: string) {
   return async (agentId: string, type: ChannelType): Promise<void> => {
     await db
@@ -137,15 +131,6 @@ export function findChannelOwnerByAgent(db: Db) {
       .where(eq(channels.agentId, agentId))
       .limit(1);
     return rows[0]?.owner ?? null;
-  };
-}
-
-export function allChannelAgentIds(db: Db) {
-  return async (): Promise<string[]> => {
-    const rows = await db
-      .selectDistinct({ agentId: channels.agentId })
-      .from(channels);
-    return rows.map((r) => r.agentId);
   };
 }
 

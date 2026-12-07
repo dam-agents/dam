@@ -2,17 +2,22 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const allowed = new Set([
-  "@cucumber/gherkin",
-  "@cucumber/messages",
+export const sharedAllowed = new Set([
   "@playwright/test",
   "@trpc/client",
   "@trpc/server",
   "api-server-api",
-  "playwright-bdd",
   "@types/node",
   "dev-config",
   "typescript",
+]);
+
+export const allowed = new Set([
+  ...sharedAllowed,
+  "@cucumber/gherkin",
+  "@cucumber/messages",
+  "e2e-shared",
+  "playwright-bdd",
 ]);
 
 const literal = String.raw`\s*(["'\x60])([^"'\x60]*)\1`;
@@ -64,19 +69,33 @@ export function violations(file, source, packageDir, names = allowed) {
   return found;
 }
 
-function sourceFiles(dir) {
+const ignoredDirs = new Set([
+  "node_modules",
+  "dist",
+  ".mise",
+  ".features-gen",
+  ".auth",
+  "playwright-report",
+  "test-results",
+]);
+
+export function sourceFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(path);
-    return /\.(ts|mts|cts|js|mjs|cjs)$/.test(entry.name) ? [path] : [];
+    if (entry.isDirectory())
+      return ignoredDirs.has(entry.name) ? [] : sourceFiles(path);
+    return /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(entry.name) ? [path] : [];
   });
 }
 
-function main() {
-  const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-  const manifest = JSON.parse(
-    readFileSync(join(packageDir, "package.json"), "utf8"),
-  );
+export function checkManifestAndFiles(
+  packageDir,
+  label,
+  manifest,
+  files,
+  names,
+  { relativeRoot = packageDir } = {},
+) {
   const declared = Object.keys({
     ...manifest.dependencies,
     ...manifest.devDependencies,
@@ -84,23 +103,41 @@ function main() {
     ...manifest.optionalDependencies,
   });
   const problems = declared
-    .filter((name) => !allowed.has(name))
-    .map((name) => `package.json: ${name} is not an allowed dependency`);
-  const files = [
-    ...sourceFiles(join(packageDir, "src")),
-    join(packageDir, "playwright.config.ts"),
-  ];
-  for (const file of files)
-    for (const problem of violations(file, readFileSync(file, "utf8"), packageDir))
-      problems.push(`${relative(packageDir, file)}: ${problem}`);
+    .filter((name) => !names.has(name))
+    .map((name) => `${label}/package.json: ${name} is not an allowed dependency`);
+  for (const [file, source] of files)
+    for (const problem of violations(file, source, relativeRoot, names))
+      problems.push(`${label}/${relative(packageDir, file)}: ${problem}`);
+  return { declared: declared.length, files: files.length, problems };
+}
+
+function checkPackage(packageDir, label, names, options) {
+  const manifest = JSON.parse(
+    readFileSync(join(packageDir, "package.json"), "utf8"),
+  );
+  const files = sourceFiles(packageDir).map((file) => [
+    file,
+    readFileSync(file, "utf8"),
+  ]);
+  return checkManifestAndFiles(packageDir, label, manifest, files, names, options);
+}
+
+function main() {
+  const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const sharedDir = resolve(packageDir, "../shared");
+  const acceptance = checkPackage(packageDir, "e2e-acceptance", allowed);
+  const shared = checkPackage(sharedDir, "e2e-shared", sharedAllowed, {
+    relativeRoot: join(sharedDir, "src"),
+  });
+  const problems = [...acceptance.problems, ...shared.problems];
   if (problems.length > 0) {
     console.error(
-      `e2e-acceptance may reach only its own files, node built-ins and its allowed dependencies:\n${problems.join("\n")}`,
+      `e2e-acceptance and e2e-shared may reach only their own files, node built-ins and their allowed dependencies:\n${problems.join("\n")}`,
     );
     process.exit(1);
   }
   console.log(
-    `e2e-acceptance: ${declared.length} allowed dependencies, ${files.length} files import nothing outside the package`,
+    `e2e-acceptance: ${acceptance.declared} allowed dependencies, ${acceptance.files} files; e2e-shared: ${shared.declared} allowed dependencies, ${shared.files} files import nothing outside their packages`,
   );
 }
 

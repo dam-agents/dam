@@ -7,10 +7,6 @@ const TOKEN_HEADER_PREFIX = "x-kb-token-";
 const ROW_ID_PREFIX = "kbs-";
 const SHARE_ID_PATTERN = new RegExp(`^[0-9a-f]{${SHARE_ID_BYTES * 2}}$`);
 
-export function mintShareId(): string {
-  return randomBytes(SHARE_ID_BYTES).toString("hex");
-}
-
 export function mintShareSecret(): string {
   return randomBytes(SECRET_BYTES).toString("base64url");
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { sessionCostPages } from "../../modules/metrics/lib/session-cost-pages.js";
+import { sessionCostPages } from "../../modules/spend/lib/session-cost-pages.js";
 
 const session = (
   sessionId: string,

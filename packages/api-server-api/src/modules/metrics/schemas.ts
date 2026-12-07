@@ -85,25 +85,3 @@ export const agentMetricsInputSchema = z.object({
       "Detail level. 'summary': window totals per unit and the per-model split. 'session': adds a row per session — its spend with the part of the sub-agents spawned from it, calls, model time, tokens, first/last day. 'call': adds a row per LLM call from your own telemetry — model, request latency, tokens, context size and its measured cost (null when the gateway has none; estimated when the provider reported no usage). 'subagent': adds a row per platform sub-agent you spawned, directly or through another sub-agent, keyed by the id spawn_subagent returned — its own spend, models, calls, model time, tokens, first/last day.",
     ),
 });
-
-const metricsSpendInputSchema = z.object({
-  from: z.string().datetime(),
-  to: z.string().datetime(),
-});
-
-const isValidTimeZone = (tz: string): boolean => {
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-export const metricsSpendBreakdownInputSchema = metricsSpendInputSchema.extend({
-  agentId: z.string().min(1).optional(),
-  timeZone: z
-    .string()
-    .min(1)
-    .refine(isValidTimeZone, { message: "invalid IANA timeZone" }),
-});

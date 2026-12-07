@@ -115,7 +115,7 @@ In that Session the assistant fixes only what the owner agrees to.
 ## Guarantees
 
 - A person's record names one assistant: concurrent requests never make two, and a later request never undoes a delete.
-- The assistant has no reserved permissions: it acts as its owner, which an owner can let any Agent do.
+- The assistant has no reserved permissions: it acts as its owner, which an owner can let any Agent but a child do.
 - An install never deletes a person's assistant.
 - Nothing runs on the person's behalf before they act: the greeting, its ideas and the error links send nothing.
 - The first result is recorded once per account, and only for the caller's own record.

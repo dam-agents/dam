@@ -37,7 +37,7 @@ A connection that carries its upstream's own CA still validates against that CA 
 ### Agents that inject only addressed requests
 
 A gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
-Every other request keeps its own credential, so tools that call the same services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
+Connection injectors add nothing to any other request, so tools that call those services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
 This holds for every Agent, whether it carries the setting below or not.
 
 An Agent may also **require named connections**, which is on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.
@@ -346,8 +346,8 @@ In the cluster, each runs inside a **VM runner** — a pod per owner that holds 
 A local install on an Apple silicon Mac has no such pod, unless it keeps the runner pods on nested virtualization: one runner outside the cluster serves every owner from the Mac's own hypervisor ([vm-host-runner](architecture/vm-host-runner.md)).
 An agent persists its home on its machine's disk, and the rest of the machine as a root overlay kept across stops while the image's root generation stays the same ([vm storage](architecture/vm-storage.md)).
 The install requires `virtualization.runner.resources.limits.memory`, the limit the runner admits machines against, `virtualization.runner.releaseHostPath`, and `virtualization.imageCache.hostPath` unless the Mac host runner is in use, or it refuses to render.
-An install may still carry `virtualization.enabled`, `controller.warmPool`, `controller.storageMigration` or `controller.requestsFromLimits`: Helm drops a value nothing reads, and those configured the agent pod and its volumes, which are gone.
-The blocks the controller decodes as JSON are the exception: it refuses a field its structs do not declare, so the chart refuses to render a key under `controller.agent.base`, `controller.agent.harnessTemplateDefaults` or `controller.gatewayEgress`, or anywhere in the `AGENT_VM` it assembles out of `imagePullSecrets`, `virtualization.runner` and `virtualization.gateway` — naming the key, and naming the container backend for a pod field such as `controller.agent.base.runtimeClassName`.
+Helm drops values nothing in the chart reads.
+The blocks the controller decodes as JSON are the exception: it refuses a field its structs do not declare, so the chart refuses to render a key under `controller.agent.base`, `controller.agent.harnessTemplateDefaults` or `controller.gatewayEgress`, or anywhere in the `AGENT_VM` it assembles out of `imagePullSecrets`, `virtualization.runner` and `virtualization.gateway` — naming the key.
 It checks the `AGENT_VM` dict itself rather than a list of the values meant to reach it, so a runner field the chart starts copying is checked the day it moves.
 That reaches into the Kubernetes types those blocks hold, so `resources.claims` and `affinity.nodeAffinity` are checked field by field as well, and a free-form map the decoder takes as it comes — `limits`, `podLabels`, `nodeSelector`, `devices` — is checked for the kind of its values rather than their keys.
 Every value is held to the kind its field declares, so `mounts` given as a map, `vmIdleTimeout` as a list, a fraction or a number wider than the field's own int, or an `env` value written unquoted and read as a number fails the render, which names the kind, or the width, the field wants.

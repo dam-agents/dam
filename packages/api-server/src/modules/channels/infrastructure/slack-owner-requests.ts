@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FeatureMode } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
+import { slackErrorCode } from "./slack-error-code.js";
 import { formatError } from "../../../core/format-error.js";
 import {
   DISMISS_DAYS,
@@ -361,7 +362,7 @@ export function createSlackOwnerRequests(deps: {
         })
         .catch((err: unknown) =>
           getLogger().warn(
-            { card: card.id, why, error: formatError(err) },
+            { card: card.id, why, code: slackErrorCode(err) },
             "owner_request.close_edit_failed",
           ),
         );
@@ -449,7 +450,7 @@ export function createSlackOwnerRequests(deps: {
       await cards.saveListButtons(ownerSub, keyed.buttons);
     } catch (err) {
       getLogger().warn(
-        { ownerSub, error: formatError(err) },
+        { ownerSub, code: slackErrorCode(err) },
         "owner_request.list_buttons_failed",
       );
       return list;
@@ -570,11 +571,12 @@ export function createSlackOwnerRequests(deps: {
       );
       return "posted";
     } catch (err) {
+      const unreachable = lasting(err);
       getLogger().warn(
-        { card: card.id, teamId: link.teamId, error: formatError(err) },
+        { card: card.id, teamId: link.teamId, lasting: unreachable },
         "owner_request.card_post_failed",
       );
-      return lasting(err) ? "unreachable" : "failed";
+      return unreachable ? "unreachable" : "failed";
     }
   }
 
@@ -645,7 +647,7 @@ export function createSlackOwnerRequests(deps: {
         .getPermalink(thread.channelId, thread.threadTs, thread.teamId)
         .catch((err: unknown) => {
           getLogger().warn(
-            { channelId: thread.channelId, error: formatError(err) },
+            { channelId: thread.channelId, code: slackErrorCode(err) },
             "owner_request.permalink_failed",
           );
           return null;
@@ -804,7 +806,11 @@ export function createSlackOwnerRequests(deps: {
         }
       } catch (err) {
         getLogger().warn(
-          { card: card.id, channelId: turn.channelId, error: formatError(err) },
+          {
+            card: card.id,
+            channelId: turn.channelId,
+            code: slackErrorCode(err),
+          },
           "owner_request.line_post_failed",
         );
       }
@@ -849,7 +855,7 @@ export function createSlackOwnerRequests(deps: {
         })
         .catch((err: unknown) =>
           getLogger().warn(
-            { card: card.id, error: formatError(err) },
+            { card: card.id, code: slackErrorCode(err) },
             "owner_request.line_edit_failed",
           ),
         );
@@ -885,7 +891,7 @@ export function createSlackOwnerRequests(deps: {
         if (fresh) await refreshLines(fresh);
       }).catch((err: unknown) =>
         getLogger().warn(
-          { card: card.id, error: formatError(err) },
+          { card: card.id, code: slackErrorCode(err) },
           "owner_request.line_redraw_failed",
         ),
       );
@@ -966,7 +972,7 @@ export function createSlackOwnerRequests(deps: {
       })
       .catch((err: unknown) =>
         getLogger().warn(
-          { card: card.id, error: formatError(err) },
+          { card: card.id, code: slackErrorCode(err) },
           "owner_request.late_allow_failed",
         ),
       );
@@ -1282,7 +1288,7 @@ export function createSlackOwnerRequests(deps: {
           placeOn(view.id, kind, link),
         ).catch((err: unknown) => {
           getLogger().warn(
-            { approvalId: view.id, error: formatError(err) },
+            { approvalId: view.id, code: slackErrorCode(err) },
             "owner_request.place_failed",
           );
           return { card: null, shown: "failed" as const };
@@ -1364,7 +1370,7 @@ export function createSlackOwnerRequests(deps: {
         }
       }).catch((err: unknown) =>
         getLogger().warn(
-          { approvalId, error: formatError(err) },
+          { approvalId, code: slackErrorCode(err) },
           "owner_request.wait_changed_failed",
         ),
       );
@@ -1395,7 +1401,7 @@ export function createSlackOwnerRequests(deps: {
           .reply(text)
           .catch((err: unknown) =>
             getLogger().warn(
-              { error: formatError(err) },
+              { code: slackErrorCode(err) },
               "owner_request.reply_failed",
             ),
           );
@@ -1449,7 +1455,7 @@ export function createSlackOwnerRequests(deps: {
               })
               .catch((err: unknown) => {
                 getLogger().warn(
-                  { approvalId: view.id, error: formatError(err) },
+                  { approvalId: view.id, code: slackErrorCode(err) },
                   "owner_request.decide_failed",
                 );
                 return "failed" as const;
@@ -1522,7 +1528,7 @@ export function createSlackOwnerRequests(deps: {
         settleItems(view, "settled"),
       ).catch((err: unknown) =>
         getLogger().warn(
-          { approvalId, error: formatError(err) },
+          { approvalId, code: slackErrorCode(err) },
           "owner_request.settle_failed",
         ),
       );
@@ -1546,7 +1552,7 @@ export function createSlackOwnerRequests(deps: {
               })
               .catch((err: unknown) =>
                 getLogger().warn(
-                  { card: card.id, agentId, error: formatError(err) },
+                  { card: card.id, agentId, code: slackErrorCode(err) },
                   "owner_request.deleted_edit_failed",
                 ),
               );
@@ -1571,7 +1577,7 @@ export function createSlackOwnerRequests(deps: {
               })
               .catch((err: unknown) =>
                 getLogger().warn(
-                  { card: card.id, agentId, error: formatError(err) },
+                  { card: card.id, agentId, code: slackErrorCode(err) },
                   "owner_request.deleted_line_failed",
                 ),
               );
@@ -1579,7 +1585,7 @@ export function createSlackOwnerRequests(deps: {
           await cards.close(card.id);
         }).catch((err: unknown) =>
           getLogger().warn(
-            { card: card.id, agentId, error: formatError(err) },
+            { card: card.id, agentId, code: slackErrorCode(err) },
             "owner_request.agent_deleted_failed",
           ),
         );
@@ -1632,7 +1638,7 @@ export function createSlackOwnerRequests(deps: {
           await withOwnerLock(card.ownerSub, () => sweepCard(card)).catch(
             (err: unknown) =>
               getLogger().warn(
-                { card: card.id, error: formatError(err) },
+                { card: card.id, code: slackErrorCode(err) },
                 "owner_request.sweep_card_failed",
               ),
           );
@@ -1686,7 +1692,7 @@ export function createSlackOwnerRequests(deps: {
           placeQuestionOn(q, link),
         ).catch((err: unknown) => {
           getLogger().warn(
-            { runId, error: formatError(err) },
+            { runId, code: slackErrorCode(err) },
             "owner_request.question_place_failed",
           );
           return false;
@@ -1703,7 +1709,7 @@ export function createSlackOwnerRequests(deps: {
         settleQuestionItems(q, "settled"),
       ).catch((err: unknown) =>
         getLogger().warn(
-          { runId, error: formatError(err) },
+          { runId, code: slackErrorCode(err) },
           "owner_request.question_settle_failed",
         ),
       );
@@ -1741,7 +1747,7 @@ export function createSlackOwnerRequests(deps: {
           .reply(text)
           .catch((err: unknown) =>
             getLogger().warn(
-              { runId: input.runId, error: formatError(err) },
+              { runId: input.runId, code: slackErrorCode(err) },
               "owner_request.reply_failed",
             ),
           );

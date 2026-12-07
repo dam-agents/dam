@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -408,7 +407,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	for _, name := range names {
 		held[name] = memberCredentialKeys(members[name], owner)
 	}
-	render := func(names []string, credentialRoot string, plan *ownerGatewayRepairPlan) (ownerRender, error) {
+	render := func(names []string, plan *ownerGatewayRepairPlan) (ownerRender, error) {
 		var out ownerRender
 		var agents []ownerGatewayAgent
 		var blocks []ownerResolverBlock
@@ -422,7 +421,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 			granted = append(granted, m.secrets)
 			out.leafAgents = append(out.leafAgents, ownerLeafAgent{Secrets: m.secrets, L7Hosts: m.agent.Spec.L7Hosts})
 		}
-		rendered, err := renderOwnerGatewayAt(agents, r.config, plan, credentialRoot)
+		rendered, err := renderOwnerGateway(agents, r.config, plan)
 		if err != nil {
 			return out, err
 		}
@@ -451,13 +450,13 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	var current ownerRender
 	if stillRefused {
 		plan = planFor(onIt)
-		if current, err = render(onIt, ownerGatewayCredentialRoot, plan); err != nil {
+		if current, err = render(onIt, plan); err != nil {
 			return nil, err
 		}
 	} else {
 		r.ownerGatewayWideRenders.Add(1)
 		plan = planFor(names)
-		if current, err = render(names, ownerGatewayCredentialRoot, plan); err != nil {
+		if current, err = render(names, plan); err != nil {
 			return nil, err
 		}
 		if r.config.VM.Gateway.PerOwner {
@@ -465,7 +464,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 				r.ownerGatewayRefused.Store(owner, ownerGatewayRefusal{fingerprint: fingerprint, decided: r.clockNow()})
 				slog.Warn(ownerGatewayRefusalMessage, "owner", owner, "agents", len(names), "KiB", size>>10)
 				plan = planFor(onIt)
-				if current, err = render(onIt, ownerGatewayCredentialRoot, plan); err != nil {
+				if current, err = render(onIt, plan); err != nil {
 					return nil, err
 				}
 			} else {
@@ -479,7 +478,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		}
 	}
 	if len(onIt) == 0 && !r.ownerGatewayOn(owner) {
-		// UNIT_BOUNDARY_DESCRIPTION: a refused owner with no agent on its owner gateway comes here on every reconcile of every one of its agents, so the nine deletes stop once two passes a quiet period apart have found nothing, until this owner's gateway is applied again below or an agent of the owner is deleted.
+		// UNIT_BOUNDARY_DESCRIPTION: a refused owner with no agent on its owner gateway comes here on every reconcile of every one of its agents, so the seven deletes stop once two passes a quiet period apart have found nothing, until this owner's gateway is applied again below or an agent of the owner is deleted.
 		if !gatewayDeletesSettled(&r.ownerGatewayGone, owner, r.clockNow()) {
 			found, complete := r.deleteOwnerGateway(ctx, owner)
 			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, r.clockNow())
@@ -491,12 +490,6 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		return nil, fmt.Errorf("the owner gateway's configuration for the %d agents still on it is %d KiB, past the 1 MiB one Secret holds; they keep its last configuration until each moves back", len(onIt), size>>10)
 	}
 	files, leafAgents := current.files, current.leafAgents
-	legacy, legacyKeys, err := r.legacyOwnerGatewayRender(ctx, owner, files.Name, onIt, func(names []string, root string) (ownerRender, error) {
-		return render(names, root, plan)
-	})
-	if err != nil {
-		return nil, err
-	}
 	files.Annotations[annOwnerRegenerated] = plan.regenerated()
 	name := ownerGatewayName(r.config.ReleaseName, owner)
 	err = concurrently(
@@ -511,7 +504,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 			}
 			plan.adopt(r.ownerGatewayOffersFor(owner), files)
 			r.refreshOwnerGatewayCredentials(ctx, owner, files.Annotations[annOwnerCredentialsHash], names, r.clockNow())
-			return r.settleLegacyOwnerGatewayFiles(ctx, files.Name, legacy, legacyKeys, vmNames)
+			return nil
 		},
 		func() error {
 			return r.applyCertificate(ctx, buildOwnerLeafCertificate(owner, r.config, leafAgents, refs))
@@ -576,7 +569,6 @@ func (r *AgentReconciler) recordOwnerGatewaySlot(ctx context.Context, svcName, o
 }
 
 func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, owner string, refs []metav1.OwnerReference) error {
-	falseVal := false
 	desired := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            ownerGatewayName(r.config.ReleaseName, owner),
@@ -584,16 +576,9 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 			Labels:          ownerGatewayLabels(r.config.ReleaseName, owner),
 			OwnerReferences: refs,
 		},
-		AutomountServiceAccountToken: &falseVal,
+		AutomountServiceAccountToken: new(false),
 	}
-	sas := r.client.CoreV1().ServiceAccounts(desired.Namespace)
-	if _, err := sas.Get(ctx, desired.Name, metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
-		return err
-	}
-	_, err := sas.Create(ctx, desired, metav1.CreateOptions{})
-	if k8serrors.IsAlreadyExists(err) {
-		return nil
-	}
+	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, nil)
 	return err
 }
 
@@ -682,137 +667,6 @@ func (r *AgentReconciler) ownerGatewayFailure(ctx context.Context, owner string)
 	return "", "", false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the layout before one volume kept an owner gateway's files in a ConfigMap of its name and its credentials in a Secret beside it, and the pod of that layout mounts both, so they are destroyed with it.
-func (r *AgentReconciler) deleteLegacyOwnerGatewayFiles(ctx context.Context, name string) error {
-	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
-	var errs []error
-	for _, del := range []func() error{
-		func() error { return r.client.CoreV1().ConfigMaps(ns).Delete(ctx, name, opts) },
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name+"-credentials", opts) },
-	} {
-		if err := del(); err != nil && !k8serrors.IsNotFound(err) {
-			slog.Warn("owner gateway: removing the files its previous layout kept apart", "gateway", name, "error", err)
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: an upgraded owner keeps the two objects its old-layout pod mounts until nothing of that layout is left: the Deployment holds that template while a roll waits for its place in the roll budget, and its pod keeps serving until the new pod is ready, so deleting them then leaves a pod that cannot be replaced and a rotation that never reaches it. So while either still names them they are written, and once neither does they are removed. Only a render that read the layout settles it — a render that never rendered it saw nothing to conclude — and the mark that they are gone is set only when both deletes are confirmed, so a delete that failed is tried again later.
-func (r *AgentReconciler) settleLegacyOwnerGatewayFiles(ctx context.Context, name string, legacy *ownerRender, legacyKeys, members []string) error {
-	if name == "" || legacy == nil {
-		return nil
-	}
-	if legacy.files == nil {
-		// UNIT_BOUNDARY_DESCRIPTION: nothing is left to write, so this render only asks whether the two objects are still there. Once both deletes are confirmed the gateway is marked and they are not sent again on every render; whether the layout is in use is still read on every render, since an old ReplicaSet can bring back a pod of that layout, and the write that follows clears the mark.
-		if _, gone := r.legacyOwnerGatewayFilesGone.Load(name); !gone {
-			if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
-				return err
-			}
-			r.legacyOwnerGatewayFilesGone.Store(name, struct{}{})
-		}
-		r.forgetLegacyOwnerGatewayRevisions(members, nil)
-		return nil
-	}
-	r.legacyOwnerGatewayFilesGone.Delete(name)
-	if err := r.applyConfigMap(ctx, ownerGatewayLegacyConfigMap(legacy.files, legacyKeys)); err != nil {
-		return err
-	}
-	if err := r.applyOwnerGatewayFiles(ctx, ownerGatewayLegacyCredentials(legacy.files, legacyKeys)); err != nil {
-		return err
-	}
-	r.forgetLegacyOwnerGatewayRevisions(members, legacy.revisions)
-	return nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the health revisions the layout just applied answers for, registered so a live pod on it reads as ready. A pod of that layout hashes its resources against the old credential root, so its answer is a different string from the canonical one; the two layouts publish separately and a canonical write proves nothing about a legacy pod's credential volume, which is why this only ever answers readiness and never a repair. `members` is the owner's whole membership, not the set still served: a member that moved back keeps no listener in the applied layout, and a registration it left behind would let a retired answer carry it back through cutover when it rejoins. Every other owner's registrations are untouched, since their old pods may still be the ones serving.
-func (r *AgentReconciler) forgetLegacyOwnerGatewayRevisions(members []string, revisions map[string]string) {
-	for _, name := range members {
-		if _, ok := revisions[name]; !ok {
-			r.ownerGatewayLegacyRevisions.Delete(name)
-		}
-	}
-	for agentName, rev := range revisions {
-		r.ownerGatewayLegacyRevisions.Store(agentName, rev)
-	}
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: what an upgraded owner's previous layout is written with, or nothing when no pod or Deployment of that layout is left to read it: two objects split out of this render, the ConfigMap of files and the Secret of credentials, each at the root that layout mounted. A pod of that layout mounts the credentials in a Secret of their own under the old root, so the files it reads must name that root; a file naming the new one would fail a provider that worked before the upgrade. One read of the Deployment and one of its pods, and a read that fails keeps them, since a pod that still mounts them cannot be replaced if they go.
-func (r *AgentReconciler) legacyOwnerGatewayRender(ctx context.Context, owner, name string, legacyNames []string, render func([]string, string) (ownerRender, error)) (*ownerRender, []string, error) {
-	if name == "" || !r.legacyOwnerGatewayInUse(ctx, owner, name) {
-		// UNIT_BOUNDARY_DESCRIPTION: nothing of the previous layout is left, so this render decides only whether its two objects are still there, and removes them
-		return &ownerRender{}, nil, nil
-	}
-	out, err := render(legacyNames, envoyCredentialsRoot)
-	return &out, out.keys, err
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the previous layout's ConfigMap, carrying every file this render wrote except the credentials, which that layout kept in a Secret of its own.
-func ownerGatewayLegacyConfigMap(files *corev1.Secret, keys []string) *corev1.ConfigMap {
-	configMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: files.Name, Namespace: files.Namespace, Labels: files.Labels, OwnerReferences: files.OwnerReferences},
-		Data:       map[string]string{},
-	}
-	for k, v := range files.Data {
-		if !slices.Contains(keys, k) {
-			configMap.Data[k] = string(v)
-		}
-	}
-	return configMap
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: and its Secret, carrying the credentials that ConfigMap leaves out, with the credential hash the pod watches so a rotation reaches it.
-func ownerGatewayLegacyCredentials(files *corev1.Secret, keys []string) *corev1.Secret {
-	data := map[string][]byte{}
-	for _, k := range keys {
-		data[k] = files.Data[k]
-	}
-	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            files.Name + "-credentials",
-			Namespace:       files.Namespace,
-			Labels:          files.Labels,
-			Annotations:     map[string]string{annOwnerCredentialsHash: files.Annotations[annOwnerCredentialsHash]},
-			OwnerReferences: files.OwnerReferences,
-		},
-		Type: corev1.SecretTypeOpaque,
-		Data: data,
-	}
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether a pod or a Deployment of this owner still mounts the two objects the previous layout used.
-func (r *AgentReconciler) legacyOwnerGatewayInUse(ctx context.Context, owner, name string) bool {
-	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
-	if err == nil && mountsLegacyOwnerGatewayFiles(dep.Spec.Template.Spec, name) {
-		return true
-	}
-	if err != nil && !k8serrors.IsNotFound(err) {
-		return true
-	}
-	pods, err := r.client.CoreV1().Pods(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + envoyOwnerLabel + "=" + owner})
-	if err != nil {
-		return true
-	}
-	for i := range pods.Items {
-		if mountsLegacyOwnerGatewayFiles(pods.Items[i].Spec, name) {
-			return true
-		}
-	}
-	return false
-}
-
-func mountsLegacyOwnerGatewayFiles(spec corev1.PodSpec, name string) bool {
-	for _, v := range spec.Volumes {
-		if v.ConfigMap != nil && v.ConfigMap.Name == name {
-			return true
-		}
-		if v.Secret != nil && v.Secret.SecretName == name+"-credentials" {
-			return true
-		}
-	}
-	return false
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
 func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) (found, complete bool) {
 	name, ns := ownerGatewayName(r.config.ReleaseName, owner), r.config.Namespace
@@ -839,10 +693,6 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 			slog.Warn("removing an owner gateway", "owner", owner, "error", err)
 			complete = false
 		}
-	}
-	if err := r.deleteLegacyOwnerGatewayFiles(ctx, name); err != nil {
-		slog.Warn("removing the files of an owner gateway's previous layout", "gateway", name, "error", err)
-		complete = false
 	}
 	return found, complete
 }
@@ -1447,7 +1297,7 @@ func (p *ownerGatewayRepairPlan) xdsVersion() string {
 	return p.version
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the canonical receipt this gateway gives for this agent, if it gives one. A repair accepts only the canonical revision, because a repair is a change to the canonical rendering: a pod still on the previous two-volume layout hashes its resources against a different credential root, so nothing about it can prove what a canonical pod has read.
+// UNIT_BOUNDARY_DESCRIPTION: the revision this gateway answers for this agent when it matches what was rendered last.
 func (r *AgentReconciler) ownerListenerAnswers(ctx context.Context, agent, host string, port int) (string, bool) {
 	want, ok := r.ownerGatewayRevisions.Load(agent)
 	if !ok {
@@ -1460,7 +1310,7 @@ func (r *AgentReconciler) ownerListenerAnswers(ctx context.Context, agent, host 
 	return want.(string), true
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the gateway at this address serves this agent's current listener, for readiness, and the record that it read the files, which is what lets the owner stop offering them. Either layout's own revision is current, since a retained old-layout pod really is serving its layout's current configuration, but only a canonical answer is recorded: a repair is a change to the canonical rendering, and that record is offer bookkeeping, never the receipt a repair is spent on.
+// UNIT_BOUNDARY_DESCRIPTION: whether the gateway at this address serves this agent's current listener, for readiness, and the record that it read the files, which is what lets the owner stop offering them. That record is offer bookkeeping, never the receipt a repair is spent on.
 func (r *AgentReconciler) ownerListenerCurrent(ctx context.Context, agent, host string, port int) (bool, string) {
 	want, ok := r.ownerGatewayRevisions.Load(agent)
 	if !ok {
@@ -1474,11 +1324,8 @@ func (r *AgentReconciler) ownerListenerCurrent(ctx context.Context, agent, host 
 		r.ownerGatewayAnswered.Store(agent, want.(string))
 		return true, ""
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: an answer that matches no revision this owner publishes is evidence about neither layout, so it clears the record rather than leaving a stale one for a later render to read as "the pod has the files".
+	// UNIT_BOUNDARY_DESCRIPTION: a stale answer clears the record rather than leaving it for a later render to read as "the pod has the files".
 	r.ownerGatewayAnswered.Delete(agent)
-	if legacy := r.ownerGatewayLegacyRevisionOf(agent); legacy != "" && serving == legacy {
-		return true, ""
-	}
 	return false, fmt.Sprintf("the owner gateway still serves an older listener for this agent (has %q, want %q)", serving, want)
 }
 
@@ -1500,12 +1347,6 @@ func (r *AgentReconciler) ownerListenerRaw(ctx context.Context, host string, por
 		return "", false
 	}
 	return string(body), true
-}
-
-func (r *AgentReconciler) ownerGatewayLegacyRevisionOf(name string) string {
-	v, _ := r.ownerGatewayLegacyRevisions.Load(name)
-	s, _ := v.(string)
-	return s
 }
 
 func (r *AgentReconciler) ownerGatewayProbe() *http.Client {
@@ -1545,7 +1386,7 @@ func (r *AgentReconciler) cutOverToOwnerGateway(ctx context.Context, owner strin
 			// UNIT_BOUNDARY_DESCRIPTION: the move records the agent up when it should run, the wake its reconcile would record, and otherwise carries over whether its own gateway was up, since its reconcile records only a wake: a moved agent with no record would read as asleep, and a turn running past the idle timeout would lose its machine. A first start or a start after a park moves before its own gateway pod is applied, so its own gateway alone reads as down.
 			awake := shouldRun(m.agent.Annotations, effectiveIdleTimeout(m.agent.Spec.HibernationTimeout, r.config.AgentBase), time.Now().UTC())
 			if !awake {
-				if awake, err = r.pairAwake(ctx, name); err != nil {
+				if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
 					return err
 				}
 			}
@@ -1590,8 +1431,8 @@ func recordDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, 
 	})
 }
 
-func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up, ok bool, err error) {
-	svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
+func servedDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, name string) (up, ok bool, err error) {
+	svc, err := kube.CoreV1().Services(namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
 		return false, false, nil
 	}
@@ -1600,6 +1441,10 @@ func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up,
 	}
 	up, ok = desiredUpRecord(svc)
 	return up, ok, nil
+}
+
+func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up, ok bool, err error) {
+	return servedDesiredUp(ctx, r.client, r.config.Namespace, name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose agents all sleep has no reconcile to carry a new owner gateway template, so the rollout sweep offers every existing owner gateway its turn, in name order, under its owner's lock. It only updates a gateway that exists, so it never brings back one the orphan sweep removed. It renders the gateway rather than only its Deployment: a template that mounts a files Secret the old layout never wrote would leave the new pod waiting for one, and an owner whose combined files are past the limit must be refused here too, so its old pod keeps the objects it mounts while its agents move back. With the flag off the same render removes a gateway none is left on, such as one whose last agent was deleted before it moved back.

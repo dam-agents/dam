@@ -2,17 +2,14 @@ import { useId } from "react";
 
 import { Checkbox } from "@/components/ui/checkbox";
 
-import {
-  useSetShowPlanUse,
-  useShowPlanUse,
-} from "../hooks/use-spend-preferences.js";
+import { useStore } from "../../../store.js";
 import { PLAN_USE_HELP, SHOW_PLAN_USE } from "../lib/copy.js";
 import { HelpTip } from "./help-tip.js";
 
 export function PlanUseCheckbox() {
   const id = useId();
-  const showPlanUse = useShowPlanUse();
-  const setShowPlanUse = useSetShowPlanUse();
+  const showPlanUse = useStore((s) => s.showPlanUse);
+  const setShowPlanUse = useStore((s) => s.setShowPlanUse);
   return (
     <div className="flex items-center gap-1.5">
       <label

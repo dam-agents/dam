@@ -29,7 +29,6 @@ function setup(user: User) {
       defaultHarness: null,
       harnesses: null,
     })),
-    settled: vi.fn(async (_agentId: string) => ({ settled: true })),
     snapshot: vi.fn(async (_agentId: string, _harness?: string) => ({
       hasRun: false,
       snapshot: null,
@@ -41,7 +40,7 @@ function setup(user: User) {
   return { caller: appRouter.createCaller(ctx), harnessConfig };
 }
 
-const reads = ["status", "settled", "snapshot"] as const;
+const reads = ["status", "snapshot"] as const;
 
 describe("harnessConfig router authorization", () => {
   it.each(reads)("refuses %s to a key without an agent scope", async (op) => {

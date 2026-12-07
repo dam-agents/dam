@@ -13,12 +13,11 @@ import {
   approvalGroupKey,
   groupBy,
 } from "../../approvals/lib/group-approvals.js";
-import { FeedCostReviewCard } from "../../cost-reviews/components/feed-cost-review-card.js";
-import { useCostReviewOffers } from "../../cost-reviews/hooks/use-cost-review-offers.js";
 import { FeedSecurityCheckCard } from "../../security-checks/components/feed-security-check-card.js";
 import { useSecurityCheckNotices } from "../../security-checks/hooks/use-security-check-notices.js";
-import { SidebarSection } from "../../sessions/components/sidebar-section.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
+import { FeedCostReviewCard } from "../../spend/components/feed-cost-review-card.js";
+import { useCostReviewOffers } from "../../spend/hooks/use-cost-review-offers.js";
 import { useFeed } from "../api/queries.js";
 import { useDefaultModelNotices } from "../hooks/use-default-model-notices.js";
 import { useDismissals } from "../hooks/use-dismissals.js";
@@ -248,20 +247,6 @@ function ApprovalsList({
         </div>
       )}
     </div>
-  );
-}
-
-export function ApprovalsPanel({ className }: { className?: string }) {
-  const view = useApprovals();
-  return (
-    <SidebarSection
-      title="Approvals"
-      open
-      className={className}
-      headerRight={<DenyAllButton view={view} />}
-    >
-      <ApprovalsList view={view} />
-    </SidebarSection>
   );
 }
 

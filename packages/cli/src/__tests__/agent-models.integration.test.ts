@@ -1,24 +1,22 @@
 // TEST_OVERVIEW: An agent driving DAM sees and changes from the CLI what the agent's Providers page shows. `dam agent get` shows the granted model providers, the harnesses the runtime carries and the three Session Pair defaults, in its table and under `models` in its JSON. `dam agent update` grants and revokes provider Connections by name or id, saves a default through harnessConfig.rememberSessionPair with only the parts the flags name changed, and with --same-as-chat clears a channel or scheduled default. `dam agent models` lists the models a harness's granted providers offer, read from the api-server's model catalog. `dam agent update --tool-approval` saves the tool approval every session of the agent runs on, or removes it, and `dam agent get` shows it.
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { appRouter } from "api-server-api/router";
-import {
-  ALL_SCOPES,
-  type Agent,
-  type ApiContext,
-  type ConnectionView,
-  type DefaultKind,
-  type OwnerModelCatalogView,
-  type SessionDefaults,
-  type SessionPair,
+import type {
+  ConnectionView,
+  DefaultKind,
+  OwnerModelCatalogView,
+  SessionDefaults,
+  SessionPair,
 } from "api-server-api";
 import type { HarnessCatalogView, ToolApproval } from "agent-runtime-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type FakeApiServer,
+  makeAgent,
+  startFakeApiServer,
+} from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
 
 const AGENT_ID = "agent-0000000000000001";
 
@@ -88,7 +86,7 @@ const SECOND_IBM: OwnerModelCatalogView["providers"][number] = {
 
 describe("dam agent get / update / models (integration)", () => {
   let home: string;
-  let server: Server;
+  let fixture: FakeApiServer | undefined;
   let host: string;
   let granted: string[];
   let defaults: SessionDefaults;
@@ -125,146 +123,103 @@ describe("dam agent get / update / models (integration)", () => {
     rememberRefusal = null;
     connectionsRefusal = null;
 
-    const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
-      actOnAgent: async () => ({ ok: true, ctx: apiContext }),
-      terms: { isAccepted: async () => true },
-      invocationsQuery: { listTargets: async () => [] },
-      agents: ownedAgents({
-        get: async (): Promise<Agent> => ({
-          id: AGENT_ID,
-          name: "demo",
-          templateId: "default",
-          spec: { name: "demo", image: "" },
-          state: "running",
-          effectiveHibernationTimeoutMin: 60,
-          features: { liveUpdates: true },
-          stopRequested: false,
-          disabled: false,
-          overBudget: false,
-          podRestarts: 0,
-          contributionFailures: [],
-          unsupportedContributionKinds: [],
-          workspaceFailures: [],
-          channels: [],
-        }),
-      }),
-      connections: {
-        listAndReconcileConnections: async () => {
-          if (connectionsRefusal !== null) {
-            const { TRPCError } = await import("@trpc/server");
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: connectionsRefusal,
-            });
-          }
-          return CONNECTIONS;
+    fixture = await startFakeApiServer({
+      agents: {
+        get: async () => makeAgent({ id: AGENT_ID, templateId: "default" }),
+      },
+      ctx: {
+        connections: {
+          listAndReconcileConnections: async () => {
+            if (connectionsRefusal !== null) {
+              const { TRPCError } = await import("@trpc/server");
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message: connectionsRefusal,
+              });
+            }
+            return CONNECTIONS;
+          },
+          modelCatalog: async (agentId?: string) => {
+            catalogAgent = agentId;
+            return granted.includes("conn-ibm2")
+              ? { ...CATALOG, providers: [...CATALOG.providers, SECOND_IBM] }
+              : CATALOG;
+          },
+          getAgentConnections: async (agentId: string) => ({
+            agentId,
+            connections: granted.map((connectionId) => ({
+              connectionId,
+              grantedAt: new Date(0).toISOString(),
+              preferred: false,
+            })),
+          }),
+          updateAgentConnections: async (
+            _agentId: string,
+            change: { grant: string[]; revoke: string[] },
+          ) => {
+            grantCalls.push(change);
+            granted = [
+              ...granted.filter((id) => !change.revoke.includes(id)),
+              ...change.grant.filter((id) => !granted.includes(id)),
+            ];
+          },
         },
-        modelCatalog: async (agentId?: string) => {
-          catalogAgent = agentId;
-          return granted.includes("conn-ibm2")
-            ? { ...CATALOG, providers: [...CATALOG.providers, SECOND_IBM] }
-            : CATALOG;
-        },
-        getAgentConnections: async (agentId: string) => ({
-          agentId,
-          connections: granted.map((connectionId) => ({
-            connectionId,
-            grantedAt: new Date(0).toISOString(),
-            preferred: false,
-          })),
-        }),
-        updateAgentConnections: async (
-          _agentId: string,
-          change: { grant: string[]; revoke: string[] },
-        ) => {
-          grantCalls.push(change);
-          granted = [
-            ...granted.filter((id) => !change.revoke.includes(id)),
-            ...change.grant.filter((id) => !granted.includes(id)),
-          ];
+        harnessConfig: {
+          status: async () => ({
+            supported: true,
+            catalog: null,
+            sessionModel: true,
+            modelRouter: true,
+            followsDefaults: true,
+            defaultHarness: "claude-code",
+            harnesses: [
+              { name: "claude-code", harnessConfig: true, sessionModel: true },
+              { name: "codex", harnessConfig: true, sessionModel: true },
+            ],
+          }),
+          sessionDefaults: async () => ({ ...defaults, chatProfileId: null }),
+          rememberSessionPair: async (
+            _agentId: string,
+            kind: DefaultKind,
+            pair: SessionPair,
+          ) => {
+            if (rememberRefusal !== null) {
+              const { TRPCError } = await import("@trpc/server");
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: rememberRefusal,
+              });
+            }
+            remembered.push({ kind, pair });
+            defaults = { ...defaults, [kind]: pair };
+          },
+          clearSessionDefault: async (
+            _agentId: string,
+            kind: Exclude<DefaultKind, "chat">,
+          ) => {
+            cleared.push(kind);
+            defaults = { ...defaults, [kind]: null };
+          },
+          setToolApproval: async (
+            _agentId: string,
+            toolApproval: ToolApproval | null,
+          ) => {
+            toolApprovals.push(toolApproval);
+            defaults = { ...defaults, toolApproval };
+          },
         },
       },
-      harnessConfig: {
-        status: async () => ({
-          supported: true,
-          catalog: null,
-          sessionModel: true,
-          modelRouter: true,
-          followsDefaults: true,
-          defaultHarness: "claude-code",
-          harnesses: [
-            { name: "claude-code", harnessConfig: true, sessionModel: true },
-            { name: "codex", harnessConfig: true, sessionModel: true },
-          ],
-        }),
-        sessionDefaults: async () => ({ ...defaults, chatProfileId: null }),
-        rememberSessionPair: async (
-          _agentId: string,
-          kind: DefaultKind,
-          pair: SessionPair,
-        ) => {
-          if (rememberRefusal !== null) {
-            const { TRPCError } = await import("@trpc/server");
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: rememberRefusal,
-            });
-          }
-          remembered.push({ kind, pair });
-          defaults = { ...defaults, [kind]: pair };
-        },
-        clearSessionDefault: async (
-          _agentId: string,
-          kind: Exclude<DefaultKind, "chat">,
-        ) => {
-          cleared.push(kind);
-          defaults = { ...defaults, [kind]: null };
-        },
-        setToolApproval: async (
-          _agentId: string,
-          toolApproval: ToolApproval | null,
-        ) => {
-          toolApprovals.push(toolApproval);
-          defaults = { ...defaults, toolApproval };
-        },
-      },
-    } as unknown as ApiContext;
-
-    server = createServer(async (req, res) => {
-      if (req.url === "/api/version") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ serverVersion: "0.0.1", minClientVersion: "0.0.0" }),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = Buffer.concat(chunks);
-      const request = new Request(`http://localhost${req.url}`, {
-        method: req.method!,
-        headers: { "content-type": "application/json" },
-        body: body.length > 0 ? body : undefined,
-      });
-      const response = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: request,
-        router: appRouter,
-        createContext: () => apiContext,
-      });
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    host = `http://127.0.0.1:${address.port}`;
+    host = fixture.url;
   });
 
   afterEach(async () => {
-    await new Promise<void>((done) => server.close(() => done()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   function dam(...args: string[]) {

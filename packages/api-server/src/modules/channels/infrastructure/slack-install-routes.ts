@@ -5,10 +5,21 @@ import type { ApiVariables } from "../../../apps/api-server/deps.js";
 import type { TtlStore } from "../../../core/ttl-store.js";
 import type { SlackInstallService } from "../services/slack-install-service.js";
 import { securityLog } from "../../../core/security-log.js";
-import { formatError } from "../../../core/format-error.js";
-import { rotatingTokenFrom } from "./slack-token-rotation.js";
+import {
+  recognizedSlackRefusal,
+  rotatingTokenFrom,
+} from "./slack-token-rotation.js";
 
 const EXCHANGE_TIMEOUT_MS = 10_000;
+
+const SLACK_TEAM_ID = /^T[A-Z0-9]+$/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the workspace id is the key every later Slack read
+ * goes by, so it is taken only in the shape Slack mints. Anything else the
+ * handshake names is not a workspace this platform can record. */
+function slackTeamIdOf(value: unknown): string | null {
+  return typeof value === "string" && SLACK_TEAM_ID.test(value) ? value : null;
+}
 
 export const SLACK_INSTALL_BOT_SCOPES = [
   "commands",
@@ -82,9 +93,9 @@ async function exchangeInstallCode(
         redirect_uri: oauth.callbackUrl,
       }),
     });
-    return (await res.json()) as SlackOAuthAccessResponse;
-  } catch (err) {
-    return { ok: false, error: formatError(err) };
+    return ((await res.json()) ?? {}) as SlackOAuthAccessResponse;
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -93,17 +104,18 @@ async function revokeToken(token: string): Promise<string | null> {
     const res = await fetch("https://slack.com/api/auth.revoke", {
       method: "POST",
       signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
+      redirect: "error",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         authorization: `Bearer ${token}`,
       },
       body: new URLSearchParams({ token }),
     });
-    const body = (await res.json()) as { revoked?: boolean; error?: string };
-    if (body.revoked === true) return null;
-    return body.error ?? `http-${res.status}`;
-  } catch (err) {
-    return formatError(err);
+    const body = (await res.json()) as { revoked?: boolean; error?: unknown };
+    if (body?.revoked === true) return null;
+    return recognizedSlackRefusal(body?.error) ?? `http-${res.status}`;
+  } catch {
+    return "revoke-failed";
   }
 }
 
@@ -151,7 +163,13 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
     const state = c.req.query("state");
     const error = c.req.query("error");
 
-    if (error) return c.text(`Slack refused the install: ${error}`, 400);
+    if (error)
+      return c.text(
+        error === "access_denied"
+          ? "The install was cancelled."
+          : "Slack refused the install.",
+        400,
+      );
     if (!code || !state) return c.text("Missing parameters", 400);
 
     const pending = await deps.pendingInstalls.consume(state);
@@ -168,39 +186,59 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
     }
 
     const result = await exchangeInstallCode(deps.oauth, code);
-    const teamId = result.team?.id;
-    if (!result.ok || !result.access_token || !teamId) {
+    if (!result.ok || !result.access_token) {
       securityLog("error", "slack.install.failed", {
         category: "credential",
         actor: pending.startedBy || null,
         actorKind: "user",
         surface: "slack",
         result: "failure",
-        reason: result.error ?? "exchange-failed",
+        reason: recognizedSlackRefusal(result.error) ?? "exchange-failed",
       });
       return c.text("Could not complete the install. Try again.", 400);
     }
 
+    /* UNIT_BOUNDARY_DESCRIPTION: the grant is minted before either check runs,
+     * so neither of them may leave it standing: the organization is asked about
+     * first, and a workspace this platform will not record gives its token back
+     * as well. */
     const organization = deps.oauth.enterpriseId;
-    if (organization && result.enterprise?.id !== organization) {
+    const outsideOrganization =
+      Boolean(organization) && result.enterprise?.id !== organization;
+    const teamId = slackTeamIdOf(result.team?.id);
+    if (outsideOrganization || !teamId) {
       const revokeError = await revokeToken(result.access_token);
-      securityLog(revokeError ? "error" : "warn", "slack.install.denied", {
+      if (outsideOrganization) {
+        securityLog(revokeError ? "error" : "warn", "slack.install.denied", {
+          category: "credential",
+          actor: pending.startedBy || null,
+          actorKind: "user",
+          surface: "slack",
+          decision: "deny",
+          reason: "outside-organization",
+          detail: {
+            grantWithdrawn: revokeError === null,
+            ...(revokeError ? { revokeError } : {}),
+          },
+        });
+        return c.text(
+          "That workspace is outside the Slack organization this platform serves.",
+          403,
+        );
+      }
+      securityLog(revokeError ? "error" : "warn", "slack.install.failed", {
         category: "credential",
         actor: pending.startedBy || null,
         actorKind: "user",
         surface: "slack",
-        decision: "deny",
-        reason: "outside-organization",
+        result: "failure",
+        reason: "workspace-id-unreadable",
         detail: {
-          teamId,
           grantWithdrawn: revokeError === null,
           ...(revokeError ? { revokeError } : {}),
         },
       });
-      return c.text(
-        "That workspace is outside the Slack organization this platform serves.",
-        403,
-      );
+      return c.text("Could not complete the install. Try again.", 400);
     }
 
     const rotating = rotatingTokenFrom(result, Date.now());

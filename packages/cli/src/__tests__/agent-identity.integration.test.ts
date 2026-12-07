@@ -1,27 +1,22 @@
 // TEST_OVERVIEW: An agent driving DAM changes from the CLI what the web app's avatar picker and name field change. `dam agent update --name` renames through agents.update with the server's name rules. `--avatar` takes a character the user unlocked, and an emoji or an image is refused now that custom avatars are gone; `--avatar-default` sends null, so the agent shows its default character again. `dam agent create` takes the same flags, `dam agent get` shows the avatar, and `dam agent avatars` lists the characters and which are unlocked.
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { TRPCError } from "@trpc/server";
-import { appRouter } from "api-server-api/router";
-import {
-  ALL_SCOPES,
-  type Agent,
-  type AgentCreateInput,
-  type AgentUpdateInput,
-  type ApiContext,
-} from "api-server-api";
+import type { Agent, AgentCreateInput, AgentUpdateInput } from "api-server-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type FakeApiServer,
+  makeAgent,
+  startFakeApiServer,
+} from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
 
 const AGENT_ID = "agent-0000000000000001";
 
 describe("dam agent identity: name and avatar (integration)", () => {
   let home: string;
-  let server: Server;
+  let fixture: FakeApiServer | undefined;
   let host: string;
   let stored: { name: string; avatar?: string };
   let updates: AgentUpdateInput[];
@@ -29,7 +24,7 @@ describe("dam agent identity: name and avatar (integration)", () => {
   let unlocked: string[];
 
   function agent(): Agent {
-    return {
+    return makeAgent({
       id: AGENT_ID,
       name: stored.name,
       templateId: "default",
@@ -38,18 +33,7 @@ describe("dam agent identity: name and avatar (integration)", () => {
         image: "",
         ...(stored.avatar && { avatar: stored.avatar }),
       },
-      state: "running",
-      effectiveHibernationTimeoutMin: 60,
-      features: { liveUpdates: true },
-      stopRequested: false,
-      disabled: false,
-      overBudget: false,
-      podRestarts: 0,
-      contributionFailures: [],
-      unsupportedContributionKinds: [],
-      workspaceFailures: [],
-      channels: [],
-    };
+    });
   }
 
   beforeEach(async () => {
@@ -59,12 +43,8 @@ describe("dam agent identity: name and avatar (integration)", () => {
     creates = [];
     unlocked = ["lens", "compass"];
 
-    const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
-      actOnAgent: async () => ({ ok: true, ctx: apiContext }),
-      terms: { isAccepted: async () => true },
-      invocationsQuery: { listTargets: async () => [] },
-      agents: ownedAgents({
+    fixture = await startFakeApiServer({
+      agents: {
         get: async () => agent(),
         list: async () => [agent()],
         create: async (input: AgentCreateInput) => {
@@ -87,84 +67,62 @@ describe("dam agent identity: name and avatar (integration)", () => {
           else if (input.avatar !== undefined) stored.avatar = input.avatar;
           return agent();
         },
-      }),
-      templates: {
-        list: async () => [
-          { id: "default", name: "Default", spec: { image: "agent:latest" } },
-        ],
       },
-      gettingStarted: {
-        progress: async () => ({
-          dismissed: false,
-          unlocks: unlocked.map((character) => ({
-            task: "create-agent",
-            character,
-            unlockedAt: new Date(0).toISOString(),
-            seen: true,
-            fresh: false,
-          })),
-        }),
-      },
-      connections: {
-        listAndReconcileConnections: async () => [],
-        getAgentConnections: async (agentId: string) => ({
-          agentId,
-          connections: [],
-        }),
-      },
-      harnessConfig: {
-        status: async () => ({
-          supported: true,
-          catalog: null,
-          sessionModel: true,
-          modelRouter: true,
-          followsDefaults: true,
-          defaultHarness: "claude-code",
-          harnesses: [
-            { name: "claude-code", harnessConfig: true, sessionModel: true },
+      ctx: {
+        templates: {
+          list: async () => [
+            { id: "default", name: "Default", spec: { image: "agent:latest" } },
           ],
-        }),
-        sessionDefaults: async () => ({
-          chat: null,
-          channel: null,
-          scheduled: null,
-        }),
+        },
+        gettingStarted: {
+          progress: async () => ({
+            dismissed: false,
+            unlocks: unlocked.map((character) => ({
+              task: "create-agent",
+              character,
+              unlockedAt: new Date(0).toISOString(),
+              seen: true,
+              fresh: false,
+            })),
+          }),
+        },
+        connections: {
+          listAndReconcileConnections: async () => [],
+          getAgentConnections: async (agentId: string) => ({
+            agentId,
+            connections: [],
+          }),
+        },
+        harnessConfig: {
+          status: async () => ({
+            supported: true,
+            catalog: null,
+            sessionModel: true,
+            modelRouter: true,
+            followsDefaults: true,
+            defaultHarness: "claude-code",
+            harnesses: [
+              { name: "claude-code", harnessConfig: true, sessionModel: true },
+            ],
+          }),
+          sessionDefaults: async () => ({
+            chat: null,
+            channel: null,
+            scheduled: null,
+          }),
+        },
       },
-    } as unknown as ApiContext;
-
-    server = createServer(async (req, res) => {
-      if (req.url === "/api/version") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ serverVersion: "0.0.1", minClientVersion: "0.0.0" }),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = Buffer.concat(chunks);
-      const response = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: { "content-type": "application/json" },
-          body: body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => apiContext,
-      });
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    host = `http://127.0.0.1:${address.port}`;
+    host = fixture.url;
   });
 
   afterEach(async () => {
-    await new Promise<void>((done) => server.close(() => done()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   function dam(...args: string[]) {

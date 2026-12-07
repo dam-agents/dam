@@ -1,10 +1,18 @@
 import { Command } from "commander";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import type { OutageAlertNotice, ProviderStatusView } from "api-server-api";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { OutageRead, OutageService } from "../services/outage-service.js";
+
+interface OutageRead {
+  providerStatus: ProviderStatusView;
+  alerts: OutageAlertNotice[];
+}
 
 function providerLines(read: OutageRead): string[] {
   const { damSide, outages, checkedAt } = read.providerStatus;
@@ -47,11 +55,7 @@ function renderText(read: OutageRead): string {
   ].join("\n");
 }
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createOutageService: (host: string) => OutageService;
-}): Command {
+export function buildListCommand(deps: TrpcCommandDeps): Command {
   return new Command("list")
     .description(
       "List the model provider outages and your outage alerts — the same causes the bell shows",
@@ -67,13 +71,19 @@ export function buildListCommand(deps: {
     )
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const read = await deps.createOutageService(host).read();
-      exitOnServiceError(read, host);
+      const trpc = deps.buildTrpc(host);
+      const status = await trpcCall(() => trpc.providerStatus.list.query());
+      exitOnServiceError(status, host);
+      const attention = await trpcCall(() =>
+        trpc.attention.listForOwner.query(),
+      );
+      exitOnServiceError(attention, host);
+      const read: OutageRead = {
+        providerStatus: status.value,
+        alerts: attention.value.outageAlerts,
+      };
       if (opts.json)
-        return writeStdoutAndExit(
-          `${JSON.stringify(read.value)}\n`,
-          EXIT_SUCCESS,
-        );
-      return writeStdoutAndExit(renderText(read.value), EXIT_SUCCESS);
+        return writeStdoutAndExit(`${JSON.stringify(read)}\n`, EXIT_SUCCESS);
+      return writeStdoutAndExit(renderText(read), EXIT_SUCCESS);
     });
 }

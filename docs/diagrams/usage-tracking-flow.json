@@ -87,7 +87,7 @@
       "from": "postgres",
       "to": "analytics",
       "label": "passthroughs",
-      "code": "packages/db/drizzle/0032_usage_source_passthrough_views.sql"
+      "code": "packages/db/drizzle/0001_baseline_views_and_triggers.sql"
     },
     {
       "from": "routes",

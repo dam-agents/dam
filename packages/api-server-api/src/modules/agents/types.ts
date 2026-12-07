@@ -43,6 +43,8 @@ export const TerminationCode = {
   RunnerOutOfMemory: "RunnerOutOfMemory",
   HomeVolumeFull: "HomeVolumeFull",
   MachineStorageFull: "MachineStorageFull",
+  MachineImageCacheFull: "MachineImageCacheFull",
+  MachineOutOfPorts: "MachineOutOfPorts",
   MachineImageUnavailable: "MachineImageUnavailable",
   MachineImageCacheUnreachable: "MachineImageCacheUnreachable",
   MachineBootFailed: "MachineBootFailed",
@@ -57,6 +59,8 @@ export const TerminationCode = {
 // UNIT_BOUNDARY_DESCRIPTION: termination codes that mean the agent was refused a start rather than crashed, so every client says it "can't start" for the same codes.
 const START_REFUSAL_CODES: ReadonlySet<string> = new Set([
   TerminationCode.MachineStorageFull,
+  TerminationCode.MachineImageCacheFull,
+  TerminationCode.MachineOutOfPorts,
   TerminationCode.HomeVolumeFull,
   TerminationCode.MachineImageUnavailable,
   TerminationCode.MachineImageCacheUnreachable,

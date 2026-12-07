@@ -24,24 +24,27 @@ import {
   providerTypeForTemplateId,
   templateIdForProvider,
 } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { AgentService } from "../services/agent-service.js";
 import type { AgentView } from "../domain/agent-view.js";
 import { errorReason, validateAgentName } from "./create-helpers.js";
 import { formatTransportError } from "../../shared/trpc/print.js";
+import { authRejectionLines } from "../../shared/auth-message.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
 import { promptSecret } from "../../shared/prompt-secret.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { EXIT_RUNTIME_FAILURE, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { waitForRunning } from "../services/wait-for-state.js";
 import { failureReason, REFUSAL_HINT, refusalReason } from "./wait-or-exit.js";
-import type { TemplateService } from "../../template/index.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   configInputsOf,
   validateConfigInputValue,
 } from "../../connection/index.js";
 import { trpcErrorCode } from "../../shared/trpc/classify.js";
+import { listTemplates } from "../../template/commands/list.js";
 
 const WAIT_TIMEOUT_SECONDS = 120;
 
@@ -114,12 +117,8 @@ function formatOrphans(
   return lines.join("\n");
 }
 
-export interface CreateAgentInteractiveCommandDeps {
-  compatService: CompatService;
-  configService: ConfigService;
+export interface CreateAgentInteractiveCommandDeps extends TrpcCommandDeps {
   createAgentService: (host: string) => AgentService;
-  createTemplateService: (host: string) => TemplateService;
-  createTrpcClient: (host: string) => TrpcClient;
 }
 
 interface CliOpts {
@@ -169,12 +168,15 @@ async function runCreate(
   });
   if (isCancel(name)) return cancelAndExit();
 
-  const templateSvc = deps.createTemplateService(host);
-  const tmplResult = await templateSvc.list();
+  const trpc = deps.buildTrpc(host);
+  const tmplResult = await listTemplates(trpc);
   if (!tmplResult.ok) {
     if (tmplResult.error.kind === "auth-required") {
       cancel(
-        `not authenticated: ${tmplResult.error.reason}\nhint: run \`dam auth login\` first`,
+        authRejectionLines(tmplResult.error.reason, {
+          moved: tmplResult.error.moved === true,
+          serverOverride: opts.server !== undefined,
+        }),
       );
     } else {
       cancel(formatTransportError(tmplResult.error.reason, host));
@@ -195,8 +197,6 @@ async function runCreate(
     })),
   });
   if (isCancel(templateId)) return cancelAndExit();
-
-  const trpc = deps.createTrpcClient(host);
   const cleanup: Cleanup = { newConnectionIds: [], agentId: null };
 
   const provider = await pickProvider(trpc, cleanup);

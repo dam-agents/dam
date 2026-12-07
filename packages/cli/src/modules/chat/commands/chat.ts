@@ -1,5 +1,9 @@
 import { Command } from "commander";
 import { SERVER_ENV_VAR } from "../../cli/index.js";
+import {
+  formatAuthRejection,
+  type AuthRejectionOptions,
+} from "../../shared/auth-message.js";
 import type { ChatError, ChatService } from "../services/chat-service.js";
 import type { TerminalStrategy } from "../services/sessions-service.js";
 import type { ReconnectNotice } from "../infrastructure/terminal-bridge.js";
@@ -54,7 +58,9 @@ export function buildChatCommand(deps: {
         });
 
         if (!result.ok) {
-          printError(result.error);
+          printError(result.error, {
+            serverOverride: opts.server !== undefined,
+          });
           process.exit(exitCodeFor(result.error));
         }
 
@@ -114,7 +120,10 @@ export function exitCodeFor(e: ChatError): number {
   }
 }
 
-export function printError(e: ChatError): void {
+export function printError(
+  e: ChatError,
+  options: AuthRejectionOptions = {},
+): void {
   const w = (msg: string) => process.stderr.write(`error: ${msg}\n`);
   switch (e.kind) {
     case "no-server":
@@ -143,7 +152,9 @@ export function printError(e: ChatError): void {
       process.stderr.write("specify by id instead\n");
       return;
     case "auth-required":
-      w(`not authenticated: ${e.reason}\n       run "dam auth login" first`);
+      process.stderr.write(
+        formatAuthRejection(e.reason, { ...options, moved: e.moved === true }),
+      );
       return;
     case "transport":
       w(`cannot reach server: ${e.reason}`);

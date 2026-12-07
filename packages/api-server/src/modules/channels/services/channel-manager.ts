@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { z } from "zod";
 import { ChannelType, type ChannelConfig } from "api-server-api";
 import type { Subscription } from "rxjs";
@@ -223,53 +224,7 @@ export interface ChannelManager {
   ): Promise<{ sent: number }>;
 }
 
-const ADDRESSED_METHODS = [
-  "editPost",
-  "react",
-  "declineTurn",
-  "handOffTurn",
-  "describeUsers",
-  "describeMessageReactions",
-  "getMessageLink",
-  "readThread",
-  "readChannelHistory",
-  "fetchAttachment",
-  "startThread",
-  "listThreads",
-  "leaveThread",
-] as const;
-
-type AddressedMethod = (typeof ADDRESSED_METHODS)[number];
-
-const METHOD_NAMES = [
-  "listConversations",
-  "postMessage",
-  "reply",
-  ...ADDRESSED_METHODS,
-  "resolveConversationLabels",
-  "slackConversationStanding",
-  "slackChannelChoices",
-  "slackChannelMembership",
-  "slackEmailUserByEmail",
-  "slackOpenDirectMessage",
-  "slackConversationInfo",
-  "slackGrantedScopes",
-  "placeOwnerRequest",
-  "ownerRequestWaitChanged",
-  "slackWelcome",
-  "settleOwnerRequest",
-  "ownerRequestSweep",
-  "ownerRequestAgentDeleted",
-  "placeOwnerQuestion",
-  "settleOwnerQuestion",
-  "notifyPerson",
-] as const;
-
-export const channelRpcRequestSchema = z.object({
-  method: z.enum(METHOD_NAMES),
-  args: z.array(z.unknown()),
-});
-export type ChannelRpcRequest = z.infer<typeof channelRpcRequestSchema>;
+const TRANSPORT_RETRY_MS = 60_000;
 
 const forInstance = z.tuple([z.string(), z.enum(ChannelType)]);
 const slackConversationRefSchema = z.object({
@@ -316,197 +271,451 @@ const slackConversationLabelSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("gone") }),
 ]);
-const rpcArgSchemas: Record<ChannelRpcRequest["method"], z.ZodTypeAny> = {
-  listConversations: forInstance,
-  postMessage: forInstance.rest(z.unknown()),
-  reply: forInstance.rest(z.unknown()),
-  editPost: forInstance.rest(z.unknown()),
-  react: forInstance.rest(z.unknown()),
-  declineTurn: forInstance.rest(z.unknown()),
-  handOffTurn: forInstance.rest(z.unknown()),
-  describeUsers: forInstance.rest(z.unknown()),
-  describeMessageReactions: forInstance.rest(z.unknown()),
-  getMessageLink: forInstance.rest(z.unknown()),
-  resolveConversationLabels: z.tuple([z.array(slackConversationRefSchema)]),
-  slackConversationStanding: z.tuple([z.string(), z.string()]),
-  slackChannelChoices: z.tuple([z.string()]),
-  slackChannelMembership: z.tuple([z.string(), z.string(), z.string()]),
-  slackEmailUserByEmail: z.tuple([z.string(), z.string()]),
-  slackOpenDirectMessage: z.tuple([z.string(), z.string()]),
-  slackConversationInfo: z.tuple([z.string(), z.string()]),
-  slackGrantedScopes: z.tuple([z.string()]),
-  placeOwnerRequest: z.tuple([z.string()]),
-  ownerRequestWaitChanged: z.tuple([z.string()]),
-  slackWelcome: z.tuple([z.string(), z.string(), z.string()]),
-  settleOwnerRequest: z.tuple([z.string()]),
-  ownerRequestSweep: z.tuple([]),
-  ownerRequestAgentDeleted: z.tuple([z.string()]),
-  placeOwnerQuestion: z.tuple([z.string()]),
-  settleOwnerQuestion: z.tuple([z.string()]),
-  readThread: forInstance.rest(z.unknown()),
-  readChannelHistory: forInstance.rest(z.unknown()),
-  fetchAttachment: forInstance.rest(z.unknown()),
-  startThread: forInstance.rest(z.unknown()),
-  listThreads: forInstance.rest(z.unknown()),
-  leaveThread: forInstance.rest(z.unknown()),
-  notifyPerson: z.tuple([
-    z.string(),
-    z.object({ slack: z.string(), telegram: z.string().optional() }),
-  ]),
-};
-
-const TRANSPORT_RETRY_MS = 60_000;
-
 const okOrErrorSchema = z.union([
   z.object({ ok: z.literal(true) }),
   z.object({ error: z.string() }),
 ]);
-const rpcResponseSchemas: Record<ChannelRpcRequest["method"], z.ZodTypeAny> = {
-  listConversations: z.array(
-    z.object({
-      id: z.string(),
-      title: z.string(),
-      profileId: z.string().nullish(),
-    }),
-  ),
-  postMessage: sendResultSchema,
-  reply: sendResultSchema,
-  editPost: sendResultSchema,
-  react: okOrErrorSchema,
-  declineTurn: okOrErrorSchema,
-  handOffTurn: z.union([
-    z.object({ ok: z.literal(true), agent: z.string() }),
-    z.object({ error: z.string() }),
-  ]),
-  describeUsers: z.union([
-    z.object({ users: z.array(channelUserSchema) }),
-    z.object({ error: z.string() }),
-  ]),
-  describeMessageReactions: z.union([
-    messageReactionsResultSchema,
-    z.object({ error: z.string() }),
-  ]),
-  getMessageLink: z.union([
-    messageLinkResultSchema,
-    z.object({ error: z.string() }),
-  ]),
-  resolveConversationLabels: z.array(
-    slackConversationRefSchema.extend({
-      label: slackConversationLabelSchema.nullable(),
-    }),
-  ),
-  slackConversationStanding: z.enum(["member", "known", "unknown"]),
-  slackChannelChoices: z.discriminatedUnion("linked", [
-    z.object({ linked: z.literal(false) }),
-    z.object({
-      linked: z.literal(true),
-      channels: z.array(
-        z.object({
-          id: z.string(),
-          name: z.string(),
-          teamId: z.string(),
-          isPrivate: z.boolean(),
-        }),
-      ),
-    }),
-  ]),
-  slackChannelMembership: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("member"), slackUserId: z.string() }),
-    z.object({ kind: z.literal("not-member") }),
-    z.object({ kind: z.literal("unlinked") }),
-  ]),
-  slackEmailUserByEmail: slackEmailUserSchema.nullable(),
-  slackOpenDirectMessage: z.union([
-    z.object({
-      kind: z.literal("found"),
-      channelId: z.string(),
-      isMember: z.boolean(),
-      isDirectMessage: z.boolean(),
-      isGroupDirectMessage: z.boolean(),
-      name: z.string().nullable(),
-      directMessageUser: z.string().nullable(),
-    }),
-    z.object({ kind: z.literal("not-found") }),
-    z.object({ kind: z.literal("no-credential") }),
-  ]),
-  slackConversationInfo: slackConversationLookupSchema,
-  slackGrantedScopes: z.array(z.string()).nullable(),
-  placeOwnerRequest: z.object({ placed: z.number() }),
-  ownerRequestWaitChanged: z.null(),
-  slackWelcome: z.null(),
-  settleOwnerRequest: z.null(),
-  ownerRequestSweep: z.null(),
-  ownerRequestAgentDeleted: z.null(),
-  placeOwnerQuestion: z.object({ placed: z.number() }),
-  settleOwnerQuestion: z.null(),
-  readThread: z.union([threadResultSchema, z.object({ error: z.string() })]),
-  readChannelHistory: z.union([
-    channelHistoryResultSchema,
-    z.object({ error: z.string() }),
-  ]),
-  fetchAttachment: z.union([
-    attachmentResultSchema,
-    z.object({ error: z.string() }),
-  ]),
-  startThread: z.union([
-    startedThreadSchema,
-    z.object({ error: z.string(), refused: z.string().optional() }),
-  ]),
-  listThreads: z.union([
-    ownedThreadsResultSchema,
-    z.object({ error: z.string() }),
-  ]),
-  leaveThread: okOrErrorSchema,
-  notifyPerson: z.object({ sent: z.number() }),
-};
-
-const unsupported: Record<
-  AddressedMethod,
-  (channelType: ChannelType) => unknown
-> = {
-  editPost: (channelType) => ({
-    error: `editing a post is not supported on ${channelType}`,
-  }),
-  react: (channelType) => ({
-    error: `reactions not supported on ${channelType}`,
-  }),
-  declineTurn: () => ({ ok: true }),
-  handOffTurn: (channelType) => ({
-    error: `handing a turn to another agent is not supported on ${channelType}`,
-  }),
-  describeUsers: (channelType) => ({
-    error: `user lookup not supported on ${channelType}`,
-  }),
-  describeMessageReactions: (channelType) => ({
-    error: `message reactions not supported on ${channelType}`,
-  }),
-  getMessageLink: (channelType) => ({
-    error: `message links are not supported on ${channelType}`,
-  }),
-  readThread: (channelType) => ({
-    error: `thread reads are not supported on ${channelType}`,
-  }),
-  readChannelHistory: (channelType) => ({
-    error: `channel history reads are not supported on ${channelType}`,
-  }),
-  fetchAttachment: (channelType) => ({
-    error: `attachment fetches are not supported on ${channelType}`,
-  }),
-  startThread: (channelType) => ({
-    error: `${channelType} has no threads to start — use post`,
-  }),
-  listThreads: () => ({ threads: [] }),
-  leaveThread: (channelType) => ({
-    error: `${channelType} has no threads to leave`,
-  }),
-};
 
 type Worker = ChannelWorker & Partial<AddressedWorker>;
 
-type LocalHandlers = Record<
-  ChannelRpcRequest["method"],
-  (...args: never[]) => Promise<unknown>
->;
+interface RpcContext {
+  slackWorker?: SlackWorker;
+  telegramWorker?: TelegramWorker;
+  workers: Worker[];
+  restoreAttachment: (
+    attachment: ChannelAttachment | undefined,
+  ) => Promise<ChannelAttachment | undefined | { error: string }>;
+}
+
+interface ProcedureSpec {
+  args: z.ZodTypeAny;
+  response: z.ZodTypeAny;
+  mode?: "throw" | "result" | "void";
+  facadeName?: keyof ChannelManager;
+  attachment?: { at: number; required?: boolean };
+  onError?: (err: unknown, ...args: unknown[]) => unknown;
+  run: (ctx: RpcContext, ...args: unknown[]) => Promise<unknown>;
+}
+
+function procedure<Args extends unknown[]>(
+  spec: Omit<ProcedureSpec, "run" | "onError"> & {
+    run: (ctx: RpcContext, ...args: Args) => Promise<unknown>;
+    onError?: (err: unknown, ...args: NoInfer<Args>) => unknown;
+  },
+): ProcedureSpec {
+  return spec as unknown as ProcedureSpec;
+}
+
+function callAddressed(
+  ctx: RpcContext,
+  method: keyof AddressedWorker,
+  unsupported: (channelType: ChannelType) => unknown,
+  instanceName: string,
+  channelType: ChannelType,
+  ...args: unknown[]
+): Promise<unknown> {
+  const worker = ctx.workers.find((w) => w.type === channelType);
+  const member = worker as
+    | Record<string, ((...a: unknown[]) => Promise<unknown>) | undefined>
+    | undefined;
+  const call = member?.[method];
+  return call
+    ? call(instanceName, ...args)
+    : Promise.resolve(unsupported(channelType));
+}
+
+function addressed(
+  method: keyof AddressedWorker,
+  response: z.ZodTypeAny,
+  unsupported: (channelType: ChannelType) => unknown,
+): ProcedureSpec {
+  return procedure({
+    args: forInstance.rest(z.unknown()),
+    response,
+    mode: "result",
+    run: (
+      ctx,
+      instanceName: string,
+      channelType: ChannelType,
+      ...args: unknown[]
+    ) =>
+      callAddressed(
+        ctx,
+        method,
+        unsupported,
+        instanceName,
+        channelType,
+        ...args,
+      ),
+  });
+}
+
+function slackVoid<Args extends unknown[]>(
+  args: z.ZodTypeAny,
+  run: (slack: SlackWorker, ...args: Args) => Promise<void>,
+): ProcedureSpec {
+  return procedure({
+    args,
+    response: z.null(),
+    mode: "void",
+    run: async (ctx, ...a: Args) => {
+      if (ctx.slackWorker) await run(ctx.slackWorker, ...a);
+      return null;
+    },
+  });
+}
+
+async function withOptionalAttachment<
+  T extends { attachment?: ChannelAttachment },
+>(
+  ctx: RpcContext,
+  carrier: T | undefined,
+  run: (restored: T | undefined) => Promise<ChannelSendResult>,
+): Promise<ChannelSendResult> {
+  const attachment = await ctx.restoreAttachment(carrier?.attachment);
+  if (attachment && "error" in attachment) return attachment;
+  return run(attachment ? { ...carrier!, attachment } : carrier);
+}
+
+async function withRequiredAttachment<
+  T extends { attachment?: ChannelAttachment },
+>(
+  ctx: RpcContext,
+  carrier: T,
+  run: (restored: T) => Promise<ChannelSendResult>,
+): Promise<ChannelSendResult> {
+  const attachment = await ctx.restoreAttachment(carrier.attachment);
+  if (attachment && "error" in attachment) return attachment;
+  return run(attachment ? { ...carrier, attachment } : carrier);
+}
+
+const PROCEDURES = {
+  listConversations: procedure({
+    args: forInstance,
+    response: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        profileId: z.string().nullish(),
+      }),
+    ),
+    onError: () => [],
+    run: (ctx, instanceName: string, channelType: ChannelType) =>
+      ctx.workers
+        .find((w) => w.type === channelType)
+        ?.listConversations(instanceName) ?? Promise.resolve([]),
+  }),
+  postMessage: procedure({
+    args: forInstance.rest(z.unknown()),
+    response: sendResultSchema,
+    mode: "result",
+    attachment: { at: 3 },
+    run: async (
+      ctx,
+      instanceName: string,
+      channelType: ChannelType,
+      text: string,
+      options?: PostMessageOptions,
+    ) => {
+      const worker = ctx.workers.find((w) => w.type === channelType);
+      if (!worker)
+        return { error: `channel type ${channelType} not available` };
+      return withOptionalAttachment(ctx, options, (restored) =>
+        worker.postMessage(instanceName, text, restored),
+      );
+    },
+  }),
+  reply: procedure({
+    args: forInstance.rest(z.unknown()),
+    response: sendResultSchema,
+    mode: "result",
+    attachment: { at: 2, required: true },
+    run: async (
+      ctx,
+      instanceName: string,
+      channelType: ChannelType,
+      replyArgs: ChannelReply,
+    ) => {
+      const worker = ctx.workers.find((w) => w.type === channelType);
+      if (!worker?.reply)
+        return { error: `reply not supported on ${channelType}` };
+      return withRequiredAttachment(ctx, replyArgs, (restored) =>
+        worker.reply!(instanceName, restored),
+      );
+    },
+  }),
+  editPost: procedure({
+    args: forInstance.rest(z.unknown()),
+    response: sendResultSchema,
+    mode: "result",
+    attachment: { at: 2, required: true },
+    run: (
+      ctx,
+      instanceName: string,
+      channelType: ChannelType,
+      edit: PostEdit,
+    ) =>
+      withRequiredAttachment(
+        ctx,
+        edit,
+        (restored) =>
+          callAddressed(
+            ctx,
+            "editPost",
+            (t) => ({ error: `editing a post is not supported on ${t}` }),
+            instanceName,
+            channelType,
+            restored,
+          ) as Promise<ChannelSendResult>,
+      ),
+  }),
+  react: addressed("react", okOrErrorSchema, (t) => ({
+    error: `reactions not supported on ${t}`,
+  })),
+  declineTurn: addressed("declineTurn", okOrErrorSchema, () => ({ ok: true })),
+  handOffTurn: addressed(
+    "handOffTurn",
+    z.union([
+      z.object({ ok: z.literal(true), agent: z.string() }),
+      z.object({ error: z.string() }),
+    ]),
+    (t) => ({
+      error: `handing a turn to another agent is not supported on ${t}`,
+    }),
+  ),
+  describeUsers: addressed(
+    "describeUsers",
+    z.union([
+      z.object({ users: z.array(channelUserSchema) }),
+      z.object({ error: z.string() }),
+    ]),
+    (t) => ({ error: `user lookup not supported on ${t}` }),
+  ),
+  describeMessageReactions: addressed(
+    "describeMessageReactions",
+    z.union([messageReactionsResultSchema, z.object({ error: z.string() })]),
+    (t) => ({ error: `message reactions not supported on ${t}` }),
+  ),
+  getMessageLink: addressed(
+    "getMessageLink",
+    z.union([messageLinkResultSchema, z.object({ error: z.string() })]),
+    (t) => ({ error: `message links are not supported on ${t}` }),
+  ),
+  readThread: addressed(
+    "readThread",
+    z.union([threadResultSchema, z.object({ error: z.string() })]),
+    (t) => ({ error: `thread reads are not supported on ${t}` }),
+  ),
+  readChannelHistory: addressed(
+    "readChannelHistory",
+    z.union([channelHistoryResultSchema, z.object({ error: z.string() })]),
+    (t) => ({ error: `channel history reads are not supported on ${t}` }),
+  ),
+  fetchAttachment: addressed(
+    "fetchAttachment",
+    z.union([attachmentResultSchema, z.object({ error: z.string() })]),
+    (t) => ({ error: `attachment fetches are not supported on ${t}` }),
+  ),
+  startThread: addressed(
+    "startThread",
+    z.union([
+      startedThreadSchema,
+      z.object({ error: z.string(), refused: z.string().optional() }),
+    ]),
+    (t) => ({ error: `${t} has no threads to start — use post` }),
+  ),
+  listThreads: addressed(
+    "listThreads",
+    z.union([ownedThreadsResultSchema, z.object({ error: z.string() })]),
+    () => ({ threads: [] }),
+  ),
+  leaveThread: addressed("leaveThread", okOrErrorSchema, (t) => ({
+    error: `${t} has no threads to leave`,
+  })),
+  resolveConversationLabels: procedure({
+    facadeName: "resolveSlackConversationLabels",
+    args: z.tuple([z.array(slackConversationRefSchema)]),
+    response: z.array(
+      slackConversationRefSchema.extend({
+        label: slackConversationLabelSchema.nullable(),
+      }),
+    ),
+    onError: () => [],
+    run: (ctx, refs: SlackConversationRef[]) =>
+      ctx.slackWorker?.resolveConversationLabels?.(refs) ?? Promise.resolve([]),
+  }),
+  slackConversationStanding: procedure({
+    args: z.tuple([z.string(), z.string()]),
+    response: z.enum(["member", "known", "unknown"]),
+    run: (ctx, slackChannelId: string, teamId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.conversationStanding(slackChannelId, teamId)
+        : Promise.reject(new Error("slack worker not available")),
+  }),
+  slackChannelChoices: procedure({
+    args: z.tuple([z.string()]),
+    response: z.discriminatedUnion("linked", [
+      z.object({ linked: z.literal(false) }),
+      z.object({
+        linked: z.literal(true),
+        channels: z.array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            teamId: z.string(),
+            isPrivate: z.boolean(),
+          }),
+        ),
+      }),
+    ]),
+    run: (ctx, keycloakSub: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.channelChoices(keycloakSub)
+        : Promise.resolve({ linked: false }),
+  }),
+  slackChannelMembership: procedure({
+    args: z.tuple([z.string(), z.string(), z.string()]),
+    response: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("member"), slackUserId: z.string() }),
+      z.object({ kind: z.literal("not-member") }),
+      z.object({ kind: z.literal("unlinked") }),
+    ]),
+    run: (ctx, keycloakSub: string, slackChannelId: string, teamId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.channelMembership(keycloakSub, slackChannelId, teamId)
+        : Promise.reject(new Error("slack worker not available")),
+  }),
+  slackEmailUserByEmail: procedure({
+    args: z.tuple([z.string(), z.string()]),
+    response: slackEmailUserSchema.nullable(),
+    run: (ctx, email: string, teamId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.emailUserByEmail(email, teamId)
+        : Promise.resolve(null),
+  }),
+  slackOpenDirectMessage: procedure({
+    args: z.tuple([z.string(), z.string()]),
+    response: z.union([
+      z.object({
+        kind: z.literal("found"),
+        channelId: z.string(),
+        isMember: z.boolean(),
+        isDirectMessage: z.boolean(),
+        isGroupDirectMessage: z.boolean(),
+        name: z.string().nullable(),
+        directMessageUser: z.string().nullable(),
+      }),
+      z.object({ kind: z.literal("not-found") }),
+      z.object({ kind: z.literal("no-credential") }),
+    ]),
+    run: (ctx, slackUserId: string, teamId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.openDirectMessageWith(slackUserId, teamId)
+        : Promise.resolve({ kind: "no-credential" as const }),
+  }),
+  slackConversationInfo: procedure({
+    args: z.tuple([z.string(), z.string()]),
+    response: slackConversationLookupSchema,
+    run: (ctx, channelId: string, teamId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.conversationInfoOf(channelId, teamId)
+        : Promise.resolve({ kind: "no-credential" as const }),
+  }),
+  slackGrantedScopes: procedure({
+    args: z.tuple([z.string()]),
+    response: z.array(z.string()).nullable(),
+    run: (ctx, teamId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.grantedScopesOf(teamId)
+        : Promise.resolve(null),
+  }),
+  placeOwnerRequest: procedure({
+    args: z.tuple([z.string()]),
+    response: z.object({ placed: z.number() }),
+    run: (ctx, approvalId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.placeOwnerRequest(approvalId)
+        : Promise.resolve({ placed: 0 }),
+  }),
+  ownerRequestWaitChanged: slackVoid(
+    z.tuple([z.string()]),
+    (slack, approvalId: string) => slack.ownerRequestWaitChanged(approvalId),
+  ),
+  slackWelcome: slackVoid(
+    z.tuple([z.string(), z.string(), z.string()]),
+    (slack, agentId: string, teamId: string, dmChannelId: string) =>
+      slack.welcomeDm(agentId, teamId, dmChannelId),
+  ),
+  settleOwnerRequest: slackVoid(
+    z.tuple([z.string()]),
+    (slack, approvalId: string) => slack.settleOwnerRequest(approvalId),
+  ),
+  ownerRequestSweep: slackVoid(z.tuple([]), (slack) =>
+    slack.ownerRequestSweep(),
+  ),
+  ownerRequestAgentDeleted: slackVoid(
+    z.tuple([z.string()]),
+    (slack, agentId: string) => slack.ownerRequestAgentDeleted(agentId),
+  ),
+  placeOwnerQuestion: procedure({
+    args: z.tuple([z.string()]),
+    response: z.object({ placed: z.number() }),
+    run: (ctx, runId: string) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.placeOwnerQuestion(runId)
+        : Promise.resolve({ placed: 0 }),
+  }),
+  settleOwnerQuestion: slackVoid(
+    z.tuple([z.string()]),
+    (slack, runId: string) => slack.settleOwnerQuestion(runId),
+  ),
+  notifyPerson: procedure({
+    args: z.tuple([
+      z.string(),
+      z.object({ slack: z.string(), telegram: z.string().optional() }),
+    ]),
+    response: z.object({ sent: z.number() }),
+    onError: (err, keycloakSub: string, _notice: PersonNotice) => {
+      process.stderr.write(
+        `[channels] could not notify ${keycloakSub}: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+      return { sent: 0 };
+    },
+    run: async (ctx, keycloakSub: string, notice: PersonNotice) => {
+      const inSlack = ctx.slackWorker
+        ? await ctx.slackWorker
+            .notifyPerson(keycloakSub, notice.slack)
+            .catch((err: unknown) => {
+              process.stderr.write(
+                `[channels] could not notify ${keycloakSub} in Slack: ${err instanceof Error ? err.message : String(err)}\n`,
+              );
+              return { sent: 0 };
+            })
+        : { sent: 0 };
+      const { telegram } = notice;
+      if (inSlack.sent > 0 || telegram === undefined || !ctx.telegramWorker)
+        return inSlack;
+      return ctx.telegramWorker
+        .notifyPerson(keycloakSub, telegram)
+        .catch((err: unknown) => {
+          process.stderr.write(
+            `[channels] could not notify ${keycloakSub} in Telegram: ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+          return { sent: 0 };
+        });
+    },
+  }),
+} satisfies Record<string, ProcedureSpec>;
+
+type RpcMethod = keyof typeof PROCEDURES;
+
+const METHOD_NAMES = Object.keys(PROCEDURES) as [RpcMethod, ...RpcMethod[]];
+
+export const channelRpcRequestSchema = z.object({
+  method: z.enum(METHOD_NAMES),
+  args: z.array(z.unknown()),
+});
+export type ChannelRpcRequest = z.infer<typeof channelRpcRequestSchema>;
 
 export function createChannelManager(deps: {
   slackWorker?: SlackWorker;
@@ -550,6 +759,14 @@ export function createChannelManager(deps: {
     const { dataKey: _key, ...meta } = wire;
     return { ...meta, data };
   }
+
+  const ctx: RpcContext = {
+    slackWorker,
+    telegramWorker,
+    workers,
+    restoreAttachment,
+  };
+
   const subscriptions: Subscription[] = [];
   let stopServing: (() => void) | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -576,14 +793,12 @@ export function createChannelManager(deps: {
     const results = await Promise.allSettled(attempts.map(([, go]) => go()));
     if (generationAtStart !== generation) return;
     const failed = results.flatMap((r, i) =>
-      r.status === "rejected"
-        ? [{ name: attempts[i]![0], reason: r.reason }]
-        : [],
+      r.status === "rejected" ? [attempts[i]![0]] : [],
     );
 
-    for (const f of failed) {
+    for (const name of failed) {
       process.stderr.write(
-        `[channels] ${f.name} worker start failed, retrying in ${TRANSPORT_RETRY_MS / 1000}s: ${f.reason instanceof Error ? f.reason.message : f.reason}\n`,
+        `[channels] ${name} worker start failed, retrying in ${TRANSPORT_RETRY_MS / 1000}s\n`,
       );
     }
     if (failed.length === 0) return;
@@ -609,18 +824,18 @@ export function createChannelManager(deps: {
   }
 
   async function dispatch<T>(
-    method: ChannelRpcRequest["method"],
+    method: RpcMethod,
     args: unknown[],
     local: () => Promise<T>,
   ): Promise<T> {
     if (isLeader() || !rpc) return local();
-    return rpcResponseSchemas[method].parse(
+    return PROCEDURES[method].response.parse(
       await rpc.call({ method, args }),
     ) as T;
   }
 
   async function dispatchResult<T>(
-    method: ChannelRpcRequest["method"],
+    method: RpcMethod,
     args: unknown[],
     local: () => Promise<T>,
   ): Promise<T | { error: string }> {
@@ -630,182 +845,6 @@ export function createChannelManager(deps: {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
-
-  const explicitHandlers = {
-    listConversations: (instanceName: string, channelType: ChannelType) => {
-      const worker = workers.find((w) => w.type === channelType);
-      if (!worker) return Promise.resolve([]);
-      return worker.listConversations(instanceName);
-    },
-    postMessage: async (
-      instanceName: string,
-      channelType: ChannelType,
-      text: string,
-      options?: PostMessageOptions,
-    ) => {
-      const worker = workers.find((w) => w.type === channelType);
-      if (!worker)
-        return { error: `channel type ${channelType} not available` };
-
-      const attachment = await restoreAttachment(options?.attachment);
-      if (attachment && "error" in attachment) return attachment;
-      if (attachment) options = { ...options, attachment };
-      return worker.postMessage(instanceName, text, options);
-    },
-    reply: async (
-      instanceName: string,
-      channelType: ChannelType,
-      replyArgs: ChannelReply,
-    ) => {
-      const worker = workers.find((w) => w.type === channelType);
-      if (!worker?.reply)
-        return { error: `reply not supported on ${channelType}` };
-      const attachment = await restoreAttachment(replyArgs.attachment);
-      if (attachment && "error" in attachment) return attachment;
-      if (attachment) replyArgs = { ...replyArgs, attachment };
-      return worker.reply(instanceName, replyArgs);
-    },
-    resolveConversationLabels: (refs: SlackConversationRef[]) =>
-      slackWorker?.resolveConversationLabels?.(refs) ?? Promise.resolve([]),
-    slackConversationStanding: (
-      slackChannelId: string,
-      teamId: string,
-    ): Promise<SlackConversationStanding> =>
-      deps.slackWorker
-        ? deps.slackWorker.conversationStanding(slackChannelId, teamId)
-        : Promise.reject(new Error("slack worker not available")),
-    slackChannelChoices: (keycloakSub: string): Promise<SlackChannelChoices> =>
-      deps.slackWorker
-        ? deps.slackWorker.channelChoices(keycloakSub)
-        : Promise.resolve({ linked: false }),
-    slackChannelMembership: (
-      keycloakSub: string,
-      slackChannelId: string,
-      teamId: string,
-    ): Promise<SlackChannelMembership> =>
-      deps.slackWorker
-        ? deps.slackWorker.channelMembership(
-            keycloakSub,
-            slackChannelId,
-            teamId,
-          )
-        : Promise.reject(new Error("slack worker not available")),
-    slackEmailUserByEmail: (email: string, teamId: string) =>
-      deps.slackWorker
-        ? deps.slackWorker.emailUserByEmail(email, teamId)
-        : Promise.resolve(null),
-    slackOpenDirectMessage: (slackUserId: string, teamId: string) =>
-      deps.slackWorker
-        ? deps.slackWorker.openDirectMessageWith(slackUserId, teamId)
-        : Promise.resolve({ kind: "no-credential" as const }),
-    slackConversationInfo: (channelId: string, teamId: string) =>
-      deps.slackWorker
-        ? deps.slackWorker.conversationInfoOf(channelId, teamId)
-        : Promise.resolve({ kind: "no-credential" as const }),
-    placeOwnerRequest: (approvalId: string) =>
-      deps.slackWorker
-        ? deps.slackWorker.placeOwnerRequest(approvalId)
-        : Promise.resolve({ placed: 0 }),
-    slackWelcome: async (
-      agentId: string,
-      teamId: string,
-      dmChannelId: string,
-    ) => {
-      await deps.slackWorker?.welcomeDm(agentId, teamId, dmChannelId);
-      return null;
-    },
-    ownerRequestWaitChanged: async (approvalId: string) => {
-      await deps.slackWorker?.ownerRequestWaitChanged(approvalId);
-      return null;
-    },
-    settleOwnerRequest: async (approvalId: string) => {
-      await deps.slackWorker?.settleOwnerRequest(approvalId);
-      return null;
-    },
-    ownerRequestSweep: async () => {
-      await deps.slackWorker?.ownerRequestSweep();
-      return null;
-    },
-    ownerRequestAgentDeleted: async (agentId: string) => {
-      await deps.slackWorker?.ownerRequestAgentDeleted(agentId);
-      return null;
-    },
-    placeOwnerQuestion: (runId: string) =>
-      deps.slackWorker
-        ? deps.slackWorker.placeOwnerQuestion(runId)
-        : Promise.resolve({ placed: 0 }),
-    settleOwnerQuestion: async (runId: string) => {
-      await deps.slackWorker?.settleOwnerQuestion(runId);
-      return null;
-    },
-    slackGrantedScopes: (teamId: string) =>
-      deps.slackWorker
-        ? deps.slackWorker.grantedScopesOf(teamId)
-        : Promise.resolve(null),
-    notifyPerson: async (keycloakSub: string, notice: PersonNotice) => {
-      const inSlack = slackWorker
-        ? await slackWorker
-            .notifyPerson(keycloakSub, notice.slack)
-            .catch((err: unknown) => {
-              process.stderr.write(
-                `[channels] could not notify ${keycloakSub} in Slack: ${err instanceof Error ? err.message : String(err)}\n`,
-              );
-              return { sent: 0 };
-            })
-        : { sent: 0 };
-      const { telegram } = notice;
-      if (inSlack.sent > 0 || telegram === undefined || !telegramWorker)
-        return inSlack;
-      return telegramWorker
-        .notifyPerson(keycloakSub, telegram)
-        .catch((err: unknown) => {
-          process.stderr.write(
-            `[channels] could not notify ${keycloakSub} in Telegram: ${err instanceof Error ? err.message : String(err)}\n`,
-          );
-          return { sent: 0 };
-        });
-    },
-  };
-
-  const addressedHandlers = Object.fromEntries(
-    ADDRESSED_METHODS.map((method) => [
-      method,
-      async (
-        instanceName: unknown,
-        channelType: unknown,
-        ...args: unknown[]
-      ) => {
-        const worker = workers.find((w) => w.type === channelType);
-        const member = worker as
-          | Record<string, ((...a: unknown[]) => Promise<unknown>) | undefined>
-          | undefined;
-        const call = member?.[method];
-        return call
-          ? call(instanceName, ...args)
-          : unsupported[method](channelType as ChannelType);
-      },
-    ]),
-  ) as Record<AddressedMethod, (...args: unknown[]) => Promise<unknown>>;
-
-  const editPostLocally = async (
-    instanceName: string,
-    channelType: ChannelType,
-    edit: PostEdit,
-  ): Promise<ChannelSendResult> => {
-    const attachment = await restoreAttachment(edit.attachment);
-    if (attachment && "error" in attachment) return attachment;
-    return addressedHandlers.editPost(
-      instanceName,
-      channelType,
-      attachment ? { ...edit, attachment } : edit,
-    ) as Promise<ChannelSendResult>;
-  };
-
-  const localHandlers: LocalHandlers = {
-    ...explicitHandlers,
-    ...addressedHandlers,
-    editPost: editPostLocally,
-  };
 
   subscriptions.push(
     events$()
@@ -836,21 +875,65 @@ export function createChannelManager(deps: {
       }),
   );
 
-  const dispatched =
-    (method: ChannelRpcRequest["method"]) =>
-    (...args: unknown[]) =>
-      dispatchResult(method, args, () =>
-        (localHandlers[method] as (...a: unknown[]) => Promise<unknown>)(
-          ...args,
-        ),
-      );
+  const rpcFacade = Object.fromEntries(
+    (Object.entries(PROCEDURES) as [RpcMethod, ProcedureSpec][]).map(
+      ([method, spec]) => {
+        const fixedArity =
+          spec.attachment !== undefined
+            ? spec.attachment.at + 1
+            : spec.args instanceof z.ZodTuple && spec.args.def.rest === null
+              ? spec.args.def.items.length
+              : undefined;
+        return [
+          spec.facadeName ?? method,
+          async (...args: unknown[]) => {
+            const callArgs =
+              fixedArity === undefined
+                ? args
+                : Array.from({ length: fixedArity }, (_, i) => args[i]);
+            let wireArgs = callArgs;
+            if (spec.attachment && !isLeader() && rpc) {
+              const { at, required } = spec.attachment;
+              const carrier = callArgs[at] as {
+                attachment?: ChannelAttachment;
+              };
+              const rawAttachment = required
+                ? carrier.attachment
+                : carrier?.attachment;
+              if (rawAttachment) {
+                const attachment = await stashAttachment(rawAttachment);
+                if ("error" in attachment) return attachment;
+                wireArgs = [...callArgs];
+                wireArgs[at] = { ...carrier, attachment };
+              }
+            }
+            const local = () => spec.run(ctx, ...callArgs);
+            const call = match(spec.mode ?? "throw")
+              .with("result", () => dispatchResult(method, wireArgs, local))
+              .with("void", async () => {
+                await dispatch(method, wireArgs, local);
+              })
+              .with("throw", () => dispatch(method, wireArgs, local))
+              .exhaustive();
+            return spec.onError
+              ? call.catch((err: unknown) => spec.onError!(err, ...callArgs))
+              : call;
+          },
+        ];
+      },
+    ),
+  ) as unknown as Omit<
+    ChannelManager,
+    | "availableChannels"
+    | "telegramBotUsername"
+    | "bootstrap"
+    | "standDown"
+    | "stopAll"
+  >;
 
-  const addressedFacade = Object.fromEntries(
-    ADDRESSED_METHODS.map((method) => [method, dispatched(method)]),
-  ) as unknown as Pick<ChannelManager, AddressedMethod>;
+  return {
+    ...rpcFacade,
 
-  const manager: ChannelManager = {
-    ...addressedFacade,
     availableChannels() {
       return Object.fromEntries(workers.map((w) => [w.type, true]));
     },
@@ -864,12 +947,10 @@ export function createChannelManager(deps: {
       if (rpc) {
         stopServing?.();
         stopServing = rpc.serve(async (req) => {
-          const handler = localHandlers[req.method];
-          if (!handler)
+          const proc = PROCEDURES[req.method];
+          if (!proc)
             throw new Error(`unknown channel rpc method ${req.method}`);
-          return handler(
-            ...(rpcArgSchemas[req.method].parse(req.args) as never[]),
-          );
+          return proc.run(ctx, ...(proc.args.parse(req.args) as never[]));
         });
       }
 
@@ -891,178 +972,5 @@ export function createChannelManager(deps: {
       for (const sub of subscriptions) sub.unsubscribe();
       await standDown();
     },
-
-    listConversations(instanceName, channelType) {
-      return dispatch("listConversations", [instanceName, channelType], () =>
-        explicitHandlers.listConversations(instanceName, channelType),
-      ).catch(() => []);
-    },
-
-    async postMessage(instanceName, channelType, text, options) {
-      let wireOptions = options;
-      if (!isLeader() && rpc && options?.attachment) {
-        const attachment = await stashAttachment(options.attachment);
-        if ("error" in attachment) return attachment;
-        wireOptions = { ...options, attachment };
-      }
-      return dispatchResult(
-        "postMessage",
-        [instanceName, channelType, text, wireOptions],
-        () =>
-          explicitHandlers.postMessage(
-            instanceName,
-            channelType,
-            text,
-            options,
-          ),
-      );
-    },
-
-    async editPost(instanceName, channelType, edit) {
-      let wireEdit = edit;
-      if (!isLeader() && rpc && edit.attachment) {
-        const attachment = await stashAttachment(edit.attachment);
-        if ("error" in attachment) return attachment;
-        wireEdit = { ...edit, attachment };
-      }
-      return dispatchResult(
-        "editPost",
-        [instanceName, channelType, wireEdit],
-        () => editPostLocally(instanceName, channelType, edit),
-      );
-    },
-
-    async reply(instanceName, channelType, replyArgs) {
-      let wireArgs = replyArgs;
-      if (!isLeader() && rpc && replyArgs.attachment) {
-        const attachment = await stashAttachment(replyArgs.attachment);
-        if ("error" in attachment) return attachment;
-        wireArgs = { ...replyArgs, attachment };
-      }
-      return dispatchResult(
-        "reply",
-        [instanceName, channelType, wireArgs],
-        () => explicitHandlers.reply(instanceName, channelType, replyArgs),
-      );
-    },
-
-    resolveSlackConversationLabels(refs) {
-      return dispatch("resolveConversationLabels", [refs], () =>
-        explicitHandlers.resolveConversationLabels(refs),
-      ).catch(() => []);
-    },
-
-    slackConversationStanding(slackChannelId, teamId) {
-      return dispatch(
-        "slackConversationStanding",
-        [slackChannelId, teamId],
-        () =>
-          explicitHandlers.slackConversationStanding(slackChannelId, teamId),
-      );
-    },
-
-    slackChannelChoices(keycloakSub) {
-      return dispatch("slackChannelChoices", [keycloakSub], () =>
-        explicitHandlers.slackChannelChoices(keycloakSub),
-      );
-    },
-
-    slackChannelMembership(keycloakSub, slackChannelId, teamId) {
-      return dispatch(
-        "slackChannelMembership",
-        [keycloakSub, slackChannelId, teamId],
-        () =>
-          explicitHandlers.slackChannelMembership(
-            keycloakSub,
-            slackChannelId,
-            teamId,
-          ),
-      );
-    },
-
-    slackEmailUserByEmail(email, teamId) {
-      return dispatch("slackEmailUserByEmail", [email, teamId], () =>
-        explicitHandlers.slackEmailUserByEmail(email, teamId),
-      );
-    },
-
-    slackOpenDirectMessage(slackUserId, teamId) {
-      return dispatch("slackOpenDirectMessage", [slackUserId, teamId], () =>
-        explicitHandlers.slackOpenDirectMessage(slackUserId, teamId),
-      );
-    },
-
-    slackConversationInfo(channelId, teamId) {
-      return dispatch("slackConversationInfo", [channelId, teamId], () =>
-        explicitHandlers.slackConversationInfo(channelId, teamId),
-      );
-    },
-
-    placeOwnerRequest(approvalId) {
-      return dispatch("placeOwnerRequest", [approvalId], () =>
-        explicitHandlers.placeOwnerRequest(approvalId),
-      );
-    },
-
-    async slackWelcome(agentId, teamId, dmChannelId) {
-      await dispatch("slackWelcome", [agentId, teamId, dmChannelId], () =>
-        explicitHandlers.slackWelcome(agentId, teamId, dmChannelId),
-      );
-    },
-
-    async ownerRequestWaitChanged(approvalId) {
-      await dispatch("ownerRequestWaitChanged", [approvalId], () =>
-        explicitHandlers.ownerRequestWaitChanged(approvalId),
-      );
-    },
-
-    async settleOwnerRequest(approvalId) {
-      await dispatch("settleOwnerRequest", [approvalId], () =>
-        explicitHandlers.settleOwnerRequest(approvalId),
-      );
-    },
-
-    async ownerRequestSweep() {
-      await dispatch("ownerRequestSweep", [], () =>
-        explicitHandlers.ownerRequestSweep(),
-      );
-    },
-
-    async ownerRequestAgentDeleted(agentId) {
-      await dispatch("ownerRequestAgentDeleted", [agentId], () =>
-        explicitHandlers.ownerRequestAgentDeleted(agentId),
-      );
-    },
-
-    placeOwnerQuestion(runId) {
-      return dispatch("placeOwnerQuestion", [runId], () =>
-        explicitHandlers.placeOwnerQuestion(runId),
-      );
-    },
-
-    async settleOwnerQuestion(runId) {
-      await dispatch("settleOwnerQuestion", [runId], () =>
-        explicitHandlers.settleOwnerQuestion(runId),
-      );
-    },
-
-    slackGrantedScopes(teamId) {
-      return dispatch("slackGrantedScopes", [teamId], () =>
-        explicitHandlers.slackGrantedScopes(teamId),
-      );
-    },
-
-    notifyPerson(keycloakSub, notice) {
-      return dispatch("notifyPerson", [keycloakSub, notice], () =>
-        explicitHandlers.notifyPerson(keycloakSub, notice),
-      ).catch((err: unknown) => {
-        process.stderr.write(
-          `[channels] could not notify ${keycloakSub}: ${err instanceof Error ? err.message : String(err)}\n`,
-        );
-        return { sent: 0 };
-      });
-    },
   };
-
-  return manager;
 }

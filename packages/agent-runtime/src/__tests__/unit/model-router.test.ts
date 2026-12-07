@@ -275,7 +275,6 @@ beforeAll(async () => {
       bob: {
         dialects: ["openai-chat"],
         modelFromSession: true,
-        tierAliases: ["premium"],
         bobGateway: true,
       },
     },

@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ok, err, type Result } from "../result.js";
 import { createAuthService } from "../modules/auth/services/auth-service.js";
-import type {
-  AuthConfigProbe,
-  AuthConfig,
+import {
+  createAuthConfigProbe,
+  type AuthConfigProbe,
+  type AuthConfig,
 } from "../modules/auth/infrastructure/auth-config-probe.js";
 import type {
   OidcDiscovery,
@@ -21,7 +22,6 @@ import type { AuthEnvReader } from "../modules/auth/infrastructure/auth-env-read
 import type { SavedTokenProvider } from "../modules/auth/services/token-provider.js";
 import type { CompatService, ConfigService } from "../modules/cli/index.js";
 import type {
-  AuthConfigProbeError,
   OidcDiscoveryError,
   TokenProviderError,
 } from "../modules/auth/domain/errors.js";
@@ -111,17 +111,7 @@ function authConfigProbeOk(): AuthConfigProbe {
   };
 }
 
-function authConfigProbeMissingCliId(): AuthConfigProbe {
-  return {
-    async probe(): Promise<Result<AuthConfig, AuthConfigProbeError>> {
-      return err({
-        kind: "auth-config-probe",
-        code: "missing-cli-client-id",
-        message: "server did not advertise cliClientId",
-      });
-    },
-  };
-}
+const ORIGINAL_FETCH = globalThis.fetch;
 
 function oidcOk(): OidcDiscovery {
   return {
@@ -245,11 +235,27 @@ describe("auth-service.login pre-flight (claim 9: distinct error kinds)", () => 
     }
   });
 
-  it("server missing cliClientId → preflight/missing-cli-client-id (issue 1 not deployed)", async () => {
+  afterEach(() => {
+    globalThis.fetch = ORIGINAL_FETCH;
+    vi.restoreAllMocks();
+  });
+
+  it("server missing cliClientId → preflight/discovery-failed (invalid auth config)", async () => {
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            issuer: "http://idp/realms/platform",
+            clientId: "platform-ui",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    ) as typeof globalThis.fetch;
+
     const svc = createAuthService({
       compatService: compatVerdict("ok"),
       configService: unusedConfigService(),
-      authConfigProbe: authConfigProbeMissingCliId(),
+      authConfigProbe: createAuthConfigProbe(),
       oidcDiscovery: oidcOk(),
       deviceFlowClient: deviceFlowUnused(),
       tokenEndpointClient: tokenClientUnused(),
@@ -268,10 +274,11 @@ describe("auth-service.login pre-flight (claim 9: distinct error kinds)", () => 
     });
     expect(r.ok).toBe(false);
     if (!r.ok && r.error.kind === "preflight") {
-      expect(r.error.reason).toBe("missing-cli-client-id");
+      expect(r.error.reason).toBe("discovery-failed");
+      expect(r.error.detail).toContain("cliClientId");
     } else {
       expect.fail(
-        `expected preflight/missing-cli-client-id; got ${JSON.stringify(r)}`,
+        `expected preflight/discovery-failed; got ${JSON.stringify(r)}`,
       );
     }
   });

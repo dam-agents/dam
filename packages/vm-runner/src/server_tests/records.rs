@@ -477,3 +477,65 @@ async fn a_stopped_machine_whose_launch_record_cannot_be_read_holds_no_room() {
     );
     next.server.close().await;
 }
+
+// TEST_SCENARIO: the loader's records live under the machine directory root, where every directory named like a machine is a machine. Read as one, the record directory is a phantom: listed by the runner, counted in usage, left unclaimed for the controller's scale-down, and a candidate for its orphan collection. It holds no share, no port and no spec, which is what tells the two apart, and its records are still read as records.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loaders_record_directory_is_not_a_machine() {
+    let h = Harness::new("records-not-a-machine");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    let records = h.dir.join("machines").join(crate::state::EXIT_RECORDS);
+    fs::create_dir_all(&records).unwrap();
+    fs::write(records.join("4242"), "1\n9").unwrap();
+
+    assert_eq!(h.server.list().unwrap(), ["m1".to_string()]);
+    assert_eq!(
+        h.server
+            .usage()
+            .unwrap()
+            .machines
+            .iter()
+            .map(|machine| machine.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m1"],
+        "the loader's record directory was reported as a machine"
+    );
+    // TEST_SCENARIO: the death it holds is still claimed from the same directory, since skipping the directory as a machine says nothing about reading it.
+    let claimed = claim_exit_record(&h.dir.join("machines"), 4242).expect("the record is claimed");
+    assert_eq!(
+        read_claimed(&claimed, &records.join("4242")),
+        Some((Some(1), 9))
+    );
+}
+
+// TEST_SCENARIO: the machine API accepts any name a machine id can be, so a machine can carry the loader's own directory name. Skipping that name outright would hide it: a runner restarting would not adopt it, not republish its port, and not count its memory for admission. A directory holding machine state is that machine however it is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_named_like_the_loaders_records_is_a_machine() {
+    let h = Harness::new("machine-named-records");
+    h.server
+        .put(crate::state::EXIT_RECORDS, spec(true))
+        .unwrap();
+    h.settle(crate::state::EXIT_RECORDS).await;
+    let port = h.base;
+
+    let next = h.hand_off(|_| {}).await;
+    assert!(
+        next.server
+            .list()
+            .unwrap()
+            .contains(&crate::state::EXIT_RECORDS.to_string()),
+        "a machine named after the loader's records was left out of the inventory: {:?}",
+        next.server.list().unwrap()
+    );
+    assert!(
+        next.server
+            .forwarder
+            .is_published(crate::state::EXIT_RECORDS),
+        "the restart did not publish a machine whose directory is named after the loader's records"
+    );
+    assert_eq!(
+        next.server.status(crate::state::EXIT_RECORDS).port,
+        i32::from(port),
+        "the machine came back on another port"
+    );
+}

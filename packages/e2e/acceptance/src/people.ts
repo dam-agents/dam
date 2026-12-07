@@ -1,13 +1,18 @@
 import { expect } from "@playwright/test";
+import {
+  type Account,
+  acceptTerms,
+  type ApiClient,
+  createRefreshingApiClient,
+  tokenSource,
+} from "e2e-shared";
 
-import { type Api, apiFor, tokenSource } from "./api.js";
-import type { Account } from "./auth.js";
 import { accountPassword, accountSlots, mockTemplateId } from "./config.js";
 
 export const personas = ["Ada", "Ben", "Jo", "Kim"] as const;
 
 /** UNIT_BOUNDARY_DESCRIPTION: the persona who has never accepted the Terms of Use: nothing in the suite accepts them for Kim. */
-export const newcomer = "Kim";
+const newcomer = "Kim";
 
 const providerTemplateId = "openai";
 
@@ -17,11 +22,11 @@ export interface Person {
   persona: Persona;
   account: Account;
   token: () => Promise<string>;
-  api: Api;
+  api: ApiClient;
   acceptedTerms: boolean;
 }
 
-export function accountOf(persona: Persona, slot: number): Account {
+function accountOf(persona: Persona, slot: number): Account {
   if (slot >= accountSlots)
     throw new Error(
       `worker slot ${slot} has no accounts: the install provisions ${accountSlots} slots (helm/values-e2e.yaml)`,
@@ -32,7 +37,7 @@ export function accountOf(persona: Persona, slot: number): Account {
   };
 }
 
-async function leaveNoAssistant(api: Api): Promise<void> {
+async function leaveNoAssistant(api: ApiClient): Promise<void> {
   const deadline = Date.now() + 60_000;
   let state = await api.assistants.state.query();
   while ((state === null || !state.ready) && Date.now() < deadline) {
@@ -59,11 +64,10 @@ export async function preparePerson(
 ): Promise<Person> {
   const account = accountOf(persona, slot);
   const token = tokenSource(account);
-  const api = apiFor(token);
+  const api = createRefreshingApiClient(token);
   if (persona === newcomer)
     return { persona, account, token, api, acceptedTerms: false };
-  const terms = await api.terms.current.query();
-  await api.terms.accept.mutate({ version: terms.version });
+  await acceptTerms(api);
   await leaveNoAssistant(api);
   if (
     !(await api.connections.list.query()).some(
@@ -112,23 +116,4 @@ export async function warmMockAgent(
     templateId: mockTemplateId,
   });
   return created.id;
-}
-
-/** UNIT_BOUNDARY_DESCRIPTION: the knowledge base a persona's slot keeps booted across examples, which shares its folder "wiki": a knowledge base's share roots are fixed when it is made, so one made per example would boot a machine each time. */
-export async function warmKnowledgeBase(person: Person): Promise<string> {
-  const marker = `${warmPrefix(person.persona)}kb`;
-  const kept = (await person.api.agents.list.query()).find(
-    (a) => a.description === marker,
-  );
-  const id =
-    kept?.id ??
-    (
-      await person.api.agents.create.mutate({
-        name: `kb-${person.account.username}`,
-        description: marker,
-        templateId: mockTemplateId,
-        kbShareRoots: ["wiki"],
-      })
-    ).id;
-  return id;
 }

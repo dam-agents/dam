@@ -387,9 +387,6 @@ importers:
 
   packages/cli:
     devDependencies:
-      '@agentclientprotocol/sdk':
-        specifier: ^2.9.1
-        version: 2.9.1(zod@4.6.7)
       '@clack/prompts':
         specifier: 1.9.0
         version: 1.9.0
@@ -517,6 +514,9 @@ importers:
       api-server-api:
         specifier: workspace:*
         version: link:../../api-server-api
+      e2e-shared:
+        specifier: workspace:*
+        version: link:../shared
       playwright-bdd:
         specifier: 9.2.1
         version: 9.2.1(@playwright/test@1.65.1)
@@ -598,9 +598,37 @@ importers:
       api-server-api:
         specifier: workspace:*
         version: link:../../api-server-api
+      e2e-shared:
+        specifier: workspace:*
+        version: link:../shared
       platform-ui:
         specifier: workspace:*
         version: link:../../ui
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      dev-config:
+        specifier: workspace:*
+        version: link:../../dev-config
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/e2e/shared:
+    dependencies:
+      '@playwright/test':
+        specifier: ^1.65.1
+        version: 1.65.1
+      '@trpc/client':
+        specifier: ^11.31.0
+        version: 11.31.0(@trpc/server@11.31.0(@types/express@5.0.6)(@types/ws@8.18.2)(typescript@6.0.3))(typescript@6.0.3)
+      '@trpc/server':
+        specifier: ^11.31.0
+        version: 11.31.0(@types/express@5.0.6)(@types/ws@8.18.2)(typescript@6.0.3)
+      api-server-api:
+        specifier: workspace:*
+        version: link:../../api-server-api
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
@@ -617,9 +645,6 @@ importers:
       '@ibm/plex':
         specifier: ^6.4.1
         version: 6.4.1
-      class-variance-authority:
-        specifier: ^0.7.1
-        version: 0.7.1
       clsx:
         specifier: ^2.1.1
         version: 2.1.1

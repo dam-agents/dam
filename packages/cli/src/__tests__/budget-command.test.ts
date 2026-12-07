@@ -1,67 +1,47 @@
 // TEST_OVERVIEW: `dam budget` gives platform operators the Operator page's compute budgets from a terminal. `list` asks the server for one page, sorted and found as the flags say, and prints the default, the counts and a table; `set` sends only the fields its flags name, `default` taking a field back to the default, and refuses a value the platform would refuse before it calls the server; `clear` removes a user's budget by email or user id.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UserBudgetPage } from "api-server-api";
+import { describe, expect, it, vi } from "vitest";
+import type { UserBudgetEntry, UserBudgetPage } from "api-server-api";
 import { buildBudgetCommand } from "../modules/budget/commands/budget.js";
-import type { BudgetService } from "../modules/budget/services/budget-service.js";
+import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_SUCCESS,
 } from "../modules/shared/exit-codes.js";
+import {
+  captureCommandOutput,
+  commandOutput,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
 
-const ok = <T>(value: T) => ({ ok: true as const, value });
+captureCommandOutput();
 
-const deps = (svc: Partial<BudgetService>) => ({
-  compatService: {
-    check: async () =>
-      ok({
-        kind: "ok" as const,
-        localCli: "1.0.0",
-        serverVersion: "1.0.0",
-        serverMinClient: undefined,
-        serverRecommendedClient: undefined,
-      }),
+const run = (
+  handlers: {
+    list?: (input: unknown) => Promise<UserBudgetPage>;
+    set?: (input: unknown) => Promise<UserBudgetEntry | null>;
+    remove?: (input: unknown) => Promise<{ removed: boolean }>;
   },
-  configService: {
-    getResolved: async () => ok({ server: "http://localhost:4444" }),
-    set: vi.fn(),
-  },
-  createBudgetService: () => svc as BudgetService,
-});
-
-let stdout = "";
-let stderr = "";
-
-async function run(
-  svc: Partial<BudgetService>,
   args: string[],
   code = EXIT_SUCCESS,
-) {
-  stdout = "";
-  stderr = "";
-  await expect(
-    buildBudgetCommand(deps(svc)).parseAsync(args, { from: "user" }),
-  ).rejects.toThrow(`exit ${code}`);
-  return stdout;
-}
-
-beforeEach(() => {
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Error(`exit ${code}`);
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(
-    (chunk: unknown, done?: unknown) => {
-      stdout += String(chunk);
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    },
+) =>
+  runCommand(
+    buildBudgetCommand({
+      ...okPreflightDeps(),
+      buildTrpc: () =>
+        ({
+          budgets: {
+            users: {
+              list: { query: handlers.list },
+              set: { mutate: handlers.set },
+              remove: { mutate: handlers.remove },
+            },
+          },
+        }) as unknown as TrpcClient,
+    }),
+    args,
+    code,
   );
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-    stderr += String(chunk);
-    return true;
-  });
-});
-
-afterEach(() => vi.restoreAllMocks());
 
 const page: UserBudgetPage = {
   defaults: { cpu: "8", memory: "16Gi", storage: "100Gi" },
@@ -84,7 +64,7 @@ const page: UserBudgetPage = {
 
 describe("dam budget", () => {
   it("lists one page as the flags ask, with the default and the counts", async () => {
-    const list = vi.fn(async () => ok(page));
+    const list = vi.fn(async () => page);
     const out = await run({ list }, [
       "list",
       "--find",
@@ -109,11 +89,13 @@ describe("dam budget", () => {
     const list = vi.fn();
     await run({ list }, ["list", "--sort", "size"], EXIT_INVALID_INPUT);
     expect(list).not.toHaveBeenCalled();
-    expect(stderr).toContain("--sort is one of changed, cpu, memory, storage");
+    expect(commandOutput.stderr).toContain(
+      "--sort is one of changed, cpu, memory, storage",
+    );
   });
 
   it("sends only the fields its flags name, with default as null", async () => {
-    const set = vi.fn(async () => ok(page.entries[0]!));
+    const set = vi.fn(async () => page.entries[0]!);
     const out = await run({ set }, [
       "set",
       "--user",
@@ -141,11 +123,11 @@ describe("dam budget", () => {
       EXIT_INVALID_INPUT,
     );
     expect(set).not.toHaveBeenCalled();
-    expect(stderr).toContain("more than 0");
+    expect(commandOutput.stderr).toContain("more than 0");
   });
 
   it("clears a budget by user id", async () => {
-    const remove = vi.fn(async () => ok({ removed: true }));
+    const remove = vi.fn(async () => ({ removed: true }));
     const out = await run({ remove }, ["clear", "--user", "sub-ada"]);
     expect(remove).toHaveBeenCalledWith({ user: { ownerSub: "sub-ada" } });
     expect(out).toContain("sub-ada now has the default compute budget.");

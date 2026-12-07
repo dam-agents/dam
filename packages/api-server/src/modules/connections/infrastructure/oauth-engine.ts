@@ -38,25 +38,94 @@ export class OAuthTokenEndpointError extends Error {
   }
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own error code, kept only when it
- * is shaped like one: a short lower-case identifier. Anything else the
- * endpoint wrote is its text, which can echo a token, and never leaves this
- * adapter. */
-const OAUTH_ERROR_CODE_SHAPE = /^[a-z][a-z0-9_.-]{0,63}$/;
+/* UNIT_BOUNDARY_DESCRIPTION: the token-endpoint error codes this adapter
+ * recognizes and reports: RFC 6749 codes plus provider diagnostic codes
+ * (GitHub, Keycloak) and codes classified for refresh backoff. Any other
+ * non-empty error string becomes the fixed `unrecognized` marker for
+ * classification only and is never displayed. */
+const RECOGNIZED_OAUTH_ERRORS = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "access_denied",
+  "server_error",
+  "temporarily_unavailable",
+  "bad_refresh_token",
+  "redirect_uri_mismatch",
+  "incorrect_client_credentials",
+  "invalid_target",
+]);
 
-function oauthErrorCode(value: unknown): string | undefined {
-  return typeof value === "string" && OAUTH_ERROR_CODE_SHAPE.test(value)
-    ? value
-    : undefined;
+export const UNRECOGNIZED_OAUTH_ERROR = "unrecognized";
+
+interface ParsedOAuthError {
+  oauthError: string | undefined;
+  reportedError: string | undefined;
+  oauthShapedBody: boolean;
 }
 
-function parseOAuthErrorCode(body: string): string | undefined {
+function parseTokenError(body: string, contentType: string): ParsedOAuthError {
+  const isOAuthCt =
+    contentType.includes("application/json") ||
+    contentType.includes("application/x-www-form-urlencoded");
+  let parsed: unknown;
+  let isJson = false;
   try {
-    const json = JSON.parse(body) as { error?: unknown };
-    return oauthErrorCode(json.error);
-  } catch {
-    return oauthErrorCode(new URLSearchParams(body).get("error"));
+    parsed = JSON.parse(body);
+    isJson = true;
+  } catch {}
+  if (isJson) {
+    const raw =
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as { error?: unknown }).error
+        : undefined;
+    if (typeof raw !== "string") {
+      return {
+        oauthError: undefined,
+        reportedError: undefined,
+        oauthShapedBody: isOAuthCt,
+      };
+    }
+    if (raw === "") {
+      return {
+        oauthError: undefined,
+        reportedError: undefined,
+        oauthShapedBody: true,
+      };
+    }
+    return RECOGNIZED_OAUTH_ERRORS.has(raw)
+      ? { oauthError: raw, reportedError: raw, oauthShapedBody: true }
+      : {
+          oauthError: UNRECOGNIZED_OAUTH_ERROR,
+          reportedError: undefined,
+          oauthShapedBody: true,
+        };
   }
+  const formError = new URLSearchParams(body).get("error");
+  if (formError === null) {
+    return {
+      oauthError: undefined,
+      reportedError: undefined,
+      oauthShapedBody: isOAuthCt,
+    };
+  }
+  if (formError === "") {
+    return {
+      oauthError: undefined,
+      reportedError: undefined,
+      oauthShapedBody: true,
+    };
+  }
+  return RECOGNIZED_OAUTH_ERRORS.has(formError)
+    ? { oauthError: formError, reportedError: formError, oauthShapedBody: true }
+    : {
+        oauthError: UNRECOGNIZED_OAUTH_ERROR,
+        reportedError: undefined,
+        oauthShapedBody: true,
+      };
 }
 
 export interface PendingFlow<Ctx = unknown> {
@@ -134,30 +203,36 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
     });
     if (!res.ok) {
       const txt = await res.text();
-      const oauthError = parseOAuthErrorCode(txt);
       const errCt = res.headers.get("content-type") ?? "";
+      const { oauthError, reportedError, oauthShapedBody } = parseTokenError(
+        txt,
+        errCt,
+      );
       /* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own text stays out of the
        * message, because a token endpoint can echo a token in it and the
-       * message reaches the log and the screen; the status and the OAuth error
-       * code say what happened. */
+       * message reaches the log and the screen; the status and any recognized
+       * OAuth error code say what happened. */
       throw new OAuthTokenEndpointError(
         `OAuth token endpoint ${provider.id}: ${res.status}${
-          oauthError ? ` (${oauthError})` : ""
+          reportedError ? ` (${reportedError})` : ""
         }`,
         {
           status: res.status,
           ...(oauthError ? { oauthError } : {}),
-          oauthShapedBody:
-            oauthError !== undefined ||
-            errCt.includes("application/json") ||
-            errCt.includes("application/x-www-form-urlencoded"),
+          oauthShapedBody,
         },
       );
     }
     const ct = res.headers.get("content-type") ?? "";
     let data: Partial<TokenEndpointResponse>;
     if (ct.includes("application/json")) {
-      data = (await res.json()) as Partial<TokenEndpointResponse>;
+      const parsed = await res.json().catch(() => null);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(
+          `OAuth token endpoint ${provider.id} returned invalid JSON`,
+        );
+      }
+      data = parsed as Partial<TokenEndpointResponse>;
     } else {
       const text = await res.text();
       const parsed = new URLSearchParams(text);
@@ -178,12 +253,21 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       }
     }
     if (!data.access_token) {
-      const error = oauthErrorCode(data.error);
+      const nonEmptyError =
+        typeof data.error === "string" && data.error.length > 0
+          ? data.error
+          : undefined;
+      const recognized =
+        nonEmptyError && RECOGNIZED_OAUTH_ERRORS.has(nonEmptyError)
+          ? nonEmptyError
+          : undefined;
+      const oauthError =
+        recognized ?? (nonEmptyError ? UNRECOGNIZED_OAUTH_ERROR : undefined);
       throw new OAuthTokenEndpointError(
-        `OAuth ${provider.id} rejected the request${error ? ` (${error})` : ""}`,
+        `OAuth ${provider.id} rejected the request${recognized ? ` (${recognized})` : ""}`,
         {
           status: res.status,
-          ...(error ? { oauthError: error } : {}),
+          ...(oauthError ? { oauthError } : {}),
           oauthShapedBody: true,
         },
       );

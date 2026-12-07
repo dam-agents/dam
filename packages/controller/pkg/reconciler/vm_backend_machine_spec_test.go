@@ -279,6 +279,14 @@ func TestAHostRunnerReachesTheGatewayOnItsOwnLoopback(t *testing.T) {
 	assert.Equal(t, int32(31000), *slice.Ports[0].Port)
 	assert.Equal(t, intstr.FromInt(31000), svc.Spec.Ports[0].TargetPort)
 
+	r.client.(*fake.Clientset).ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, a := range r.client.(*fake.Clientset).Actions() {
+		if a.GetResource().Resource == "endpointslices" {
+			assert.NotEqual(t, "update", a.GetVerb(), "unchanged host runner EndpointSlice is not rewritten")
+		}
+	}
+
 	r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent"))
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }
@@ -330,7 +338,7 @@ func TestVMBackendRefusesADiskSizeItCannotParse(t *testing.T) {
 	assert.Empty(t, node.specs, "no machine is created from a spec the controller could not size")
 }
 
-// TEST_SCENARIO: a machine has one disk, so the Agent's own storage size is the whole of it. The container backend's mounts cannot say that — each is a volume with a size of its own — so summing them bought a number no single path was held to, and rounding each up to a GiB first paid for that rounding once per mount. Here two persisted mounts of 4Gi each are one 10Gi disk.
+// TEST_SCENARIO: a machine has one disk, so when the owner's storage pool cannot be read, the fallback is the Agent's own storage size. The container backend's mounts cannot say that — each is a volume with a size of its own — so summing them bought a number no single path was held to, and rounding each up to a GiB first paid for that rounding once per mount. Here two persisted mounts of 4Gi each are one 10Gi disk.
 func TestVMBackendSizesOneDiskRatherThanSummingMounts(t *testing.T) {
 	agent := vmAgentCR()
 	agent.Spec.Mounts = []apiv1.Mount{
@@ -338,13 +346,17 @@ func TestVMBackendSizesOneDiskRatherThanSummingMounts(t *testing.T) {
 		{Path: "/home/agent/work", Persist: true, Size: "4Gi"},
 	}
 	r, node, _ := setupVMReconciler(t, agent)
-	node.holdsOnAnOlderRelease("my-agent")
+	_, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Create(context.Background(), &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: r.runnerName(testOwner), Namespace: "test-agents", Labels: vmRunnerLabels(testOwner, r.config.ReleaseName)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.config.VM.Runner.Storage = ""
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
 	assert.Equal(t, 10, node.spec("my-agent").StorageGiB, "the Agent's storage size, not 4+4")
 }
 
-// TEST_SCENARIO: a vm agent has no disk size of its own. A machine its runner does not hold yet is created at the owner's whole storage pool, whatever release the runner is, since every release creates a disk at the size it is asked for; booting at the chart's legacy size would leave it there until its next start.
+// TEST_SCENARIO: a vm agent has no disk size of its own. Every machine is asked for the owner's whole storage pool, so its sparse disk can grow inside the pool without per-agent sizing.
 func TestANewMachineIsCreatedAtTheOwnersPool(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
@@ -352,19 +364,14 @@ func TestANewMachineIsCreatedAtTheOwnersPool(t *testing.T) {
 	assert.Equal(t, 100, node.spec("my-agent").StorageGiB, "the owner's pool, runner.storage")
 }
 
-// TEST_SCENARIO: an existing machine whose runner reports no disk size may be on an older release, which would reboot a running machine to grow it, so it keeps the Agent's own size. Once the runner reports the machine's disk, which only a runner that grows a disk at the next start does, the machine is asked for the owner's pool.
-func TestAnExistingMachineTakesThePoolOnceTheRunnerReportsDisks(t *testing.T) {
+// TEST_SCENARIO: an existing machine with a smaller disk is sent the owner's whole storage pool directly on reconcile, without probing the runner's status first.
+func TestAnExistingMachineTakesTheOwnersPoolWithoutProbing(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
-	node.holdsOnAnOlderRelease("my-agent")
-	ctx := context.Background()
-	require.NoError(t, r.Reconcile(ctx, agent))
-	assert.Equal(t, 10, node.spec("my-agent").StorageGiB, "no disk reported: the Agent's own size")
-
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true, Port: 31000, DiskGiB: 10})
-	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.Reconcile(context.Background(), agent))
 	assert.Equal(t, 100, node.spec("my-agent").StorageGiB, "the owner's pool, runner.storage")
+	assert.Zero(t, node.statusReads, "no status probe is needed before sizing the disk to the pool")
 }
 
 // TEST_SCENARIO: the api-server reads an owner's runner with what the usage Secret holds: the runner's URL, the CA its certificate chains to, and a usage capability. It must never hold the token, which drives every route of the machine API, nor the runner's TLS key.
@@ -440,6 +447,216 @@ func TestAUsageNameAnotherSecretHoldsIsLeftAlone(t *testing.T) {
 	assert.Empty(t, again.Labels["app.kubernetes.io/component"])
 }
 
+// TEST_SCENARIO: a Secret may appear under the usage Secret's name between the controller's read and its create. When that Secret does not carry the runner's marker, the controller refuses it and leaves the digest uncached so later reconciles keep checking; when it carries the marker and matches, the controller caches the digest and proceeds, and when it carries stale data or misses runner labels, the controller repairs it before caching.
+func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
+	ctx := context.Background()
+	token := &corev1.Secret{Data: map[string][]byte{"token": []byte("tok")}}
+	tls := &corev1.Secret{Data: map[string][]byte{"ca.crt": []byte("ca")}}
+
+	t.Run("not owned by the runner", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{envoyOwnerLabel: testOwner}},
+				Data:       map[string][]byte{"mine": []byte("keep")},
+			}))
+			return false, nil, nil
+		})
+
+		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, raced)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a foreign Secret must not be cached as written")
+		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil), "later reconciles must keep checking instead of hitting the cache")
+
+		again, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "keep", string(again.Data["mine"]))
+		assert.Empty(t, again.Labels["app.kubernetes.io/component"])
+	})
+
+	t.Run("owned and matching", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: labels},
+				Data: map[string][]byte{
+					"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+					"ca.crt":     []byte("ca"),
+					"capability": []byte(vmrunner.MintUsageCapability("tok")),
+				},
+			}))
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, raced)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.True(t, cached)
+	})
+
+	t.Run("owned with stale data and missing runner labels", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{
+					envoyOwnerLabel:    testOwner,
+					vmRunnerUsageLabel: "true",
+				}},
+				Data: map[string][]byte{"capability": []byte("stale")},
+			}))
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, raced)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.True(t, cached)
+
+		again, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
+		assert.Equal(t, vmrunner.MintUsageCapability("tok"), string(again.Data["capability"]))
+	})
+
+	t.Run("terminating winner", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		cs := r.client.(*fake.Clientset)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		now := metav1.Now()
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:              name,
+					Namespace:         r.config.Namespace,
+					Labels:            labels,
+					DeletionTimestamp: &now,
+				},
+				Data: map[string][]byte{
+					"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+					"ca.crt":     []byte("ca"),
+					"capability": []byte(vmrunner.MintUsageCapability("tok")),
+				},
+			}))
+			return false, nil, nil
+		})
+
+		err := r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil)
+		assert.True(t, raced)
+		require.ErrorIs(t, err, errRunnerTerminating)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a terminating usage Secret must not be cached")
+	})
+
+	t.Run("already terminating on read", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		now := metav1.Now()
+		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            labels,
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{
+				"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+				"ca.crt":     []byte("ca"),
+				"capability": []byte(vmrunner.MintUsageCapability("tok")),
+			},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		err = r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil)
+		require.ErrorIs(t, err, errRunnerTerminating)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a terminating usage Secret must not be cached")
+	})
+}
+
+// TEST_SCENARIO: a runner token Secret that appears between the controller's read and its create while already being deleted must not be adopted; the controller reports errRunnerTerminating so the next reconcile creates a fresh token once deletion completes.
+func TestARunnerTokenSecretTerminatingBeforeCreateIsNotAdopted(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	name := r.runnerName(testOwner)
+	require.NoError(t, r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, name, metav1.DeleteOptions{}))
+	cs := r.client.(*fake.Clientset)
+	now := metav1.Now()
+	raced := false
+	cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if raced {
+			return false, nil, nil
+		}
+		sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+		if !ok || sec.Name != name {
+			return false, nil, nil
+		}
+		raced = true
+		require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            vmRunnerLabels(testOwner, r.config.ReleaseName),
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{"token": []byte("dying")},
+		}))
+		return false, nil, nil
+	})
+
+	_, err := r.ensureRunnerToken(ctx, testOwner, nil)
+	assert.True(t, raced)
+	require.ErrorIs(t, err, errRunnerTerminating)
+}
+
 // TEST_SCENARIO: the default template's mounts — HOME persisted, /tmp not — are what every shipped template and starter kit declares, and they are exactly what a machine already does: HOME on the disk, everything else discarded with the root at the next stop. So the common case reconciles with nothing to decide.
 func TestVMBackendAcceptsTheDefaultMounts(t *testing.T) {
 	agent := vmAgentCR()
@@ -448,10 +665,9 @@ func TestVMBackendAcceptsTheDefaultMounts(t *testing.T) {
 		{Path: "/tmp", Persist: false},
 	}
 	r, node, _ := setupVMReconciler(t, agent)
-	node.holdsOnAnOlderRelease("my-agent")
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	assert.Equal(t, 10, node.spec("my-agent").StorageGiB)
+	assert.Equal(t, 100, node.spec("my-agent").StorageGiB)
 }
 
 // TEST_SCENARIO: a machine keeps HOME and nothing else, so a mount asking to persist a path outside it cannot be honoured. Dropping it silently is the failure this backend exists to stop being possible — the agent would run, look healthy, and lose that path the first time it stopped — so the reconcile fails and says where the path would have to move.
@@ -469,13 +685,17 @@ func TestVMBackendRefusesAPersistedMountOutsideHome(t *testing.T) {
 	assert.Empty(t, node.specs, "no machine is created that would discard a path its Agent asked to keep")
 }
 
-// TEST_SCENARIO: a mount's own size wins over the Agent's storageSize on the container backend, so a spec that asks for 50Gi there must not quietly get the chart's default here. The machine has one disk, so the largest thing any persisted mount asks for is what it is sized to — the one field of Mount this backend could still drop without saying so.
+// TEST_SCENARIO: when the owner's storage pool cannot be read, a mount's own size wins over the Agent's storageSize in the fallback, so a spec that asks for 50Gi there must not quietly get the chart's default here. The machine has one disk, so the largest thing any persisted mount asks for is what it is sized to — the one field of Mount this backend could still drop without saying so.
 func TestTheMachineDiskIsNoSmallerThanAnyMountAsksFor(t *testing.T) {
 	disk := func(configure func(*apiv1.AgentSpec)) int {
 		agent := vmAgentCR()
 		configure(&agent.Spec)
 		r, node, _ := setupVMReconciler(t, agent)
-		node.holdsOnAnOlderRelease("my-agent")
+		_, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Create(context.Background(), &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: r.runnerName(testOwner), Namespace: "test-agents", Labels: vmRunnerLabels(testOwner, r.config.ReleaseName)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		r.config.VM.Runner.Storage = ""
 		require.NoError(t, r.Reconcile(context.Background(), agent))
 		return node.spec("my-agent").StorageGiB
 	}

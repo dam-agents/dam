@@ -701,7 +701,10 @@ virtualization:
   # the install default can read it; one only a per-template Secret reads is
   # fetched when a machine first needs it. Size `budget` to hold the preloaded
   # set with room to spare: pins are never evicted, so a budget below their
-  # total leaves the cache permanently over it and saying so in its log.
+  # total leaves the cache permanently over it and saying so in its log. An
+  # image whose size cannot be read may take half of it: one that unpacks past
+  # that half is refused as an image the cache cannot serve, and one that
+  # unpacks past a cap the room left cut it to is refused as out of capacity.
   imageCache:
     # The root the node image caches live under: on every node a runner runs
     # on, the chart keeps this install's cache in its own subdirectory of it,
@@ -713,16 +716,6 @@ virtualization:
     # `runner.releaseHostPath`'s per-install subdirectory, which the release
     # stager prunes.
     hostPath: ""
-    # The directory a previous release served, kept alive while the runners
-    # that release gave their mounts are still rolling out: the rollout waits
-    # out a busy owner's turn (`runner.rollout.idleWait`, a day by default), and
-    # until it reaches a runner, that runner dials the socket in the old
-    # directory. Setting this runs a second cache service over that directory,
-    # which preloads nothing; remove it once every runner has rolled. It has to
-    # be the whole host directory the previous release served, and to hold this
-    # install's new cache directory neither directly nor from above — so the
-    # new root is normally a sibling of it, not the same one.
-    legacyPath: ""
     budget: 20Gi
     # The share of the cache directory's filesystem, in percent, that a fetch
     # must leave free, counting the fetches under way. The kubelet evicts pods
@@ -798,8 +791,8 @@ createAgentNamespace: true
 # -- OpenShift-specific knobs. No-op on vanilla Kubernetes.
 openshift:
   # true = this cluster is OpenShift. The chart renders no SCC of its own, so
-  # this tells the chart to require the built-in SCCs `virtualization.runner.scc`
-  # and `virtualization.imageCache.scc` name (both mount hostPaths no
+  # this tells the chart to require the built-in SCC `virtualization.runner.scc`
+  # names (the runner and the node image cache both mount hostPaths no
   # restrictive SCC admits) and to run the node image cache as spc_t, so it can
   # label the directory it serves.
   enabled: false
@@ -840,8 +833,8 @@ postgres:
   # The role/database layout is applied by the idempotent SQL in
   # `postgres.yaml` (ConfigMap key `01-roles.sql`), run both on first PGDATA
   # init and by the post-install/post-upgrade migration Job
-  # (`postgres-migrate-roles.yaml`); the latter converges an existing
-  # single-superuser cluster with no manual SQL.
+  # (`postgres-migrate-roles.yaml`); the latter converges roles and grants on
+  # an existing cluster with no manual SQL.
   apiserverUser: platform_apiserver
   apiserverPassword: null
   keycloakUser: platform_keycloak
@@ -2224,8 +2217,11 @@ controller:
   # cannot carry the agent into the cluster, the node, or the cloud metadata
   # endpoint. A gateway reaches the public internet minus 10/8, 172.16/12,
   # 192.168/16, 100.64/10, 127/8, 169.254/16, 0/8 (and ::1, fc00::/7,
-  # fe80::/10), plus the platform's own pods it dials (api-server, harness
-  # waypoint, object store, telemetry collector) and the cluster DNS pods.
+  # fe80::/10, plus those IPv4 ranges under the well-known NAT64 prefix
+  # 64:ff9b::/96; an install with a network-specific NAT64 prefix must enforce
+  # private and metadata exclusions at its translator), plus the platform's own
+  # pods it dials (api-server, harness waypoint, object store, telemetry
+  # collector) and the cluster DNS pods.
   gatewayEgress:
     # Private ranges a gateway may also reach — enterprise services agents
     # call through their gateway: an internal Git host, an in-house API, a
@@ -2265,7 +2261,6 @@ controller:
   # Requires cert-manager to be installed in the cluster (platform's cluster:install
   # task does this).
   envoyMitm:
-    enabled: true
     # -- Name of the bootstrap cluster issuer. Cluster-scoped, so consider
     # collisions with other charts. The CA issuer is named by `caIssuerName`,
     # which the controller reads as ENVOY_MITM_CA_ISSUER.
@@ -2501,7 +2496,6 @@ starterKits:
       gepa: { enabled: true }
       adaevolve: { enabled: true }
       evox: { enabled: false }
-      k-search: { enabled: false }
       spotlights: { enabled: true }
   # External catalogs, read in order after the built-in one. Each names a
   # public repository holding catalog.yaml, with `ref` to pin a branch, tag or

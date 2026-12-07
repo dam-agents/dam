@@ -32,6 +32,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
   useHarnessConfigStatus: () => ({
     data: { harnesses: [], defaultHarness: "claude-code", modelRouter: true },
   }),
+  useResolvedHarnessConfig: () => ({ hasRun: true }),
 }));
 
 vi.mock("../../store.js", () => ({

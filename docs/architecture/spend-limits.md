@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 DAM measures what each model call costs in the agent's own gateway, for every harness and provider.
 That number is **Metered Spend**: the agent cannot change it, because the meter runs only in parts the agent does not control.
@@ -42,6 +42,8 @@ The price comes from the first source that has one:
 - a provider rule, such as a free provider or Bob's own Bobcoins in each reply;
 - the provider's price list: IBM LiteLLM's own prices, which the api-server reads from the proxy, or Anthropic's list prices from a pinned copy of LiteLLM's public price list;
 - for IBM LiteLLM, the cost that LiteLLM put in its reply.
+
+Price refreshes from a proxy follow the outbound address and redirect rules on [Connections](connections.md#guarantees).
 
 A call that no source prices waits for its price ([Estimates](#estimates)).
 No call takes a price from a similar model.
@@ -128,7 +130,6 @@ An agent reads its own limits and spend through a platform tool, and has no tool
 ## Guarantees
 
 - Metered Spend is measured in the `gateway` and priced in the api-server; the agent can change neither.
-- What a harness reports about its own spend serves only the earlier estimates ([metrics](metrics.md)).
 - A spend record is tied to its agent by an address only that agent's gateway reaches.
 - A sub-agent's calls count for its root driver, and no limit is set on a sub-agent.
 - Only the owner sets, removes or continues a limit; an agent never can.
@@ -140,7 +141,7 @@ An agent reads its own limits and spend through a platform tool, and has no tool
 ## Related
 
 - [credential-gateway](credential-gateway.md): the gateway that carries the meter and the check.
-- [metrics](metrics.md): the earlier estimates, the Session directory and an agent's own cost read.
+- [metrics](metrics.md): per-call telemetry, the Session directory and an agent's own cost read.
 - [provider-status](provider-status.md): outages, counted from the same spend records.
 - [invocations](invocations.md): sub-agents and their root driver.
 - [schedules](schedules.md) and [channels](channels.md): unattended work a limit holds.

@@ -132,20 +132,31 @@ export interface Client {
   closes: { code?: number; reason?: string }[];
   isOpen(): boolean;
   disconnect(): void;
+  finishClose(): void;
 }
 
-export function createClient(): { client: Client; channel: ClientChannel } {
+export function createClient(opts?: { deferClose?: boolean }): {
+  client: Client;
+  channel: ClientChannel;
+} {
   const messageHandlers: ((data: string) => void)[] = [];
   const closeHandlers: (() => void)[] = [];
   const sent: string[] = [];
   const closes: { code?: number; reason?: string }[] = [];
   let open = true;
+  let closeNotified = false;
+
+  const notifyClose = (): void => {
+    if (closeNotified) return;
+    closeNotified = true;
+    for (const handler of closeHandlers) handler();
+  };
 
   const close = (code?: number, reason?: string): void => {
     if (!open) return;
     open = false;
     closes.push({ code, reason });
-    for (const handler of closeHandlers) handler();
+    if (!opts?.deferClose) notifyClose();
   };
 
   const channel: ClientChannel = {
@@ -180,6 +191,10 @@ export function createClient(): { client: Client; channel: ClientChannel } {
     closes,
     isOpen: () => open,
     disconnect: () => close(1006, "client disconnected"),
+    finishClose: () => {
+      if (open) return;
+      notifyClose();
+    },
   };
 
   return { client, channel };
@@ -187,7 +202,11 @@ export function createClient(): { client: Client; channel: ClientChannel } {
 
 export interface World {
   runtime: AcpRuntime;
-  connect(opts?: { viewer?: boolean; marksSeen?: boolean }): Client;
+  connect(opts?: {
+    viewer?: boolean;
+    marksSeen?: boolean;
+    deferClose?: boolean;
+  }): Client;
   harness(): Harness;
   harnessStarted(): boolean;
   harnessCount(): number;
@@ -249,8 +268,13 @@ export function createWorld(
   return {
     runtime,
     connect(opts) {
-      const { client, channel } = createClient();
-      runtime.attach(channel, opts);
+      const { client, channel } = createClient({
+        deferClose: opts?.deferClose,
+      });
+      runtime.attach(channel, {
+        viewer: opts?.viewer,
+        marksSeen: opts?.marksSeen,
+      });
       return client;
     },
     harness() {

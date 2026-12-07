@@ -130,8 +130,8 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the Agent: %v", err)
 	}
-	if agent.GetLabels()[labelOwner] != testOwner {
-		t.Fatalf("owner label = %q", agent.GetLabels()[labelOwner])
+	if agent.GetLabels()[apiv1.LabelOwner] != testOwner {
+		t.Fatalf("owner label = %q", agent.GetLabels()[apiv1.LabelOwner])
 	}
 	if types.UID(agent.GetUID()) == "" {
 		t.Fatal("the incarnation is not the object's uid")
@@ -142,10 +142,10 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if got := agent.GetResourceVersion(); got != "11" {
 		t.Fatalf("resourceVersion = %q, want the signals version 11", got)
 	}
-	if got := agent.GetAnnotations()[annLastActivity]; got == "" {
+	if got := agent.GetAnnotations()[apiv1.AnnLastActivity]; got == "" {
 		t.Fatal("the activity stamp is missing")
 	}
-	if agent.GetAnnotations()[annReclaimedAt] != "" {
+	if agent.GetAnnotations()[apiv1.AnnReclaimedAt] != "" {
 		t.Fatal("a reclaim mark without its token was published")
 	}
 	spec, _, _ := unstructured.NestedMap(agent.Object, "spec")
@@ -165,7 +165,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 
 	// TEST_SCENARIO: The status write takes the locks and keeps the observation
 	// TEST_SCENARIO: columns the reconciler never mutates.
-	machineUp := agent.GetAnnotations()[annMachineUp]
+	machineUp := agent.GetAnnotations()[apiv1.AnnMachineUp]
 	if err := s.UpdateStatus(ctx, testAgent, func(status *apiv1.AgentStatus) {
 		status.ObservedGeneration = 8
 		status.AgentPodRestarts = 3
@@ -187,7 +187,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if conditionReason(writtenStatus.Conditions, apiv1.ConditionReady) != "PodsNotReady" {
 		t.Fatalf("the condition write did not land: %+v", writtenStatus.Conditions)
 	}
-	if written.GetAnnotations()[annMachineUp] != machineUp {
+	if written.GetAnnotations()[apiv1.AnnMachineUp] != machineUp {
 		t.Fatal("a status write moved the machine stamp it never set")
 	}
 	var version, observedSignals int64
@@ -202,17 +202,17 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	// TEST_SCENARIO: The machine marks are status columns written through the
 	// TEST_SCENARIO: annotation vocabulary, and a patch leaves the rest of the row alone.
 	down := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.PatchAgent(ctx, testAgent, map[string]*string{annMachineDown: &down}); err != nil {
+	if err := s.PatchAgent(ctx, testAgent, map[string]*string{apiv1.AnnMachineDown: &down}); err != nil {
 		t.Fatalf("stamping the machine: %v", err)
 	}
 	patched, err := s.Get(ctx, testAgent)
 	if err != nil {
 		t.Fatalf("reading the stamped Agent: %v", err)
 	}
-	if patched.GetAnnotations()[annMachineDown] == "" {
+	if patched.GetAnnotations()[apiv1.AnnMachineDown] == "" {
 		t.Fatal("the machine stamp did not land")
 	}
-	if patched.GetAnnotations()[annMachineUp] != machineUp {
+	if patched.GetAnnotations()[apiv1.AnnMachineUp] != machineUp {
 		t.Fatal("a patch cleared a stamp it did not name")
 	}
 
@@ -250,7 +250,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the rotated Agent: %v", err)
 	}
-	if rotated.GetAnnotations()[annReclaimedAt] != "" {
+	if rotated.GetAnnotations()[apiv1.AnnReclaimedAt] != "" {
 		t.Fatal("the reclaim mark outlived the activity it was stamped for")
 	}
 
@@ -273,7 +273,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 		t.Fatalf("holder = %q, err = %v", holder, err)
 	}
 
-	items, err := s.Lister().ByNamespace(testNamespace).List(labels.SelectorFromSet(labels.Set{labelOwner: testOwner}))
+	items, err := s.Lister().ByNamespace(testNamespace).List(labels.SelectorFromSet(labels.Set{apiv1.LabelOwner: testOwner}))
 	if err != nil || len(items) != 1 {
 		t.Fatalf("the lister answered %d agents, err = %v", len(items), err)
 	}
@@ -352,7 +352,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	items, err := s.List(ctx, labels.SelectorFromSet(labels.Set{labelOwner: wanted}))
+	items, err := s.List(ctx, labels.SelectorFromSet(labels.Set{apiv1.LabelOwner: wanted}))
 	if err != nil {
 		t.Fatalf("listing the owner's Agents: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 		t.Fatalf("the owner's list answered %d Agents, want its own 2", len(items))
 	}
 	for _, item := range items {
-		if got := item.GetLabels()[labelOwner]; got != wanted {
+		if got := item.GetLabels()[apiv1.LabelOwner]; got != wanted {
 			t.Fatalf("the owner's list answered an Agent of %q", got)
 		}
 	}
@@ -388,7 +388,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 	}
 	owners := map[string]bool{}
 	for _, item := range items {
-		owners[item.GetLabels()[labelOwner]] = true
+		owners[item.GetLabels()[apiv1.LabelOwner]] = true
 	}
 	if !owners[wanted] || !owners[other] {
 		t.Fatalf("an unfiltered list answered the Agents of %v, want every owner's", owners)
@@ -599,7 +599,7 @@ func TestPostgresFirstStatusWriteKeepsAConcurrentStamp(t *testing.T) {
 		mustExec(t, owner, `INSERT INTO control.agent_signals (agent_id) VALUES ($1)`, testAgent)
 		down := time.Now().UTC().Format(time.RFC3339Nano)
 		errs := make(chan error, 2)
-		go func() { errs <- controller.PatchAgent(ctx, testAgent, map[string]*string{annMachineDown: &down}) }()
+		go func() { errs <- controller.PatchAgent(ctx, testAgent, map[string]*string{apiv1.AnnMachineDown: &down}) }()
 		go func() {
 			errs <- controller.UpdateStatus(ctx, testAgent, func(status *apiv1.AgentStatus) {
 				status.ObservedGeneration = 3
@@ -615,7 +615,7 @@ func TestPostgresFirstStatusWriteKeepsAConcurrentStamp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
-		if agent.GetAnnotations()[annMachineDown] == "" {
+		if agent.GetAnnotations()[apiv1.AnnMachineDown] == "" {
 			t.Fatalf("round %d: the machine stamp was overwritten by the first status write", round)
 		}
 		status, err := statusOf(t, agent)

@@ -28,7 +28,7 @@ usr/local/bin/
 usr/local/share/pi-platform/
   pi-acp-patch.mjs       ← temporary pi-acp fix, loaded by harness-chat (see "pi-acp patch")
   extensions/pi-dynamic-providers/
-    index.ts             ← loaded with -e on every start; registers any of {rits, openai-proxy, amazon-bedrock} whose env vars are set
+    index.ts             ← loaded with -e on every start; registers any of {openai-proxy, amazon-bedrock} whose env vars are set
   extensions/pi-platform-telemetry/
     index.ts             ← loaded with -e on every start; exports per-call cost as OTLP log records (see "Session cost")
 app/
@@ -90,7 +90,7 @@ Three steps to enable any pi built-in provider:
 
 2. **Create a generic secret on the platform** scoped to the provider's host.
    The default injection (`Authorization: Bearer {value}`) is correct for almost every provider in the table below.
-   Override `injectionConfig.headerName` (and optionally `valueFormat`) only for providers that deviate (`x-api-key`, `RITS_API_KEY`, `Token {value}`, …).
+   Override `injectionConfig.headerName` (and optionally `valueFormat`) only for providers that deviate (`x-api-key`, `x-portkey-api-key`, `Token {value}`, …).
 
 3. **Select the model** in [`settings.json`](rootfs/app/working-dir/.pi/agent/settings.json) (`defaultProvider` / `defaultModel`) or via `/model` at session start.
 
@@ -177,9 +177,8 @@ For non-Bearer auth, override `injectionConfig` on the secret instead of changin
 | OpenAI-compatible (default) | `Authorization` (default)    | `Bearer {value}` (default)    |
 | Anthropic-compatible proxy  | `x-api-key`                  | `{value}`                     |
 | Portkey                     | `x-portkey-api-key`          | `{value}`                     |
-| RITS                        | `RITS_API_KEY`               | `{value}`                     |
 
-### RITS (custom provider via extension)
+### OpenAI-compatible proxy (custom provider via extension)
 
 The `pi-platform` launcher passes the lease's provider and explicit model through Pi's command-line options.
 Pi refuses a provider without a model, so a lease that names no model (the agent's default lease) runs on the model saved in Pi's settings, else the provider's pin.
@@ -192,35 +191,14 @@ Opaque aliases still use Chat Completions until discovery supplies API metadata.
 
 The [`pi-dynamic-providers`](rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/index.ts) extension ships in the image, not the home seed: the home is seeded once, so an extension copied there would never pick up a later image's fix.
 `pi-platform` loads it with `-e` on every start (pi-acp runs pi through it via `PI_ACP_PI_COMMAND`, and the terminal entrypoint calls it directly), and removes the copy that homes seeded before the move still carry, so it never loads twice.
-It registers a `rits` provider (tuned for vLLM, what RITS runs) and/or an `openai-proxy` provider — each activates only when its env vars are set — and mirrors the resulting config into `~/.pi/agent/models.json` and `~/.pi/agent/auth.json`.
-Both providers stream through pi-ai's Chat Completions or Responses implementation with a `fetch` of the extension's own, which hands pi-ai a chunk's reasoning before the content that shares it.
+It registers an `openai-proxy` provider when its env vars are set and mirrors the resulting config into `~/.pi/agent/models.json` and `~/.pi/agent/auth.json`.
+It streams through pi-ai's Chat Completions or Responses implementation with a `fetch` of the extension's own, which hands pi-ai a chunk's reasoning before the content that shares it.
 The extension takes both implementations from `@earendil-works/pi-ai/compat`: Pi resolves an extension's `@earendil-works/pi-ai` imports only for the root, `compat`, `oauth` and `providers/all`, so a deeper subpath fails to load and the provider runs without that `fetch`.
 On Chat Completions, `openai-proxy` sends the output limit as `max_completion_tokens`, which every model behind the IBM LiteLLM proxy honors (some refuse `max_tokens`), and asks for streamed token counts, so each reply reports its real usage.
 Pi reads a reply that stopped at the output limit with an output below that limit as a full context and drops it from the conversation; without counts every output is 0.
 Some models report a few tokens less than the limit when cut (Gemini on IBM LiteLLM: 4), so the extension reports the output of a Chat Completions reply that ends with `length` as the request's limit.
 Requests to Claude models on `openai-proxy` carry Anthropic cache markers, because the proxy caches a Claude prompt only when the request marks it; GPT models cache on their own.
-`rits` keeps `max_tokens` and does not ask for counts (vLLM direct, untested).
 Use an extension instead of a static `models.json` entry when provider knobs need to be derived from env vars at machine start.
-
-| Env var                | Required | Default  | Purpose                                                                                                                                    |
-| ---------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `RITS_URL`             | yes      | —        | Endpoint URL; `/v1` is appended if missing.                                                                                                |
-| `RITS_MODEL`           | yes      | —        | Model identifier.                                                                                                                          |
-| `RITS_REASONING`       | no       | `false`  | Enable pi's thinking UI for reasoning-capable models.                                                                                      |
-| `RITS_CONTEXT_WINDOW`  | no       | `128000` | Context window in tokens.                                                                                                                  |
-| `RITS_MAX_TOKENS`      | no       | `16384`  | Max output tokens.                                                                                                                         |
-| `RITS_THINKING_FORMAT` | no       | —        | `qwen`, `qwen-chat-template`, `zai`, `reasoning_effort`, or `openrouter` — request-body hint for servers with a matching reasoning parser. |
-
-The API key is **not** an env var in the machine.
-Configure it as a generic secret on the platform with `injectionConfig.headerName: RITS_API_KEY`, `injectionConfig.valueFormat: {value}`, and a host pattern matching your RITS deployment.
-The credential gateway injects the header on outbound traffic at the proxy layer.
-
-To make RITS the default model, edit `settings.json`:
-
-```json
-"defaultProvider": "rits",
-"defaultModel": "<value of RITS_MODEL>"
-```
 
 ### pi-acp auth gate
 
@@ -303,7 +281,7 @@ The Pi process that made the call need not live to see it: the platform closes a
 A call on a free provider (Curve Bender) or one the platform does not price (OpenAI) adds nothing, as on the Usage page, and neither does one the ledger has no price for `PI_CALL_COST_WAIT_MS` (2 min) after it; each still gets a `usage` entry of no cost, so it is not asked about again.
 
 Without the router, Pi prices every model call itself, at the per-token rates of the model it registered.
-A model behind an OpenAI-compatible proxy (`openai-proxy`, `rits`) comes with no rates, so `pi-dynamic-providers` gives it the list price of the same model at its vendor in Pi's built-in catalog, matched by the id without its routing prefix (`aws/claude-opus-4-8` costs what `anthropic`'s `claude-opus-4-8` costs).
+A model behind an OpenAI-compatible proxy (`openai-proxy`) comes with no rates, so `pi-dynamic-providers` gives it the list price of the same model at its vendor in Pi's built-in catalog, matched by the id without its routing prefix (`aws/claude-opus-4-8` costs what `anthropic`'s `claude-opus-4-8` costs).
 Only vendors count (Anthropic, OpenAI, Google, Mistral, DeepSeek, xAI), not resellers such as Bedrock that list the same model at a markup; a model no vendor lists stays free.
 
 Pi has no OpenTelemetry exporter, so the `pi-platform-telemetry` extension posts one OTLP/HTTP JSON log record per model call (`pi.api_request`, with the token counters, `cost_usd_micros`, `session.id` and `prompt.id`) and one per prompt (`pi.user_prompt`) to `$OTEL_EXPORTER_OTLP_ENDPOINT/v1/logs`.

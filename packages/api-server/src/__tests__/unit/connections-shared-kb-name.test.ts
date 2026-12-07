@@ -93,6 +93,7 @@ function makeRepoFake() {
       rows.delete(id);
     },
     grant: async () => {},
+    grantSet: async () => {},
     revoke: async () => {},
     setPreferred: async () => {},
     listAgentGrants: async () => [],
@@ -182,6 +183,11 @@ function makeService(
     s3CredentialProbe: {
       probe: async () => {
         throw new Error("Unexpected dependency: s3CredentialProbe");
+      },
+    },
+    providerModelCatalog: {
+      read: async () => {
+        throw new Error("Unexpected dependency: providerModelCatalog");
       },
     },
     providerBalance: {

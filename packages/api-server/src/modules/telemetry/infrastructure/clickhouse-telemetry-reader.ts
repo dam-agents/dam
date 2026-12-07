@@ -1,14 +1,17 @@
 import type { ClickHouseClient, Row } from "@clickhouse/client";
 import type { ClickHouseSettings } from "@clickhouse/client";
-import type { TelemetrySpan } from "api-server-api";
+import type { CallContext, TelemetrySpan } from "api-server-api";
 
 import { clampToDateTime64 } from "../../../core/clickhouse-time-bound.js";
 import type { UnattachedLog } from "../domain/attach-logs.js";
 import type {
+  MetricsReader,
+  TelemetryEvent,
   TelemetryExport,
   TelemetryLogFilter,
   TelemetryReader,
   TelemetryWindow,
+  TraceSpan,
 } from "../services/telemetry-service.js";
 
 const OWNER = "ResourceAttributes['platform.agent.id']";
@@ -47,6 +50,109 @@ function windowClauses(w: TelemetryWindow): string[] {
 }
 
 const MODEL_CALL_BODY = "platform.model_call";
+const AGENT_GATE = `${OWNER} IN {agentIds:Array(String)}`;
+const CALLING_AGENT_GATE = `(${AGENT_GATE} OR ${INVOCATION} IN {agentIds:Array(String)})`;
+const CALLING_AGENT_ID = `if(${INVOCATION} != '', ${INVOCATION}, ${OWNER})`;
+
+const HARNESS_CALL =
+  "Body IN ('claude_code.api_request', 'pi.api_request', 'codex.response_completed')";
+const ROUTER_CALL = `Body = '${MODEL_CALL_BODY}'`;
+const NATIVE_HARNESS_CALL =
+  "(Body = 'claude_code.api_request' AND LogAttributes['model'] NOT LIKE 'claude/%')";
+const BEDROCK_ROUTER_CALL = `${ROUTER_CALL} AND LogAttributes['platform.provider.alias'] = 'bedrock'`;
+const CALL_KEY_TEXT = `concat(${OWNER}, '|', ${INVOCATION})`;
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Claude Code writes its own record beside the
+ * Model Router's, so a harness record is left out where the router's record
+ * stands in for it: the same agent and invocation (a sub-agent reports under
+ * its driver's id, on a runtime of its own) from that key's own first router
+ * record in the window on, so an image updated mid-window keeps its earlier
+ * harness records whenever the owner's other agents moved. ClickHouse has no
+ * correlated subquery, so the first records are one map looked up per row,
+ * a kind per map; a key with no such record answers with a threshold after
+ * its last call, which keeps a router export that never arrived counting
+ * from the harness. A Bedrock call reaches the router only from the release
+ * that routes it, so a native Claude Code record takes the Bedrock map: it
+ * counts until the agent's own first Bedrock router record in the window, so
+ * a regular router record does not stand in for it and history from before
+ * that cutover stays counted once.
+ */
+const callRows = (w: TelemetryWindow, gate = AGENT_GATE): string => {
+  const callFilter = [
+    `(${ROUTER_CALL} OR ${HARNESS_CALL})`,
+    gate,
+    ...windowClauses(w),
+  ].join(" AND ");
+  const cutover = (threshold: string): string =>
+    `(SELECT mapFromArrays(groupArray(k), groupArray(m)) FROM (SELECT ${CALL_KEY_TEXT} AS k, ${threshold} AS m FROM otel_logs WHERE ${callFilter} GROUP BY k))[${CALL_KEY_TEXT}]`;
+  const lastCall = "max(Timestamp) + toIntervalSecond(1)";
+  const routerCutover = `if(countIf(${ROUTER_CALL}) = 0, ${lastCall}, minIf(Timestamp, ${ROUTER_CALL}))`;
+  const bedrockCutover = `if(countIf(${BEDROCK_ROUTER_CALL}) = 0, ${lastCall}, minIf(Timestamp, ${BEDROCK_ROUTER_CALL}))`;
+  return `(${ROUTER_CALL} OR (${HARNESS_CALL} AND Timestamp < if(${NATIVE_HARNESS_CALL}, ${cutover(bedrockCutover)}, ${cutover(routerCutover)})))`;
+};
+
+const ownedCallRows = (w: TelemetryWindow, gate: string): string =>
+  [callRows(w, gate), gate, ...windowClauses(w)].join(" AND ");
+
+const sessionMatch = (w: TelemetryWindow): string | undefined =>
+  w.sessionId !== undefined
+    ? "LogAttributes['session.id'] = {sessionId:String}"
+    : undefined;
+
+const literalSessionTraceIds = (
+  w: TelemetryWindow,
+  match: string,
+  gate: string,
+): string =>
+  `SELECT DISTINCT TraceId FROM otel_logs
+       WHERE ${ownedCallRows(w, gate)}
+         AND ${match}
+         AND TraceId != ''`;
+
+const ownedLogRows = (
+  w: TelemetryWindow,
+  body: string[],
+  gate = AGENT_GATE,
+): string => {
+  const base = [...body, gate, ...windowClauses(w)];
+  const match = sessionMatch(w);
+  if (match === undefined) return base.join("\n  AND ");
+  const owned = ownedCallRows(w, gate);
+  return [
+    ...base,
+    `(${match}
+   OR LogAttributes['session.id'] IN (
+     SELECT DISTINCT LogAttributes['session.id'] FROM otel_logs
+     WHERE ${owned} AND LogAttributes['session.id'] != '' AND TraceId IN (
+       ${literalSessionTraceIds(w, match, gate)})))`,
+  ].join("\n  AND ");
+};
+
+export const ownedApiRequests = (
+  w: TelemetryWindow,
+  gate = AGENT_GATE,
+): string => ownedLogRows(w, [callRows(w, gate)], gate);
+
+export const ownedAgentLogs = (w: TelemetryWindow): string =>
+  ownedLogRows(w, [], CALLING_AGENT_GATE);
+
+export const ownedAgentSpans = (w: TelemetryWindow): string => {
+  const base = [CALLING_AGENT_GATE, ...windowClauses(w)];
+  if (sessionMatch(w) === undefined) return base.join("\n  AND ");
+  return [
+    ...base,
+    `TraceId IN (\n       SELECT DISTINCT TraceId FROM otel_logs
+       WHERE ${ownedApiRequests(w, CALLING_AGENT_GATE)}
+         AND TraceId != '')`,
+  ].join("\n  AND ");
+};
+
+const IN = (a: string) => `toInt64OrZero(LogAttributes[${a}])`;
+const TOK_IN = IN("'input_tokens'");
+const TOK_CACHE_R = IN("'cache_read_tokens'");
+const TOK_CACHE_C = IN("'cache_creation_tokens'");
+const COST_USD = `${IN("'cost_usd_micros'")} / 1e6`;
 
 export const ownedSpans = (w: TelemetryWindow): string =>
   [
@@ -61,7 +167,6 @@ export const ownedLogs = (f: TelemetryLogFilter): string =>
   [
     `${OWNER} IN {agentIds:Array(String)}`,
     ...windowClauses(f),
-    ...(f.traceId === undefined ? [] : ["TraceId = {traceId:String}"]),
     ...(f.sessionId === undefined
       ? []
       : ["LogAttributes['session.id'] = {sessionId:String}"]),
@@ -74,13 +179,6 @@ export const ownedLogs = (f: TelemetryLogFilter): string =>
    OR (Body = '${MODEL_CALL_BODY}'
      AND Timestamp >= parseDateTime64BestEffort({callsFromIso:String}, 9)
      AND Timestamp < parseDateTime64BestEffort({callsToIso:String}, 9)))`,
-        ]),
-    ...(f.event === undefined ? [] : ["Body = {event:String}"]),
-    ...(f.contains === undefined
-      ? []
-      : [
-          `(positionCaseInsensitiveUTF8(Body, {contains:String}) > 0
-   OR arrayExists(v -> positionCaseInsensitiveUTF8(v, {contains:String}) > 0, mapValues(LogAttributes)))`,
         ]),
   ].join("\n  AND ");
 
@@ -95,7 +193,6 @@ const windowParams = (agentIds: readonly string[], w: TelemetryWindow) => ({
 
 const logParams = (agentIds: readonly string[], f: TelemetryLogFilter) => ({
   ...windowParams(agentIds, f),
-  ...(f.traceId === undefined ? {} : { traceId: f.traceId }),
   ...(f.promptId === undefined ? {} : { promptId: f.promptId }),
   ...(f.routerCallsWithin === undefined
     ? {}
@@ -103,8 +200,6 @@ const logParams = (agentIds: readonly string[], f: TelemetryLogFilter) => ({
         callsFromIso: clampToDateTime64(f.routerCallsWithin.fromIso),
         callsToIso: clampToDateTime64(f.routerCallsWithin.toIso),
       }),
-  ...(f.event === undefined ? {} : { event: f.event }),
-  ...(f.contains === undefined ? {} : { contains: f.contains }),
 });
 
 const n = (v: unknown): number => Number(v ?? 0);
@@ -218,11 +313,11 @@ ORDER BY ord DESC`;
  */
 export function createClickhouseTelemetryReader(
   client: ClickHouseClient,
-): TelemetryReader {
+): TelemetryReader & MetricsReader {
   const raw = async function* (
     query: string,
     query_params: Record<string, unknown>,
-    settings: ClickHouseSettings,
+    settings?: ClickHouseSettings,
     abort?: AbortSignal,
   ): AsyncGenerator<RawRow> {
     abort?.throwIfAborted();
@@ -231,7 +326,7 @@ export function createClickhouseTelemetryReader(
       query_params,
       abort_signal: abort,
       format: "JSONEachRow",
-      clickhouse_settings: settings,
+      ...(settings === undefined ? {} : { clickhouse_settings: settings }),
     });
     const close = () => rs.close();
     abort?.addEventListener("abort", close, { once: true });
@@ -249,9 +344,10 @@ export function createClickhouseTelemetryReader(
     query: string,
     query_params: Record<string, unknown>,
     parse: (row: RawRow) => T,
+    settings?: ClickHouseSettings,
   ): Promise<T[]> => {
     const out: T[] = [];
-    for await (const row of raw(query, query_params, readGuards)) {
+    for await (const row of raw(query, query_params, settings)) {
       out.push(parse(row));
     }
     return out;
@@ -287,6 +383,7 @@ export function createClickhouseTelemetryReader(
         cappedAscending(spanSelect(window), "startedAt"),
         { ...windowParams(agentIds, window), limit },
         spanFrom,
+        readGuards,
       );
     },
 
@@ -295,6 +392,7 @@ export function createClickhouseTelemetryReader(
         cappedAscending(logSelect(filter), "at"),
         { ...logParams(agentIds, filter), limit },
         logFrom,
+        readGuards,
       );
     },
 
@@ -315,6 +413,127 @@ export function createClickhouseTelemetryReader(
         limit,
         logFrom,
         abort,
+      );
+    },
+
+    async modelsRanBy(agentIds, window) {
+      return read(
+        `SELECT LogAttributes['model'] AS model
+         FROM otel_logs
+         WHERE ${ownedApiRequests(window)}
+         GROUP BY model
+         ORDER BY sum(${IN("'output_tokens'")}) DESC, sum(${COST_USD}) DESC`,
+        windowParams(agentIds, window),
+        (x) => s(x.model),
+      );
+    },
+
+    async contextPerCall(agentIds, window, limit) {
+      return read(
+        `SELECT
+           Timestamp AS at,
+           LogAttributes['request_id'] AS requestId,
+           LogAttributes['platform.call.id'] AS routerCallId,
+           ${CALLING_AGENT_ID} AS agentId,
+           LogAttributes['model'] AS model,
+           ${TOK_IN} AS inputTokens,
+           ${TOK_CACHE_R} AS cacheReadTokens,
+           ${TOK_CACHE_C} AS cacheCreationTokens,
+           ${IN("'output_tokens'")} AS outputTokens,
+           ${TOK_IN} + ${TOK_CACHE_R} + ${TOK_CACHE_C} AS contextTokens,
+           ${COST_USD} AS costUsd,
+           ${IN("'duration_ms'")} AS durationMs
+         FROM otel_logs
+         WHERE ${ownedApiRequests(window, CALLING_AGENT_GATE)}
+         ORDER BY Timestamp DESC
+         LIMIT {limit:UInt32}`,
+        { ...windowParams(agentIds, window), limit },
+        (x): CallContext => ({
+          at: s(x.at),
+          requestId: s(x.requestId),
+          routerCallId: s(x.routerCallId),
+          agentId: s(x.agentId),
+          model: s(x.model),
+          inputTokens: n(x.inputTokens),
+          cacheReadTokens: n(x.cacheReadTokens),
+          cacheCreationTokens: n(x.cacheCreationTokens),
+          outputTokens: n(x.outputTokens),
+          contextTokens: n(x.contextTokens),
+          costUsd: n(x.costUsd),
+          durationMs: n(x.durationMs),
+        }),
+      );
+    },
+
+    async telemetryEvents(agentIds, window, limit) {
+      return read(
+        `SELECT
+           Timestamp AS at,
+           Body AS body,
+           SeverityText AS severity,
+           LogAttributes['session.id'] AS sessionId,
+           TraceId AS traceId,
+           LogAttributes AS attributes
+         FROM otel_logs
+         WHERE ${ownedAgentLogs(window)}
+         ORDER BY Timestamp DESC
+         LIMIT {limit:UInt32}`,
+        { ...windowParams(agentIds, window), limit },
+        (x): TelemetryEvent => ({
+          at: s(x.at),
+          body: s(x.body),
+          severity: s(x.severity),
+          sessionId: s(x.sessionId),
+          traceId: s(x.traceId),
+          attributes: attrs(x.attributes),
+        }),
+      );
+    },
+
+    async sessionResolves(agentIds, window) {
+      const r = await read(
+        `SELECT 1 AS present FROM otel_logs
+         WHERE ${ownedApiRequests(window, CALLING_AGENT_GATE)}
+           AND TraceId != ''
+         LIMIT 1`,
+        windowParams(agentIds, window),
+        () => true,
+      );
+      return r.length > 0;
+    },
+
+    async traceSpans(agentIds, window, limit) {
+      return read(
+        `SELECT
+           Timestamp AS at,
+           TraceId AS traceId,
+           SpanId AS spanId,
+           ParentSpanId AS parentSpanId,
+           SpanName AS name,
+           SpanKind AS kind,
+           ServiceName AS serviceName,
+           Duration / 1e6 AS durationMs,
+           StatusCode AS statusCode,
+           StatusMessage AS statusMessage,
+           SpanAttributes AS attributes
+         FROM otel_traces
+         WHERE ${ownedAgentSpans(window)}
+         ORDER BY Timestamp DESC
+         LIMIT {limit:UInt32}`,
+        { ...windowParams(agentIds, window), limit },
+        (x): TraceSpan => ({
+          at: s(x.at),
+          traceId: s(x.traceId),
+          spanId: s(x.spanId),
+          parentSpanId: s(x.parentSpanId),
+          name: s(x.name),
+          kind: s(x.kind),
+          serviceName: s(x.serviceName),
+          durationMs: n(x.durationMs),
+          statusCode: s(x.statusCode),
+          statusMessage: s(x.statusMessage),
+          attributes: attrs(x.attributes),
+        }),
       );
     },
   };

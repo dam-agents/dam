@@ -11,15 +11,15 @@ function launcherHolding(
   accounts: string[] = [],
 ) {
   const applied = vi.fn(async (_agentId: string, _sel: object) => {});
-  const asked = vi.fn(async (_parent: string, ids: readonly string[]) => ({
-    scopes: new Map(
-      ids.flatMap((id) => {
-        const scope = scopes.get(id);
-        return scope ? [[id, scope] as const] : [];
-      }),
-    ),
-    asOwner: ids.filter((id) => !scopes.has(id)),
-  }));
+  const asked = vi.fn(
+    async (_parent: string, ids: readonly string[]) =>
+      new Map(
+        ids.flatMap((id) => {
+          const scope = scopes.get(id);
+          return scope ? [[id, scope] as const] : [];
+        }),
+      ),
+  );
   const stub = stubAgentsService(() => ({}), {
     grantProvisioner: {
       resolveSpecGrants: async (sel) => ({
@@ -72,18 +72,31 @@ describe("a child of an Agent with a scoped grant", () => {
     );
   });
 
-  // TEST_SCENARIO: a launcher with no scoped grant holds the platform Connection as its owner and passes its Connections on as before: the child's first spec names them all, no scope is written, and the grants name the platform Connection as held with the owner's access, so the child is not narrowed below its launcher.
-  it("takes every grant at once, as its launcher holds it, when the launcher has no scope", async () => {
+  // TEST_SCENARIO: the launcher holds the platform Connection as its owner, with no scope, as the assistant's own Agent does, and nothing tells the create a scope for it. Owner access never passes to a child: the child's first spec leaves the platform Connection out, so its gateway never mounts the owner's key, and the grant written once the child exists carries the child's own scope. No grant is named as held with the owner's access.
+  it("acts as itself when its launcher acts as its owner", async () => {
     const { agents, persist, applied } = launcherHolding(new Map());
     await agents.create(child);
 
     expect(persist.mock.calls[0]![0].grantedConnectionIds).toEqual([
-      "conn-platform",
       "conn-slack",
     ]);
-    const sel = applied.mock.calls[0]![1] as { asOwner: Set<string> };
-    expect(sel).not.toHaveProperty("scopes");
-    expect([...sel.asOwner]).toContain("conn-platform");
+    const sel = applied.mock.calls[0]![1] as {
+      scopes: Map<string, GrantScope>;
+    };
+    expect(sel.scopes).toEqual(new Map([["conn-platform", OWN]]));
+    expect(sel).not.toHaveProperty("asOwner");
+  });
+
+  // TEST_SCENARIO: a create that carries the assistant's own mark for owner access also names a launcher. Only an Agent with no launcher is the assistant's, so the mark is ignored and the child acts as itself.
+  it("ignores a request for owner access on a child", async () => {
+    const { agents, applied } = launcherHolding(new Map());
+    await agents.create({ ...child, platformAsOwner: true });
+
+    const sel = applied.mock.calls[0]![1] as {
+      scopes: Map<string, GrantScope>;
+    };
+    expect(sel.scopes).toEqual(new Map([["conn-platform", OWN]]));
+    expect(sel).not.toHaveProperty("asOwner");
   });
 
   // TEST_SCENARIO: a create names a GitHub sign-in among the new Agent's Connections, with no scope. The sign-in is left out of the first spec, where the gateway would mount the sign-in's own Secret, and is granted once the Agent exists, when its grant names a token of its own, with the platform Connection every new Agent gets as itself.

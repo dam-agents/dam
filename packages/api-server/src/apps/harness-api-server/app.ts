@@ -91,7 +91,7 @@ import type {
   CaseStudyInspectionService,
   CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import type { AgentTelemetryService } from "../../modules/metrics/index.js";
+import type { AgentTelemetryService } from "../../modules/telemetry/index.js";
 import { composeFeaturesForOwner } from "../../modules/features/index.js";
 import { createChatFormPreferencesReader } from "../../modules/chat-forms/index.js";
 import type { EnvironmentsServiceImpl } from "../../modules/environments/index.js";
@@ -266,11 +266,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
       namespace: config.namespace,
       store: artifacts,
       ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      workspace: {
-        agentHome: config.agentHome,
-        agentWorkDir: config.agentWorkDir,
-      },
-      objectStoreConfigured: Boolean(config.objectStorageEndpoint),
       publishLimits,
     });
 

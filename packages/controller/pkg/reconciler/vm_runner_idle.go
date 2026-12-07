@@ -120,13 +120,9 @@ func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string,
 		updated.Annotations[annRunnerLastNode] = node
 	}
 	updated.Annotations[annRunnerScaledDownAt] = time.Now().UTC().Format(time.RFC3339)
-	updated, err = r.client.AppsV1().Deployments(updated.Namespace).Update(ctx, updated, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, updated); err != nil {
 		slog.Warn("vm runner: scaling the idle owner's runner to zero", "owner", owner, "error", err)
 		return 0
-	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
 	}
 	r.unwatchRunnerPressure(owner)
 	// UNIT_BOUNDARY_DESCRIPTION: the old pod drains for up to its grace period and refuses every start meanwhile; a kept connection would reach it after a wake scaled the runner up, where a new dial skips a terminating pod.
@@ -279,13 +275,9 @@ func (r *AgentReconciler) dropRunnerPresize(ctx context.Context, owner string) {
 	if equality.Semantic.DeepEqual(shrunk.Spec.Template, dep.Spec.Template) {
 		return
 	}
-	updated, err := r.client.AppsV1().Deployments(shrunk.Namespace).Update(ctx, shrunk, metav1.UpdateOptions{})
-	if err != nil {
+	if err := r.updateRunnerDeployment(ctx, shrunk); err != nil {
 		slog.Warn("vm runner: dropping the pre-size of a runner pod no node has room for", "owner", owner, "error", err)
 		return
-	}
-	if r.runnerDeploys != nil {
-		r.runnerDeploys.Mutation(updated)
 	}
 	slog.Info("vm runner: no node has room for the pre-sized runner pod, it starts at the install's request instead", "owner", owner)
 }

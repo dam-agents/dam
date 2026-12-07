@@ -9,6 +9,13 @@ import type {
 import { upgradeAdvice } from "../cli/infrastructure/npm-installer.js";
 import { SERVER_ENV_VAR } from "../cli/index.js";
 import { EXIT_BELOW_FLOOR, EXIT_RUNTIME_FAILURE } from "./exit-codes.js";
+import type { TrpcClient } from "./trpc/trpc-client.js";
+
+export interface TrpcCommandDeps {
+  compatService: CompatService;
+  configService: ConfigService;
+  buildTrpc: (host: string) => TrpcClient;
+}
 
 export interface ProbeRetry {
   onWait: (reason: string, delayMs: number) => void;

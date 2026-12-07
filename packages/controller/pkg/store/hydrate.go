@@ -12,28 +12,6 @@ import (
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: The wire format the agent cache and the reconciler read: the same labels and
-// UNIT_BOUNDARY_DESCRIPTION: annotations the custom resource carried. They are the controller's whole
-// UNIT_BOUNDARY_DESCRIPTION: vocabulary for an Agent, so this is the one place the rows become it.
-const (
-	labelOwner    = "agent-platform.ai/owner"
-	labelTemplate = "agent-platform.ai/template"
-
-	annLastActivity      = "agent-platform.ai/last-activity"
-	annActiveSession     = "agent-platform.ai/active-session"
-	annInvocationsActive = "agent-platform.ai/invocations-active"
-	annStopRequested     = "agent-platform.ai/stop-requested"
-	annDisabled          = "agent-platform.ai/disabled"
-	annReclaimedAt       = "agent-platform.ai/reclaimed-at"
-	annRollRev           = "agent-platform.ai/roll-rev"
-	annSweepable         = "agent-platform.ai/sweepable"
-	annMachineUp         = "agent-platform.ai/machine-up-at"
-	annMachineDown       = "agent-platform.ai/machine-down-at"
-	annMemoryWaitUntil   = "agent-platform.ai/memory-wait-until"
-	annRunnerOOMKill     = "agent-platform.ai/runner-oom-kill"
-	annRunnerOOMDone     = "agent-platform.ai/runner-oom-over"
-)
-
 // UNIT_BOUNDARY_DESCRIPTION: agentRow is a definition with the signals and observations that are read
 // UNIT_BOUNDARY_DESCRIPTION: with it. The columns are the ones the controller's login is granted: nothing
 // UNIT_BOUNDARY_DESCRIPTION: display-only, nothing the api-server alone writes.
@@ -92,38 +70,38 @@ type agentChildren struct {
 // UNIT_BOUNDARY_DESCRIPTION: hydrate turns one definition and its children into the object the controller
 // UNIT_BOUNDARY_DESCRIPTION: reconciles, in the shape the custom resource had.
 func hydrate(namespace string, row agentRow, children agentChildren) *unstructured.Unstructured {
-	labels := map[string]any{labelOwner: row.OwnerSub}
+	labels := map[string]any{apiv1.LabelOwner: row.OwnerSub}
 	if row.TemplateID != nil && *row.TemplateID != "" {
-		labels[labelTemplate] = *row.TemplateID
+		labels[apiv1.LabelTemplate] = *row.TemplateID
 	}
 
 	annotations := map[string]any{}
-	putTime(annotations, annLastActivity, row.LastActivityAt)
+	putTime(annotations, apiv1.AnnLastActivity, row.LastActivityAt)
 	if row.SessionPinned {
-		annotations[annActiveSession] = "true"
+		annotations[apiv1.AnnActiveSession] = "true"
 	}
 	if row.InvocationPinned {
-		annotations[annInvocationsActive] = "true"
+		annotations[apiv1.AnnInvocationsActive] = "true"
 	}
-	putTime(annotations, annStopRequested, row.StopRequestedAt)
-	putTime(annotations, annDisabled, row.DisabledAt)
+	putTime(annotations, apiv1.AnnStopRequested, row.StopRequestedAt)
+	putTime(annotations, apiv1.AnnDisabled, row.DisabledAt)
 	// UNIT_BOUNDARY_DESCRIPTION: The reclaim mark applies only to the activity it was stamped for, and a
 	// UNIT_BOUNDARY_DESCRIPTION: sleep, a disable or a wake rotates the token, which is what retires it.
 	if row.ReclaimedAt != nil && row.ReclaimedActivityTok != nil &&
 		row.LastActivityToken != nil && *row.ReclaimedActivityTok == *row.LastActivityToken {
-		putTime(annotations, annReclaimedAt, row.ReclaimedAt)
+		putTime(annotations, apiv1.AnnReclaimedAt, row.ReclaimedAt)
 	}
 	if row.RollRev != "" {
-		annotations[annRollRev] = row.RollRev
+		annotations[apiv1.AnnRollRev] = row.RollRev
 	}
 	if row.Sweepable {
-		annotations[annSweepable] = "true"
+		annotations[apiv1.AnnSweepable] = "true"
 	}
-	putTime(annotations, annMachineUp, row.MachineUpAt)
-	putTime(annotations, annMachineDown, row.MachineDownAt)
-	putTime(annotations, annMemoryWaitUntil, row.MemoryWaitUntil)
-	putString(annotations, annRunnerOOMKill, row.RunnerOOMKillID)
-	putString(annotations, annRunnerOOMDone, row.RunnerOOMRecoveredID)
+	putTime(annotations, apiv1.AnnMachineUp, row.MachineUpAt)
+	putTime(annotations, apiv1.AnnMachineDown, row.MachineDownAt)
+	putTime(annotations, apiv1.AnnMemoryWaitUntil, row.MemoryWaitUntil)
+	putString(annotations, apiv1.AnnRunnerOOMKill, row.RunnerOOMKillID)
+	putString(annotations, apiv1.AnnRunnerOOMDone, row.RunnerOOMRecoveredID)
 
 	spec := map[string]any{
 		"image":     row.Image,
