@@ -47,6 +47,7 @@ export async function getJson(
   accessToken: string,
   method: "GET" | "POST" = "GET",
   signal: AbortSignal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+  operation = "account lookup",
 ): Promise<unknown> {
   const res = await outboundFetch(url, {
     method,
@@ -55,11 +56,11 @@ export async function getJson(
   });
   if (!res.ok) {
     await res.body?.cancel();
-    throw new Error(`${method} ${url} failed: ${res.status}`);
+    throw new Error(`${operation} failed: HTTP ${res.status}`);
   }
   const parsed = await res.json().catch(() => null);
   if (parsed === null) {
-    throw new Error(`${method} ${url} returned invalid JSON`);
+    throw new Error(`${operation} returned invalid JSON`);
   }
   return parsed;
 }
@@ -72,6 +73,9 @@ async function slackPersonName(
     await getJson(
       `https://slack.com/api/users.info?user=${encodeURIComponent(userId)}`,
       accessToken,
+      "GET",
+      AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      "Slack users.info",
     ),
   );
   if (!parsed.success || !parsed.data.ok) return undefined;
@@ -86,7 +90,13 @@ async function slackPersonName(
 
 export const lookupSlackAccount: AccountLookup = async (accessToken) => {
   const parsed = slackAuthTestSchema.safeParse(
-    await getJson("https://slack.com/api/auth.test", accessToken, "POST"),
+    await getJson(
+      "https://slack.com/api/auth.test",
+      accessToken,
+      "POST",
+      AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      "Slack auth.test",
+    ),
   );
   if (!parsed.success) {
     throw new Error("Slack auth.test returned an invalid response");
@@ -117,6 +127,9 @@ export const lookupGoogleAccount: AccountLookup = async (accessToken) => {
     await getJson(
       "https://openidconnect.googleapis.com/v1/userinfo",
       accessToken,
+      "GET",
+      AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      "Google userinfo",
     ),
   );
   if (!parsed.success) {

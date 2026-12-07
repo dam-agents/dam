@@ -513,22 +513,24 @@ export function createGitHubAppEngine(
   }: ScopeUserTokenOpts): Promise<GitHubUserTokenSet> {
     const url = `${apiBaseUrl.replace(/\/+$/, "")}/applications/${encodeURIComponent(clientId)}/token/scoped`;
     const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
-    const res = await fetchImpl(url, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        ...githubHeaders(`Basic ${basic}`),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        access_token: accessToken,
-        target_id: targetId,
-        ...(repositoryIds?.length ? { repository_ids: repositoryIds } : {}),
-        ...(permissions && Object.keys(permissions).length
-          ? { permissions }
-          : {}),
+    const res = await reachGitHub(apiBaseUrl, () =>
+      fetchImpl(url, {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          ...githubHeaders(`Basic ${basic}`),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          access_token: accessToken,
+          target_id: targetId,
+          ...(repositoryIds?.length ? { repository_ids: repositoryIds } : {}),
+          ...(permissions && Object.keys(permissions).length
+            ? { permissions }
+            : {}),
+        }),
       }),
-    });
+    );
     if (!res.ok) {
       await res.body?.cancel();
       const oauthError =
@@ -575,9 +577,11 @@ export function createGitHubAppEngine(
   > {
     const repositories: { id: number; name: string }[] = [];
     for (let page = 1; page <= MAX_REPO_PAGES; page++) {
-      const res = await fetchImpl(
-        `${base}/user/installations/${installationId}/repositories?per_page=${REPOS_PER_PAGE}&page=${page}`,
-        { headers },
+      const res = await reachGitHub(base, () =>
+        fetchImpl(
+          `${base}/user/installations/${installationId}/repositories?per_page=${REPOS_PER_PAGE}&page=${page}`,
+          { headers },
+        ),
       );
       if (!res.ok) {
         await res.body?.cancel();
@@ -618,9 +622,11 @@ export function createGitHubAppEngine(
     const headers = githubHeaders(`Bearer ${accessToken}`);
     const entries: UserInstallationEntry[] = [];
     for (let page = 1; page <= MAX_INSTALLATION_PAGES; page++) {
-      const res = await fetchImpl(
-        `${base}/user/installations?per_page=${REPOS_PER_PAGE}&page=${page}`,
-        { headers },
+      const res = await reachGitHub(apiBaseUrl, () =>
+        fetchImpl(
+          `${base}/user/installations?per_page=${REPOS_PER_PAGE}&page=${page}`,
+          { headers },
+        ),
       );
       if (!res.ok) {
         await res.body?.cancel();

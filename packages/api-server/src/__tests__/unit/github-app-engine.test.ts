@@ -818,5 +818,55 @@ describe("github app engine names the wrong input", () => {
     expect((err as Error).message).not.toContain("ghe-secret-pw");
     expect((err as Error).message).not.toContain("/api/v3");
     expect((err as Error).message).not.toContain("k=v");
+
+    const baseUrl = "https://ghe-user:ghe-secret-pw@ghe.example.com/api/v3?k=v";
+    const scopedErr = await engine
+      .scopeUserToken({
+        id: "conn-1",
+        apiBaseUrl: baseUrl,
+        clientId: "cid",
+        clientSecret: "csec",
+        accessToken: "ghu_tok",
+        targetId: 42,
+      })
+      .catch((e: Error) => e);
+    expect((scopedErr as Error).message).toBe(
+      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
+    );
+
+    const listAccountsErr = await engine
+      .listUserInstallationAccounts({
+        id: "conn-1",
+        apiBaseUrl: baseUrl,
+        accessToken: "ghu_tok",
+      })
+      .catch((e: Error) => e);
+    expect((listAccountsErr as Error).message).toBe(
+      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
+    );
+
+    const { engine: repoFetchReject } = makeEngine((call) => {
+      if (call.url.includes("/repositories")) {
+        throw new TypeError(`fetch failed for ${baseUrl}`);
+      }
+      return jsonResponse(
+        {
+          installations: [
+            { id: 100, target_id: 42, account: { id: 42, login: "acme" } },
+          ],
+        },
+        200,
+      );
+    });
+    const repoErr = await repoFetchReject
+      .readUserInstallations({
+        id: "conn-1",
+        apiBaseUrl: baseUrl,
+        accessToken: "ghu_tok",
+      })
+      .catch((e: Error) => e);
+    expect((repoErr as Error).message).toBe(
+      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
+    );
   });
 });

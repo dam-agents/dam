@@ -85,11 +85,15 @@ const organizationHeader =
   (res) =>
     organizationOf(res, header);
 
+class AccountLookupError extends Error {}
+
 async function parseJson<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
   const raw = await res.json().catch(() => null);
-  if (raw === null) throw new Error("the response was not valid JSON");
+  if (raw === null)
+    throw new AccountLookupError("the response was not valid JSON");
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) throw new Error("the response had an unexpected shape");
+  if (!parsed.success)
+    throw new AccountLookupError("the response had an unexpected shape");
   return parsed.data;
 }
 
@@ -102,7 +106,9 @@ const anthropicOAuthAccount: ProviderAccountLookup = async (res, key, get) => {
   if (!profile.ok) {
     await profile.body?.cancel();
     if (organization) return organization;
-    throw new Error(`the profile route answered HTTP ${profile.status}`);
+    throw new AccountLookupError(
+      `the profile route answered HTTP ${profile.status}`,
+    );
   }
   const parsed = await parseJson(profile, anthropicProfileSchema);
   return (
@@ -118,7 +124,9 @@ const liteLlmAccount =
     const info = await get(`https://${host}/key/info`, bearer(key));
     if (!info.ok) {
       await info.body?.cancel();
-      throw new Error(`the key info route answered HTTP ${info.status}`);
+      throw new AccountLookupError(
+        `the key info route answered HTTP ${info.status}`,
+      );
     }
     const parsed = await parseJson(info, liteLlmKeyOwnerSchema);
     return accountName(parsed.info.user_id, null);
@@ -209,11 +217,14 @@ export function createProviderKeyProbe(
     try {
       return await lookup(res, key, get);
     } catch (err) {
+      const error =
+        err instanceof AccountLookupError
+          ? err.message
+          : err instanceof Error && err.name === "TimeoutError"
+            ? "the account lookup timed out"
+            : "the account lookup failed";
       getLogger().warn(
-        {
-          templateId,
-          error: err instanceof Error ? err.message : String(err),
-        },
+        { templateId, error },
         "provider key check: the key passed, but its account lookup failed",
       );
       return undefined;
@@ -256,7 +267,10 @@ export function createProviderKeyProbe(
         return {
           ok: false,
           reason: "unverified",
-          detail: err instanceof Error ? err.message : String(err),
+          detail:
+            err instanceof Error && err.name === "TimeoutError"
+              ? "the provider did not answer in time"
+              : "the provider could not be reached",
         };
       }
     },

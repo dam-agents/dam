@@ -263,5 +263,24 @@ describe("connection account label", () => {
     expect(googleErr).toBeInstanceOf(Error);
     expect((googleErr as Error).message).toContain("500");
     expect((googleErr as Error).message).not.toContain(marker);
+
+    logLines.length = 0;
+    const secretUser = "U_SECRET_QUERY_908";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) =>
+        String(url).endsWith("/auth.test")
+          ? json({ ok: true, user: "jan", user_id: secretUser, team: "Acme" })
+          : new Response("oops", { status: 503 }),
+      ),
+    );
+    const { repo: r2 } = fakeRepo();
+    await recordAccountLabel(connection("slack"), "xoxp-tok", {
+      repo: r2,
+      templates,
+    });
+    expect(logLines.join("\n")).toContain("Slack users.info");
+    expect(logLines.join("\n")).not.toContain(secretUser);
+    expect(logLines.join("\n")).not.toContain("https://slack.com/api/users");
   });
 });
