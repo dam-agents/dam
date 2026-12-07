@@ -57,7 +57,7 @@ Feature: API keys
       And Ada has an agent called "scratch"
       And Ada has an API key called "ci" that may read agents, bound to "helper"
       When Ada reads "scratch" with the key "ci"
-      Then Ada is refused as not allowed
+      Then Ada is told there is no agent called "scratch"
 
   Rule: Deleting an agent drops it from every key bound to it
 

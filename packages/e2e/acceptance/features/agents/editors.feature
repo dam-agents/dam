@@ -26,7 +26,6 @@ Feature: An agent's editors
       When Ben restarts "triage"
       Then Ben is not refused
 
-  @wip
   Rule: The agent's name, what it holds and who reaches it are its owner's alone
 
     Example: Ben cannot describe triage

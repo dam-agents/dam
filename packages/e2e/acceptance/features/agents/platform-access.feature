@@ -1,6 +1,6 @@
 Feature: An agent on the platform
   Every agent holds the platform's own connection, and calls the platform through it with a key of its own.
-  With that key the agent acts as itself, and the platform lets an agent do nothing as itself.
+  With that key the agent acts as itself: it sees itself and manages its own schedules, and nothing more.
 
   Rule: An agent holds the platform's connection as itself from the start
 
@@ -14,13 +14,7 @@ Feature: An agent on the platform
       When Ada looks at the connections of "helper"
       Then "helper" holds the platform's connection as itself
 
-  Rule: The platform refuses every call an agent makes as itself
-
-    Example: helper cannot see the agents, not even itself
-      Given Ada has a running agent called "helper" that answers with the agents it sees on the platform
-      When Ada sends "Which agents do you see?" to "helper"
-      Then the platform refuses "helper"
-      And Ada sees "helper" answer without "helper"
+  Rule: An agent acting as itself neither makes agents nor changes another agent
 
     Example: helper cannot delete scratch
       Given Ada has an agent called "scratch"
@@ -50,10 +44,6 @@ Feature: An agent on the platform
       Then the platform refuses "builder"
       And Ada sees an agent called "builder"
 
-  # The two Rules below replace "The platform refuses every call an agent makes
-  # as itself" when the redesign of ADR-141 to ADR-143 ships.
-
-  @wip
   Rule: An agent sees itself on the platform, and no other agent
 
     Example: builder sees itself and not scratch
@@ -65,7 +55,6 @@ Feature: An agent on the platform
 
   Rule: An agent manages its own schedules on the platform, and no other agent's
 
-    @wip
     Example: builder makes a schedule for itself
       Given Ada has a running agent called "builder" that makes a schedule called "nightly" for itself on the platform when it answers
       When Ada sends "Schedule nightly" to "builder"
