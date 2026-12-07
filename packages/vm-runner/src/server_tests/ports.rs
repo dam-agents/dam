@@ -83,3 +83,30 @@ async fn a_restarted_runner_republishes_its_ports() {
     assert!(again.forwarder.is_published("m1"));
     again.close().await;
 }
+
+// TEST_SCENARIO: the allocator reads which ports are taken from the machines' files, so a file it cannot read is a port it cannot rule out. Read as a machine that has none, it hands out a port another machine is published on and the second machine is unreachable, so the allocation fails instead — before the listener is bound, which is the only point where nothing has been published yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_file_the_runner_cannot_read_fails_allocation_instead_of_freeing_its_port() {
+    let h = Harness::new("port-unreadable");
+    h.server.put("agent-a", spec(true)).unwrap();
+    h.settle("agent-a").await;
+    let sibling = h.dir.join("machines").join("agent-b");
+    fs::create_dir_all(&sibling).unwrap();
+    fs::write(sibling.join(crate::state::PORT_FILE), "not a port").unwrap();
+
+    h.server.put("agent-c", spec(true)).unwrap();
+    let refused = h.settle("agent-c").await;
+    assert_eq!(refused.reason, REASON_BOOT_FAILED, "{refused:?}");
+    assert!(
+        !h.server.forwarder.is_published("agent-c"),
+        "a machine was published on a port the runner could not rule out"
+    );
+    assert!(
+        !h.dir
+            .join("machines")
+            .join("agent-c")
+            .join(crate::state::PORT_FILE)
+            .exists(),
+        "the allocation wrote down a port it chose without reading every one taken"
+    );
+}

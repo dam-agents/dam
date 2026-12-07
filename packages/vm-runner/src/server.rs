@@ -250,7 +250,13 @@ fn persist_oom_kills(state_dir: &std::path::Path, counted: u64) {
 
 // UNIT_BOUNDARY_DESCRIPTION: takes the loader's record for a pid off the directory it publishes into, whole or not at all, so exactly one reader decides what the record said: the file is renamed before it is read, since the loader publishes a new record for a pid the kernel handed out again, and a reader that deleted the name it had checked would delete the death that replaced the one it was deciding about.
 fn claim_exit_record(state_dir: &std::path::Path, pid: i32) -> Option<PathBuf> {
-    let dir = state_dir.join(crate::state::EXIT_RECORDS);
+    crate::state::exit_record_dirs(state_dir)
+        .iter()
+        .find_map(|dir| claim_exit_record_in(dir, pid))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the same in the one directory it is given, since a record the release before this one wrote is read from where it was written.
+fn claim_exit_record_in(dir: &std::path::Path, pid: i32) -> Option<PathBuf> {
     let published = dir.join(pid.to_string());
     // UNIT_BOUNDARY_DESCRIPTION: the claim's name carries both this reader's sequence and the runner's own pid, because recovery and pruning decide whether a claim has been abandoned by the liveness of the process the name ends with. A name without the pid would make the sequence read as a pid, so an abandoned claim would be skipped whenever its sequence happened to name a live process, and a live reader's claim would be stolen whenever its sequence named none.
     let claimed = dir.join(format!(
@@ -263,7 +269,7 @@ fn claim_exit_record(state_dir: &std::path::Path, pid: i32) -> Option<PathBuf> {
         // UNIT_BOUNDARY_DESCRIPTION: nothing is published under the pid, so the only record a reader can still recover is a claim an earlier runner left when it exited between renaming and reading: it names a death no one reported, and the runner that replaces it has to read it or that death is only pruned. Such a claim is adopted by renaming it to this reader's own name, which cannot collide because every claim carries the sequence number of the reader that made it, so a claim another reader is still holding is never taken from it and never read twice.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let prefix = format!(".{pid}.claim.");
-            let abandoned = fs::read_dir(&dir)
+            let abandoned = fs::read_dir(dir)
                 .ok()?
                 .flatten()
                 .map(|entry| entry.file_name())
@@ -309,15 +315,20 @@ fn read_claimed(
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes the loader's records that no death still explains: a machine deleted while its record was being written, or a pid this runner never matched to a machine, leaves a file nothing would ever read. Only age decides: a record written while a tick is looking at the machine of its pid is not yet readable by that tick, and pruning it as unnamed would drop the kill it names.
+// UNIT_BOUNDARY_DESCRIPTION: removes the loader's records that no death still explains: a machine deleted while its record was being written, or a pid this runner never matched to a machine, leaves a file nothing would ever read. Only age decides: a record written while a tick is looking at the machine of its pid is not yet readable by that tick, and pruning it as unnamed would drop the kill it names. The directory an earlier release wrote its records under is pruned too, so a record left there is not held forever.
 // UNIT_BOUNDARY_DESCRIPTION: a test's hold between inspecting a record and removing it, so the interleaving it guards is ordered rather than raced. Production never installs one.
 pub struct PruneGate(
     #[allow(dead_code)] Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 );
 
 fn prune_exit_records(state_dir: &std::path::Path, gate: &PruneGate) {
-    let dir = state_dir.join(crate::state::EXIT_RECORDS);
-    let Ok(entries) = fs::read_dir(&dir) else {
+    for dir in crate::state::exit_record_dirs(state_dir) {
+        prune_exit_records_in(&dir, gate);
+    }
+}
+
+fn prune_exit_records_in(dir: &std::path::Path, gate: &PruneGate) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
@@ -349,7 +360,7 @@ fn prune_exit_records(state_dir: &std::path::Path, gate: &PruneGate) {
         let Ok(pid) = name.parse::<i32>() else {
             continue;
         };
-        let Some(claimed) = claim_exit_record(state_dir, pid) else {
+        let Some(claimed) = claim_exit_record_in(dir, pid) else {
             continue;
         };
         // UNIT_BOUNDARY_DESCRIPTION: the moment between claiming and removing, which is where a publication can arrive: a test gates it here to prove the file removed is the one inspected and never a newer one that took its name.
@@ -750,11 +761,8 @@ impl Server {
                 } else {
                     // UNIT_BOUNDARY_DESCRIPTION: a record names the process it is about by the start time the kernel gave that process, so which incarnation died is decided by comparing that against the start time of the VMM the machine runs now — never by a pid, which the kernel hands out again, and never by asking whether some process is alive at that number, which says nothing about which one. A record of any other incarnation is dropped: the machine's own VMM is alive, so this one cannot be its death.
                     let claimed = claim_exit_record(&self.config.state_dir, pid)?;
-                    let published = self
-                        .config
-                        .state_dir
-                        .join(crate::state::EXIT_RECORDS)
-                        .join(pid.to_string());
+                    // UNIT_BOUNDARY_DESCRIPTION: the name a reader took the record from sits beside the claim it made, so an unreadable record goes back to the directory it came from, whichever of the two that is.
+                    let published = claimed.parent()?.join(pid.to_string());
                     let (start, signal) = read_claimed(&claimed, &published)?;
                     // UNIT_BOUNDARY_DESCRIPTION: the record is judged against the identity the runtime wrote down when it booted this machine's VMM, never against a look at the kernel now: by the time a record is read the process it names is gone, and the kernel answers for a live process alone, so a look would find nothing and let a predecessor's record through as this machine's death. A machine whose runtime persists no identity has nothing to compare, and its records are judged by the pool's window alone, as before.
                     let expected = self.runtime.vmm_start_time(id);

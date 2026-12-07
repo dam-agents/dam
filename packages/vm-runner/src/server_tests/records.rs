@@ -477,3 +477,40 @@ async fn a_stopped_machine_whose_launch_record_cannot_be_read_holds_no_room() {
     );
     next.server.close().await;
 }
+
+// TEST_SCENARIO: the loader's records live under the machine directory root, where every directory named like a machine is a machine. A record directory read as one is a phantom: listed by the runner, counted in usage, left unclaimed for the controller's scale-down, and a candidate for its orphan collection. Neither the name this release writes under nor the one an earlier release did reads as a machine, and the older one's records are still read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loaders_record_directory_is_not_a_machine() {
+    let h = Harness::new("records-not-a-machine");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    let legacy = h
+        .dir
+        .join("machines")
+        .join(crate::state::LEGACY_EXIT_RECORDS);
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(legacy.join("4242"), "1\n9").unwrap();
+    let current = h.dir.join("machines").join(crate::state::EXIT_RECORDS);
+    fs::create_dir_all(&current).unwrap();
+    fs::write(current.join("4243"), "1\n9").unwrap();
+
+    assert_eq!(h.server.list().unwrap(), ["m1".to_string()]);
+    assert_eq!(
+        h.server
+            .usage()
+            .unwrap()
+            .machines
+            .iter()
+            .map(|machine| machine.id.as_str())
+            .collect::<Vec<_>>(),
+        ["m1"],
+        "the loader's record directory was reported as a machine"
+    );
+    // TEST_SCENARIO: a record written by the release before this one is still read, so an upgrade does not lose a death nobody has claimed yet.
+    let claimed =
+        claim_exit_record(&h.dir.join("machines"), 4242).expect("the older record is read");
+    assert_eq!(
+        read_claimed(&claimed, &legacy.join("4242")),
+        Some((Some(1), 9))
+    );
+}
