@@ -2330,10 +2330,9 @@ export async function bootstrap() {
         dmPairing: (input) => slackDm.pairOnInbound(input),
         slackOwnerIn,
         ownedAgentNames: async (ownerSub) =>
-          (await agentsRepo.list(ownerSub)).map((agent) => ({
-            id: agent.id,
-            name: agent.name,
-          })),
+          (await agentsRepo.list(ownerSub))
+            .filter((agent) => !agent.spec.environmentOf)
+            .map((agent) => ({ id: agent.id, name: agent.name })),
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
         agentsFor: (owner) => harnessAgentsServiceFor(owner),
