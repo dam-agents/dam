@@ -248,13 +248,13 @@ describe("discoverMcpAuth", () => {
     expect(urls).toEqual([]);
   });
 
-  // TEST_SCENARIO: authorization server metadata naming an authorization, token, or registration endpoint with embedded user info is rejected so those credentials are never persisted or used.
+  // TEST_SCENARIO: when no valid candidate succeeds and authorization server metadata names an authorization, token, or registration endpoint with embedded user info, discovery throws a fixed error naming the field without echoing its URL.
   it.each([
     ["authorization_endpoint", "https://u:p@auth.example.com/authorize"],
     ["token_endpoint", "https://u:p@auth.example.com/token"],
     ["registration_endpoint", "https://u:p@auth.example.com/register"],
   ])(
-    "ignores authorization-server metadata whose %s carries embedded credentials",
+    "throws a fixed field-named error when %s carries embedded credentials",
     async (field, badUrl) => {
       const { impl } = fetchStub({
         "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": {
@@ -266,9 +266,36 @@ describe("discoverMcpAuth", () => {
         },
       });
 
-      expect(
-        await discoverMcpAuth(new URL("https://mcp.example.com/mcp"), impl),
-      ).toBeNull();
+      const failure = await discoverMcpAuth(
+        new URL("https://mcp.example.com/mcp"),
+        impl,
+      ).catch((e: Error) => e);
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toBe(
+        `OAuth metadata ${field} must not contain embedded credentials`,
+      );
+      expect((failure as Error).message).not.toContain("u:p");
+      expect((failure as Error).message).not.toContain("auth.example.com");
     },
   );
+
+  // TEST_SCENARIO: if one well-known candidate carries embedded credentials on an endpoint but a subsequent candidate succeeds with clean endpoints, discovery returns the valid candidate.
+  it("falls through to a later clean metadata candidate when an earlier one has embedded credentials", async () => {
+    const { impl } = fetchStub({
+      "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": {
+        authorization_servers: [AS],
+      },
+      [`${AS}/.well-known/oauth-authorization-server`]: {
+        ...AS_METADATA,
+        token_endpoint: "https://u:p@auth.example.com/token",
+      },
+      [`${AS}/.well-known/openid-configuration`]: AS_METADATA,
+    });
+
+    const meta = await discoverMcpAuth(
+      new URL("https://mcp.example.com/mcp"),
+      impl,
+    );
+    expect(meta?.tokenEndpoint).toBe(`${AS}/token`);
+  });
 });

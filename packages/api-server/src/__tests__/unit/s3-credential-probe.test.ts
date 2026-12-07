@@ -1,8 +1,18 @@
 // TEST_OVERVIEW: the S3 credential probe classifies endpoint failures into fixed reasons plus HTTP status and explicitly recognized S3 or transport codes, never propagating arbitrary endpoint XML codes or raw SDK error messages into stored/logged details.
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { TRPCError } from "@trpc/server";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildCatalog } from "../../modules/connections/domain/catalog.js";
+import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { createS3CredentialProbe } from "../../modules/connections/infrastructure/s3-credential-probe.js";
+import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
+import type { SecretStore } from "../../modules/secret-store/index.js";
+import {
+  fakeMcpToolLister,
+  noConnectionsParent,
+  unused,
+} from "../helpers/connections-service.js";
 
 const closers: (() => Promise<void>)[] = [];
 
@@ -74,5 +84,69 @@ describe("createS3CredentialProbe", () => {
 
     expect(outcome).toMatchObject({ ok: false, reason: "unreachable" });
     expect(JSON.stringify(outcome)).not.toContain(keyMarker);
+  });
+
+  // TEST_SCENARIO: S3 reports clock skew as HTTP 403 with Code RequestTimeTooSkewed; the probe preserves RequestTimeTooSkewed as a failed (non-refusal) outcome so create surfaces clock-specific guidance instead of blaming the keys.
+  it("preserves RequestTimeTooSkewed on a 403 and gives clock-specific guidance", async () => {
+    const endpoint = await listen((_req, res) => {
+      res.writeHead(403, { "content-type": "application/xml" });
+      res.end(
+        '<?xml version="1.0" encoding="UTF-8"?><Error><Code>RequestTimeTooSkewed</Code><Message>The difference between the request time and the current time is too large.</Message></Error>',
+      );
+    });
+
+    const outcome = await createS3CredentialProbe({ timeoutMs: 3000 }).probe({
+      endpoint,
+      region: "us-east-1",
+      accessKeyId: "AKIA",
+      secretAccessKey: "secret",
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: "failed",
+      detail: "RequestTimeTooSkewed (HTTP 403)",
+    });
+
+    const svc = createConnectionsService({
+      parentOf: noConnectionsParent,
+      mcpToolLister: fakeMcpToolLister(),
+      harnesses: { default: "claude-code", harnesses: [] },
+      ownerId: "owner",
+      templates: createConnectionTemplateRegistry(buildCatalog()),
+      repo: unused(),
+      secretStore: unused<SecretStore>({
+        storeId: "test",
+        mintRef: (meta) => ({ storeId: "test", path: meta.purpose, field: "" }),
+      }),
+      fanOut: unused(),
+      oauthFlow: unused(),
+      oauthEngine: unused(),
+      githubAppEngine: unused(),
+      s3CredentialProbe: { probe: async () => outcome },
+      providerBalance: unused(),
+      credentialProbe: unused(),
+      providerKeyProbe: unused(),
+      oauthCallbackUrl: "https://example.com/callback",
+      brandName: "Test",
+      connectionLock: (_key, fn) => fn(),
+      isOwnedAgent: async () => true,
+      resolveKbShare: unused(),
+    });
+
+    const err = await svc
+      .createFromTemplate({
+        templateId: "s3-compatible",
+        name: "clock-skew",
+        authKind: "sigv4",
+        endpoint: "https://s3.example.com",
+        accessKeyId: "AKIA",
+        secretAccessKey: "secret",
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TRPCError);
+    expect((err as TRPCError).code).toBe("BAD_REQUEST");
+    expect((err as TRPCError).message).toContain("RequestTimeTooSkewed");
+    expect((err as TRPCError).message).toMatch(/clock/i);
   });
 });

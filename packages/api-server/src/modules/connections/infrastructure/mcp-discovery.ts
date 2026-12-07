@@ -37,6 +37,26 @@ function canonicalResource(url: URL): string {
   return url.origin + url.pathname.replace(/\/+$/, "");
 }
 
+export class DiscoveryEndpointCredentialsError extends Error {
+  readonly field: string;
+
+  constructor(field: string) {
+    super(`OAuth metadata ${field} must not contain embedded credentials`);
+    this.name = "DiscoveryEndpointCredentialsError";
+    this.field = field;
+  }
+}
+
+function hasUrlCredentials(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  try {
+    const url = new URL(raw);
+    return url.username !== "" || url.password !== "";
+  } catch {
+    return false;
+  }
+}
+
 export async function discoverMcpAuth(
   mcpUrl: URL,
   fetchImpl: OutboundFetch = outboundFetch,
@@ -46,6 +66,7 @@ export async function discoverMcpAuth(
   }
   const base = `${mcpUrl.protocol}//${mcpUrl.host}`;
   const expectedResource = canonicalResource(mcpUrl);
+  let credentialError: DiscoveryEndpointCredentialsError | null = null;
 
   for (const candidate of protectedResourceCandidates(mcpUrl)) {
     try {
@@ -57,6 +78,10 @@ export async function discoverMcpAuth(
       if (data.resource !== undefined) {
         if (typeof data.resource !== "string") continue;
         const resourceUrl = new URL(data.resource);
+        if (resourceUrl.username || resourceUrl.password) {
+          credentialError ??= new DiscoveryEndpointCredentialsError("resource");
+          continue;
+        }
         const declaredResource = canonicalResource(resourceUrl);
         const originCandidate =
           candidate === `${base}/.well-known/oauth-protected-resource`;
@@ -65,8 +90,6 @@ export async function discoverMcpAuth(
           (originCandidate && declaredResource === mcpUrl.origin);
         if (
           resourceUrl.hash ||
-          resourceUrl.username ||
-          resourceUrl.password ||
           (resourceUrl.search && resourceUrl.search !== mcpUrl.search) ||
           !matchesResource
         )
@@ -86,17 +109,30 @@ export async function discoverMcpAuth(
           };
         }
       }
-    } catch {}
+    } catch (err) {
+      if (err instanceof DiscoveryEndpointCredentialsError) {
+        credentialError ??= err;
+      }
+    }
   }
 
-  const metadata = await fetchAuthServerMetadata(base, fetchImpl);
-  return metadata
-    ? {
+  try {
+    const metadata = await fetchAuthServerMetadata(base, fetchImpl);
+    if (metadata) {
+      return {
         ...metadata,
         source: "authorization-server",
         resource: expectedResource,
-      }
-    : null;
+      };
+    }
+  } catch (err) {
+    if (err instanceof DiscoveryEndpointCredentialsError) {
+      credentialError ??= err;
+    }
+  }
+
+  if (credentialError !== null) throw credentialError;
+  return null;
 }
 
 function wellKnownCandidates(asUrl: string): string[] {
@@ -124,12 +160,27 @@ async function fetchAuthServerMetadata(
   asUrl: string,
   fetchImpl: OutboundFetch,
 ): Promise<Omit<DiscoveredMcpAuth, "resource" | "scopes" | "source"> | null> {
+  if (hasUrlCredentials(asUrl)) {
+    throw new DiscoveryEndpointCredentialsError("authorization_servers");
+  }
   if (!isCleanHttpUrl(asUrl)) return null;
+  let credentialField: string | null = null;
   for (const url of wellKnownCandidates(asUrl)) {
     try {
       const res = await fetchImpl(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) continue;
       const data = (await res.json()) as AuthServerMetadata;
+      const badField = hasUrlCredentials(data.authorization_endpoint)
+        ? "authorization_endpoint"
+        : hasUrlCredentials(data.token_endpoint)
+          ? "token_endpoint"
+          : hasUrlCredentials(data.registration_endpoint)
+            ? "registration_endpoint"
+            : null;
+      if (badField !== null) {
+        credentialField ??= badField;
+        continue;
+      }
       if (
         isCleanHttpUrl(data.authorization_endpoint) &&
         isCleanHttpUrl(data.token_endpoint) &&
@@ -149,6 +200,9 @@ async function fetchAuthServerMetadata(
       }
     } catch {}
   }
+  if (credentialField !== null) {
+    throw new DiscoveryEndpointCredentialsError(credentialField);
+  }
   return null;
 }
 
@@ -161,12 +215,20 @@ export async function discoverIssuerMetadata(
   issuerUrl: string,
   fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredIssuerMetadata | null> {
+  if (hasUrlCredentials(issuerUrl)) {
+    throw new DiscoveryEndpointCredentialsError("issuer");
+  }
   if (!isCleanHttpUrl(issuerUrl)) return null;
+  let credentialField: string | null = null;
   for (const url of wellKnownCandidates(issuerUrl)) {
     try {
       const res = await fetchImpl(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) continue;
       const data = (await res.json()) as AuthServerMetadata;
+      if (hasUrlCredentials(data.token_endpoint)) {
+        credentialField ??= "token_endpoint";
+        continue;
+      }
       if (isCleanHttpUrl(data.token_endpoint)) {
         return {
           tokenEndpoint: data.token_endpoint,
@@ -176,6 +238,9 @@ export async function discoverIssuerMetadata(
         };
       }
     } catch {}
+  }
+  if (credentialField !== null) {
+    throw new DiscoveryEndpointCredentialsError(credentialField);
   }
   return null;
 }

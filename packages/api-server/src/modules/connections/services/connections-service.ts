@@ -145,7 +145,10 @@ import {
   type ProviderKeyProbe,
   type ProviderKeyProbeOutcome,
 } from "../domain/provider-key-probe.js";
-import { discoverMcpAuth } from "../infrastructure/mcp-discovery.js";
+import {
+  DiscoveryEndpointCredentialsError,
+  discoverMcpAuth,
+} from "../infrastructure/mcp-discovery.js";
 import { oauthClientSource } from "../domain/client-id-metadata.js";
 import { probeClusterCa } from "../infrastructure/cluster-ca-probe.js";
 import {
@@ -3744,7 +3747,13 @@ export function createConnectionsService(deps: {
               ? "oauth"
               : "none",
         };
-      } catch {
+      } catch (err) {
+        if (err instanceof DiscoveryEndpointCredentialsError) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: err.message,
+          });
+        }
         return { auth: "none" };
       }
     },
@@ -4582,6 +4591,9 @@ function s3ProbeFailureMessage(
     case "unreachable":
       return `Could not reach the endpoint (${detail}). Check the URL, and that the platform can reach it.`;
     case "failed":
+      if (detail.startsWith("RequestTimeTooSkewed")) {
+        return `The endpoint rejected the request because the server clock is out of sync (${detail}). Check the cluster node clock.`;
+      }
       return `The endpoint did not accept the check request (${detail}).`;
   }
 }

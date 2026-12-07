@@ -656,6 +656,39 @@ describe("discoverMcp", () => {
     expect((failure as Error).message).not.toContain("user:");
     expect(calls).toEqual([]);
   });
+
+  // TEST_SCENARIO: when an MCP server's OAuth metadata names an endpoint carrying embedded credentials and no valid candidate succeeds, discoverMcp fails with a clear BAD_REQUEST naming the field instead of falling back to auth: none.
+  it("fails with BAD_REQUEST instead of reporting none when discovered metadata names an endpoint with embedded credentials", async () => {
+    stubSetupFetch(async (input) => {
+      const url = String(input);
+      if (
+        url ===
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+      ) {
+        return Response.json({ authorization_servers: [AS] });
+      }
+      if (url === `${AS}/.well-known/oauth-authorization-server`) {
+        return Response.json({
+          authorization_endpoint: `${AS}/authorize`,
+          token_endpoint: "https://u:secret-as-pw@auth.example.com/token",
+          registration_endpoint: `${AS}/register`,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const failure = await service()
+      .discoverMcp({ url: MCP_URL })
+      .catch((err: Error & { code?: string }) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as { code?: string }).code).toBe("BAD_REQUEST");
+    expect((failure as Error).message).toBe(
+      "OAuth metadata token_endpoint must not contain embedded credentials",
+    );
+    expect((failure as Error).message).not.toContain("secret-as-pw");
+    expect((failure as Error).message).not.toContain("auth.example.com");
+  });
 });
 
 describe("client ID metadata document route", () => {

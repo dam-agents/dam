@@ -70,6 +70,16 @@ function classify(err: unknown): S3CredentialProbeOutcome {
   const e = (err ?? {}) as SdkError;
   const name = typeof e.name === "string" ? e.name : "";
   const status = e.$metadata?.httpStatusCode;
+  if (name === "RequestTimeTooSkewed") {
+    return {
+      ok: false,
+      reason: "failed",
+      detail:
+        status !== undefined
+          ? `RequestTimeTooSkewed (HTTP ${status})`
+          : "RequestTimeTooSkewed",
+    };
+  }
   if (REFUSAL_NAMES.has(name) || status === 401 || status === 403) {
     return {
       ok: false,
