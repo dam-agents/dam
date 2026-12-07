@@ -1641,6 +1641,12 @@ export function createConnectionsService(deps: {
       restamped.add(id);
     }
     let grantedNew: string[] = [];
+    const staleSet = () =>
+      new TRPCError({
+        code: "CONFLICT",
+        message:
+          "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.",
+      });
 
     try {
       await issueScopedKeys(
@@ -1685,7 +1691,14 @@ export function createConnectionsService(deps: {
         const currentIds = new Set(current.map((c) => c.connectionId));
         const desiredIds = new Set(deduped);
         const toGrant = deduped.filter((id) => !currentIds.has(id));
-        for (const id of toGrant) assertGrantable(ownerById.get(id)!);
+        for (const id of toGrant) {
+          assertGrantable(ownerById.get(id)!);
+          if (starting.has(id)) continue;
+          starting.set(
+            id,
+            startingAccessFor([ownerById.get(id)!]).get(id) ?? null,
+          );
+        }
         const needsKey = (id: string): boolean => {
           const conn = ownerById.get(id);
           if (conn === undefined) return false;
@@ -1695,11 +1708,7 @@ export function createConnectionsService(deps: {
           );
         };
         if (toGrant.some((id) => !issued.has(id) && needsKey(id)))
-          throw new TRPCError({
-            code: "CONFLICT",
-            message:
-              "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.",
-          });
+          throw staleSet();
         const toRevoke = current
           .map((c) => c.connectionId)
           .filter((id) => !desiredIds.has(id));

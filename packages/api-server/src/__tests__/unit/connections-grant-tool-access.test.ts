@@ -97,6 +97,31 @@ async function connectNotes(h: Harness): Promise<Connection> {
   return h.rows.get(id)!;
 }
 
+function credentialedMcp(id: string): Connection {
+  return {
+    id,
+    ownerId: "owner",
+    templateId: "custom-mcp-none",
+    name: id,
+    inputs: {},
+    auth: {
+      kind: "header",
+      valueRef: { storeId: "test", path: `secret-of-${id}`, field: "value" },
+      headerName: "Authorization",
+      valueFormat: "Bearer {value}",
+    },
+    contributions: [
+      {
+        kind: "egress-inject",
+        host: "made.example.com",
+        headerName: "Authorization",
+        valueFormat: "Bearer {value}",
+      },
+      { kind: "mcp-entry", name: id, url: "https://made.example.com/mcp" },
+    ],
+  } as unknown as Connection;
+}
+
 async function connectSlack(h: Harness): Promise<Connection> {
   const id = await h.svc.createFromTemplate({
     templateId: "slack",
@@ -441,20 +466,13 @@ it("grants a Connection made while the set was written", async () => {
   };
   const h = harness({ store, lock });
   const notes = await connectNotes(h);
-  const made = await h.svc.createFromTemplate({
-    templateId: "custom-mcp-none",
-    authKind: "none",
-    name: "my-made",
-    url: "https://made.example.com/mcp",
-    headerName: "X-Api-Key",
-    value: "made-key",
-  });
-  appear = { row: store.rows.get(made)!, grant: `${made}|agent-1` };
-  store.rows.delete(made);
+  const made = "conn-made";
+  appear = { row: credentialedMcp(made), grant: `${made}|agent-1` };
 
   await h.svc.setAgentConnections("agent-1", [notes.id, made]);
   expect(h.grants.has(`${notes.id}|agent-1`)).toBe(true);
   expect(h.grants.has(`${made}|agent-1`)).toBe(true);
+  expect(h.grantAccess.get(`${made}|agent-1`)).toEqual(ASK_WRITES);
 });
 
 describe("the tool access a new grant starts with", () => {
