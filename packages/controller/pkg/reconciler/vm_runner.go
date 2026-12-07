@@ -1006,20 +1006,22 @@ func (r *AgentReconciler) claimLeftBehindEvent(ctx context.Context, namespace st
 func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListOptions, live map[string]bool) map[string]ownerRunnerLeftovers {
 	ns := r.config.Namespace
 	type listed struct {
-		owner string
-		name  string
-		uid   types.UID
+		owner           string
+		name            string
+		uid             types.UID
+		resourceVersion string
+		usageMarked     bool
 	}
-	owned := func(kind, owner, name string) bool {
+	owned := func(kind string, item listed) bool {
 		switch kind {
 		case "Service":
-			return name == r.runnerName(owner)
+			return item.name == r.runnerName(item.owner)
 		case "Certificate":
-			return name == r.runnerTLSName(owner)
+			return item.name == r.runnerTLSName(item.owner)
 		case "Secret":
-			return name == r.runnerName(owner) || name == r.runnerTLSName(owner) || name == r.runnerUsageName(owner)
+			return item.name == r.runnerName(item.owner) || item.name == r.runnerTLSName(item.owner) || (item.name == r.runnerUsageName(item.owner) && item.usageMarked)
 		case "NetworkPolicy":
-			return name == r.runnerName(owner)+"-ingress"
+			return item.name == r.runnerName(item.owner)+"-ingress"
 		}
 		return false
 	}
@@ -1072,7 +1074,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range certs.Items {
-				out = append(out, listed{certs.Items[i].GetLabels()[envoyOwnerLabel], certs.Items[i].GetName(), certs.Items[i].GetUID()})
+				out = append(out, listed{owner: certs.Items[i].GetLabels()[envoyOwnerLabel], name: certs.Items[i].GetName(), uid: certs.Items[i].GetUID()})
 			}
 			return out, nil
 		}, func(item listed) error {
@@ -1085,10 +1087,23 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range secrets.Items {
-				out = append(out, listed{secrets.Items[i].Labels[envoyOwnerLabel], secrets.Items[i].Name, secrets.Items[i].UID})
+				s := &secrets.Items[i]
+				out = append(out, listed{
+					owner:           s.Labels[envoyOwnerLabel],
+					name:            s.Name,
+					uid:             s.UID,
+					resourceVersion: s.ResourceVersion,
+					usageMarked:     s.Labels[vmRunnerUsageLabel] == "true",
+				})
 			}
 			return out, nil
 		}, func(item listed) error {
+			if item.name == r.runnerUsageName(item.owner) {
+				uid, rv := item.uid, item.resourceVersion
+				return r.client.CoreV1().Secrets(ns).Delete(ctx, item.name, metav1.DeleteOptions{
+					Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
+				})
+			}
 			return r.client.CoreV1().Secrets(ns).Delete(ctx, item.name, byUID(item))
 		}},
 		{"v1", "Service", func() ([]listed, error) {
@@ -1098,7 +1113,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range services.Items {
-				out = append(out, listed{services.Items[i].Labels[envoyOwnerLabel], services.Items[i].Name, services.Items[i].UID})
+				out = append(out, listed{owner: services.Items[i].Labels[envoyOwnerLabel], name: services.Items[i].Name, uid: services.Items[i].UID})
 			}
 			return out, nil
 		}, func(item listed) error {
@@ -1111,7 +1126,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			}
 			var out []listed
 			for i := range policies.Items {
-				out = append(out, listed{policies.Items[i].Labels[envoyOwnerLabel], policies.Items[i].Name, policies.Items[i].UID})
+				out = append(out, listed{owner: policies.Items[i].Labels[envoyOwnerLabel], name: policies.Items[i].Name, uid: policies.Items[i].UID})
 			}
 			return out, nil
 		}, func(item listed) error {
@@ -1125,7 +1140,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			continue
 		}
 		for _, item := range items {
-			if item.owner == "" || live[item.owner] || !owned(kind.kind, item.owner, item.name) {
+			if item.owner == "" || live[item.owner] || !owned(kind.kind, item) {
 				continue
 			}
 			leave(item.owner, ownerRunnerLeftovers{
