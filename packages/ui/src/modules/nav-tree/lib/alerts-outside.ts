@@ -15,8 +15,8 @@ function visibleTop(el: HTMLElement, boxTop: number): number {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the marked parts of the tree that the scroll box
- * does not show: rows with an unread or failed mark, and folded Agents with a
- * count on their badge. A row under its group's sticky header counts as
+ * does not show: rows with an unread or failed mark, and folded Agents with an
+ * unread or failed Session. A row under its group's sticky header counts as
  * above, since the header hides it.
  */
 export function alertsOutside(box: HTMLElement): AlertsOutside {

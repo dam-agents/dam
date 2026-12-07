@@ -23,7 +23,7 @@ const noReorder = () => {};
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: one Shared Agent's group in the tree. It starts
- * folded, with no badge and no counts. Unfolding it reads the Agent's own
+ * folded, with no counts. Unfolding it reads the Agent's own
  * session list and wakes the Agent, the one place the tree wakes an Agent
  * without the person opening a Session. A disabled Agent, or one the person
  * may not use sessions on, cannot unfold: its name opens its chat or its
@@ -65,7 +65,7 @@ export function NavTreeSharedGroup({
         agent={agent}
         folded={!unfolded}
         hasRows={canUnfold}
-        badge={null}
+        alert={false}
         stopped={stopped}
         orderReady={false}
         stickyHeaderClassName={stickyHeaderClassName}

@@ -1,5 +1,5 @@
 import type { SessionView } from "api-server-api";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SectionLabel } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,7 @@ import { RenameSessionDialog } from "../../sessions/components/rename-session-di
 import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { useFoldState } from "../hooks/use-fold-state.js";
 import { useGroupRows } from "../hooks/use-group-rows.js";
-import { groupAlerts, treeTotal } from "../lib/group-alerts.js";
+import { groupAlerts } from "../lib/group-alerts.js";
 import { ACTION_COLUMN, TREE_LINE } from "./nav-tree-columns.js";
 import { NavTreeGroup } from "./nav-tree-group.js";
 
@@ -24,7 +24,7 @@ import { NavTreeGroup } from "./nav-tree-group.js";
  * view, so it clears the one the sidebar may hold when it mounts. Every row
  * comes from the attention record and the pins, so the tree wakes no Agent;
  * only an open "more" list reads the Agent's own list, and one is open at a
- * time. The section label carries the total of pinned and unread Sessions.
+ * time.
  */
 export function NavTree({
   stickyHeaderClassName,
@@ -39,14 +39,6 @@ export function NavTree({
   const stopped = useStoppedAgents();
   const fold = useFoldState();
   const groups = useGroupRows(agents, pins);
-  const alerts = useMemo(
-    () =>
-      new Map(
-        [...groups].map(([agentId, rows]) => [agentId, groupAlerts(rows)]),
-      ),
-    [groups],
-  );
-  const total = treeTotal([...alerts.values()]);
   const setSidebarAgent = useStore((s) => s.setSidebarAgent);
   const [renaming, setRenaming] = useState<{
     agentId: string;
@@ -64,30 +56,20 @@ export function NavTree({
     <nav aria-label="Agents and sessions" data-testid="nav-tree">
       <div className={cn(TREE_LINE, "mb-1 pt-3 pb-1")}>
         <SectionLabel>Agents</SectionLabel>
-        <span className="flex min-w-0 flex-1 justify-end">
-          {total && (
-            <span
-              data-testid="nav-tree-total"
-              className="truncate font-mono text-xs text-muted-foreground"
-            >
-              {total}
-            </span>
-          )}
-        </span>
+        <span className="flex-1" />
         <span className={ACTION_COLUMN}>
           <CreateAgentMenu onChoose={onNavigate} />
         </span>
       </div>
       {agents.map((agent) => {
         const rows = groups.get(agent.id);
-        const groupAlert = alerts.get(agent.id);
-        if (!rows || !groupAlert) return null;
+        if (!rows) return null;
         return (
           <NavTreeGroup
             key={agent.id}
             agent={agent}
             rows={rows}
-            alerts={groupAlert}
+            alerts={groupAlerts(rows)}
             fold={fold}
             stopped={stopped.get(agent.id) ?? null}
             orderReady={orderActions.ready}

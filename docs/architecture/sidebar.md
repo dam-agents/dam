@@ -43,7 +43,7 @@ The tree shows each Agent's pins at the top of its group, in the user's order.
 ### The tree
 
 The tree has one **group** for each Agent the user owns, in the user's manual order of Agents.
-Above the groups, the **Agents** label sums up the pinned and unread Sessions and offers Create agent.
+Above the groups, the **Agents** label offers Create agent.
 A group's header holds the Agent's avatar and name, a + that starts a new Session, and the Agent's actions.
 A click on the name folds or unfolds the group.
 
@@ -74,14 +74,14 @@ A failed Session stops counting once the user has seen it since it failed, while
 Working counts every Session, whatever its type.
 
 A folded group shows one line instead of its rows: the pinned count, then how many are unread, failed or working.
-The Agent's avatar carries a badge with the number of unread and failed Sessions, or a working ring when there are none.
-Both add up the marks of the pinned and recent rows, and the unread and failed behind the "N more" line.
-When a marked row or badge is scrolled out of sight, a pill at that edge says how many there are and scrolls to the nearest.
+The line adds up the marks of the pinned and recent rows, and the unread and failed behind the "N more" line.
+The Agent's avatar looks the same folded and unfolded.
+When a marked row, or a folded group with unread or failed Sessions, is scrolled out of sight, a pill at that edge says how many there are and scrolls to the nearest.
 
 Which groups are folded is a browser preference, kept for each user and each Agent.
 A group with no rows has nothing to fold.
 In the collapsed sidebar, one **Agents** flyout holds the whole tree.
-Its dot shows while any owned Agent would carry a count on its badge.
+Its dot shows while any owned Agent has unread or failed Sessions, counted as for a folded group.
 
 ### Nothing moves by itself
 
@@ -105,7 +105,7 @@ The results are one list, newest first, and include the pinned and recent Sessio
 ### Shared Agents in the tree
 
 The tree's **Shared with me** section has one group for each Shared Agent, sorted by name.
-A Shared Agent's group starts folded, with no badge and no counts.
+A Shared Agent's group starts folded, with no counts.
 Unfolding it reads the Agent's own session list, which wakes the Agent.
 
 Unfolded, it shows the Agent Editor's own pins, which they reorder as on their own Agents.

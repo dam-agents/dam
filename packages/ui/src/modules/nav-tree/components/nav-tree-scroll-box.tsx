@@ -10,9 +10,9 @@ const PILL =
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the sidebar's scroll box while the tree shows.
- * When a row with an unread or failed mark, or a folded Agent with a count on
- * its badge, is scrolled out of sight, a pill at that edge says how many, and
- * a click on it brings the nearest one back.
+ * When a row with an unread or failed mark, or a folded Agent with an unread
+ * or failed Session, is scrolled out of sight, a pill at that edge says how
+ * many, and a click on it brings the nearest one back.
  */
 export function NavTreeScrollBox({
   className,

@@ -11,8 +11,8 @@ import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import type { FoldState } from "../hooks/use-fold-state.js";
 import {
   type GroupAlerts,
-  groupBadge,
   groupSummary,
+  hasUnreadOrFailed,
 } from "../lib/group-alerts.js";
 import type { GroupRows, TreeRow } from "../lib/group-rows.js";
 import { NavTreeDivider } from "./nav-tree-divider.js";
@@ -108,7 +108,7 @@ export function NavTreeGroup({
         agent={agent}
         folded={folded}
         hasRows={hasRows}
-        badge={folded ? groupBadge(alerts) : null}
+        alert={folded && hasUnreadOrFailed(alerts)}
         stopped={stopped}
         orderReady={orderReady}
         stickyHeaderClassName={stickyHeaderClassName}

@@ -17,8 +17,6 @@ import { SharedAgentIcon } from "../../agents/components/shared-agent-icon.js";
 import { useOrderDrag } from "../../agents/hooks/use-order-drag.js";
 import { isOwnAgent, isSharedAgent } from "../../agents/lib/agent-editors.js";
 import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
-import type { GroupBadge } from "../lib/group-alerts.js";
-import { NavTreeBadge } from "./nav-tree-badge.js";
 import {
   ACTION_COLUMN,
   AVATAR_COLUMN,
@@ -30,7 +28,7 @@ interface Props {
   agent: AgentView;
   folded: boolean;
   hasRows: boolean;
-  badge: GroupBadge | null;
+  alert: boolean;
   stopped: string | null;
   orderReady: boolean;
   stickyHeaderClassName: string;
@@ -47,9 +45,9 @@ interface Props {
  * UNIT_BOUNDARY_DESCRIPTION: the header of one Agent's group in the tree. A
  * click on the name or the arrow folds or unfolds the group, and an Agent with
  * no rows shows no arrow; a group that cannot unfold may give its name its own
- * action. A folded group's avatar carries its badge. The + starts a new
- * session with the Agent, where the person may, and the ⋮ holds the Agent's
- * own actions. The header sticks to the top while its group scrolls, and an
+ * action. A folded group with an unread or failed Session marks its header for
+ * the tree's unread pills. The + starts a new session with the Agent, where
+ * the person may, and the ⋮ holds the Agent's own actions. The header sticks to the top while its group scrolls, and an
  * own Agent's header carries the drag and Alt+Up and Alt+Down of the Agents'
  * manual order; a Shared Agent's takes no drop from it.
  */
@@ -57,7 +55,7 @@ export function NavTreeGroupHeader({
   agent,
   folded,
   hasRows,
-  badge,
+  alert,
   stopped,
   orderReady,
   stickyHeaderClassName,
@@ -82,7 +80,7 @@ export function NavTreeGroupHeader({
       {...drag.dragProps}
       data-testid="nav-tree-group-header"
       data-agent-id={agent.id}
-      data-nav-tree-alert={badge?.kind === "count" ? "header" : undefined}
+      data-nav-tree-alert={alert ? "header" : undefined}
       className={cn(
         "group sticky top-0 z-raised py-1.5",
         stickyHeaderClassName,
@@ -108,14 +106,13 @@ export function NavTreeGroupHeader({
       ) : (
         <span aria-hidden className={FOLD_COLUMN} />
       )}
-      <span className={cn(AVATAR_COLUMN, "relative")}>
+      <span className={AVATAR_COLUMN}>
         <AgentAvatar
           name={agent.name}
           avatar={agent.avatar}
           mood={avatarMood(undefined, agent)}
           size={24}
         />
-        {badge && <NavTreeBadge badge={badge} />}
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         {hasRows ? (
