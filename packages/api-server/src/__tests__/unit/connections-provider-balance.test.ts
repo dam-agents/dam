@@ -1,12 +1,24 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { Connection } from "api-server-api";
 
+import { configureLogger } from "../../core/logger.js";
+import { buildCatalog } from "../../modules/connections/domain/catalog.js";
+import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import {
   bobBalance,
   liteLlmBalance,
 } from "../../modules/connections/domain/provider-balance.js";
+import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import { createProviderBalanceSource } from "../../modules/connections/infrastructure/provider-balance-source.js";
 import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
+import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
+import type { SecretStore } from "../../modules/secret-store/index.js";
+import {
+  fakeMcpToolLister,
+  noConnectionsParent,
+  unused,
+} from "../helpers/connections-service.js";
 
 /**
  * TEST_OVERVIEW: the Providers page shows how much of a provider's budget the
@@ -95,9 +107,12 @@ describe("provider balance source", () => {
   // TEST_SCENARIO: a malformed JSON response from a provider balance endpoint never escapes as a parser error containing response text.
   it("keeps malformed JSON response text out of thrown errors", async () => {
     const marker = "S3CR3T03";
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    configureOutboundTransport(
+      async () => new Response(`${marker} not json`, { status: 200 }),
     );
 
     const err = await createProviderBalanceSource()
@@ -106,5 +121,66 @@ describe("provider balance source", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).name).not.toBe("SyntaxError");
     expect((err as Error).message).not.toContain(marker);
+  });
+
+  // TEST_SCENARIO: a malformed stored credential triggers Node's header-validation TypeError carrying the key; provider-balance-source translates fetch rejections so the connection.balance_lookup security log never carries the credential.
+  it("keeps a malformed bearer out of the connection.balance_lookup security log", async () => {
+    const marker = "BAL_BEARER_SECRET_507";
+    const logLines: string[] = [];
+    configureLogger({ level: "info", write: (line) => logLines.push(line) });
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+
+    const conn: Connection = {
+      id: "conn-bob",
+      ownerId: "owner-1",
+      templateId: "bob",
+      name: "my-bob",
+      inputs: {},
+      auth: {
+        kind: "header",
+        valueRef: { storeId: "test", path: "s", field: "value" },
+        headerName: "Authorization",
+        valueFormat: "Apikey {value}",
+      },
+      contributions: [],
+    };
+    const svc = createConnectionsService({
+      parentOf: noConnectionsParent,
+      mcpToolLister: fakeMcpToolLister(),
+      harnesses: { default: "claude-code", harnesses: [] },
+      ownerId: "owner-1",
+      templates: createConnectionTemplateRegistry(buildCatalog()),
+      repo: unused<ConnectionsRepository>({ get: async () => conn }),
+      secretStore: unused<SecretStore>({
+        getField: async () => `sk_${marker}\r\nbad`,
+      }),
+      fanOut: unused(),
+      oauthFlow: unused(),
+      oauthEngine: unused(),
+      githubAppEngine: unused(),
+      s3CredentialProbe: unused(),
+      providerBalance: createProviderBalanceSource(),
+      credentialProbe: unused(),
+      providerKeyProbe: unused(),
+      providerModelCatalog: unused(),
+      oauthCallbackUrl: "https://app.example/callback",
+      brandName: "Test",
+      connectionLock: (_key, fn) => fn(),
+      isOwnedAgent: async () => true,
+      resolveKbShare: unused(),
+    });
+
+    await expect(svc.getProviderBalance("conn-bob")).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+    });
+    const audit = logLines.filter((l) =>
+      l.includes("connection.balance_lookup"),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toContain("Bob balance lookup could not be reached");
+    expect(audit[0]).not.toContain(marker);
   });
 });

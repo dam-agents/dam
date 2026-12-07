@@ -1,6 +1,7 @@
 import { BOB_HOST } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
 import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 import {
   bobBalance,
   bobProfileSchema,
@@ -11,11 +12,24 @@ import {
 
 const LOOKUP_TIMEOUT_MS = 10_000;
 
-function get(url: string, headers: Record<string, string>): Promise<Response> {
-  return outboundFetch(url, {
-    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
-    headers,
-  });
+async function get(
+  url: string,
+  headers: Record<string, string>,
+  operation: string,
+): Promise<Response> {
+  try {
+    return await outboundFetch(url, {
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      headers,
+    });
+  } catch (err) {
+    if (err instanceof RefusedTarget) throw err;
+    throw new Error(
+      err instanceof Error && err.name === "TimeoutError"
+        ? `${operation} timed out`
+        : `${operation} could not be reached`,
+    );
+  }
 }
 
 function refused(url: string, res: Response): boolean {
@@ -42,7 +56,11 @@ export function createProviderBalanceSource(): ProviderBalanceSource {
     async lookup(query, credential) {
       if (query.kind === "litellm") {
         const url = `https://${query.host}/key/info`;
-        const res = await get(url, { Authorization: `Bearer ${credential}` });
+        const res = await get(
+          url,
+          { Authorization: `Bearer ${credential}` },
+          "LiteLLM balance lookup",
+        );
         if (refused(url, res)) return null;
         const parsed = liteLlmKeyInfoSchema.safeParse(await json(url, res));
         if (!parsed.success) {
@@ -51,7 +69,11 @@ export function createProviderBalanceSource(): ProviderBalanceSource {
         return liteLlmBalance(parsed.data);
       }
       const url = `https://${BOB_HOST}/admin/v1/profile`;
-      const res = await get(url, { Authorization: `Apikey ${credential}` });
+      const res = await get(
+        url,
+        { Authorization: `Apikey ${credential}` },
+        "Bob balance lookup",
+      );
       if (refused(url, res)) return null;
       const parsed = bobProfileSchema.safeParse(await json(url, res));
       if (!parsed.success) {

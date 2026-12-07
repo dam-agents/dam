@@ -93,16 +93,25 @@ export function createKeycloakUserDirectory(
       client_id: config.clientId,
       client_secret: config.clientSecret,
     });
-    const res = await fetch(
-      `${config.keycloakUrl}/realms/${config.keycloakRealm}/protocol/openid-connect/token`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: params,
-        redirect: "error",
-        signal,
-      },
-    );
+    let res: Response;
+    try {
+      res = await fetch(
+        `${config.keycloakUrl}/realms/${config.keycloakRealm}/protocol/openid-connect/token`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: params,
+          redirect: "error",
+          signal,
+        },
+      );
+    } catch (err) {
+      throw new Error(
+        err instanceof Error && err.name === "TimeoutError"
+          ? "Keycloak admin token request timed out"
+          : "Keycloak admin token request failed",
+      );
+    }
     if (!res.ok) {
       await res.body?.cancel();
       throw new Error(`Keycloak admin token request failed: ${res.status}`);
@@ -126,13 +135,21 @@ export function createKeycloakUserDirectory(
     signal?: AbortSignal,
   ): Promise<Response> {
     const token = await getAdminToken(signal);
-    return fetch(
-      `${config.keycloakUrl}/admin/realms/${config.keycloakRealm}${path}`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        signal,
-      },
-    );
+    try {
+      return await fetch(
+        `${config.keycloakUrl}/admin/realms/${config.keycloakRealm}${path}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        },
+      );
+    } catch (err) {
+      throw new Error(
+        err instanceof Error && err.name === "TimeoutError"
+          ? "Keycloak admin request timed out"
+          : "Keycloak admin request failed",
+      );
+    }
   }
 
   async function fetchUser(sub: string): Promise<DirectoryUser | null> {

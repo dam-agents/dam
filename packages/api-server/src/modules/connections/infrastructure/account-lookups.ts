@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { displayLabel, resolveGitHubIdentity } from "./github-identity.js";
 import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 
 const LOOKUP_TIMEOUT_MS = 10_000;
 
@@ -49,11 +50,21 @@ export async function getJson(
   signal: AbortSignal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
   operation = "account lookup",
 ): Promise<unknown> {
-  const res = await outboundFetch(url, {
-    method,
-    signal,
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  let res: Response;
+  try {
+    res = await outboundFetch(url, {
+      method,
+      signal,
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    if (err instanceof RefusedTarget) throw err;
+    throw new Error(
+      err instanceof Error && err.name === "TimeoutError"
+        ? `${operation} timed out`
+        : `${operation} could not be reached`,
+    );
+  }
   if (!res.ok) {
     await res.body?.cancel();
     throw new Error(`${operation} failed: HTTP ${res.status}`);

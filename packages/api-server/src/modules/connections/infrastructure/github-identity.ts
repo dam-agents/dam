@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 
 const USER_LOOKUP_TIMEOUT_MS = 10_000;
 
@@ -36,15 +37,25 @@ export function displayLabel(label: string): string {
 export async function resolveGitHubIdentity(
   accessToken: string,
 ): Promise<GitHubIdentity> {
-  const res = await outboundFetch("https://api.github.com/user", {
-    signal: AbortSignal.timeout(USER_LOOKUP_TIMEOUT_MS),
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "platform",
-    },
-  });
+  let res: Response;
+  try {
+    res = await outboundFetch("https://api.github.com/user", {
+      signal: AbortSignal.timeout(USER_LOOKUP_TIMEOUT_MS),
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "platform",
+      },
+    });
+  } catch (err) {
+    if (err instanceof RefusedTarget) throw err;
+    throw new Error(
+      err instanceof Error && err.name === "TimeoutError"
+        ? "GitHub GET /user timed out"
+        : "GitHub GET /user could not be reached",
+    );
+  }
   if (!res.ok) {
     await res.body?.cancel();
     throw new Error(`GitHub GET /user failed: ${res.status}`);

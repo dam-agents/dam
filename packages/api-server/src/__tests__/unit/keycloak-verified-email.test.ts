@@ -172,6 +172,33 @@ describe("the verified mailbox of an owner", () => {
       expect(await fresh().resolveBySub("sub-1")).toBeNull();
       expect(await fresh().resolveVerifiedEmailBySub("sub-1")).toBeNull();
       expect(stderrChunks.join("")).not.toContain(marker);
+
+      const bearerMarker = "KC_BEARER_SECRET_334";
+      vi.unstubAllGlobals();
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).includes("/protocol/openid-connect/token")) {
+            return new Response(
+              JSON.stringify({
+                access_token: `tok_${bearerMarker}\r\nbad`,
+                expires_in: 300,
+              }),
+              { status: 200 },
+            );
+          }
+          return realFetch(input, init);
+        }),
+      );
+      const adminFetchErr = await fresh()
+        .resolveByEmail("a@example.com")
+        .catch((e: Error) => e);
+      expect(adminFetchErr).toBeInstanceOf(Error);
+      expect((adminFetchErr as Error).message).toBe(
+        "Keycloak admin request failed",
+      );
+      expect((adminFetchErr as Error).message).not.toContain(bearerMarker);
     } finally {
       stderrSpy.mockRestore();
     }

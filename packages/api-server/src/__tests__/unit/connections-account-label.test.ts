@@ -283,4 +283,22 @@ describe("connection account label", () => {
     expect(logLines.join("\n")).not.toContain(secretUser);
     expect(logLines.join("\n")).not.toContain("https://slack.com/api/users");
   });
+
+  // TEST_SCENARIO: a malformed bearer token triggers Node's header-validation TypeError carrying the token itself; the account-lookup adapter translates fetch rejections to a fixed message so the connection.account_lookup security log never carries the token.
+  it("keeps a malformed bearer out of the connection.account_lookup security log", async () => {
+    const marker = "ACCT_BEARER_SECRET_114";
+    const { repo } = fakeRepo();
+
+    await recordAccountLabel(connection("slack"), `xoxp_${marker}\r\nbad`, {
+      repo,
+      templates,
+    });
+
+    const audit = logLines.filter((l) =>
+      l.includes("connection.account_lookup"),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toContain("Slack auth.test could not be reached");
+    expect(audit[0]).not.toContain(marker);
+  });
 });
