@@ -403,7 +403,8 @@ func (c *IdleChecker) agentsAtZero(ctx context.Context) map[string]bool {
 	}
 	atZero := map[string]bool{}
 	for name := range sets {
-		atZero[name] = pairAtZero(sets[name], nil)
+		up, known := gatewayDesiredUpFrom(sets[name], nil)
+		atZero[name] = known && !up
 	}
 	svcs, err := c.client.CoreV1().Services(c.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway})
 	if err != nil {
@@ -415,7 +416,8 @@ func (c *IdleChecker) agentsAtZero(ctx context.Context) map[string]bool {
 		gateways[svc.Labels[LabelAgent]] = append(gateways[svc.Labels[LabelAgent]], svc)
 	}
 	for name, own := range gateways {
-		atZero[name] = pairAtZero(sets[name], own)
+		up, known := gatewayDesiredUpFrom(sets[name], own)
+		atZero[name] = known && !up
 	}
 	return atZero
 }
@@ -430,23 +432,8 @@ func (c *IdleChecker) agentAtZero(ctx context.Context, name string) (bool, error
 	if err != nil {
 		return false, fmt.Errorf("listing gateway services for %s: %w", name, err)
 	}
-	return pairAtZero(sss.Items, svcs.Items), nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether a pair reads at zero: the desired-up record of its gateway Services, written before the pods move, decides where there is one, and otherwise every StatefulSet of it holds no replica. A name nothing is known about is not at zero.
-func pairAtZero(sets []appsv1.StatefulSet, gateways []corev1.Service) bool {
-	atZero := len(sets) > 0
-	for _, ss := range sets {
-		if ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 {
-			atZero = false
-		}
-	}
-	for _, svc := range gateways {
-		if up, ok := desiredUpRecord(&svc); ok {
-			atZero = !up
-		}
-	}
-	return atZero
+	up, known := gatewayDesiredUpFrom(sss.Items, svcs.Items)
+	return known && !up, nil
 }
 
 func hibernationOverride(agent *unstructured.Unstructured) *metav1.Duration {
@@ -597,8 +584,7 @@ func scaleAgentPairToZero(ctx context.Context, kube kubernetes.Interface, halt M
 			if err != nil {
 				return err
 			}
-			zero := int32(0)
-			fresh.Spec.Replicas = &zero
+			fresh.Spec.Replicas = new(int32(0))
 			_, err = kube.AppsV1().StatefulSets(namespace).Update(ctx, fresh, metav1.UpdateOptions{})
 			return err
 		}); err != nil {

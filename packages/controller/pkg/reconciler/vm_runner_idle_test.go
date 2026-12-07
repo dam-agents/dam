@@ -352,7 +352,7 @@ func TestAHibernatedAgentLeavesAScaledDownRunnerAlone(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	scaleRunnerToZero(t, r)
 
-	st, reached, err := r.reconcileVMAgent(ctx, agent, metav1.OwnerReference{}, "10.96.42.42", false)
+	st, reached, _, err := r.reconcileVMAgent(ctx, agent, metav1.OwnerReference{}, "10.96.42.42", false)
 
 	require.NoError(t, err)
 	assert.True(t, reached, "nothing was asked of the runner, so nothing failed")

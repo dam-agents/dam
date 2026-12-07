@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -824,5 +825,39 @@ func TestIdleChecker_LeavesAnAgentOnTheContainerBackendAlone(t *testing.T) {
 		require.NoError(t, err)
 		conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 		assert.Empty(t, conds, "the sweep published a hibernation on %s", name)
+	}
+}
+
+// TEST_SCENARIO: the desired-up record on the gateway Service decides where present; otherwise the StatefulSets' replicas decide, with unset replicas counting as awake (Kubernetes defaults nil to 1), any awake StatefulSet keeping the pair awake, and neither existing reporting unknown.
+func TestGatewayDesiredUpFrom(t *testing.T) {
+	sts := func(replicas *int32) appsv1.StatefulSet {
+		return appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: replicas}}
+	}
+	svc := func(val string) corev1.Service {
+		return corev1.Service{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+			annOwnerGatewayServed: "true",
+			annDesiredUp:          val,
+		}}}
+	}
+	for _, tc := range []struct {
+		name      string
+		sets      []appsv1.StatefulSet
+		svcs      []corev1.Service
+		wantUp    bool
+		wantKnown bool
+	}{
+		{"neither exists", nil, nil, false, false},
+		{"statefulset nil replicas defaults to awake", []appsv1.StatefulSet{sts(nil)}, nil, true, true},
+		{"statefulset zero replicas is down", []appsv1.StatefulSet{sts(new(int32(0)))}, nil, false, true},
+		{"statefulset positive replicas is awake", []appsv1.StatefulSet{sts(new(int32(1)))}, nil, true, true},
+		{"labelled leftover awake statefulset keeps pair awake", []appsv1.StatefulSet{sts(new(int32(0))), sts(new(int32(1)))}, nil, true, true},
+		{"service record true overrides zero statefulset", []appsv1.StatefulSet{sts(new(int32(0)))}, []corev1.Service{svc("true")}, true, true},
+		{"service record false overrides awake statefulset", []appsv1.StatefulSet{sts(new(int32(1)))}, []corev1.Service{svc("false")}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up, known := gatewayDesiredUpFrom(tc.sets, tc.svcs)
+			assert.Equal(t, tc.wantUp, up)
+			assert.Equal(t, tc.wantKnown, known)
+		})
 	}
 }

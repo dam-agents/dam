@@ -144,7 +144,7 @@ func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructure
 // UNIT_BOUNDARY_DESCRIPTION: took. An exact owner is the definition's own column, so an owner's list asks the
 // UNIT_BOUNDARY_DESCRIPTION: server for that owner's definitions and children alone, and never reads the fleet.
 func (s *Store) List(ctx context.Context, selector labels.Selector) ([]unstructured.Unstructured, error) {
-	owner, _ := selector.RequiresExactMatch(labelOwner)
+	owner, _ := selector.RequiresExactMatch(apiv1.LabelOwner)
 	rows, err := s.read(ctx, "", owner)
 	if err != nil {
 		return nil, err
