@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -29,7 +29,7 @@ A Connection made in an Agent's settings is granted to that Agent as it is made.
 The credential takes one of six modes: OAuth, client credentials, GitHub App, header, SigV4 key pair, or none.
 The secret sits in a Kubernetes Secret per Connection, mounted on the gateway pod and never in the machine.
 
-A credential is checked by use before it is stored, where the service allows it.
+Credentials are checked by use before storage where the service allows it.
 Minting modes and storage key pairs fail at once when the secret does not work.
 GitHub, Kubernetes and model provider tokens are tried against their service, and the result names the account the service reports.
 A token that fails its check warns the user, who may save it.
@@ -41,11 +41,11 @@ An OAuth credential is renewed by signing in again on the same Connection.
 An OAuth token the provider rejects marks the Connection **expired**, and it is not retried until a new credential arrives.
 A Connection that acts as a person records **whose account** it uses, asked from the provider with the Connection's own credential.
 
-A secret can also be typed on a **secret-entry page** instead of into the client that asked for it.
-The client gets a single-use link that expires in minutes, and the page runs as the user who asked.
+A secret can also be typed on a **secret-entry page** instead of the requesting client.
+The client receives a short-lived single-use link, and the page runs as that user.
 The page shows every host the secret will go to before the user types it.
 An agent can ask for this page through its platform MCP server, as its owner.
-Its request may send the secret only to the hosts its template presets, and the new Connection is granted to that agent.
+Its request targets only hosts its template presets, and grants the Connection to that agent.
 An agent never starts an OAuth sign-in.
 
 ### Provider Connections
@@ -73,8 +73,8 @@ The other kinds go over the runtime channel as part of the agent's desired state
 A grant change reaches the agent without a restart.
 Removing a Connection takes it from every Agent it is granted to.
 
-The platform adds built-in Contributions to every agent: the platform MCP entry and the agent's display name.
-An agent that holds a shared knowledge base also gets one MCP entry for all of them ([knowledge-bases](knowledge-bases.md)).
+Every agent gets built-in Contributions for the platform MCP entry and its display name.
+Agents holding shared knowledge bases get one MCP entry covering them ([knowledge-bases](knowledge-bases.md)).
 
 ### Addressing a Connection
 
@@ -90,10 +90,10 @@ Every gateway adds a credential only to a request that names its Connection, wha
 Other requests go upstream with the credential they already carry.
 This suits an agent whose tools, containers or browser call those hosts with their own credentials.
 
-Where an Agent holds several Connections of one group, such as one GitHub host, one is the **default account**.
+When an Agent holds several Connections in one group, one is the **default account**.
 It is the grant the owner marked **preferred**, else the earliest grant.
 How two GitHub accounts share one host is on [github-connections](github-connections.md#several-github-accounts).
-A grant that would make two Connections collide with no address to tell them apart is refused.
+A grant that collides with another Connection without an address is refused.
 
 ### MCP servers
 
@@ -101,10 +101,11 @@ A custom MCP server becomes an MCP entry when an Agent holds it.
 For OAuth, the platform finds a client at create time in the order the MCP authorization spec gives.
 It takes a client ID the user entered, else the platform's Client ID Metadata Document when the server accepts one, else Dynamic Client Registration.
 Sign-in takes the scopes and the resource identifier from the server's Protected Resource Metadata.
-The Connection keeps them, so a refresh does not depend on that metadata.
+The Connection stores them so refreshes do not re-read metadata.
 
 The api-server reads the server's **tool list** itself, as an MCP client with the Connection's credential.
-It reads the list when the credential first works, when it changes, and when the owner asks, and notes which tools only read.
+It refreshes the list on first use, credential change, and owner request, marking read-only tools.
+Setup and tool-listing requests refuse redirects, so a configured MCP URL must be canonical, with no `/mcp` to `/mcp/` hop.
 A read that fails keeps the old list and says why.
 
 ### Tool access
@@ -121,10 +122,10 @@ Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
 It reads the request body, finds the tool call, and refuses a blocked tool with an error the agent can read.
-A call of a tool that asks becomes a **tool-call approval**, shown where network approvals show and also in Slack ([slack-owner-requests](slack-owner-requests.md)).
-The owner answers approve once or deny once; nothing is remembered.
+A tool that asks creates a **tool-call approval**, shown beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
+The owner approves or denies once; nothing is remembered.
 No answer within the hold window refuses the call.
-A custom MCP server with no auth has no Secret, so the gateway does not read its requests, and every tool is allowed.
+A custom MCP server with no auth has no Secret, so every tool is allowed.
 
 ## Guarantees
 
@@ -138,7 +139,9 @@ A custom MCP server with no auth has no Secret, so the gateway does not read its
 - Only the Connection's owner sets a grant's tool access, and every change is written to the security log.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
 - Approve once sends exactly one call.
-- Connection setup reaches a private or cluster address only when `connections.outbound.allowPrivateTargets` is on.
+- Setup and tool-listing requests refuse redirects.
+- Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
+- A provider key check whose host resolves to a refused range reports unverified and still allows saving.
 
 ## Related
 

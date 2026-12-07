@@ -553,21 +553,27 @@ describe("MCP tool listing", () => {
     expect(asked).toEqual([]);
   });
 
-  // TEST_SCENARIO: an MCP endpoint answering with a redirect is refused instead of followed, so the credential never goes to a second origin.
-  it("refuses a redirect instead of following it", async () => {
-    const { asked } = stubFetch(() => redirect("https://203.0.113.11/mcp"));
+  // TEST_SCENARIO: an MCP endpoint answering with a redirect, whether cross-origin or same-origin (such as /mcp to /mcp/), is refused instead of followed.
+  it.each([
+    ["cross-origin", "https://203.0.113.11/mcp"],
+    ["same-origin", "https://203.0.113.9/mcp/"],
+  ])(
+    "refuses a %s redirect instead of following it",
+    async (_kind, location) => {
+      const { asked } = stubFetch(() => redirect(location));
 
-    const outcome = await createMcpToolLister().list(
-      new URL("https://203.0.113.9/mcp"),
-      { Authorization: "Bearer secret-token" },
-    );
+      const outcome = await createMcpToolLister().list(
+        new URL("https://203.0.113.9/mcp"),
+        { Authorization: "Bearer secret-token" },
+      );
 
-    expect(outcome).toEqual({
-      ok: false,
-      reason: expect.stringContaining("redirect"),
-    });
-    expect(asked).toEqual(["https://203.0.113.9/mcp"]);
-  });
+      expect(outcome).toEqual({
+        ok: false,
+        reason: expect.stringContaining("redirect"),
+      });
+      expect(asked).toEqual(["https://203.0.113.9/mcp"]);
+    },
+  );
 
   // TEST_SCENARIO: an MCP host that answers public for the preflight check and loopback when the socket opens is refused at connect time without sending anything.
   it("refuses a name that resolves to loopback at socket connect time", async () => {
