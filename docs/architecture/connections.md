@@ -142,6 +142,7 @@ A custom MCP server with no auth has no Secret, so every tool is allowed.
 - Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
   Catalog refreshes, price refreshes, and balance reads for existing Connections follow the same switch.
 - A provider key check whose host resolves to a refused range reports unverified and still allows saving.
+- A failed sign-in says fixed text and a recognized code, never the provider's words.
 
 ## Related
 
