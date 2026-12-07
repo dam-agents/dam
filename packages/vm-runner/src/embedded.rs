@@ -383,14 +383,23 @@ impl Runtime for Smolvm {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find.
+    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. Only a directory that is not there is absent. One that cannot be looked up for another reason is an error, never absent: an absent tree makes the wake resolve the image's tag again, and a tag moved to another root generation would clear the machine's kept root.
     fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        Ok(self
+        let Some(dir) = self
             .existing(id)?
             .image
             .as_deref()
             .and_then(packed_layers_dir_for_ref)
-            .is_none_or(|dir| dir.is_dir()))
+        else {
+            return Ok(true);
+        };
+        match std::fs::metadata(&dir) {
+            Ok(found) => Ok(found.is_dir()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => {
+                Err(e).with_context(|| format!("looking up the image tree {}", dir.display()))
+            }
+        }
     }
 
     fn console_tail(&self, id: &str) -> String {
@@ -1256,7 +1265,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a wake names the machine's root generation from the launch record beside the image's tree. A record the runner cannot read or parse must fail the start before the share is written: naming the image without its generation would make platform-init clear the kept root. Once the record reads again, the next start names the same generation, so the root is kept. A tree with no record is named exactly, as before. A tree the runner cannot stat for a reason other than its absence fails the same way, since its name without its inode is another image.
+    // TEST_SCENARIO: a wake names the machine's root generation from the launch record beside the image's tree. A record the runner cannot read or parse must fail the start before the share is written: naming the image without its generation would make platform-init clear the kept root. Once the record reads again, the next start names the same generation, so the root is kept. A tree with no record is named exactly, as before. A tree the runner cannot stat for a reason other than its absence fails the same way, since its name without its inode is another image, and it is not reported absent either, since an absent tree has the wake resolve the tag again.
     #[test]
     fn a_start_that_cannot_read_the_images_generation_names_nothing() {
         let home = Home::new("unreadable-launch");
@@ -1304,7 +1313,10 @@ mod tests {
 
         fs::remove_dir(&launch_file).unwrap();
         fs::write(&launch_file, &declared).unwrap();
-        let _ = smolvm.start("m1", 1024, 1024);
+        fs::remove_file(&named).unwrap();
+        if let Err(e) = smolvm.start("m1", 1024, 1024) {
+            assert!(!format!("{e:#}").contains("launch record"), "{e:#}");
+        }
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n",
@@ -1327,6 +1339,18 @@ mod tests {
         assert!(image_identity(&unstatable, None).is_err());
         let missing = format!("local-dir:{}", home.path.join("gone").display());
         assert_eq!(image_identity(&missing, None).unwrap(), missing);
+
+        let aside = home.path.join("aside");
+        fs::rename(&entry, &aside).unwrap();
+        fs::write(&entry, b"").unwrap();
+        assert!(
+            smolvm.image_present("m1").is_err(),
+            "a tree that cannot be looked up must not read as absent"
+        );
+        fs::remove_file(&entry).unwrap();
+        assert!(!smolvm.image_present("m1").unwrap());
+        fs::rename(&aside, &entry).unwrap();
+        assert!(smolvm.image_present("m1").unwrap());
     }
 
     // TEST_SCENARIO: a runner outside the cluster reaches the machine's gateway on its own loopback. Allowing the gateway address would open every loopback port, so the record denies every range and the VMM is told the one port it maps; an update that drops the port drops the mapping too, and the machine is back on its allowlist.
