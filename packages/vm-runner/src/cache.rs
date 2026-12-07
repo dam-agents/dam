@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -56,18 +57,28 @@ pub fn digest_path(image_dir: &Path, digest: &str) -> PathBuf {
     image_dir.join(digest.replacen(':', "_", 1))
 }
 
-pub fn dir_size(path: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .map(|entry| match entry.file_type() {
-            Ok(kind) if kind.is_dir() => dir_size(&entry.path()),
-            Ok(_) => entry.metadata().map(|m| m.len()).unwrap_or(0),
-            Err(_) => 0,
-        })
-        .sum()
+// UNIT_BOUNDARY_DESCRIPTION: what a tree costs on the disk that holds it: the blocks every inode of it takes, its own directory included, rather than the lengths its files claim. An inode with a second link is counted once, whatever names it, and nothing is followed, so a symlink costs only itself. A tree the walk cannot finish has no weight it can be charged at, and one it half counted would be installed past the ceiling, so it reports what it could not read instead of the part it could.
+pub fn dir_size(path: &Path) -> std::io::Result<u64> {
+    fn walk(
+        path: &Path,
+        meta: &fs::Metadata,
+        linked: &mut HashSet<(u64, u64)>,
+    ) -> std::io::Result<u64> {
+        let own = meta.blocks().saturating_mul(512);
+        if !meta.is_dir() {
+            let again = meta.nlink() > 1 && !linked.insert((meta.dev(), meta.ino()));
+            return Ok(if again { 0 } else { own });
+        }
+        let mut sum = own;
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            sum = sum.saturating_add(walk(&entry.path(), &meta, linked)?);
+        }
+        Ok(sum)
+    }
+    let meta = fs::symlink_metadata(path)?;
+    walk(path, &meta, &mut HashSet::new())
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: removes every scratch tree in the directory. The one writer calls this as it opens the cache, before it starts a fetch of its own, so any scratch tree there is one an earlier process was killed while filling. Those bytes are counted against no budget and chosen for no eviction, so nothing else would ever free them.
@@ -116,7 +127,7 @@ pub fn reclaim_old_layout(dir: &Path) {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one entry as eviction sees it — where it is, what it costs, and when it was written, which is the order entries are taken in.
+// UNIT_BOUNDARY_DESCRIPTION: one entry as eviction sees it — where it is, the blocks its tree takes, and when it was written, which is the order entries are taken in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub path: PathBuf,
@@ -124,7 +135,7 @@ pub struct Entry {
     pub modified: SystemTime,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the cache's entries, oldest write first, which is the order eviction takes them in. Each is measured by walking its tree. Anything not named like a digest entry is not an entry at all, which is how a scratch tree, a staged archive and the service's socket are passed over rather than deleted.
+// UNIT_BOUNDARY_DESCRIPTION: the cache's entries, oldest write first, which is the order eviction takes them in. Each is measured by walking its tree, and a tree the walk cannot finish is weighed at nothing, as one the walk could never read has always been, rather than refusing every admission on a figure the cache cannot have. Anything not named like a digest entry is not an entry at all, which is how a scratch tree, a staged archive and the service's socket are passed over rather than deleted.
 pub fn entries(dir: &Path) -> Vec<Entry> {
     let Ok(read) = fs::read_dir(dir) else {
         return Vec::new();
@@ -137,7 +148,7 @@ pub fn entries(dir: &Path) -> Vec<Entry> {
                 return None;
             }
             Some(Entry {
-                size: dir_size(&entry.path()),
+                size: dir_size(&entry.path()).unwrap_or_default(),
                 modified: entry.metadata().ok()?.modified().ok()?,
                 path: entry.path(),
             })
@@ -198,6 +209,56 @@ mod tests {
         );
     }
 
+    // TEST_SCENARIO: a tree is weighed by the blocks its inodes take, not by the lengths its files claim: a filesystem allocates a whole block for a file smaller than one, so the blocks a tree takes exceed the bytes it holds and the cache's budget, ceiling and disk reserve all count the disk. The tree's own directory counts, since an empty one is not free, and a hardlinked file counts once however many names reach it while a symlink costs only itself, so the link points at a file outside the tree that the walk would otherwise add.
+    #[test]
+    fn a_tree_weighs_its_blocks_with_its_own_directory_and_a_hardlink_once() {
+        let dir = TempDir::new("weigh");
+        let outside = dir.path().join("outside");
+        fs::write(&outside, vec![0u8; 8192]).unwrap();
+        let tree = dir.path().join("tree");
+        let subdir = tree.join("sub");
+        fs::create_dir_all(&subdir).unwrap();
+        let file = subdir.join("file");
+        fs::write(&file, b"x").unwrap();
+        fs::hard_link(&file, subdir.join("link")).unwrap();
+        let symlink = tree.join("symlink");
+        std::os::unix::fs::symlink(&outside, &symlink).unwrap();
+
+        let blocks = |path: &Path| fs::symlink_metadata(path).unwrap().blocks() * 512;
+        let expected = blocks(&tree) + blocks(&subdir) + blocks(&file) + blocks(&symlink);
+        let twice = blocks(&tree) + blocks(&subdir) + blocks(&file) * 2 + blocks(&symlink);
+
+        assert_eq!(dir_size(&tree).unwrap(), expected);
+        assert!(
+            twice > expected,
+            "this filesystem allocates nothing for a file's second name, so counting a hardlink once proves nothing here"
+        );
+        assert!(
+            blocks(&outside) > 0,
+            "this filesystem allocates nothing for a file outside the tree, so following a symlink would prove nothing here"
+        );
+    }
+
+    // TEST_SCENARIO: a walk that cannot read part of a tree has counted only the part it could, and a weight is what an install is admitted on: it reports what it could not read rather than letting the tree be charged at less than it takes. An image may hold a directory a person cannot read.
+    #[test]
+    fn a_tree_the_walk_cannot_finish_reports_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("weigh-refused");
+        let tree = dir.path().join("tree");
+        let hidden = tree.join("hidden");
+        fs::create_dir_all(&hidden).unwrap();
+        fs::write(hidden.join("file"), b"x").unwrap();
+        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let refused = dir_size(&tree);
+
+        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            refused.is_err(),
+            "a tree the walk could not finish was weighed at the part it could read"
+        );
+    }
+
     // TEST_SCENARIO: eviction takes the oldest write first and stops as soon as the cache is inside its budget, and it never takes an entry something holds — which is the whole safety property, because an unpacked image is the root filesystem of every machine running it. Nothing that is not named like an entry is counted or taken, such as a staged archive.
     #[test]
     fn eviction_takes_the_oldest_unheld_entries_until_it_is_inside_the_budget() {
@@ -211,7 +272,7 @@ mod tests {
         let in_use = [held.clone()].into_iter().collect::<BTreeSet<_>>();
         let found = entries(dir.path());
         assert_eq!(found.len(), 3, "a staged archive is not an entry");
-        let chosen = choose(found, None, 2500, &in_use);
+        let chosen = choose(found.clone(), None, (found[0].size * 2) as i64, &in_use);
 
         assert_eq!(
             chosen.into_iter().map(|e| e.path).collect::<Vec<_>>(),

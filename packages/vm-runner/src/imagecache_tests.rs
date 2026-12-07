@@ -299,7 +299,7 @@ fn a_retirement_never_goes_through_over_a_hold() {
     let entry = cache.digest_entry(&digest);
     let victim = Entry {
         path: entry.clone(),
-        size: crate::cache::dir_size(&entry),
+        size: crate::cache::dir_size(&entry).expect("the resolved entry is on disk"),
         modified: SystemTime::now(),
     };
 
@@ -495,8 +495,16 @@ fn the_over_budget_report_is_said_once_per_figure() {
 fn a_pass_stops_pinning_once_the_pins_outweigh_the_budget() {
     let f = Fixture::new("pins-over-budget", PUBLIC_CRANE);
     fs::write(f.dir.path().join("inflate"), "6000").unwrap();
+    let probe = crate::testdir::TempDir::new("pins-probe");
+    let rootfs = probe.path().join(ROOTFS_DIR);
+    fs::create_dir(&rootfs).unwrap();
+    fs::write(rootfs.join("hello"), "rootfs\n").unwrap();
+    fs::write(rootfs.join("bomb"), vec![0u8; 6000]).unwrap();
+    fs::write(probe.path().join(LAUNCH_FILE), "{}").unwrap();
+    fs::write(probe.path().join(ORIGIN_FILE), "{}").unwrap();
+    let pin = crate::cache::dir_size(probe.path()).unwrap() as i64;
     let cache = f.cache(|c| {
-        c.budget = 10_000;
+        c.budget = pin + pin / 2;
         c.pins = vec![
             "quay.io/x/a:1".to_string(),
             "quay.io/x/b:1".to_string(),
@@ -871,7 +879,7 @@ fn a_tree_that_lost_its_rootfs_is_weighed_by_what_is_left_of_it() {
             .entries
             .get(&entry)
             .map(|weighed| weighed.size),
-        Some(crate::cache::dir_size(&entry)),
+        Some(crate::cache::dir_size(&entry).expect("the entry is on disk")),
         "the repaired tree was published at the old tree's weight"
     );
 }
@@ -1014,7 +1022,7 @@ fn the_ceiling_counts_the_fetch_it_admits() {
 fn a_fetch_must_leave_the_reserve_free() {
     let f = Fixture::new("reserve", PUBLIC_CRANE);
     let open = f.cache(|_| {});
-    let (free, size) = fetch::disk_space(open.dir()).expect("statvfs answers");
+    let fetch::Space { free, size, .. } = fetch::disk_space(open.dir()).expect("statvfs answers");
     let need = free / 2;
     drop(open.admit(need).expect("a fetch that fits with no reserve"));
 
@@ -1027,6 +1035,67 @@ fn a_fetch_must_leave_the_reserve_free() {
     let refused = cache.admit(need).map(drop).unwrap_err();
     assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
     assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: a node's filesystem runs out of inodes long before it runs out of bytes, and a tree of small files takes one inode for each: a fetch is refused while fewer than the cache's share of the filesystem's inodes are free, as a capacity problem. The share is the same one the bytes get, so it sits above the kubelet's inode threshold, and it is compared without rounding: 205 free of 1024 is above a fifth and is admitted, 204 is not. It evicts nothing of its own, because no tree is weighed in inodes and an inode shortage is not the cache's doing; a filesystem that keeps no inode count, as btrfs reports, is skipped. Both shortages come from one question to the filesystem, which admission asks once.
+#[test]
+fn a_fetch_short_of_inodes_is_refused_and_evicts_nothing_for_it() {
+    let f = Fixture::new("inodes", PUBLIC_CRANE);
+    let cache = f.cache(|c| c.min_free_percent = 20);
+    let phantom = format!("sha256:{}", "a".repeat(64));
+    fs::create_dir_all(cache.digest_entry(&phantom).join(ROOTFS_DIR)).unwrap();
+    weigh(&cache, &phantom, 1 << 20);
+    let short = fetch::Space {
+        free: 1 << 40,
+        size: 1 << 40,
+        inodes: Some((204, 1024)),
+    };
+    *locked(&cache.statvfs) = Some(short);
+
+    let deadline = Instant::now() + RESOLVE_DEADLINE;
+    let mut trim = Trim::default();
+    let refused = cache
+        .reserve(UNPACK_MIN, deadline, &mut trim)
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
+    assert!(
+        trim.freed.is_empty(),
+        "a tree was evicted for an inode shortage it could not have ended"
+    );
+    assert!(
+        locked(&cache.memory)
+            .entries
+            .contains_key(&cache.digest_entry(&phantom)),
+        "a tree that fit was evicted for an inode shortage"
+    );
+    assert_eq!(locked(&cache.memory).in_flight, 0);
+
+    *locked(&cache.statvfs) = Some(fetch::Space {
+        inodes: Some((205, 1024)),
+        ..short
+    });
+    let asks = cache.statvfs_calls.load(Ordering::Relaxed);
+    drop(
+        cache
+            .admit(UNPACK_MIN)
+            .expect("one inode above the share admits the fetch"),
+    );
+    assert_eq!(
+        cache.statvfs_calls.load(Ordering::Relaxed) - asks,
+        1,
+        "admission asked the filesystem about its room more than once"
+    );
+
+    *locked(&cache.statvfs) = Some(fetch::Space {
+        inodes: None,
+        ..short
+    });
+    drop(
+        cache
+            .admit(UNPACK_MIN)
+            .expect("a filesystem that keeps no inode count admits the fetch"),
+    );
 }
 
 // TEST_SCENARIO: two fetches admitted at the same moment must not both be counted against one room. With room under the ceiling for one of them, and then with room on the disk for one of them, two admissions racing each other let exactly one through; the second is admitted once the first gives its reservation back.
@@ -1070,7 +1139,7 @@ fn two_fetches_at_once_do_not_share_one_room() {
     race(&ceiling, 300);
 
     let disk = f.cache(|_| {});
-    let (free, _) = fetch::disk_space(disk.dir()).expect("statvfs answers");
+    let free = fetch::disk_space(disk.dir()).expect("statvfs answers").free;
     race(&disk, free / 10 * 6);
 }
 
@@ -1206,7 +1275,9 @@ fn an_image_of_no_known_size_past_half_the_budget_is_an_image_problem() {
 fn space_still_being_deleted_is_not_lent_to_a_fetch() {
     let f = Fixture::new("deleting", PUBLIC_CRANE);
     let cache = f.cache(|_| {});
-    let (free, _) = fetch::disk_space(cache.dir()).expect("statvfs answers");
+    let free = fetch::disk_space(cache.dir())
+        .expect("statvfs answers")
+        .free;
     cache.reclaiming.store(free, Ordering::Relaxed);
     let refused = cache.admit(free + free / 2).map(drop).unwrap_err();
     assert_eq!(failure_reason(&refused), crate::api::REASON_CACHE_FULL);
@@ -1217,7 +1288,9 @@ fn space_still_being_deleted_is_not_lent_to_a_fetch() {
 fn eviction_makes_up_the_whole_shortfall_on_the_disk() {
     let f = Fixture::new("overdrawn", PUBLIC_CRANE);
     let cache = f.cache(|_| {});
-    let (free, _) = fetch::disk_space(cache.dir()).expect("statvfs answers");
+    let free = fetch::disk_space(cache.dir())
+        .expect("statvfs answers")
+        .free;
     weigh(&cache, &format!("sha256:{}", "a".repeat(64)), UNPACK_MIN);
     std::thread::sleep(Duration::from_millis(10));
     weigh(&cache, &format!("sha256:{}", "b".repeat(64)), UNPACK_MIN);

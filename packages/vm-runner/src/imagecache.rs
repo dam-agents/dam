@@ -35,6 +35,12 @@ pub struct ImageCache {
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands at the point a hold takes the memory lock, so it can prove the hold reached that lock before an eviction that renames a tree away resumes: a hold that checked a tree before the lock would be told about a tree that is still there.
     #[cfg(test)]
     at_hold: Mutex<Option<Box<dyn Fn() + Send>>>,
+    // UNIT_BOUNDARY_DESCRIPTION: what a test has the filesystem answer about its room, so it can prove admission reads the inodes of the snapshot it counts bytes from without a filesystem that is out of them. Nothing sets one in production.
+    #[cfg(test)]
+    statvfs: Mutex<Option<fetch::Space>>,
+    // UNIT_BOUNDARY_DESCRIPTION: how many times this cache asked the filesystem about its room, so a test can prove admission asks once. Nothing reads it in production.
+    #[cfg(test)]
+    statvfs_calls: AtomicU64,
 }
 
 pub const ROOTFS_DIR: &str = "rootfs";
@@ -79,7 +85,7 @@ pub const UNPACK_MIN: u64 = 16 << 20;
 // UNIT_BOUNDARY_DESCRIPTION: how long a hold keeps an entry from eviction after the holder last named it. A runner names every digest its machines boot at least once a minute, so a hold lapses only for a runner that has stopped, and its machines stopped with it.
 pub const HOLD_LEASE: Duration = Duration::from_secs(5 * 60);
 
-// UNIT_BOUNDARY_DESCRIPTION: how the cache is opened. `pins` are references held for as long as the cache is open: the harness images the service preloads. The cache is shared by owners, so an entry that was not proven readable without credentials is served only to a caller whose own credentials read it where it came from. `hold_grace` is how long after opening nothing is evicted, which gives every runner time to name what it holds again after the service restarts and forgets. `fetch_ceiling` is the size past which a fetch is refused, and `min_free_percent` the share of the directory's filesystem a fetch must leave free.
+// UNIT_BOUNDARY_DESCRIPTION: how the cache is opened. `pins` are references held for as long as the cache is open: the harness images the service preloads. The cache is shared by owners, so an entry that was not proven readable without credentials is served only to a caller whose own credentials read it where it came from. `hold_grace` is how long after opening nothing is evicted, which gives every runner time to name what it holds again after the service restarts and forgets. `fetch_ceiling` is the size past which a fetch is refused, and `min_free_percent` the share of the directory's filesystem a fetch must leave free in bytes, and must find free in inodes to start.
 pub struct CacheConfig {
     pub dir: PathBuf,
     pub budget: i64,
@@ -218,6 +224,10 @@ impl ImageCache {
             retiring: Mutex::new(None),
             #[cfg(test)]
             at_hold: Mutex::new(None),
+            #[cfg(test)]
+            statvfs: Mutex::new(None),
+            #[cfg(test)]
+            statvfs_calls: AtomicU64::new(0),
         }
     }
 
@@ -347,7 +357,7 @@ impl ImageCache {
             }
         }
         if incomplete && entry.is_dir() {
-            let size = cache::dir_size(&entry);
+            let size = cache::dir_size(&entry).unwrap_or_default();
             if let Some(weighed) = locked(&self.memory).entries.get_mut(&entry) {
                 weighed.size = size;
             }
@@ -588,12 +598,21 @@ impl ImageCache {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports free on the cache's filesystem, and the share of it a fetch must leave free. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
-    fn disk(&self) -> Option<(u64, u64)> {
-        let (free, size) = fetch::disk_space(&self.config.dir)?;
+    // UNIT_BOUNDARY_DESCRIPTION: what statvfs reports of the cache's filesystem — its bytes free, its size, and its inodes — with the share of its bytes a fetch must leave free. It is the one snapshot admission reads both shortages from. An evicted tree still being deleted is not in the free figure until it is gone: statvfs already reports the part of it that is gone, so adding all of it again would lend the same bytes twice. Its ceiling: a fetch under way counts at its whole reservation against this, though what it has written is already out of the free figure, so near the reserve a fetch is refused up to that much early; tracking how far each unpack has got would remove it.
+    fn disk(&self) -> Option<(fetch::Space, u64)> {
+        #[cfg(test)]
+        self.statvfs_calls.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        let seeded = *locked(&self.statvfs);
+        #[cfg(test)]
+        let space = seeded.or_else(|| fetch::disk_space(&self.config.dir))?;
+        #[cfg(not(test))]
+        let space = fetch::disk_space(&self.config.dir)?;
         Some((
-            free,
-            size.div_ceil(100)
+            space,
+            space
+                .size
+                .div_ceil(100)
                 .saturating_mul(self.config.min_free_percent),
         ))
     }
@@ -611,11 +630,11 @@ impl ImageCache {
         }
         let mut trim = self.evict_to(None, budget.max(1));
         let deleting = self.reclaiming.load(Ordering::Relaxed);
-        if let Some(short) = self.disk().and_then(|(free, reserve)| {
+        if let Some(short) = self.disk().and_then(|(space, reserve)| {
             reserve
                 .saturating_add(in_flight)
                 .saturating_add(need)
-                .checked_sub(free.saturating_add(deleting))
+                .checked_sub(space.free.saturating_add(deleting))
         }) {
             let used = self.used();
             let more = self.evict_to(None, used.saturating_sub(short).max(1) as i64);
@@ -675,15 +694,30 @@ impl ImageCache {
         Some(budget / 2)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: admits one fetch of a tree taken to unpack to `need` bytes, counted with every fetch already under way at what it reserved. A `need` of zero is an image whose size could not be read: it reserves what is left, under half the budget, the ceiling and the disk's reserve, and is capped at that, so it fails as too large rather than pass either bound, and is refused only when less than UNPACK_MIN is left. The filesystem must keep `min_free_percent` of itself free after all of them: the kubelet evicts pods once the node's disk passes its own threshold, and evicting them frees nothing the cache wrote. A node cache must stay under its ceiling with all of them, the new tree included. Both checks and the reservation are made under one lock, so fetches that start together cannot each be admitted on the same room. Only a cache whose every other tree is held, or a tree larger than what the held ones leave, fails the ceiling, so that refusal is logged as an error for the operator. What this reserves is released when the returned reservation is dropped, once the entry is weighed in or the fetch has failed.
+    // UNIT_BOUNDARY_DESCRIPTION: admits one fetch of a tree taken to unpack to `need` bytes, counted with every fetch already under way at what it reserved. A `need` of zero is an image whose size could not be read: it reserves what is left, under half the budget, the ceiling and the disk's reserve, and is capped at that, so it fails as too large rather than pass either bound, and is refused only when less than UNPACK_MIN is left. The filesystem must keep `min_free_percent` of itself free after all of them, and that share is reserved for the bytes: the kubelet evicts pods once the node's disk passes its own threshold, and evicting them frees nothing the cache wrote. A fetch is refused while fewer than that share of the filesystem's inodes are free too, where it counts them, and that is a check rather than a reserve: an unpack may spend those inodes, since what it will take is not known before it runs, and an inode shortage evicts nothing, as no tree is weighed in inodes. A node cache must stay under its ceiling with all of them, the new tree included. The three checks and the reservation are made under one lock and from one snapshot of the filesystem, so fetches that start together cannot each be admitted on the same room. Only a cache whose every other tree is held, or a tree larger than what the held ones leave, fails the ceiling, so that refusal is logged as an error for the operator. What this reserves is released when the returned reservation is dropped, once the entry is weighed in or the fetch has failed.
     fn admit(&self, need: u64) -> anyhow::Result<Reservation<'_>> {
         self.measure();
         let mut memory = locked(&self.memory);
         let in_flight = memory.in_flight;
         let used: u64 = memory.entries.values().map(|e| e.size).sum();
-        let room = self
-            .disk()
-            .map(|(free, reserve)| free.saturating_sub(reserve).saturating_sub(in_flight));
+        let space = self.disk();
+        let room = space
+            .map(|(space, reserve)| space.free.saturating_sub(reserve).saturating_sub(in_flight));
+        if let Some((free, total)) = space.and_then(|(space, _)| space.inodes) {
+            let percent = u128::from(self.config.min_free_percent);
+            if u128::from(free) * 100 < percent * u128::from(total) {
+                tracing::warn!(
+                    free,
+                    total,
+                    min_free_percent = self.config.min_free_percent,
+                    "image cache: refusing to fetch, fewer inodes are free than the share the filesystem keeps"
+                );
+                return Err(cache_full(format!(
+                    "the filesystem holding the image cache has {free} of its {total} inodes free, fewer than the {}% it keeps, and nothing the cache evicts is chosen for its inodes",
+                    self.config.min_free_percent
+                )));
+            }
+        }
         let need = match need {
             0 => [
                 self.unknown_size_cap(),
@@ -786,7 +820,8 @@ impl ImageCache {
         if boot.is_none() {
             sync_filesystem(scratch.path()).map_err(|e| written(e, "the unpacked tree"))?;
         }
-        let size = cache::dir_size(scratch.path());
+        let size = cache::dir_size(scratch.path())
+            .map_err(|e| anyhow::anyhow!("weighing the blocks of the unpacked tree: {e}"))?;
         tracing::info!(
             image = reference,
             duration_ms = elapsed_ms(started),
