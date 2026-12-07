@@ -235,6 +235,23 @@ describe("connection account label", () => {
 
     vi.stubGlobal(
       "fetch",
+      vi.fn(async () =>
+        json({ ok: false, error: "secret_lowercase_slack_code" }),
+      ),
+    );
+    const slackLowerErr = await lookupSlackAccount("xoxp-tok").catch(
+      (e: Error) => e,
+    );
+    expect(slackLowerErr).toBeInstanceOf(Error);
+    expect((slackLowerErr as Error).message).toBe(
+      "Slack auth.test failed: refused",
+    );
+    expect((slackLowerErr as Error).message).not.toContain(
+      "secret_lowercase_slack_code",
+    );
+
+    vi.stubGlobal(
+      "fetch",
       vi.fn(
         async () =>
           new Response("", { status: 500, statusText: `err ${marker}` }),

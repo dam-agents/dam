@@ -147,7 +147,10 @@ import {
 import { discoverMcpAuth } from "../infrastructure/mcp-discovery.js";
 import { oauthClientSource } from "../domain/client-id-metadata.js";
 import { probeClusterCa } from "../infrastructure/cluster-ca-probe.js";
-import type { OAuthEngine } from "../infrastructure/oauth-engine.js";
+import {
+  UNRECOGNIZED_OAUTH_ERROR,
+  type OAuthEngine,
+} from "../infrastructure/oauth-engine.js";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import { stripControlChars } from "../infrastructure/github-identity.js";
 import type { ContributionFanOut } from "./contribution-fanout.js";
@@ -4412,10 +4415,11 @@ function githubAppScopeView(
 function reviveFailureReason(err: unknown): string {
   const rejection = tokenRejectionOf(err);
   if (rejection) {
-    return (
-      rejection.oauthError ??
-      `token endpoint status ${rejection.status ?? "unknown"}`
-    );
+    const code =
+      rejection.oauthError && rejection.oauthError !== UNRECOGNIZED_OAUTH_ERROR
+        ? rejection.oauthError
+        : undefined;
+    return code ?? `token endpoint status ${rejection.status ?? "unknown"}`;
   }
   return err instanceof Error ? err.name : "unknown";
 }

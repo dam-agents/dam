@@ -458,7 +458,7 @@ describe("Keycloak share identity", () => {
     const malformedProvider = createKeycloakShareIdentity(cfg, {
       idTokenKey: () => Promise.reject(new Error("unused")),
       fetch: async () =>
-        new Response(`not-json ${marker}`, {
+        new Response("S3CR3T81 not-json", {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
@@ -467,9 +467,35 @@ describe("Keycloak share identity", () => {
       code: "c1",
       codeVerifier: "v1",
     });
-    expect(malformed.ok).toBe(false);
-    if (!malformed.ok) {
-      expect(malformed.error).not.toContain(marker);
-    }
+    expect(malformed).toEqual({
+      ok: false,
+      error: "token response has no id_token",
+    });
+
+    const validShapeJwt = [
+      Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url"),
+      Buffer.from(JSON.stringify({ sub: "u1" })).toString("base64url"),
+      "c2ln",
+    ].join(".");
+    const arbitraryCodeProvider = createKeycloakShareIdentity(cfg, {
+      idTokenKey: () =>
+        Promise.reject(
+          Object.assign(new Error("provider failure"), {
+            code: "CUSTOM_SECRET_CODE_812",
+          }),
+        ),
+      fetch: async () =>
+        new Response(JSON.stringify({ id_token: validShapeJwt }), {
+          status: 200,
+        }),
+    });
+    const arbitrary = await arbitraryCodeProvider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(arbitrary).toEqual({
+      ok: false,
+      error: "id_token verification failed",
+    });
   });
 });

@@ -31,7 +31,16 @@ const slackUserInfoSchema = z.object({
 
 const googleUserInfoSchema = z.object({ email: z.string().min(1) });
 
-const SLACK_ERROR_CODE_SHAPE = /^[a-z][a-z0-9_.-]{0,63}$/;
+const RECOGNIZED_SLACK_ERRORS = new Set([
+  "invalid_auth",
+  "not_authed",
+  "account_inactive",
+  "token_revoked",
+  "token_expired",
+  "missing_scope",
+  "no_permission",
+  "ratelimited",
+]);
 
 export async function getJson(
   url: string,
@@ -85,7 +94,7 @@ export const lookupSlackAccount: AccountLookup = async (accessToken) => {
   const who = parsed.data;
   if (!who.ok || !who.user_id) {
     const code =
-      who.error && SLACK_ERROR_CODE_SHAPE.test(who.error)
+      who.error && RECOGNIZED_SLACK_ERRORS.has(who.error)
         ? who.error
         : who.ok
           ? "no user"

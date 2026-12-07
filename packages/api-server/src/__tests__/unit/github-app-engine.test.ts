@@ -655,16 +655,21 @@ describe("github app engine names the wrong input", () => {
       );
     }
 
+    const shortMarker = "S3CR3T99";
     const { engine: badMintJson } = makeEngine(
       () =>
-        new Response(`not-json ${marker}`, {
+        new Response(`${shortMarker} not-json`, {
           status: 201,
           headers: { "content-type": "application/json" },
         }),
     );
     const badMintErr = await mint(badMintJson).catch((e: Error) => e);
     expect(badMintErr).toBeInstanceOf(Error);
-    expect((badMintErr as Error).message).not.toContain(marker);
+    expect((badMintErr as Error).name).not.toBe("SyntaxError");
+    expect((badMintErr as Error).message).toBe(
+      "GitHub App connection:conn-1:github-app: installation-token response contained no token",
+    );
+    expect((badMintErr as Error).message).not.toContain(shortMarker);
 
     const { engine: scopeFail } = makeEngine(
       () => new Response(`scoped error ${marker}`, { status: 422 }),
@@ -685,7 +690,7 @@ describe("github app engine names the wrong input", () => {
 
     const { engine: scopeBadJson } = makeEngine(
       () =>
-        new Response(`bad-json ${marker}`, {
+        new Response(`${shortMarker} bad-json`, {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
@@ -701,7 +706,11 @@ describe("github app engine names the wrong input", () => {
       })
       .catch((e: Error) => e);
     expect(scopeBadErr).toBeInstanceOf(Error);
-    expect((scopeBadErr as Error).message).not.toContain(marker);
+    expect((scopeBadErr as Error).name).not.toBe("SyntaxError");
+    expect((scopeBadErr as Error).message).toBe(
+      "GitHub user token conn-1: scoped-token response contained no token",
+    );
+    expect((scopeBadErr as Error).message).not.toContain(shortMarker);
 
     const { engine: readFail } = makeEngine(() =>
       jsonResponse({ message: `read error ${marker}` }, 403),

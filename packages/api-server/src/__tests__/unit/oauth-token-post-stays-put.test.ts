@@ -92,6 +92,26 @@ describe("a token request", () => {
     expect((failure as Error).message).not.toContain("secret-rt");
   });
 
+  // TEST_SCENARIO: the token endpoint answers 400 with a lowercase code-shaped error that is not a recognized OAuth error code; that value is dropped from the thrown error message so arbitrary lowercase text cannot leak.
+  it("keeps unrecognized lowercase error codes out of the thrown error", async () => {
+    const marker = "secret_custom_code_91";
+    const port = await listen((_req, res) => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: marker }));
+    });
+    const { made, provider } = engineFor(`http://127.0.0.1:${port}/token`);
+
+    const failure = await made
+      .clientCredentials({ provider, audience: "a" })
+      .catch((err: Error) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe(
+      "OAuth token endpoint conn-test: 400",
+    );
+    expect((failure as Error).message).not.toContain(marker);
+  });
+
   // TEST_SCENARIO: the token endpoint answers 200 with Content-Type application/json and malformed JSON containing provider text; the parser error never escapes with that text.
   it("keeps malformed JSON response text out of the thrown error", async () => {
     const marker = "S3CR3T01";

@@ -3,6 +3,19 @@ import { jwtVerify, type JWTVerifyGetKey } from "jose";
 import { err, ok } from "../../../core/result.js";
 import type { ShareIdentityProvider } from "../services/share-auth-service.js";
 
+const RECOGNIZED_JWT_ERROR_CODES = new Set([
+  "ERR_JWS_INVALID",
+  "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+  "ERR_JWT_EXPIRED",
+  "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  "ERR_JWT_INVALID",
+  "ERR_JWKS_NO_MATCHING_KEY",
+  "ERR_JWKS_TIMEOUT",
+  "ERR_JWKS_MULTIPLE_MATCHING_KEYS",
+  "ERR_JOSE_ALG_NOT_ALLOWED",
+  "ERR_JOSE_NOT_SUPPORTED",
+]);
+
 export interface KeycloakShareIdentityConfig {
   keycloakExternalUrl: string;
   keycloakUrl: string;
@@ -83,7 +96,10 @@ export function createKeycloakShareIdentity(
         });
       } catch (e) {
         const code =
-          e instanceof Error && "code" in e && typeof e.code === "string"
+          e instanceof Error &&
+          "code" in e &&
+          typeof e.code === "string" &&
+          RECOGNIZED_JWT_ERROR_CODES.has(e.code)
             ? e.code
             : undefined;
         return err(`id_token verification failed${code ? ` (${code})` : ""}`);

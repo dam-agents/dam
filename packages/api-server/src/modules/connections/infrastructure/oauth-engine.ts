@@ -38,25 +38,91 @@ export class OAuthTokenEndpointError extends Error {
   }
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own error code, kept only when it
- * is shaped like one: a short lower-case identifier. A present value with any
- * other shape becomes the fixed `unrecognized` marker so callers can still
- * tell it apart from an absent code without retaining provider text. */
-const OAUTH_ERROR_CODE_SHAPE = /^[a-z][a-z0-9_.-]{0,63}$/;
-const UNRECOGNIZED_OAUTH_ERROR = "unrecognized";
+/* UNIT_BOUNDARY_DESCRIPTION: the token-endpoint error codes this adapter
+ * recognizes and reports: RFC 6749 codes plus provider codes already
+ * classified for refresh backoff. Any other present `error` value becomes the
+ * fixed `unrecognized` marker for classification only and is never displayed. */
+const RECOGNIZED_OAUTH_ERRORS = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "access_denied",
+  "server_error",
+  "temporarily_unavailable",
+  "bad_refresh_token",
+]);
 
-function oauthErrorCode(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length === 0) return undefined;
-  return OAUTH_ERROR_CODE_SHAPE.test(value) ? value : UNRECOGNIZED_OAUTH_ERROR;
+export const UNRECOGNIZED_OAUTH_ERROR = "unrecognized";
+
+interface ParsedOAuthError {
+  oauthError: string | undefined;
+  reportedError: string | undefined;
+  oauthShapedBody: boolean;
 }
 
-function parseOAuthErrorCode(body: string): string | undefined {
+function parseTokenError(body: string, contentType: string): ParsedOAuthError {
+  const isOAuthCt =
+    contentType.includes("application/json") ||
+    contentType.includes("application/x-www-form-urlencoded");
   try {
-    const json = JSON.parse(body) as { error?: unknown };
-    return oauthErrorCode(json.error);
-  } catch {
-    return oauthErrorCode(new URLSearchParams(body).get("error"));
+    const parsed: unknown = JSON.parse(body);
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed)
+    ) {
+      if (!Object.prototype.hasOwnProperty.call(parsed, "error")) {
+        return {
+          oauthError: undefined,
+          reportedError: undefined,
+          oauthShapedBody: isOAuthCt,
+        };
+      }
+      const raw = (parsed as { error?: unknown }).error;
+      if (typeof raw === "string" && RECOGNIZED_OAUTH_ERRORS.has(raw)) {
+        return {
+          oauthError: raw,
+          reportedError: raw,
+          oauthShapedBody: true,
+        };
+      }
+      return {
+        oauthError: UNRECOGNIZED_OAUTH_ERROR,
+        reportedError: undefined,
+        oauthShapedBody: true,
+      };
+    }
+  } catch {}
+  const formError = new URLSearchParams(body).get("error");
+  if (formError === null) {
+    return {
+      oauthError: undefined,
+      reportedError: undefined,
+      oauthShapedBody: isOAuthCt,
+    };
   }
+  if (formError === "") {
+    return {
+      oauthError: undefined,
+      reportedError: undefined,
+      oauthShapedBody: true,
+    };
+  }
+  if (RECOGNIZED_OAUTH_ERRORS.has(formError)) {
+    return {
+      oauthError: formError,
+      reportedError: formError,
+      oauthShapedBody: true,
+    };
+  }
+  return {
+    oauthError: UNRECOGNIZED_OAUTH_ERROR,
+    reportedError: undefined,
+    oauthShapedBody: true,
+  };
 }
 
 export interface PendingFlow<Ctx = unknown> {
@@ -134,16 +200,15 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
     });
     if (!res.ok) {
       const txt = await res.text();
-      const oauthError = parseOAuthErrorCode(txt);
-      const reportedError =
-        oauthError && oauthError !== UNRECOGNIZED_OAUTH_ERROR
-          ? oauthError
-          : undefined;
       const errCt = res.headers.get("content-type") ?? "";
+      const { oauthError, reportedError, oauthShapedBody } = parseTokenError(
+        txt,
+        errCt,
+      );
       /* UNIT_BOUNDARY_DESCRIPTION: the endpoint's own text stays out of the
        * message, because a token endpoint can echo a token in it and the
-       * message reaches the log and the screen; the status and the OAuth error
-       * code say what happened. */
+       * message reaches the log and the screen; the status and any recognized
+       * OAuth error code say what happened. */
       throw new OAuthTokenEndpointError(
         `OAuth token endpoint ${provider.id}: ${res.status}${
           reportedError ? ` (${reportedError})` : ""
@@ -151,10 +216,7 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
         {
           status: res.status,
           ...(oauthError ? { oauthError } : {}),
-          oauthShapedBody:
-            oauthError !== undefined ||
-            errCt.includes("application/json") ||
-            errCt.includes("application/x-www-form-urlencoded"),
+          oauthShapedBody,
         },
       );
     }
@@ -188,14 +250,21 @@ export function createOAuthEngine(opts: CreateOAuthEngineOptions): OAuthEngine {
       }
     }
     if (!data.access_token) {
-      const error = oauthErrorCode(data.error);
-      const reportedError =
-        error && error !== UNRECOGNIZED_OAUTH_ERROR ? error : undefined;
+      const hasErrorField =
+        Object.prototype.hasOwnProperty.call(data, "error") &&
+        data.error !== undefined;
+      const recognized =
+        typeof data.error === "string" &&
+        RECOGNIZED_OAUTH_ERRORS.has(data.error)
+          ? data.error
+          : undefined;
+      const oauthError =
+        recognized ?? (hasErrorField ? UNRECOGNIZED_OAUTH_ERROR : undefined);
       throw new OAuthTokenEndpointError(
-        `OAuth ${provider.id} rejected the request${reportedError ? ` (${reportedError})` : ""}`,
+        `OAuth ${provider.id} rejected the request${recognized ? ` (${recognized})` : ""}`,
         {
           status: res.status,
-          ...(error ? { oauthError: error } : {}),
+          ...(oauthError ? { oauthError } : {}),
           oauthShapedBody: true,
         },
       );

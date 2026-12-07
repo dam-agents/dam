@@ -72,6 +72,11 @@ type Mode =
   | "revoked-grant-200"
   | "invalid-client"
   | "unrecognized-error"
+  | "unrecognized-lowercase"
+  | "json-empty-error"
+  | "json-null-error"
+  | "json-nonstring-error"
+  | "form-empty-error-plain"
   | "json-no-error"
   | "ok";
 
@@ -94,6 +99,31 @@ const MODE_RESPONSES: Record<Mode, () => Response> = {
       }),
       { status: 400, headers: { "content-type": "application/json" } },
     ),
+  "unrecognized-lowercase": () =>
+    new Response(JSON.stringify({ error: "secret_lowercase_code" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-empty-error": () =>
+    new Response(JSON.stringify({ error: "" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-null-error": () =>
+    new Response(JSON.stringify({ error: null }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-nonstring-error": () =>
+    new Response(JSON.stringify({ error: { detail: "secret-obj-marker" } }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "form-empty-error-plain": () =>
+    new Response("error=", {
+      status: 400,
+      headers: { "content-type": "text/plain" },
+    }),
   "json-no-error": () =>
     new Response(JSON.stringify({ message: "secret-no-error-marker" }), {
       status: 400,
@@ -450,46 +480,60 @@ describe("oauth refresh permanent failures", () => {
     expect(h.written().at(-1)).not.toHaveProperty("refreshFailedAt");
   });
 
-  // TEST_SCENARIO: a token endpoint answers 400 with a present error value that is not shaped like a lower-case OAuth code; the adapter drops the provider text but keeps the distinction from an absent code, so the connection stays retryable instead of being parked as expired.
-  it("keeps a 400 with a non-code-shaped error retryable without leaking its text", async () => {
-    const h = makeLoop();
-    h.setMode("unrecognized-error");
-    h.setClock(0);
+  // TEST_SCENARIO: a token endpoint answers 400 with a present error field whose value is empty, null, non-string, or not a recognized OAuth code; the connection stays retryable and the provider value never reaches the log.
+  it.each([
+    ["unrecognized-error", "secret-refresh-marker"],
+    ["unrecognized-lowercase", "secret_lowercase_code"],
+    ["json-empty-error", ""],
+    ["json-null-error", ""],
+    ["json-nonstring-error", "secret-obj-marker"],
+  ] as const)(
+    "keeps a 400 with present unrecognized error (%s) retryable without leaking its value",
+    async (mode, forbidden) => {
+      const h = makeLoop();
+      h.setMode(mode);
+      h.setClock(0);
 
-    expect(await h.loop.tickOnce()).toEqual({
-      refreshed: 0,
-      failed: 1,
-      skipped: 0,
-    });
-    expect(h.written()).toEqual([]);
-    expect(h.logs().join("\n")).not.toContain("secret-refresh-marker");
+      expect(await h.loop.tickOnce()).toEqual({
+        refreshed: 0,
+        failed: 1,
+        skipped: 0,
+      });
+      expect(h.written()).toEqual([]);
+      if (forbidden) {
+        expect(h.logs().join("\n")).not.toContain(forbidden);
+      }
 
-    expect(await h.loop.tickOnce()).toEqual({
-      refreshed: 0,
-      failed: 0,
-      skipped: 1,
-    });
-  });
+      expect(await h.loop.tickOnce()).toEqual({
+        refreshed: 0,
+        failed: 0,
+        skipped: 1,
+      });
+    },
+  );
 
-  // TEST_SCENARIO: a JSON 400 with no error field at all stays classified as a permanent rejection, parking the connection out of the due set.
-  it("marks a JSON 400 with no error field as permanent", async () => {
-    const h = makeLoop();
-    h.setMode("json-no-error");
-    h.setClock(5_000);
+  // TEST_SCENARIO: a JSON 400 with no error field at all, or a plain-text 400 carrying an empty `error=` form field (pre-#7244 behavior), stays classified as a permanent rejection, parking the connection out of the due set.
+  it.each(["json-no-error", "form-empty-error-plain"] as const)(
+    "marks a 400 (%s) as permanent",
+    async (mode) => {
+      const h = makeLoop();
+      h.setMode(mode);
+      h.setClock(5_000);
 
-    expect(await h.loop.tickOnce()).toEqual({
-      refreshed: 0,
-      failed: 1,
-      skipped: 0,
-    });
-    expect(h.written().at(-1)).toMatchObject({ refreshFailedAt: 5 });
-    expect(h.logs().join("\n")).not.toContain("secret-no-error-marker");
+      expect(await h.loop.tickOnce()).toEqual({
+        refreshed: 0,
+        failed: 1,
+        skipped: 0,
+      });
+      expect(h.written().at(-1)).toMatchObject({ refreshFailedAt: 5 });
+      expect(h.logs().join("\n")).not.toContain("secret-no-error-marker");
 
-    expect(await h.loop.tickOnce()).toEqual({
-      refreshed: 0,
-      failed: 0,
-      skipped: 0,
-    });
-    expect(h.fetchCount()).toBe(1);
-  });
+      expect(await h.loop.tickOnce()).toEqual({
+        refreshed: 0,
+        failed: 0,
+        skipped: 0,
+      });
+      expect(h.fetchCount()).toBe(1);
+    },
+  );
 });
