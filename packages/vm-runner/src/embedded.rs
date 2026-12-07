@@ -230,7 +230,7 @@ impl Runtime for Smolvm {
             let allowed_cidrs = allowed_cidrs(desired)?;
             record_gateway_host_port(id, desired)?;
             let resolver = guest_resolver(desired)?;
-            let image_env = recorded_image_env(record.image.as_deref());
+            let image_env = recorded_image_env(record.image.as_deref()).ok().flatten();
             let relaunch = image
                 .map(|(image, launch)| {
                     anyhow::Ok((resolved_image(image)?, workload(desired, launch)?))
@@ -383,14 +383,23 @@ impl Runtime for Smolvm {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find.
+    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. Only a directory that is not there is absent. One that cannot be looked up for another reason is an error, never absent: an absent tree makes the wake resolve the image's tag again, and a tag moved to another root generation would clear the machine's kept root.
     fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        Ok(self
+        let Some(dir) = self
             .existing(id)?
             .image
             .as_deref()
             .and_then(packed_layers_dir_for_ref)
-            .is_none_or(|dir| dir.is_dir()))
+        else {
+            return Ok(true);
+        };
+        match std::fs::metadata(&dir) {
+            Ok(found) => Ok(found.is_dir()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => {
+                Err(e).with_context(|| format!("looking up the image tree {}", dir.display()))
+            }
+        }
     }
 
     fn console_tail(&self, id: &str) -> String {
@@ -638,14 +647,15 @@ fn write_boot_image(record: &VmRecord) -> anyhow::Result<()> {
         return Ok(());
     };
     let path = Path::new(share).join(crate::share::IMAGE_FILE);
-    let written = match record.image.as_deref() {
-        Some(image) => crate::files::write(
+    let identity = record
+        .image
+        .as_deref()
+        .map(|image| image_identity(image, recorded_image_env(Some(image))?.as_deref()))
+        .transpose()?;
+    let written = match identity {
+        Some(identity) => crate::files::write(
             &path,
-            format!(
-                "{}\n",
-                image_identity(image, recorded_image_env(Some(image)).as_deref())
-            )
-            .as_bytes(),
+            format!("{identity}\n").as_bytes(),
             crate::share::CA_MODE,
         ),
         None => std::fs::remove_file(&path).or_else(|e| match e.kind() {
@@ -693,8 +703,8 @@ fn write_boot_unpacked_as(record: &VmRecord) -> anyhow::Result<()> {
     written.with_context(|| format!("recording who unpacked the image in {}", path.display()))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the one line that names a machine's root to platform-init, which keeps the root while the line stays the same. An image that declares its root generation in its own env (ROOT_GENERATION_ENV) is named by that key alone, so a new image of the same key keeps what the agent wrote outside HOME, and any other key, an extending image's included, starts an empty root. The key is compared whole and never parsed. Any other image is named exactly: the record's image, and for a `local-dir:` or `local:` reference also the inode and mtime of the host directory a start maps it to. A cached tree is staged by renaming a new directory over the old one, so a tag rebuilt under the same name, such as platform-default:latest, is a new directory and so a new image. A directory the start cannot find adds nothing, and the start then fails on it anyway. Only the image's env is read, never the spec's.
-fn image_identity(image: &str, image_env: Option<&[String]>) -> String {
+// UNIT_BOUNDARY_DESCRIPTION: the one line that names a machine's root to platform-init, which keeps the root while the line stays the same. An image that declares its root generation in its own env (ROOT_GENERATION_ENV) is named by that key alone, so a new image of the same key keeps what the agent wrote outside HOME, and any other key, an extending image's included, starts an empty root. The key is compared whole and never parsed. Any other image is named exactly: the record's image, and for a `local-dir:` or `local:` reference also the inode and mtime of the host directory a start maps it to. A cached tree is staged by renaming a new directory over the old one, so a tag rebuilt under the same name, such as platform-default:latest, is a new directory and so a new image. A directory the start cannot find adds nothing, and the start then fails on it anyway; one it cannot stat for another reason fails the start here, since naming it without its inode would clear the kept root. Only the image's env is read, never the spec's.
+fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<String> {
     use std::os::unix::fs::MetadataExt;
     let generation = image_env
         .unwrap_or_default()
@@ -703,24 +713,32 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> String {
         .find_map(|var| var.strip_prefix(ROOT_GENERATION_ENV)?.strip_prefix('='))
         .filter(|key| !key.trim().is_empty());
     if let Some(generation) = generation {
-        return format!("root-generation {generation}");
+        return Ok(format!("root-generation {generation}"));
     }
-    match packed_layers_dir_for_ref(image).and_then(|dir| std::fs::metadata(dir).ok()) {
-        Some(dir) => format!(
-            "{image} {} {}.{:09}",
-            dir.ino(),
-            dir.mtime(),
-            dir.mtime_nsec()
-        ),
-        None => image.to_string(),
-    }
+    let Some(dir) = packed_layers_dir_for_ref(image) else {
+        return Ok(image.to_string());
+    };
+    let dir = match std::fs::metadata(&dir) {
+        Ok(found) => found,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(image.to_string()),
+        Err(e) => {
+            return Err(e).with_context(|| format!("reading the image tree {}", dir.display()))
+        }
+    };
+    Ok(format!(
+        "{image} {} {}.{:09}",
+        dir.ino(),
+        dir.mtime(),
+        dir.mtime_nsec()
+    ))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside.
-fn recorded_image_env(image: Option<&str>) -> Option<Vec<String>> {
-    image
-        .and_then(packed_layers_dir_for_ref)
-        .and_then(|rootfs| image_env_beside(&rootfs))
+fn recorded_image_env(image: Option<&str>) -> anyhow::Result<Option<Vec<String>>> {
+    match image.and_then(packed_layers_dir_for_ref) {
+        Some(rootfs) => image_env_beside(&rootfs),
+        None => Ok(None),
+    }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the image env var that names which root generation an image boots, as a key its build changes on a change that breaks what an older image's root kept: a new base distribution release, or a file the image changes that an agent's writes would hide. The default image's key is one segment, such as `default-1`, and an image built on another appends its own, such as `default-1/gepa-1`, so the key names the image's lineage. Images of one key keep each other's root. It replaces PLATFORM_ROOT_COMPAT, whose roots hold the boot's writes to /etc/passwd and the trust store, so no root kept under that one is kept again.
@@ -1176,8 +1194,11 @@ mod tests {
                 "{}\n",
                 image_identity(
                     record.image.as_deref().unwrap(),
-                    recorded_image_env(record.image.as_deref()).as_deref()
+                    recorded_image_env(record.image.as_deref())
+                        .unwrap()
+                        .as_deref()
                 )
+                .unwrap()
             ),
             "a start must name the image it boots to platform-init"
         );
@@ -1186,15 +1207,18 @@ mod tests {
     // TEST_SCENARIO: platform-init keeps a machine's root while the image line stays the same, so the line must change whenever the image does. A registry reference is its own name. A cached tree keeps its path when a tag such as platform-default:latest is staged again, but the new tree is a new directory renamed over the old one, and its inode tells them apart.
     #[test]
     fn an_image_staged_again_under_its_name_is_a_new_image() {
-        assert_eq!(image_identity("quay.io/x/vm:1", None), "quay.io/x/vm:1");
+        assert_eq!(
+            image_identity("quay.io/x/vm:1", None).unwrap(),
+            "quay.io/x/vm:1"
+        );
         let dir = crate::testdir::TempDir::new("identity");
         let tree = dir.path().join("rootfs");
         fs::create_dir(&tree).unwrap();
         let image = format!("local-dir:{}", tree.display());
-        let first = image_identity(&image, None);
+        let first = image_identity(&image, None).unwrap();
         assert!(first.starts_with(&format!("{image} ")), "{first}");
         assert_eq!(
-            image_identity(&image, None),
+            image_identity(&image, None).unwrap(),
             first,
             "an unchanged tree is the same image"
         );
@@ -1202,7 +1226,7 @@ mod tests {
         let staged = dir.path().join("rootfs.new");
         fs::create_dir(&staged).unwrap();
         fs::rename(&staged, &tree).unwrap();
-        assert_ne!(image_identity(&image, None), first);
+        assert_ne!(image_identity(&image, None).unwrap(), first);
     }
 
     // TEST_SCENARIO: an image that declares its root generation is named by that key alone, so the next image of the same key keeps the machine's root. Any other key starts an empty one: a bumped key, an image that extends the default one and appends its segment, and the old integer generation, whose roots hold the boot's writes. An empty key declares nothing, and the image is named exactly, as one with no declaration is.
@@ -1214,30 +1238,119 @@ mod tests {
                 "PATH=/usr/bin".to_string(),
             ]
         };
-        let one = image_identity("quay.io/x/default:1", Some(&gen("default-1")));
+        let one = image_identity("quay.io/x/default:1", Some(&gen("default-1"))).unwrap();
         assert_eq!(one, "root-generation default-1");
         assert_eq!(
             one,
-            image_identity("quay.io/x/default:2", Some(&gen("default-1")))
+            image_identity("quay.io/x/default:2", Some(&gen("default-1"))).unwrap()
         );
         for other in [
-            image_identity("quay.io/x/default:3", Some(&gen("default-2"))),
-            image_identity("quay.io/x/gepa:1", Some(&gen("default-1/gepa-1"))),
+            image_identity("quay.io/x/default:3", Some(&gen("default-2"))).unwrap(),
+            image_identity("quay.io/x/gepa:1", Some(&gen("default-1/gepa-1"))).unwrap(),
             image_identity(
                 "quay.io/x/default:1",
                 Some(&["PLATFORM_ROOT_COMPAT=1".to_string()]),
-            ),
+            )
+            .unwrap(),
         ] {
             assert_ne!(one, other);
         }
         assert_eq!(
-            image_identity("quay.io/x/custom:1", Some(&gen(""))),
+            image_identity("quay.io/x/custom:1", Some(&gen(""))).unwrap(),
             "quay.io/x/custom:1"
         );
         assert_eq!(
-            image_identity("quay.io/x/custom:1", Some(&["PATH=/usr/bin".to_string()])),
+            image_identity("quay.io/x/custom:1", Some(&["PATH=/usr/bin".to_string()])).unwrap(),
             "quay.io/x/custom:1"
         );
+    }
+
+    // TEST_SCENARIO: a wake names the machine's root generation from the launch record beside the image's tree. A record the runner cannot read or parse must fail the start before the share is written: naming the image without its generation would make platform-init clear the kept root. Once the record reads again, the next start names the same generation, so the root is kept. A tree with no record is named exactly, as before. A tree the runner cannot stat for a reason other than its absence fails the same way, since its name without its inode is another image, and it is not reported absent either, since an absent tree has the wake resolve the tag again.
+    #[test]
+    fn a_start_that_cannot_read_the_images_generation_names_nothing() {
+        let home = Home::new("unreadable-launch");
+        let share = home.path.join("share");
+        let entry = home.path.join("images/quay.io_x_default_1");
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
+        fs::write(&launch_file, &declared).unwrap();
+        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n"
+        );
+
+        fs::write(&launch_file, b"{not json").unwrap();
+        let unparsable = format!("{:#}", smolvm.start("m1", 1024, 1024).unwrap_err());
+        fs::remove_file(&launch_file).unwrap();
+        fs::create_dir(&launch_file).unwrap();
+        let unreadable = format!("{:#}", smolvm.start("m1", 1024, 1024).unwrap_err());
+        for err in [unparsable, unreadable] {
+            assert!(err.contains("launch record"), "{err}");
+            assert_eq!(
+                fs::read_to_string(&named).unwrap(),
+                "root-generation default-1\n",
+                "a start that cannot read the generation must leave the share as it was"
+            );
+        }
+
+        fs::remove_dir(&launch_file).unwrap();
+        fs::write(&launch_file, &declared).unwrap();
+        fs::remove_file(&named).unwrap();
+        if let Err(e) = smolvm.start("m1", 1024, 1024) {
+            assert!(!format!("{e:#}").contains("launch record"), "{e:#}");
+        }
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "once the record reads again, the kept root is named as before"
+        );
+
+        fs::remove_file(&launch_file).unwrap();
+        let _ = smolvm.start("m1", 1024, 1024);
+        let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
+        let exact = fs::read_to_string(&named).unwrap();
+        assert!(exact.starts_with(&format!("{image} ")), "{exact}");
+        assert_eq!(
+            exact,
+            format!("{}\n", image_identity(&image, None).unwrap())
+        );
+
+        let file = home.path.join("file");
+        fs::write(&file, b"").unwrap();
+        let unstatable = format!("local-dir:{}", file.join("rootfs").display());
+        assert!(image_identity(&unstatable, None).is_err());
+        let missing = format!("local-dir:{}", home.path.join("gone").display());
+        assert_eq!(image_identity(&missing, None).unwrap(), missing);
+
+        let aside = home.path.join("aside");
+        fs::rename(&entry, &aside).unwrap();
+        fs::write(&entry, b"").unwrap();
+        assert!(
+            smolvm.image_present("m1").is_err(),
+            "a tree that cannot be looked up must not read as absent"
+        );
+        fs::remove_file(&entry).unwrap();
+        assert!(!smolvm.image_present("m1").unwrap());
+        fs::rename(&aside, &entry).unwrap();
+        assert!(smolvm.image_present("m1").unwrap());
     }
 
     // TEST_SCENARIO: a runner outside the cluster reaches the machine's gateway on its own loopback. Allowing the gateway address would open every loopback port, so the record denies every range and the VMM is told the one port it maps; an update that drops the port drops the mapping too, and the machine is back on its allowlist.

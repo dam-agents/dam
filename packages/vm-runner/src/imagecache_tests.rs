@@ -733,7 +733,7 @@ fn an_evicted_entry_leaves_its_name_in_one_step() {
     assert_eq!(scratch_trees(&reopened), 0, "a half-deleted tree survived");
 }
 
-// TEST_SCENARIO: a tree with no launch record beside it is not an entry anyone may boot — what an older writer that died mid-eviction left, or anything else incomplete. A fetch of its digest puts a whole new tree in its place rather than leaving the stale one to be served, and none of the stale tree's files survive.
+// TEST_SCENARIO: a tree with no launch record beside it, or whose rootfs is no directory, is not an entry anyone may boot — what an older writer that died mid-eviction left, or anything else incomplete. A fetch of its digest puts a whole new tree in its place rather than leaving the stale one to be served, and none of the stale tree's files survive.
 #[test]
 fn a_fetch_replaces_an_incomplete_tree_under_its_name() {
     let f = Fixture::new("replace", PUBLIC_CRANE);
@@ -757,6 +757,17 @@ fn a_fetch_replaces_an_incomplete_tree_under_its_name() {
     let lookup = cache.resolve(&format!("quay.io/x/vm@{truncated}"), &[]);
     assert!(lookup.fetched.is_some_and(|f| f.ok));
     assert!(read_launch(&entry).unwrap().is_some());
+
+    let rootless = resolved(cache.resolve(IMAGE, &[])).digest;
+    let entry = cache.digest_entry(&rootless);
+    fs::remove_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    fs::write(entry.join(ROOTFS_DIR), "not a tree").unwrap();
+    let lookup = cache.resolve(IMAGE, &[]);
+    assert!(
+        lookup.fetched.is_some_and(|f| f.ok),
+        "a tree whose rootfs is a file was served"
+    );
+    assert!(entry.join(ROOTFS_DIR).join("hello").exists());
 }
 
 // TEST_SCENARIO: anyone can name a digest under a registry of their own that answers every manifest read. A private tree must not be served, or marked public, because a caller's own repository claims to hold its digest: access is checked against the repositories the tree was fetched from. A caller naming the digest elsewhere proves its access by fetching the digest from there, which a registry that lacks the bytes cannot answer; one that holds them joins the tree's origins, so that caller reuses the tree from then on without fetching it again.
@@ -829,6 +840,88 @@ fn fetches_under_way_count_against_the_ceiling() {
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
     assert!(first.join().unwrap());
     assert_eq!(locked(&cache.memory).in_flight, 0);
+}
+
+// TEST_SCENARIO: a tree that lost its rootfs is not the weight it once had: what is left of its digest directory is a few bytes, and the repair is admitted against that rather than against the image the entry used to hold. The tree that comes back is published at the size it measured, so the cache does not go on believing it holds the old one.
+#[test]
+fn a_tree_that_lost_its_rootfs_is_weighed_by_what_is_left_of_it() {
+    let f = Fixture::new("repair-weighed", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("size"), (15u64 << 20).to_string()).unwrap();
+    let cache = f.cache(|c| {
+        c.budget = 64 << 20;
+        c.fetch_ceiling = node_fetch_ceiling(64 << 20);
+    });
+    let digest = digest_of(&cache, IMAGE);
+    let entry = cache.digest_entry(&digest);
+    fs::remove_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    weigh(&cache, &digest, 60 << 20);
+
+    let repaired = cache.resolve(IMAGE, &[]);
+    assert!(
+        repaired.fetched.is_some_and(|fetched| fetched.ok),
+        "a repair was refused for the room the tree it replaces once took"
+    );
+    assert!(entry.join(ROOTFS_DIR).join("hello").exists());
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(crate::cache::dir_size(&entry)),
+        "the repaired tree was published at the old tree's weight"
+    );
+}
+
+// TEST_SCENARIO: a damaged entry the cache weighed while it was a few bytes is published, once a fetch repairs it, at the size of the tree that came back, so the cache does not go on undercounting it and admit later fetches into room the repaired tree already takes.
+#[test]
+fn a_repaired_tree_is_weighed_at_the_size_it_came_back_at() {
+    let f = Fixture::new("repair-grown", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    let digest = digest_of(&cache, IMAGE);
+    let entry = cache.digest_entry(&digest);
+    fs::remove_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    fs::write(entry.join(ROOTFS_DIR), "not a tree").unwrap();
+    weigh(&cache, &digest, 1);
+
+    let repaired = cache.resolve(IMAGE, &[]);
+    assert!(repaired.fetched.is_some_and(|fetched| fetched.ok));
+    assert!(entry.join(ROOTFS_DIR).join("hello").exists());
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(crate::cache::dir_size(&entry)),
+        "the repaired tree kept the weight of the damaged one"
+    );
+}
+
+// TEST_SCENARIO: a caller that proves its access through another repository joins that repository to the entry's origins, and the tree that stays is the one already there: the copy this fetch unpacked is dropped, so what the cache charges the entry is the retained tree's weight, not the weight of a copy nothing boots. A repository that answers a digest with a smaller tree than the one it claims must not weigh in a tree it never installed.
+#[test]
+fn an_origin_merge_keeps_the_retained_trees_weight() {
+    let f = Fixture::new("origin-weighed", ORIGIN_CRANE);
+    let cache = f.cache(|c| c.budget = 64 << 20);
+    let digest = resolved(cache.resolve(IMAGE, &[CREDENTIAL.to_string()])).digest;
+    let entry = cache.digest_entry(&digest);
+    weigh(&cache, &digest, 7 << 20);
+
+    let proven = cache.resolve(&format!("mirror.io/x/vm@{digest}"), &[OTHER.to_string()]);
+    assert!(proven.fetched.is_some_and(|fetched| fetched.ok));
+    assert!(
+        read_origin(&entry)
+            .unwrap()
+            .repositories
+            .contains("mirror.io/x/vm"),
+        "the merged tree kept no record of the repository that proved its access"
+    );
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(7 << 20),
+        "a merged entry was charged for the copy the fetch dropped"
+    );
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: puts an entry of `bytes` under `digest` into what the cache has weighed, with no tree behind it, so a test sets what the cache holds without unpacking that much.

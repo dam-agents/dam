@@ -97,18 +97,32 @@ pub fn machine_ids(state_dir: &Path) -> std::io::Result<BTreeSet<String>> {
 
 // UNIT_BOUNDARY_DESCRIPTION: the spec a machine was created with, or nothing — unreadable, unparseable and untrustworthy are one answer here, because every caller does the same thing with them. The image is checked on the way out rather than only on the way in: this file is read back by a later process, and a reference that could name a path outside the cache is refused however it got there.
 pub fn read_spec(state_dir: &Path, id: &str) -> Option<MachineSpec> {
-    let body = fs::read(machine_dir(state_dir, id)?.join(SPEC_FILE)).ok()?;
-    let StoredSpec { schema, spec } = serde_json::from_slice(&body).ok()?;
+    read_applied_spec(state_dir, id).ok().flatten()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: read_spec for a wake, which resolves the image's tag again when it finds no applied spec. A spec that is not there, cannot be parsed or is not trusted is still nothing. A spec the disk fails to read is an error: it may name the image the machine's tree holds, and a tag resolved again may name another root generation, which clears the machine's kept root.
+pub fn read_applied_spec(state_dir: &Path, id: &str) -> std::io::Result<Option<MachineSpec>> {
+    let Some(dir) = machine_dir(state_dir, id) else {
+        return Ok(None);
+    };
+    let body = match fs::read(dir.join(SPEC_FILE)) {
+        Ok(body) => body,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Ok(StoredSpec { schema, spec }) = serde_json::from_slice(&body) else {
+        return Ok(None);
+    };
     if schema != SPEC_SCHEMA {
-        return None;
+        return Ok(None);
     }
     if !spec.image.is_empty() && !is_image_ref(&spec.image) {
-        return None;
+        return Ok(None);
     }
     if spec.image.contains("..") {
-        return None;
+        return Ok(None);
     }
-    Some(spec)
+    Ok(Some(spec))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether a reference is one a cache entry can be named after. Hand-written to the pattern `^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}$`. The `..` a caller might hide in a reference is refused separately, by the reader, because this pattern admits the dots a tag legitimately carries.

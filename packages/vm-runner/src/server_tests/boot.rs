@@ -209,6 +209,113 @@ async fn a_stopped_machine_whose_tree_is_gone_resolves_its_image_again() {
     );
 }
 
+// TEST_SCENARIO: a cache tree whose rootfs became a file, its launch record still beside it, is not the tree a machine boots: smolvm would read the file as an image archive, and the image record a start writes would name that archive instead of the image's root generation. A wake resolves the image again, the cache fetches the tree again rather than serving the broken entry, and the machine's record names a rootfs that is a directory.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_machine_whose_rootfs_is_a_file_fetches_its_tree_again() {
+    let h = Harness::new("rootfs-file");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let rootfs = h.entry("m1").join(ROOTFS_DIR);
+    let exports = h.crane_log("export");
+    fs::remove_dir_all(&rootfs).unwrap();
+    fs::write(&rootfs, b"not a tree").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        h.crane_log("export") > exports,
+        "the cache served the broken entry"
+    );
+    assert!(rootfs.is_dir(), "the tree was not unpacked again");
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(rootfs),
+        "the record does not name the fetched tree"
+    );
+}
+
+// TEST_SCENARIO: only a tree that is not there makes a wake resolve the image again. A tree the runner cannot look up for another reason stops the wake before the tag is resolved and before the machine is updated or started: the tag may have moved to an image of another root generation, and booting that one would clear the machine's kept root although its own tree was never evicted. Once the tree can be looked up again, the wake boots it without resolving the tag.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tree_that_cannot_be_looked_up_stops_the_wake_before_the_tag_is_resolved() {
+    let h = Harness::new("unreadable-tree");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let tree = h.entry("m1");
+    let aside = tree.with_extension("aside");
+    fs::rename(&tree, &aside).unwrap();
+    fs::write(&tree, b"").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_ne!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        status.message.contains("looking up the image tree"),
+        "the wake did not stop on the failed lookup: {status:?}"
+    );
+    assert_eq!(h.fake.calls(), ["create m1", "start m1", "stop m1"]);
+
+    fs::remove_file(&tree).unwrap();
+    fs::rename(&aside, &tree).unwrap();
+    wakes_on_its_own_tree(&h).await;
+}
+
+// TEST_SCENARIO: a machine's applied spec decides whether a wake boots the tree the machine holds or resolves the tag again, which it does when no spec is there or the spec cannot be parsed. A spec the disk fails to read is neither: the wake stops before the tag is resolved and before the machine is updated or started, since the tag may have moved to an image of another root generation. Once the spec reads again, the wake boots the machine's own tree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spec_that_cannot_be_read_stops_the_wake_before_the_tag_is_resolved() {
+    let h = Harness::new("spec-read-error");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let applied = h.dir.join("machines/m1/spec.json");
+    let body = fs::read(&applied).unwrap();
+    fs::remove_file(&applied).unwrap();
+    fs::create_dir(&applied).unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_ne!(status.state, STATE_RUNNING, "{status:?}");
+    assert!(
+        status
+            .message
+            .contains("reading the machine's applied spec"),
+        "the wake did not stop on the unreadable spec: {status:?}"
+    );
+    assert_eq!(h.fake.calls(), ["create m1", "start m1", "stop m1"]);
+
+    fs::remove_dir(&applied).unwrap();
+    fs::write(&applied, &body).unwrap();
+    wakes_on_its_own_tree(&h).await;
+
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::write(&applied, b"{not json").unwrap();
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(h.entry("m1").join(ROOTFS_DIR)),
+        "a spec that cannot be parsed no longer resolves the image again"
+    );
+}
+
+async fn wakes_on_its_own_tree(h: &Harness) {
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
+    assert_eq!(h.fake.calls().last().map(String::as_str), Some("start m1"));
+    assert_eq!(
+        h.fake.last_update().image,
+        None,
+        "the wake resolved the tag and moved the machine off its tree"
+    );
+}
+
 // TEST_SCENARIO: a new revision restarts the running machine in place — stop, update, start — keeping its disk. A spec that has not changed does nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_shape_restarts_the_machine_in_place() {
