@@ -4,7 +4,7 @@ import {
   readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
-import { sessionPinKeySchema } from "./schemas.js";
+import { sessionPinKeySchema, sessionPinOrderInputSchema } from "./schemas.js";
 
 export const sessionPinsRouter = t.router({
   list: readOwnerProcedure
@@ -18,4 +18,8 @@ export const sessionPinsRouter = t.router({
   unpin: browserOnlyProcedure
     .input(sessionPinKeySchema)
     .mutation(({ ctx, input }) => ctx.sessionPins.unpin(input)),
+
+  setOrder: browserOnlyProcedure
+    .input(sessionPinOrderInputSchema)
+    .mutation(({ ctx, input }) => ctx.sessionPins.setOrder(input)),
 });

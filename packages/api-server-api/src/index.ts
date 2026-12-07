@@ -553,6 +553,7 @@ export type {
   SessionPin,
   SessionPinKey,
   SessionPinList,
+  SessionPinOrderInput,
   SessionPinsService,
 } from "./modules/session-pins/types.js";
 export { SESSION_PINS_MAX } from "./modules/session-pins/schemas.js";

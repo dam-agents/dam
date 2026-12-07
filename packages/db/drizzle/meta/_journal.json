@@ -50,6 +50,13 @@
       "when": 1796388546482,
       "tag": "0006_drop_public_image_urls",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796651677684,
+      "tag": "0007_session_pin_position",
+      "breakpoints": true
     }
   ]
 }

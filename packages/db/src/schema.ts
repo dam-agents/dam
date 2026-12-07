@@ -1423,6 +1423,7 @@ export const sessionPins = pgTable(
     pinnedAt: timestamp("pinned_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    position: integer("position"),
   },
   (table) => [
     primaryKey({ columns: [table.owner, table.agentId, table.sessionId] }),

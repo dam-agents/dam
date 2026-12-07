@@ -98,7 +98,15 @@ export function useSessionPinActions(): {
       void patchPins((pins) =>
         pins.some((p) => samePin(p, key))
           ? pins
-          : [{ ...key, pinnedAt: new Date().toISOString(), item }, ...pins],
+          : [
+              {
+                ...key,
+                pinnedAt: new Date().toISOString(),
+                position: pins.filter((p) => p.agentId === key.agentId).length,
+                item,
+              },
+              ...pins,
+            ],
       );
       pin.mutate(key);
     },
