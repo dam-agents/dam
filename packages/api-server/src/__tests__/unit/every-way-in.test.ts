@@ -265,6 +265,8 @@ const NO_CREDENTIAL: Record<string, string> = {
     "where a provider sends a person back; the state in the address names a flow a signed-in person started",
   "GET /api/slack/oauth/callback":
     "where the sign-in sends a person back who links a Slack identity; the state names a flow that person started in Slack",
+  "POST /api/slack/oauth/link/confirm":
+    "where the person who signed in to link a Slack identity confirms or cancels it; the token in the form and a cookie the callback set name that flow in that browser",
   "GET /api/slack/install/callback":
     "where Slack sends an installer back; the state names an install a person with the installer role started",
   "GET /api/telegram/oauth/callback":

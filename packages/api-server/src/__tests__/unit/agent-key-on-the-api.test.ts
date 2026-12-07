@@ -58,6 +58,7 @@ const SERVICES = [
   "terms",
   "usage",
   "telemetry",
+  "metrics",
 ] as const;
 
 function contextOf(user: UserIdentity, seen: UserIdentity[]): ApiContext {
@@ -253,18 +254,18 @@ describe("a key that holds actions on its Agent and on its sub-agents", () => {
     });
   });
 
-  // TEST_SCENARIO: a read that may name an Agent and names none runs bound to the Agents the key holds the action on, as a list across Agents does. A key that holds the action on its own Agent and its sub-agents reads the logs of both, and one that holds it nowhere is refused.
+  // TEST_SCENARIO: a read that may name an Agent and names none runs bound to the Agents the key holds the action on, as a list across Agents does. A key that holds the action on its own Agent and its sub-agents reads the metrics of both, and one that holds it nowhere is refused.
   it("reads across the Agents it holds the action on when the input names none", async () => {
     const reads = keyOfAgentA({
-      itself: ["telemetry:read"],
-      subAgents: ["telemetry:read"],
+      itself: ["metrics:read"],
+      subAgents: ["metrics:read"],
     });
-    expect(await call(reads, "telemetry.logs", {})).toEqual({
+    expect(await call(reads, "metrics.overview", {})).toEqual({
       refused: null,
       boundTo: [["agent-a", "sub-1"]],
     });
-    expect(await call(key, "telemetry.logs", {})).toEqual({
-      refused: "This agent's key does not hold telemetry:read.",
+    expect(await call(key, "metrics.overview", {})).toEqual({
+      refused: "This agent's key does not hold metrics:read.",
       boundTo: [],
     });
   });
