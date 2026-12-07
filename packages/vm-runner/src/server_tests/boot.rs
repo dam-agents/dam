@@ -502,65 +502,91 @@ async fn a_pinned_wake_resolves_its_pin_when_its_old_tree_is_gone() {
     );
 }
 
-// TEST_SCENARIO: a repository at the reference limit boots, so its entry must be repairable too. The repair names the repository its spec asks and the digest the entry was to the cache, rather than a reference that appends the digest to that repository and passes the length a reference may carry. The machine stays on its digest and its tag is never resolved.
+// TEST_SCENARIO: a pin whose own entry lost its launch record is repaired under that digest, as an unpinned image is: asking the registry for the pin again would pass a staged archive of the same name first, and that archive refuses every wake without ever asking a healthy cache for the entry it holds.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_wake_repairs_a_repository_at_the_reference_limit() {
-    let h = Harness::new("repair-long");
+async fn a_pinned_wake_repairs_its_own_entry_rather_than_asking_for_the_pin() {
+    let h = Harness::new("pin-repair");
+    let digest = format!("sha256:{}", "c".repeat(64));
     let mut asked = spec(true);
-    asked.image = format!("quay.io/{}:v1", "l".repeat(176));
+    asked.image = format!("quay.io/x/vm@{digest}");
     h.server.put("m1", asked.clone()).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     let mut down = asked.clone();
     down.running = false;
     h.server.put("m1", down).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
-    let h = h.hand_off(|_| {}).await;
+    let entry = digest_path(&h.dir.join("images"), &digest);
+    fs::write(
+        archive_path(&h.dir.join("images"), &asked.image),
+        b"a docker save archive",
+    )
+    .unwrap();
+    fs::remove_file(entry.join(LAUNCH_FILE)).unwrap();
     fs::write(h.dir.join("crane.log"), "").unwrap();
-    fs::remove_file(digest_path(&h.dir.join("images"), &digest).join(LAUNCH_FILE)).unwrap();
-    fs::write(h.dir.join("moved"), "moved").unwrap();
 
     h.server.put("m1", asked).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        entry.join(LAUNCH_FILE).exists(),
+        "the wake asked for the pin instead of repairing the entry it holds"
+    );
     assert_eq!(
         fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
-        digest,
-        "the repair was refused, so the wake moved the machine off its digest"
-    );
-    assert_eq!(
-        h.crane_log("digest"),
-        0,
-        "the wake resolved the tag instead of the digest its entry recorded"
-    );
-    assert!(
-        digest_path(&h.dir.join("images"), &digest)
-            .join(LAUNCH_FILE)
-            .exists(),
-        "the wake reused the entry it found incomplete instead of repairing it"
+        digest
     );
 }
 
-// TEST_SCENARIO: an update stopped between its record and its spec leaves a spec pinned to A while the record boots B, and B's launch record may be the very file a disk fails on. A pin is matched against the digest of the entry the record names, so the wake asks for A without reading B's record, and its update reads no record of the image it replaces either: the failure stays with the tree the wake actually reuses.
+// TEST_SCENARIO: a reference that names a digest this runner cannot key an entry by is never reused from the tree it happened to boot: the machine's record may boot another image after an interrupted update, and the name alone says nothing. It is resolved again, and the cache being unreachable leaves it refused rather than booting what is there.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pinned_wake_resolves_its_pin_past_an_unreadable_old_entry() {
-    let h = Harness::new("pin-past-unreadable");
+async fn a_wake_never_reuses_a_tree_for_a_digest_it_cannot_key_by() {
+    let h = Harness::new("pin-unsupported");
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     h.server.put("m1", spec(false)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    let launch = h.entry("m1").join(LAUNCH_FILE);
-    fs::remove_file(&launch).unwrap();
-    fs::create_dir(&launch).unwrap();
 
-    let digest = format!("sha256:{}", "f".repeat(64));
+    let before = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let mut asked = spec(true);
+    asked.image = format!("quay.io/x/vm@sha512:{}", "d".repeat(128));
+    write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
+    assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_ne!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        before,
+        "the wake reused the tree it booted for a reference it cannot key by"
+    );
+}
+
+// TEST_SCENARIO: a pin is ruled out by the digest the record's path names, before the cache root is looked at: an old cache root whose ancestor became a file cannot resolve, and a tree of another digest is not the pin whatever that lookup would say. The pin is fetched, not refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_wake_is_not_blocked_by_an_unresolvable_old_root() {
+    let h = Harness::new("pin-root-broken");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    let broken = h.dir.join("broken");
+    let entry = broken
+        .join("old")
+        .join(format!("sha256_{}", "a".repeat(64)));
+    let tree = entry.join(ROOTFS_DIR);
+    fs::create_dir_all(&tree).unwrap();
+    locked(&h.fake.images).insert("m1".to_string(), tree.to_string_lossy().into_owned());
+    fs::remove_dir_all(&broken).unwrap();
+    fs::write(&broken, b"not a directory").unwrap();
+
+    let digest = format!("sha256:{}", "e".repeat(64));
     let mut asked = spec(true);
     asked.image = format!("quay.io/x/vm@{digest}");
     write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
     assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    let woken = h.settle("m1").await;
     assert_eq!(
-        h.settle("m1").await.state,
-        STATE_RUNNING,
-        "the record of the image the spec does not name held the wake back"
+        woken.state, STATE_RUNNING,
+        "an old cache root that cannot be resolved stopped the pin from being fetched: {woken:?}"
     );
     assert_eq!(
         h.fake.last_update().image.map(PathBuf::from),

@@ -1730,9 +1730,7 @@ impl Server {
         {
             match self.runtime.image_tree(id)? {
                 Some(ImageTree::Whole(_)) => None,
-                Some(ImageTree::Incomplete { digest, .. })
-                    if pinned_digest(&spec.image).is_none() =>
-                {
+                Some(ImageTree::Incomplete { digest, .. }) => {
                     Some(self.repair(id, &spec.image, auths, &digest)?)
                 }
                 _ => Some(self.resolve(id, spec, auths)?),
@@ -1819,16 +1817,21 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it pins a digest: that digest's cache entry, under this runner's cache root. Nothing else is the pin, another digest's entry and a staged tree alike, so a spec that pins is resolved again rather than booted from a tree that cannot be told apart from the image it names.
+    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it names a digest: that digest's cache entry, under this runner's cache root. Nothing else is it, another digest's entry and a staged tree alike, so a reference naming a digest this runner cannot key an entry by, and one whose tree is another entry, are resolved again rather than booted from a tree that was matched by name alone. The digest in the path is compared before the cache root is looked at, so a tree whose old root this cannot resolve still rules itself out without a lookup.
     fn names_the_pin(&self, tree: Option<&Path>, image: &str) -> anyhow::Result<bool> {
-        let Some(pinned) = pinned_digest(image) else {
+        if !image.contains('@') {
             return Ok(true);
+        }
+        let Some(pinned) = pinned_digest(image) else {
+            return Ok(false);
         };
         let Some(tree) = tree else {
             return Ok(false);
         };
-        Ok(cache::entry_of(tree, &self.config.image_dir)?
-            .is_some_and(|(_, digest)| digest == pinned))
+        if cache::entry_shaped(tree).as_deref() != Some(pinned) {
+            return Ok(false);
+        }
+        Ok(cache::entry_of(tree, &self.config.image_dir)?.is_some())
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: what a machine of this spec boots: the tree an install with no registry staged for the reference, or else the tree the image cache resolves it to, with the launch recorded beside it. If the node's cache service cannot be reached, a reference one of this runner's own machines already boots still boots the tree that machine holds: it is only read, and it was checked for this owner when that machine got it. Anything else the cache cannot serve is refused as the cache's fault or the image's, whichever it is, and never booted straight from the registry. The machine stops waiting for the cache once its token is cancelled; the fetch itself is the cache's, may serve other machines of the image, and runs on to its own end.
@@ -1849,7 +1852,7 @@ impl Server {
         self.fetch(id, image, auths)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here and never looked up as a staged tree, and the cache validates the repository and the digest apart rather than as one reference, so a repository at the reference limit is repaired as any other: the repository passes the length a reference may carry on its own, and the digest is a digest.
+    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here, so it is never looked up as a staged tree and no staged archive of that name can refuse the repair; it is the whole reference the cache validates, as it validates any other, so a repository too long to carry its digest stays unrepaired.
     fn repair(
         &self,
         id: &str,
@@ -1924,6 +1927,7 @@ impl Server {
                 let digest = pinned.to_string();
                 self.held_digests().contains(&digest).then_some(digest)?
             }
+            None if image.contains('@') => return None,
             None => state::machine_ids(&self.config.state_dir)
                 .ok()?
                 .iter()
@@ -1987,6 +1991,7 @@ impl Server {
             size
         };
         let port = state::port(&self.config.state_dir, id);
+        let digest = self.recorded_digest(id);
         // UNIT_BOUNDARY_DESCRIPTION: the grow's own death is the evidence a hold is made of, so the hold is taken inside the call, at the moment the grow's failure is read. A flag consumed once the call answers would be too late to be a claim: the count the death belongs to is sampled and expired by the tick while the call still runs, so a hold made afterwards has nothing left to be assigned from.
         let claiming = self.clone();
         let claimed = id.to_string();
@@ -1996,6 +2001,7 @@ impl Server {
                 &target,
                 boot,
                 size,
+                digest.as_deref(),
                 || healthy(port),
                 || claiming.claim_own_kill(&claimed),
             )
@@ -2990,10 +2996,11 @@ fn boot_and_grow(
     id: &str,
     boot: i32,
     size: i32,
+    digest: Option<&str>,
     answered: impl Fn() -> bool,
     claim: impl Fn(),
 ) -> anyhow::Result<bool> {
-    runtime.start(id, boot, size)?;
+    runtime.start(id, boot, size, digest)?;
     if boot == size {
         return Ok(false);
     }
@@ -3016,7 +3023,7 @@ fn boot_and_grow(
         }
         tracing::warn!(machine = id, error = %format!("{e:#}"), boot_mib = boot, memory_mib = size, "the guest could not grow to its size; booting it again whole");
         runtime.stop(id)?;
-        runtime.start(id, size, size)?;
+        runtime.start(id, size, size, digest)?;
         return Ok(true);
     };
     // UNIT_BOUNDARY_DESCRIPTION: a grow that ended in a SIGKILL made a counted kill, claimed the moment it is read: the error carrying it is reported only once the start's call returns, and the tick samples and expires that count in the meantime, so a hold made later would have nothing left to be assigned from.

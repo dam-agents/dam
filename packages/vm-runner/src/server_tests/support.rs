@@ -178,7 +178,13 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn start(&self, id: &str, boot_mib: i32, memory_mib: i32) -> anyhow::Result<()> {
+    fn start(
+        &self,
+        id: &str,
+        boot_mib: i32,
+        memory_mib: i32,
+        _digest: Option<&str>,
+    ) -> anyhow::Result<()> {
         self.record(format!("start {id}"));
         locked(&self.booted_mib).push(boot_mib);
         locked(&self.start_sizes).push(memory_mib);

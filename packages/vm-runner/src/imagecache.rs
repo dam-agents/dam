@@ -309,16 +309,7 @@ impl ImageCache {
 
     // UNIT_BOUNDARY_DESCRIPTION: resolves a reference, fetches its digest when the cache lacks it, and holds the entry for the caller once it is on disk and before the answer goes back, so no eviction can take it between this answer and the caller's next hold. A resolve that fails holds nothing. Two callers after one missing digest fetch it once: the second waits for the first and then finds it cached. A cached entry is checked against the caller's credentials. A tree that is incomplete, or was unpacked for another platform, is fetched again.
     pub fn resolve_with(&self, reference: &str, auths: &[String], fresh: Duration) -> Lookup {
-        // UNIT_BOUNDARY_DESCRIPTION: a pinned reference is validated as the repository and the digest it is, not as the staged name no reference of it ever takes: a repository at the reference limit cannot carry a digest and stay inside the limit, and its repair must still reach the cache.
-        let valid = match pinned_digest(reference) {
-            Some(digest) => {
-                cache::is_digest(digest)
-                    && is_image_ref(repository(reference))
-                    && !reference.contains("..")
-            }
-            None => is_image_ref(reference),
-        };
-        if !valid {
+        if !is_image_ref(reference) || reference.contains("..") {
             return Lookup::failed(unusable(format!(
                 "{:?} is not an image reference",
                 logged(reference)

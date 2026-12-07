@@ -194,14 +194,21 @@ fn a_pinned_reference_is_never_resolved_and_an_unknown_tag_is_refused() {
         "{log}"
     );
 
+    for invalid in ["../escape", "quay.io/x/../vm:1"] {
+        let refused = cache.resolve(invalid, &[]).resolved.unwrap_err();
+        assert_eq!(
+            failure_reason(&refused),
+            REASON_IMAGE_UNAVAILABLE,
+            "{invalid}"
+        );
+    }
+
     fs::write(f.dir.path().join("registry-down"), "").unwrap();
     let refused = cache
         .resolve("quay.io/x/never:1", &[])
         .resolved
         .unwrap_err();
     assert_eq!(failure_reason(&refused), REASON_IMAGE_UNAVAILABLE);
-    let invalid = cache.resolve("../escape", &[]).resolved.unwrap_err();
-    assert_eq!(failure_reason(&invalid), REASON_IMAGE_UNAVAILABLE);
 }
 
 fn digest_of(cache: &ImageCache, reference: &str) -> String {
