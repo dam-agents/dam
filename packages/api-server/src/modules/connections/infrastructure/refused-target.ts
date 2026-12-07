@@ -13,6 +13,13 @@ const NO_HOST = new BlockList();
 NO_HOST.addSubnet("0.0.0.0", 8, "ipv4");
 NO_HOST.addAddress("::", "ipv6");
 
+const CLOUD_METADATA = new BlockList();
+CLOUD_METADATA.addAddress("169.254.169.254", "ipv4");
+CLOUD_METADATA.addAddress("100.100.100.200", "ipv4");
+CLOUD_METADATA.addAddress("fd00:ec2::254", "ipv6");
+CLOUD_METADATA.addAddress("64:ff9b::a9fe:a9fe", "ipv6");
+CLOUD_METADATA.addAddress("64:ff9b::6464:64c8", "ipv6");
+
 const PRIVATE = new BlockList();
 PRIVATE.addSubnet("10.0.0.0", 8, "ipv4");
 PRIVATE.addSubnet("172.16.0.0", 12, "ipv4");
@@ -163,6 +170,8 @@ function addressReason(
     return "the address is a link-local address, and the platform does not connect to one";
   if (NO_HOST.check(address, family))
     return "the address names no host, and the platform does not connect to one";
+  if (CLOUD_METADATA.check(address, family))
+    return "the address is a cloud metadata address, and the platform does not connect to one";
   if (!allowPrivateTargets && PRIVATE.check(address, family))
     return "the address is inside a private network, which Connection setup does not reach on this install";
   return null;

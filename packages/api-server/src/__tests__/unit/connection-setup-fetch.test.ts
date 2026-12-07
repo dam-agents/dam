@@ -70,18 +70,51 @@ describe("an address integration setup may not reach, whatever the install allow
     expect(asked).toEqual([]);
   });
 
-  // TEST_SCENARIO: the install allows private targets for its own network, but its own loopback, its link-local space and the metadata address stay out of reach.
+  // TEST_SCENARIO: the install allows private targets for its own network, but its own loopback, its link-local space and the metadata addresses stay out of reach, including metadata addresses inside shared-address and IPv6 unique-local ranges.
   it.each([
     "http://127.0.0.1:3000/mcp",
     "http://169.254.169.254/latest/meta-data",
     "http://[::1]:3000/mcp",
+    "http://100.100.100.200/latest/meta-data",
+    "http://[::ffff:100.100.100.200]/latest/meta-data",
+    "http://[fd00:ec2::254]/latest/meta-data",
+    "http://[64:ff9b::a9fe:a9fe]/latest/meta-data",
+    "http://[64:ff9b::6464:64c8]/latest/meta-data",
   ])("is never fetched with the switch on: %s", async (url) => {
     configureOutboundTargets({ allowPrivateTargets: true });
     const { asked } = stubFetch(ok);
 
-    await expect(outboundFetch(url)).rejects.toThrow(/loopback|link-local/);
+    await expect(outboundFetch(url)).rejects.toThrow(
+      /loopback|link-local|cloud metadata/,
+    );
     expect(asked).toEqual([]);
   });
+
+  // TEST_SCENARIO: a name resolving to a cloud metadata address inside a private range is still refused at the socket even when private targets are enabled.
+  it.each(["100.100.100.200", "fd00:ec2::254"])(
+    "refuses %s at connectLookup even with the switch on",
+    async (address) => {
+      configureOutboundTargets({
+        allowPrivateTargets: true,
+        resolveHost: async () => [
+          { address, family: address.includes(":") ? 6 : 4 },
+        ],
+      });
+
+      const failure = await new Promise<Error | null>((resolve) =>
+        (
+          connectLookup as unknown as (
+            host: string,
+            options: { all: boolean },
+            callback: (err: Error | null) => void,
+          ) => void
+        )("metadata.example", { all: false }, (err) => resolve(err)),
+      );
+
+      expect(failure).toBeInstanceOf(RefusedTarget);
+      expect(failure?.message).toContain("cloud metadata");
+    },
+  );
 
   // TEST_SCENARIO: a name can be answered with a loopback address, so the name is resolved before anything is sent.
   it("is never fetched when a name answers with a loopback address", async () => {
@@ -183,16 +216,17 @@ describe("a private or cluster address, with the install's switch off", () => {
 
 describe("a private or cluster address, with the install's switch on", () => {
   // TEST_SCENARIO: the install runs the service a Connection names inside its own network, so the private and cluster half is reachable.
-  it.each(["http://10.0.0.5:8080/mcp", "http://[fd00::1]:8080/mcp"])(
-    "is fetched: %s",
-    async (url) => {
-      configureOutboundTargets({ allowPrivateTargets: true });
-      const { asked } = stubFetch(ok);
+  it.each([
+    "http://10.0.0.5:8080/mcp",
+    "http://100.64.0.7:8080/mcp",
+    "http://[fd00::1]:8080/mcp",
+  ])("is fetched: %s", async (url) => {
+    configureOutboundTargets({ allowPrivateTargets: true });
+    const { asked } = stubFetch(ok);
 
-      expect((await outboundFetch(url)).status).toBe(200);
-      expect(asked).toEqual([url]);
-    },
-  );
+    expect((await outboundFetch(url)).status).toBe(200);
+    expect(asked).toEqual([url]);
+  });
 });
 
 describe("a redirect in integration setup", () => {
