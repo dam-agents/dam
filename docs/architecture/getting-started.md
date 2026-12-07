@@ -1,6 +1,6 @@
 # Getting started
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 The **Getting Started Checklist** introduces a new user to DAM one feature at a time.
 It holds eight tasks, each a feature worth trying, and each task done unlocks one of the eight avatar characters an Agent can wear.
@@ -50,11 +50,22 @@ While the popover is open, it plays a short celebration for each unlock the user
 Nothing else opens the popover: an unseen unlock puts a count on the item instead.
 The item stays in the footer until every character is unlocked and seen.
 
+### The welcome
+
+The **welcome** is a short modal that tells a new person what the product is, that it costs them nothing, and that their [assistant](assistant.md) is the next step.
+It opens over the assistant's chat on the first landing, and nothing else opens it, so a deep link never does.
+The landing also takes a person there while their welcome is unseen, so someone who met the assistant in Slack first meets it too.
+It has three steps, or two where the install has no shared CurveBender ([connection-presets](connection-presets.md#deployment-preset-curvebender)).
+X, Esc and the last step's button close it; a click outside does not, and its links open new tabs.
+The provider prompt, the avatar celebration and the greeting wait until it closes.
+The assistant's record keeps the close, and people who used their assistant before the welcome existed never see it.
+
 ### Starting over
 
 The one reset is the assistant's [onboarding reset](assistant.md#starting-it-over).
 The button for it is on the hidden Internal features page ([features](features.md)).
 It clears the checklist and the assistant's first result in one transaction, so a person who resets meets a first-timer's checklist.
+Their welcome opens again at the next landing.
 Characters already on Agents stay on them.
 
 ## Avatars
@@ -83,6 +94,7 @@ The share page of an artifact an Agent published shows the Agent's avatar as its
 - An unlock outlives the thing that earned it; only an onboarding reset locks a character again.
 - A rename never changes an Agent's avatar: an Agent with no stored choice stores the one it showed before the rename.
 - The lock is a UI affordance: the api-server accepts any character on an Agent.
+- The welcome opens at most once per onboarding: only the first landing opens it, and only until the person closes it.
 
 ## Related
 

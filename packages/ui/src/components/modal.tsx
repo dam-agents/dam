@@ -22,6 +22,8 @@ interface ModalProps {
   widthClass?: string;
   heightClass?: string;
   onClose: (() => void) | undefined;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a click on the backdrop closes the modal. A message shown once turns it off, so a stray click cannot close it by accident; Esc still closes it. */
+  dismissOnBackdrop?: boolean;
   children: ReactNode;
 }
 
@@ -30,6 +32,7 @@ export function Modal({
   widthClass,
   heightClass,
   onClose,
+  dismissOnBackdrop = true,
   children,
 }: ModalProps) {
   const labelId = useId();
@@ -46,7 +49,11 @@ export function Modal({
           pressStartedOnBackdrop.current = e.target === e.currentTarget;
         }}
         onClick={(e) => {
-          if (pressStartedOnBackdrop.current && e.target === e.currentTarget)
+          if (
+            dismissOnBackdrop &&
+            pressStartedOnBackdrop.current &&
+            e.target === e.currentTarget
+          )
             onClose?.();
         }}
       >

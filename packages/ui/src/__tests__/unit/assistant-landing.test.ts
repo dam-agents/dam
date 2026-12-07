@@ -20,6 +20,7 @@ const UNUSED = {
   recordReady: true,
   assistantId: ASSISTANT,
   used: false,
+  welcomed: true,
   ownsOtherAgents: false,
   afterReset: false,
 };
@@ -30,6 +31,7 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
   });
 
@@ -42,6 +44,7 @@ describe("landing in the assistant's chat", () => {
         recordReady: false,
         assistantId: null,
         used: undefined,
+        welcomed: undefined,
         ownsOtherAgents: false,
         afterReset: false,
       }),
@@ -56,6 +59,7 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
   });
 
@@ -67,6 +71,7 @@ describe("landing in the assistant's chat", () => {
         recordReady: false,
         assistantId: null,
         used: false,
+        welcomed: undefined,
         ownsOtherAgents: false,
         afterReset: false,
       }),
@@ -77,6 +82,7 @@ describe("landing in the assistant's chat", () => {
         recordReady: false,
         assistantId: null,
         used: undefined,
+        welcomed: undefined,
         ownsOtherAgents: false,
         afterReset: false,
       }),
@@ -84,6 +90,7 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
   });
 
@@ -109,6 +116,7 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
     expect(
       landingAssistantId({ ...LOADED, ...UNUSED, ownsOtherAgents: true }),
@@ -124,6 +132,6 @@ describe("landing in the assistant's chat", () => {
         ownsOtherAgents: true,
         afterReset: true,
       }),
-    ).toEqual({ decide: true, landIn: ASSISTANT });
+    ).toEqual({ decide: true, landIn: ASSISTANT, welcome: false });
   });
 });

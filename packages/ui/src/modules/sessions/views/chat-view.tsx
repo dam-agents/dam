@@ -86,10 +86,12 @@ import {
   TrySomethingNew,
 } from "../../assistants/components/assistant-greeting.js";
 import { AssistantUnlockCelebration } from "../../assistants/components/assistant-unlock-celebration.js";
+import { AssistantWelcome } from "../../assistants/components/assistant-welcome.js";
 import {
   useAssistantChat,
   useAssistantGreeting,
 } from "../../assistants/hooks/use-assistant-greeting.js";
+import { useAssistantWelcome } from "../../assistants/hooks/use-assistant-welcome.js";
 import { ideasNotStarted } from "../../assistants/lib/greeting.js";
 import { DockedBrowserPanel } from "../../browser/components/docked-browser-panel.js";
 import { useOpenBrowser } from "../../browser/hooks/use-auto-open-browser.js";
@@ -447,8 +449,9 @@ export function ChatView() {
   const [providersModal, setProvidersModal] = useState<boolean | null>(null);
   const { openSettings } = useAgentSettingsModal(agentView);
   const dialog = useStore((s) => s.dialog);
-  /* UNIT_BOUNDARY_DESCRIPTION: the prompt for a provider covers the chat, whether it opened by itself — the agent holds none — or the composer asked for it, and the unlock celebration waits behind it. */
-  const providerPromptOpen = providersModal ?? noProviders;
+  const welcome = useAssistantWelcome(selectedAgent);
+  /* UNIT_BOUNDARY_DESCRIPTION: the prompt for a provider covers the chat, whether it opened by itself — the agent holds none — or the composer asked for it, and the unlock celebration waits behind it. The welcome comes first: the prompt waits until it closes. */
+  const providerPromptOpen = !welcome.open && (providersModal ?? noProviders);
 
   const view = useStore((s) => s.view);
   const continuesInvocation = useStore((s) =>
@@ -1246,7 +1249,9 @@ export function ChatView() {
           <div className="pb-4">
             {assistantChat && (
               <AssistantUnlockCelebration
-                covered={providerPromptOpen || dialog !== null}
+                covered={
+                  providerPromptOpen || dialog?.open === true || welcome.open
+                }
               />
             )}
             <KitUpdateBar agentId={selectedAgent} />
@@ -1442,6 +1447,9 @@ export function ChatView() {
   return (
     <div className="flex flex-col h-full bg-background relative overflow-hidden">
       {}
+      {welcome.open && selectedAgent && (
+        <AssistantWelcome agentId={selectedAgent} />
+      )}
       {providerPromptOpen && (
         <ProviderSettingsModal
           agentId={newSessionAgent}

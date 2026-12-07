@@ -5,7 +5,7 @@ Last verified: 2026-12-07
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.
 What makes it different is who creates it, the greeting its first chat opens with, and the onboarding it guides.
-A person lands in its chat while it has never been used.
+A person lands in its chat while it is unused or its welcome unseen.
 
 ## How it works
 
@@ -19,7 +19,7 @@ A request with an API key, or with an Agent's own credentials, is not a person a
 A small per-owner **record** names the Agent the platform made.
 It says the person was already given one, so a later request never undoes a delete.
 The record is written before the Agent exists, so concurrent requests make one Agent between them.
-It also keeps whether the person has closed the welcome to the product, so the welcome opens once per onboarding.
+It also keeps whether the person closed the [welcome](getting-started.md#the-welcome).
 
 The Agent runs on the owner's [default for new agents](profiles.md), with ordinary hibernation and on the owner's budget.
 Its `~/AGENTS.md` is written at create, in place of the usual template, and the owner's later edits to it stand.
@@ -31,7 +31,7 @@ An Agent a person made under the name is never adopted as the assistant.
 
 ### The first chat
 
-While the record says the assistant is unused, its chat opens with a **greeting**.
+While the record says the assistant is unused, its chat opens with a **greeting**, once the welcome is closed.
 The assistant says hello by the person's given name, and says it learns how they work, one task at a time.
 Under it are five **ideas**, each labelled with a kind of work: Artifact, Schedule, Knowledge base, Skill, and a question about the install.
 A click fills the composer and sends nothing, so no turn or model call runs before the person acts.
@@ -45,7 +45,7 @@ No platform-made first turn runs, so the greeting costs no tokens.
 
 Once the person starts a Session, the record marks the assistant used and the greeting goes.
 The mark is set by the first Session after the person's last onboarding reset, so an asleep assistant is decided without waking it.
-From then on the person lands on Home.
+From then on the person lands on Home, unless their welcome is still unseen.
 
 ### The first result
 
@@ -89,7 +89,7 @@ When the cause is the platform's, it can draft a public problem report for the o
 ### Starting it over
 
 The hidden Internal features page ([features](features.md)) has one **Onboarding progress** reset, scoped to the person who presses it.
-It restarts their Getting Started checklist and marks their assistant unused, so the greeting and the first landing return.
+It restarts their Getting Started checklist and marks their assistant unused and its welcome unseen, so the welcome, the greeting and the first landing return.
 Nothing is deleted.
 The Agent the record names is reused, even when renamed.
 When that Agent is gone, the reset makes a new one, unless the person holds an Agent with the assistant's name.
