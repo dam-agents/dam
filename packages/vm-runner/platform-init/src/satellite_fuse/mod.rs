@@ -7,14 +7,11 @@ pub(crate) mod trace {
     static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     pub fn add(line: String) {
-        LINES
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .push(line);
+        crate::locked(&LINES).push(line);
     }
 
     pub fn take() -> Vec<String> {
-        std::mem::take(&mut *LINES.lock().unwrap_or_else(|held| held.into_inner()))
+        std::mem::take(&mut *crate::locked(&LINES))
     }
 }
 
@@ -99,7 +96,7 @@ impl State {
     }
 
     fn inodes(&self) -> MutexGuard<'_, inodes::Table> {
-        self.inodes.lock().unwrap_or_else(|held| held.into_inner())
+        crate::locked(&self.inodes)
     }
 
     fn grants(&self) -> Vec<Grant> {
@@ -142,10 +139,7 @@ impl State {
     }
 
     fn invalidate_numbers(&self, numbers: &[u64], satellite: &str) {
-        let held = self
-            .notifier
-            .lock()
-            .unwrap_or_else(|held| held.into_inner());
+        let held = crate::locked(&self.notifier);
         let Some(notifier) = held.as_ref() else {
             return;
         };
@@ -197,24 +191,15 @@ pub fn start(env: &[(String, String)]) {
 fn mount(state: &Arc<State>, at: &Path) -> std::io::Result<Session<SatelliteFs>> {
     std::fs::create_dir_all(at)?;
     let mut session = Session::new(SatelliteFs::new(state.clone()), at, &mount_config())?;
-    *state
-        .notifier
-        .lock()
-        .unwrap_or_else(|held| held.into_inner()) = Some(session.notifier());
-    *state
-        .unmount
-        .lock()
-        .unwrap_or_else(|held| held.into_inner()) = Some(session.unmount_callable());
+    *crate::locked(&state.notifier) = Some(session.notifier());
+    *crate::locked(&state.unmount) = Some(session.unmount_callable());
     Ok(session)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: unmounts the session the mount is serving now, for a test that has to take the mount away and watch the thread above put it back. The mount itself never does this: a machine keeps its mount until it stops.
 #[cfg(test)]
 fn unmount(state: &State) -> std::io::Result<()> {
-    let mut held = state
-        .unmount
-        .lock()
-        .unwrap_or_else(|held| held.into_inner());
+    let mut held = crate::locked(&state.unmount);
     match held.as_mut() {
         Some(unmount) => unmount.unmount(),
         None => Ok(()),

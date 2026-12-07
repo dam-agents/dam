@@ -1,12 +1,9 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use smolvm::config::{PublishedSocketConfig, SocketDirection};
-use tokio_util::sync::CancellationToken;
 
-use crate::locked;
+use crate::ListenerRegistry;
 
 // UNIT_BOUNDARY_DESCRIPTION: the link between agents' machines. A machine reaches another's SSH server over two vsock ports of each machine, which smolvm maps to Unix sockets in each machine's own directory, the only directory its VMM may touch. The dial port only dials out: its guest connects to the host and libkrun connects to a socket the runner listens on. The accept port only accepts: libkrun listens on a socket in its directory and hands each connection to the guest's listener. The runner joins them only from a machine allowed to dial to a machine that accepts from that very machine, so an Environment never reaches its owning agent and a sub-agent never reaches its driver. The guest names the target on its first line; the runner refuses one that does not accept from it.
 
@@ -22,7 +19,6 @@ pub const ENVIRONMENT_LINK_SOCKET: &str = "env-sshd.sock";
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 const NAME_LIMIT: usize = 128;
-const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 // UNIT_BOUNDARY_DESCRIPTION: a machine's part in the link: whether its guest may dial out, which every machine but an Environment may, and the one agent whose machine may dial into it, if any. An Environment accepts from its owning agent and never dials; a sub-agent dials its own Environments and accepts from its driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,83 +136,61 @@ pub fn read_role(vm_dir: &Path) -> Option<Role> {
 pub type Dirs = dyn Fn(&str) -> Option<PathBuf> + Send + Sync;
 
 pub struct Links {
-    runtime: tokio::runtime::Handle,
     dirs: std::sync::Arc<Dirs>,
-    serving: Mutex<HashMap<String, CancellationToken>>,
+    listeners: ListenerRegistry,
 }
 
 impl Links {
     pub fn new(runtime: tokio::runtime::Handle, dirs: std::sync::Arc<Dirs>) -> Self {
         Self {
-            runtime,
             dirs,
-            serving: Mutex::new(HashMap::new()),
+            listeners: ListenerRegistry::new(runtime),
         }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: listens on the dial socket of a machine that may dial, replacing a listener a crashed runner left. Called on every create, reshape and runner start for every such machine; a second call for a machine already served does nothing.
     pub fn serve(&self, agent: &str) -> anyhow::Result<()> {
-        let mut serving = locked(&self.serving);
-        if serving.contains_key(agent) {
-            return Ok(());
-        }
-        let Some(dir) = (self.dirs)(agent) else {
-            return Ok(());
-        };
-        let path = dir.join(AGENT_LINK_SOCKET);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let _ = std::fs::remove_file(&path);
-        let listener = std::os::unix::net::UnixListener::bind(&path)
-            .map_err(|e| anyhow::anyhow!("listening on {}: {e}", path.display()))?;
-        listener.set_nonblocking(true)?;
-        let stop = CancellationToken::new();
-        serving.insert(agent.to_string(), stop.clone());
         let dirs = self.dirs.clone();
-        let agent = agent.to_string();
-        self.runtime.spawn(async move {
-            let Ok(listener) = tokio::net::UnixListener::from_std(listener) else {
-                return;
-            };
-            loop {
-                let accepted = tokio::select! {
-                    _ = stop.cancelled() => return,
-                    accepted = listener.accept() => accepted,
+        let machine = agent.to_string();
+        self.listeners.serve(
+            agent,
+            || {
+                let Some(dir) = (self.dirs)(agent) else {
+                    return Ok(None);
                 };
-                let Ok((conn, _)) = accepted else {
-                    tokio::select! {
-                        _ = stop.cancelled() => return,
-                        _ = tokio::time::sleep(ACCEPT_RETRY) => continue,
-                    }
-                };
+                let path = dir.join(AGENT_LINK_SOCKET);
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                let _ = std::fs::remove_file(&path);
+                let listener = std::os::unix::net::UnixListener::bind(&path)
+                    .map_err(|e| anyhow::anyhow!("listening on {}: {e}", path.display()))?;
+                listener.set_nonblocking(true)?;
+                Ok(Some(tokio::net::UnixListener::from_std(listener)?))
+            },
+            move |conn| {
                 let dirs = dirs.clone();
-                let agent = agent.clone();
-                tokio::spawn(async move {
+                let agent = machine.clone();
+                async move {
                     if let Err(e) = splice(&*dirs, &agent, conn).await {
                         tracing::info!(machine = %agent, error = %e, "link refused");
                     }
-                });
-            }
-        });
-        Ok(())
+                }
+            },
+        )
     }
 
     pub fn stop(&self, agent: &str) {
-        if let Some(stop) = locked(&self.serving).remove(agent) {
-            stop.cancel();
-        }
+        self.listeners.stop(agent);
     }
 
     pub fn stop_all(&self) {
-        for (_, stop) in locked(&self.serving).drain() {
-            stop.cancel();
-        }
+        self.listeners.stop_all();
     }
 
     #[cfg(test)]
     pub fn is_serving(&self, agent: &str) -> bool {
-        locked(&self.serving).contains_key(agent)
+        self.listeners.contains(agent)
     }
 }
 

@@ -39,7 +39,7 @@ struct Args {
     selinux_label: String,
 }
 
-fn main() -> anyhow::Result<()> {
+pub fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt().json().init();
     let args = Args::parse();
     let budget = parse_quantity(&args.image_budget)
@@ -126,7 +126,10 @@ fn main() -> anyhow::Result<()> {
             }?;
             tokio::task::spawn_blocking(move || cache.flush()).await?;
             served?;
-            anyhow::ensure!(!unasked, "the socket stopped serving before a signal asked it to");
+            anyhow::ensure!(
+                !unasked,
+                "the socket stopped serving before a signal asked it to"
+            );
             anyhow::Ok(())
         })
 }

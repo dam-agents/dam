@@ -758,7 +758,7 @@ static EXECS: (
 // UNIT_BOUNDARY_DESCRIPTION: records a reaped child's status when it is one of the protocol's commands, and says whether it was.
 pub fn claim_exit(pid: libc::pid_t, status: libc::c_int) -> bool {
     let (lock, cvar) = &EXECS;
-    let mut execs = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut execs = crate::locked(lock);
     let Some(slot) = execs.get_mut(&pid) else {
         return false;
     };
@@ -786,7 +786,7 @@ fn exec(
         return AgentResponse::error("no command to run", error_codes::INVALID_REQUEST);
     };
     let (lock, cvar) = &EXECS;
-    let mut execs = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut execs = crate::locked(lock);
     let mut spawn = std::process::Command::new(program);
     spawn.args(args).env_clear();
     if !launch_env.iter().any(|(key, _)| key == "PATH") {
@@ -843,7 +843,7 @@ fn exec(
     );
     let deadline = Instant::now() + timeout;
     let mut killed = false;
-    let mut execs = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut execs = crate::locked(lock);
     let status = loop {
         if let Some(Some(status)) = execs.get(&pid) {
             break *status;
@@ -972,7 +972,7 @@ pub enum Begun<T> {
 // UNIT_BOUNDARY_DESCRIPTION: the supervisor's end once the workload has stopped. The init is the guest's PID 1 and may not exit, since the kernel then panics; the host takes the VMM down once the stop is confirmed.
 pub fn stopped() -> ! {
     let (lock, cvar) = &STOP;
-    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Done;
+    *crate::locked(lock) = Phase::Done;
     cvar.notify_all();
     loop {
         std::thread::park();
@@ -983,7 +983,7 @@ pub fn stopped() -> ! {
 pub fn begin_shutdown<T>(start: impl FnOnce() -> T) -> Begun<T> {
     let (lock, cvar) = &STOP;
     {
-        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut phase = crate::locked(lock);
         if !matches!(*phase, Phase::Stopping) {
             return Begun::Refused;
         }
@@ -991,7 +991,7 @@ pub fn begin_shutdown<T>(start: impl FnOnce() -> T) -> Begun<T> {
         cvar.notify_all();
     }
     let started = start();
-    let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut phase = crate::locked(lock);
     if matches!(*phase, Phase::Starting) {
         *phase = Phase::Shutdown;
         cvar.notify_all();
@@ -1039,7 +1039,7 @@ fn quiesce(conn: &mut File, grace: Duration) -> AgentResponse {
             // SAFETY: FIFREEZE takes no pointed-to payload, and `home` keeps its descriptor open for the call.
             succeeded(unsafe { libc::ioctl(home.as_raw_fd(), FIFREEZE as _, 0) } == 0)
         });
-        *frozen.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        *crate::locked(&frozen) = Some(result);
     });
     let frozen = frozen
         .into_inner()
@@ -1067,7 +1067,7 @@ fn wait_out_stop(
     let waiting = Instant::now();
     let mut frame_at = waiting + PROGRESS_EVERY;
     let (lock, cvar) = &STOP;
-    let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut phase = crate::locked(lock);
     loop {
         let now = Instant::now();
         let wake = match *phase {
@@ -1358,7 +1358,7 @@ mod tests {
             let spawn_ended = Mutex::new(None::<Duration>);
             let child_pid = std::sync::atomic::AtomicI32::new(0);
             let deadline = std::sync::atomic::AtomicBool::new(false);
-            *STOP.0.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Stopping;
+            *crate::locked(&STOP.0) = Phase::Stopping;
             let killed = Mutex::new(None);
             let started = Instant::now();
             // UNIT_BOUNDARY_DESCRIPTION: the stop writes a progress frame on every turn, and a connection it cannot write to ends the wait, so the frames go to a file of this test's and are counted by its length.
@@ -1369,14 +1369,14 @@ mod tests {
                 scope.spawn(move || {
                     std::thread::sleep(bound * 3);
                     let (lock, cvar) = &STOP;
-                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Done;
+                    *crate::locked(lock) = Phase::Done;
                     ceiling.store(true, Ordering::SeqCst);
                     cvar.notify_all();
                 });
                 scope.spawn(|| {
                     if late {
                         // UNIT_BOUNDARY_DESCRIPTION: the supervisor that reaches its shutdown only after the workload was killed waits for that kill, which is the order an entrypoint that ignores SIGTERM produces.
-                        while killed.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                        while crate::locked(&killed).is_none() {
                             std::thread::sleep(Duration::from_millis(5));
                         }
                     } else {
@@ -1397,8 +1397,8 @@ mod tests {
                             .unwrap();
                         child_pid.store(child.id() as libc::pid_t, Ordering::SeqCst);
                         let at = started.elapsed();
-                        *spawned.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
-                        *spawn_ended.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+                        *crate::locked(&spawned) = Some(at);
+                        *crate::locked(&spawn_ended) = Some(at);
                         child
                     });
                     match child {
@@ -1414,12 +1414,12 @@ mod tests {
                     }
                     if finishes {
                         let (lock, cvar) = &STOP;
-                        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Done;
+                        *crate::locked(lock) = Phase::Done;
                         cvar.notify_all();
                     }
                 });
                 wait_out_stop(&mut conn, grace, shutdown_grace, after_kill, || {
-                    *killed.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.elapsed());
+                    *crate::locked(&killed) = Some(started.elapsed());
                     let pid = child_pid.load(Ordering::SeqCst);
                     if pid != 0 {
                         // SAFETY: kill(2) reads no memory; the pid leads the group this test made, which holds nothing but the shutdown.
@@ -1434,9 +1434,9 @@ mod tests {
                 !rescued,
                 "the stop did not return inside its own bound; the suite had to end it"
             );
-            let killed_at = *killed.lock().unwrap_or_else(|e| e.into_inner());
-            let spawned_at = *spawned.lock().unwrap_or_else(|e| e.into_inner());
-            let spawn_ended_at = *spawn_ended.lock().unwrap_or_else(|e| e.into_inner());
+            let killed_at = *crate::locked(&killed);
+            let spawned_at = *crate::locked(&spawned);
+            let spawn_ended_at = *crate::locked(&spawn_ended);
             let frame = smolvm_protocol::encode_message(&AgentResponse::Progress {
                 message: "stopping the workload".into(),
                 percent: None,
