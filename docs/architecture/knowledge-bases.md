@@ -1,6 +1,6 @@
 # Knowledge Bases
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **Knowledge Base** is an Agent that builds and maintains a body of knowledge the user works with through chat, and that others can read.
 The platform owns almost none of it: no ingestion pipeline, no query API, no knowledge schema.
@@ -46,7 +46,8 @@ An install that keeps failing is marked failed, the agent shows the failure with
 
 A knowledge base can be **shared** as a read-only MCP endpoint, so other people's agents query it without ingesting its sources again.
 What is shared is a **published snapshot** of the share roots.
-The UI shows no sharing surfaces while the capability is redesigned, but the API and existing shares keep working.
+The UI shows no sharing surfaces and creating new shares is paused and refused on both the tRPC API and the agent MCP tool.
+Existing active shares remain served, refreshable, rotatable, and revocable.
 
 The knowledge base's own agent computes each publish: it walks the share roots, hashes every text document, builds a full-text index and uploads.
 The api-server stays the authority.
@@ -77,7 +78,7 @@ A share describes itself through a usage guide, a file the knowledge base's agen
 - The platform owns no ingestion, query API or knowledge schema; the agent does.
 - A share is read-only: no consumer request reaches an agent, its disk or a write path.
 - A snapshot keeps serving while the agent sleeps, and a failed publish leaves the last good one serving.
-- Rotating a share string cuts off every holder, and sharing again after unsharing never revives an old string.
+- Creating new shares is refused while sharing is paused; rotating an existing share string cuts off every holder, and revoking ends the share.
 - Revealing and rotating a share string are browser-only; no agent-facing tool returns the string.
 - A publish never includes a file that resolves outside the share roots.
 - The Install Command runs once per agent, even when its event is redelivered.
