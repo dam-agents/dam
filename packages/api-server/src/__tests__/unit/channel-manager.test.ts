@@ -151,6 +151,31 @@ describe("channel-manager bootstrap", () => {
     vi.useRealTimers();
   });
 
+  // TEST_SCENARIO: a transport that fails to start reports its own line, and the manager writes only the transport and the retry, so whatever the failure says stays out of the log it repeats on every retry.
+  it("writes a fixed line for a transport that failed to start", async () => {
+    vi.useFakeTimers();
+    const slackWorker = fakeSlackWorker();
+    vi.mocked(slackWorker.connect).mockRejectedValue(
+      new Error("provider-marker in a transport failure"),
+    );
+    const manager = createChannelManager({ slackWorker });
+    const written: string[] = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+
+    await expect(manager.bootstrap(new Map())).resolves.toBeUndefined();
+
+    expect(written.join("")).toContain(
+      "[channels] slack worker start failed, retrying in 60s",
+    );
+    expect(written.join("")).not.toContain("provider-marker");
+    vi.restoreAllMocks();
+    await manager.stopAll();
+    vi.useRealTimers();
+  });
+
   // TEST_SCENARIO: the stand-down lands while a transport start is still in flight. The ex-holder must not re-arm the retry timer afterwards — that timer would reconnect the Slack socket on a replica that no longer holds the lease, leaving the install with two consumers.
   it("does not re-arm the transport retry when the stand-down lands mid-start", async () => {
     vi.useFakeTimers();

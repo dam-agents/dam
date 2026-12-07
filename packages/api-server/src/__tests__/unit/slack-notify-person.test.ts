@@ -46,6 +46,41 @@ describe("slack notifyPerson", () => {
     ]);
   });
 
+  /**
+   * TEST_SCENARIO: one linked identity cannot be reached, and the failure names
+   * the reason in Slack's own sentence beside a code the platform knows. The
+   * line the operator reads names the person's id and that code, nothing more.
+   */
+  it("keeps Slack's text out of a failed notice", async () => {
+    const h = await harness(
+      [{ externalUserId: "U1", teamId: "T1", source: "oauth" as const }],
+      ["T1"],
+    );
+    h.gw.openDirectMessage = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "cannot_dm_bot" },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    let sent: number;
+    try {
+      sent = (await h.worker.notifyPerson("kc|a", "storage is full")).sent;
+    } finally {
+      process.stderr.write = write;
+    }
+
+    expect(sent).toBe(0);
+    expect(written.join("")).toContain(
+      "[slack] could not notify U1 (cannot_dm_bot)",
+    );
+    expect(written.join("")).not.toContain("provider-marker");
+  });
+
   // TEST_SCENARIO: An unlinked user has nobody to message; the call answers zero and posts nothing.
   it("sends nothing to an unlinked user", async () => {
     const h = await harness([], ["T1"]);

@@ -793,14 +793,12 @@ export function createChannelManager(deps: {
     const results = await Promise.allSettled(attempts.map(([, go]) => go()));
     if (generationAtStart !== generation) return;
     const failed = results.flatMap((r, i) =>
-      r.status === "rejected"
-        ? [{ name: attempts[i]![0], reason: r.reason }]
-        : [],
+      r.status === "rejected" ? [attempts[i]![0]] : [],
     );
 
-    for (const f of failed) {
+    for (const name of failed) {
       process.stderr.write(
-        `[channels] ${f.name} worker start failed, retrying in ${TRANSPORT_RETRY_MS / 1000}s: ${f.reason instanceof Error ? f.reason.message : f.reason}\n`,
+        `[channels] ${name} worker start failed, retrying in ${TRANSPORT_RETRY_MS / 1000}s\n`,
       );
     }
     if (failed.length === 0) return;

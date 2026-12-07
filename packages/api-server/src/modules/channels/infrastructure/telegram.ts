@@ -17,6 +17,7 @@ import {
   Chat,
   LinkButton,
   type Adapter,
+  type Logger as ChatLogger,
   type LogLevel,
   type CardElement,
   type FileUpload,
@@ -60,6 +61,7 @@ import {
   type ChannelProviderOutage,
 } from "./provider-outage-copy.js";
 import { getLogger } from "../../../core/logger.js";
+import { fixedTextLogger } from "./sdk-logs.js";
 import { channelDeny } from "./channel-authz.js";
 import { securityLog } from "../../../core/security-log.js";
 import {
@@ -145,6 +147,27 @@ export interface TelegramWorker extends ChannelWorker {
   editPost(agentId: string, edit: PostEdit): Promise<ChannelSendResult>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: Telegram's own description of a refusal names the
+ * chat, the message or the token it refused, so a failed call reports one of
+ * the adapter's codes in this platform's words. A failure with no such code is
+ * one this platform has no name for. */
+const TELEGRAM_REFUSAL_COPY = new Map<string, string>([
+  ["AUTH_FAILED", "the bot's token was refused"],
+  ["PERMISSION_DENIED", "the bot may not post in this chat"],
+  ["NOT_FOUND", "the chat or message was not found"],
+  ["VALIDATION_ERROR", "the request was refused"],
+  ["RATE_LIMITED", "the bot is being rate limited"],
+  ["NETWORK_ERROR", "the Bot API could not be reached"],
+]);
+
+export function telegramRefusal(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return (
+    (typeof code === "string" ? TELEGRAM_REFUSAL_COPY.get(code) : undefined) ??
+    "the request failed"
+  );
+}
+
 async function isTelegramChatAdmin(
   botToken: string,
   chatId: string,
@@ -202,6 +225,17 @@ interface TelegramBotIdentity {
   readsAllGroupMessages: boolean;
 }
 
+const TELEGRAM_USERNAME = /^[A-Za-z0-9_]{5,32}$/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the bot's username reaches a log line, an
+ * adapter setting and the name a person reads, so it is taken only in the shape
+ * Telegram mints. Anything else the answer holds is that answer's own text. */
+function telegramUsername(value: unknown): string | null {
+  return typeof value === "string" && TELEGRAM_USERNAME.test(value)
+    ? value
+    : null;
+}
+
 async function fetchTelegramBotIdentity(
   botToken: string,
 ): Promise<TelegramBotIdentity | null> {
@@ -219,7 +253,7 @@ async function fetchTelegramBotIdentity(
     if (!data.ok || !data.result) return null;
     return {
       id: String(data.result.id),
-      username: data.result.username ?? null,
+      username: telegramUsername(data.result.username),
       readsAllGroupMessages: data.result.can_read_all_group_messages ?? false,
     };
   } catch {
@@ -631,7 +665,7 @@ export function createTelegramMessageHandler(deps: {
 export function createTelegramChat(deps: {
   adapter: Adapter;
   state: StateAdapter;
-  logLevel?: LogLevel;
+  logger?: ChatLogger;
   handleMessage: (
     thread: ThreadLike,
     message: TelegramInboundMessage,
@@ -643,7 +677,7 @@ export function createTelegramChat(deps: {
     adapters: { telegram: deps.adapter },
     state: deps.state,
     concurrency: { strategy: "concurrent", maxConcurrent: 1 },
-    ...(deps.logLevel ? { logger: deps.logLevel } : {}),
+    ...(deps.logger ? { logger: deps.logger } : {}),
   });
 
   const dispatch = async (
@@ -655,7 +689,7 @@ export function createTelegramChat(deps: {
       await deps.handleMessage(thread, message, addressed);
     } catch (err) {
       getLogger().warn(
-        { threadId: thread.id, error: String(err) },
+        { threadId: thread.id, error: telegramRefusal(err) },
         "telegram.inbound.failed",
       );
     }
@@ -1136,10 +1170,15 @@ export function createTelegramWorker(deps: {
           deps.isChatAdmin ??
           ((chatId: string, userId: string) =>
             isTelegramChatAdmin(botToken, chatId, userId));
+        const sdkLogger = fixedTextLogger("telegram", {
+          ...(deps.logLevel ? { level: deps.logLevel } : {}),
+          events: { "Telegram polling request failed": "telegram.poll.failed" },
+        });
         const polling = new TelegramAdapter({
           botToken,
           mode: "polling",
           mentionOnReply: true,
+          logger: sdkLogger,
           ...(username ? { userName: username } : {}),
         });
         adapter = polling;
@@ -1171,7 +1210,7 @@ export function createTelegramWorker(deps: {
         const chat = createTelegramChat({
           adapter: polling,
           state: deps.state,
-          ...(deps.logLevel ? { logLevel: deps.logLevel } : {}),
+          logger: sdkLogger,
           handleMessage,
         });
 
@@ -1184,10 +1223,11 @@ export function createTelegramWorker(deps: {
         );
       } catch (err) {
         if (!bot && adapter) await adapter.stopPolling().catch(() => {});
-        process.stderr.write(
-          `[telegram] failed to start platform bot: ${err instanceof Error ? err.message : String(err)}\n`,
+        const failure = new Error(
+          `failed to start platform bot: ${telegramRefusal(err)}`,
         );
-        throw err;
+        process.stderr.write(`[telegram] ${failure.message}\n`);
+        throw failure;
       }
     },
 
@@ -1256,7 +1296,9 @@ export function createTelegramWorker(deps: {
             options,
           );
         } catch (err) {
-          return { error: err instanceof Error ? err.message : String(err) };
+          return {
+            error: `Telegram did not send the post: ${telegramRefusal(err)}.`,
+          };
         }
       }
 
@@ -1278,7 +1320,9 @@ export function createTelegramWorker(deps: {
           options,
         );
       } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
+        return {
+          error: `Telegram did not send the post: ${telegramRefusal(err)}.`,
+        };
       }
     },
 
@@ -1332,7 +1376,9 @@ export function createTelegramWorker(deps: {
         notePost(agentId, conversationId);
         return { ok: true as const, conversationId, ts: messageId };
       } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
+        return {
+          error: `Telegram did not change the post: ${telegramRefusal(err)}.`,
+        };
       }
     },
 
