@@ -19,9 +19,10 @@ export interface SdkLogger extends ChatLogger {
 
 export interface FixedTextLoggerOptions {
   level?: ChatLogLevel;
-  /* UNIT_BOUNDARY_DESCRIPTION: the event a warn or an error is written as.
-   * A client that logs only while it polls names the operation there. */
-  failed?: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the SDK's own fixed event names, each mapped to
+   * the platform event that reports the same failure. A message that matches
+   * none of them is that client's own line and stays generic. */
+  events?: Record<string, string>;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the code or the HTTP status an error carries, kept
@@ -68,9 +69,8 @@ export function fixedTextLogger(
     args: readonly unknown[],
   ) => {
     if (RANK[writeAt] < RANK[level]) return;
-    const failed = writeAt === "warn" || writeAt === "error";
-    const event =
-      failed && opts.failed ? opts.failed : `${name}.sdk.${writeAt}`;
+    const sdkEvent = typeof args[0] === "string" ? args[0] : "";
+    const event = opts.events?.[sdkEvent] ?? `${name}.sdk.${writeAt}`;
     getLogger()[writeAt](recognizedFailure(args), event);
   };
   const logger: SdkLogger & SlackLogger = {

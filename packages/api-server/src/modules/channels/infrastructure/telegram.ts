@@ -1172,7 +1172,7 @@ export function createTelegramWorker(deps: {
             isTelegramChatAdmin(botToken, chatId, userId));
         const sdkLogger = fixedTextLogger("telegram", {
           ...(deps.logLevel ? { level: deps.logLevel } : {}),
-          failed: "telegram.poll.failed",
+          events: { "Telegram polling request failed": "telegram.poll.failed" },
         });
         const polling = new TelegramAdapter({
           botToken,

@@ -2,7 +2,6 @@ import type { TelegramUser } from "@chat-adapter/telegram";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureLogger } from "../../core/logger.js";
 import { telegramRefusal } from "../../modules/channels/infrastructure/telegram.js";
-import { fixedTextLogger } from "../../modules/channels/infrastructure/sdk-logs.js";
 import type { ChannelSendResult } from "../../modules/channels/services/channel-manager.js";
 import { telegramWorkerHarness } from "../helpers/telegram-worker.js";
 
@@ -190,19 +189,118 @@ describe("Telegram refuses an Agent's call", () => {
     expect(log).not.toContain("@krodo_bot");
   });
 
-  // TEST_SCENARIO: the client logs a failure while it polls, which is the line an operator reads as Telegram being unreachable or refusing the bot.
-  it("names a polling failure with its own event", () => {
+  // TEST_SCENARIO: the Bot API refuses a poll, so the client's own polling event reaches the platform log as the polling operation, with none of the answer's text.
+  it("names a failed poll as the polling operation", async () => {
+    const h = telegramWorkerHarness();
+    let refuse = true;
+    vi.stubGlobal(
+      "fetch",
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+        );
+        if (refuse && url.pathname.endsWith("/getUpdates")) {
+          refuse = false;
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error_code: 502,
+              description: MARKER,
+            }),
+            {
+              status: 502,
+              headers: { "content-type": "application/json" },
+            },
+          );
+        }
+        return h.botApi(input, init);
+      },
+    );
     const written: string[] = [];
     configureLogger({ level: "warn", write: (line) => written.push(line) });
-    const logger = fixedTextLogger("telegram", {
-      failed: "telegram.poll.failed",
+
+    await h.worker.start();
+    stop = () => h.worker.stopAll();
+    await vi.waitFor(() =>
+      expect(written.join("")).toContain("telegram.poll.failed"),
+    );
+    configureLogger({ level: "error", write: () => {} });
+
+    expect(written.join("")).not.toContain(MARKER);
+  });
+
+  // TEST_SCENARIO: Telegram will not take a Markdown post and the client sends it again as plain text. That warning names no operation of the platform: the connection is up, so it stays a plain client warning.
+  it("keeps a markdown fallback a plain client warning", async () => {
+    const results: ChannelSendResult[] = [];
+    const blocks = [
+      {
+        type: "header" as const,
+        text: { type: "plain_text" as const, text: "Deploys" },
+      },
+    ];
+    const h = telegramWorkerHarness({
+      turn: async () => {
+        results.push(
+          await h.worker.postMessage("agent-1", "step 1 of 3", {
+            card: { blocks, text: "Deploys" },
+          }),
+        );
+      },
     });
+    vi.stubGlobal(
+      "fetch",
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+        );
+        const body =
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as { parse_mode?: string })
+            : {};
+        if (url.pathname.endsWith("/sendRichMessage"))
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error_code: 404,
+              description: "Not Found: method not found",
+            }),
+            {
+              status: 404,
+              headers: { "content-type": "application/json" },
+            },
+          );
+        if (
+          url.pathname.endsWith("/sendMessage") &&
+          body.parse_mode === "MarkdownV2"
+        )
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error_code: 400,
+              description: `Bad Request: can't parse entities: ${MARKER}`,
+            }),
+            {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            },
+          );
+        return h.botApi(input, init);
+      },
+    );
+    const written: string[] = [];
+    configureLogger({ level: "warn", write: (line) => written.push(line) });
 
-    logger.warn("Telegram polling failed", { error: "provider-marker" });
+    await h.worker.start();
+    stop = () => h.worker.stopAll();
+    h.sendDirect(JANE, "count to three in one message");
+    await vi.waitFor(() => expect(results).toHaveLength(1));
+    configureLogger({ level: "error", write: () => {} });
 
-    configureLogger({ level: "info" });
-    expect(written.join("")).toContain("telegram.poll.failed");
-    expect(written.join("")).not.toContain("provider-marker");
+    const log = written.join("");
+    expect(log).toContain("telegram.sdk.warn");
+    expect(log).not.toContain("telegram.poll.failed");
+    expect(log).not.toContain(MARKER);
+    expect(results[0]).toMatchObject({ ok: true });
   });
 
   // TEST_SCENARIO: an error carries a code that is an object's own property name rather than one of the adapter's, such as `constructor`; no such name may reach the answer.
