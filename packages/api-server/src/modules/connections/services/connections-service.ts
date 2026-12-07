@@ -93,6 +93,7 @@ import {
 import { createMcpToolList } from "./mcp-tool-list.js";
 import {
   DAM_KEY_INPUT,
+  PLATFORM_CHILDREN_NARROWED_INPUT,
   PLATFORM_DEFAULTS_INPUT,
   isDamConnection,
   type DamKeyPort,
@@ -296,7 +297,7 @@ export interface ChildConversionResult {
 
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already is left as it is, with one exception: a child that took it from its parent with its owner's access, among these Agents and the Environments named, is narrowed to its own scope, because owner access never passes to a child. Null when the install has no platform Connection or the owner's Agents were given it before. Server-side only. */
+  /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already is left as it is, with one exception: a child that took it from its parent with its owner's access, among these Agents and the Environments named, is narrowed to its own scope, because owner access never passes to a child. Each half runs once for the owner, marked apart: the grants, then the narrowing, so an owner whose Agents were given the Connection by an earlier release still has its children narrowed. Null when the install has no platform Connection or both halves ran before. Server-side only. */
   grantPlatformDefaults(
     agentIds: readonly string[],
     environmentIds?: readonly string[],
@@ -4251,8 +4252,11 @@ export function createConnectionsService(deps: {
     async grantPlatformDefaults(agentIds, environmentIds = []) {
       const id = await service.ensureDamConnection();
       const conn = id === null ? null : await deps.repo.get(id, deps.ownerId);
-      if (!conn || rememberedInput(conn, PLATFORM_DEFAULTS_INPUT) !== null)
-        return null;
+      if (!conn) return null;
+      const grant = rememberedInput(conn, PLATFORM_DEFAULTS_INPUT) === null;
+      const narrow =
+        rememberedInput(conn, PLATFORM_CHILDREN_NARROWED_INPUT) === null;
+      if (!grant && !narrow) return null;
       const owned = new Set(
         (await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id),
       );
@@ -4266,12 +4270,17 @@ export function createConnectionsService(deps: {
             (g) => g.connectionId === conn.id,
           );
           if (held) {
-            if (held.scope || (await deps.parentOf(agentId)) === null) continue;
+            if (
+              !narrow ||
+              held.scope ||
+              (await deps.parentOf(agentId)) === null
+            )
+              continue;
             await scopeGrant(conn, agentId, PLATFORM_OWN_SCOPE, owned);
             narrowed += 1;
             continue;
           }
-          if (environments.has(agentId)) continue;
+          if (!grant || environments.has(agentId)) continue;
           await applyGrants(agentId, (current) => [...current, conn.id]);
           granted += 1;
         } catch (err) {
@@ -4282,10 +4291,13 @@ export function createConnectionsService(deps: {
           );
         }
       }
-      if (failed === 0)
+      if (failed === 0) {
+        const at = new Date().toISOString();
         await deps.repo.mergeInputs(conn.id, {
-          [PLATFORM_DEFAULTS_INPUT]: new Date().toISOString(),
+          ...(grant ? { [PLATFORM_DEFAULTS_INPUT]: at } : {}),
+          ...(narrow ? { [PLATFORM_CHILDREN_NARROWED_INPUT]: at } : {}),
         });
+      }
       return { granted, narrowed, failed };
     },
 

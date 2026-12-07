@@ -19,7 +19,9 @@ interface ListedAgent {
  * pass never widens what an Agent does today. It narrows one kind: a child,
  * Environment or not, that took the Connection from its parent with its
  * owner's access acts as itself from this pass on, because owner access
- * never passes to a child. An owner whose pass fails is logged and tried
+ * never passes to a child. The owner's service marks the narrowing done
+ * apart from the grants, so an owner whose Agents an earlier release gave
+ * the Connection still has its children narrowed. An owner whose pass fails is logged and tried
  * again on the next one; the others are still served.
  */
 export async function grantPlatformDefaults(

@@ -24,6 +24,7 @@ import {
   DAM_KEY_INPUT,
   DAM_SERVER_ENV,
   DAM_TOKEN_ENV,
+  PLATFORM_DEFAULTS_INPUT,
   damKeyPortFor,
   damTargetOf,
 } from "../../modules/connections/domain/dam-connection.js";
@@ -909,6 +910,38 @@ describe("the platform connection of Agents made before every Agent held it", ()
       derivedKey: "agent-env-1",
     });
     expect(store.grants.has(`${id}|env-none`)).toBe(false);
+  });
+
+  // TEST_SCENARIO: an earlier release already gave the owner's Agents the Connection and marked that done, and a sub-agent took the owner's access from its parent. The pass still narrows the sub-agent, gives the Agent without the Connection nothing, and then answers that it has nothing to do.
+  it("narrows a child for an owner whose Agents were given it by an earlier release", async () => {
+    const parents = new Map<string, string>();
+    const { svc, store } = harness(BASE_URL, {
+      parentOf: async (agentId) => parents.get(agentId) ?? null,
+    });
+    const id = (await svc.ensureDamConnection())!;
+    for (const agentId of ["agent-owner", "child-1"])
+      await svc.setAgentConnections(agentId, [id], { asOwner: new Set([id]) });
+    parents.set("child-1", "agent-owner");
+    const row = store.rows.get(id)!;
+    store.rows.set(id, {
+      ...row,
+      inputs: {
+        ...row.inputs,
+        [PLATFORM_DEFAULTS_INPUT]: "2026-11-01T00:00:00.000Z",
+      },
+    });
+
+    expect(
+      await svc.grantPlatformDefaults(["agent-owner", "child-1", "agent-none"]),
+    ).toEqual({ granted: 0, narrowed: 1, failed: 0 });
+    expect(store.grantScopes.get(`${id}|child-1`)).toEqual({
+      scope: OWN,
+      derivedKey: "agent-child-1",
+    });
+    expect(store.grants.has(`${id}|agent-none`)).toBe(false);
+    expect(
+      await svc.grantPlatformDefaults(["agent-owner", "child-1"]),
+    ).toBeNull();
   });
 
   // TEST_SCENARIO: the owner has three Agents from before: one without the Connection, one that acts as the owner, one that already acts as itself. The pass gives the first the Connection as itself and leaves the other two as they are, so no Agent gains its owner's access and none that has it loses it.
