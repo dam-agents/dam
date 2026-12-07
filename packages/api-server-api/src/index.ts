@@ -205,6 +205,7 @@ export type {
 } from "./modules/agents/types.js";
 export {
   AGENT_ID_RE,
+  agentNameSchema,
   agentCreateInputSchema,
   avatarSchema,
   agentKindSchema,

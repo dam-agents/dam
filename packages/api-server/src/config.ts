@@ -49,7 +49,10 @@ const installFeatureModeSchema = z.preprocess(
   featureModeSchema,
 );
 
-// UNIT_BOUNDARY_DESCRIPTION: the chart's mode for each experimental feature, with every one it does not name read as the chart's default mode. An internal feature takes no mode from the install: each person's own switch decides it, so it always reads `user`, and values that name one are refused, so a pin that would do nothing is noticed. An id the api-server no longer knows is ignored rather than refused, so values that still name a graduated feature keep the install starting.
+// UNIT_BOUNDARY_DESCRIPTION: the chart's mode for each experimental feature, with every one it does not name read as the chart's default mode, except the features that must stay dormant: those read `off` until an install names them, whatever `featureDefault` says, so a release that adds one never exposes it to users of an install that upgrades without noticing. An internal feature takes no mode from the install: each person's own switch decides it, so it always reads `user`, and values that name one are refused, so a pin that would do nothing is noticed. An id the api-server no longer knows is ignored rather than refused, so values that still name a graduated feature keep the install starting.
+const DORMANT_FEATURES: ReadonlySet<FeatureId> = new Set<FeatureId>([
+  "slack-dm-actions",
+]);
 const featureModesSchema = z
   .object({
     named: z
@@ -77,7 +80,9 @@ const featureModesSchema = z
     return Object.fromEntries(
       featureIdSchema.options.map((id) => [
         id,
-        FEATURES[id].level === "internal" ? "user" : (named[id] ?? fallback),
+        FEATURES[id].level === "internal"
+          ? "user"
+          : (named[id] ?? (DORMANT_FEATURES.has(id) ? "off" : fallback)),
       ]),
     ) as Record<FeatureId, FeatureMode>;
   });

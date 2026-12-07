@@ -31,6 +31,7 @@ describe("the features Settings offers", () => {
     const install = {
       features: {
         "slack-owner-requests": "off",
+        "slack-dm-actions": "off",
         environments: "user",
         hermes: "user",
       },
@@ -40,7 +41,7 @@ describe("the features Settings offers", () => {
     expect(offeredFeatures("internal", install)).toContain("hermes");
     expect(
       offeredFeatures("experimental", {
-        features: { "slack-owner-requests": "user" },
+        features: { "slack-owner-requests": "user", "slack-dm-actions": "off" },
       }),
     ).toEqual(["slack-owner-requests"]);
   });

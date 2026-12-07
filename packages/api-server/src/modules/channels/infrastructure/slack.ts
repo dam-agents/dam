@@ -236,6 +236,15 @@ import {
   assistantDmGreeting,
   linkButtonReply,
 } from "../domain/slack-onboarding.js";
+import {
+  dmProposalAnswerOf,
+  type SlackDmRawShape,
+} from "../domain/slack-dm-actions.js";
+import {
+  createSlackDmActions,
+  type SlackDmActions,
+  type SlackDmActionsPorts,
+} from "../services/slack-dm-actions.js";
 import { mentionedCommand, parseSwitchArgs } from "./slack-mention-commands.js";
 import {
   agentContextBlock,
@@ -1231,6 +1240,16 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   resolveConversationLabels(
     refs: SlackConversationRef[],
   ): Promise<SlackLabelledConversation[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the proposal tool the assistant calls on an
+   * eligible DM turn: the input is the closed set the card shows, the
+   * capability is the turn's own, and the answer is what the model is told. */
+  proposeChannelAgent(input: {
+    agentId: string;
+    capability: string;
+    name: string;
+    purpose: string;
+    channelId: string;
+  }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
 }
 
 /**
@@ -1764,6 +1783,11 @@ export type SlackWorkerDeps = {
    * it, because the sign-in finishes on whichever replica answers the browser. */
   pendingDmMessages?: TtlStore<SlackMentionEvent[]>;
   dmPairing?: SlackDmPairingPort;
+  /* UNIT_BOUNDARY_DESCRIPTION: the broker for a change asked for in the
+   * owner's DM, and the feature answer that gates it. Present in every
+   * install, because the gate has to be able to say no on every surface; a
+   * worker built without it offers no change from Slack at all. */
+  dmActions?: Omit<SlackDmActionsPorts, "gateway">;
   setSlackChannelAmbient: (
     agentId: string,
     slackChannelId: string,
@@ -2104,6 +2128,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     sender?: SlackSender;
     inThread: boolean;
     edited?: true;
+    rawShape?: SlackDmRawShape;
   };
 
   const botPosts = createBotPostRateLimit();
@@ -4308,6 +4333,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         siblingRefs?: () => TurnRef[];
         onSession?: (sessionId: string, promptId?: string) => void;
         steersSettled?: () => Promise<void>;
+        /* UNIT_BOUNDARY_DESCRIPTION: where the turn's one-shot capability is
+         * recorded, so a message steered into the turn, the turn's end or a
+         * failover can spend it before anything is proposed with it. */
+        capabilityBox?: { capability?: string };
+        threadOrdinary?: boolean;
       }
     | {
         mode: "ambient";
@@ -4483,13 +4513,61 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
 
     const isDirectMessage = isDirectMessageId(args.channel);
-    const [turnContext, agentName, owner, readsHistory] = await Promise.all([
-      turnContractContext(gw, args.channel, eventTs, args.teamId, { batched }),
-      resolveAgentDisplayName(instanceName),
-      resolveChannelOwner(instanceName, args.teamId),
-      readsChannelHistoryIn(instanceName, args.channel, args.roster),
-    ]);
+    const [turnContext, agentName, owner, readsHistory, ownerSub] =
+      await Promise.all([
+        turnContractContext(gw, args.channel, eventTs, args.teamId, {
+          batched,
+        }),
+        resolveAgentDisplayName(instanceName),
+        resolveChannelOwner(instanceName, args.teamId),
+        readsChannelHistoryIn(instanceName, args.channel, args.roster),
+        addressed
+          ? getInstanceOwner(instanceName).catch(() => null)
+          : Promise.resolve(null),
+      ]);
     const { botUserId, ...contractContext } = turnContext;
+    /* UNIT_BOUNDARY_DESCRIPTION: what this turn may say about changing
+     * something from Slack. A capability exists only for one fresh, plain,
+     * unbatched message of the owner's own DM with this assistant, and only
+     * while their feature is on; every other turn is told where the change
+     * belongs instead, or nothing at all when the feature is off. */
+    const dmActionsOnForTurn = Boolean(
+      dmActions &&
+      ownerSub &&
+      (await deps.dmActions?.isOn(ownerSub).catch(() => false)),
+    );
+    const single = args.messages.length === 1 ? args.messages[0]! : null;
+    const dmCapability =
+      dmActionsOnForTurn &&
+      addressed &&
+      isDirectMessage &&
+      !addressed.whisper &&
+      !addressed.forwardedFrom &&
+      single !== null &&
+      (!hasThread || addressed.threadOrdinary === true) &&
+      !("edited" in single) &&
+      "rawShape" in single &&
+      single.rawShape === "plain" &&
+      addressed.capabilityBox
+        ? await dmActions
+            ?.mintCapability({
+              ownerSub: ownerSub!,
+              agentId: instanceName,
+              teamId: args.teamId,
+              imId: args.channel,
+              slackUserId: addressed.slackUserId,
+              sourceTs: single.eventTs,
+              threadTs: hasThread ? replyThreadTs : null,
+            })
+            .catch(() => null)
+        : null;
+    if (dmCapability && addressed?.capabilityBox)
+      addressed.capabilityBox.capability = dmCapability;
+    const dmActionsCopy = !dmActionsOnForTurn
+      ? null
+      : dmCapability
+        ? { capability: dmCapability }
+        : { dmLink: slackAppRedirect(args.teamId, botUserId) };
     const ownerRequests =
       deps.ownerRequestReach && turnRefs.some((ref) => ref.addressed)
         ? await deps
@@ -4513,6 +4591,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       roster: rosterCopy(args.roster, instanceName),
       owner,
       ownerRequests,
+      dmActions: dmActionsCopy,
       ...contractContext,
     });
     const guidance = await match(args)
@@ -6236,6 +6315,30 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     replace: SlackReplaceMessage,
     reply: SlackPrivateReply,
   ): Promise<void> {
+    const dmAnswer = dmProposalAnswerOf(event.actionId);
+    if (dmAnswer !== null) {
+      /* UNIT_BOUNDARY_DESCRIPTION: a DM proposal card's button. Only a click on
+       * the message the platform posted enters this path: the stored card's
+       * own message time, channel, workspace and clicking user must match, and
+       * a private or altered copy fails that match. */
+      if (!event.ephemeral && event.post && dmActions)
+        await dmActions
+          .redeem({
+            handle: event.value,
+            teamId: event.teamId,
+            imId: event.channelId,
+            slackUserId: event.userId,
+            cardTs: event.post.ts,
+            answer: dmAnswer,
+          })
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { channelId: event.channelId, code: slackErrorCode(err) },
+              "slack.dm_action.redeem_failed",
+            ),
+          );
+      return;
+    }
     if (event.actionId === OWNER_REQUEST_OPEN_ACTION) return;
     if (event.actionId === OWNER_REQUEST_RELEASE_ACTION) {
       if (!event.ephemeral) await handleDontWait(event);
@@ -6586,21 +6689,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
   }
 
+  type WhisperRoot =
+    | { state: "whisper"; session: WhisperSession }
+    | { state: "ordinary" }
+    | { state: "unknown" };
+
   const whisperRoots = new Map<
     string,
-    { session: WhisperSession | null; expiresAt: number }
+    { root: WhisperRoot; expiresAt: number }
   >();
 
-  async function resolveWhisperSession(
+  async function resolveWhisperRoot(
     gw: SlackGateway,
     channel: string,
     threadTs: string,
     teamId: SlackWorkspace,
-  ): Promise<WhisperSession | null> {
+  ): Promise<WhisperRoot> {
     const key = `${teamId}/${channel}/${threadTs}`;
     const now = Date.now();
     const cached = whisperRoots.get(key);
-    if (cached && cached.expiresAt > now) return cached.session;
+    if (cached && cached.expiresAt > now) return cached.root;
     if (whisperRoots.size > 5_000) {
       for (const [stale, entry] of whisperRoots) {
         if (entry.expiresAt <= now) whisperRoots.delete(stale);
@@ -6611,8 +6719,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       gw.getBotUserId(teamId),
     ]);
     const session = root ? parseWhisperSession(root, botUserId) : null;
-    whisperRoots.set(key, { session, expiresAt: now + WHISPER_ROOT_TTL_MS });
-    return session;
+    const state: WhisperRoot = !root
+      ? { state: "unknown" }
+      : session
+        ? { state: "whisper", session }
+        : { state: "ordinary" };
+    whisperRoots.set(key, {
+      root: state,
+      expiresAt: now + WHISPER_ROOT_TTL_MS,
+    });
+    return state;
+  }
+
+  async function resolveWhisperSession(
+    gw: SlackGateway,
+    channel: string,
+    threadTs: string,
+    teamId: SlackWorkspace,
+  ): Promise<WhisperSession | null> {
+    const root = await resolveWhisperRoot(gw, channel, threadTs, teamId);
+    return root.state === "whisper" ? root.session : null;
   }
 
   async function relayWhisperThread(
@@ -8530,6 +8656,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const slackUserId = sender.kind === "person" ? sender.user : "";
 
     const threadTs = event.threadTs ?? event.ts;
+    let threadOrdinary = false;
     if (opts.directMessage && event.threadTs) {
       let whisper: WhisperSession | null;
       try {
@@ -8557,6 +8684,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         await relayWhisperThread(event, whisper, slackUserId);
         return;
       }
+      /* UNIT_BOUNDARY_DESCRIPTION: a thread in the owner's DM is eligible only
+       * when Slack positively shows an ordinary message at its root; a root it
+       * could not read is unknown, and unknown is not evidence of trust. */
+      threadOrdinary =
+        (
+          await resolveWhisperRoot(
+            gateway,
+            event.channel,
+            event.threadTs,
+            event.teamId,
+          )
+        ).state === "ordinary";
     }
     const roster = await resolveRoster(event.channel);
     const clicked = opts.click
@@ -8638,6 +8777,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       channelId: event.channel,
       teamId: binding.teamId,
       threadTs,
+      threadOrdinary,
       oneThread: inThread || !opts.directMessage,
       instanceName: binding.instanceName,
       speakerLabel: !opts.directMessage,
@@ -8672,6 +8812,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     await queue.submit({
       text: reception.text + fetched.withheldNote,
       ...(fetched.withheldNote ? { withheldNote: fetched.withheldNote } : {}),
+      ...(event.rawShape ? { rawShape: event.rawShape } : {}),
       eventTs: event.ts,
       slackUserId,
       sender,
@@ -8695,6 +8836,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channelId: string;
     teamId: SlackWorkspace;
     threadTs: string;
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM thread Slack positively showed as an
+     * ordinary message, which is what lets a turn there propose a change. */
+    threadOrdinary?: boolean;
     oneThread: boolean;
     instanceName: string;
     speakerLabel: boolean;
@@ -8769,6 +8913,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     conversation: AddressedConversation,
   ): ConversationQueue<AddressedPending> {
     const steeredRefs: TurnRef[] = [];
+    /* UNIT_BOUNDARY_DESCRIPTION: the one-shot capability of the turn this queue
+     * is running, so a message steered into it or its end takes the capability
+     * back before anything could be proposed on a request that changed. */
+    const capabilityBox: { capability?: string } = {};
     const queue: ConversationQueue<AddressedPending> =
       createConversationQueue<AddressedPending>({
         settleMs,
@@ -8805,6 +8953,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           const latest = batch.at(-1);
           if (!latest) return;
           const { kept, dropped } = batchFiles(batch);
+          capabilityBox.capability = undefined;
           const held = conversation.oneThread
             ? null
             : holdSupersedable(
@@ -8834,6 +8983,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 sender,
                 inThread,
                 edited,
+                rawShape,
               }) => ({
                 text,
                 eventTs,
@@ -8842,6 +8992,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 sender,
                 inThread,
                 ...(edited ? { edited } : {}),
+                ...(rawShape ? { rawShape } : {}),
               }),
             ),
             slackUserId: latest.slackUserId,
@@ -8858,10 +9009,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             postOnlyName: latest.turn.postOnlyName,
             ...(conversation.whisper ? { whisper: conversation.whisper } : {}),
             siblingRefs: () => steeredRefs,
+            threadOrdinary: conversation.threadOrdinary,
             onSession,
             steersSettled,
+            capabilityBox,
             ...(held ? { held } : {}),
-          }).finally(() => held?.end());
+          }).finally(async () => {
+            held?.end();
+            if (capabilityBox.capability)
+              await dmActions
+                ?.expireTurn(capabilityBox.capability)
+                .catch(() => {});
+          });
           if (conversation.whisper)
             await noticeWhispersTurnedOff(conversation.instanceName, {
               channel: conversation.channelId,
@@ -8918,6 +9077,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 msg.eventTs,
                 slackThreadKey(conversation.channelId, conversation.threadTs),
               );
+            if (capabilityBox.capability)
+              void dmActions
+                ?.expireTurn(capabilityBox.capability)
+                .catch(() => {});
             securityLog("info", "channel.authz", {
               category: "channel",
               actor: null,
@@ -8995,6 +9158,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return addressedQueue(conversation, slackUserId).submit(msg);
   }
 
+  function slackAppRedirect(teamId: SlackWorkspace, botUserId: string | null) {
+    return botUserId
+      ? `https://slack.com/app_redirect?team=${teamId}&channel=${botUserId}`
+      : `https://slack.com/app_redirect?team=${teamId}`;
+  }
+
   const handleAppMention = (event: SlackMentionEvent) =>
     isDirectMessageId(event.channel)
       ? Promise.resolve()
@@ -9024,6 +9193,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     siblingRefs?: () => TurnRef[];
     onSession?: (sessionId: string, promptId?: string) => void;
     steersSettled?: () => Promise<void>;
+    capabilityBox?: { capability?: string };
+    threadOrdinary?: boolean;
     held?: SupersedableTurn;
   }) {
     if (!gateway) return;
@@ -9122,6 +9293,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       ...(args.siblingRefs ? { siblingRefs: args.siblingRefs } : {}),
       ...(args.onSession ? { onSession: args.onSession } : {}),
       ...(args.steersSettled ? { steersSettled: args.steersSettled } : {}),
+      ...(args.capabilityBox ? { capabilityBox: args.capabilityBox } : {}),
+      ...(args.threadOrdinary ? { threadOrdinary: args.threadOrdinary } : {}),
       ...(args.held ? { held: args.held } : {}),
     });
   }
@@ -9147,6 +9320,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     release: () => void;
     ownedBy?: string;
     edited?: true;
+    rawShape?: SlackDmRawShape;
     withheldNote?: string;
   };
 
@@ -9663,9 +9837,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     if (held().length === 0 && !(await followsEdits(channel, threadTs))) return;
     if (await isIgnoredApp(sender, channel)) return;
 
+    /* UNIT_BOUNDARY_DESCRIPTION: a replaced text is a revision of the message
+     * it first was, so it keeps its place in the turn and loses only the plain
+     * shape that a fresh change request needs. */
     const retext = <T extends PendingMessage>(queued: T): T | null =>
       queued.eventTs === ts
-        ? { ...queued, text: event.text + (queued.withheldNote ?? "") }
+        ? ({
+            ...queued,
+            text: event.text + (queued.withheldNote ?? ""),
+            rawShape: "data",
+          } as T)
         : null;
     const readAlong = readAlongArrivals.get(messageKey(channel, ts));
     if (readAlong) readAlong.text = event.text;
@@ -9690,6 +9871,24 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         metadata: undefined,
       },
     });
+
+    /* UNIT_BOUNDARY_DESCRIPTION: a person's edit of the message a card came
+     * from takes that card back: the text a proposal was drawn from is gone,
+     * so the capability is spent and an open card is cancelled before it can be
+     * applied. */
+    if (sender.kind === "person" && isDirectMessageId(channel)) {
+      const owners = await channelRegistry
+        .resolveSlackBindings(channel)
+        .catch(() => []);
+      for (const binding of owners)
+        void dmActions
+          ?.revokeSource({
+            agentId: binding.instanceName,
+            imId: channel,
+            sourceTs: ts,
+          })
+          .catch(() => {});
+    }
 
     const person = sender.kind === "person" ? sender.user : null;
     if (person !== null && event.mentionAdded && !isDirectMessageId(channel))
@@ -9874,6 +10073,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       })
     : null;
 
+  const dmActions: SlackDmActions | null = deps.dmActions
+    ? createSlackDmActions({ ...deps.dmActions, gateway: ensureGateway })
+    : null;
+
   const worker: SlackWorker = {
     async welcomeDm(instanceName, teamId, dmChannelId) {
       const owner = await getInstanceOwner(instanceName).catch(() => null);
@@ -9885,6 +10088,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         firstName: ownerName?.split(" ")[0] ?? null,
         assistantName,
         brandName: brand.name,
+        dmActions: owner
+          ? await deps.dmActions?.isOn(owner).catch(() => false)
+          : false,
       });
       const checked = checkChannelBlocks(greeting.blocks, {
         agentId: instanceName,
@@ -10039,6 +10245,15 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       gatewayFailed = false;
       if (gw) await gw.stop();
       gateway = null;
+    },
+
+    proposeChannelAgent(input) {
+      return dmActions
+        ? dmActions.propose(input)
+        : Promise.resolve({
+            ok: false as const,
+            error: "Changing an agent from Slack is not available here.",
+          });
     },
 
     async conversationStanding(

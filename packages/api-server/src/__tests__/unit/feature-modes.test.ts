@@ -29,6 +29,7 @@ describe("feature modes", () => {
         "one-time-tasks": "user",
         "security-check": "user",
         "slack-owner-requests": "user",
+        "slack-dm-actions": "user",
       },
     });
     expect(await service.flags()).toMatchObject({
@@ -56,6 +57,7 @@ describe("feature modes", () => {
         "one-time-tasks": "user",
         "security-check": "user",
         "slack-owner-requests": "user",
+        "slack-dm-actions": "user",
       },
     });
     expect(await service.flags()).toMatchObject({

@@ -110,6 +110,10 @@ function fakeSlackWorker(): SlackWorker {
     ownerRequestAgentDeleted: vi.fn(async () => {}),
     placeOwnerQuestion: vi.fn(async () => ({ placed: 0 })),
     settleOwnerQuestion: vi.fn(async () => {}),
+    proposeChannelAgent: vi.fn(async () => ({
+      ok: false as const,
+      error: "not available",
+    })),
   };
 }
 
@@ -958,6 +962,7 @@ describe("declarative RPC wire parity across replicas", () => {
       "ownerRequestAgentDeleted",
       "placeOwnerQuestion",
       "settleOwnerQuestion",
+      "slackDmPropose",
       "notifyPerson",
     ];
     for (const method of expectedMethods) {

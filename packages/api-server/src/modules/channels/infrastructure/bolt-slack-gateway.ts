@@ -1,5 +1,9 @@
 import { App, SocketModeReceiver } from "@slack/bolt";
 import { OWNER_REQUEST_METADATA } from "../domain/owner-request-cards.js";
+import {
+  DM_PROPOSAL_METADATA,
+  rawShapeOf,
+} from "../domain/slack-dm-actions.js";
 import { z } from "zod";
 import { formatError } from "../../../core/format-error.js";
 import { agentActionOf } from "../domain/channel-blocks.js";
@@ -172,10 +176,34 @@ function directMessageUserOf(
   return typeof channel.user === "string" ? channel.user : null;
 }
 
-function notOwnerRequestCard(message: {
+/* UNIT_BOUNDARY_DESCRIPTION: whether Slack says a conversation is shared
+ * outside this workspace. Any of the sharing markers is enough to call it
+ * shared, and a payload that carries none of them leaves the answer unknown,
+ * which callers that must be sure treat as a refusal. */
+function sharedReachOf(channel: {
+  is_shared?: boolean;
+  is_ext_shared?: boolean;
+  is_org_shared?: boolean;
+  is_pending_ext_shared?: boolean;
+}): boolean | null {
+  const markers = [
+    channel.is_shared,
+    channel.is_ext_shared,
+    channel.is_org_shared,
+    channel.is_pending_ext_shared,
+  ];
+  if (markers.some((marker) => marker === true)) return true;
+  return markers.some((marker) => marker === false) ? false : null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a card the platform posted stays out of every read
+ * an Agent gets, so neither an owner-request card nor a DM proposal is ever
+ * read back as conversation, or as something the Agent may act on. */
+function notPlatformCard(message: {
   metadata?: { event_type?: string };
 }): boolean {
-  return message.metadata?.event_type !== OWNER_REQUEST_METADATA;
+  const type = message.metadata?.event_type;
+  return type !== OWNER_REQUEST_METADATA && type !== DM_PROPOSAL_METADATA;
 }
 
 function toSlackMessage(
@@ -470,6 +498,7 @@ export function createBoltSlackGateway(
           files: msg.files,
           teamId: workspace,
           channelType: msg.channel_type,
+          rawShape: rawShapeOf(msg),
         };
         if (msg.channel_type === "im") {
           if (sender.kind === "person") await handlers.onDirectMessage(payload);
@@ -850,7 +879,7 @@ export function createBoltSlackGateway(
       const self = await selfOf(args.teamId);
       return {
         messages: (replies.messages ?? [])
-          .filter(notOwnerRequestCard)
+          .filter(notPlatformCard)
           .map((m) => toSlackMessage(self, m)),
         hasMore: Boolean(
           replies.has_more || replies.response_metadata?.next_cursor,
@@ -906,7 +935,7 @@ export function createBoltSlackGateway(
         });
         newestFirst.push(
           ...(history.messages ?? [])
-            .filter(notOwnerRequestCard)
+            .filter(notPlatformCard)
             .map((m) => toSlackMessage(self, m)),
         );
         cursor = history.response_metadata?.next_cursor || undefined;
@@ -1070,12 +1099,46 @@ export function createBoltSlackGateway(
           isGroupDirectMessage: !!info.channel.is_mpim,
           name: info.channel.name ?? null,
           directMessageUser: directMessageUserOf(info.channel),
+          isShared: sharedReachOf(info.channel),
+          isArchived:
+            typeof info.channel.is_archived === "boolean"
+              ? info.channel.is_archived
+              : null,
         };
       } catch (err) {
         if (formatError(err).includes("channel_not_found"))
           return { kind: "not-found" };
         throw err;
       }
+    },
+
+    async listConversationMembers(
+      channelId: string,
+      teamId: SlackWorkspace,
+    ): Promise<string[] | null> {
+      if (!app) return null;
+      const token = await tokenFor(teamId);
+      if (!token) return null;
+      const members: string[] = [];
+      let cursor: string | undefined;
+      try {
+        do {
+          const page = await app.client.conversations.members({
+            token,
+            channel: channelId,
+            limit: 200,
+            ...(cursor ? { cursor } : {}),
+          });
+          members.push(...(page.members ?? []));
+          cursor = page.response_metadata?.next_cursor || undefined;
+        } while (cursor);
+      } catch (err) {
+        process.stderr.write(
+          `[slack] members of a conversation could not be read${deadCredentialCode(err)}\n`,
+        );
+        return null;
+      }
+      return members;
     },
 
     async listSharedChannels(userId: string, teamId: SlackWorkspace) {

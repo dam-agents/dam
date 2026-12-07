@@ -113,6 +113,10 @@ export function slackDmHello(args: {
   purpose?: string | undefined;
   isDefault: boolean;
   otherAgentsBound: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this person may ask for a change here.
+   * Off, the hello says what it always said; on, it adds the one sentence that
+   * promises a confirmation and keeps secrets in the web app. */
+  dmActions?: boolean;
 }): string {
   const { agentName, brandShort, purpose, isDefault, otherAgentsBound } = args;
   const unbind = otherAgentsBound
@@ -121,7 +125,9 @@ export function slackDmHello(args: {
   return [
     `Hi, I'm ${agentName} from ${brandShort}.`,
     `I'll send you ${purpose && purpose.trim() ? purpose.trim() : "your results"} here, and you can message me here anytime.`,
-    `You can ask me about your results here. To change what I do, ask me in ${brandShort}.`,
+    args.dmActions
+      ? "You can ask me about your results here, and ask me to create an agent for one of your channels: I'll ask you to confirm first. Secrets go in the web app."
+      : `You can ask me about your results here. To change what I do, ask me in ${brandShort}.`,
     `Not you, or want to stop? Type \`${unbind}\` here.`,
     ...(isDefault ? [] : [`Start a message with ${agentName} to reach me.`]),
   ].join(" ");

@@ -130,3 +130,4 @@ In that Session the assistant fixes only what the owner agrees to.
 - [connection-presets](connection-presets.md): the DAM Connection it acts through.
 - [slack](slack.md#the-dm-bridge): meeting it in Slack and sending results there.
 - [schedules](schedules.md): the weekly security check.
+- [slack-dm-actions](slack-dm-actions.md): a change its owner asks for in their DM, confirmed on a card.

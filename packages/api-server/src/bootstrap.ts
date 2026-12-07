@@ -119,6 +119,7 @@ import {
   setSlackChannelHistory,
   setSlackChannelDefault,
   createAgentSweep,
+  slackConnectNotice,
   createImageUpdate,
   createIdleOverrideSweep,
   agentServiceIsIdle,
@@ -177,6 +178,12 @@ import {
   greetingOutcome,
 } from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
+import {
+  claimSlackDefaultIfVacantTx,
+  upsertChannelTx,
+} from "./modules/agents/infrastructure/channel-bindings-repository.js";
+import { createSlackDmProposalsRepository } from "./modules/channels/infrastructure/slack-dm-proposals-repository.js";
+import type { SlackDmActionsPorts } from "./modules/channels/services/slack-dm-actions.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,
@@ -498,6 +505,7 @@ import { createSubPseudonymizer } from "./core/sub-pseudonymizer.js";
 import {
   composeProfileResolver,
   composeProfileResolverOn,
+  composeProfilesForOwner,
 } from "./modules/profiles/index.js";
 import {
   composeSatellitesModule,
@@ -2179,6 +2187,154 @@ export async function bootstrap() {
       slackDmBridges.closedFor(agentId, slackChannelId),
   };
 
+  /* UNIT_BOUNDARY_DESCRIPTION: whether one person may change something of
+   * theirs from their Slack DM. The install's mode decides, except in `user`,
+   * where their own switch does; off is the answer while the mode is `off`,
+   * whatever they stored, and the same answer gates the hello, the prompt
+   * sentence, the tool, the card and the click. */
+  const slackDmActionsMode = config.featureModes["slack-dm-actions"];
+  const slackDmActionsOnFor = async (ownerSub: string): Promise<boolean> => {
+    if (slackDmActionsMode !== "user") return slackDmActionsMode === "on";
+    const stored = await featuresRepo.listEnabled(ownerSub);
+    return stored["slack-dm-actions"] === true;
+  };
+  const assistantOfOwner = async (sub: string): Promise<string | null> => {
+    const row = await assistantsRepo.find(sub);
+    if (row?.state !== "ready") return null;
+    return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
+  };
+  const slackDmProposals = createSlackDmProposalsRepository(db);
+  const slackDmActionsPorts: Omit<SlackDmActionsPorts, "gateway"> = {
+    proposals: slackDmProposals,
+    isOn: slackDmActionsOnFor,
+    assistantOf: assistantOfOwner,
+    ownsSlackAccount: (ownerSub, teamId, slackUserId) =>
+      slackDm.ownsSlackAccount(ownerSub, { teamId, slackUserId }),
+    linkInTeam: async (ownerSub, teamId, slackUserId) => {
+      const links = await identityLinkService.externalLinksOf(
+        "slack",
+        ownerSub,
+      );
+      return links.some(
+        (link) => link.externalUserId === slackUserId && link.teamId === teamId,
+      );
+    },
+    bindingCreatedAt: async (agentId, teamId, imId) => {
+      const rows = await findSlackBindingsByChannelId(db)(imId);
+      const row = rows.find(
+        (binding) =>
+          binding.agentId === agentId &&
+          binding.teamId === teamId &&
+          !binding.postOnly,
+      );
+      return row ? row.createdAt.toISOString() : null;
+    },
+    defaults: async (ownerSub) => {
+      const chosen = await composeProfilesForOwner({
+        db,
+        subPseudonymizer,
+        owner: ownerSub,
+        agentBinding: "*",
+        catalog: harnessCatalog,
+        sharedCurveBender: config.curveBenderDeployment !== null,
+        republish: async () => null,
+        settingsProblem: async () => null,
+      }).newAgentDefault();
+      return {
+        fingerprint: JSON.stringify(
+          chosen
+            ? {
+                name: chosen.name,
+                harness: chosen.harness,
+                model: chosen.model,
+                connectionId: chosen.connectionId,
+              }
+            : null,
+        ),
+        runsOn: chosen
+          ? [chosen.harness, chosen.model].filter(Boolean).join(" ")
+          : null,
+      };
+    },
+    workspaceName: async (teamId) =>
+      (await listSlackInstalls(db)()).find(
+        (install) => install.teamId === teamId,
+      )?.teamName ?? null,
+    connectionsUrl: `${config.uiBaseUrl}/connections`,
+    createAgent: async ({ ownerSub, agentId, name, purpose }) => {
+      try {
+        await harnessAgentsServiceFor(ownerSub).create({
+          id: agentId,
+          name,
+          description: purpose,
+        });
+        return { ok: true as const };
+      } catch (err) {
+        getLogger().warn(
+          { agentId, reason: formatError(err) },
+          "slack.dm_action.create_failed",
+        );
+        return { ok: false as const, reason: "create-failed" };
+      }
+    },
+    bindChannel: async ({ ownerSub, agentId, teamId, channelId }) => {
+      try {
+        await db.transaction(async (tx) => {
+          await upsertChannelTx(tx, ownerSub, agentId, {
+            type: ChannelType.Slack,
+            slackChannelId: channelId,
+            teamId,
+          });
+          await claimSlackDefaultIfVacantTx(tx, ownerSub, agentId, channelId);
+        });
+        return { ok: true as const };
+      } catch (err) {
+        getLogger().warn(
+          { agentId, reason: formatError(err) },
+          "slack.dm_action.bind_failed",
+        );
+        return { ok: false as const, reason: "failed" as const };
+      }
+    },
+    deleteAgent: async (ownerSub, agentId) => {
+      await harnessAgentsServiceFor(ownerSub)
+        .delete(agentId)
+        .catch((err: unknown) =>
+          getLogger().warn(
+            { agentId, reason: formatError(err) },
+            "slack.dm_action.cleanup_failed",
+          ),
+        );
+    },
+    announceJoin: async ({ agentId, teamId, channelId, slackUserId }) => {
+      const agent = await agentsRepo.get(agentId);
+      if (!agent) return;
+      const bindings = await findSlackBindingsByChannelId(db)(channelId);
+      const named = bindings.find((binding) => binding.isDefault);
+      const defaultName = named
+        ? ((await agentsRepo.get(named.agentId))?.name ?? null)
+        : null;
+      await channelManager.postMessage(
+        agentId,
+        ChannelType.Slack,
+        slackConnectNotice({
+          agentName: agent.name,
+          slackChannelId: channelId,
+          connectedBy: slackUserId,
+          conversationDefault: named
+            ? { isDefault: true }
+            : { isDefault: false, defaultName },
+          brand: config.brand,
+        }),
+        { conversationId: channelId },
+      );
+      getLogger().info(
+        { agentId, teamId, slackChannelId: channelId },
+        "slack.dm_action.join_announced",
+      );
+    },
+  };
+
   let ownerRequestPorts: OwnerRequestPorts | null = null;
   let heldPrompts: HeldPrompts | null = null;
   let ownerQuestionPorts: OwnerQuestionPorts | null = null;
@@ -2312,6 +2468,7 @@ export async function bootstrap() {
           PENDING_DM_TTL_MS,
         ),
         dmPairing: (input) => slackDm.pairOnInbound(input),
+        dmActions: slackDmActionsPorts,
         setSlackChannelAmbient: setSlackChannelAmbient(db),
         setSlackChannelHistory: setSlackChannelHistory(db),
         agentsFor: (owner) => harnessAgentsServiceFor(owner),
@@ -2455,11 +2612,7 @@ export async function bootstrap() {
     linkedOwnerOf: (slackUserId) =>
       identityLinkService.resolve("slack", slackUserId),
     ownerByEmail: (email) => userDirectory.resolveByEmail(email),
-    assistantOf: async (sub) => {
-      const row = await assistantsRepo.find(sub);
-      if (row?.state !== "ready") return null;
-      return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
-    },
+    assistantOf: assistantOfOwner,
     bridges: slackDmBridges,
     announceEmailLink: (slackUserId, sub) =>
       identityLinkService.announceLink("slack", slackUserId, sub),
@@ -2470,6 +2623,7 @@ export async function bootstrap() {
         }),
       ),
     brandShort: config.brand.short,
+    dmActionsOn: slackDmActionsOnFor,
   });
 
   const resourceAlerts = composeResourceAlerts({
@@ -3431,6 +3585,19 @@ export async function bootstrap() {
       }),
     outsidePostRequestsFor: (owner: string, agentId: string) =>
       composeOutsidePostRequests({ db, agentId, ownerSub: owner }),
+    dmProposeFor: async (owner: string, agentId: string) => {
+      if (!(await slackDmActionsOnFor(owner))) return null;
+      if ((await assistantOfOwner(owner)) !== agentId) return null;
+      return {
+        propose: (input: {
+          agentId: string;
+          capability: string;
+          name: string;
+          purpose: string;
+          channelId: string;
+        }) => channelManager.slackDmPropose(input),
+      };
+    },
     ...(webSearchProvider
       ? {
           webSearchFor: async (agentId: string) => {

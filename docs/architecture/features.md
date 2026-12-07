@@ -14,7 +14,7 @@ A feature flag decides what a person sees, never what they may do.
 An **experimental feature** is one any person may try.
 The test is whether it is fine for a normal user to turn it on today.
 Its switch is under Settings › Experimental features, a tab that hides while it has no switch to offer.
-The one experimental feature today is [owner requests in Slack](slack-owner-requests.md).
+The experimental features today are [owner requests in Slack](slack-owner-requests.md) and [changes asked for in the Slack DM](slack-dm-actions.md).
 
 An **internal feature** is one the team is still trying out, and most will not stay as they are.
 Its switch is on the Internal features page, which no navigation lists: only its address opens it.

@@ -204,6 +204,9 @@ export interface SlackDmBridgePorts {
     text: string,
   ) => Promise<"sent" | "refused" | "unknown">;
   brandShort: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether one owner may change something from
+   * their DM, which the hello promises only then; a failed read is off. */
+  dmActionsOn?: (keycloakSub: string) => Promise<boolean>;
 }
 
 export interface SlackDmBridgeService {
@@ -613,6 +616,9 @@ export function createSlackDmBridgeService(
         slackUserId,
       );
       if (helloToken) {
+        const dmActions = deps.dmActionsOn
+          ? await deps.dmActionsOn(keycloakSub).catch(() => false)
+          : false;
         const sent = await deps
           .postHello(
             input.agentId,
@@ -623,6 +629,7 @@ export function createSlackDmBridgeService(
               purpose: input.purpose,
               isDefault: settled.binding.isDefault,
               otherAgentsBound,
+              dmActions,
             }),
           )
           .catch(() => "unknown" as const);

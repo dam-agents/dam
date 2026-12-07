@@ -50,6 +50,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "When one of your agents needs your answer, get a card in your Slack DM with the app, and answer there.",
     },
+    "slack-dm-actions": {
+      label: "Changes from the Slack DM",
+      description:
+        "Ask your assistant in your Slack DM with the app to create an agent for a channel; it shows you the exact change, and you confirm it there.",
+    },
     "security-check": securityCheckFeatureRow(brand),
   };
 }

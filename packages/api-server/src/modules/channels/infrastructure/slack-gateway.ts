@@ -1,6 +1,7 @@
 import type { SlackConversationLabel } from "api-server-api";
 import type { SlackPostOrigin } from "./slack-post-origin.js";
 import type { SlackSender } from "./slack-sender.js";
+import type { SlackDmRawShape } from "../domain/slack-dm-actions.js";
 
 export interface SlackImageFile {
   id: string;
@@ -41,6 +42,10 @@ export interface SlackMentionEvent {
   files?: SlackImageFile[];
   teamId: SlackWorkspace;
   channelType?: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: what the raw Slack event was, classified before
+   * its text was flattened; absent for an event the platform made itself, such
+   * as a card click or a replayed DM, which is never a fresh typed message. */
+  rawShape?: SlackDmRawShape;
 }
 
 export interface SlackSlashCommand {
@@ -302,6 +307,12 @@ export interface SlackConversationInfo {
   isGroupDirectMessage: boolean;
   name: string | null;
   directMessageUser: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether Slack says this conversation is shared
+   * with another organization, and whether it is archived. An install with the
+   * scopes gets a boolean; one Slack gives no answer for gets null, which a
+   * caller that must be sure reads as a refusal rather than as "not shared". */
+  isShared: boolean | null;
+  isArchived: boolean | null;
 }
 
 export type SlackConversationLookup =
@@ -466,6 +477,15 @@ export interface SlackGateway {
     teamId: SlackWorkspace,
   ): Promise<ArrayBuffer>;
   listBotChannels(teamId: SlackWorkspace): Promise<SlackChannelInfo[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every member of one conversation in one
+   * workspace, read page by page with that workspace's own bot token, so a
+   * membership check names the exact person the caller asks about instead of
+   * any identity the owner has anywhere. Null is Slack not answering, which is
+   * not evidence of anything and so no membership. */
+  listConversationMembers(
+    channelId: string,
+    teamId: SlackWorkspace,
+  ): Promise<string[] | null>;
   getConversationInfo(
     channelId: string,
     teamId: SlackWorkspace,

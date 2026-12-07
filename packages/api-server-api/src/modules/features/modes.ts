@@ -39,6 +39,7 @@ export const FEATURES = featureRegistrySchema.parse({
     issue: 6942,
     since: "v0.3.3",
   },
+  "slack-dm-actions": { level: "experimental", issue: 5058, since: "v0.3.7" },
 } satisfies Record<FeatureId, FeatureEntry>);
 
 /**

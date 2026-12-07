@@ -2093,4 +2093,55 @@ export const spendCeilings = pgTable("spend_ceilings", {
     .notNull(),
 });
 
+export const slackDmProposals = pgTable(
+  "slack_dm_proposals",
+  {
+    /* UNIT_BOUNDARY_DESCRIPTION: the one-shot capability the worker mints for
+     * an eligible DM turn; never posted anywhere, only handed to that turn. */
+    id: text("id").primaryKey(),
+    /* UNIT_BOUNDARY_DESCRIPTION: the opaque value the card's buttons carry, a
+     * lookup key distinct from the capability so a leaked prompt token cannot
+     * stand for a click. */
+    handle: text("handle").unique(),
+    kind: text("kind").notNull(),
+    ownerSub: text("owner_sub").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: the assistant a proposal came from, and the
+     * only agent whose tool may spend the capability. */
+    agentId: text("agent_id").notNull(),
+    teamId: text("team_id").notNull(),
+    imId: text("im_id").notNull(),
+    slackUserId: text("slack_user_id").notNull(),
+    sourceTs: text("source_ts").notNull(),
+    threadTs: text("thread_ts"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the IM binding's own creation time, so a
+     * reconnect or rebind leaves an older card unable to redeem. */
+    bindingCreatedAt: text("binding_created_at").notNull(),
+    cardTs: text("card_ts"),
+    reservedAgentId: text("reserved_agent_id"),
+    change: jsonb("change"),
+    status: text("status").notNull().default("open"),
+    resultAgentId: text("result_agent_id"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("slack_dm_proposals_open_idx").on(
+      table.ownerSub,
+      table.imId,
+      table.status,
+    ),
+    index("slack_dm_proposals_source_idx").on(
+      table.agentId,
+      table.imId,
+      table.sourceTs,
+    ),
+  ],
+);
+
 export * from "./control-schema.js";

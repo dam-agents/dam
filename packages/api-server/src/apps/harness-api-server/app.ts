@@ -57,7 +57,7 @@ import type { SecretStore } from "../../modules/secret-store/index.js";
 import { composeSkillsModule } from "../../modules/skills/compose.js";
 import type { TemplatesRepository } from "../../modules/templates/infrastructure/templates-repository.js";
 import type { SkillSourceSeed } from "../../modules/skills/index.js";
-import { mountMcpRoutes } from "./mcp-endpoint.js";
+import { mountMcpRoutes, type DmProposePort } from "./mcp-endpoint.js";
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
@@ -149,6 +149,10 @@ export interface HarnessApiServerAppDeps {
     owner: string,
     agentId: string,
   ) => OutsidePostRequests;
+  dmProposeFor?: (
+    owner: string,
+    agentId: string,
+  ) => Promise<DmProposePort | null>;
   webSearchFor?: (agentId: string) => Promise<AgentWebSearch | null>;
 }
 
@@ -378,6 +382,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     agentSecretRequestsFor: deps.agentSecretRequestsFor,
     egressProposalsFor: deps.egressProposalsFor,
     outsidePostRequestsFor: deps.outsidePostRequestsFor,
+    ...(deps.dmProposeFor ? { dmProposeFor: deps.dmProposeFor } : {}),
     ...(deps.webSearchFor ? { webSearchFor: deps.webSearchFor } : {}),
   });
   mountAgentKbRoutes(app, {

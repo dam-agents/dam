@@ -386,6 +386,8 @@ function harness(opts: HarnessOptions = {}) {
         isGroupDirectMessage: false,
         name: null,
         directMessageUser: channelId.replace(/^D-/, ""),
+        isShared: false,
+        isArchived: false,
       },
     agentOf: async (agentId, sub) =>
       agentId === AGENT && sub === OWNER ? { id: AGENT, name: "Dammy" } : null,
@@ -676,6 +678,8 @@ describe("slack dm bridge connect", () => {
         isGroupDirectMessage: true,
         name: null,
         directMessageUser: "U0OWNER",
+        isShared: false,
+        isArchived: false,
       },
     });
     expect((await group.service.connect(OWNER, { agentId: AGENT })).ok).toBe(
@@ -693,6 +697,8 @@ describe("slack dm bridge connect", () => {
         isGroupDirectMessage: false,
         name: null,
         directMessageUser: "U0STRANGER",
+        isShared: false,
+        isArchived: false,
       },
     });
     expect(

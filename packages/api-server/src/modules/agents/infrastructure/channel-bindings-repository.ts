@@ -141,6 +141,10 @@ export interface SlackBindingRow {
   history: boolean;
   isDefault: boolean;
   postOnly: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: when this binding was made, which is the fence a
+   * DM change proposal stores: a release and a later rebind give a new row and
+   * a new time, so a card drawn before it can no longer redeem. */
+  createdAt: Date;
 }
 
 const slackChannelIs = (slackChannelId: string) =>
@@ -173,6 +177,7 @@ export function findSlackBindingsByChannelId(db: Db) {
       history: row.history === "true",
       isDefault: row.isDefault === "true",
       postOnly: row.postOnly === "true",
+      createdAt: row.createdAt,
     }));
   };
 }

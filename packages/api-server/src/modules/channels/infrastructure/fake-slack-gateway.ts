@@ -13,6 +13,7 @@ import type {
   SlackMessage,
   SlackMessageEditedEvent,
   SlackMessageReaction,
+  SlackPostMessage,
   SlackFileInfo,
   SlackSessionStoppedEvent,
   SlackSlashCommand,
@@ -31,11 +32,16 @@ export interface FakeSlackChannel {
   members?: string[];
   isPrivate?: boolean;
   isGroupDirectMessage?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: what Slack says about sharing and archiving;
+   * absent is Slack not saying, which the platform reads as unknown. */
+  isShared?: boolean | null;
+  isArchived?: boolean | null;
 }
 
 export type FiredSlackEvent = Omit<SlackMentionEvent, "teamId" | "sender"> & {
   teamId?: string;
   sender?: SlackSender;
+  rawShape?: SlackMentionEvent["rawShape"];
 };
 
 function firedEvent(input: FiredSlackEvent): SlackMentionEvent | null {
@@ -43,7 +49,13 @@ function firedEvent(input: FiredSlackEvent): SlackMentionEvent | null {
     input.sender ??
     (input.user ? ({ kind: "person", user: input.user } as const) : null);
   if (!sender) return null;
-  return { ...input, sender, teamId: input.teamId ?? FAKE_WORKSPACE };
+  return {
+    ...input,
+    sender,
+    teamId: input.teamId ?? FAKE_WORKSPACE,
+    rawShape:
+      input.rawShape ?? (input.files?.length ? ("data" as const) : undefined),
+  };
 }
 export type FiredSlackEdit = Omit<
   SlackMessageEditedEvent,
@@ -114,6 +126,9 @@ export interface FakeSlackGateway extends SlackGateway {
   readCommandMessage(): SlackMessageReplacement | null;
   fireSessionStopped(event: FiredSlackSessionStop): Promise<void>;
   readOutbound(): SlackOutboundRecord[];
+  /* UNIT_BOUNDARY_DESCRIPTION: every post as the gateway was called, blocks and
+   * metadata included, so a spec can read a card the way Slack receives it. */
+  readRawPosts(): SlackPostMessage[];
   readUpdates(): SlackUpdateMessage[];
   resetOutbound(): void;
   setChannels(channels: FakeSlackChannel[], teamId?: string): void;
@@ -203,6 +218,14 @@ function threadPageOf(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the fake hides a platform card from history and
+ * thread reads the way the real gateway does, so a spec that reads either sees
+ * what an Agent sees. */
+function notPlatformCard(m: SlackMessage): boolean {
+  const type = m.metadata?.eventType;
+  return type !== "owner_request" && type !== "slack_dm_proposal";
+}
+
 function hiddenInThread(m: SlackMessage): boolean {
   return (
     m.threadTs !== undefined &&
@@ -235,6 +258,7 @@ function channelWindowOf(
 export function createFakeSlackGateway(): FakeSlackGateway {
   let handlers: SlackGatewayHandlers | null = null;
   const outbound: SlackOutboundRecord[] = [];
+  const rawPosts: SlackPostMessage[] = [];
   const updates: SlackUpdateMessage[] = [];
   let commandMessage: SlackMessageReplacement | null = null;
   const channelsByWorkspace = new Map<string, FakeSlackChannel[]>();
@@ -281,6 +305,7 @@ export function createFakeSlackGateway(): FakeSlackGateway {
     },
 
     async postMessage(args) {
+      rawPosts.push(args);
       outbound.push({
         kind: "message",
         teamId: args.teamId,
@@ -379,7 +404,10 @@ export function createFakeSlackGateway(): FakeSlackGateway {
 
     async getThreadReplies(args) {
       const page = threadPageOf(history, args, modelsThreads);
-      return { ...page, messages: page.messages.map(withOrigin) };
+      return {
+        ...page,
+        messages: page.messages.filter(notPlatformCard).map(withOrigin),
+      };
     },
 
     async getMessage(args) {
@@ -394,7 +422,10 @@ export function createFakeSlackGateway(): FakeSlackGateway {
         modelsThreads,
       ).reverse();
       return {
-        messages: newestFirst.slice(0, args.limit).map(withOrigin),
+        messages: newestFirst
+          .filter(notPlatformCard)
+          .slice(0, args.limit)
+          .map(withOrigin),
         hasMore: newestFirst.length > args.limit,
       };
     },
@@ -482,6 +513,8 @@ export function createFakeSlackGateway(): FakeSlackGateway {
             isGroupDirectMessage: channel.isGroupDirectMessage ?? false,
             name: channel.name,
             directMessageUser: null,
+            isShared: channel.isShared ?? null,
+            isArchived: channel.isArchived ?? null,
           }
         : channelId.startsWith("D-")
           ? {
@@ -491,8 +524,18 @@ export function createFakeSlackGateway(): FakeSlackGateway {
               isGroupDirectMessage: false,
               name: null,
               directMessageUser: channelId.slice("D-".length),
+              isShared: false,
+              isArchived: false,
             }
           : { kind: "not-found" };
+    },
+
+    async listConversationMembers(channelId, teamId) {
+      const channel = (channelsByWorkspace.get(teamId) ?? []).find(
+        (c) => c.id === channelId,
+      );
+      if (!channel?.members) return null;
+      return [...channel.members];
     },
 
     async listSharedChannels(userId, teamId) {
@@ -629,8 +672,13 @@ export function createFakeSlackGateway(): FakeSlackGateway {
       return [...outbound];
     },
 
+    readRawPosts() {
+      return [...rawPosts];
+    },
+
     resetOutbound() {
       outbound.length = 0;
+      rawPosts.length = 0;
     },
 
     setChannels(next, teamId = "") {

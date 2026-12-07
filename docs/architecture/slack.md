@@ -73,7 +73,7 @@ An unknown answer from Slack never pairs.
 
 A connect proves that the DM is a 1:1 with that person before it writes anything.
 An email link only inserts: it never moves an existing link, and it carries no approval power.
-The greeting says that questions about results are welcome there, and that changes to the Agent belong in the app.
+The greeting says what may be asked there and what belongs in the app ([slack-dm-actions](slack-dm-actions.md)).
 The Bridge also pairs a person who writes first to an unbound DM, with the same proof, to their [assistant](assistant.md).
 A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.

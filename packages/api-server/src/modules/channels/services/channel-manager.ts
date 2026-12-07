@@ -173,6 +173,16 @@ export interface ChannelManager {
     teamId: string,
   ): Promise<SlackConversationLookup>;
   slackGrantedScopes(teamId: string): Promise<string[] | null>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the assistant's proposal tool reaches the Slack
+   *  worker that holds the capability's card and the pinned workspace's
+   *  token, so the check and the post happen where the DM turn did. */
+  slackDmPropose(input: {
+    agentId: string;
+    capability: string;
+    name: string;
+    purpose: string;
+    channelId: string;
+  }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the assistant just connected to a person's DM
@@ -620,6 +630,33 @@ const PROCEDURES = {
       ctx.slackWorker
         ? ctx.slackWorker.conversationInfoOf(channelId, teamId)
         : Promise.resolve({ kind: "no-credential" as const }),
+  }),
+  slackDmPropose: procedure({
+    args: z.tuple([z.string(), z.string(), z.string(), z.string(), z.string()]),
+    response: z.union([
+      z.object({ ok: z.literal(true), text: z.string() }),
+      z.object({ ok: z.literal(false), error: z.string() }),
+    ]),
+    run: (
+      ctx,
+      agentId: string,
+      capability: string,
+      name: string,
+      purpose: string,
+      channelId: string,
+    ) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.proposeChannelAgent({
+            agentId,
+            capability,
+            name,
+            purpose,
+            channelId,
+          })
+        : Promise.resolve({
+            ok: false as const,
+            error: "Slack is not connected here.",
+          }),
   }),
   slackGrantedScopes: procedure({
     args: z.tuple([z.string()]),

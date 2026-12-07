@@ -55,6 +55,10 @@ export function slackWorkerHarness(
     reportSession?: boolean;
     connected?: () => boolean;
     unbindSlackChannel?: (agentId: string, channelId: string) => Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: more Agents the fake registry says are bound to
+     * a conversation, so a spec can route a message to an Agent another path
+     * just created. */
+    extraBindings?: { instanceName: string; channelId: string }[];
     deps?: Partial<SlackWorkerDeps>;
   } = {},
 ) {
@@ -144,8 +148,8 @@ export function slackWorkerHarness(
     getInstanceOwner: async () => SLACK_HARNESS_OWNER,
     ownerDisplayName: async () => null,
     channelRegistry: {
-      resolveSlackBindings: async () =>
-        opts.connected?.() === false
+      resolveSlackBindings: async (channelId: string) => [
+        ...(opts.connected?.() === false
           ? []
           : [
               {
@@ -156,7 +160,18 @@ export function slackWorkerHarness(
                 history: history.on,
                 isDefault: true,
               },
-            ],
+            ]),
+        ...(opts.extraBindings ?? [])
+          .filter((binding) => binding.channelId === channelId)
+          .map((binding) => ({
+            instanceName: binding.instanceName,
+            owner: SLACK_HARNESS_OWNER,
+            teamId: "",
+            ambient: false,
+            history: false,
+            isDefault: false,
+          })),
+      ],
       resolveSlackChannelsByInstance: async () => [
         {
           id: boundChannelId,

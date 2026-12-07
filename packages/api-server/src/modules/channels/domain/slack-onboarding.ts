@@ -38,17 +38,27 @@ export function linkButtonReply(args: {
  * button whose value is the message the web chat's pill would fill in, so a
  * click reaches the assistant as that request.
  */
+export const ASSISTANT_DM_ACTIONS_LINE =
+  "You can ask me here to create an agent for a channel; I'll ask you to confirm first. Secrets go in the web app.";
+
 export function assistantDmGreeting(args: {
   firstName: string | null;
   assistantName: string;
   brandName: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the person may ask for a change in this
+   * DM, which the greeting promises only then. Off, the greeting is the one it
+   * always was, so nothing a person sees changes while the feature is off. */
+  dmActions?: boolean;
 }): { text: string; blocks: ChannelBlock[] } {
   const opening = assistantGreetingOpening(args);
+  const learned = args.dmActions
+    ? `${ASSISTANT_LEARN_LINE} ${ASSISTANT_DM_ACTIONS_LINE}`
+    : ASSISTANT_LEARN_LINE;
   return {
-    text: `${opening} ${ASSISTANT_LEARN_LINE}`,
+    text: `${opening} ${learned}`,
     blocks: [
       { type: "section", text: { type: "mrkdwn", text: opening } },
-      { type: "section", text: { type: "mrkdwn", text: ASSISTANT_LEARN_LINE } },
+      { type: "section", text: { type: "mrkdwn", text: learned } },
       {
         type: "actions",
         elements: assistantIdeas(args.brandName).map((idea) => ({

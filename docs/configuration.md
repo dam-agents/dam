@@ -189,6 +189,10 @@ Until the app is moved, the working status still shows through the older assista
 Owner requests in Slack, where a request that needs the owner's answer reaches the owner's DM and an addressed Slack turn waits for it, are the experimental feature `slack-owner-requests`, off by default; each person turns it on with `/dam approvals on` ([owner requests in Slack](architecture/slack-owner-requests.md#rollout)).
 `features.slack-owner-requests: off` keeps it off for everyone, with the behavior from before; `on` gives it to everyone and hides the switch, so it is not the way to release it to everyone.
 
+A change asked for in the Slack DM, where the person's assistant proposes creating an agent for a channel and the platform applies it only when they confirm it there, is the experimental feature `slack-dm-actions` ([changes asked for in the Slack DM](architecture/slack-dm-actions.md)).
+The chart keeps it `off` whatever `featureDefault` says, and an install that sets it `user` or `on` exposes it, so set it that way on a dev or test install only.
+A person turns it on in Settings › Experimental features once their install allows it.
+
 ### Connecting a workspace
 
 1. Open **Settings → Slack workspaces** and press *Connect a workspace*.
