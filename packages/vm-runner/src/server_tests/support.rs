@@ -53,7 +53,7 @@ pub(super) struct Fake {
     // UNIT_BOUNDARY_DESCRIPTION: the signal the runtime's own code kept for a VMM it reaped itself, as smolvm's boot monitor and sweep leave it.
     exit_signals: Mutex<HashMap<i32, i32>>,
     pub(super) state_reads: AtomicUsize,
-    // UNIT_BOUNDARY_DESCRIPTION: how often the runtime was asked for a machine's VMM pid, which is a read of that machine's record: a test watches a tick that collected no death ask nothing of it.
+    // UNIT_BOUNDARY_DESCRIPTION: how often the runtime was asked for a machine's VMM pid, which is a read of that machine's record: a test watches the reporting pass of a tick that collected no exit take no scan of its own.
     pub(super) vmm_pid_reads: AtomicUsize,
 }
 

@@ -1,9 +1,9 @@
 use super::support::*;
 use super::*;
 
-// TEST_SCENARIO: the reaper runs every second, and a machine's VMM pid is a read of that machine's record. With no death collected there is nobody to name, so a tick asks the runtime nothing, rather than reading every machine's record while it holds the machines' lock.
+// TEST_SCENARIO: the reaper reads each machine's VMM pid, a record of that machine, once per tick, before it reports what died. Reporting an empty exit map has nothing to name, so it must take no second scan of the machines under the exits and machines locks.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_tick_with_no_death_collected_reads_no_machine_record() {
+async fn reporting_an_empty_exit_map_scans_no_pid_again() {
     let h = Harness::new("idle-reaper");
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -13,7 +13,7 @@ async fn a_tick_with_no_death_collected_reads_no_machine_record() {
     assert_eq!(
         h.fake.vmm_pid_reads.load(Ordering::SeqCst),
         0,
-        "a tick with nothing collected read a machine's record"
+        "reporting an empty exit map read every machine's record again"
     );
 }
 

@@ -1,6 +1,6 @@
 # VM storage
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 Each machine keeps one disk, its **Machine Disk**, on its owner's [VM runner](vm-runner.md), and all of an owner's disks sit on one claim.
 The disk holds the agent's home and the changes the agent made to its image's root, so both survive sleep, restarts and new images.
@@ -91,8 +91,8 @@ A burst faster than that fills the claim, and every guest's writes then wait for
 A guest that has used up its room may still write a small floor, so it can free its own files.
 A write past it fails inside the guest as on any full disk, and the claim stays writable for the owner's other agents.
 A machine that is stopped is granted nothing.
-A look leaves that zero grant as it is.
-A start looks again before its guest boots, so an idle runner writes nothing to the claim while its machines sleep.
+A look does not rewrite a stopped machine's existing zero grant.
+A start takes a fresh look before booting.
 
 ### Refusals
 

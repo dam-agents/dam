@@ -42,13 +42,13 @@ async fn idle_ticks_give_up_on_a_credit_before_a_handoff() {
 // TEST_SCENARIO: the count is sampled at every tick, and the file that keeps it sits on the owner's claim. A tick that has nothing new to keep must not write the figure it already wrote, while a credit that ages out or is spent still moves it, or the runner that replaces this one credits a kill twice.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_idle_tick_does_not_write_the_count_it_already_kept() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-kept-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
     let h = Harness::with("idle-kept-count", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        let cgroup = config.state_dir.parent().unwrap().join("cgroup");
+        fs::create_dir_all(&cgroup).unwrap();
+        counted(&cgroup, 0);
+        config.cgroup_dir = Some(cgroup);
     });
+    let cgroup = h.server.config.cgroup_dir.clone().unwrap();
     let count = h.server.config.state_dir.join(OOM_KILL_COUNT);
     assert_eq!(
         fs::read_to_string(&count).unwrap().trim(),

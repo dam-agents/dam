@@ -239,13 +239,18 @@ fn oom_kills_seen_before(state_dir: &std::path::Path, cgroup: Option<&std::path:
         .map_or(counted, |last: u64| last.min(counted))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: keeps, for the next runner, the kills this one accounted for and no longer owes — reported, or dropped when their credit aged out — since a kill still owed to a machine has to be credited again after a hand-off, and one already named or given up on must not be. Answers whether the file now holds the figure, so a caller never records one it did not write: a failed write only loses the handoff window's credits until the next tick writes it.
+// UNIT_BOUNDARY_DESCRIPTION: keeps, for the next runner, the kills this one accounted for and no longer owes — reported, or dropped when their credit aged out — since a kill still owed to a machine has to be credited again after a hand-off, and one already named or given up on must not be. Answers whether the file now holds the figure, so a caller never records one it did not write: the write is synced and replaced whole, since a figure the claim does not hold would let the next runner credit a kill twice, and a failed write is retried at the next tick.
 fn persist_oom_kills(state_dir: &std::path::Path, counted: u64) -> bool {
     if counted == OOM_KILLS_UNREAD {
-        return true;
+        return false;
     }
     let _ = std::fs::create_dir_all(state_dir);
-    match std::fs::write(state_dir.join(OOM_KILL_COUNT), counted.to_string()) {
+    let written = crate::files::write(
+        &state_dir.join(OOM_KILL_COUNT),
+        counted.to_string().as_bytes(),
+        0o644,
+    );
+    match written {
         Ok(()) => true,
         Err(e) => {
             tracing::warn!(error = %e, "vm runner: could not keep the OOM kill count for the next runner");
@@ -898,7 +903,7 @@ impl Server {
     // UNIT_BOUNDARY_DESCRIPTION: the machines whose collected death can be reported now, with the machine, its pid and the signal: one its owner asked to run, with no action in flight, not converging or deleting, not already saying a kill, and no runtime call still holding it after its wait gave up. A death collected for any other machine is kept, not dropped — the call in flight is what will make it reportable next tick. They come in the order of their names, not of a hash map's buckets: with one OOM count between two deaths the kernel says which process it took by nothing the host can read, so the same two deaths must be blamed the same way on every runner, and a machine's own name is the part of that which does not change.
     fn reportable_kills(&self) -> Vec<(String, i32, i32)> {
         let exits = locked(&self.exits);
-        // UNIT_BOUNDARY_DESCRIPTION: a tick with no death collected names nobody, so it asks the runtime nothing: it runs every second, and a machine's VMM pid is a read of that machine's record, which the tick would take for every machine while holding both this map and the machines' lock.
+        // UNIT_BOUNDARY_DESCRIPTION: a death collected by the tick is what this pass reports, so an empty map has nothing to name and settles nothing: it returns before its own scan of the machines, which would read every machine's VMM pid, a record of that machine, a second time under this map's lock and the machines' lock.
         if exits.is_empty() {
             return Vec::new();
         }
@@ -2181,7 +2186,7 @@ impl Server {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: one look at the claim, every STORAGE_CHECK and at every start. Every machine's share gets a grant of the bytes its guest may still add to the claim (StorageUse::guest_room), which platform-init holds the guest to, one at a time: the whole room above the claim's reserve to every machine that is neither stopped nor absent, not a part of it, so an agent that needs the room gets it beside idle siblings, and guests writing at once overcommit into the reserve until the next look. A stopping machine counts, since its guest can still write until the VMM is gone, and so does one whose recorded state is unknown, or not yet read, since a running guest granted nothing is held to the floor. A machine that is stopped or absent is granted nothing, because a grant outlives the look that wrote it: a stopped machine that is started before the next look would boot on a room its share held while it was stopped, which the claim may no longer have. A grant of nothing is the floor platform-init keeps for a guest held at nothing, room for SSH keys, a shell and the agent's own state, so a wake that finds no look of its own writes no further, and a start publishes the room again before its guest boots. A machine that already holds a grant of nothing keeps it, since its start takes a look of its own before its guest boots. A claim that cannot be measured grants nothing, so no guest is held to the claim at all: the runner says so in the log, once per change, and its storage gauges read as no level rather than as an empty claim. While it is short, every machine's share carries a request that its guest give back scratch: an id and the bytes asked of each running machine, its even part of what brings the claim SHED_STEP_PERCENT back under SHORT_PERCENT. A guest serves each request once, so a new one goes out only when the claim has filled SHED_STEP_PERCENT further since the last: the claim is mostly the agents' homes, which no guest gives back, and repeating the request would only have every guest delete its scratch again and again. What the guests keep beyond that is not the runner's to free.
+    // UNIT_BOUNDARY_DESCRIPTION: one look at the claim, every STORAGE_CHECK and at every start. Every machine's share gets a grant of the bytes its guest may still add to the claim (StorageUse::guest_room), which platform-init holds the guest to, one at a time: the whole room above the claim's reserve to every machine that is neither stopped nor absent, not a part of it, so an agent that needs the room gets it beside idle siblings, and guests writing at once overcommit into the reserve until the next look. A stopping machine counts, since its guest can still write until the VMM is gone, and so does one whose recorded state is unknown, or not yet read, since a running guest granted nothing is held to the floor. A machine that is stopped or absent is granted nothing, because a grant outlives the look that wrote it: a stopped machine that is started before the next look would boot on a room its share held while it was stopped, which the claim may no longer have. A grant of nothing is the floor platform-init keeps for a guest held at nothing, room for SSH keys, a shell and the agent's own state, so a wake that finds no look of its own writes no further, and a start publishes the room again before its guest boots. A machine that is stopped and already holds a grant of nothing is left as it is, since its start takes a fresh look before its guest boots; a machine that is up is written at every look, a grant of nothing included, since platform-init counts its guest's writes from the grant it was given. A claim that cannot be measured grants nothing, so no guest is held to the claim at all: the runner says so in the log, once per change, and its storage gauges read as no level rather than as an empty claim. While it is short, every machine's share carries a request that its guest give back scratch: an id and the bytes asked of each running machine, its even part of what brings the claim SHED_STEP_PERCENT back under SHORT_PERCENT. A guest serves each request once, so a new one goes out only when the claim has filled SHED_STEP_PERCENT further since the last: the claim is mostly the agents' homes, which no guest gives back, and repeating the request would only have every guest delete its scratch again and again. What the guests keep beyond that is not the runner's to free.
     fn check_storage(&self) {
         // UNIT_BOUNDARY_DESCRIPTION: a look scans the machines and then writes every share, and the periodic look and a start's look run at once on different threads, so the whole of one holds this: a look that scanned before another must not write after it, which would leave a machine's guest with the room of a look that is no longer true, and the shares of a group summing past the room.
         let _looking = locked(&self.storage_look);
@@ -2220,7 +2225,7 @@ impl Server {
         for (id, share) in &shares {
             let stopped = !up.contains(id.as_str());
             let room = storage.map(|storage| if stopped { 0 } else { storage.guest_room() });
-            // UNIT_BOUNDARY_DESCRIPTION: a stopped machine already granted nothing needs no new grant: its guest reads none, and its start takes a look of its own before that guest boots, so the write would only fsync the file and the share's directory on the owner's claim at every look of an idle runner. A machine that is up keeps a new grant at every look, since platform-init counts its writes from the grant it was given.
+            // UNIT_BOUNDARY_DESCRIPTION: a stopped machine already holding a grant of nothing is not written again: its guest reads none, and its start takes a look of its own before that guest boots, so the write would only fsync the file and the share's directory on the owner's claim at every look of an idle runner. A machine that is up keeps a new grant at every look, a grant of nothing included, since platform-init counts its writes from the grant it was given.
             if stopped && room == Some(0) && share::granted_room(share) == Some(0) {
                 continue;
             }
