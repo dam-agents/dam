@@ -98,7 +98,7 @@ function makeHarness(initialRow: KbShareRow | null) {
     user: {
       sub: "user-1",
       preferredUsername: "u",
-      scopes: "*",
+      holder: { kind: "person" },
       agentIds: "*",
     },
   } as unknown as ApiContext);

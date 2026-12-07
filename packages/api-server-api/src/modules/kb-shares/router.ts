@@ -38,5 +38,4 @@ export const kbSharesRouter = t.router({
   refresh: onAccount({ needs: "kbShares:manage" })
     .input(kbShareRefreshInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.refresh(input)),
-
 });

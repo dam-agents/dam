@@ -128,7 +128,6 @@ SET scopes = ARRAY(
     ('agents:manage', 'satellites:read'),
     ('agents:manage', 'schedules:manage'),
     ('agents:manage', 'schedules:read'),
-    ('agents:manage', 'secretRef:manage'),
     ('agents:manage', 'sessions:read'),
     ('agents:manage', 'settings:manage'),
     ('agents:manage', 'settings:read'),

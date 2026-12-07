@@ -106,7 +106,7 @@ function appFor(store: Store) {
     c.set("user", {
       sub: "u1",
       preferredUsername: "tester",
-      scopes: ["agents:read"],
+      holder: { kind: "person" },
       agentIds: "*",
     });
     await next();

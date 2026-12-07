@@ -67,9 +67,12 @@ When(
 When(
   "{word} reads {string} with the key {string}",
   async ({ world }, _persona: Persona, agent: string, name: string) => {
-    world.outcome = await attempt(() =>
-      key(world, name).agents.get.query({ id: world.agent(agent).id }),
-    );
+    world.outcome = await attempt(async () => {
+      const read = await key(world, name).agents.get.query({
+        id: world.agent(agent).id,
+      });
+      return read ? [read.name] : [];
+    });
   },
 );
 

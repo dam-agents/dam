@@ -1,7 +1,6 @@
 // TEST_OVERVIEW: An artifact downloads under its own name. The Content-Disposition header carries an ASCII fallback plus the real name in RFC 5987 form, so a file name with a Czech or emoji character downloads instead of answering 500.
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { ALL_SCOPES } from "api-server-api";
 
 import type { ApiVariables } from "../../core/http-context.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";

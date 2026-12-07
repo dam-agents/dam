@@ -97,7 +97,6 @@ export const artifactLibraryRouter = t.router({
     target: (input) => ({ kind: "artifact", artifactId: input.id }),
   }).mutation(({ ctx, input }) => ctx.artifactLibrary.delete(input.id)),
 
-
   listFolders: onAccount({ needs: "artifacts:read" }).query(({ ctx }) =>
     ctx.artifactLibrary.listFolders(),
   ),

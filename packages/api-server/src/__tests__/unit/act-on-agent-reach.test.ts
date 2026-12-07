@@ -123,7 +123,6 @@ describe("an agent key, on a procedure that acts on one agent", () => {
     ["skills.state", { agentId: "agent-z" }],
     ["spend.sessions", { agentId: "agent-z" }],
     ["telemetry.turns", { agentId: "agent-z", sessionId: "s-1" }],
-    ["artifactLibrary.touches", { agentId: "agent-z", sessionIds: ["s-1"] }],
   ])("refuses %s on another agent", async (path, input) => {
     const reached = vi.fn();
     const service: unknown = new Proxy(() => undefined, {

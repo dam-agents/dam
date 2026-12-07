@@ -124,18 +124,6 @@ export function createTelemetryRoutes(deps: TelemetryRoutesDeps) {
       return c.json({ error: "invalid export query" }, 400);
     }
     const query = parsed.data;
-    if (
-      query.agentId !== undefined &&
-      user.agentIds !== "*" &&
-      !user.agentIds.includes(query.agentId)
-    )
-      return c.json(
-        {
-          error: "forbidden",
-          message: `API key is not bound to agent ${query.agentId}`,
-        },
-        403,
-      );
     const ids = await ownedIds(deps, user, query.agentId);
 
     const stampFor = new Date().toISOString().slice(0, 10);

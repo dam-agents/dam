@@ -23,7 +23,6 @@ export const EDITOR_PERMISSION_FOR: Partial<Record<Scope, AgentPermission>> = {
   "satellites:manage": "connections",
   "schedules:manage": "schedules",
   "schedules:read": "view",
-  "secretRef:manage": "secretRef",
   "sessions:read": "sessions",
   "settings:manage": "settings",
   "settings:read": "view",

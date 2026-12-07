@@ -79,6 +79,7 @@ const SERVICES = [
   "terms",
   "usage",
   "telemetry",
+  "metrics",
 ] as const;
 
 function contextOf(user: UserIdentity, seen: UserIdentity[]): ApiContext {
@@ -300,17 +301,17 @@ describe("a key that holds scopes on its Agent and on its sub-agents", () => {
   // TEST_SCENARIO: a read that may name an Agent and names none is a read of the owner's account, and refuses an Agent key whatever it holds. The same read that names the key's own Agent answers, bound to it.
   it("is refused a read that names no Agent", async () => {
     const reads = keyOfAgentA({
-      itself: ["telemetry:read"],
-      subAgents: ["telemetry:read"],
+      itself: ["metrics:read"],
+      subAgents: ["metrics:read"],
     });
-    expect(await call(reads, "telemetry.logs", {})).toEqual({
+    expect(await call(reads, "metrics.overview", {})).toEqual({
       refused:
         "An agent's key acts on its own agent and its sub-agents, never on the owner's account.",
       boundTo: [],
     });
-    expect(await call(reads, "telemetry.logs", { agentId: "agent-a" })).toEqual(
-      { refused: null, boundTo: [["agent-a"]] },
-    );
+    expect(
+      await call(reads, "metrics.overview", { agentId: "agent-a" }),
+    ).toEqual({ refused: null, boundTo: [["agent-a"]] });
   });
 
   // TEST_SCENARIO: a read across Agents runs bound to the Agents the key holds the scope on: its own and its sub-agents.

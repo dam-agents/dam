@@ -337,11 +337,6 @@ export const SCOPES = scopeTable({
     agentKey: { itself: "reads", subAgents: "reads" },
     about: "schedules",
   },
-  "secretRef:manage": {
-    heldBy: "anyone",
-    agentKey: "never",
-    about: "which Secret an Agent's settings name",
-  },
   "securityChecks:manage": {
     heldBy: "anyone",
     agentKey: "never",
