@@ -220,31 +220,23 @@ func TestARunnerWithNoAvailablePodIsCountedAndNamesItsUserOnce(t *testing.T) {
 // UNIT_BOUNDARY_DESCRIPTION: the Deployment's available count and the instant its Available condition turned false, which is the grace the pass reads; the pod behind it is unchanged, because the pass must not depend on a pod that may not exist.
 func setRunnerUnavailable(t *testing.T, r *AgentReconciler, owner string, since time.Time) {
 	t.Helper()
-	ctx := context.Background()
-	deps := r.client.AppsV1().Deployments("test-agents")
-	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Status.AvailableReplicas = 0
-	dep.Status.Conditions = []appsv1.DeploymentCondition{{
-		Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, LastTransitionTime: metav1.NewTime(since),
-	}}
-	_, err = deps.UpdateStatus(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDepStatus(t, r, owner, func(dep *appsv1.Deployment) {
+		dep.Status.AvailableReplicas = 0
+		dep.Status.Conditions = []appsv1.DeploymentCondition{{
+			Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, LastTransitionTime: metav1.NewTime(since),
+		}}
+	})
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Deployment ready again, with the transition stamped now, as a Deployment controller would write it.
 func setRunnerAvailable(t *testing.T, r *AgentReconciler, owner string) {
 	t.Helper()
-	ctx := context.Background()
-	deps := r.client.AppsV1().Deployments("test-agents")
-	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Status.AvailableReplicas = 1
-	dep.Status.Conditions = []appsv1.DeploymentCondition{{
-		Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now()),
-	}}
-	_, err = deps.UpdateStatus(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDepStatus(t, r, owner, func(dep *appsv1.Deployment) {
+		dep.Status.AvailableReplicas = 1
+		dep.Status.Conditions = []appsv1.DeploymentCondition{{
+			Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now()),
+		}}
+	})
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the node keeps the transition time it had, so the assertion is not about this call: a node reported ready again has been ready since now, and one reported not ready again has been not ready past the grace.

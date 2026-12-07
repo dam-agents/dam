@@ -190,9 +190,7 @@ func TestAnExistingGatewayServiceGainsThePortsInPlace(t *testing.T) {
 	client.ClearActions()
 	_, err = ensureGatewayService(context.Background(), client, desired, false)
 	require.NoError(t, err)
-	for _, a := range client.Actions() {
-		assert.NotEqual(t, "update", a.GetVerb(), "a Service already carrying the ports must not be rewritten")
-	}
+	assert.Zero(t, countActions(client.Actions(), "update", ""), "a Service already carrying the ports must not be rewritten")
 }
 
 func itoa(n int32) string { return strconv.Itoa(int(n)) }

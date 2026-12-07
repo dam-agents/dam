@@ -94,7 +94,7 @@ func TestReleaseNsSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
 	}
 
 	orphan := agents[3]
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(ctx, orphan.Name, metav1.DeleteOptions{}))
+	deleteAgent(t, r, orphan.Name)
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	lists, gets = backend.readCounts()

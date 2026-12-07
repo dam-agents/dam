@@ -214,36 +214,6 @@ var bootstrapTestCfg = &config.Config{
 	ExtAuthzHoldSeconds: 30,
 }
 
-func mustParseBootstrap(t *testing.T, s string) map[string]any {
-	t.Helper()
-	var doc map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(s), &doc), "rendered bootstrap must be valid YAML")
-	return doc
-}
-
-func bootstrapClusters(t *testing.T, doc map[string]any) []map[string]any {
-	t.Helper()
-	sr, _ := doc["static_resources"].(map[string]any)
-	raw, _ := sr["clusters"].([]any)
-	out := make([]map[string]any, 0, len(raw))
-	for _, c := range raw {
-		if m, ok := c.(map[string]any); ok {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-func clusterNamed(t *testing.T, doc map[string]any, name string) map[string]any {
-	t.Helper()
-	for _, c := range bootstrapClusters(t, doc) {
-		if c["name"] == name {
-			return c
-		}
-	}
-	return nil
-}
-
 func countClustersWithPrefix(t *testing.T, doc map[string]any, p string) int {
 	t.Helper()
 	n := 0
@@ -253,27 +223,6 @@ func countClustersWithPrefix(t *testing.T, doc map[string]any, p string) int {
 		}
 	}
 	return n
-}
-
-func internalFilterChains(t *testing.T, doc map[string]any) []map[string]any {
-	t.Helper()
-	sr, _ := doc["static_resources"].(map[string]any)
-	listeners, _ := sr["listeners"].([]any)
-	for _, l := range listeners {
-		lm, _ := l.(map[string]any)
-		if lm["name"] != "tls_inspect_internal" {
-			continue
-		}
-		raw, _ := lm["filter_chains"].([]any)
-		out := make([]map[string]any, 0, len(raw))
-		for _, c := range raw {
-			if m, ok := c.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out
-	}
-	return nil
 }
 
 func outerRouteConfig(t *testing.T, doc map[string]any) map[string]any {
@@ -317,16 +266,6 @@ func collectorChainRoute(t *testing.T, doc map[string]any) map[string]any {
 	routes, _ := vh["routes"].([]any)
 	r, _ := routes[0].(map[string]any)
 	return r
-}
-
-func filterChainNamed(t *testing.T, doc map[string]any, name string) map[string]any {
-	t.Helper()
-	for _, c := range internalFilterChains(t, doc) {
-		if c["name"] == name {
-			return c
-		}
-	}
-	return nil
 }
 
 func credentialedChain(secretName, host string) envoyHostChain {
@@ -390,10 +329,7 @@ func twoCredentialChain(firstName, secondName, host string) envoyHostChain {
 }
 
 func TestRenderEnvoyBootstrap_CredentialedRoutePinnedToStaticCluster(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 
 	assert.Contains(t, got, "name: upstream_platform-conn-github")
 	assert.Contains(t, got, "type: STRICT_DNS")
@@ -411,8 +347,7 @@ func TestRenderEnvoyBootstrap_CredentialedRoutePinnedToStaticCluster(t *testing.
 }
 
 func TestRenderEnvoyBootstrap_EmptyRoutesNoLeafTLSReferences(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg)
 	assert.NotContains(t, got, "tls.key",
 		"empty-routes bootstrap must not reference the leaf TLS private key — pod has no envoy-tls volume to back it")
 	assert.NotContains(t, got, "tls.crt",
@@ -424,8 +359,7 @@ func TestRenderEnvoyBootstrap_ObjectStoreRoutesRenderedWhenConfigured(t *testing
 	cfg := *bootstrapTestCfg
 	cfg.ObjectStoreHost = "platform-seaweedfs.platform.svc.cluster.local"
 	cfg.ObjectStorePort = 8333
-	got, err := renderEnvoyBootstrap("inst-1", "", &cfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", &cfg)
 
 	assert.Contains(t, got, "exact: platform-seaweedfs.platform.svc.cluster.local:8333")
 	assert.Contains(t, got, "cluster: objectstore_passthrough")
@@ -435,16 +369,12 @@ func TestRenderEnvoyBootstrap_ObjectStoreRoutesRenderedWhenConfigured(t *testing
 }
 
 func TestRenderEnvoyBootstrap_NoObjectStoreNoStoreRoutes(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg)
 	assert.NotContains(t, got, "objectstore_passthrough")
 }
 
 func TestRenderEnvoyBootstrap_NoCredentialedRouteForwardsViaDynamicForwardProxy(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		allowOnlyChain("platform-allow-only-npm", "registry.npmjs.org"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, allowOnlyChain("platform-allow-only-npm", "registry.npmjs.org"))
 
 	assert.NotContains(t, got, "upstream_platform-allow-only-npm")
 	assert.NotContains(t, got, "host_rewrite_literal")
@@ -452,11 +382,10 @@ func TestRenderEnvoyBootstrap_NoCredentialedRouteForwardsViaDynamicForwardProxy(
 }
 
 func TestRenderEnvoyBootstrap_MixedRoutesOnlyPinCredentialed(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		credentialedChain("platform-conn-github", "api.github.com"),
 		allowOnlyChain("platform-allow-only-npm", "registry.npmjs.org"),
-	}, false)
-	require.NoError(t, err)
+	)
 
 	doc := mustParseBootstrap(t, got)
 	assert.Equal(t, 1, countClustersWithPrefix(t, doc, "upstream_"),
@@ -473,8 +402,7 @@ func telemetryTestCfg() *config.Config {
 }
 
 func TestRenderEnvoyBootstrap_TelemetryStampsTrustedAgentID(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", telemetryTestCfg())
 
 	doc := mustParseBootstrap(t, got)
 
@@ -507,10 +435,7 @@ func TestRenderEnvoyBootstrap_TelemetryStampsTrustedAgentID(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_TelemetryRendersValidYAML(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", telemetryTestCfg(), []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", telemetryTestCfg(), credentialedChain("platform-conn-github", "api.github.com"))
 	doc := mustParseBootstrap(t, got)
 	assert.NotNil(t, filterChainNamed(t, doc, "terminate_otel_collector"))
 	assert.NotNil(t, clusterNamed(t, doc, "otel_collector"))
@@ -518,8 +443,7 @@ func TestRenderEnvoyBootstrap_TelemetryRendersValidYAML(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_TelemetryDisabledNoCollectorChain(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg)
 	assert.NotContains(t, got, "terminate_otel_collector")
 	assert.NotContains(t, got, "otel_collector")
 	assert.Equal(t, 1, strings.Count(got, "x-platform-agent-id"),
@@ -590,8 +514,7 @@ func TestEnvoyVolumes_NoLeafWhenNoSecretsNoTelemetry(t *testing.T) {
 func TestRenderEnvoyBootstrap_TelemetryHostCollisionDropsCredentialedChain(t *testing.T) {
 	cfg := telemetryTestCfg()
 	colliding := credentialedChain("platform-conn-collector", cfg.TelemetryCollectorHost)
-	got, err := renderEnvoyBootstrap("inst-1", "", cfg, []envoyHostChain{colliding}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", cfg, colliding)
 	doc := mustParseBootstrap(t, got)
 	assert.NotNil(t, filterChainNamed(t, doc, "terminate_otel_collector"),
 		"the stamping collector chain must survive a host collision")
@@ -607,8 +530,7 @@ func TestRenderEnvoyBootstrap_TelemetryHostCollisionDropsCredentialedChain(t *te
 func TestRenderEnvoyBootstrap_TelemetryHostCollisionDropsPromotedChain(t *testing.T) {
 	cfg := telemetryTestCfg()
 	promoted := allowOnlyChain("l7", cfg.TelemetryCollectorHost)
-	got, err := renderEnvoyBootstrap("inst-1", "", cfg, []envoyHostChain{promoted}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", cfg, promoted)
 	doc := mustParseBootstrap(t, got)
 	assert.NotNil(t, filterChainNamed(t, doc, "terminate_otel_collector"),
 		"an l7-promoted host must not cost the agent its trusted attribution")
@@ -619,8 +541,7 @@ func TestRenderEnvoyBootstrap_TelemetryHostCollisionDropsPromotedChain(t *testin
 
 // TEST_SCENARIO: the gateway forwards ordinary agent traffic to whatever host the request names, and the collector answers to more names than the one configured value — short service DNS, its cluster IP, a second port. Matching those to stamp selectively cannot be made exhaustive, so the outer listener stamps every request it forwards for the agent, overwriting whatever the agent set.
 func TestRenderEnvoyBootstrap_OuterListenerStampsAttributionOnAllEgress(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", telemetryTestCfg())
 	rc := outerRouteConfig(t, mustParseBootstrap(t, got))
 	require.NotNil(t, rc, "the outer listener must have a route configuration")
 	assert.Equal(t, []any{map[string]any{
@@ -667,8 +588,7 @@ func TestRenderEnvoyBootstrap_OuterListenerAndCollectorChainStampAlike(t *testin
 
 // TEST_SCENARIO: with no telemetry backend there is no collector to attribute to, so the gateway has no reason to disclose the agent's id to every plaintext host it calls — it removes the headers instead of stamping them, and still forwards none the agent set.
 func TestRenderEnvoyBootstrap_OuterListenerStripsAttributionWithoutTelemetry(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg)
 	rc := outerRouteConfig(t, mustParseBootstrap(t, got))
 	require.NotNil(t, rc)
 	assert.NotContains(t, rc, "request_headers_to_add",
@@ -696,8 +616,7 @@ func outerRouteWithPrefix(t *testing.T, doc map[string]any, prefix string) map[s
 
 // TEST_SCENARIO: Claude Code sends its logs, metrics and traces through one proxy agent with one socket, and a request that waits behind another is dropped when its export times out — most of the per-call log records, the spend, never arrive. A request to the gateway's own address with no proxy avoids that agent. So the plain-HTTP side of the proxy listener takes the reserved OTLP path, before the open forward that takes every other plain request. It goes to the pinned collector with the prefix stripped, and it has no egress check, as the collector's CONNECT route has none: it can reach only the platform's collector.
 func TestRenderEnvoyBootstrap_GatewayOTLPPathForwardsToTheCollector(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", telemetryTestCfg())
 	doc := mustParseBootstrap(t, got)
 
 	route := outerRouteWithPrefix(t, doc, "/__platform_otlp/")
@@ -742,16 +661,14 @@ func TestRenderEnvoyBootstrap_GatewayOTLPPathCarriesTheAttributionStamp(t *testi
 
 // TEST_SCENARIO: with no telemetry backend there is no collector cluster to forward to, and an agent's request to the reserved path is an ordinary plain request, held to the egress check like any other.
 func TestRenderEnvoyBootstrap_GatewayOTLPPathNeedsTelemetry(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg)
 	assert.Nil(t, outerRouteWithPrefix(t, mustParseBootstrap(t, got), "/__platform_otlp/"))
 	assert.NotContains(t, got, "__platform_otlp")
 }
 
 // TEST_SCENARIO: Claude Code posts each signal once a second, so a logged OTLP post would be most of a gateway's egress access log, and so most of what the gateway writes to the telemetry store. Successful posts on the OTLP route are left out; a failed one is still logged, and every other request is logged as before. The filter keys on the route's name, which the agent cannot set: the path is already rewritten when the log is written, and a header such as the original path is one the agent could send itself to hide a request from the log.
 func TestRenderEnvoyBootstrap_GatewayOTLPPathLogsOnlyFailures(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", otelTelemetryCfg(), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", otelTelemetryCfg())
 	doc := mustParseBootstrap(t, got)
 	assert.Equal(t, "gateway_otlp", outerRouteWithPrefix(t, doc, "/__platform_otlp/")["name"])
 	sr := doc["static_resources"].(map[string]any)
@@ -772,8 +689,7 @@ func TestRenderEnvoyBootstrap_GatewayOTLPPathLogsOnlyFailures(t *testing.T) {
 			ext["typed_config"].(map[string]any)["expression"])
 	}
 
-	plain, err := renderEnvoyBootstrap("inst-1", "", otelCfg("http://otel.platform.svc:4318"), nil, false)
-	require.NoError(t, err)
+	plain := renderBootstrap(t, "inst-1", otelCfg("http://otel.platform.svc:4318"))
 	assert.NotContains(t, plain, "extension_filters.cel", "no OTLP route, no filter on the egress log")
 }
 
@@ -896,8 +812,7 @@ func TestRenderEnvoyBootstrap_InvalidHostOrHeaderDegradesOnlyItsEntry(t *testing
 	assert.True(t, byHost["api.example.com"].Credentialed())
 	assert.True(t, byHost["*.wild.example.com"].Credentialed())
 
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chains, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chains...)
 	assert.NotContains(t, got, "Bad Header:")
 	assert.NotContains(t, got, "exa mple.com")
 	assert.Contains(t, got, "api.example.com")
@@ -972,10 +887,7 @@ func TestSDSFileKeyForHost_StableAndShort(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_QueryParamCredentialRendersLuaFilter(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		queryParamChain("platform-cred-bob", "prod.ibm-bob-staging.cloud.ibm.com", "X-Bobshell-Cred", "key"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, queryParamChain("platform-cred-bob", "prod.ibm-bob-staging.cloud.ibm.com", "X-Bobshell-Cred", "key"))
 
 	assert.Contains(t, got, luaFilterType)
 	assert.Contains(t, got, "header: X-Bobshell-Cred")
@@ -986,10 +898,7 @@ func TestRenderEnvoyBootstrap_QueryParamCredentialRendersLuaFilter(t *testing.T)
 }
 
 func TestRenderEnvoyBootstrap_HeaderOnlyChainSkipsLua(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 	assert.NotContains(t, got, luaFilterType)
 	assert.Contains(t, got, "header: Authorization")
 }
@@ -997,10 +906,7 @@ func TestRenderEnvoyBootstrap_HeaderOnlyChainSkipsLua(t *testing.T) {
 func TestRenderEnvoyBootstrap_HostileValuesEscapedNotInjected(t *testing.T) {
 	const hostile = "evil.example.com\"]}\ninjected_key: pwned #"
 	const hostileHeader = "X-Evil\": pwned\n"
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		queryParamChain("platform-cred-x", hostile, hostileHeader, "key"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, queryParamChain("platform-cred-x", hostile, hostileHeader, "key"))
 
 	doc := mustParseBootstrap(t, got)
 
@@ -1019,10 +925,7 @@ func TestRenderEnvoyBootstrap_HostileValuesEscapedNotInjected(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_TwoCredentialsOnSameHostStackInOneChain(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		twoCredentialChain("platform-cred-header", "platform-cred-query", "prod.ibm-bob-staging.cloud.ibm.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, twoCredentialChain("platform-cred-header", "platform-cred-query", "prod.ibm-bob-staging.cloud.ibm.com"))
 
 	injectorHeaders := strings.Count(got, "header: Authorization")
 	assert.Equal(t, 1, injectorHeaders, "header-injection credential renders one Authorization injector")
@@ -1245,10 +1148,7 @@ func http2CredentialedChain(secretName, host string) envoyHostChain {
 }
 
 func TestRenderEnvoyBootstrap_HTTP2ChainAdvertisesH2AndMirrorsUpstream(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		http2CredentialedChain("platform-cred-modal-id", "api.modal.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, http2CredentialedChain("platform-cred-modal-id", "api.modal.com"))
 
 	assert.Contains(t, got, "alpn_protocols")
 	assert.Contains(t, got, "- h2")
@@ -1257,10 +1157,7 @@ func TestRenderEnvoyBootstrap_HTTP2ChainAdvertisesH2AndMirrorsUpstream(t *testin
 }
 
 func TestRenderEnvoyBootstrap_RestChainStaysHTTP1(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 	assert.NotContains(t, got, "alpn_protocols")
 	assert.NotContains(t, got, "use_downstream_protocol_config")
 }
@@ -1296,10 +1193,7 @@ func otelCfgEnv(env map[string]string) *config.Config {
 const testOTLPEndpoint = "http://otel-collector.platform.svc.cluster.local:4317"
 
 func TestRenderEnvoyBootstrap_TelemetryOffWithoutEndpoint(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 	assert.NotContains(t, got, "OpenTelemetryConfig")
 	assert.NotContains(t, got, "access_log")
 	assert.NotContains(t, got, "stats_sinks")
@@ -1309,10 +1203,7 @@ func TestRenderEnvoyBootstrap_TelemetryOffWithoutEndpoint(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_TelemetryAllSignals(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint), credentialedChain("platform-conn-github", "api.github.com"))
 
 	assert.Contains(t, got, "type.googleapis.com/envoy.config.trace.v3.OpenTelemetryConfig")
 	assert.Contains(t, got, "service_name: platform-agent-gateway")
@@ -1374,10 +1265,7 @@ func statAdmitted(patterns []map[string]any, name string) bool {
 
 // TEST_SCENARIO: the stats sink is the gateway's only stats egress, so whatever it admits is what reaches the shared telemetry store. Envoy creates several stat families per worker thread, and a gateway that exported every stat it holds made those series the bulk of the store and crowded out the signals the store exists to hold. The inclusion list admits the families that answer questions about a credential-injecting egress proxy, and nothing whose series count scales with worker threads.
 func TestRenderEnvoyBootstrap_GatewayStatsExcludePerWorkerSeries(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint), credentialedChain("platform-conn-github", "api.github.com"))
 
 	patterns := statsInclusionPatterns(t, mustParseBootstrap(t, got))
 	require.NotEmpty(t, patterns, "an active stats sink must render an inclusion list")
@@ -1418,8 +1306,7 @@ func TestRenderEnvoyBootstrap_GatewayStatsExcludePerWorkerSeries(t *testing.T) {
 
 // TEST_SCENARIO: every gateway pushes the same stat names, so without a resource attribute on the sink the rows arrive indistinguishable and attributable to no gateway at all. The environment resource detector reads the OTEL_RESOURCE_ATTRIBUTES the controller already sets on the gateway pod, which is where platform.gateway.id lives - the same identity the tracer resolves.
 func TestRenderEnvoyBootstrap_StatsSinkCarriesGatewayIdentity(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint))
 
 	doc := mustParseBootstrap(t, got)
 	sinks, _ := doc["stats_sinks"].([]any)
@@ -1434,8 +1321,7 @@ func TestRenderEnvoyBootstrap_StatsSinkCarriesGatewayIdentity(t *testing.T) {
 
 // TEST_SCENARIO: Envoy's default flush is every five seconds, which writes a row per stat twelve times a minute for every gateway on the cluster. Gateway stats answer operational questions that a per-minute series answers just as well, so the interval is pinned rather than left at the default.
 func TestRenderEnvoyBootstrap_GatewayStatsFlushInterval(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint))
 	assert.Equal(t, "60s", mustParseBootstrap(t, got)["stats_flush_interval"])
 }
 
@@ -1496,16 +1382,14 @@ func TestRenderEnvoyBootstrap_SamplingFromEnv(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_PlaintextCollectorNoUpstreamTLS(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg("http://otel:4317"), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg("http://otel:4317"))
 	cluster := clusterNamed(t, mustParseBootstrap(t, got), "otel_export")
 	require.NotNil(t, cluster)
 	assert.NotContains(t, cluster, "transport_socket", "plaintext collector must have no upstream TLS")
 }
 
 func TestRenderEnvoyBootstrap_HTTPSCollectorGetsUpstreamTLS(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg("https://otel.example.com:4318"), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg("https://otel.example.com:4318"))
 	assert.Contains(t, got, "address: otel.example.com")
 	assert.Contains(t, got, "port_value: 4318")
 	cluster := clusterNamed(t, mustParseBootstrap(t, got), "otel_export")
@@ -1517,11 +1401,10 @@ func TestRenderEnvoyBootstrap_HTTPSCollectorGetsUpstreamTLS(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_TracingOnHeaderCredentialChains(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), []envoyHostChain{
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint),
 		credentialedChain("platform-conn-github", "api.github.com"),
 		credentialedChain("platform-conn-anthropic", "api.anthropic.com"),
-	}, false)
-	require.NoError(t, err)
+	)
 	assert.Equal(t, 3, strings.Count(got, "OpenTelemetryConfig"),
 		"tracing provider must be on the outer egress HCM and each header-credential chain")
 	assert.Equal(t, 2, strings.Count(got, "max_path_tag_length: 1\n"),
@@ -1531,27 +1414,20 @@ func TestRenderEnvoyBootstrap_TracingOnHeaderCredentialChains(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_TracingNotOnQueryParamChains(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), []envoyHostChain{
-		queryParamChain("platform-cred-q", "api.example.com", "X-Key", "key"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint), queryParamChain("platform-cred-q", "api.example.com", "X-Key", "key"))
 	assert.Equal(t, 1, strings.Count(got, "OpenTelemetryConfig"),
 		"query-param chains must stay untraced")
 }
 
 func TestRenderEnvoyBootstrap_AccessLogNeverLogsCredentials(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), []envoyHostChain{
-		queryParamChain("platform-cred-q", "api.example.com", "X-Key", "key"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint), queryParamChain("platform-cred-q", "api.example.com", "X-Key", "key"))
 	assert.Contains(t, got, "%REQ_WITHOUT_QUERY(:PATH)%")
 	assert.NotContains(t, got, "%REQ(:PATH)%")
 	assert.NotContains(t, strings.ToLower(got), "req(authorization)")
 }
 
 func TestRenderEnvoyBootstrap_ExternalEgressStripsTraceContext(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfg(testOTLPEndpoint), nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", otelCfg(testOTLPEndpoint))
 	assert.Regexp(t, `request_headers_to_remove:\s*\n\s*-\s*traceparent\s*\n\s*-\s*tracestate`, got)
 }
 
@@ -1564,10 +1440,7 @@ func TestEnvoyContainer_RelaysOTelEnvWithGatewayIdentity(t *testing.T) {
 		"OTEL_RESOURCE_ATTRIBUTES":    "k8s.pod.name=controller-0",
 		"OTEL_EXPORTER_OTLP_HEADERS":  "Authorization=Bearer secret",
 	}
-	env := map[string]string{}
-	for _, e := range envoyContainer("agent-7", &cfg, nil, nil).Env {
-		env[e.Name] = e.Value
-	}
+	env := envToMap(envoyContainer("agent-7", &cfg, nil, nil).Env)
 	assert.Equal(t, "http://otel:4317", env["OTEL_EXPORTER_OTLP_ENDPOINT"])
 	assert.Equal(t, "parentbased_always_on", env["OTEL_TRACES_SAMPLER"])
 	_, relayedServiceName := env["OTEL_SERVICE_NAME"]
@@ -1587,24 +1460,19 @@ func TestRenderEnvoyBootstrap_TransitAndOTelCoexist(t *testing.T) {
 	cfg.OTelEnv = map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT": "http://platform-clickstack-collector.platform.svc.cluster.local:4317",
 	}
-	got, err := renderEnvoyBootstrap("agent-7", "", cfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", cfg, credentialedChain("platform-conn-github", "api.github.com"))
 
-	var doc map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(got), &doc), "rendered bootstrap must be valid YAML")
+	doc := mustParseBootstrap(t, got)
 
 	assert.NotNil(t, filterChainNamed(t, doc, "terminate_otel_collector"))
 	assert.Contains(t, got, "OpenTelemetryConfig")
 	assert.Contains(t, got, "stats_sinks")
 
-	static, _ := doc["static_resources"].(map[string]any)
-	clusters, _ := static["clusters"].([]any)
+	clusters := bootstrapClusters(t, doc)
 	require.NotEmpty(t, clusters)
 	seen := map[string]bool{}
 	for _, c := range clusters {
-		name, _ := c.(map[string]any)["name"].(string)
+		name, _ := c["name"].(string)
 		require.False(t, seen[name], "duplicate cluster name %q", name)
 		seen[name] = true
 	}
@@ -1621,21 +1489,18 @@ func TestEnvoyVolumes_NoLeafWhenOTelOnlyNoSecrets(t *testing.T) {
 func TestRenderEnvoyBootstrap_CollectorConnectNotTraced(t *testing.T) {
 	cfg := telemetryTestCfg()
 	cfg.OTelEnv = map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": testOTLPEndpoint}
-	got, err := renderEnvoyBootstrap("agent-7", "", cfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", cfg)
 	assert.Contains(t, got, "exact: platform-clickstack-collector.platform.svc.cluster.local:4318")
 	assert.Regexp(t, `tracing:\s*\n\s*overall_sampling:\s*\n\s*numerator: 0\n\s*random_sampling:\s*\n\s*numerator: 0`, got)
 
-	got, err = renderEnvoyBootstrap("agent-7", "", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
+	got = renderBootstrap(t, "agent-7", telemetryTestCfg())
 	assert.NotContains(t, got, "numerator: 0")
 }
 
 func TestRenderEnvoyBootstrap_TransitChainErrorOnlyAccessLog(t *testing.T) {
 	cfg := telemetryTestCfg()
 	cfg.OTelEnv = map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": testOTLPEndpoint}
-	got, err := renderEnvoyBootstrap("agent-7", "", cfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", cfg)
 	chain := filterChainNamed(t, mustParseBootstrap(t, got), "terminate_otel_collector")
 	require.NotNil(t, chain)
 	chainYAML, err := yaml.Marshal(chain)
@@ -1644,8 +1509,7 @@ func TestRenderEnvoyBootstrap_TransitChainErrorOnlyAccessLog(t *testing.T) {
 	assert.Contains(t, string(chainYAML), "status_code_filter")
 	assert.Contains(t, string(chainYAML), "response_flag_filter")
 
-	got, err = renderEnvoyBootstrap("agent-7", "", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
+	got = renderBootstrap(t, "agent-7", telemetryTestCfg())
 	chain = filterChainNamed(t, mustParseBootstrap(t, got), "terminate_otel_collector")
 	require.NotNil(t, chain)
 	chainYAML, err = yaml.Marshal(chain)
@@ -1661,8 +1525,7 @@ func TestRenderEnvoyBootstrap_GatewayOverrideDecouplesFromControllerEnv(t *testi
 	}
 	cfg.GatewayOTLPEndpoint = "http://collector.platform.svc:4317"
 	cfg.GatewayOTLPProtocol = "grpc"
-	got, err := renderEnvoyBootstrap("agent-7", "", &cfg, nil, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", &cfg)
 
 	assert.Contains(t, got, "stats_sinks", "gRPC override must enable the stats sink")
 	assert.Contains(t, otelTracerBlock(got), "grpc_service")
@@ -1670,10 +1533,7 @@ func TestRenderEnvoyBootstrap_GatewayOverrideDecouplesFromControllerEnv(t *testi
 	assert.NotContains(t, got, "/v1/traces", "no OTLP/HTTP branch may render under the gRPC override")
 	assert.Contains(t, got, "port_value: 4317")
 
-	env := map[string]string{}
-	for _, e := range envoyContainer("agent-7", &cfg, nil, nil).Env {
-		env[e.Name] = e.Value
-	}
+	env := envToMap(envoyContainer("agent-7", &cfg, nil, nil).Env)
 	assert.Equal(t, "http://collector.platform.svc:4317", env["OTEL_EXPORTER_OTLP_ENDPOINT"])
 	assert.Equal(t, "grpc", env["OTEL_EXPORTER_OTLP_PROTOCOL"])
 }
@@ -1771,10 +1631,7 @@ func portUpgradesChain(secretName, host string, port int, caFile string) envoyHo
 }
 
 func TestRenderEnvoyBootstrap_PortChainPinsUpstreamAndRewritesAuthority(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, ""),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, ""))
 
 	assert.Contains(t, got, "port_value: 6443")
 	assert.Contains(t, got, "host_rewrite_literal: api.cluster.example:6443")
@@ -1782,10 +1639,7 @@ func TestRenderEnvoyBootstrap_PortChainPinsUpstreamAndRewritesAuthority(t *testi
 }
 
 func TestRenderEnvoyBootstrap_UpgradesChainTunnelsWebsocketAndSpdy(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, ""),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, ""))
 
 	assert.Contains(t, got, "upgrade_type: spdy/3.1")
 	assert.Equal(t, 2, strings.Count(got, "idle_timeout: 14400s"),
@@ -1793,34 +1647,26 @@ func TestRenderEnvoyBootstrap_UpgradesChainTunnelsWebsocketAndSpdy(t *testing.T)
 }
 
 func TestRenderEnvoyBootstrap_NonUpgradesChainOmitsTunneling(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 	assert.NotContains(t, got, "spdy/3.1")
 	assert.NotContains(t, got, "idle_timeout: 14400s")
 }
 
 func TestRenderEnvoyBootstrap_UpstreamCAFileReplacesSystemBundle(t *testing.T) {
 	caFile := "/etc/envoy/credentials/cred-platform-conn-k8s/upstream-ca.crt"
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, caFile),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, caFile))
 
 	assert.Contains(t, got, "filename: "+caFile)
 	assert.Regexp(t, `match_typed_subject_alt_names:\s*\n\s*-\s*matcher:\s*\n\s*exact:\s*api\.cluster\.example\s*\n\s*san_type:\s*DNS`, got)
 }
 
 func TestRenderEnvoyBootstrap_PortUpgradesCARendersValidYAML(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443,
 			"/etc/envoy/credentials/cred-platform-conn-k8s/upstream-ca.crt"),
 		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
-	var doc map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(got), &doc), "rendered bootstrap must be valid YAML")
+	)
+	mustParseBootstrap(t, got)
 }
 
 func secureOTelCfg() config.Config {
@@ -1832,10 +1678,7 @@ func secureOTelCfg() config.Config {
 
 func TestRenderEnvoyBootstrap_UpstreamTrustDefaultsToTheEnvoyImageBundle(t *testing.T) {
 	cfg := secureOTelCfg()
-	got, err := renderEnvoyBootstrap("inst-1", "", &cfg, []envoyHostChain{
-		credentialedChain("platform-conn-anthropic", "api.anthropic.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", &cfg, credentialedChain("platform-conn-anthropic", "api.anthropic.com"))
 
 	assert.Equal(t, 3, strings.Count(got, "filename: /etc/ssl/certs/ca-certificates.crt"),
 		"the forward proxy, the credentialed upstream and the OTel export each verify against the image's bundle")
@@ -1845,10 +1688,7 @@ func TestRenderEnvoyBootstrap_UpstreamTrustDefaultsToTheEnvoyImageBundle(t *test
 func TestRenderEnvoyBootstrap_ExtraCAsMoveEveryUpstreamOntoTheMountedBundle(t *testing.T) {
 	cfg := secureOTelCfg()
 	cfg.GatewayUpstreamTrustBundle = "-----BEGIN CERTIFICATE-----\nbundle\n-----END CERTIFICATE-----\n"
-	got, err := renderEnvoyBootstrap("inst-1", "", &cfg, []envoyHostChain{
-		credentialedChain("platform-conn-anthropic", "api.anthropic.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", &cfg, credentialedChain("platform-conn-anthropic", "api.anthropic.com"))
 
 	assert.Equal(t, 3, strings.Count(got, "filename: /etc/envoy/upstream-ca.pem"))
 	assert.NotContains(t, got, "/etc/ssl/certs/ca-certificates.crt")
@@ -1859,10 +1699,7 @@ func TestRenderEnvoyBootstrap_AConnectionsOwnCAStillWinsOverExtraCAs(t *testing.
 	cfg := *bootstrapTestCfg
 	cfg.GatewayUpstreamTrustBundle = "-----BEGIN CERTIFICATE-----\nbundle\n-----END CERTIFICATE-----\n"
 	caFile := "/etc/envoy/credentials/cred-platform-conn-k8s/upstream-ca.crt"
-	got, err := renderEnvoyBootstrap("inst-1", "", &cfg, []envoyHostChain{
-		portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, caFile),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", &cfg, portUpgradesChain("platform-conn-k8s", "api.cluster.example", 6443, caFile))
 
 	assert.Contains(t, got, "filename: "+caFile)
 	assert.Contains(t, got, "filename: /etc/envoy/upstream-ca.pem", "the forward proxy still takes the extended bundle")
@@ -2063,8 +1900,7 @@ func TestRenderEnvoyBootstrap_SigningSecretRendersGuardAndSignerBeforeTheForward
 	chains := chainsFromSecrets([]corev1.Secret{
 		signingSecret("platform-conn-cos", "conn-cos", "s3.example.cloud"),
 	}, nil)
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chains, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chains...)
 	doc := mustParseBootstrap(t, got)
 	signer := chains[0].Signers[0]
 
@@ -2126,8 +1962,7 @@ func TestRenderEnvoyBootstrap_SigningChainOnANonDefaultPortSignsTheAuthorityWith
 		{"host":"minio.example.internal","port":9000,"signing":{"region":"us-east-1","service":"s3","credentialsKey":"aws-credentials"}}
 	]`
 	chains := chainsFromSecrets([]corev1.Secret{s}, nil)
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chains, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chains...)
 
 	cfg := innerFilterConfig(t, signingFilter(t,
 		httpFiltersForHost(t, mustParseBootstrap(t, got), "minio.example.internal"),
@@ -2139,8 +1974,7 @@ func TestRenderEnvoyBootstrap_SigningChainOnANonDefaultPortSignsTheAuthorityWith
 func TestRenderEnvoyBootstrap_SigningSecretMissingKeyStillBoots(t *testing.T) {
 	s := signingSecret("platform-conn-cos", "conn-cos", "s3.example.cloud")
 	delete(s.Data, "aws-credentials")
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{s}, nil), false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{s}, nil)...)
 
 	assert.NotContains(t, got, "aws_request_signing")
 	assert.NotContains(t, got, "connection_address")

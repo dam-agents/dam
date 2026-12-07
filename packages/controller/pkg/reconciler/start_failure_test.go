@@ -5,32 +5,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TEST_OVERVIEW: StartFailed tells the api-server that the pod or machine running the Agent's current spec keeps failing, so an image update can be rolled back on a crash loop or a harness that never becomes ready. It must never come from the old pod a roll replaces, which exits too.
 
 var startNow = time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
-
-// TEST_SCENARIO: each pod shape the agent StatefulSet can show during and after an image change. Only a pod of the update revision, unready now, with three own exits or ten unready minutes since its container started, is a failure. The old pod a roll replaces exits with 143 on SIGTERM and keeps its restart count: it must not count, nor may a pod read before the StatefulSet observed its new template.
-func startFailedCondition(t *testing.T, r *AgentReconciler) map[string]any {
-	t.Helper()
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	for _, c := range conds {
-		if m := c.(map[string]any); m["type"] == apiv1.ConditionStartFailed {
-			return m
-		}
-	}
-	return nil
-}
 
 // TEST_SCENARIO: the readiness publish puts a crash loop of the current pod on the Agent as StartFailed at the Agent's generation. A StatefulSet it cannot read leaves the condition as it is, since nothing was learned. It takes the condition off once the pod it reads is the old one of a roll, so a condition already written does not outlive the pod it was about.
 func TestVMStartFailure(t *testing.T) {
@@ -98,11 +81,11 @@ func TestPublishVMReadinessReportsACrashLoopOnThisGeneration(t *testing.T) {
 	r, _ := setupReconciler(t, agent, readyPod("my-agent-gateway-0"))
 
 	require.NoError(t, r.publishVMReadiness(ctx, agent, vmrunner.MachineStatus{State: vmrunner.StateRunning, Restarts: 1}, true))
-	assert.Nil(t, startFailedCondition(t, r))
+	assert.Nil(t, getCondition(t, r, "my-agent", apiv1.ConditionStartFailed))
 	require.NoError(t, r.publishVMReadiness(ctx, agent, vmrunner.MachineStatus{}, false))
 	require.NoError(t, r.publishVMReadiness(ctx, agent, vmrunner.MachineStatus{State: vmrunner.StateRunning, Restarts: 4}, true))
-	cond := startFailedCondition(t, r)
+	cond := getCondition(t, r, "my-agent", apiv1.ConditionStartFailed)
 	require.NotNil(t, cond)
-	assert.Equal(t, apiv1.ReasonCrashLoop, cond["reason"])
-	assert.EqualValues(t, 2, cond["observedGeneration"])
+	assert.Equal(t, apiv1.ReasonCrashLoop, cond.Reason)
+	assert.EqualValues(t, 2, cond.ObservedGeneration)
 }
