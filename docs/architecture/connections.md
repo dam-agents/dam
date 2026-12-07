@@ -120,7 +120,7 @@ The safe start allows the read tools and asks for the rest.
 Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
-It reads the request body, finds the tool call, and refuses a blocked tool with an error the agent can read.
+It refuses a blocked tool with an error the agent can read.
 A tool that asks creates a **tool-call approval**, shown beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner approves or denies once; nothing is remembered.
 No answer within the hold window refuses the call.
@@ -142,7 +142,7 @@ A custom MCP server with no auth has no Secret, so every tool is allowed.
 - Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
   Catalog refreshes, price refreshes, and balance reads for existing Connections follow the same switch.
 - A provider key check whose host resolves to a refused range reports unverified and still allows saving.
-- A Connection's OAuth callback that fails answers with fixed text and a recognized code, never the provider's words.
+- A failed OAuth callback says fixed text and a recognized code, never the provider's words.
 
 ## Related
 
