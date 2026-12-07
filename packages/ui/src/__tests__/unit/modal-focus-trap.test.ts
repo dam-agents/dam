@@ -22,12 +22,17 @@ function render() {
   root = createRoot(container);
   act(() =>
     root.render(
-      createElement(
-        Modal,
-        { onClose: () => {} },
-        createElement("input", { "aria-label": "Host", autoFocus: true }),
-        createElement("input", { "aria-label": "Path" }),
-      ),
+      createElement(Modal, {
+        onClose: () => {},
+        children: [
+          createElement("input", {
+            key: "host",
+            "aria-label": "Host",
+            autoFocus: true,
+          }),
+          createElement("input", { key: "path", "aria-label": "Path" }),
+        ],
+      }),
     ),
   );
 }
