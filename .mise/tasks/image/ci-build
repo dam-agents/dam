@@ -171,16 +171,8 @@ timed_build() {
   [ -z "${CI_BUILD_READY_DIR:-}" ] || for n in "${names[@]}"; do touch "$CI_BUILD_READY_DIR/$n"; done
 }
 
-# A run keeps every layout it makes until it returns, each paying its own
-# gzipped copy of the shared layers, so the one too large to hold beside the
-# rest builds alone: k-search's own layer is 6.9 GiB plain, 3.8 GB gzipped.
-# Ceiling: an oci run that pushed each layout as it built it would let k-search
-# join one too.
-alone=" k-search "
-
-# Whether a component can share a run with the one beside it: an agent image,
-# and none of the `alone` ones.
-shares_run() { [ "$(package_of "$1" 2>/dev/null)" = mise ] && [[ "$alone" != *" $1 "* ]]; }
+# Whether a component can share a run with the one beside it: any agent image.
+shares_run() { [ "$(package_of "$1" 2>/dev/null)" = mise ]; }
 
 # The next run's components, as `<name>[:<kind>]`, in `group`, their names in
 # `group_names`, and the index after them in `next`: consecutive agent images,
@@ -227,16 +219,11 @@ else
     pids+=("$!:${names[$i]}")
   done
   if [ ${#lane[@]} -gt 0 ]; then
-    lane_args=()
-    for i in "${lane[@]}"; do lane_args+=("${args[$i]}"); done
-    (i=0
-     while [ "$i" -lt ${#lane_args[@]} ]; do
-       next_group "$i" "${lane_args[@]}"
-       i=$next
-       log="${group_names[*]}"
-       timed_build "${group[@]}" > "$ci_tmp/ci-build/logs/${log// /-}.log" 2>&1 ||
-         printf '%s\n' "${group_names[@]}" >> "$ci_tmp/ci-build/mise-failed"
-     done) &
+    lane_args=() lane_names=()
+    for i in "${lane[@]}"; do lane_args+=("${args[$i]}"); lane_names+=("${names[$i]}"); done
+    log="${lane_names[*]}"
+    (timed_build "${lane_args[@]}" > "$ci_tmp/ci-build/logs/${log// /-}.log" 2>&1 ||
+      printf '%s\n' "${lane_names[@]}" >> "$ci_tmp/ci-build/mise-failed") &
     pids+=("$!:")
   fi
   for p in ${pids[@]+"${pids[@]}"}; do wait "${p%%:*}" || { [ -z "${p#*:}" ] || failed+=("${p#*:}"); }; done
