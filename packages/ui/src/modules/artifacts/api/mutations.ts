@@ -139,6 +139,13 @@ export function useDeleteFolder() {
   });
 }
 
+export function useRefreshSnapshot() {
+  return useMutation({
+    ...trpc.artifactLibrary.refreshSnapshot.mutationOptions(),
+    meta: { suppressErrorToast: true },
+  });
+}
+
 export function useCallAgentApi() {
   return useMutation({
     ...trpc.artifactLibrary.callAgentApi.mutationOptions(),
