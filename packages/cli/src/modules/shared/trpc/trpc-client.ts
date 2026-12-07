@@ -150,7 +150,7 @@ function wrapFetchWithServerGates(
  * claim issued beside a still-open claim waited out its 25 seconds before
  * taking work it was free to run.
  */
-const LONG_POLLS = new Set(["satellites.claim"]);
+const LONG_POLLS = new Set(["satellites.claim", "satellites.claimFenced"]);
 
 export function createTrpcClient(deps: {
   host: string;

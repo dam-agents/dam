@@ -15,7 +15,6 @@ import type { SatelliteBackend } from "../services/backend.js";
 import type { McpServerSpec } from "../services/mcp-backend.js";
 import {
   createWorker,
-  FenceUnsupportedError,
   SatelliteRemovedError,
   type FileWorkerTransport,
   type WorkerTransport,
@@ -192,111 +191,34 @@ function throwIfRemoved(err: unknown, satellite: string): never {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: What a server that has no fenced procedure answers:
- * the call it does not have. tRPC says so as a NOT_FOUND whose message names the
- * missing path, and the newer key spells it METHOD_NOT_FOUND, so both are read.
- * It says nothing about the Satellite, which is why it may never be answered
- * with an unfenced call.
- */
-function rejectsAsUnknownProcedure(err: unknown): boolean {
-  if (!(err instanceof TRPCClientError)) return false;
-  const code = (err.data as { code?: string } | undefined)?.code;
-  if (code === "METHOD_NOT_FOUND") return true;
-  return code === "NOT_FOUND" && /No procedure found on path/.test(err.message);
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: How the worker's calls reach the platform. A call
- * that names its registration goes to a procedure of its own, so the fence is
- * enforced by the endpoint that performs the write: an older server has no such
- * procedure and refuses the call instead of reading it and ignoring the
- * identity, which a rolling deployment can otherwise do behind a connect that
- * was answered by a newer replica. A refusal is reported as `FenceUnsupported`
- * and never answered with an unfenced call; the plain procedures are left to
- * the identity-free legacy case.
+ * UNIT_BOUNDARY_DESCRIPTION: How the worker's calls reach the platform. The
+ * first registration calls `connect` to obtain an incarnation; every later call
+ * names that incarnation through the fenced procedures so the endpoint
+ * performing the write enforces the fence.
  */
 export function transportFor(
   trpc: TrpcClient,
 ): WorkerTransport & FileWorkerTransport {
   return {
     connect: async ({ manifest, host, resume }) => {
-      if (resume === undefined)
-        return trpc.satellites.connect
-          .mutate({ manifest, host })
-          .catch((err: unknown) => throwIfRemoved(err, manifest.name));
-      try {
-        return await trpc.satellites.connectFenced.mutate({
-          manifest,
-          host,
-          resume,
-        });
-      } catch (err) {
-        if (rejectsAsUnknownProcedure(err))
-          throw new FenceUnsupportedError(manifest.name);
-        return throwIfRemoved(err, manifest.name);
-      }
+      const call =
+        resume === undefined
+          ? trpc.satellites.connect.mutate({ manifest, host })
+          : trpc.satellites.connectFenced.mutate({ manifest, host, resume });
+      return call.catch((err: unknown) => throwIfRemoved(err, manifest.name));
     },
-    claim: async (input) => {
-      if (input.incarnation === undefined)
-        return trpc.satellites.claim
-          .mutate(input)
-          .catch((err: unknown) => throwIfRemoved(err, input.satellite));
-      try {
-        return await trpc.satellites.claimFenced.mutate({
-          ...input,
-          incarnation: input.incarnation,
-        });
-      } catch (err) {
-        if (rejectsAsUnknownProcedure(err))
-          throw new FenceUnsupportedError(input.satellite);
-        return throwIfRemoved(err, input.satellite);
-      }
-    },
+    claim: async (input) =>
+      trpc.satellites.claimFenced
+        .mutate(input)
+        .catch((err: unknown) => throwIfRemoved(err, input.satellite)),
     heartbeat: async (input) => {
-      if (input.incarnation === undefined) {
-        await trpc.satellites.heartbeat.mutate(input);
-        return;
-      }
-      try {
-        await trpc.satellites.heartbeatFenced.mutate({
-          ...input,
-          incarnation: input.incarnation,
-        });
-      } catch (err) {
-        if (rejectsAsUnknownProcedure(err))
-          throw new FenceUnsupportedError(input.satellite);
-        throw err;
-      }
+      await trpc.satellites.heartbeatFenced.mutate(input);
     },
     report: async (input) => {
-      if (input.incarnation === undefined) {
-        await trpc.satellites.report.mutate(input);
-        return;
-      }
-      try {
-        await trpc.satellites.reportFenced.mutate({
-          ...input,
-          incarnation: input.incarnation,
-        });
-      } catch (err) {
-        if (!rejectsAsUnknownProcedure(err)) throw err;
-        throw new FenceUnsupportedError(input.satellite);
-      }
+      await trpc.satellites.reportFenced.mutate(input);
     },
     drain: async (input) => {
-      if (input.incarnation === undefined) {
-        await trpc.satellites.drain.mutate(input.satellite);
-        return;
-      }
-      try {
-        await trpc.satellites.drainFenced.mutate({
-          satellite: input.satellite,
-          incarnation: input.incarnation,
-        });
-      } catch (err) {
-        if (!rejectsAsUnknownProcedure(err)) throw err;
-        throw new FenceUnsupportedError(input.satellite);
-      }
+      await trpc.satellites.drainFenced.mutate(input);
     },
     fileResult: async (input) => {
       await trpc.satellites.fileResult.mutate(input);

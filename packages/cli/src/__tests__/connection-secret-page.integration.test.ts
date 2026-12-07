@@ -77,7 +77,6 @@ const PASSED: CredentialCheck = {
 async function startFixture(
   states: SecretRequestState[],
   opts: {
-    noSecretPage?: boolean;
     check?: CredentialCheck | null;
   } = {},
 ): Promise<Fixture> {
@@ -102,7 +101,6 @@ async function startFixture(
   };
   const secretRequests = {
     request: async (input: ConnectionRequestSecretInput) => {
-      if (opts.noSecretPage) throw new Error("not reached");
       requests.push(input);
       return {
         requestId: "req-1",
@@ -114,28 +112,6 @@ async function startFixture(
   };
   const server = await startFakeApiServer({
     ctx: { connections, secretRequests },
-    onRequest: opts.noSecretPage
-      ? (req, res) => {
-          if (
-            !req.url?.startsWith("/api/trpc/") ||
-            !req.url.includes("requestSecret")
-          ) {
-            return false;
-          }
-          res.writeHead(404, { "Content-Type": "application/json" });
-          res.end(
-            JSON.stringify({
-              error: {
-                message:
-                  'No procedure found on path "connections.requestSecret"',
-                code: -32004,
-                data: { code: "NOT_FOUND", httpStatus: 404 },
-              },
-            }),
-          );
-          return true;
-        }
-      : undefined,
   });
   return {
     url: server.url,
@@ -350,20 +326,6 @@ describe("connection secrets entered on the web page (integration)", () => {
     expect(r.stderr).toContain("missing required input(s): --value");
     expect(r.stderr).toContain("drop --prompt");
     expect(fixture.requests).toEqual([]);
-  });
-
-  // TEST_SCENARIO: a server from before the page has no requestSecret procedure; the CLI falls back to the terminal prompt, so a newer CLI does not break against it.
-  it("falls back to the prompt on a server without the page", async () => {
-    fixture = await startFixture([], { noSecretPage: true });
-    const r = await dam([
-      "connection",
-      "connect",
-      "github-pat",
-      "--no-browser",
-    ]);
-    expect(r.exitCode).toBe(2);
-    expect(r.stderr).toContain("no secret-entry page");
-    expect(r.stderr).toContain("missing required input(s): --value");
   });
 
   // TEST_SCENARIO: a secret passed as a flag still creates the connection directly, with no page.

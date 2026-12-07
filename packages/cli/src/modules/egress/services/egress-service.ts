@@ -11,13 +11,12 @@ import {
   trpcErrorCode,
 } from "../../shared/trpc/classify.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
+import { errorMessage } from "../../shared/error-message.js";
 import type {
   AuthRequiredError,
-  RuleLookupUnsupportedError,
   RuleNotFoundError,
   TransportError,
 } from "../domain/errors.js";
-import { errorMessage } from "../../shared/error-message.js";
 
 export interface EgressService {
   listForAgent(
@@ -30,10 +29,7 @@ export interface EgressService {
   ): Promise<
     Result<
       EgressRuleView,
-      | TransportError
-      | AuthRequiredError
-      | RuleNotFoundError
-      | RuleLookupUnsupportedError
+      TransportError | AuthRequiredError | RuleNotFoundError
     >
   >;
   currentPreset(
@@ -72,11 +68,11 @@ export function createEgressService(deps: { trpc: TrpcClient }): EgressService {
         const view = await deps.trpc.egressRules.get.query({ id });
         return ok(view);
       } catch (e) {
-        if (trpcErrorCode(e) === "NOT_FOUND") {
-          const reason = errorMessage(e);
-          return /egress rule not found/i.test(reason)
-            ? err({ kind: "rule-not-found", id })
-            : err({ kind: "rule-lookup-unsupported", reason });
+        if (
+          trpcErrorCode(e) === "NOT_FOUND" &&
+          /egress rule not found/i.test(errorMessage(e))
+        ) {
+          return err({ kind: "rule-not-found", id });
         }
         return classifyTrpcError(e);
       }
@@ -97,7 +93,10 @@ export function createEgressService(deps: { trpc: TrpcClient }): EgressService {
         const view = await deps.trpc.egressRules.update.mutate(input);
         return ok(view);
       } catch (e) {
-        if (trpcErrorCode(e) === "NOT_FOUND") {
+        if (
+          trpcErrorCode(e) === "NOT_FOUND" &&
+          /egress rule not found/i.test(errorMessage(e))
+        ) {
           return err({ kind: "rule-not-found", id: input.id });
         }
         return classifyTrpcError(e);

@@ -44,19 +44,9 @@ export function buildRevokeCommand(deps: {
 
         const egress = deps.createEgressService(host);
         const current = await egress.get(id);
-        if (!current.ok) {
-          const failure = current.error;
-          if (failure.kind === "rule-lookup-unsupported") {
-            if (!opts.yes) {
-              process.stderr.write(
-                "error: this server is too old to report whether revoking restarts the network gateway; re-run with --yes to revoke anyway\n",
-              );
-              process.exit(EXIT_INVALID_INPUT);
-            }
-          } else if (failure.kind !== "rule-not-found") {
-            printServiceError(failure, host);
-            process.exit(EXIT_RUNTIME_FAILURE);
-          }
+        if (!current.ok && current.error.kind !== "rule-not-found") {
+          printServiceError(current.error, host);
+          process.exit(EXIT_RUNTIME_FAILURE);
         }
         if (current.ok && !opts.yes) {
           const siblings = await egress.listForAgent(current.value.agentId);

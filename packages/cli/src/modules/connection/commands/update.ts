@@ -168,13 +168,8 @@ export function buildUpdateCommand(deps: {
           noBrowser: opts.browser === false,
           timeoutSeconds,
         });
-        if (entered.kind === "saved") {
-          emitUpdated(match, opts, entered.check);
-          process.exit(EXIT_SUCCESS);
-        }
-        process.stderr.write(
-          "note: this server has no secret-entry page; asking here instead\n",
-        );
+        emitUpdated(match, opts, entered.check);
+        process.exit(EXIT_SUCCESS);
       }
 
       const credential =

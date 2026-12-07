@@ -19,15 +19,12 @@ export const PAGE_SECRET_FIELDS: Partial<
   sigv4: ["accessKeyId", "secretAccessKey"],
 };
 
-export type SecretPageResult =
-  | {
-      kind: "saved";
-      connectionId: string;
-      check?: CredentialCheck;
-      /* UNIT_BOUNDARY_DESCRIPTION: set when an Agent asked: whether that Agent was given the Connection the secret was saved for. */
-      granted?: boolean;
-    }
-  | { kind: "unsupported" };
+export interface SecretPageResult {
+  connectionId: string;
+  check?: CredentialCheck;
+  /* UNIT_BOUNDARY_DESCRIPTION: set when an Agent asked: whether that Agent was given the Connection the secret was saved for. */
+  granted?: boolean;
+}
 
 export async function enterSecretOnPage(args: {
   svc: ConnectionService;
@@ -39,12 +36,6 @@ export async function enterSecretOnPage(args: {
 }): Promise<SecretPageResult> {
   const { svc, host } = args;
   const ticketRes = await svc.requestSecret(args.input);
-  if (!ticketRes.ok && ticketRes.error.kind === "transport") {
-    const code = ticketRes.error.serverCode;
-    if (code === "NOT_FOUND" && /No procedure/i.test(ticketRes.error.reason)) {
-      return { kind: "unsupported" };
-    }
-  }
   exitOnServiceError(ticketRes, host);
   const { requestId, url } = ticketRes.value;
 
@@ -71,7 +62,6 @@ export async function enterSecretOnPage(args: {
       case "saved":
         if (state.connectionId) {
           return {
-            kind: "saved",
             connectionId: state.connectionId,
             ...(state.check ? { check: state.check } : {}),
             ...(state.granted !== undefined ? { granted: state.granted } : {}),

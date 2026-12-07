@@ -703,4 +703,99 @@ describe("a files worker on a platform that predates the mount", () => {
       "offline:",
     );
   });
+
+  /**
+   * TEST_SCENARIO: A stop arrives while the initial connect is still in flight
+   * and the server returns its incarnation within the shutdown grace. The files
+   * worker drains fenced with that incarnation and exits without claiming.
+   */
+  it("drains fenced when a stop arrives while the initial connect is in flight", async () => {
+    let finishConnect: (value: { incarnation: string }) => void = () => {};
+    let connectStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      connectStarted = resolve;
+    });
+    const claims: unknown[] = [];
+    const drains: { satellite: string; incarnation: string }[] = [];
+    const transport: FileWorkerTransport = {
+      connect: () => {
+        connectStarted();
+        return new Promise((resolve) => {
+          finishConnect = resolve;
+        });
+      },
+      claim: async (input) => {
+        claims.push(input);
+        return [];
+      },
+      heartbeat: async () => {},
+      drain: async (input) => {
+        drains.push(input);
+      },
+      fileResult: async () => {},
+    };
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 1,
+      host: "machine",
+      ops: { run: async () => ({ ok: true }) },
+      transport,
+      log: { line: () => {} },
+      retry: FAST,
+      drainGraceMs: 200,
+    });
+
+    const running = worker.start();
+    await started;
+    const draining = worker.drain();
+    finishConnect({ incarnation: INCARNATION });
+    await draining;
+    await running;
+
+    expect(drains).toEqual([{ satellite: "lab", incarnation: INCARNATION }]);
+    expect(claims).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: A stop arrives while the initial connect never answers.
+   * After the bounded shutdown grace expires, the files worker exits without
+   * issuing an unfenced drain.
+   */
+  it("stops after the shutdown grace when the initial connect never answers", async () => {
+    const drains: { satellite: string; incarnation: string }[] = [];
+    const transport: FileWorkerTransport = {
+      connect: () => new Promise<never>(() => {}),
+      claim: async () => [],
+      heartbeat: async () => {},
+      drain: async (input) => {
+        drains.push(input);
+      },
+      fileResult: async () => {},
+    };
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 1,
+      host: "machine",
+      ops: { run: async () => ({ ok: true }) },
+      transport,
+      log: { line: () => {} },
+      retry: FAST,
+      drainGraceMs: 100,
+    });
+
+    const running = worker.start();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await worker.drain();
+    const outcome = await Promise.race([
+      running.then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("hung"), 3000)),
+    ]);
+
+    expect(outcome).toBe("stopped");
+    expect(drains).toEqual([]);
+  });
 });
