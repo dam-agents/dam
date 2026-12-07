@@ -279,6 +279,14 @@ func TestAHostRunnerReachesTheGatewayOnItsOwnLoopback(t *testing.T) {
 	assert.Equal(t, int32(31000), *slice.Ports[0].Port)
 	assert.Equal(t, intstr.FromInt(31000), svc.Spec.Ports[0].TargetPort)
 
+	r.client.(*fake.Clientset).ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, a := range r.client.(*fake.Clientset).Actions() {
+		if a.GetResource().Resource == "endpointslices" {
+			assert.NotEqual(t, "update", a.GetVerb(), "unchanged host runner EndpointSlice is not rewritten")
+		}
+	}
+
 	r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent"))
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }
