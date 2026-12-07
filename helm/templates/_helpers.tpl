@@ -125,16 +125,117 @@ Host:port string for URLs (includes port if non-empty)
 {{- end }}
 {{- end }}
 
-{{- /* The app host's ingress rule: one path, because the api-server serves
-       the browser app as well as the API. Pass the root context. */ -}}
-{{- define "platform.ingress.appPaths" -}}
-- path: /
-  pathType: Prefix
-  backend:
-    service:
-      name: {{ include "platform.apiserver.fullname" . }}
-      port:
-        name: http
+{{- /* One Ingress rule routing `/` to a service's `http` port. Omit `host`
+       for a host-less catch-all rule. Pass `dict "host" $h "service" $svc`. */ -}}
+{{- define "platform.ingress.hostRule" -}}
+{{- if .host }}
+- host: {{ if hasPrefix "*" .host }}{{ .host | quote }}{{ else }}{{ .host }}{{ end }}
+  http:
+{{- else }}
+- http:
+{{- end }}
+    paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: {{ .service }}
+            port:
+              name: http
+{{- end }}
+
+{{/*
+Persisted Secret value across helm upgrades. Reads `key` from an existing
+Secret returned by `lookup`, falling back to `explicit` or `randAlphaNum len`.
+Set `explicitWins: true` when a non-empty `explicit` value overrides the
+existing Secret. `onExisting` selects the missing/empty-key policy when
+`existing` is non-empty:
+  - "strict": always decode `existing.data[key]` (fails if missing, preserves
+    empty) so keys that must never silently rotate cannot regenerate.
+  - "ifPresent": decode `existing.data[key]` when the key is present (preserving
+    empty), regenerate only when the key is absent.
+  - "ifNonEmpty" (default): decode when present and non-empty, else fall back.
+When `existing` has no `data` map at all, indexing `existing.data` fails closed
+unless `allowAbsentData: true` is passed (used by Redis).
+Args: dict "existing" $existing "key" "K" "explicit" $val "len" 32
+           "explicitWins" false "onExisting" "ifNonEmpty" "allowAbsentData" false
+*/}}
+{{- define "platform.secret.persistedValue" -}}
+{{- $mode := .onExisting | default "ifNonEmpty" -}}
+{{- if and .explicitWins .explicit -}}
+  {{- .explicit -}}
+{{- else if and .existing (or .existing.data (not .allowAbsentData)) -}}
+  {{- if eq $mode "strict" -}}
+    {{- index .existing.data .key | b64dec -}}
+  {{- else if eq $mode "ifPresent" -}}
+    {{- if hasKey .existing.data .key -}}
+      {{- index .existing.data .key | b64dec -}}
+    {{- else -}}
+      {{- default (randAlphaNum (int .len)) .explicit -}}
+    {{- end -}}
+  {{- else -}}
+    {{- $val := index .existing.data .key | default "" | b64dec -}}
+    {{- if $val -}}
+      {{- $val -}}
+    {{- else -}}
+      {{- default (randAlphaNum (int .len)) .explicit -}}
+    {{- end -}}
+  {{- end -}}
+{{- else -}}
+  {{- default (randAlphaNum (int .len)) .explicit -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Self-signed cert-manager CA chain: bootstrap ClusterIssuer, CA Certificate, and
+CA ClusterIssuer backed by that Certificate's Secret.
+Args: dict "root" $ "component" ... "commonName" ... "bootstrapIssuerName" ...
+           "issuerName" ... "secretName" ... "secretNamespace" ...
+           "duration" ... "renewBefore" ...
+*/}}
+{{- define "platform.certManager.caChain" -}}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .bootstrapIssuerName }}
+  labels:
+    {{- include "platform.labels" .root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .secretName }}
+  namespace: {{ .secretNamespace }}
+  labels:
+    {{- include "platform.labels" .root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  isCA: true
+  commonName: {{ .commonName }}
+  secretName: {{ .secretName }}
+  duration: {{ .duration }}
+  renewBefore: {{ .renewBefore }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ .bootstrapIssuerName }}
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .issuerName }}
+  labels:
+    {{- include "platform.labels" .root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  ca:
+    secretName: {{ .secretName }}
 {{- end }}
 
 {{- /* The public URL of one host of this deployment: an explicit
@@ -279,7 +380,7 @@ seaweedfs). Renders "true" or "" — use in `if` conditions.
 
 {{/*
 Object-storage endpoint — uses external endpoint if set, otherwise shared
-seaweedfs (mirrors platform.apiserver.db.host).
+seaweedfs (mirrors platform.db.host).
 */}}
 {{- define "platform.objectstorage.endpoint" -}}
 {{- if .Values.apiServer.objectStorage.endpoint }}
@@ -317,7 +418,7 @@ seaweedfs identity (external endpoint with no keys = SDK provider chain).
 {{/*
 Object-store credentials Secret name — uses the api-server's own secret when
 external keys are set, else the shared seaweedfs secret (mirrors
-platform.apiserver.db.password.secretName).
+platform.db.passwordSecretName).
 */}}
 {{- define "platform.apiserver.objectstorage.credentials.secretName" -}}
 {{- if .Values.apiServer.objectStorage.accessKeyId }}
@@ -366,13 +467,23 @@ change here is a change there.
 {{- end }}
 
 {{/*
-API Server database host — uses external host if set, otherwise shared postgres
+Database host — uses external host if set, otherwise shared postgres.
+Pass `dict "root" $ "host" .Values.<component>.db.host`.
 */}}
-{{- define "platform.apiserver.db.host" -}}
-{{- if .Values.apiServer.db.host }}
-{{- .Values.apiServer.db.host }}
+{{- define "platform.db.host" -}}
+{{- .host | default (include "platform.postgres.fullname" .root) }}
+{{- end }}
+
+{{/*
+Database password Secret name — uses the component's own Secret when an
+explicit password is supplied, otherwise the shared postgres Secret.
+Pass `dict "root" $ "password" <pw> "secretName" <override-secret>`.
+*/}}
+{{- define "platform.db.passwordSecretName" -}}
+{{- if .password }}
+{{- .secretName }}
 {{- else }}
-{{- include "platform.postgres.fullname" . }}
+{{- include "platform.postgres.secrets.fullname" .root }}
 {{- end }}
 {{- end }}
 
@@ -381,6 +492,34 @@ API Server secrets name — chart-managed Secret holding operator-supplied crede
 */}}
 {{- define "platform.apiserver.secrets.fullname" -}}
 {{- printf "%s-apiserver-secrets" (include "platform.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Operator-supplied credentials wired into the api-server pod as secretKeyRef env
+vars (key == env name), as a JSON map of non-empty entries. Both
+apiserver/credentials.yaml (Secret data) and apiserver/app.yaml (env refs) read
+this map so the two cannot drift.
+*/}}
+{{- define "platform.apiserver.secretEnvMap" -}}
+{{- $oauth := .Values.apiServer.oauthAppDefaults | default dict -}}
+{{- $all := dict
+      "CURVE_BENDER_DEPLOYMENT_API_KEY" (dig "curveBenderDeployment" "apiKey" "" .Values.apiServer)
+      "GITHUB_ENTERPRISE_TOKEN" (dig "enterprise" "token" "" (.Values.github | default dict))
+      "PLATFORM_DEFAULT_GHE_CLIENT_SECRET" (dig "githubEnterprise" "clientSecret" "" $oauth)
+      "PLATFORM_DEFAULT_GHE_HOSTS" (include "platform.apiserver.gheHosts" .)
+      "PLATFORM_DEFAULT_GITHUB_CLIENT_SECRET" (dig "github" "clientSecret" "" $oauth)
+      "PLATFORM_DEFAULT_SLACK_CLIENT_SECRET" (dig "slack" "clientSecret" "" $oauth)
+      "SLACK_APP_REFRESH_TOKEN" (.Values.apiServer.slackAppRefreshToken | default "")
+      "SLACK_APP_TOKEN" (.Values.apiServer.slackAppToken | default "")
+      "SLACK_BOT_TOKEN" (.Values.apiServer.slackBotToken | default "")
+      "SLACK_CLIENT_SECRET" (.Values.apiServer.slackClientSecret | default "")
+      "TELEGRAM_BOT_TOKEN" (.Values.apiServer.telegramBotToken | default "")
+      "WEB_SEARCH_API_KEY" (dig "webSearch" "apiKey" "" .Values.apiServer) -}}
+{{- $present := dict -}}
+{{- range $k, $v := $all -}}
+{{- if $v }}{{- $_ := set $present $k $v }}{{- end -}}
+{{- end -}}
+{{- $present | toJson -}}
 {{- end }}
 
 {{/*
@@ -421,9 +560,6 @@ as a JSON list in name order; empty when none is retired.
 {{- end }}
 
 {{/*
-API Server database password secret name — uses shared postgres secret when db.password is empty
-*/}}
-{{/*
 The ConfigMap the switch leaves behind, and the one ConfigMap both components
 read at startup. The chart names it because the api-server's Role pins it by
 name; the truncation matches what any Kubernetes object name allows, so a long
@@ -440,7 +576,7 @@ arrives through the pod's POSTGRES_PASSWORD, so the string carries a reference
 rather than a credential.
 */}}
 {{- define "platform.controller.postgres.dsn" -}}
-{{- $dsn := printf "postgresql://%s:$(POSTGRES_PASSWORD)@%s:%v/%s" .Values.controller.db.user (include "platform.apiserver.db.host" .) (int .Values.apiServer.db.port) .Values.apiServer.db.database -}}
+{{- $dsn := printf "postgresql://%s:$(POSTGRES_PASSWORD)@%s:%v/%s" .Values.controller.db.user (include "platform.db.host" (dict "root" . "host" .Values.apiServer.db.host)) (int .Values.apiServer.db.port) .Values.apiServer.db.database -}}
 {{- /* The CA reaches the driver the way libpq reads it: sslrootcert in the
        string. An install that sets one but no sslmode gets verify-full, since a
        CA nobody verifies is decoration; require plus a root certificate then
@@ -463,34 +599,13 @@ rather than a credential.
 {{- end }}
 
 {{/*
-Where the controller's password comes from: the api-server's credentials Secret
-when an operator supplies one (an external database, usually through ESO), and
-the bundled database's Secret otherwise.
-*/}}
-{{- define "platform.controller.db.password.secretName" -}}
-{{- if .Values.controller.db.password }}
-{{- include "platform.apiserver.secrets.fullname" . }}
-{{- else }}
-{{- include "platform.postgres.secrets.fullname" . }}
-{{- end }}
-{{- end }}
-
-{{- define "platform.apiserver.db.password.secretName" -}}
-{{- if .Values.apiServer.db.password }}
-{{- include "platform.apiserver.secrets.fullname" . }}
-{{- else }}
-{{- include "platform.postgres.secrets.fullname" . }}
-{{- end }}
-{{- end }}
-
-{{/*
 API Server PostgreSQL DSN. When db.sslmode is set the connection is encrypted.
 A custom CA (db.caCert) reaches the api-server via DATABASE_CA_CERT_PATH (the DB
 client passes it as `ssl.ca`), not the DSN, because postgres-js does not read
 sslrootcert from the connection string.
 */}}
 {{- define "platform.apiserver.postgres.dsn" -}}
-{{- $dsn := printf "postgresql://%s:$(POSTGRES_PASSWORD)@%s:%v/%s" .Values.apiServer.db.user (include "platform.apiserver.db.host" .) (int .Values.apiServer.db.port) .Values.apiServer.db.database -}}
+{{- $dsn := printf "postgresql://%s:$(POSTGRES_PASSWORD)@%s:%v/%s" .Values.apiServer.db.user (include "platform.db.host" (dict "root" . "host" .Values.apiServer.db.host)) (int .Values.apiServer.db.port) .Values.apiServer.db.database -}}
 {{- if .Values.apiServer.db.sslmode -}}
 {{- $dsn = printf "%s?sslmode=%s" $dsn .Values.apiServer.db.sslmode -}}
 {{- end -}}
@@ -514,34 +629,12 @@ Keycloak secrets name (admin password)
 {{- end }}
 
 {{/*
-Keycloak database host — uses external host if set, otherwise shared postgres
-*/}}
-{{- define "platform.keycloak.db.host" -}}
-{{- if .Values.keycloak.db.host }}
-{{- .Values.keycloak.db.host }}
-{{- else }}
-{{- include "platform.postgres.fullname" . }}
-{{- end }}
-{{- end }}
-
-{{/*
-Keycloak database password secret name — uses shared postgres secret when db.password is empty
-*/}}
-{{- define "platform.keycloak.db.password.secretName" -}}
-{{- if .Values.keycloak.db.password }}
-{{- include "platform.keycloak.secrets.fullname" . }}
-{{- else }}
-{{- include "platform.postgres.secrets.fullname" . }}
-{{- end }}
-{{- end }}
-
-{{/*
 Keycloak JDBC URL. When db.sslmode is set the connection is encrypted; a custom
 CA (db.caCert) is trusted by pointing sslrootcert at the mounted CA file, which
 the PostgreSQL JDBC driver reads.
 */}}
 {{- define "platform.keycloak.db.url" -}}
-{{- $url := printf "jdbc:postgresql://%s:%v/%s" (include "platform.keycloak.db.host" .) (int .Values.keycloak.db.port) .Values.keycloak.db.database -}}
+{{- $url := printf "jdbc:postgresql://%s:%v/%s" (include "platform.db.host" (dict "root" . "host" .Values.keycloak.db.host)) (int .Values.keycloak.db.port) .Values.keycloak.db.database -}}
 {{- if .Values.keycloak.db.sslmode -}}
 {{- $url = printf "%s?sslmode=%s" $url .Values.keycloak.db.sslmode -}}
 {{- if .Values.keycloak.db.caCert -}}
@@ -738,25 +831,12 @@ seLinuxOptions:
      egress — see docs/architecture/observability.md. */}}
 {{- define "platform.agentTelemetry.env" -}}
 {{- $rail := toString .rail }}
+{{- $endpoint := printf "https://%s:4318" (include "platform.clickstack.collector.host" .root) }}
 {{- if or (eq $rail "true") (eq $rail "claude-code") }}
-{{- include "platform.agentTelemetry.env.claudeCode" . }}
-{{- else if eq $rail "bob" }}
-{{- include "platform.agentTelemetry.env.bob" . }}
-{{- else if eq $rail "pi" }}
-{{- include "platform.agentTelemetry.env.pi" . }}
-{{- else if eq $rail "codex" }}
-{{- include "platform.agentTelemetry.env.codex" . }}
-{{- else }}
-{{- fail (printf "%s.telemetry: %q is not a known export rail — use true/claude-code, bob, pi or codex. An unknown name would silently render the wrong rail and the agent's spend would never reach Usage." .templateName $rail) }}
-{{- end }}
-{{- end }}
-
-{{/* The harness's default OTel service name is the CLI's own ("claude-code" for
-     every claude-code-based image), which makes derived templates like nous
-     indistinguishable in the exploration UI — so name the service after the
-     template or catalog harness. */}}
-{{- define "platform.agentTelemetry.env.claudeCode" -}}
-{{- $host := include "platform.clickstack.collector.host" .root }}
+{{- /* The harness's default OTel service name is the CLI's own ("claude-code" for
+       every claude-code-based image), which makes derived templates like nous
+       indistinguishable in the exploration UI — so name the service after the
+       template or catalog harness. */}}
 - name: OTEL_SERVICE_NAME
   value: {{ .templateName | quote }}
 - name: CLAUDE_CODE_ENABLE_TELEMETRY
@@ -783,62 +863,31 @@ seLinuxOptions:
 - name: OTEL_EXPORTER_OTLP_PROTOCOL
   value: "http/protobuf"
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
-  value: {{ printf "https://%s:4318" $host | quote }}
+  value: {{ $endpoint | quote }}
 - name: OTEL_METRIC_EXPORT_INTERVAL
   value: "1000"
 - name: OTEL_LOGS_EXPORT_INTERVAL
   value: "1000"
 - name: OTEL_TRACES_EXPORT_INTERVAL
   value: "1000"
-{{- end }}
-
-{{/* Pi exports nothing itself: the image's pi-platform-telemetry extension
-     posts one OTLP/HTTP JSON log record per model call (pi.api_request) to
-     {ENDPOINT}/v1/logs, and only while OTEL_LOGS_EXPORTER is "otlp". */}}
-{{- define "platform.agentTelemetry.env.pi" -}}
-{{- $host := include "platform.clickstack.collector.host" .root }}
-- name: OTEL_SERVICE_NAME
-  value: {{ .templateName | quote }}
-- name: OTEL_LOGS_EXPORTER
-  value: "otlp"
-- name: OTEL_EXPORTER_OTLP_ENDPOINT
-  value: {{ printf "https://%s:4318" $host | quote }}
-{{- end }}
-
-{{/* Codex reads its OTLP exporters only from the [otel] table of its
-     config.toml, never from this env: the image's launch scripts turn it into
-     `-c otel.*` flags, logs to {ENDPOINT}/v1/logs while OTEL_LOGS_EXPORTER is
-     "otlp" and traces to {ENDPOINT}/v1/traces while OTEL_TRACES_EXPORTER is.
-     Codex fixes its own service name, so OTEL_SERVICE_NAME would be inert. */}}
-{{- define "platform.agentTelemetry.env.codex" -}}
-{{- $host := include "platform.clickstack.collector.host" .root }}
-- name: OTEL_LOGS_EXPORTER
-  value: "otlp"
-- name: OTEL_TRACES_EXPORTER
-  value: "otlp"
-- name: OTEL_EXPORTER_OTLP_ENDPOINT
-  value: {{ printf "https://%s:4318" $host | quote }}
-{{- end }}
-
-{{/* Bob Shell builds its own tracer from BOB_TELEMETRY_* and posts OTLP/HTTP
-     JSON to {URL}{SERVICE_PATH}. Only traces exist; there are no per-call log
-     records. It also reads the standard OTEL_EXPORTER_OTLP_* env: when an
-     endpoint is set it ignores BOB_TELEMETRY_PROVIDER and exports to that
-     endpoint and to IBM's own at once, and a value it cannot parse drops the
-     whole rail and sends the export to IBM only. So a Bob image belongs on this
-     rail, never on the Claude Code one.
-     Three of these are load-bearing rather than cosmetic:
-       - the LF key pair is validated even though the collector ignores it, and
-         a failed parse silently falls back to Bob's own IBM endpoint;
-       - AGENT_OPS gates the LLM Generation span, which carries every counter;
-       - the service name is hardcoded to "bob-shell" (OTEL_SERVICE_NAME is read
-         only on the standard OTLP env), so templates off this image share one name in the UI. */}}
-{{- define "platform.agentTelemetry.env.bob" -}}
-{{- $host := include "platform.clickstack.collector.host" .root }}
+{{- else if eq $rail "bob" }}
+{{- /* Bob Shell builds its own tracer from BOB_TELEMETRY_* and posts OTLP/HTTP
+       JSON to {URL}{SERVICE_PATH}. Only traces exist; there are no per-call log
+       records. It also reads the standard OTEL_EXPORTER_OTLP_* env: when an
+       endpoint is set it ignores BOB_TELEMETRY_PROVIDER and exports to that
+       endpoint and to IBM's own at once, and a value it cannot parse drops the
+       whole rail and sends the export to IBM only. So a Bob image belongs on this
+       rail, never on the Claude Code one.
+       Three of these are load-bearing rather than cosmetic:
+         - the LF key pair is validated even though the collector ignores it, and
+           a failed parse silently falls back to Bob's own IBM endpoint;
+         - AGENT_OPS gates the LLM Generation span, which carries every counter;
+         - the service name is hardcoded to "bob-shell" (OTEL_SERVICE_NAME is read
+           only on the standard OTLP env), so templates off this image share one name in the UI. */}}
 - name: BOB_TELEMETRY_PROVIDER
   value: "langfuse"
 - name: BOB_TELEMETRY_URL
-  value: {{ printf "https://%s:4318" $host | quote }}
+  value: {{ $endpoint | quote }}
 - name: BOB_TELEMETRY_SERVICE_PATH
   value: "/v1/traces"
 - name: BOB_TELEMETRY_AGENT_OPS_ENABLED
@@ -847,6 +896,31 @@ seLinuxOptions:
   value: "unused"
 - name: BOB_TELEMETRY_LF_SECRET_KEY
   value: "unused"
+{{- else if eq $rail "pi" }}
+{{- /* Pi exports nothing itself: the image's pi-platform-telemetry extension
+       posts one OTLP/HTTP JSON log record per model call (pi.api_request) to
+       {ENDPOINT}/v1/logs, and only while OTEL_LOGS_EXPORTER is "otlp". */}}
+- name: OTEL_SERVICE_NAME
+  value: {{ .templateName | quote }}
+- name: OTEL_LOGS_EXPORTER
+  value: "otlp"
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ $endpoint | quote }}
+{{- else if eq $rail "codex" }}
+{{- /* Codex reads its OTLP exporters only from the [otel] table of its
+       config.toml, never from this env: the image's launch scripts turn it into
+       `-c otel.*` flags, logs to {ENDPOINT}/v1/logs while OTEL_LOGS_EXPORTER is
+       "otlp" and traces to {ENDPOINT}/v1/traces while OTEL_TRACES_EXPORTER is.
+       Codex fixes its own service name, so OTEL_SERVICE_NAME would be inert. */}}
+- name: OTEL_LOGS_EXPORTER
+  value: "otlp"
+- name: OTEL_TRACES_EXPORTER
+  value: "otlp"
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ $endpoint | quote }}
+{{- else }}
+{{- fail (printf "%s.telemetry: %q is not a known export rail — use true/claude-code, bob, pi or codex. An unknown name would silently render the wrong rail and the agent's spend would never reach Usage." .templateName $rail) }}
+{{- end }}
 {{- end }}
 
 {{/*
