@@ -163,12 +163,12 @@ pub fn write_spec(state_dir: &Path, id: &str, spec: &MachineSpec) -> anyhow::Res
     Ok(())
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the port a machine is published on, or zero when this cannot name it. Zero for a file that cannot be read as well, and what that costs is not recovered: a status then says the machine has no port, and neither the restart nor a reshape publishes it, since both read the same file and publish nothing for a zero. A machine published before the file was lost keeps its listener until then, and nothing binds another. The allocator is the one caller that must not take that answer and asks `assigned_port` instead.
+// UNIT_BOUNDARY_DESCRIPTION: the port a machine is published on, or zero when this cannot name it. Zero for a file that cannot be read as well, and what that costs is not recovered: a running machine can lose its port file after it was written, and then a status reports its port as zero, a reshape leaves the listener it already has alone, and a runner restart can publish none, since it reads the same file. The allocator is the one caller that must not take that answer and asks `assigned_port` instead.
 pub fn port(state_dir: &Path, id: &str) -> u16 {
     assigned_port(state_dir, id).unwrap_or(0)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the same answer with a machine that has no port kept apart from one whose port this cannot name: a port file that cannot be read, or that names no usable port, is an error. The allocator must not take it for a free port, since that machine is published on one. A machine with no port file at all has yet to be given one, which is what a create looks like before it allocates.
+// UNIT_BOUNDARY_DESCRIPTION: the same answer with a machine that has no port kept apart from one whose port this cannot name: a port file that cannot be read, or that names no usable port, is an error, and the allocator must not take it for a free port, since that machine is published on one. A missing file is answered as no port at all, which allocation takes for a machine that has none — the state a create is in before it allocates, and the state of a machine that lost the file it was given.
 // UNIT_BOUNDARY_DESCRIPTION: a port is usable when it is not zero and the guest's port fits above it: the machine is published at its port plus the loopback offset, which a corrupt value can push past the last port there is.
 pub fn assigned_port(state_dir: &Path, id: &str) -> anyhow::Result<u16> {
     let dir = require_machine_dir(state_dir, id)?;
@@ -189,7 +189,7 @@ pub fn assigned_port(state_dir: &Path, id: &str) -> anyhow::Result<u16> {
         .ok_or_else(|| anyhow::anyhow!("machine {id}'s port file names no usable port"))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the ports the machines in the state directory are published on, read for the allocator. It is strict where `machine_ids` is not: an entry it cannot read, or cannot tell is a directory, fails the whole answer, because every machine missing from it is a port the caller would hand out a second time. A machine that has no port file has yet to be given one, and contributes zero.
+// UNIT_BOUNDARY_DESCRIPTION: the ports the machines in the state directory are published on, read for the allocator. It is strict where `machine_ids` is not: an entry it cannot read, or cannot tell is a directory, fails the whole answer, because every machine missing from it is a port the caller would hand out a second time. A machine whose port file is missing contributes zero, which allocation takes for unassigned.
 fn ports_in_use(state_dir: &Path) -> anyhow::Result<BTreeSet<u16>> {
     let entries = match fs::read_dir(state_dir) {
         Ok(entries) => entries,
