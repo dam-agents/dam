@@ -9,27 +9,60 @@ import {
 } from "node:path";
 import { Command } from "commander";
 import { loginTestimonialsSaveInputSchema } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import type { TokenProvider } from "../../auth/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { LoginTestimonialsService } from "../services/login-testimonials-service.js";
 import {
   testimonialsFileSchema,
   type TestimonialsFile,
 } from "./file-format.js";
 
-interface Deps {
-  compatService: CompatService;
-  configService: ConfigService;
-  createService: (host: string) => LoginTestimonialsService;
+interface Deps extends TrpcCommandDeps {
+  tokenProvider: TokenProvider;
+}
+
+async function uploadPhoto(
+  host: string,
+  tokenProvider: TokenProvider,
+  image: Blob,
+): Promise<string> {
+  const token = await tokenProvider.getValidAccessToken(host);
+  if (!token.ok) throw new Error(`not logged in to ${host}`);
+  const res = await fetch(`${host}/api/avatars`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token.value}`,
+      "Content-Type": image.type,
+    },
+    body: image,
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    id?: string;
+    error?: string;
+  };
+  if (!res.ok || !body.id) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body.id;
+}
+
+async function downloadPhoto(
+  host: string,
+  photoId: string,
+): Promise<Uint8Array> {
+  const res = await fetch(`${host}/api/public/avatars/${photoId}`);
+  if (!res.ok) throw new Error(`photo ${photoId}: HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 interface CommonOptions {
@@ -77,7 +110,9 @@ function buildListCommand(deps: Deps): Command {
       .option("--json", "emit the testimonials as JSON"),
   ).action(async (opts: CommonOptions) => {
     const host = await resolveActiveHost(deps, opts.server);
-    const list = await deps.createService(host).list();
+    const list = await trpcCall(() =>
+      deps.buildTrpc(host).loginTestimonials.list.query(),
+    );
     exitOnServiceError(list, host);
     if (opts.json)
       return writeStdoutAndExit(
@@ -114,8 +149,9 @@ function buildExportCommand(deps: Deps): Command {
       .argument("<file>", "the JSON file to write"),
   ).action(async (file: string, opts: CommonOptions) => {
     const host = await resolveActiveHost(deps, opts.server);
-    const service = deps.createService(host);
-    const list = await service.list();
+    const list = await trpcCall(() =>
+      deps.buildTrpc(host).loginTestimonials.list.query(),
+    );
     exitOnServiceError(list, host);
     const path = resolve(file);
     const photoDir = join(
@@ -130,7 +166,7 @@ function buildExportCommand(deps: Deps): Command {
         const name = `${String(i + 1).padStart(2, "0")}-${slug(t.name)}.png`;
         await writeFile(
           join(photoDir, name),
-          await service.downloadPhoto(t.photoId),
+          await downloadPhoto(host, t.photoId),
         );
         photo = join(basename(photoDir), name);
       }
@@ -202,8 +238,8 @@ function buildImportCommand(deps: Deps): Command {
       if (t.photo && !IMAGE_TYPES[extname(t.photo).toLowerCase()])
         fail(`${t.photo}: a photo must be a .png, .jpg or .jpeg file`);
     const host = await resolveActiveHost(deps, opts.server);
-    const service = deps.createService(host);
-    const current = await service.list();
+    const trpc = deps.buildTrpc(host);
+    const current = await trpcCall(() => trpc.loginTestimonials.list.query());
     exitOnServiceError(current, host);
     if (!opts.yes) {
       if (process.stdin.isTTY !== true)
@@ -228,7 +264,11 @@ function buildImportCommand(deps: Deps): Command {
           fail(`${t.photo}: a photo must be a .png, .jpg or .jpeg file`);
         try {
           const bytes = await readFile(photoPath);
-          photoId = await service.uploadPhoto(new Blob([bytes], { type }));
+          photoId = await uploadPhoto(
+            host,
+            deps.tokenProvider,
+            new Blob([bytes], { type }),
+          );
         } catch (e) {
           fail(
             `photo of ${t.name}: ${(e as Error).message}`,
@@ -250,7 +290,9 @@ function buildImportCommand(deps: Deps): Command {
         `${issue?.path.join(".") ?? "testimonials"}: ${issue?.message ?? "invalid"}`,
       );
     }
-    const saved = await service.save(input.data);
+    const saved = await trpcCall(() =>
+      trpc.loginTestimonials.save.mutate(input.data),
+    );
     exitOnServiceError(saved, host);
     return writeStdoutAndExit(
       opts.json

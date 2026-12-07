@@ -41,7 +41,7 @@ import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   configInputsOf,
   validateConfigInputValue,
-} from "../../connection/index.js";
+} from "../../connection/domain/config-inputs.js";
 import { trpcErrorCode } from "../../shared/trpc/classify.js";
 import { listTemplates } from "../../template/commands/list.js";
 

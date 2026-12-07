@@ -1,19 +1,17 @@
 import { Command } from "commander";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_SUCCESS,
   EXIT_TERMS_NOT_ACCEPTED,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { TermsService } from "../services/terms-service.js";
 
-export function buildStatusCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createTermsService: (host: string) => TermsService;
-}): Command {
+export function buildStatusCommand(deps: TrpcCommandDeps): Command {
   return new Command("status")
     .description(
       "Check whether you've accepted the current Terms of Use — no text dump; exits non-zero when not accepted, so it works as a CI gate",
@@ -25,10 +23,10 @@ export function buildStatusCommand(deps: {
     .option("--json", "emit the acceptance state as JSON")
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const service = deps.createTermsService(host);
+      const trpc = deps.buildTrpc(host);
       const [current, latest] = await Promise.all([
-        service.current(),
-        service.latestAcceptance(),
+        trpcCall(() => trpc.terms.current.query()),
+        trpcCall(() => trpc.terms.latestAcceptance.query()),
       ]);
       exitOnServiceError(current, host);
       exitOnServiceError(latest, host);

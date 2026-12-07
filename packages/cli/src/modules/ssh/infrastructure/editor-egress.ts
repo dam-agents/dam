@@ -1,5 +1,6 @@
 import type { EgressRuleView } from "api-server-api";
-import type { EgressService } from "../../egress/index.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 
 const VSCODE_REMOTE_HOSTS = [
   "update.code.visualstudio.com",
@@ -23,11 +24,13 @@ function hostsToSeed(
 }
 
 export async function ensureEditorEgress(opts: {
-  egress: EgressService;
+  trpc: TrpcClient;
   agentId: string;
   note: (msg: string) => void;
 }): Promise<void> {
-  const listed = await opts.egress.listForAgent(opts.agentId);
+  const listed = await trpcCall(() =>
+    opts.trpc.egressRules.listForAgent.query({ agentId: opts.agentId }),
+  );
   if (!listed.ok) {
     opts.note(
       `could not check network rules (${listed.error.kind}); VS Code may prompt for host approval in the web UI`,
@@ -37,13 +40,15 @@ export async function ensureEditorEgress(opts: {
   const todo = hostsToSeed(listed.value, VSCODE_REMOTE_HOSTS);
   const seeded: string[] = [];
   for (const host of todo) {
-    const r = await opts.egress.create({
-      agentId: opts.agentId,
-      host,
-      method: "*",
-      pathPattern: "*",
-      verdict: "allow",
-    });
+    const r = await trpcCall(() =>
+      opts.trpc.egressRules.create.mutate({
+        agentId: opts.agentId,
+        host,
+        method: "*",
+        pathPattern: "*",
+        verdict: "allow",
+      }),
+    );
     if (r.ok) seeded.push(host);
     else
       opts.note(

@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
@@ -48,11 +49,8 @@ export function buildRevokeCommand(deps: ConnectionCommandDeps): Command {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const { host, agent, svc, connections } = await resolveAgentConnections(
-          deps,
-          ref,
-          opts.server,
-        );
+        const { host, agent, trpc, connections } =
+          await resolveAgentConnections(deps, ref, opts.server);
         const connectionIds: string[] = [];
         const unknown: string[] = [];
         for (const r of requested) {
@@ -71,7 +69,20 @@ export function buildRevokeCommand(deps: ConnectionCommandDeps): Command {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const res = await svc.revoke(agent.id, connectionIds);
+        const res = await trpcCall(async () => {
+          const drop = new Set(connectionIds);
+          const current = (
+            await trpc.connections.getAgentConnections.query({
+              agentId: agent.id,
+            })
+          ).connections.map((c) => c.connectionId);
+          const next = current.filter((id) => !drop.has(id));
+          await trpc.connections.setAgentConnections.mutate({
+            agentId: agent.id,
+            connectionIds: next,
+          });
+          return next as readonly string[];
+        });
         exitOnServiceError(res, host);
 
         if (opts.json) {

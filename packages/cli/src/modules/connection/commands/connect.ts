@@ -1,6 +1,7 @@
 import { isCancel, password, select, text } from "@clack/prompts";
 import { Command, Option } from "commander";
 import type {
+  ClusterCaProbe,
   ConnectionCreateInput,
   ConnectionTemplateInput,
   ConnectionTemplateView,
@@ -8,16 +9,22 @@ import type {
   SecretlessConnectionCreateInput,
   ToolMode,
 } from "api-server-api";
+import type { Result } from "../../../result.js";
+import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import type { BrowserOpener } from "../../auth/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
 import { pollUntil } from "../../shared/poll.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { exitCancelled } from "../../shared/prompt.js";
 import {
   hostnameOf,
@@ -43,7 +50,6 @@ import {
   toolModeNote,
   LATER_GRANT_HELP,
 } from "../domain/tool-mode.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import {
   emitAccount,
   readBackFailure,
@@ -98,12 +104,11 @@ interface ConnectOpts {
   timeout?: string;
 }
 
-export function buildConnectCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createConnectionService: (host: string) => ConnectionService;
-  browserOpener: BrowserOpener;
-}): Command {
+export function buildConnectCommand(
+  deps: TrpcCommandDeps & {
+    browserOpener: BrowserOpener;
+  },
+): Command {
   return new Command("connect")
     .description("Create a connection from a provider template or MCP server")
     .argument(
@@ -337,16 +342,18 @@ export function buildConnectCommand(deps: {
       const authOverride = parseAuthMode(opts.auth);
 
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createConnectionService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const templatesRes = await svc.listTemplates();
+      const templatesRes = await trpcCall(() =>
+        trpc.connections.listTemplates.query(),
+      );
       exitOnServiceError(templatesRes, host);
       const templates = templatesRes.value;
 
       const mcpUrl = parseHttpUrl(providerOrUrl);
       const resolved = mcpUrl
         ? await resolveMcpTemplate({
-            svc,
+            trpc,
             url: providerOrUrl,
             mcpUrl,
             templates,
@@ -364,7 +371,7 @@ export function buildConnectCommand(deps: {
       const { template, values, presetsApplied, secretOnPage } = resolved;
       const github = splitsIntoParent(template);
       const name = github
-        ? await gitHubName(svc, host, resolved.name, opts)
+        ? await gitHubName(trpc, host, resolved.name, opts)
         : resolved.name;
       checkToolMode(template, toolMode);
       if (template.toolAccess && !json) {
@@ -405,7 +412,12 @@ export function buildConnectCommand(deps: {
         payload.authKind === "header" &&
         !payload.caData &&
         values.host &&
-        !checkClusterTrust(await svc.probeClusterCa(values.host), values.host)
+        !checkClusterTrust(
+          await trpcCall(() =>
+            trpc.connections.probeClusterCa.mutate({ host: values.host! }),
+          ),
+          values.host,
+        )
       ) {
         process.exit(EXIT_INVALID_INPUT);
       }
@@ -419,7 +431,7 @@ export function buildConnectCommand(deps: {
           );
         }
         const entered = await enterSecretOnPage({
-          svc,
+          trpc,
           host,
           browserOpener: deps.browserOpener,
           input: { action: "create", connection: withoutSecret(payload) },
@@ -427,7 +439,7 @@ export function buildConnectCommand(deps: {
           timeoutSeconds,
         });
         await emitCreated({
-          svc,
+          trpc,
           json,
           github,
           name,
@@ -442,7 +454,9 @@ export function buildConnectCommand(deps: {
         process.exit(EXIT_SUCCESS);
       }
 
-      const createRes = await svc.createConnection(payload);
+      const createRes = await trpcCall(() =>
+        trpc.connections.create.mutate(payload),
+      );
       exitOnServiceError(createRes, host);
       const { id } = createRes.value;
 
@@ -455,7 +469,7 @@ export function buildConnectCommand(deps: {
 
       if (template.authKind !== "oauth") {
         await emitCreated({
-          svc,
+          trpc,
           json,
           github,
           name,
@@ -466,7 +480,9 @@ export function buildConnectCommand(deps: {
         process.exit(EXIT_SUCCESS);
       }
 
-      const oauthRes = await svc.startOAuth(id);
+      const oauthRes = await trpcCall(() =>
+        trpc.connections.startOAuth.mutate({ connectionId: id }),
+      );
       exitOnServiceError(oauthRes, host);
       const { authUrl } = oauthRes.value;
 
@@ -483,11 +499,14 @@ export function buildConnectCommand(deps: {
       }
       process.stderr.write("Waiting for authorization…\n");
 
-      const active = await pollUntil(() => svc.getConnection(id), {
-        timeoutSeconds,
-        intervalMs: POLL_INTERVAL_MS,
-        until: (res) => res.ok && res.value?.status === "active",
-      });
+      const active = await pollUntil(
+        () => trpcCall(() => trpc.connections.get.query({ id })),
+        {
+          timeoutSeconds,
+          intervalMs: POLL_INTERVAL_MS,
+          until: (res) => res.ok && res.value?.status === "active",
+        },
+      );
       if (!active) {
         process.stderr.write(
           `error: couldn't confirm the connection finished within ${timeoutSeconds}s; ` +
@@ -510,7 +529,7 @@ export function buildConnectCommand(deps: {
       }
 
       await emitAccount({
-        svc,
+        trpc,
         json,
         verb: "Connected",
         account: { id, name, authKind: "oauth" },
@@ -624,7 +643,7 @@ async function chooseOfferedHost(
 }
 
 async function resolveMcpTemplate(args: {
-  svc: ConnectionService;
+  trpc: TrpcClient;
   url: string;
   mcpUrl: URL;
   templates: readonly ConnectionTemplateView[];
@@ -633,11 +652,13 @@ async function resolveMcpTemplate(args: {
   json: boolean;
   host: string;
 }): Promise<ResolvedConnection> {
-  const { svc, url, mcpUrl, templates, opts, authOverride, json, host } = args;
+  const { trpc, url, mcpUrl, templates, opts, authOverride, json, host } = args;
 
   let auth = authOverride;
   if (!auth) {
-    const res = await svc.discoverMcp(url);
+    const res = await trpcCall(() =>
+      trpc.connections.discoverMcp.mutate({ url }),
+    );
     exitOnServiceError(res, host);
     auth = res.value.auth;
   }
@@ -689,12 +710,12 @@ async function resolveMcpName(
 }
 
 async function gitHubName(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   host: string,
   base: string,
   opts: ConnectOpts,
 ): Promise<string> {
-  const listed = await svc.list();
+  const listed = await trpcCall(() => trpc.connections.list.query());
   exitOnServiceError(listed, host);
   if (opts.name === undefined) {
     return freeConnectionName(new Set(listed.value.map((c) => c.name)), base);
@@ -965,7 +986,7 @@ function buildPayload(
 }
 
 function checkClusterTrust(
-  probeRes: Awaited<ReturnType<ConnectionService["probeClusterCa"]>>,
+  probeRes: Result<ClusterCaProbe, TransportError | AuthRequiredError>,
   host: string,
 ): boolean {
   if (!probeRes.ok) return true;
@@ -988,7 +1009,7 @@ function checkClusterTrust(
 }
 
 async function emitCreated(args: {
-  svc: ConnectionService;
+  trpc: TrpcClient;
   json: boolean;
   github: boolean;
   name: string;
@@ -1000,14 +1021,14 @@ async function emitCreated(args: {
 }): Promise<void> {
   const created =
     args.github || args.check === undefined
-      ? await args.svc.getConnection(args.id)
+      ? await trpcCall(() => args.trpc.connections.get.query({ id: args.id }))
       : undefined;
   const view = created?.ok ? created.value : null;
   const check = view?.check ?? args.check;
   if (args.github) {
     const failure = created ? readBackFailure(created) : undefined;
     await emitAccount({
-      svc: args.svc,
+      trpc: args.trpc,
       json: args.json,
       verb: "Created",
       account: { id: args.id, name: args.name, authKind: args.authKind },

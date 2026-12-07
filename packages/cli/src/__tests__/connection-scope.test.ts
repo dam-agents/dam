@@ -5,11 +5,11 @@ import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildConnectCommand } from "../modules/connection/commands/connect.js";
 import { buildListCommand } from "../modules/connection/commands/list.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   app,
   captureOutput,
+  type ConnectionStubs,
   deps,
   docsChild,
   FULL_SIGN_IN,
@@ -177,8 +177,7 @@ describe("dam connection list", () => {
 });
 
 describe("dam connection scope", () => {
-  const scope = (svc: Partial<ConnectionService>) =>
-    buildScopeCommand(deps(svc));
+  const scope = (svc: ConnectionStubs) => buildScopeCommand(deps(svc));
 
   /** TEST_SCENARIO: a connection an earlier release made from a sign-in is shown with its scope and what its sign-in reaches, and the command says it can no longer be changed. The name the sign-in and that connection share means the connection. */
   it("shows a connection an earlier release made, and changes nothing", async () => {
@@ -328,7 +327,7 @@ describe("dam connection connect github", () => {
     inputs: [],
   };
 
-  const connect = (svc: Partial<ConnectionService>) =>
+  const connect = (svc: ConnectionStubs) =>
     buildConnectCommand(
       deps({
         list: async () => ok([]),

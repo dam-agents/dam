@@ -1,7 +1,5 @@
 import { Command } from "commander";
 import type { CompatService, ConfigService } from "../cli/index.js";
-import type { KitService } from "../kit/index.js";
-import type { TokenProvider } from "../auth/index.js";
 import type { TrpcClient } from "../shared/trpc/trpc-client.js";
 import { buildAvatarsCommand } from "./commands/avatars.js";
 import { buildCreateCommand } from "./commands/create.js";
@@ -21,10 +19,8 @@ import {
 
 export interface AgentModuleOptions {
   buildTrpc: (host: string) => TrpcClient;
-  tokenProvider: TokenProvider;
   configService: ConfigService;
   compatService: CompatService;
-  kitService: (host: string) => KitService;
 }
 
 export interface AgentModule {
@@ -42,15 +38,13 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
     buildTrpc: opts.buildTrpc,
     createAgentService: createService,
   };
-  const withKit = { ...shared, createKitService: opts.kitService };
-
   const parent = new Command("agent").description(
     "Address Agents by name or ID",
   );
   parent.addCommand(buildListCommand(shared), { isDefault: true });
   parent.addCommand(buildKeptCommand(shared));
-  parent.addCommand(buildGetCommand(withKit));
-  parent.addCommand(buildCreateCommand(withKit));
+  parent.addCommand(buildGetCommand(shared));
+  parent.addCommand(buildCreateCommand(shared));
   parent.addCommand(buildCreateInteractiveCommand(shared));
   parent.addCommand(buildUpdateCommand(shared));
   parent.addCommand(buildAvatarsCommand(shared));

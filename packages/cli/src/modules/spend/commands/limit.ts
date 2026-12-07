@@ -10,10 +10,7 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import {
-  resolveConnectionRef,
-  type ConnectionService,
-} from "../../connection/index.js";
+import { resolveConnectionRef } from "../../connection/domain/connection-ref.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   resolveActiveHost,
@@ -25,7 +22,6 @@ import { exitOnServiceError } from "../../shared/trpc/print.js";
 
 interface LimitDeps extends TrpcCommandDeps {
   createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
 }
 
 interface ScopeOptions {
@@ -58,7 +54,9 @@ async function resolveConnection(
   unit: SpendUnit;
   refusal: string | null;
 }> {
-  const connections = await deps.createConnectionService(host).list();
+  const connections = await trpcCall(() =>
+    deps.buildTrpc(host).connections.list.query(),
+  );
   exitOnServiceError(connections, host);
   const connection = resolveConnectionRef(connections.value, ref);
   if (!connection) {
