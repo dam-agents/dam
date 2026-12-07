@@ -342,6 +342,7 @@ describe("slack install routes", () => {
    */
   it("refuses a redirect on bot token revocation", async () => {
     const forwarded: string[] = [];
+    const revokeHits: string[] = [];
     const realFetch = globalThis.fetch;
     const listen = (
       handle: (
@@ -369,7 +370,8 @@ describe("slack install routes", () => {
       forwarded.push(req.url ?? "");
       res.end(JSON.stringify({ ok: true, revoked: true }));
     });
-    const revoker = await listen((_req, res) => {
+    const revoker = await listen((req, res) => {
+      revokeHits.push(`${req.method ?? ""} ${req.url ?? ""}`);
       res.writeHead(307, {
         location: `http://127.0.0.1:${elsewhere.port}/revoke`,
       });
@@ -405,6 +407,7 @@ describe("slack install routes", () => {
       );
 
       expect(res.status).toBe(403);
+      expect(revokeHits).toEqual(["POST /auth.revoke"]);
       expect(forwarded).toEqual([]);
     } finally {
       await revoker.close();
