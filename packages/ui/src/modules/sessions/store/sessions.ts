@@ -441,17 +441,16 @@ export const createSessionsSlice: StateCreator<
         sessionError: null,
         terminalPaused: false,
         dock: null,
-        openFileDirty: false,
-        openArtifactDirty: false,
-        openFileEdit: false,
+        dockDirty: false,
+        dockEdit: false,
         pendingPermissions: [],
         pendingResumeSessionId: null,
         chatRequest: null,
       }),
 
     confirmDockDiscard: async () => {
-      const { openArtifactDirty, openFileDirty, showConfirm } = get();
-      if (!openArtifactDirty && !openFileDirty) return true;
+      const { dockDirty, showConfirm } = get();
+      if (!dockDirty) return true;
       return showConfirm("Your edits are lost.", "Discard unsaved changes?", {
         kind: "destructive",
         confirmLabel: "Discard",
@@ -465,8 +464,7 @@ export const createSessionsSlice: StateCreator<
         navigate();
         get().restoreAgentDock();
       };
-      const { openArtifactDirty, openFileDirty } = get();
-      if (!openArtifactDirty && !openFileDirty) return leave();
+      if (!get().dockDirty) return leave();
       void get()
         .confirmDockDiscard()
         .then((ok) => {

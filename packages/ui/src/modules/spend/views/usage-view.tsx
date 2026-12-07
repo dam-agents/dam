@@ -1,14 +1,14 @@
 import { PageHeader } from "@/components/ui/page-header";
 
 import { useStore } from "../../../store.js";
-import { MeasuredUsage } from "../../spend/components/measured-usage.js";
-import { OwnSpendLimitCard } from "../../spend/components/own-spend-limit-card.js";
+import { MeasuredUsage } from "../components/measured-usage.js";
+import { OwnSpendLimitCard } from "../components/own-spend-limit-card.js";
 import {
   DEFAULT_PERIOD,
   formatPeriod,
   parsePeriod,
   type SpendPeriod,
-} from "../../spend/lib/spend-period.js";
+} from "../lib/spend-period.js";
 
 const PAGE_DESCRIPTION = (
   <span className="block max-w-[460px]">

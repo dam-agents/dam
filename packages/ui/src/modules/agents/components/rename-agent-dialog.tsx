@@ -1,12 +1,6 @@
 import { useState } from "react";
 
-import {
-  DialogActions,
-  DialogBody,
-  DialogHeader,
-  Modal,
-} from "@/components/modal";
-import { Input } from "@/components/ui/input";
+import { RenameDialog } from "@/components/rename-dialog";
 import { getErrorMessage } from "@/lib/errors";
 
 import type { AgentView } from "../../../types.js";
@@ -52,36 +46,25 @@ export function RenameAgentDialog({
   };
 
   return (
-    <Modal onClose={rename.isPending ? undefined : onClose}>
-      <DialogHeader onClose={onClose} title="Rename agent" />
-      <DialogBody>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-foreground">Name</span>
-          <Input
-            size="sm"
-            aria-label="Name"
-            value={value}
-            autoFocus
-            maxLength={64}
-            onChange={(e) => {
-              setValue(e.target.value);
-              setError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) void save();
-            }}
-          />
-          {error && <p className="text-sm text-danger">{error}</p>}
-        </div>
-      </DialogBody>
-      <DialogActions
-        onCancel={onClose}
-        label="Save"
-        pendingLabel="Saving…"
-        pending={rename.isPending}
-        disabled={!next}
-        onSubmit={() => void save()}
-      />
-    </Modal>
+    <RenameDialog
+      title="Rename agent"
+      fieldLabel="Name"
+      value={value}
+      onChange={(nextValue) => {
+        setValue(nextValue);
+        setError(null);
+      }}
+      onSubmit={() => void save()}
+      onClose={onClose}
+      pending={rename.isPending}
+      disabled={!next}
+      error={error ?? undefined}
+      inputProps={{
+        size: "sm",
+        "aria-label": "Name",
+        maxLength: 64,
+        autoFocus: true,
+      }}
+    />
   );
 }

@@ -8,7 +8,6 @@ import {
   NEUTRAL_FILL,
   NEUTRAL_LIGHT_FILL,
 } from "../../budgets/lib/pool-colors.js";
-import { SpendBarTrack } from "../../metrics/components/spend-bar.js";
 import {
   COVERED_VALUE_HELP,
   NO_COST,
@@ -22,6 +21,7 @@ import {
 import { bareSpend, formatSpend } from "../lib/format.js";
 import type { RowAmount, SpendRow } from "../lib/spend-rows.js";
 import { HelpTip } from "./help-tip.js";
+import { SpendBarTrack } from "./spend-bar.js";
 
 function AmountText({ amount }: { amount: RowAmount }) {
   return match(amount)

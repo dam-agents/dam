@@ -83,7 +83,7 @@ export function AppSidePanelHost({ children }: { children: ReactNode }) {
   const openArtifactId = useStore((s) =>
     s.dock?.kind === "artifact" ? s.dock.id : null,
   );
-  const artifactDirty = useStore((s) => s.openArtifactDirty);
+  const artifactDirty = useStore((s) => s.dockDirty);
   const sidePanelTab = useStore((s) => s.sidePanelTab);
   const setSidePanelTab = useStore((s) => s.setSidePanelTab);
   const sidePanelMaximized = useStore((s) => s.sidePanelMaximized);

@@ -8,6 +8,7 @@ import {
 } from "@carbon/icons-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -109,7 +110,7 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
+      <DockedPanelHeader className="relative px-3">
         <Button
           variant="ghost"
           size="icon-sm"
@@ -198,7 +199,7 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
             className="absolute inset-x-0 -bottom-px h-0.5 animate-pulse bg-accent"
           />
         )}
-      </div>
+      </DockedPanelHeader>
 
       {showsTabBar(stream.tabs) && (
         <BrowserTabBar

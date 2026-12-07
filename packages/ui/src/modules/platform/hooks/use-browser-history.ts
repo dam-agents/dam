@@ -106,8 +106,7 @@ export function installBrowserHistory(): () => void {
       parseRoute(window.location.pathname, window.location.search),
     );
     if (confirming) return;
-    if (!dropsDraft || (!state.openArtifactDirty && !state.openFileDirty))
-      return applyRoute();
+    if (!dropsDraft || !state.dockDirty) return applyRoute();
     const left = shown;
     confirming = true;
     void state.confirmDockDiscard().then((discard) => {

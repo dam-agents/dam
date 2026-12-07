@@ -36,7 +36,6 @@ import { RemoveButton } from "@/components/ui/remove-button";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { cn } from "@/lib/utils";
 
-import { sanitizeEnvVars } from "../../../../components/env-vars-editor.js";
 import { useStore } from "../../../../store.js";
 import {
   type AgentView,
@@ -58,6 +57,12 @@ const ENV_NAME_RULE =
   "Use capital letters, digits and _, and don't start with a digit.";
 
 const MASK = "••••••••";
+
+function sanitizeEnvVars(list: EnvVar[]): EnvVar[] {
+  return list
+    .map((v) => ({ name: v.name.trim(), value: v.value.trim() }))
+    .filter((v) => v.name !== "");
+}
 
 function shadowWarnings(
   inherited: InheritedEnv[],
