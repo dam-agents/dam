@@ -16,7 +16,8 @@ The `nav-tree` [Internal Feature](features.md) decides which nav the sidebar sho
 Off, the default, the sidebar shows today's nav.
 On, the tree takes the place of the Agents, Shared with me and Sessions sections.
 The collapsed sidebar's flyout and the mobile drawer follow the same switch.
-Until the switch is read on a page load, the browser uses the last value it read for the same user, so a user with the tree on sees no flash of today's nav.
+Until the switch is read on a page load, the browser uses the last value it read for the same user.
+So a user with the tree on sees no flash of today's nav.
 The server's value wins once it arrives.
 
 ### Today's nav
@@ -40,32 +41,26 @@ A pinned row comes from the record, so it needs no call to a sleeping Agent.
 Each pin has a place among the user's pins of the same Agent.
 A new pin goes last, and the user can change the order inside one Agent.
 Today's nav shows the pins in a Pinned section above the list.
-The tree shows each Agent's pins at the top of its group, in the user's order.
 
 ### The tree
 
 The tree has one **group** for each Agent the user owns, in the user's manual order of Agents.
-Above the groups, the **Agents** label offers Create agent.
 A group's header holds the Agent's avatar and name, a + that starts a new Session, and the Agent's actions.
-An owned Agent with editors also shows the people icon, which opens its People settings; a Shared Agent's header has none, as in today's nav.
 A click on the name folds or unfolds the group.
 
 An unfolded group shows three parts:
 
 1. The pinned Sessions, in the user's order.
-   The user drags a pinned row, or moves it with Alt+Up and Alt+Down, only among the pins of the same Agent.
 2. The **recent rows**: the Sessions where the user sent a prompt, newest prompt first, at most three, pinned ones left out.
    The type does not matter: a Slack or scheduled Session shows once the user replies in it, and never before.
    The open Session shows as an extra row when it is neither pinned nor recent.
 3. The **"N more" line**: how many of the Agent's other Sessions the group does not show, and how many of those are unread or failed.
    It shows dots while any of them works and the Agent runs, and it shows also at "0 more", since it opens the rest.
 
-While the tree reads its rows, placeholders hold their place.
 When the read fails, each group says so in place of its rows and offers a retry, so a group that failed never looks like a group with no Sessions.
 
 A row is one line: its mark, its title and a ⋯ menu.
-The state and the time show on hover, to the right of the row, so they never cover the row's ⋯ menu.
-The menu offers Pin or Unpin, Rename, Export telemetry where the install has telemetry, and Delete.
+The state and the time show on hover, so they never cover the row's ⋯ menu.
 
 ### Marks and counts
 
@@ -81,13 +76,11 @@ Working counts every Session, whatever its type.
 
 A folded group shows one line instead of its rows: the pinned count, then how many are unread, failed or working.
 The line adds up the marks of the pinned and recent rows, and the unread and failed behind the "N more" line.
-The Agent's avatar looks the same folded and unfolded.
 When an alert is scrolled out of sight, a pill at that edge says how many there are and scrolls to the nearest.
 An alert is an owned Agent's pinned or recent row that a folded group would count as unread or failed, or a folded group with unread or failed Sessions.
 A failed Session the user has seen since it failed is no alert, and neither is any row of a Shared Agent.
 
 Which groups are folded is a browser preference, kept for each user and each Agent.
-A group with no rows has nothing to fold.
 In the collapsed sidebar, one **Agents** flyout holds the whole tree.
 Its dot shows while any owned Agent has unread or failed Sessions, counted as for a folded group.
 
@@ -96,7 +89,7 @@ Its dot shows while any owned Agent has unread or failed Sessions, counted as fo
 The order of the rows follows only what the user does: the pins and their order, and the user's own prompts.
 An Agent's turn changes a mark or a count, never the order.
 The api-server computes each owned Agent's recent rows and counts from the user's whole record in one read.
-It uses the record's two facts for this: whether a Session failed, and when its owner last sent a prompt in it.
+It uses whether a Session failed and when its owner last sent a prompt in it.
 
 ### The "more" list
 
