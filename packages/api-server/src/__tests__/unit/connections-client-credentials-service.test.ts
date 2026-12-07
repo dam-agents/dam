@@ -20,21 +20,27 @@ import { createGitHubAppEngine } from "../../modules/connections/infrastructure/
 import { sdsFileKeyForHost } from "../../modules/connections/domain/connection-sds.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
-import type { OAuthFlowService } from "../../modules/connections/services/oauth-flow.js";
 import {
   fakeMcpToolLister,
+  memorySecretStore,
   noConnectionsParent,
+  type StoredSecret,
+  unused,
 } from "../helpers/connections-service.js";
 
 const NOW_MS = 1_800_000_000_000;
 const OWNER = "owner-sub";
 
-function makeRepoFake() {
+function makeService(
+  respond: (body: URLSearchParams) => Response = () =>
+    new Response(JSON.stringify({ access_token: "tok-1", expires_in: 120 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+) {
   const rows = new Map<string, Connection>();
-  const repo: ConnectionsRepository = {
-    insert: async (input) => {
-      rows.set(input.id, { ...input });
-    },
+  const repo = unused<ConnectionsRepository>({
+    insert: async (input) => void rows.set(input.id, { ...input }),
     listByOwner: async (ownerId) =>
       [...rows.values()].filter((c) => c.ownerId === ownerId),
     listChildren: async (parentId) =>
@@ -46,73 +52,25 @@ function makeRepoFake() {
       return c && c.ownerId === ownerId ? c : null;
     },
     getById: async (id) => rows.get(id) ?? null,
-    listDue: async () => [],
     updateAuth: async (id, auth) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, auth });
     },
-    updateToolAccess: async () => {},
-    updateContributions: async () => {},
-    mergeInputs: async () => {},
-    adoptDamKey: async () => {},
-    delete: async (id) => {
-      rows.delete(id);
-    },
-    grant: async () => {},
-    grantSet: async () => {},
-    revoke: async () => {},
-    setPreferred: async () => {},
-    listAgentGrants: async () => [],
-    listConnectionsForAgent: async () => [],
-    setGrantToolAccess: async () => false,
-    setGrantScope: async () => false,
-    clearGrantToolAccess: async () => {},
-    listGrantedConnections: async () => [],
+    delete: async (id) => void rows.delete(id),
     listAgentsForConnection: async () => [],
     listGrantKeys: async () => [],
-    revokeAllForAgent: async () => {},
-    listDistinctGrantAgentIds: async () => [],
-    updateName: async () => {},
-    listOwnersOfTemplate: async () => [],
-  };
-  return { repo, rows };
-}
-
-function makeSecretStoreFake() {
-  const stored = new Map<string, Record<string, string>>();
+  });
+  const stored = new Map<string, StoredSecret>();
   const deleted: string[] = [];
-  const store: SecretStore = {
-    storeId: "test",
-    mintRef: (meta) => ({
-      storeId: "test",
-      path: `secret-${meta.purpose}`,
-      field: "",
-    }),
-    put: async (ref, fields) => {
-      stored.set(ref.path, { ...fields });
-    },
-    putFields: async (ref, fields) => {
-      stored.set(ref.path, { ...(stored.get(ref.path) ?? {}), ...fields });
-    },
-    get: async (ref) => stored.get(ref.path) ?? null,
-    getField: async (ref) => stored.get(ref.path)?.[ref.field] ?? null,
+  const baseStore = memorySecretStore(stored);
+  const store = unused<SecretStore>({
+    ...baseStore,
+    put: async (ref, fields, meta) => baseStore.put(ref, { ...fields }, meta),
     delete: async (ref) => {
       deleted.push(ref.path);
-      stored.delete(ref.path);
+      await baseStore.delete(ref);
     },
-  };
-  return { store, stored, deleted };
-}
-
-function makeService(
-  respond: (body: URLSearchParams) => Response = () =>
-    new Response(JSON.stringify({ access_token: "tok-1", expires_in: 120 }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }),
-) {
-  const { repo, rows } = makeRepoFake();
-  const { store, stored, deleted } = makeSecretStoreFake();
+  });
   const tokenCalls: URLSearchParams[] = [];
   const engine = createOAuthEngine({
     pendingStore: createMemoryTtlStore(600_000),
@@ -123,17 +81,6 @@ function makeService(
       return respond(body);
     }) as typeof fetch,
   });
-  const oauthFlow: OAuthFlowService = {
-    startOAuth: async () => {
-      throw new Error("startOAuth must not be called for client-credentials");
-    },
-    completeOAuth: async () => {
-      throw new Error("completeOAuth must not be called");
-    },
-    finishOAuth: async () => {
-      throw new Error("finishOAuth must not be called");
-    },
-  };
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
@@ -148,30 +95,18 @@ function makeService(
       publish: async () => {},
       apply: async () => {},
     },
-    oauthFlow,
+    oauthFlow: unused(),
     oauthEngine: engine,
     githubAppEngine: createGitHubAppEngine(),
-    s3CredentialProbe: {
-      probe: async () => {
-        throw new Error("Unexpected dependency: s3CredentialProbe");
-      },
-    },
-    providerModelCatalog: {
-      read: async () => {
-        throw new Error("Unexpected dependency: providerModelCatalog");
-      },
-    },
-    providerBalance: {
-      lookup: async () => {
-        throw new Error("Unexpected dependency: providerBalance");
-      },
-    },
+    s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
+    providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: { probe: async () => ({ ok: true }) },
     oauthCallbackUrl: "https://cb.example/oauth/callback",
     brandName: "Test",
     connectionLock: (_key, fn) => fn(),
-    resolveKbShare: async () => null,
+    resolveKbShare: unused(),
   });
   return { svc, repo, rows, stored, deleted, tokenCalls };
 }
@@ -189,7 +124,7 @@ function createInput(overrides: Record<string, string> = {}) {
   };
 }
 
-const SECRET_PATH = "secret-connection:custom-client-credentials";
+const SECRET_PATH = "connection:custom-client-credentials-1";
 
 describe("client-credentials connection create", () => {
   it("mints once and persists secret, token, SDS, and auth markers", async () => {
@@ -199,7 +134,7 @@ describe("client-credentials connection create", () => {
     expect(tokenCalls).toHaveLength(1);
     expect(tokenCalls[0].get("grant_type")).toBe("client_credentials");
 
-    const fields = stored.get(SECRET_PATH)!;
+    const fields = stored.get(SECRET_PATH)!.fields;
     expect(fields.client_secret).toBe("csecret");
     expect(fields.access_token).toBe("tok-1");
     expect(fields[sdsFileKeyForHost("api.example.com")]).toContain(
@@ -297,7 +232,7 @@ describe("client-credentials connection create", () => {
     await svc.update(id, { value: "rotated" });
 
     expect(tokenCalls[1].get("client_secret")).toBe("rotated");
-    const fields = stored.get(SECRET_PATH)!;
+    const fields = stored.get(SECRET_PATH)!.fields;
     expect(fields.client_secret).toBe("rotated");
     expect(fields.access_token).toBe("tok-2");
     expect(fields[sdsFileKeyForHost("api.example.com")]).toContain(
@@ -326,7 +261,7 @@ describe("client-credentials connection create", () => {
 
     await svc.update(id, { value: "rotated" });
 
-    expect(stored.get(SECRET_PATH)!.client_secret).toBe("rotated");
+    expect(stored.get(SECRET_PATH)!.fields.client_secret).toBe("rotated");
   });
 
   it("leaves the connection untouched when the new secret is rejected", async () => {
@@ -345,7 +280,7 @@ describe("client-credentials connection create", () => {
     reject = true;
     await expect(svc.update(id, { value: "wrong" })).rejects.toThrow(/401/);
 
-    const fields = stored.get(SECRET_PATH)!;
+    const fields = stored.get(SECRET_PATH)!.fields;
     expect(fields.client_secret).toBe("csecret");
     expect(fields.access_token).toBe("tok-1");
     expect(rows.get(id)!.auth).toEqual(authBefore);
