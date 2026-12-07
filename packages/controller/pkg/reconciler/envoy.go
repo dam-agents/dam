@@ -1089,7 +1089,7 @@ func envoyVolumes(instanceName string, cfg *config.Config, secrets []corev1.Secr
 	return volumes
 }
 
-const envoyBootstrapTemplateRev = "v34-meter-bills-unknown-paths"
+const envoyBootstrapTemplateRev = "v35-meter-bills-unknown-addresses"
 
 func envoySecretsRev(secrets []corev1.Secret, l7Hosts []string) string {
 	parts := []string{"tmpl=" + envoyBootstrapTemplateRev}
