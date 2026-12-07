@@ -475,6 +475,36 @@ describe("slack outbound — cross-workspace reach", () => {
     };
     expect(await h.list()).toEqual([{ id: BOUND, title: BOUND }]);
   });
+
+  /**
+   * TEST_SCENARIO: channel discovery fails with Slack's own sentence beside a
+   * code the platform knows. The operator's line names the step and the code,
+   * so nothing of that sentence reaches it.
+   */
+  it("keeps Slack's text out of a failed discovery line", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    h.gw.listBotChannels = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "missing_scope" },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await h.list();
+    } finally {
+      process.stderr.write = write;
+    }
+
+    expect(written.join("")).toContain(
+      "[slack] listBotChannels failed (missing_scope)",
+    );
+    expect(written.join("")).not.toContain("provider-marker");
+  });
 });
 
 function channelCard(blocks: ChannelBlock[]) {

@@ -10024,7 +10024,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
       if ("error" in posted)
         getLogger().warn(
-          { agentId: instanceName, dmChannelId, error: posted.error },
+          { agentId: instanceName, dmChannelId },
           "slack.welcome.greeting_failed",
         );
       const key = pendingDmKey(teamId, dmChannelId);
@@ -10283,8 +10283,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           try {
             botChannels.push(...(await gw.listBotChannels(teamId)));
           } catch (err) {
+            const code = slackErrorCode(err);
             process.stderr.write(
-              `[slack] listBotChannels failed: ${formatError(err)}\n`,
+              `[slack] listBotChannels failed${code ? ` (${code})` : ""}\n`,
             );
           }
         }
@@ -11656,8 +11657,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           );
           if (await gw.postMessage({ channel, text, teamId })) sent++;
         } catch (err) {
+          const code = slackErrorCode(err);
           process.stderr.write(
-            `[slack] could not notify ${link.externalUserId}: ${formatError(err)}\n`,
+            `[slack] could not notify ${link.externalUserId}${code ? ` (${code})` : ""}\n`,
           );
         }
       }
