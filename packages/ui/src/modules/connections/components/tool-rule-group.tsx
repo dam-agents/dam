@@ -197,52 +197,39 @@ export function ToolRuleGroup({
       className="rounded-lg border border-border"
       data-testid={`tool-group-${group}`}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-        <div className="min-w-0 flex-[1_1_200px]">
-          <DisclosureToggle
-            open={open}
-            onToggle={() => setOpen((was) => !was)}
-            chevronClassName="text-muted-foreground"
-            testId={`tool-group-${group}-toggle`}
-            className="rounded-sm text-sm font-semibold text-foreground"
-          >
-            {title}
-            <Badge variant="muted" size="sm" className="font-mono">
-              {groupTools.length}
-            </Badge>
-          </DisclosureToggle>
-          {line && (
-            <p
-              className="mt-0.5 break-words pl-6 text-xs text-muted-foreground"
-              data-testid={`tool-group-${group}-exceptions`}
+      <div className="flex flex-col gap-1 px-3 py-2.5">
+        <DisclosureToggle
+          open={open}
+          onToggle={() => setOpen((was) => !was)}
+          chevronClassName="text-muted-foreground"
+          testId={`tool-group-${group}-toggle`}
+          className="self-start rounded-sm text-sm font-semibold text-foreground"
+        >
+          {title}
+          <Badge variant="muted" size="sm" className="font-mono">
+            {groupTools.length}
+          </Badge>
+        </DisclosureToggle>
+        <div className="flex min-w-0 flex-col items-start gap-1 pl-6">
+          <p className="break-words text-xs">
+            <span
+              className="font-medium text-foreground"
+              data-testid={`tool-group-${group}-rule-caption`}
             >
-              {line}
-            </p>
-          )}
-          {groupMark && <div className="mt-0.5 pl-6">{groupMark}</div>}
-          {groupAnswer && <div className="mt-0.5 pl-6">{groupAnswer}</div>}
-        </div>
-        <div className="flex shrink-0 flex-col items-end gap-0.5">
-          <span
-            className="text-xs font-medium text-foreground"
-            data-testid={`tool-group-${group}-rule-caption`}
-          >
-            Default
-          </span>
-          <span
-            className="text-right text-xs text-muted-foreground"
-            data-testid={`tool-group-${group}-rule-hint`}
-          >
-            for tools without their own rule, such as tools the server adds
-            later
-          </span>
+              Default
+            </span>
+            <span aria-hidden className="text-muted-foreground">
+              {" · "}
+            </span>
+            <span
+              className="text-muted-foreground"
+              data-testid={`tool-group-${group}-rule-hint`}
+            >
+              for tools without their own rule, such as tools the server adds
+              later
+            </span>
+          </p>
           <span className="flex items-center gap-2">
-            {group === "write" && access.write === "allow" && (
-              <UnaskedMark
-                label={UNASKED_DEFAULT}
-                testId={`tool-group-${group}-unasked`}
-              />
-            )}
             <ToolRuleControl
               value={access[group]}
               onChange={(rule) =>
@@ -251,7 +238,25 @@ export function ToolRuleGroup({
               label={defaultLabel}
               testId={`tool-group-${group}-rule`}
             />
+            {group === "write" && access.write === "allow" && (
+              <UnaskedMark
+                label={UNASKED_DEFAULT}
+                testId={`tool-group-${group}-unasked`}
+              />
+            )}
           </span>
+          {(line || groupMark) && (
+            <p className="break-words text-xs text-muted-foreground">
+              {line && (
+                <span data-testid={`tool-group-${group}-exceptions`}>
+                  {line}
+                </span>
+              )}
+              {line && groupMark && " · "}
+              {groupMark}
+            </p>
+          )}
+          {groupAnswer}
         </div>
       </div>
       {open && groupTools.length > 0 && (

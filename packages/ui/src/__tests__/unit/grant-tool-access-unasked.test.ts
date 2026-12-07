@@ -113,7 +113,7 @@ afterEach(() => {
 });
 
 describe("the warning on rows that change things without asking", () => {
-  // TEST_SCENARIO: every other tool is allowed. issue_write, with no rule of its own, follows that Allow and warns, and so do its reopen operation, which follows the tool, and the label operation; the Default of the tools that post or change warns too. The close operation (blocked), add_issue_comment (asks), new_tool (blocked) and the read tool issue_read (allowed, but it only reads) do not.
+  // TEST_SCENARIO: every other tool is allowed. issue_write, with no rule of its own, follows that Allow and warns, and so do its reopen operation, which follows the tool, and the label operation; the Default of the tools that post or change warns too, after its control. The close operation (blocked), add_issue_comment (asks), new_tool (blocked) and the read tool issue_read (allowed, but it only reads) do not.
   it("warns on allowed write rows, Default ones included", () => {
     open();
     const warned = byTestId("tool-rule-issue_write-unasked")!;
@@ -131,6 +131,11 @@ describe("the warning on rows that change things without asking", () => {
       "tool-operation-issue_write-label-unasked",
     ])
       expect(byTestId(id)).not.toBeNull();
+    expect(
+      byTestId("tool-group-write-rule")!.compareDocumentPosition(
+        byTestId("tool-group-write-unasked")!,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(
       byTestId("tool-group-write-unasked")!.getAttribute("aria-label"),
     ).toBe("Tools without their own rule can change things without asking");

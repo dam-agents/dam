@@ -226,7 +226,7 @@ describe("the Default choice of a row", () => {
 });
 
 describe("a rule a person set", () => {
-  // TEST_SCENARIO: the viewer's own rules say "Changed by you" with when; the editor's close rule names the editor; the group the viewer set shows its mark beside its Default; the description's issue_read rule and the migrated label rule show none.
+  // TEST_SCENARIO: the viewer's own rules say "Changed by you" with when; the editor's close rule names the editor; the group the viewer set shows its mark under its Default, on the line of its count; the description's issue_read rule and the migrated label rule show none.
   it("shows who changed it and when", () => {
     open();
     expect(byTestId("tool-rule-add_issue_comment-changed")!.textContent).toBe(
@@ -239,6 +239,14 @@ describe("a rule a person set", () => {
     );
     expect(byTestId("tool-group-write-changed")!.textContent).toBe(
       `Changed by you · last changed ${AT.format(new Date(OWNER_AT))}`,
+    );
+    expect(byTestId("tool-group-write-changed")!.parentElement).toBe(
+      byTestId("tool-group-write-exceptions")!.parentElement,
+    );
+    expect(
+      byTestId("tool-group-write-exceptions")!.parentElement!.textContent,
+    ).toBe(
+      `${byTestId("tool-group-write-exceptions")!.textContent} · Changed by you · last changed ${AT.format(new Date(OWNER_AT))}`,
     );
     expect(byTestId("tool-group-read-changed")).toBeNull();
     expect(byTestId("tool-rule-issue_read-changed")).toBeNull();
