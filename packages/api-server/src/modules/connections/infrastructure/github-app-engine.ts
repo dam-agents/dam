@@ -786,7 +786,7 @@ export function createGitHubAppEngine(
         repositoriesTruncated = listed.truncated;
       } catch (err) {
         repositoriesUnavailable =
-          err instanceof OAuthTokenEndpointError
+          err instanceof OAuthTokenEndpointError || err instanceof RefusedTarget
             ? err.message
             : "the list could not be read";
       }

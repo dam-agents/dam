@@ -4,6 +4,7 @@ import {
   createGitHubAppEngine,
   describeAppRejection,
 } from "../../modules/connections/infrastructure/github-app-engine.js";
+import { RefusedTarget } from "../../modules/connections/infrastructure/refused-target.js";
 
 const NOW_MS = 1_800_000_000_000;
 const NOW_SEC = Math.floor(NOW_MS / 1000);
@@ -470,6 +471,28 @@ describe("github app engine readInstallation", () => {
     const info = await read(engine);
     expect(info.permissions).toEqual({ contents: "write", issues: "read" });
     expect(info.repositoriesUnavailable).toBeTruthy();
+  });
+
+  // TEST_SCENARIO: when the installation read succeeds but the repository listing is refused by the outbound target guard, readInstallation preserves the RefusedTarget reason in repositoriesUnavailable instead of replacing it with the generic fallback.
+  it("preserves a RefusedTarget reason when the repository listing is refused", async () => {
+    const { engine } = makeEngine((call) => {
+      if (call.url.endsWith("/app/installations/987654")) {
+        return installationResponse("selected");
+      }
+      if (call.url.includes("/access_tokens")) {
+        return jsonResponse({ token: "ghs_probe" });
+      }
+      throw new RefusedTarget(
+        "https://api.github.com answered with a redirect",
+      );
+    });
+
+    const info = await read(engine);
+    expect(info.permissions).toEqual({ contents: "write", issues: "read" });
+    expect(info.repositories).toEqual([]);
+    expect(info.repositoriesUnavailable).toBe(
+      "https://api.github.com answered with a redirect",
+    );
   });
 
   it("revokes the token it minted for the listing", async () => {
