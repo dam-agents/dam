@@ -16,9 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { createBoltSlackGateway } from "../../modules/channels/infrastructure/bolt-slack-gateway.js";
 import type { SlackGatewayHandlers } from "../../modules/channels/infrastructure/slack-gateway.js";
+import { socketRefusalSummary } from "../../modules/channels/infrastructure/socket-mode-reconnect.js";
 import type { SlackAppTokenSource } from "../../modules/channels/services/slack-app-token-source.js";
 
-type OpenAnswer = "url" | "invalid_auth" | "provider-marker";
+type OpenAnswer = "url" | "invalid_auth" | "provider-marker" | "unavailable";
 
 let server: WebSocketServer;
 let socketUrl: string;
@@ -113,9 +114,13 @@ beforeEach(async () => {
       openCalls += 1;
       openTokens.push(init?.headers?.["Authorization"]);
       const answer = openAnswers.shift() ?? "url";
-      return answer === "url"
-        ? slackAnswer({ ok: true, url: socketUrl })
-        : slackAnswer({ ok: false, error: answer });
+      if (answer === "url") return slackAnswer({ ok: true, url: socketUrl });
+      if (answer === "unavailable")
+        return new Response(JSON.stringify({ ok: false, error: answer }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        });
+      return slackAnswer({ ok: false, error: answer });
     }),
   );
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -196,6 +201,40 @@ describe("Slack Socket Mode reconnect", () => {
     expect(logged.join("")).toContain("Socket Mode reconnect failed, retrying");
     expect(logged.join("")).not.toContain("provider-marker");
     await gateway.stop();
+  });
+
+  /**
+   * TEST_SCENARIO: Slack turns the app token down, so the retry line names that
+   * code and an operator knows a new token is what Slack waits for.
+   */
+  it("names a refused token by its code", async () => {
+    const gateway = createGateway();
+    expect(await gateway.start({} as SlackGatewayHandlers)).toBe(true);
+
+    openAnswers = ["invalid_auth"];
+    await dropAndAwaitReconnectTimer();
+    await advanceUntil(() => openCalls === 2);
+
+    expect(logged.join("")).toContain(
+      "reconnect failed, retrying in 5s (invalid_auth)",
+    );
+    await gateway.stop();
+  });
+
+  /**
+   * TEST_SCENARIO: a refusal is named by an auth code or an HTTP status only, so
+   * a token that must be replaced reads apart from an outage that passes, and
+   * nothing a failure says in its own words is repeated.
+   */
+  it("names an auth code or a status and no text", () => {
+    expect(socketRefusalSummary({ data: { error: "invalid_auth" } })).toBe(
+      " (invalid_auth)",
+    );
+    expect(socketRefusalSummary({ statusCode: 503 })).toBe(" (status 503)");
+    expect(socketRefusalSummary({ data: { error: "provider-marker" } })).toBe(
+      "",
+    );
+    expect(socketRefusalSummary(new Error("provider-marker"))).toBe("");
   });
 
   /**

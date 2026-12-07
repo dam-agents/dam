@@ -5,9 +5,11 @@ import type {
 import type { LogLevel as ChatLogLevel, Logger as ChatLogger } from "chat";
 import { getLogger } from "../../../core/logger.js";
 
-const RANK = { debug: 0, info: 1, warn: 2, error: 3 } as const;
+const RANK = { debug: 0, info: 1, warn: 2, error: 3, silent: 4 } as const;
 
 type Level = keyof typeof RANK;
+
+const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 export interface SdkLogger extends ChatLogger {
   setLevel(level: SlackLogLevel): void;
@@ -15,29 +17,68 @@ export interface SdkLogger extends ChatLogger {
   setName(name: string): void;
 }
 
+export interface FixedTextLoggerOptions {
+  level?: ChatLogLevel;
+  /* UNIT_BOUNDARY_DESCRIPTION: the event a warn or an error is written as.
+   * A client that logs only while it polls names the operation there. */
+  failed?: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the code or the HTTP status an error carries, kept
+ * only in a shape a provider mints them in: a short lower-case identifier, or a
+ * number from the failure range. Everything else the error holds is its own
+ * text. */
+function recognizedFailure(args: readonly unknown[]): {
+  code?: string;
+  status?: number;
+} {
+  for (const arg of args) {
+    if (arg === null || typeof arg !== "object") continue;
+    const held = arg as {
+      code?: unknown;
+      status?: unknown;
+      statusCode?: unknown;
+      error_code?: unknown;
+      data?: { error?: unknown };
+    };
+    for (const value of [held.data?.error, held.code]) {
+      if (typeof value === "string" && CODE.test(value)) return { code: value };
+    }
+    for (const value of [held.status, held.statusCode, held.error_code]) {
+      if (typeof value === "number" && value >= 400 && value < 600) {
+        return { status: value };
+      }
+    }
+  }
+  return {};
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the logger the Slack and Telegram clients are
  * handed. Their own lines carry the error they were given, whose text repeats
- * what the provider said and the call behind it, so this one keeps the level
- * and that a line was written, and drops every argument. */
+ * what the provider said and the call behind it, so this one keeps the level,
+ * the event that names the operation, and a recognized code or status when one
+ * comes with the error. */
 export function fixedTextLogger(
   name: string,
-  at: ChatLogLevel = "info",
+  opts: FixedTextLoggerOptions = {},
 ): SdkLogger & SlackLogger {
-  let level: Level = at === "silent" ? "error" : at;
-  const write = (writeAt: Level) => {
+  let level: Level = opts.level ?? "info";
+  const write = (
+    writeAt: Exclude<Level, "silent">,
+    args: readonly unknown[],
+  ) => {
     if (RANK[writeAt] < RANK[level]) return;
-    const log = getLogger();
-    if (writeAt === "debug") log.debug({}, `${name}.sdk.debug`);
-    if (writeAt === "info") log.info({}, `${name}.sdk.info`);
-    if (writeAt === "warn") log.warn({}, `${name}.sdk.warn`);
-    if (writeAt === "error") log.error({}, `${name}.sdk.error`);
+    const failed = writeAt === "warn" || writeAt === "error";
+    const event =
+      failed && opts.failed ? opts.failed : `${name}.sdk.${writeAt}`;
+    getLogger()[writeAt](recognizedFailure(args), event);
   };
   const logger: SdkLogger & SlackLogger = {
     child: () => logger,
-    debug: () => write("debug"),
-    info: () => write("info"),
-    warn: () => write("warn"),
-    error: () => write("error"),
+    debug: (...args: unknown[]) => write("debug", args),
+    info: (...args: unknown[]) => write("info", args),
+    warn: (...args: unknown[]) => write("warn", args),
+    error: (...args: unknown[]) => write("error", args),
     setLevel: (next) => {
       const named = String(next);
       if (named in RANK) level = named as Level;

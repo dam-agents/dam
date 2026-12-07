@@ -34,7 +34,10 @@ vi.mock("@slack/bolt", async (importOriginal) => ({
 
 import { LogLevel } from "@slack/bolt";
 import { createBoltSlackGateway } from "../../modules/channels/infrastructure/bolt-slack-gateway.js";
-import type { SdkLogger } from "../../modules/channels/infrastructure/sdk-logs.js";
+import {
+  fixedTextLogger,
+  type SdkLogger,
+} from "../../modules/channels/infrastructure/sdk-logs.js";
 import type { SlackGatewayHandlers } from "../../modules/channels/infrastructure/slack-gateway.js";
 import { configureLogger } from "../../core/logger.js";
 
@@ -82,6 +85,43 @@ describe("Slack Bolt logging", () => {
     expect(log).toContain("slack.sdk.error");
     expect(log).not.toContain("slack.sdk.debug");
     expect(log).not.toContain(MARKER);
+  });
+
+  // TEST_SCENARIO: the client logs a refusal it was given as an object, which carries a recognized code or a numeric status. The line keeps that, and nothing else the object holds.
+  it("names a recognized code or status and no text", async () => {
+    const { logger } = await started();
+    const written: string[] = [];
+    configureLogger({ level: "debug", write: (line) => written.push(line) });
+
+    logger.warn("An API error occurred", {
+      error: "provider-marker",
+      data: { error: "channel_not_found" },
+    });
+    logger.warn("A transport error occurred", {
+      status: 503,
+      detail: "provider-marker",
+    });
+    logger.warn("An API error occurred", {
+      data: { error: "provider-marker" },
+    });
+
+    const log = written.join("");
+    expect(log).toContain('"code":"channel_not_found"');
+    expect(log).toContain('"status":503');
+    expect(log).not.toContain("provider-marker");
+  });
+
+  // TEST_SCENARIO: a client set to silent writes nothing at all, however loud the line it was handed.
+  it("writes nothing at the silent level", async () => {
+    const silent = fixedTextLogger("slack", { level: "silent" });
+    const written: string[] = [];
+    configureLogger({ level: "debug", write: (line) => written.push(line) });
+
+    silent.error("provider-marker");
+    silent.warn("provider-marker");
+
+    expect(written.join("")).not.toContain("slack.sdk");
+    expect(written.join("")).not.toContain("provider-marker");
   });
 
   // TEST_SCENARIO: Bolt hands its last-resort error handler the error itself, whose text can carry Slack's own refusal and the call's payload with it. The line names the error, and the code only when the gateway already acts on it.
