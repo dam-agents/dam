@@ -2,6 +2,7 @@ import type { TelegramUser } from "@chat-adapter/telegram";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureLogger } from "../../core/logger.js";
 import { telegramRefusal } from "../../modules/channels/infrastructure/telegram.js";
+import { fixedTextLogger } from "../../modules/channels/infrastructure/sdk-logs.js";
 import type { ChannelSendResult } from "../../modules/channels/services/channel-manager.js";
 import { telegramWorkerHarness } from "../helpers/telegram-worker.js";
 
@@ -187,6 +188,21 @@ describe("Telegram refuses an Agent's call", () => {
     expect(log).toContain("[telegram] platform bot started");
     expect(log).not.toContain("provider-marker");
     expect(log).not.toContain("@krodo_bot");
+  });
+
+  // TEST_SCENARIO: the client logs a failure while it polls, which is the line an operator reads as Telegram being unreachable or refusing the bot.
+  it("names a polling failure with its own event", () => {
+    const written: string[] = [];
+    configureLogger({ level: "warn", write: (line) => written.push(line) });
+    const logger = fixedTextLogger("telegram", {
+      failed: "telegram.poll.failed",
+    });
+
+    logger.warn("Telegram polling failed", { error: "provider-marker" });
+
+    configureLogger({ level: "info" });
+    expect(written.join("")).toContain("telegram.poll.failed");
+    expect(written.join("")).not.toContain("provider-marker");
   });
 
   // TEST_SCENARIO: an error carries a code that is an object's own property name rather than one of the adapter's, such as `constructor`; no such name may reach the answer.
