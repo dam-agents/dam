@@ -1,72 +1,97 @@
-export const UNKNOWN_OPERATION = "unknown";
+import shipped from "./tool-operations.json" with { type: "json" };
+import {
+  type ToolOperationCondition,
+  ToolOperationsDefinition,
+  UNKNOWN_OPERATION,
+} from "./tool-operations-format.js";
 
-const ISSUE_WRITE_OPERATIONS = [
-  "close",
-  "reopen",
-  "assign",
-  "label",
-  "edit",
-  "create",
-] as const;
+export { UNKNOWN_OPERATION } from "./tool-operations-format.js";
 
-const OPERATIONS_OF_TOOL: Readonly<Record<string, readonly string[]>> = {
-  issue_write: ISSUE_WRITE_OPERATIONS,
-};
+export interface ToolOperations {
+  operationsOfTool(tool: string): readonly string[];
+  operationsOfCall(tool: string, args: unknown): string[];
+}
 
-const ISSUE_EDIT_FIELDS = [
-  "title",
-  "body",
-  "milestone",
-  "type",
-  "duplicate_of",
-] as const;
-
-/* UNIT_BOUNDARY_DESCRIPTION: the operations a tool does through its arguments, in the order the tool access screen shows them, or none for a tool that does one thing. A tool rule can be set for each of them. The unknown operation is not one of them: no rule names it. */
-export function operationsOfTool(tool: string): readonly string[] {
-  return Object.prototype.hasOwnProperty.call(OPERATIONS_OF_TOOL, tool)
-    ? OPERATIONS_OF_TOOL[tool]!
-    : [];
+interface OperationsOfOneTool {
+  readonly names: readonly string[];
+  readonly operations: readonly {
+    readonly name: string;
+    readonly when: ToolOperationCondition;
+  }[];
+  readonly unknown: ToolOperationCondition | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function keysOf(value: unknown): ReadonlySet<string> {
-  return new Set(
-    isRecord(value) ? Object.keys(value).map((key) => key.toLowerCase()) : [],
+function keyOf(args: Record<string, unknown>, name: string): string | null {
+  return Object.keys(args).find((key) => key.toLowerCase() === name) ?? null;
+}
+
+function isOneOf(
+  args: Record<string, unknown>,
+  name: string,
+  words: readonly string[],
+): boolean {
+  const key = keyOf(args, name);
+  if (key === null) return false;
+  const value = args[key];
+  return (
+    typeof value === "string" && words.includes(value.trim().toLowerCase())
   );
 }
 
-function wordOf(value: Record<string, unknown>, name: string): unknown {
-  for (const key of Object.keys(value))
-    if (key.toLowerCase() === name) {
-      const word = value[key];
-      return typeof word === "string" ? word.trim().toLowerCase() : word;
-    }
-  return undefined;
+function holds(
+  condition: ToolOperationCondition,
+  args: Record<string, unknown>,
+): boolean {
+  if ("present" in condition) return keyOf(args, condition.present) !== null;
+  if ("equals" in condition)
+    return isOneOf(args, condition.equals.argument, condition.equals.words);
+  if ("all" in condition) return condition.all.every((c) => holds(c, args));
+  if ("any" in condition) return condition.any.some((c) => holds(c, args));
+  return !holds(condition.not, args);
 }
 
-function issueWriteOperations(args: unknown): string[] {
-  const record = isRecord(args) ? args : {};
-  const keys = keysOf(record);
-  const method = wordOf(record, "method");
-  if (method === "create") return ["create"];
-  if (method !== "update") return [UNKNOWN_OPERATION];
-  const operations: string[] = [];
-  const state = wordOf(record, "state");
-  if (state === "closed") operations.push("close");
-  else if (state === "open") operations.push("reopen");
-  else if (state !== undefined) operations.push(UNKNOWN_OPERATION);
-  if (keys.has("assignees")) operations.push("assign");
-  if (keys.has("labels")) operations.push("label");
-  if (ISSUE_EDIT_FIELDS.some((field) => keys.has(field)))
-    operations.push("edit");
-  return operations.length > 0 ? operations : ["edit"];
+/* UNIT_BOUNDARY_DESCRIPTION: the operations of each tool and of each call of it, read from tool operations written as data (`ToolOperationsDefinition`). A call's operations come from the shape of its arguments only: which arguments are present, and whether an argument's value is one of the words its tool lists, such as `method` and `state` of GitHub's `issue_write`. No other value is read, and none is kept: the answer holds only operation names from the data. A call does every operation whose condition holds, so one call can do several and each is decided. A call of a tool with operations that matches none, or matches the tool's unknown condition, is the unknown operation, which the rule for every other tool decides. A tool not in the data does one thing, yields none, and is decided as the whole tool. Keys and words are read in any letter case, as a server may match them either way; the body reader already refuses two keys that differ only in case. A Connection's Template could carry operations for its server in the same format, read through this same function. */
+export function readToolOperations(definition: unknown): ToolOperations {
+  const tools = new Map<string, OperationsOfOneTool>(
+    Object.entries(ToolOperationsDefinition.parse(definition)).map(
+      ([tool, { operations, unknown }]) => [
+        tool,
+        {
+          names: Object.freeze(operations.map(({ name }) => name)),
+          operations,
+          unknown,
+        },
+      ],
+    ),
+  );
+  return {
+    operationsOfTool: (tool) => tools.get(tool)?.names ?? [],
+    operationsOfCall: (tool, args) => {
+      const known = tools.get(tool);
+      if (known === undefined) return [];
+      const record = isRecord(args) ? args : {};
+      const operations = known.operations
+        .filter(({ when }) => holds(when, record))
+        .map(({ name }) => name);
+      if (known.unknown !== undefined && holds(known.unknown, record))
+        return [UNKNOWN_OPERATION, ...operations];
+      return operations.length > 0 ? operations : [UNKNOWN_OPERATION];
+    },
+  };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the operations one MCP tool call does, read from the shape of its arguments only: which arguments are present, and the words `method` and `state` that choose what the tool does. What an issue says is never read. GitHub's `issue_write` creates an issue, or, with `method: update`, closes, reopens, assigns, relabels or edits it, and one call can do several, so it yields all of them and each is decided. A shape nothing here knows, such as another method or state, is the unknown operation. A tool that does one thing yields none, and is decided as the whole tool. Keys and the two words are read in any letter case, as a server may match them either way; the body reader already refuses two keys that differ only in case. Adding a tool's operations is a change here alone. */
+const SHIPPED = readToolOperations(shipped);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the operations a tool does through its arguments, as `tool-operations.json` lists them, in the order the tool access screen shows them, or none for a tool that does one thing. A tool rule can be set for each of them. The unknown operation is not one of them: no rule names it. */
+export function operationsOfTool(tool: string): readonly string[] {
+  return SHIPPED.operationsOfTool(tool);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the operations one MCP tool call does, as `tool-operations.json` defines them for its tool (see `readToolOperations`). What an issue says is never read. Adding a tool's operations is a change to that file alone. */
 export function operationsOfCall(tool: string, args: unknown): string[] {
-  if (tool === "issue_write") return issueWriteOperations(args);
-  return [];
+  return SHIPPED.operationsOfCall(tool, args);
 }
