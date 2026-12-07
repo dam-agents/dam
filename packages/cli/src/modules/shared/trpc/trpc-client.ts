@@ -92,13 +92,21 @@ function buildAuthHeaders(deps: {
   };
 }
 
+function carriesBody(input: RequestInfo | URL, init?: RequestInit): boolean {
+  if (input instanceof Request) return input.body !== null;
+  return init?.body !== undefined && init.body !== null;
+}
+
 function wrapFetchWithServerGates(
   host: string,
   baseFetch?: typeof fetch,
 ): typeof fetch {
   const inner = baseFetch ?? fetch;
   return (async (input, init) => {
-    const response = await inner(input, init);
+    const response = await inner(
+      input,
+      carriesBody(input, init) ? { ...init, redirect: "error" } : init,
+    );
     if (response.status === 502) {
       const body = (await response
         .clone()

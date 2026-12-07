@@ -1,4 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { AGENT_UNREACHABLE } from "api-server-api";
 import {
   AuthRequiredAtTransportError,
@@ -9,6 +11,30 @@ import { ok, err } from "../result.js";
 import type { TokenProvider } from "../modules/auth/index.js";
 
 const HOST = "http://api-server.localhost:4444";
+
+const closers: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+async function listen(
+  handle: (
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+  ) => void,
+): Promise<string> {
+  const server: Server = createServer((req, res) => {
+    req.on("data", () => {});
+    req.on("end", () => handle(req, res));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  closers.push(() => {
+    server.closeAllConnections();
+    return new Promise<void>((r) => server.close(() => r()));
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
 
 function mockFetch(captured: Request[]): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -206,6 +232,52 @@ describe("shared trpc-client adapter", () => {
 
     await expect(trpc.files.listDirs.query({ paths: [""] })).rejects.toThrow(
       "the server answered HTTP 504 Gateway Timeout with a body that is not an API response",
+    );
+  });
+
+  // TEST_SCENARIO: a configured server answers a mutation with a redirect. The mutation carries what the user sent — a credential, an API key — so the request fails instead of replaying the body to the location the redirect names.
+  it.each([307, 308])(
+    "refuses a %i redirect on a mutation that carries a body",
+    async (status) => {
+      const asked: string[] = [];
+      const elsewhere = await listen((req, res) => {
+        asked.push(req.url ?? "");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ result: { data: null } }));
+      });
+      const moved = await listen((_req, res) => {
+        res.writeHead(status, { location: `${elsewhere}/api/trpc` });
+        res.end();
+      });
+      const trpc = createTrpcClient({
+        host: moved,
+        tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
+      });
+
+      await expect(
+        trpc.satellites.heartbeat.mutate({ satellite: "box", running: [] }),
+      ).rejects.toThrow();
+      expect(asked).toEqual([]);
+    },
+  );
+
+  // TEST_SCENARIO: a read carries no body, so it may follow a redirect and still name the server a user's install moved to, which is how `dam` tells a moved server apart from an expired session.
+  it("follows a redirect on a read, and names the moved server", async () => {
+    const elsewhere = await listen((_req, res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+    });
+    const moved = await listen((_req, res) => {
+      res.writeHead(307, { location: `${elsewhere}/api/trpc/agents.list` });
+      res.end();
+    });
+    const trpc = createTrpcClient({
+      host: moved,
+      tokenProvider: fakeTokenProvider(async () => ok("AT-1")),
+    });
+
+    await expect(trpc.agents.list.query()).rejects.toThrow(
+      `${moved} moved to ${elsewhere}/`,
     );
   });
 });
