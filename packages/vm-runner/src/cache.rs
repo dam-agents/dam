@@ -181,7 +181,7 @@ pub fn entry_digest(path: &Path) -> Option<String> {
     is_digest_entry(name).then(|| name.replacen('_', ":", 1))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the entry directory a tree is shaped like, and the digest naming it, whatever root it is under: a `rootfs` inside a digest-named directory. Nothing else is shaped so — a staged tree's name is one a reference can take, and a reference that would turn into a digest entry's name is refused — which is what lets a tree of that shape be read as an entry of some cache without asking which.
+// UNIT_BOUNDARY_DESCRIPTION: the entry directory a tree is shaped like, and the digest naming it, whatever root it is under: a `rootfs` inside a digest-named directory. A staged tree's own name is never shaped so, since a reference that would turn into a digest entry's name is refused, but its `rootfs` may link into a tree that is: the shape says which entry a tree would be, never that the cache staged it.
 fn entry_shape(rootfs: &Path) -> Option<(&Path, String)> {
     if rootfs
         .file_name()
@@ -193,12 +193,12 @@ fn entry_shape(rootfs: &Path) -> Option<(&Path, String)> {
     entry_digest(entry).map(|digest| (entry, digest))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the digest of the entry a tree is shaped like, when it is one at all. A tree of that shape the runner's own cache no longer holds is an entry of a cache whose directory moved, and it is not a staged tree.
+// UNIT_BOUNDARY_DESCRIPTION: the digest of the entry a tree is shaped like, when it is one at all. A tree of that shape the runner's own cache no longer holds is an entry of a cache whose directory moved, or the target of a staged tree's `rootfs` link: which of the two it is, is the machine's own record, not the path.
 pub fn entry_shaped(rootfs: &Path) -> Option<String> {
     entry_shape(rootfs).map(|(_, digest)| digest)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the cache entry a tree belongs to, when the tree is this cache's: the directory and the digest that names it, read from the layout alone, so the tree itself need not be there and an entry that lost its `rootfs` is still the entry it names. Never a file the entry holds: an eviction renames the whole entry away, and a tree under another root, or under a directory named like an entry elsewhere, is not this cache's. The two roots are compared as they resolve, since a record names the path a start resolved and the cache root may be configured through a symlink: an error resolving the cache root is an error here, and a tree whose own root is no longer there is no entry of this cache's rather than an error.
+// UNIT_BOUNDARY_DESCRIPTION: the cache entry a tree belongs to, when the tree is this cache's: the directory and the digest that names it, read from the layout alone, so the tree itself need not be there and an entry that lost its `rootfs` is still the entry it names. Never a file the entry holds: an eviction renames the whole entry away, and a tree under another root, or under a directory named like an entry elsewhere, is not this cache's. The two roots are compared as they resolve, since a record names the path a start resolved and the cache root may be configured through a symlink: the configured cache root failing to resolve is an error, since nothing can be told about any tree then, while the tree's own root failing to resolve is no entry of this cache's rather than an error.
 pub fn entry_of(rootfs: &Path, cache_root: &Path) -> anyhow::Result<Option<(PathBuf, String)>> {
     let Some((entry, digest)) = entry_shape(rootfs) else {
         return Ok(None);
@@ -214,10 +214,7 @@ pub fn entry_of(rootfs: &Path, cache_root: &Path) -> anyhow::Result<Option<(Path
             .with_context(|| format!("resolving the image cache root {}", cache_root.display()))?;
         match root.canonicalize() {
             Ok(root) => root == cache_root,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(e).with_context(|| format!("resolving {}", root.display()));
-            }
+            Err(_) => return Ok(None),
         }
     };
     Ok(same.then(|| (entry.to_path_buf(), digest)))
@@ -377,6 +374,19 @@ mod tests {
             crate::cache::entry_of(&moved.join(crate::imagecache::ROOTFS_DIR), &images).unwrap(),
             None,
             "a tree whose own root is gone is not an entry of this cache's"
+        );
+        let notdir = root.path().join("notdir");
+        fs::write(&notdir, b"").unwrap();
+        assert_eq!(
+            crate::cache::entry_of(
+                &notdir
+                    .join(entry.file_name().unwrap())
+                    .join(crate::imagecache::ROOTFS_DIR),
+                &images
+            )
+            .unwrap(),
+            None,
+            "a candidate root this cannot resolve is no entry of this cache's, never an error"
         );
         assert_eq!(
             crate::cache::entry_shaped(&moved.join(crate::imagecache::ROOTFS_DIR)).as_deref(),

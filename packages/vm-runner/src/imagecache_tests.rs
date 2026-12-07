@@ -817,6 +817,36 @@ fn an_evicted_entry_leaves_its_name_in_one_step() {
     assert_eq!(scratch_trees(&reopened), 0, "a half-deleted tree survived");
 }
 
+// TEST_SCENARIO: an entry this cache published keeps its tree when only the launch record is lost: the origin beside it says the cache unpacked it, the tree is that digest's own, and a machine may be booting it. A fetch gives the record back in place, so the inode platform-init names the image by never changes and nothing under the tree is freed.
+#[test]
+fn a_fetch_gives_back_the_record_of_a_tree_it_published() {
+    let f = Fixture::new("restore-record", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    let digest = resolved(cache.resolve(IMAGE, &[])).digest;
+    let entry = cache.digest_entry(&digest);
+    use std::os::unix::fs::MetadataExt;
+    let rootfs = entry.join(ROOTFS_DIR);
+    let inode = fs::metadata(&rootfs).unwrap().ino();
+    fs::write(rootfs.join("kept"), "written by a guest").unwrap();
+    fs::remove_file(entry.join(LAUNCH_FILE)).unwrap();
+
+    let lookup = cache.resolve(IMAGE, &[]);
+    assert!(lookup.fetched.is_some_and(|f| f.ok));
+    assert!(
+        entry.join(LAUNCH_FILE).exists(),
+        "the record was not given back"
+    );
+    assert!(
+        rootfs.join("kept").exists(),
+        "the tree a machine may be booting was replaced"
+    );
+    assert_eq!(
+        fs::metadata(&rootfs).unwrap().ino(),
+        inode,
+        "the tree was replaced, so platform-init would name the image by another inode"
+    );
+}
+
 // TEST_SCENARIO: a tree with no launch record beside it is not an entry anyone may boot — what an older writer that died mid-eviction left, or anything else incomplete. A fetch of its digest puts a whole new tree in its place rather than leaving the stale one to be served, and none of the stale tree's files survive.
 #[test]
 fn a_fetch_replaces_an_incomplete_tree_under_its_name() {

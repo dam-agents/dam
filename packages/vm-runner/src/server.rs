@@ -1725,14 +1725,23 @@ impl Server {
         let names_it = applied
             .as_ref()
             .is_some_and(|applied| applied.image == spec.image);
+        let recorded = self.recorded_digest(id);
         let image = if names_it
             && self.names_the_pin(self.runtime.image_path(id)?.as_deref(), &spec.image)?
         {
             match self.runtime.image_tree(id)? {
-                Some(ImageTree::Whole(_)) => None,
-                Some(ImageTree::Incomplete { digest, .. }) => {
+                Some(ImageTree::Whole(tree)) => {
+                    // UNIT_BOUNDARY_DESCRIPTION: an update records the digest it is about to boot before it changes the machine, so an update stopped between the two leaves the state naming another image than the tree the record boots, and that stale digest would hold the wrong tree and be the one a start verifies. A machine that recorded one keeps the tree's own digest instead, and one that recorded none keeps none: it boots a staged tree.
+                    if recorded.is_some() {
+                        self.record_digest(id, cache::entry_shaped(&tree).as_deref())?;
+                    }
+                    None
+                }
+                Some(ImageTree::Incomplete { digest, .. }) if recorded.is_some() => {
                     Some(self.repair(id, &spec.image, auths, &digest)?)
                 }
+                // UNIT_BOUNDARY_DESCRIPTION: a machine that recorded no digest boots a staged tree, whose `rootfs` may link to a tree shaped like an entry: there is no cache entry of this machine's to repair, and a runner with no cache has none to ask.
+                Some(ImageTree::Incomplete { .. }) => None,
                 _ => Some(self.resolve(id, spec, auths)?),
             }
         } else {
@@ -1852,7 +1861,7 @@ impl Server {
         self.fetch(id, image, auths)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here, so it is never looked up as a staged tree and no staged archive of that name can refuse the repair; it is the whole reference the cache validates, as it validates any other, so a repository too long to carry its digest stays unrepaired.
+    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here, so it is never looked up as a staged tree and no staged archive of that name can refuse the repair, and it is the whole reference the cache validates, as it validates any other. A repository too long to carry its digest inside a reference is repaired by resolving the reference the spec names instead, which is the tag that resolved it before: its answer is taken only when it is that very digest, so a tag that moved fails the wake plainly rather than booting another image.
     fn repair(
         &self,
         id: &str,
@@ -1865,7 +1874,16 @@ impl Server {
             is_image_ref(repository),
             "invalid image repository {repository:?}"
         );
-        self.fetch(id, &format!("{repository}@{digest}"), auths)
+        let to_tree = format!("{repository}@{digest}");
+        if is_image_ref(&to_tree) {
+            return self.fetch(id, &to_tree, auths);
+        }
+        let (tree, launch, resolved) = self.fetch(id, image, auths)?;
+        anyhow::ensure!(
+            resolved.as_deref() == Some(digest),
+            "{image} no longer names {digest}, which this machine's image cache holds without its launch record; the machine is not booted on another image"
+        );
+        Ok((tree, launch, resolved))
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the tree the image cache resolves this reference to, with the launch recorded beside it, and the digest it answered with.

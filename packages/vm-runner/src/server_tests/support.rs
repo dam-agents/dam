@@ -34,6 +34,8 @@ pub(super) struct Fake {
     // UNIT_BOUNDARY_DESCRIPTION: the start time this runtime persists for a machine's VMM, which is what a loader record is judged against after that VMM is gone.
     pub(super) vmm_start_times: Mutex<HashMap<String, u64>>,
     pub(super) booted_mib: Mutex<Vec<i32>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the digest each start was given, which is the one its launch-record check verifies against the tree the record names.
+    pub(super) started_digest: Mutex<Vec<Option<String>>>,
     pub(super) start_sizes: Mutex<Vec<i32>>,
     pub(super) console: Mutex<String>,
     // UNIT_BOUNDARY_DESCRIPTION: the file this fake writes a machine's kernel log to, which a test fills with platform-init's marks; None for a runtime that keeps no log.
@@ -183,10 +185,11 @@ impl Runtime for Fake {
         id: &str,
         boot_mib: i32,
         memory_mib: i32,
-        _digest: Option<&str>,
+        digest: Option<&str>,
     ) -> anyhow::Result<()> {
         self.record(format!("start {id}"));
         locked(&self.booted_mib).push(boot_mib);
+        locked(&self.started_digest).push(digest.map(str::to_string));
         locked(&self.start_sizes).push(memory_mib);
         std::thread::sleep(*locked(&self.start_delay));
         if let Some(held) = locked(&self.start_held).take() {
