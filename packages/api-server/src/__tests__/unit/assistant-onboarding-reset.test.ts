@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toProgress } from "../../modules/getting-started/domain/unlocks.js";
 import type { Checklist } from "../../modules/getting-started/domain/unlocks.js";
 import type { GettingStartedRepository } from "../../modules/getting-started/infrastructure/getting-started-repository.js";
-import { createEnrollment } from "../../modules/getting-started/services/enrollment.js";
+import { createReadOrEnroll } from "../../modules/getting-started/services/getting-started-service.js";
 import { recordProvisionedAgent } from "../../modules/getting-started/services/first-agent.js";
 import { createUnlockRecorder } from "../../modules/getting-started/services/unlock-recorder.js";
 import {
@@ -330,7 +330,7 @@ describe("resetting a person's onboarding", () => {
     const repo = checklistRepo();
     const recorder = createUnlockRecorder({
       repo,
-      enrollment: createEnrollment({
+      readOrEnroll: createReadOrEnroll({
         repo,
         ownedAgentIds: async () => [],
       }),

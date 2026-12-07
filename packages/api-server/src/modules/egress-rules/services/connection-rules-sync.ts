@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { EgressRuleSource } from "api-server-api";
 import type { EgressRulesRepository } from "../infrastructure/egress-rules-repository.js";
 
 export interface ConnectionRulesSync {
@@ -8,12 +7,6 @@ export interface ConnectionRulesSync {
     decidedBy: string;
     grants: Map<string, { hosts: readonly EgressHostRule[] }>;
     ownedSourceIds: ReadonlySet<string>;
-  }): Promise<void>;
-
-  adoptSources(input: {
-    agentId: string;
-    fromSources: string[];
-    toSource: string;
   }): Promise<void>;
 }
 
@@ -37,14 +30,6 @@ export function createConnectionRulesSync(deps: {
   repo: EgressRulesRepository;
 }): ConnectionRulesSync {
   return {
-    async adoptSources({ agentId, fromSources, toSource }) {
-      await deps.repo.reassignActiveSource(
-        agentId,
-        fromSources,
-        toSource as EgressRuleSource,
-      );
-    },
-
     async syncForAgent({ agentId, decidedBy, grants, ownedSourceIds }) {
       const current = await deps.repo.listConnectionDerivedForAgent(agentId);
       const currentByTriple = new Map<string, (typeof current)[number]>();

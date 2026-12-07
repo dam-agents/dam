@@ -14,12 +14,9 @@ export type ScheduleCreator = "user" | "agent";
 
 export type QuietWindow = z.infer<typeof quietWindowSchema>;
 
-export interface ScheduleSpecCron {
+interface ScheduleSpecCommon {
   version: string;
-  type: "cron";
-  cron: string;
   task?: string;
-  precheck?: string;
   harness?: string;
   model?: string;
   settings?: Record<string, string>;
@@ -33,33 +30,23 @@ export interface ScheduleSpecCron {
   migrationNote?: string;
   sessionTitle?: string;
   enabled: boolean;
-  sessionMode?: "continuous" | "fresh";
   createdBy: ScheduleCreator;
 }
 
-export interface ScheduleSpecRRule {
-  version: string;
+export interface ScheduleSpecCron extends ScheduleSpecCommon {
+  type: "cron";
+  cron: string;
+  precheck?: string;
+  sessionMode?: "continuous" | "fresh";
+}
+
+export interface ScheduleSpecRRule extends ScheduleSpecCommon {
   type: "rrule";
   rrule: string;
   timezone: string;
   quietHours?: QuietWindow[];
-  task?: string;
   precheck?: string;
-  harness?: string;
-  model?: string;
-  settings?: Record<string, string>;
-  /* UNIT_BOUNDARY_DESCRIPTION: a schedule stores the profile it runs on, or its
-   * own values; the pair is resolved at read so every fire and every view sees
-   * values. */
-  profile?: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: the subagent slot, as a chat default keeps it: a profile, values of its own (platform sub-agent settings), or neither, which lets the agent pick. */
-  platformSubagentProfile?: string;
-  platformSubagentSettings?: Record<string, string>;
-  migrationNote?: string;
-  sessionTitle?: string;
-  enabled: boolean;
   sessionMode?: "continuous" | "fresh";
-  createdBy: ScheduleCreator;
 }
 
 export type OnceSessionChoice = "fresh" | "continue" | "report";
@@ -69,29 +56,13 @@ export interface ScheduleOnceOrigin {
   mode: Exclude<OnceSessionChoice, "fresh">;
 }
 
-export interface ScheduleSpecOnce {
-  version: string;
+export interface ScheduleSpecOnce extends ScheduleSpecCommon {
   type: "once";
   at: string;
   timezone: string;
   origin?: ScheduleOnceOrigin;
-  harness?: string;
-  model?: string;
-  settings?: Record<string, string>;
-  /* UNIT_BOUNDARY_DESCRIPTION: a schedule stores the profile it runs on, or its
-   * own values; the pair is resolved at read so every fire and every view sees
-   * values. */
-  profile?: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: the subagent slot, as a chat default keeps it: a profile, values of its own (platform sub-agent settings), or neither, which lets the agent pick. */
-  platformSubagentProfile?: string;
-  platformSubagentSettings?: Record<string, string>;
-  migrationNote?: string;
-  sessionTitle?: string;
-  task?: string;
   precheck?: undefined;
   sessionMode?: undefined;
-  enabled: boolean;
-  createdBy: ScheduleCreator;
 }
 
 export type ScheduleSpec =

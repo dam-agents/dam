@@ -40,14 +40,14 @@ import { NoDefaultModelError } from "../domain/no-default-model.js";
 import type { RuntimeMutator } from "../../runtime-delivery/index.js";
 import type { HarnessConfigSnapshotRepo } from "../infrastructure/snapshot-repo.js";
 import type { DbTx } from "db";
-import type { HarnessConfigEventQueue } from "../infrastructure/config-event-queue.js";
+import type { QueueHarnessConfigEvent } from "../infrastructure/config-event-queue.js";
 import { getLogger } from "../../../core/logger.js";
 import type { PublishSessionDefaults } from "./session-defaults-publisher.js";
 import type { ProfileResolver } from "../../profiles/index.js";
 
 export function createHarnessConfigService(deps: {
   surface: string;
-  eventQueue: HarnessConfigEventQueue;
+  queueConfigEvent: QueueHarnessConfigEvent;
   runtimeMutator: RuntimeMutator;
   snapshotRepo: HarnessConfigSnapshotRepo;
   pairRepo: SessionPairRepo;
@@ -120,7 +120,7 @@ export function createHarnessConfigService(deps: {
        * declaration the panel shows commit together under the snapshot lock, so
        * a second change cannot reorder one against the other. */
       await deps.snapshotRepo.locked(agentId, async (tx) => {
-        await deps.eventQueue.queue(agentId, change, tx);
+        await deps.queueConfigEvent(tx, agentId, change);
         await deps.snapshotRepo.merge(
           agentId,
           await declaredBy(agentId, change, tx),
