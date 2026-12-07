@@ -537,6 +537,89 @@ async fn a_wake_repairs_a_repository_at_the_reference_limit() {
         0,
         "the wake resolved the tag instead of the digest its entry recorded"
     );
+    assert!(
+        digest_path(&h.dir.join("images"), &digest)
+            .join(LAUNCH_FILE)
+            .exists(),
+        "the wake reused the entry it found incomplete instead of repairing it"
+    );
+}
+
+// TEST_SCENARIO: an update stopped between its record and its spec leaves a spec pinned to A while the record boots B, and B's launch record may be the very file a disk fails on. A pin is matched against the path the record names, so the wake asks for A and never reads B's record: the failure stays with the tree the wake actually reuses.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_wake_resolves_its_pin_past_an_unreadable_old_entry() {
+    let h = Harness::new("pin-past-unreadable");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let launch = h.entry("m1").join(LAUNCH_FILE);
+    fs::remove_file(&launch).unwrap();
+    fs::create_dir(&launch).unwrap();
+
+    let digest = format!("sha256:{}", "f".repeat(64));
+    let mut asked = spec(true);
+    asked.image = format!("quay.io/x/vm@{digest}");
+    write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
+    assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
+    assert_eq!(
+        h.settle("m1").await.state,
+        STATE_RUNNING,
+        "the record of the image the spec does not name held the wake back"
+    );
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR))
+    );
+}
+
+// TEST_SCENARIO: the cache's directory can be moved under a sleeping machine, and the record then names a tree under the old root. When that entry lost its launch record, a boot would name it by its path and so clear the machine's kept root, so the image is fetched again into the current cache under the digest the machine recorded. An entry that still carries its record boots as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_fetches_its_recorded_digest_when_the_cache_moved() {
+    let h = Harness::new("cache-moved");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let old = h.dir.join("images-old");
+    fs::create_dir_all(&old).unwrap();
+    let moved = old.join(digest.replace(':', "_"));
+    fs::rename(digest_path(&h.dir.join("images"), &digest), &moved).unwrap();
+    locked(&h.fake.images).insert(
+        "m1".to_string(),
+        moved.join(ROOTFS_DIR).to_string_lossy().into_owned(),
+    );
+    fs::remove_file(moved.join(LAUNCH_FILE)).unwrap();
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR)),
+        "the wake booted the tree under the old cache instead of fetching its digest"
+    );
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest
+    );
+
+    h.server.put("m1", spec(false)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_dir_all(&moved).unwrap();
+    fs::rename(digest_path(&h.dir.join("images"), &digest), &moved).unwrap();
+    locked(&h.fake.images).insert(
+        "m1".to_string(),
+        moved.join(ROOTFS_DIR).to_string_lossy().into_owned(),
+    );
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(
+        h.fake.last_update().image,
+        None,
+        "a tree under the old cache that still carries its record was fetched again"
+    );
 }
 
 // TEST_SCENARIO: a new revision restarts the running machine in place — stop, update, start — keeping its disk. A spec that has not changed does nothing at all.

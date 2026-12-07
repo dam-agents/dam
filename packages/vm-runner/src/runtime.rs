@@ -23,6 +23,10 @@ pub trait Runtime: Send + Sync {
     }
     fn stop(&self, id: &str) -> anyhow::Result<()>;
     fn delete(&self, id: &str) -> anyhow::Result<()>;
+    // UNIT_BOUNDARY_DESCRIPTION: the path the machine's record names to boot, as the record holds it and without looking at what is there, or nothing when it names no path — a registry reference, or an image it has no record of. A spec that pins a digest is matched against this before any record beside the tree is read, since a record that cannot be read is no reason to boot an image the other one names.
+    fn image_path(&self, _id: &str) -> anyhow::Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
     // UNIT_BOUNDARY_DESCRIPTION: what a start would find at the tree the machine's record names to boot, or nothing when the record names no path at all — a registry reference, or an image it has no record of. `Whole` is a tree a start can boot. `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry: the tree is not one to boot, and the cache fetches that digest again, so the entry is never one to reuse. `Gone` is no tree at all, which makes the wake resolve the image again, since a tree relaid or evicted under a stopped machine would otherwise fail every start. A tree that cannot be looked up for another reason is an error, never gone.
     fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>>;
     // UNIT_BOUNDARY_DESCRIPTION: the directory the hypervisor keeps the machine's own files in — its sockets among them — or nothing for a runtime with none, which then has no Environment Link.

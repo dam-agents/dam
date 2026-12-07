@@ -55,6 +55,14 @@ pub(super) struct Fake {
 }
 
 impl Fake {
+    // UNIT_BOUNDARY_DESCRIPTION: the path a machine's record names, or nothing for a machine of a registry reference.
+    fn image_path_of(&self, id: &str) -> Option<PathBuf> {
+        locked(&self.images)
+            .get(id)
+            .map(PathBuf::from)
+            .filter(|image| image.is_absolute())
+    }
+
     pub(super) fn calls(&self) -> Vec<String> {
         locked(&self.calls).clone()
     }
@@ -248,14 +256,16 @@ impl Runtime for Fake {
         Ok(())
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: the path the record names, as the real runtime reads it from its own record.
+    fn image_path(&self, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(self.image_path_of(id))
+    }
+
     // UNIT_BOUNDARY_DESCRIPTION: what the real runtime answers from the record's path and the cache's layout: a path that is not there is gone, and a cache entry without its launch record is incomplete.
     fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
-        let Some(image) = locked(&self.images).get(id).map(PathBuf::from) else {
+        let Some(image) = self.image_path_of(id) else {
             return Ok(None);
         };
-        if !image.is_absolute() {
-            return Ok(None);
-        }
         match fs::metadata(&image) {
             Ok(_) => {
                 let Some((entry, digest)) = crate::cache::entry_of(&image, &self.image_dir)? else {

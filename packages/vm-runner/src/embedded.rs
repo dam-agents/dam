@@ -387,14 +387,16 @@ impl Runtime for Smolvm {
         })
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: the tree the machine's record names, read from the record alone.
+    fn image_path(&self, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(self
+            .record(id)?
+            .and_then(|record| record.image.as_deref().and_then(packed_layers_dir_for_ref)))
+    }
+
     // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. A cache entry is whole only with the launch record the cache publishes beside every entry it stages; the layout says which tree is an entry's, and never a file inside one, because an eviction renames the whole entry away. A record that cannot be read is an error, not a tree to fetch again: the disk is what fails, and fetching would not fix it.
     fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
-        let Some(tree) = self
-            .existing(id)?
-            .image
-            .as_deref()
-            .and_then(packed_layers_dir_for_ref)
-        else {
+        let Some(tree) = self.image_path(id)? else {
             return Ok(None);
         };
         match std::fs::metadata(&tree) {
