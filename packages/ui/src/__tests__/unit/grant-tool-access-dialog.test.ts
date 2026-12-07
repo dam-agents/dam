@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask always / Ask once / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
+// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask always / Ask once / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset, and a group counts how many of its tools have their own rule. A group's control is the default for its tools without their own rule: captioned "Default", "for tools without their own rule, such as tools the server adds later", and named "Default for tools that read" or "Default for tools that post or change". One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -165,7 +165,7 @@ describe("the Tool access dialog", () => {
     );
   });
 
-  // TEST_SCENARIO: one tool set apart from its group is marked as an exception with a reset; the closed group still names it, and reset makes it follow its group again.
+  // TEST_SCENARIO: one tool set apart from its group is marked as an exception with a reset; the closed group counts it, and reset makes it follow its group again.
   it("sets one tool as an exception", () => {
     open(READ_ONLY);
     pick("tool-rule-slack_add_reaction-rule", "allow");
@@ -179,7 +179,7 @@ describe("the Tool access dialog", () => {
     act(() => byTestId("tool-group-write-toggle")!.click());
     expect(byTestId("tool-rule-slack_add_reaction")).toBeNull();
     expect(byTestId("tool-group-write-exceptions")!.textContent).toBe(
-      "1 exception: slack_add_reaction allowed",
+      "1 of 3 has its own rule",
     );
 
     act(() => byTestId("tool-group-write-toggle")!.click());
@@ -272,7 +272,7 @@ describe("the Tool access dialog", () => {
     ]);
   });
 
-  // TEST_SCENARIO: GitHub's issue_write does several things through its arguments, so its row expands into close, reopen, assign, label, edit and create, each with the same Allow / Ask / Block control as a tool. An operation follows its tool until it gets its own rule, which makes it an exception that the closed group names; Save sends the rule of that operation alone, and the dialog opened on it shows the operations at once.
+  // TEST_SCENARIO: GitHub's issue_write does several things through its arguments, so its row expands into close, reopen, assign, label, edit and create, each with the same Allow / Ask / Block control as a tool. An operation follows its tool until it gets its own rule, which makes it an exception that the closed group counts as a tool with its own rule; Save sends the rule of that operation alone, and the dialog opened on it shows the operations at once.
   it("expands a tool into its operations, each with its own mode", async () => {
     const github = {
       ...SLACK,
@@ -331,7 +331,7 @@ describe("the Tool access dialog", () => {
     );
     act(() => byTestId("tool-group-write-toggle")!.click());
     expect(byTestId("tool-group-write-exceptions")!.textContent).toBe(
-      "2 exceptions: issue_write close blocked, issue_write label allowed",
+      "1 of 1 has its own rule",
     );
     await save();
     const saved = {
@@ -360,5 +360,25 @@ describe("the Tool access dialog", () => {
     expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
       true,
     );
+  });
+
+  // TEST_SCENARIO: each group's control says it is the default for the tools without their own rule: a visible "Default" caption with its secondary line, and an accessible name that includes it; no "Set by" line shows under a group.
+  it("captions each group's control", () => {
+    open(READ_ONLY);
+    for (const [group, title] of [
+      ["read", "tools that read"],
+      ["write", "tools that post or change"],
+    ] as const) {
+      expect(byTestId(`tool-group-${group}-rule-caption`)!.textContent).toBe(
+        "Default",
+      );
+      expect(byTestId(`tool-group-${group}-rule-hint`)!.textContent).toBe(
+        "for tools without their own rule, such as tools the server adds later",
+      );
+      expect(
+        byTestId(`tool-group-${group}-rule`)!.getAttribute("aria-label"),
+      ).toBe(`Default for ${title}`);
+    }
+    expect(document.body.textContent).not.toContain("Set by");
   });
 });

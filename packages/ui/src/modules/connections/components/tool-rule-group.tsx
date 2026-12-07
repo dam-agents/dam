@@ -1,13 +1,10 @@
 import type {
   GrantToolAccess,
   GrantToolAnswer,
-  GrantToolOrigin,
   ToolAnswerRule,
   ToolOperationNames,
-  ToolRule,
 } from "api-server-api";
 import { useState } from "react";
-import { match } from "ts-pattern";
 
 import { Badge } from "@/components/ui/badge";
 import { DisclosureToggle } from "@/components/ui/disclosure";
@@ -19,7 +16,6 @@ import {
   type ListedTools,
   operationsOf,
   shownAnswerOf,
-  shownOriginOf,
   TOOL_GROUP_TITLE,
   type ToolGroup,
   toolRuleOf,
@@ -31,27 +27,11 @@ import {
   withToolRule,
 } from "../lib/grant-tool-access.js";
 import { RememberedAnswer } from "./remembered-answer.js";
-import { ToolRuleOrigin } from "./tool-rule-origin.js";
 import { ToolRuleRow } from "./tool-rule-row.js";
 
-function exceptionWord(rule: ToolRule): string {
-  return match(rule)
-    .with("allow", () => "allowed")
-    .with("ask", () => "asks")
-    .with("ask_once", () => "asks once")
-    .with("block", () => "blocked")
-    .exhaustive();
-}
-
-function exceptionsLine(
-  exceptions: readonly { name: string; rule: ToolRule }[],
-): string | null {
-  if (exceptions.length === 0) return null;
-  const count = `${exceptions.length} ${exceptions.length === 1 ? "exception" : "exceptions"}`;
-  const named = exceptions
-    .map(({ name, rule }) => `${name} ${exceptionWord(rule)}`)
-    .join(", ");
-  return `${count}: ${named}`;
+function ownRulesLine(withOwn: number, of: number): string | null {
+  if (withOwn === 0) return null;
+  return `${withOwn} of ${of} ${withOwn === 1 ? "has its own rule" : "have their own rule"}`;
 }
 
 export interface ToolAnswers {
@@ -59,11 +39,6 @@ export interface ToolAnswers {
   saved: GrantToolAccess;
   pending: boolean;
   onAskAgain: (rule: ToolAnswerRule) => void;
-}
-
-export interface ToolOrigins {
-  origins: readonly GrantToolOrigin[];
-  saved: GrantToolAccess;
 }
 
 interface Props {
@@ -74,8 +49,8 @@ interface Props {
   onChange: (next: GrantToolAccess) => void;
   defaultOpen?: boolean;
   remembered?: ToolAnswers;
-  origins?: ToolOrigins;
   company?: CompanyRulesOfTools;
+  agentWide?: readonly ShownCompanyRule[];
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the company rules that cover the Agent on this Connection, by tool and operation (null for the whole tool), read-only. */
@@ -86,23 +61,18 @@ export type CompanyRulesOfTools = readonly (ShownCompanyRule & {
 
 function companyOf(
   company: CompanyRulesOfTools | undefined,
+  agentWide: readonly ShownCompanyRule[] | undefined,
   tool: string,
   operation: string | null,
 ): readonly ShownCompanyRule[] {
-  return (company ?? []).filter(
-    (rule) => rule.tool === tool && rule.operation === operation,
-  );
-}
-
-function originNode(
-  origins: ToolOrigins | undefined,
-  draft: GrantToolAccess,
-  rule: ToolAnswerRule,
-  testId: string,
-) {
-  if (!origins) return null;
-  const origin = shownOriginOf(origins.origins, origins.saved, draft, rule);
-  return origin ? <ToolRuleOrigin origin={origin} testId={testId} /> : null;
+  return [
+    ...(agentWide ?? []),
+    ...(company ?? []).filter(
+      (rule) =>
+        rule.tool === tool &&
+        (rule.operation === null || rule.operation === operation),
+    ),
+  ];
 }
 
 function answerNode(
@@ -130,7 +100,7 @@ function answerNode(
   ) : null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule and how many tools it holds, where each stored rule came from (from the description, or set by someone), with the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions, those of operations included. A tool that does several things through its arguments lists its operations under it, each with its own remembered answer. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A company rule that covers a tool or an operation shows under it, read-only, with what is in effect, and a group holding one opens at once.
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, with the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset. A tool that does several things through its arguments lists its operations under it, each with its own remembered answer. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
 export function ToolRuleGroup({
   group,
   access,
@@ -139,8 +109,8 @@ export function ToolRuleGroup({
   onChange,
   defaultOpen = false,
   remembered,
-  origins,
   company,
+  agentWide,
 }: Props) {
   const [open, setOpen] = useState(
     defaultOpen ||
@@ -154,19 +124,21 @@ export function ToolRuleGroup({
   const groupTools = toolsOfGroup(access, tools, group);
   const exceptions = exceptionsOf(access, group, tools, operations);
   const exceptionNames = new Set(exceptions.map((e) => e.name));
-  const line = exceptionsLine(exceptions);
+  const line = ownRulesLine(
+    groupTools.filter(
+      ({ name }) =>
+        exceptionNames.has(name) ||
+        operationsOf(access, name, tools, operations).some((o) => o.exception),
+    ).length,
+    groupTools.length,
+  );
+  const defaultLabel = `Default for ${title.charAt(0).toLowerCase()}${title.slice(1)}`;
   const groupAnswer = answerNode(
     remembered,
     access,
     { group },
     title,
     `tool-group-${group}-answer`,
-  );
-  const groupOrigin = originNode(
-    origins,
-    access,
-    { group },
-    `tool-group-${group}-origin`,
   );
   return (
     <div
@@ -195,17 +167,31 @@ export function ToolRuleGroup({
               {line}
             </p>
           )}
-          {groupOrigin && <div className="mt-0.5 pl-6">{groupOrigin}</div>}
           {groupAnswer && <div className="mt-0.5 pl-6">{groupAnswer}</div>}
         </div>
-        <ToolRuleControl
-          value={access[group]}
-          onChange={(rule) =>
-            onChange(withGroupRule(access, group, rule, tools))
-          }
-          label={title}
-          testId={`tool-group-${group}-rule`}
-        />
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <span
+            className="text-xs font-medium text-foreground"
+            data-testid={`tool-group-${group}-rule-caption`}
+          >
+            Default
+          </span>
+          <span
+            className="text-right text-xs text-muted-foreground"
+            data-testid={`tool-group-${group}-rule-hint`}
+          >
+            for tools without their own rule, such as tools the server adds
+            later
+          </span>
+          <ToolRuleControl
+            value={access[group]}
+            onChange={(rule) =>
+              onChange(withGroupRule(access, group, rule, tools))
+            }
+            label={defaultLabel}
+            testId={`tool-group-${group}-rule`}
+          />
+        </div>
       </div>
       {open && groupTools.length > 0 && (
         <ul className="divide-y divide-border-hairline border-t border-border-hairline px-3">
@@ -220,24 +206,13 @@ export function ToolRuleGroup({
                 onChange(withToolRule(access, name, rule, tools))
               }
               onReset={() => onChange(withoutException(access, name))}
-              origin={originNode(
-                origins,
-                access,
-                { tool: name },
-                `tool-rule-${name}-origin`,
-              )}
-              operationOrigin={(operation) =>
-                originNode(
-                  origins,
-                  access,
-                  { tool: name, operation },
-                  `tool-operation-${name}-${operation}-origin`,
-                )
-              }
-              company={companyOf(company, name, null)}
+              company={companyOf(company, agentWide, name, null)}
               operationCompany={(operation) =>
-                companyOf(company, name, operation)
+                companyOf(company, agentWide, name, operation)
               }
+              operationsOpen={(company ?? []).some(
+                (rule) => rule.tool === name && rule.operation !== null,
+              )}
               answer={
                 exceptionNames.has(name)
                   ? answerNode(

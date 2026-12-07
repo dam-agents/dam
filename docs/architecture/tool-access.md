@@ -11,8 +11,9 @@ The gateway enforces it on the Connection's MCP host; a policy in the api-server
 
 ### Tool rules
 
-A grant holds one rule for the read tools, one for every other tool, and any tool's or operation's own rule.
-A tool the server adds later follows the every-other-tool rule.
+A grant holds one rule for the read tools, one for every other tool, any tool with its own rule, and any operation with its own rule.
+A tool the server adds later follows the rule for every other tool.
+A group's rule is the default for its tools without their own rule, and the tool access dialog captions its control "Default", "for tools without their own rule, such as tools the server adds later", with how many of its tools have their own rule.
 
 Tool rules are stored in their own table, one per row, not on the grant or the Connection.
 A row names an Agent, a Connection, and a group of tools (the read tools, or every other tool) or one tool.
@@ -56,7 +57,8 @@ The tool access screen expands such a tool into its operations, each with a tool
 An Agent can have **Sentry** on, a switch in its General settings that an install with Sentry shows (Helm `apiServer.sentry`), under the name the install gives it.
 With it on, Sentry's onboarding watches the Agent and, whenever its description is set or changes, decides each tool and each operation of its MCP Connections from the description.
 It writes the result as tool rules whose origin is the description, one per tool or operation, each with the description's own words as its reason.
-The owner sees them in the same tool access dialog, marked "From the description" with those words, beside rules marked "Set by" the person who set them, and can change any of them.
+The owner sees them in the same tool access dialog and can change any of them.
+The dialog shows the Agent's description once, at the top, read-only, under "This agent's description", for reference; no row repeats its words or says who set its rule.
 
 The onboarding writes through an API of the api-server's own, `/internal/sentry`, served on a port the api-server's Service publishes and no ingress routes to, so it is reachable in the cluster only.
 Every request carries the install's service token as a bearer, or is refused.

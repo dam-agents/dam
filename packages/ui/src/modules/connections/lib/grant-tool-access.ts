@@ -2,7 +2,6 @@ import {
   type ConnectionTool,
   type GrantToolAccess,
   type GrantToolAnswer,
-  type GrantToolOrigin,
   operationNamesOf,
   type ToolAnswerRule,
   type ToolOperationNames,
@@ -70,18 +69,6 @@ export function shownAnswerOf(
   if (savedRuleOf(saved, rule) !== "ask_once") return null;
   if (savedRuleOf(draft, rule) !== "ask_once") return null;
   return answers.find((answer) => sameAnswerRule(answer.rule, rule)) ?? null;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: where the rule the dialog shows came from: the stored rule's origin, while the draft keeps the rule as saved. A draft that changes the rule hides it, since saving makes the rule the person's own; a rule the grant does not store has none.
-export function shownOriginOf(
-  origins: readonly GrantToolOrigin[],
-  saved: GrantToolAccess,
-  draft: GrantToolAccess,
-  rule: ToolAnswerRule,
-): GrantToolOrigin | null {
-  const before = savedRuleOf(saved, rule);
-  if (before === undefined || savedRuleOf(draft, rule) !== before) return null;
-  return origins.find((origin) => sameAnswerRule(origin.rule, rule)) ?? null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool's own rule, or undefined. It reads only the overrides' own keys, so a tool named like a built-in property of an object, such as `toString`, has no rule by accident.

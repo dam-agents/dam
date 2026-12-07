@@ -135,7 +135,6 @@ export function GrantedConnectionsPanel({
           connection={editingAccess}
           access={editedAccess}
           answers={grants?.get(editingAccess.id)?.toolAnswers}
-          origins={grants?.get(editingAccess.id)?.toolOrigins}
           onClose={() => setEditingAccess(null)}
         />
       )}

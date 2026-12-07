@@ -13,6 +13,7 @@ import { useAgents } from "../../agents/api/queries.js";
 export interface ConnectionHolder {
   id: string;
   name: string;
+  description?: string;
   toolAccess?: GrantToolAccess;
   toolAnswers?: GrantToolAnswer[];
   toolOrigins?: GrantToolOrigin[];
@@ -50,6 +51,7 @@ export function useConnectionHolders(): ConnectionHolders | null {
             {
               id: agent.id,
               name: agent.name,
+              ...(agent.description && { description: agent.description }),
               ...(toolAccess && { toolAccess }),
               ...(toolAnswers && { toolAnswers }),
               ...(toolOrigins && { toolOrigins }),

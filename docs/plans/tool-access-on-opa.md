@@ -135,9 +135,12 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 - **The UI** keeps the tool access screen and the approval card.
   A tool with operations expands into them; each rule shows its mode, its origin and, for Ask once, its remembered answer with "Ask again".
   The Operator page shows the company security policy and, read-only, the rules split from it.
-  The tool access screen shows, read-only, the company rules that cover the Agent: under the operation or tool a rule covers, unless that row is blocked anyway, or once at the top for a rule that covers the whole Agent.
-  Each shows a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here", with no mode control; the owner's own rule for the same operation stays beside it, captioned "Your rule", and stays editable.
-  Under it an "In effect" line takes the two together ("In effect: a tester, allowed", "In effect: blocked").
+  The tool access screen keeps its text short.
+  At the top it shows the Agent's description, read-only, for reference, and the company rules that cover the whole Agent, each with a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here".
+  A group's control is its tools' default, captioned "Default", "for tools without their own rule, such as tools the server adds later", and the group counts how many of its tools have their own rule ("26 of 28 have their own rule").
+  No row repeats the description's words or says who set its rule.
+  A tool or an operation a company rule covers, unless that row is blocked anyway, shows only a lock beside its control, with no mode control of its own; its tooltip gives the rule and what is in effect ("In effect: a tester, allowed", "In effect: blocked").
+  The owner's own rule stays beside it, named "Your rule for" the tool or operation, and stays editable.
 
 - **An owner can make a covered rule stricter, never looser, and back again.**
   On a tool or an operation a company rule covers, the owner may set any mode, in any order (Allow, Ask always, Ask once, Allow), and each save is taken, because each is at least as strict as the company rule.
