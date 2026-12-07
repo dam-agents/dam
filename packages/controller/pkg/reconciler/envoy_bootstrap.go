@@ -18,6 +18,7 @@ type ev = map[string]any
 const (
 	attributionAgentHeader = "x-platform-agent-id"
 	sessionRefHeader       = "x-platform-session-ref"
+	sessionTokenHeader     = "x-platform-session-token"
 
 	// UNIT_BOUNDARY_DESCRIPTION: the path prefix on the gateway's own address that takes an agent's OTLP export over plain HTTP, with no CONNECT. Claude Code sends its three OTLP exporters through one proxy agent that holds one socket, and requests that start together wait behind each other until the export times out, so most of its log records, the per-call spend, never arrive. A request to the gateway's address with no proxy uses a plain agent instead. The prefix is stripped before the collector, and the Claude Code image reads this same literal in model-gateway.sh.
 	gatewayOTLPPathPrefix = "/__platform_otlp/"
@@ -504,9 +505,9 @@ func leafTLSContext(p bootstrapParams) ev {
 	}
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a chain removes before a request goes upstream: the gateway's own Connection marker and the Model Router's stamps, and the Session reference every MCP entry of the runtime carries. The ext_authz check reads the reference to decide the call for the people of its Session; the server the Connection names never sees it. The outer listener keeps it, since the platform's own MCP server, reached through it, reads it. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a chain removes before a request goes upstream: the gateway's own Connection marker and the Model Router's stamps, the Session token every Connection's MCP entry of the runtime carries, and the Session reference, which a Connection's entry no longer carries but a call may still claim. The ext_authz check reads the token to decide the call for the people of its Session; the server the Connection names never sees either. The outer listener keeps the reference, since the platform's own MCP server, reached through it, reads it. */
 func chainHeadersToRemove(p bootstrapParams) []any {
-	headers := []any{connectionAddressHeader, sessionStampHeader, harnessStampHeader, callStampHeader, sessionRefHeader}
+	headers := []any{connectionAddressHeader, sessionStampHeader, harnessStampHeader, callStampHeader, sessionRefHeader, sessionTokenHeader}
 	if p.HarnessGuardAgent != "" {
 		headers = append(headers, harnessGuardHeader)
 	}

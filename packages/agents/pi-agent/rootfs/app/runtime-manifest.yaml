@@ -48,16 +48,18 @@ drivers:
   # built-in tool. Every entry gets it, user Connections included. The cost is
   # context size, and Pi's first prompt waits up to 10 s for a `direct` server
   # to connect.
-  # Pi's ACP adapter takes no HTTP MCP servers, so the session ref a
-  # session/new or session/load carries reaches Pi as PLATFORM_SESSION_REF,
-  # set per pi process by pi-acp-patch.mjs, and Pi interpolates it into the
-  # platform entry's header.
+  # Pi's ACP adapter takes no HTTP MCP servers, so the session ref and the
+  # session token a session/new or session/load carries reach Pi as
+  # PLATFORM_SESSION_REF and PLATFORM_SESSION_TOKEN, set per pi process by
+  # pi-acp-patch.mjs, and Pi interpolates them into the headers: the ref into
+  # the platform entry's, the token into every Connection entry's.
   mcp-entry:
     path: "$HOME/.pi/agent/mcp.json"
     keyPath: mcpServers
     extraFields:
       exposure: direct
     sessionRef: "${PLATFORM_SESSION_REF}"
+    sessionToken: "${PLATFORM_SESSION_TOKEN}"
     # A Connection's entry waits for a request as long as the gateway holds a
     # tool call for the owner's approval; Pi's own default is 60s.
     toolTimeout: { key: timeout, unit: seconds }

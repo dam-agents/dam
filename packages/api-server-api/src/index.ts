@@ -870,6 +870,7 @@ export {
   sessionSendMessageInputSchema,
 } from "./modules/sessions/schemas.js";
 export type { SessionDirectoryService } from "./modules/session-directory/types.js";
+export type { SessionTokenIssuer } from "./modules/session-tokens/types.js";
 
 export type {
   LocalSkill,

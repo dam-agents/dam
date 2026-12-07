@@ -1,5 +1,5 @@
 import * as grpc from "@grpc/grpc-js";
-import { SESSION_REF_HEADER } from "agent-runtime-api";
+import { SESSION_TOKEN_HEADER } from "agent-runtime-api";
 import { match } from "ts-pattern";
 import type {
   ExtAuthzDecision,
@@ -150,7 +150,7 @@ export async function startExtAuthzGrpcApp(
           connectionId:
             httpReq?.headers[CONNECTION_EGRESS_ADDRESS_HEADER] ?? null,
           tlsHost: sni ? stripPort(sni) : null,
-          sessionRef: httpReq?.headers[SESSION_REF_HEADER]?.trim() || null,
+          sessionToken: httpReq?.headers[SESSION_TOKEN_HEADER]?.trim() || null,
           signal: cancelled.signal,
           spendCall: spend && {
             callId: spend.callId,

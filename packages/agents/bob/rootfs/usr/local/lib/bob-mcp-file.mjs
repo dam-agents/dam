@@ -5,8 +5,8 @@
  * `bob acp` that file entry would shadow the session's own copy, the one that
  * carries the session ref, and every platform tool call would name no
  * session. The same holds for every Connection's entry the driver writes,
- * which a session also carries with its ref, so the gateway can decide its
- * tool calls for the people of that session. Loaded into `bob acp` alone,
+ * which a session also carries with its session token, so the gateway can
+ * decide its tool calls for the people of that session. Loaded into `bob acp` alone,
  * this preload drops the platform entry, and every entry the driver last
  * wrote (its state file names them), from what Bob reads out of that one
  * file and puts them back into what Bob writes to it, so the file stays

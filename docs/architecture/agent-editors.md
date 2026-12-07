@@ -77,7 +77,7 @@ The relay also records whom each Agent acts for right now in each of its Session
 A prompt the relay stamps opens a turn for its Sender, a steer, queue edit or rewrite adds its Sender to the open turns of its Session, and the prompt's response closes the turn.
 A turn whose end the relay never sees expires after 15 minutes.
 Each person is recorded with their Keycloak username and the realm roles of the sign-in that opened the socket.
-The record is kept per Session, so a tool call is decided for the people of the Session that made it, and per api-server replica, in memory.
+The record is kept per Session, so a tool call is decided for the people of the Session that made it, which the call names by the Session token the api-server signed for it, and per api-server replica, in memory.
 
 The chat marks a change of Sender with a divider that names the person, or "You".
 A parent is named by its name, or "An agent" to a viewer who does not list it.

@@ -464,6 +464,8 @@ const {
   warmHistory,
   replayLogs,
 } = composeAcp({
+  issueSessionToken: async (ref) =>
+    (await harnessClient.sessionTokens.v1.issue.mutate({ ref })).token,
   command: config.PLATFORM_DEV
     ? ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
     : ["/usr/local/bin/harness-chat"],

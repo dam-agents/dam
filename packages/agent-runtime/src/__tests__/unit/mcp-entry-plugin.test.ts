@@ -98,13 +98,15 @@ describe("mcp-entry plugin", () => {
 
   /**
    * TEST_SCENARIO: Pi takes no MCP servers through ACP, so the session ref
-   * reaches it only as a header in its own file, written as the variable each
-   * pi process is started with. Every entry carries it, after its own
-   * headers: the platform server tells Sessions apart by it, and the
-   * gateway's check decides a Connection's tool call for the people of that
-   * Session, then removes it before the call goes upstream.
+   * and token reach it only as headers in its own file, each written as the
+   * variable each pi process is started with, after the entry's own headers.
+   * The platform's entry carries the ref, by which the platform server tells
+   * Sessions apart; a Connection's entry carries the token and never the ref,
+   * so the gateway's check decides its tool call for the people of the
+   * Session the api-server signed it for, then removes it before the call
+   * goes upstream. A session header a contribution names itself is replaced.
    */
-  it("adds the session-ref header to every entry, after its own headers", async () => {
+  it("adds the ref to the platform entry and the token to every Connection's", async () => {
     const heard: unknown[] = [];
     await createMcpEntryPlugin({ onEntries: (e) => heard.push(e) }).bind!(
       "mcp-entry",
@@ -113,6 +115,7 @@ describe("mcp-entry plugin", () => {
         path: "$HOME/.bob/settings/mcp.json",
         keyPath: "mcpServers",
         sessionRef: "${PLATFORM_SESSION_REF}",
+        sessionToken: "${PLATFORM_SESSION_TOKEN}",
       },
     )(
       [
@@ -123,6 +126,12 @@ describe("mcp-entry plugin", () => {
           headers: { "X-A": "1" },
         },
         entry("linear", "https://mcp.linear.app/mcp"),
+        {
+          kind: "mcp-entry",
+          name: "github",
+          url: "https://api.githubcopilot.com/mcp",
+          headers: { "X-Platform-Session-Ref": "forged" },
+        },
       ],
       ctx,
     );
@@ -138,7 +147,12 @@ describe("mcp-entry plugin", () => {
       linear: {
         type: "http",
         url: "https://mcp.linear.app/mcp",
-        headers: { "x-platform-session-ref": "${PLATFORM_SESSION_REF}" },
+        headers: { "x-platform-session-token": "${PLATFORM_SESSION_TOKEN}" },
+      },
+      github: {
+        type: "http",
+        url: "https://api.githubcopilot.com/mcp",
+        headers: { "x-platform-session-token": "${PLATFORM_SESSION_TOKEN}" },
       },
     });
     expect(heard).toEqual([
@@ -149,12 +163,17 @@ describe("mcp-entry plugin", () => {
           headers: { "X-A": "1" },
         },
         { name: "linear", url: "https://mcp.linear.app/mcp" },
+        {
+          name: "github",
+          url: "https://api.githubcopilot.com/mcp",
+          headers: { "X-Platform-Session-Ref": "forged" },
+        },
       ],
     ]);
   });
 
-  // TEST_SCENARIO: a harness without a `sessionRef` binding gets the ref through the session/new of each Session instead, so the file's entries carry none.
-  it("writes no session-ref header without a sessionRef binding", async () => {
+  // TEST_SCENARIO: a harness without `sessionRef` and `sessionToken` bindings gets the ref and the token through the session/new of each Session instead, so the file's entries carry neither.
+  it("writes no session header without session bindings", async () => {
     await bind({})([entry("linear", "https://mcp.linear.app/mcp")], ctx);
     expect(readConfig(".bob/settings/mcp.json").mcpServers.linear).toEqual({
       type: "http",
