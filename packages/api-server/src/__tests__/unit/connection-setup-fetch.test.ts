@@ -1,12 +1,15 @@
 // TEST_OVERVIEW: Integration setup talks to the addresses a person and a provider name. By default the api-server refuses a loopback, link-local, no-host, private or cluster address before it opens a connection, and a name it could not read in time, and it answers a redirect with an error instead of a second request, so the setup reaches the address it names and no other. The install's switch allows the private and cluster half for an install whose service sits in its own network.
+import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { probeClusterCa } from "../../modules/connections/infrastructure/cluster-ca-probe.js";
+import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
 import {
   discoverMcpAuth,
   registerOAuthClient,
 } from "../../modules/connections/infrastructure/mcp-discovery.js";
+import { createMcpToolLister } from "../../modules/connections/infrastructure/mcp-tool-lister.js";
 import {
   configureOutboundTransport,
   outboundFetch,
@@ -18,6 +21,7 @@ import {
 } from "../../modules/connections/infrastructure/refused-target.js";
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
+import { createS3CredentialProbe } from "../../modules/connections/infrastructure/s3-credential-probe.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 
 const outsideTransport = vi.fn(() => {
@@ -501,5 +505,261 @@ describe("a refusal the setup states itself", () => {
     expect(failure).toBeInstanceOf(RefusedTarget);
     expect((failure as Error).message).toContain("304");
     expect((failure as Error).message).not.toContain("redirect");
+  });
+});
+
+describe("MCP tool listing", () => {
+  // TEST_SCENARIO: listing tools on a private MCP endpoint with the switch off is refused before any socket opens, so the stored credential is never sent there.
+  it("refuses a private target without sending the credential", async () => {
+    const { asked } = stubFetch(ok);
+
+    const outcome = await createMcpToolLister().list(
+      new URL("http://10.0.0.5:8080/mcp"),
+      { Authorization: "Bearer secret-token" },
+    );
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: expect.stringContaining("private network"),
+    });
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an MCP endpoint answering with a redirect is refused instead of followed, so the credential never goes to a second origin.
+  it("refuses a redirect instead of following it", async () => {
+    const { asked } = stubFetch(() => redirect("https://203.0.113.11/mcp"));
+
+    const outcome = await createMcpToolLister().list(
+      new URL("https://203.0.113.9/mcp"),
+      { Authorization: "Bearer secret-token" },
+    );
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: expect.stringContaining("redirect"),
+    });
+    expect(asked).toEqual(["https://203.0.113.9/mcp"]);
+  });
+
+  // TEST_SCENARIO: an MCP host that answers public for the preflight check and loopback when the socket opens is refused at connect time without sending anything.
+  it("refuses a name that resolves to loopback at socket connect time", async () => {
+    const served: string[] = [];
+    const server = createServer((req, res) => {
+      served.push(req.url ?? "");
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    let reads = 0;
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [
+        reads++ === 0
+          ? { address: "203.0.113.9", family: 4 }
+          : { address: "127.0.0.1", family: 4 },
+      ],
+    });
+
+    try {
+      const outcome = await createMcpToolLister().list(
+        new URL(`http://mcp.example:${port}/mcp`),
+        { Authorization: "Bearer secret-token" },
+      );
+
+      expect(outcome).toEqual({
+        ok: false,
+        reason: expect.stringContaining("loopback"),
+      });
+      expect(served).toEqual([]);
+      expect(reads).toBe(2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("S3 credential probe", () => {
+  // TEST_SCENARIO: an S3 endpoint pointing at loopback or a private network is refused before any socket opens, so no SigV4 request leaves the api-server.
+  it("refuses loopback and private endpoints before opening a socket", async () => {
+    const served: string[] = [];
+    const server = createServer((req, res) => {
+      served.push(req.url ?? "");
+      res.end("");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+
+    try {
+      const loopback = await createS3CredentialProbe().probe({
+        endpoint: `http://127.0.0.1:${port}`,
+        region: "us-east-1",
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "secret",
+      });
+      expect(loopback).toEqual({
+        ok: false,
+        reason: "unreachable",
+        detail: expect.stringContaining("loopback"),
+      });
+      expect(served).toEqual([]);
+
+      const priv = await createS3CredentialProbe().probe({
+        endpoint: "http://10.0.0.5:9000",
+        region: "us-east-1",
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "secret",
+      });
+      expect(priv).toEqual({
+        ok: false,
+        reason: "unreachable",
+        detail: expect.stringContaining("private network"),
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  // TEST_SCENARIO: an S3 endpoint carrying embedded URL credentials is refused without repeating them.
+  it("refuses an endpoint carrying credentials", async () => {
+    const outcome = await createS3CredentialProbe().probe({
+      endpoint: "https://user:secret-pw@203.0.113.9:9000",
+      region: "us-east-1",
+      accessKeyId: "AKIAEXAMPLE",
+      secretAccessKey: "secret",
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: "unreachable",
+      detail: expect.stringContaining("credential"),
+    });
+    if (!outcome.ok) expect(outcome.detail).not.toContain("secret-pw");
+  });
+
+  // TEST_SCENARIO: an S3 endpoint hostname that answers public for the preflight check and loopback when the SDK opens the socket is refused by the agent's lookup before anything is sent.
+  it("refuses a name that resolves to loopback at socket connect time", async () => {
+    const served: string[] = [];
+    const server = createServer((req, res) => {
+      served.push(req.url ?? "");
+      res.end("");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as AddressInfo).port;
+    let reads = 0;
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [
+        reads++ === 0
+          ? { address: "203.0.113.9", family: 4 }
+          : { address: "127.0.0.1", family: 4 },
+      ],
+    });
+
+    try {
+      const outcome = await createS3CredentialProbe().probe({
+        endpoint: `http://s3.example:${port}`,
+        region: "us-east-1",
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "secret",
+      });
+
+      expect(outcome).toEqual({
+        ok: false,
+        reason: "unreachable",
+        detail: expect.stringContaining("loopback"),
+      });
+      expect(served).toEqual([]);
+      expect(reads).toBe(2);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("GitHub App engine outbound guard", () => {
+  const { privateKey: privateKeyPem } = crypto.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+
+  // TEST_SCENARIO: Enterprise installation token minting and installation reads route through the guarded transport by default, refusing private hosts when the switch is off.
+  it("refuses private GitHub Enterprise hosts on mint and installation reads", async () => {
+    const { asked } = stubFetch(ok);
+    const gh = createGitHubAppEngine();
+
+    await expect(
+      gh.mintInstallationToken({
+        id: "conn-1",
+        appId: "123",
+        installationId: "456",
+        privateKeyPem,
+        apiBaseUrl: "https://10.0.0.5/api/v3",
+      }),
+    ).rejects.toThrow(/private network/);
+
+    await expect(
+      gh.readInstallation({
+        id: "conn-1",
+        appId: "123",
+        installationId: "456",
+        privateKeyPem,
+        apiBaseUrl: "https://10.0.0.5/api/v3",
+      }),
+    ).rejects.toThrow(/private network/);
+
+    expect(asked).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the installation-token POST carries the signed app JWT, so a redirect is refused and the address it names is never called.
+  it("refuses a redirect on the installation-token POST", async () => {
+    const { asked } = stubFetch(() =>
+      redirect("https://203.0.113.11/access_tokens"),
+    );
+    const gh = createGitHubAppEngine();
+
+    await expect(
+      gh.mintInstallationToken({
+        id: "conn-1",
+        appId: "123",
+        installationId: "456",
+        privateKeyPem,
+        apiBaseUrl: "https://203.0.113.9/api/v3",
+      }),
+    ).rejects.toThrow(/redirect/);
+
+    expect(asked).toEqual([
+      "https://203.0.113.9/api/v3/app/installations/456/access_tokens",
+    ]);
+  });
+
+  // TEST_SCENARIO: even with a custom fetchImpl, the installation-token POST explicitly sets redirect: "error" so the signed app JWT is never forwarded.
+  it("passes redirect: error on the installation-token POST", async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    const gh = createGitHubAppEngine({
+      fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        inits.push(init);
+        return new Response(JSON.stringify({ token: "ghs_test" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+
+    await gh.mintInstallationToken({
+      id: "conn-1",
+      appId: "123",
+      installationId: "456",
+      privateKeyPem,
+      apiBaseUrl: "https://api.github.com",
+    });
+
+    expect(inits[0]?.redirect).toBe("error");
   });
 });
