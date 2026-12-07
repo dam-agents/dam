@@ -69,7 +69,10 @@ Turning Sentry off leaves the rules from the description in place; they no longe
 
 A rule a person set always wins: a write from the description skips any scope that holds a rule a person set, or one copied from the release before, and never deletes it.
 A write rewrites only the rules from the description: one it keeps with the same mode stays, with its remembered answer, even when only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted.
-A grant that followed its Connection's tool mode first takes the mode's rules for the read tools and every other tool, so every tool the description does not name is decided as before.
+A write from the description also sets both group rules, the read tools and every other tool, to ask once, from the description, with the reason "Not named by this agent's description: asked once.".
+So on an Agent with Sentry on, a tool the description does not name, a tool the server adds later included, asks once and then follows its remembered answer.
+A group rule a person set, or one copied from the release before, wins and is never overwritten; a new grant's starting access counts as its owner's, so only a grant with no rule of its own, such as one whose Connection's tool mode was just set, takes the description's group rules.
+An unchanged group rule keeps its row and its remembered answer when the description is written again, like any other unchanged rule.
 A person's save of the tool access keeps the rules from the description it leaves as they were, also one the save drops because it equals its group's or its tool's rule; a rule the save changes becomes that person's.
 
 ### At the gateway

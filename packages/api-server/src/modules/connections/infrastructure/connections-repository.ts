@@ -75,7 +75,7 @@ export interface GrantToolRuleOriginRow {
   readonly updatedAt: Date;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what one write of a grant's rules from its Agent's description did: the rules it wrote anew, the rules whose words it changed in place (mode and remembered answer kept), the rules it left as they were, the description rules it deleted, and the rules it skipped because a person set, or the release before copied, a rule of the same scope, which a description never overrides. `filled` says the grant had no rule of its own, so its group rules were first filled in from its Connection's tool mode. */
+/* UNIT_BOUNDARY_DESCRIPTION: what one write of a grant's rules from its Agent's description did: the rules it wrote anew, the rules whose words it changed in place (mode and remembered answer kept), the rules it left as they were, the description rules it deleted, and the rules it skipped because a person set, or the release before copied, a rule of the same scope, which a description never overrides. `filled` says the grant had no rule of its own, so it followed its Connection's tool mode until the description's Ask once group rules replaced it. */
 export interface DescriptionRulesWrite {
   readonly written: number;
   readonly reworded: number;
@@ -193,12 +193,12 @@ export interface ConnectionsRepository {
     agentId: string,
     channels: readonly string[] | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. A grant with no rule of its own first takes the group rules of `baseline`, its Connection's tool mode, as set by `baselineBy`, so it decides every other tool as it did. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's Ask once unless a person set them, so a tool the description does not name asks once. */
   writeDescriptionToolRules(
     connectionId: string,
     agentId: string,
     rules: readonly DescriptionToolRule[],
-    opts: { actor: string; baseline: GrantToolAccess; baselineBy: string },
+    opts: { actor: string },
   ): Promise<DescriptionRulesWrite | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: where each tool rule of one Agent's grants came from. */
   listToolRuleOrigins(agentId: string): Promise<GrantToolRuleOriginRow[]>;
@@ -936,14 +936,6 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         const stored = await lockedGrantRows(tx, connectionId, agentId);
         if (stored === null) return null;
         const filled = stored.length === 0;
-        if (filled)
-          await insertToolRules(
-            tx,
-            { connectionId, agentId, actor: opts.baselineBy },
-            rowsOfAccess({ ...opts.baseline, overrides: {} }).filter(
-              (row) => row.toolGroup !== null,
-            ),
-          );
         const rewrite = descriptionRewriteOf(stored, rules);
         if (rewrite.deleted.length > 0)
           await tx.delete(toolRulesTable).where(

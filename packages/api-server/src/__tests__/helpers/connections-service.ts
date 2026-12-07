@@ -423,28 +423,9 @@ export function serviceHarness(opts: {
       writeDescriptionToolRules: async (c, a, rules, opts) => {
         const key = grantKey(c, a);
         if (!grants.has(key)) return null;
-        let stored = storedRowsOf(key);
+        const stored = storedRowsOf(key);
         const filled = stored.length === 0;
         const origins = new Map(grantOrigins.get(key) ?? []);
-        if (filled) {
-          stored = rowsOfAccess({ ...opts.baseline, overrides: {} })
-            .filter((row) => row.toolGroup !== null)
-            .map((row) => ({
-              ...row,
-              id: scopeKeyOf(row),
-              origin: "user" as const,
-              reason: null,
-              updatedBy: opts.baselineBy,
-              updatedAt: new Date(),
-            }));
-          for (const row of stored)
-            origins.set(row.id, {
-              origin: "user",
-              reason: null,
-              updatedBy: opts.baselineBy,
-              updatedAt: row.updatedAt,
-            });
-        }
         const rewrite = descriptionRewriteOf(stored, rules);
         const gone = new Set(rewrite.deleted.map((row) => row.id));
         dropAnswersOf(key, gone);

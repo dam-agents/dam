@@ -183,7 +183,11 @@ export function effectiveModeOf(
   return MODE_OF_RULE[own ?? ruleOfTool(access, readTools, row.tool)];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
+/* UNIT_BOUNDARY_DESCRIPTION: the reason of the two group rules a write from the description sets, so a tool the description does not name, or one the server adds later, asks once. */
+export const UNNAMED_TOOLS_REASON =
+  "Not named by this agent's description: asked once.";
+
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, are Ask once from the description, so a tool the description does not name asks once. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins, a group rule included; only skipped rules of a tool or an operation are listed. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
 export function descriptionRewriteOf<
   R extends ToolRuleRow & {
     readonly id: string;
@@ -204,15 +208,24 @@ export function descriptionRewriteOf<
     readonly origin: ToolRuleOrigin;
   }[];
 } {
-  const scoped = rules.map(
-    (rule): ToolRuleRow & { readonly reason: string } => ({
+  const scoped = [
+    ...(["read", "other"] as const).map(
+      (toolGroup): ToolRuleRow & { readonly reason: string } => ({
+        toolGroup,
+        tool: null,
+        operation: null,
+        mode: "ask_once",
+        reason: UNNAMED_TOOLS_REASON,
+      }),
+    ),
+    ...rules.map((rule): ToolRuleRow & { readonly reason: string } => ({
       toolGroup: null,
       tool: rule.tool,
       operation: rule.operation,
       mode: rule.mode,
       reason: rule.reason,
-    }),
-  );
+    })),
+  ];
   const skipped: {
     tool: string;
     operation: string | null;
@@ -222,9 +235,9 @@ export function descriptionRewriteOf<
     const owned = stored.find(
       (old) => old.origin !== "description" && sameScope(old, row),
     );
-    if (owned)
+    if (owned && row.tool !== null)
       skipped.push({
-        tool: row.tool!,
+        tool: row.tool,
         operation: row.operation,
         origin: owned.origin,
       });

@@ -5023,8 +5023,7 @@ export function createConnectionsService(deps: {
       { connection: conn, toolAccess: held.toolAccess, channels: null },
       template,
     );
-    if (input.rules.some((rule) => rule.mode !== "allow"))
-      await restampBeforeLimiting(conn.id);
+    await restampBeforeLimiting(conn.id);
     const answeredBefore = (
       await deps.repo.listToolAnswers(input.agentId)
     ).filter((answer) => answer.connectionId === conn.id);
@@ -5032,11 +5031,7 @@ export function createConnectionsService(deps: {
       conn.id,
       input.agentId,
       input.rules,
-      {
-        actor: DESCRIPTION_RULES_ACTOR,
-        baseline: before,
-        baselineBy: deps.ownerId,
-      },
+      { actor: DESCRIPTION_RULES_ACTOR },
     );
     if (!written) throw notGranted();
     const answeredAfter = new Set(
