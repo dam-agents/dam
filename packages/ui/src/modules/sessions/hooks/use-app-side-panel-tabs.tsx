@@ -2,8 +2,8 @@ import { useAttention } from "../../home/api/queries.js";
 import { useDefaultModelNotices } from "../../home/hooks/use-default-model-notices.js";
 import { useOutageAlerts } from "../../home/hooks/use-outage-alerts.js";
 import { useOwnerQuestionNotices } from "../../home/hooks/use-owner-question-notices.js";
+import { useSecurityCheckNotices } from "../../home/hooks/use-security-check-notices.js";
 import { useWaitingApprovals } from "../../home/hooks/use-waiting-approvals.js";
-import { useSecurityCheckNotices } from "../../security-checks/hooks/use-security-check-notices.js";
 import type { SidePanelTabProps } from "../components/side-panel-bar.js";
 
 export function useAppSidePanelTabs(): Pick<SidePanelTabProps, "badges"> {

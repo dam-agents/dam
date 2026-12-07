@@ -2,12 +2,12 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { SectionLabel } from "@/components/ui/section-label";
 
 import { getBrand } from "../../../brand.js";
-import { useAssistantState } from "../../assistants/api/assistant-state.js";
 import { useFeatures } from "../../features/api/queries.js";
+import { useAssistantState } from "../api/assistant-state.js";
 import {
   useSecurityCheckLevel,
   useSetSecurityCheckLevel,
-} from "../api/queries.js";
+} from "../api/security-check.js";
 import {
   securityCheckLevelIntro,
   securityCheckLevelOptions,
