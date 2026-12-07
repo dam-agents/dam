@@ -9,6 +9,7 @@ import {
 import { err, ok, type Result } from "../../../result.js";
 import {
   connectRun,
+  initializeAcp,
   type RunConnection,
 } from "../infrastructure/acp-run-connection.js";
 import {
@@ -202,11 +203,7 @@ export function createSessionShowService(
         return err({ kind: "session-failed" as const, reason });
       };
 
-      const init = await conn.request("initialize", {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: { name: "platform-cli-session-show", version: "1.0.0" },
-      });
+      const init = await initializeAcp(conn, "platform-cli-session-show");
       if (!init.ok) return fail(init.error.message);
 
       const listed = await conn.request("session/list", { cwd: "." });
