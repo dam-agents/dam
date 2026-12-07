@@ -387,9 +387,6 @@ importers:
 
   packages/cli:
     devDependencies:
-      '@agentclientprotocol/sdk':
-        specifier: ^2.9.1
-        version: 2.9.1(zod@4.6.7)
       '@clack/prompts':
         specifier: 1.9.0
         version: 1.9.0
@@ -617,9 +614,6 @@ importers:
       '@ibm/plex':
         specifier: ^6.4.1
         version: 6.4.1
-      class-variance-authority:
-        specifier: ^0.7.1
-        version: 0.7.1
       clsx:
         specifier: ^2.1.1
         version: 2.1.1

@@ -123,7 +123,7 @@ function DmPane({ step }: { step: number }) {
         </Reveal>
 
         {}
-        <TypingDots visible={step === 1} keyframeName="dmDots" />
+        <TypingDots visible={step === 1} />
 
         {}
         <Reveal visible={step >= 2}>

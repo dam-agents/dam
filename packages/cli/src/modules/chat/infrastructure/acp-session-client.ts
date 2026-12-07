@@ -1,14 +1,12 @@
-import {
-  client,
-  type AnyMessage,
-  type ClientConnection,
-  type Stream,
-} from "@agentclientprotocol/sdk";
 import { SessionMode, SessionType, type SessionView } from "api-server-api";
-import { WebSocket } from "ws";
 
-import { wsClientOptions } from "../../shared/ws-proxy.js";
 import { wsUrl } from "../../shared/ws-url.js";
+import {
+  connectRun,
+  initializeAcp,
+  type RpcOutcome,
+  type RunConnection,
+} from "./acp-run-connection.js";
 
 const TIMEOUT_MS = 120_000;
 
@@ -30,41 +28,6 @@ export interface ListedSession {
   title?: string | null;
   updatedAt?: string | null;
   _meta?: { platform?: PlatformMeta };
-}
-
-function wsStream(url: string): Promise<{ stream: Stream; ws: WebSocket }> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, wsClientOptions(url));
-    ws.on("open", () => {
-      const readable = new ReadableStream<AnyMessage>({
-        start(controller) {
-          ws.on("message", (data) =>
-            controller.enqueue(JSON.parse(data.toString())),
-          );
-          ws.on("close", () => {
-            try {
-              controller.close();
-            } catch {}
-          });
-          ws.on("error", (e) => {
-            try {
-              controller.error(e);
-            } catch {}
-          });
-        },
-      });
-      const writable = new WritableStream<AnyMessage>({
-        write(chunk) {
-          ws.send(JSON.stringify(chunk));
-        },
-        close() {
-          ws.close();
-        },
-      });
-      resolve({ stream: { readable, writable }, ws });
-    });
-    ws.on("error", reject);
-  });
 }
 
 export function acpUrl(host: string, agentId: string, token: string): string {
@@ -95,58 +58,61 @@ export function toSessionView(agentId: string, s: ListedSession): SessionView {
 
 async function withConnection<T>(
   url: string,
-  fn: (conn: ClientConnection) => Promise<T>,
+  timeoutMs: number,
+  fn: (
+    request: (method: string, params: unknown) => Promise<unknown>,
+  ) => Promise<T>,
 ): Promise<T> {
-  const { stream, ws } = await wsStream(url);
-
-  const ac = new AbortController();
-  let timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let conn: RunConnection | undefined;
+  let rejectOnTimeout: ((err: Error) => void) | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    rejectOnTimeout = reject;
+  });
   const resetTimeout = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
+    timer = setTimeout(() => {
+      rejectOnTimeout?.(
+        new Error(
+          `ACP connection timed out after ${timeoutMs / 1000}s of inactivity`,
+        ),
+      );
+      conn?.close();
+    }, timeoutMs);
   };
 
-  const connection = client()
-    .onRequest("session/request_permission", () => new Promise<never>(() => {}))
-    .onNotification("session/update", () => {
-      resetTimeout();
-    })
-    .onRequest("fs/write_text_file", () => ({}))
-    .onRequest("fs/read_text_file", () => ({ content: "" }))
-    .connect(stream);
+  conn = await connectRun({
+    url,
+    onPermissionRequest: () => {},
+    onNotification: (method) => {
+      if (method === "session/update") resetTimeout();
+    },
+  });
+  resetTimeout();
 
-  const cleanup = () => {
-    clearTimeout(timer);
-    if (
-      ws.readyState === WebSocket.OPEN ||
-      ws.readyState === WebSocket.CONNECTING
-    )
-      ws.close();
+  const unwrap = (outcome: RpcOutcome): unknown => {
+    if (outcome.ok) return outcome.result;
+    throw new Error(
+      outcome.error.code === -32000 &&
+        outcome.error.message === "connection closed"
+        ? "ACP connection closed"
+        : outcome.error.message,
+    );
   };
 
   try {
-    ac.signal.addEventListener("abort", cleanup, { once: true });
-    await connection.agent.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: {},
-      clientInfo: { name: "platform-cli-sessions", version: "1.0.0" },
-    });
     return await Promise.race([
-      fn(connection),
-      new Promise<never>((_, reject) => {
-        const fail = () =>
-          reject(
-            new Error(
-              `ACP connection timed out after ${TIMEOUT_MS / 1000}s of inactivity`,
-            ),
-          );
-        if (ac.signal.aborted) fail();
-        else ac.signal.addEventListener("abort", fail, { once: true });
-      }),
+      (async () => {
+        unwrap(await initializeAcp(conn, "platform-cli-sessions"));
+        return await fn((method, params) =>
+          conn.request(method, params).then(unwrap),
+        );
+      })(),
+      timedOut,
     ]);
   } finally {
-    ac.signal.removeEventListener("abort", cleanup);
-    cleanup();
+    clearTimeout(timer);
+    conn.close();
   }
 }
 
@@ -158,27 +124,39 @@ export interface AcpSessionClient {
 export function createAcpSessionClient(opts: {
   host: string;
   token: string;
+  timeoutMs?: number;
 }): AcpSessionClient {
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
   return {
     async list(agentId) {
       return withConnection(
         acpUrl(opts.host, agentId, opts.token),
-        async (conn) => {
-          const r = await conn.agent.request("session/list", { cwd: "." });
-          return (r.sessions ?? []).map((s) =>
-            toSessionView(agentId, s as unknown as ListedSession),
+        timeoutMs,
+        async (request) => {
+          const r = await request("session/list", { cwd: "." });
+          if (
+            typeof r !== "object" ||
+            r === null ||
+            !Array.isArray((r as { sessions?: unknown }).sessions)
+          )
+            throw new Error("invalid session/list response");
+          return (r as { sessions: ListedSession[] }).sessions.map((s) =>
+            toSessionView(agentId, s),
           );
         },
       );
     },
     async setMode(agentId, sessionId, mode) {
-      await withConnection(acpUrl(opts.host, agentId, opts.token), (conn) =>
-        conn.agent.request("session/resume", {
-          sessionId,
-          cwd: ".",
-          mcpServers: [],
-          _meta: { platform: { mode } },
-        }),
+      await withConnection(
+        acpUrl(opts.host, agentId, opts.token),
+        timeoutMs,
+        (request) =>
+          request("session/resume", {
+            sessionId,
+            cwd: ".",
+            mcpServers: [],
+            _meta: { platform: { mode } },
+          }),
       );
     },
   };

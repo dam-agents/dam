@@ -258,9 +258,7 @@ function ThreadPanel({ step }: { step: number }) {
           </FadeIn>
         )}
 
-        {step === 4 && (
-          <TypingDots visible keyframeName="slkDots" avatar={<AgentLogo />} />
-        )}
+        {step === 4 && <TypingDots visible avatar={<AgentLogo />} />}
 
         {step >= 5 && (
           <FadeIn>
