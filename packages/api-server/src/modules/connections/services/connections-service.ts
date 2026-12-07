@@ -342,12 +342,13 @@ export const DESCRIPTION_RULES_ACTOR = "sentry";
 /* UNIT_BOUNDARY_DESCRIPTION: the most characters of the description's words one rule from it keeps as its reason. */
 export const MAX_DESCRIPTION_REASON_LENGTH = 1000;
 
-/* UNIT_BOUNDARY_DESCRIPTION: one MCP Connection an Agent holds, as Sentry's onboarding reads it to decide its tool rules from the description: its id, name and MCP host, the tools it last read from the server (null until it has), the operations of each tool that has them, and every rule the grant stores of one tool or one operation, with where it came from. */
+/* UNIT_BOUNDARY_DESCRIPTION: one MCP Connection an Agent holds, as Sentry's onboarding reads it to decide its tool rules from the description: its id, name and MCP host, the tools it last read from the server with each one's description where the server gives one (null until it has), the operations of each tool that has them, and every rule the grant stores of one tool or one operation, with where it came from. */
 export interface ToolRuleTarget {
   readonly connection: string;
   readonly name: string;
   readonly host: string;
-  readonly tools: readonly { name: string; readOnly: boolean }[] | null;
+  readonly tools:
+    readonly { name: string; readOnly: boolean; description?: string }[] | null;
   readonly operations: Readonly<Record<string, readonly string[]>>;
   readonly rules: readonly {
     readonly tool: string;
@@ -4943,7 +4944,11 @@ export function createConnectionsService(deps: {
           name: connection.name,
           host: server.host,
           tools: tools
-            ? tools.map(({ name, readOnly }) => ({ name, readOnly }))
+            ? tools.map(({ name, readOnly, description }) => ({
+                name,
+                readOnly,
+                ...(description !== undefined ? { description } : {}),
+              }))
             : null,
           operations,
           rules: origins.flatMap((row) =>

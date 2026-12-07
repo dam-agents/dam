@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, with the operations of the Connection's tools, the shipped ones for a Template that defines none, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
+// TEST_OVERVIEW: the tool mode and the tool list of an MCP Connection. A Slack Account is read only unless the create names another mode, and its owner switches it with one verb. The Templates that make an MCP Connection list the modes they offer, so a client shows the picker only there. Every MCP Connection with a Secret offers all three modes, and its Secret tells the gateway to send request bodies on its MCP host to the check; one with no auth offers allow all alone. The api-server reads the server's tool list with the Connection's own credential, at create, when a new credential replaces the old one, and on refresh, and stores which tools read: the server's `readOnlyHint`, or the Template's own read list where it declares one, with each tool's description from the server. A list that fails never fails the create. When a call of a Slack Account that writes a message is held, the api-server names where the message goes with the Connection's own token: the channel, or the person of a direct message; any other call, or a Slack answer that is not ok, gets no name. The listing shows the mode on MCP Connections only, and an owner sets needs approval at create or later. Setting the mode clears the tool access of every grant of the Connection, so every Agent follows the mode again.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   shippedToolOperationsWith,
@@ -72,7 +72,11 @@ async function connectCustomMcp(
 }
 
 const NOTES_TOOLS = [
-  { name: "notes_search", readOnly: true },
+  {
+    name: "notes_search",
+    readOnly: true,
+    description: "Searches the notes by their words.",
+  },
   { name: "notes_write", readOnly: false },
 ];
 
@@ -239,7 +243,7 @@ describe("the tool list of an MCP Connection", () => {
     await opa.stop();
   });
 
-  // TEST_SCENARIO: the owner connects a custom MCP server with a header credential. The api-server reads its tools with that credential, and stores which ones read from the server's hints. The Connection offers all three modes, and its Secret asks the gateway for request bodies on the MCP host, while a Connection with no MCP server asks for none.
+  // TEST_SCENARIO: the owner connects a custom MCP server with a header credential. The api-server reads its tools with that credential, and stores which ones read from the server's hints, with their descriptions. The Connection offers all three modes, and its Secret asks the gateway for request bodies on the MCP host, while a Connection with no MCP server asks for none.
   it("reads the tools at create with the Connection's own credential", async () => {
     const lister = fakeMcpToolLister({ ok: true, tools: NOTES_TOOLS });
     const h = harness({ lister });

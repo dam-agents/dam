@@ -132,10 +132,14 @@ export type { SecretRef };
 export const toolMode = z.enum(["allow-all", "read-only", "needs-approval"]);
 export type ToolMode = z.infer<typeof toolMode>;
 
-// UNIT_BOUNDARY_DESCRIPTION: one tool an MCP server lists. `readOnly` is the server's `readOnlyHint`, or the Template's own read list where it declares one.
+/* UNIT_BOUNDARY_DESCRIPTION: the most characters of a tool's description, as its server gives it, that a Connection keeps. */
+export const MAX_TOOL_DESCRIPTION_LENGTH = 2000;
+
+// UNIT_BOUNDARY_DESCRIPTION: one tool an MCP server lists. `readOnly` is the server's `readOnlyHint`, or the Template's own read list where it declares one. `description` is the server's own description of the tool, trimmed and cut to 2,000 characters, and absent where the server gives none or the list was read before descriptions were kept.
 export const connectionTool = z.object({
   name: z.string(),
   readOnly: z.boolean(),
+  description: z.string().max(MAX_TOOL_DESCRIPTION_LENGTH).optional(),
 });
 export type ConnectionTool = z.infer<typeof connectionTool>;
 

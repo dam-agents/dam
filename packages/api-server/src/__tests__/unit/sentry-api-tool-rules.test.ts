@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access, which the description replaces. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
+// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access, which the description replaces. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
 import {
   afterAll,
   afterEach,
@@ -31,7 +31,11 @@ const templates = createConnectionTemplateRegistry(buildCatalog({}));
 const TOKEN = "sentry-service-token-of-the-install";
 
 const TOOLS = [
-  { name: "issue_read", readOnly: true },
+  {
+    name: "issue_read",
+    readOnly: true,
+    description: "Reads one issue of a repository.",
+  },
   { name: "issue_write", readOnly: false },
   { name: "add_issue_comment", readOnly: false },
 ];
@@ -175,7 +179,7 @@ describe("the Sentry API's tool rules", () => {
     ).toBe(false);
   });
 
-  // TEST_SCENARIO: the onboarding writes four rules on a new grant, whose starting access is stored as the owner's rows. They land as rules from the description, with its words, beside the tool access; both group rules, still the starting access, become the description's: Allow for the read tools, Ask once for every other tool; the API's read shows the rules with their origin; and the security log names the write.
+  // TEST_SCENARIO: the onboarding writes four rules on a new grant, whose starting access is stored as the owner's rows. They land as rules from the description, with its words, beside the tool access; both group rules, still the starting access, become the description's: Allow for the read tools, Ask once for every other tool; the API's read shows the tools with the server's descriptions and the rules with their origin; and the security log names the write.
   it("writes rules from the description", async () => {
     const log = vi.spyOn(securityLogModule, "securityLog");
     const w = await world();
@@ -226,6 +230,7 @@ describe("the Sentry API's tool rules", () => {
         connection: w.id,
         name: "github",
         host: "mcp.example.com",
+        tools: TOOLS,
         operations: {
           issue_write: ["close", "reopen", "assign", "label", "edit", "create"],
         },

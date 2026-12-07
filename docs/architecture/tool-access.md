@@ -21,6 +21,7 @@ A row of one tool can also name one operation of that tool.
 Its mode is allow, ask always, ask once or block, its origin who set it.
 A row with no Agent is the Connection's tool mode; a grant's rows go with the grant.
 The Connection stores the tools it last read from the server; they, or the Template's read list, decide which are read tools.
+Each stored tool keeps the description the server gives it, trimmed and cut to 2,000 characters, or none; a list read before descriptions were kept has none.
 
 A grant with no access of its own follows the Connection's **tool mode**: read only, needs approval, or allow all.
 A Connection with no mode takes its Template's default.
@@ -68,6 +69,8 @@ A rule a person set shows "Changed by you", or the email of who changed it, and 
 
 The onboarding writes through an API of the api-server's own, `/internal/sentry`, served on a port the api-server's Service publishes and no ingress routes to, so it is reachable in the cluster only.
 Every request carries the install's service token as a bearer, or is refused.
+`GET /internal/sentry/agents/{agentId}/tool-rules` answers `{ agentId, connections }`, one entry per MCP Connection the Agent holds: `{ connection, name, host, tools, operations, rules }`.
+`tools` is null until the server's list was read, else one entry per tool, `{ name, readOnly, description? }`, with the description the server gives, so Sentry decides from the server's live tools and what each one does.
 The rules are data: a tool, an operation or none, a mode and a reason, checked as a person's save is checked, with the same cap.
 A write goes through the same path as a person's save, so it reaches the security log and the policy's data.
 A write for an Agent with Sentry off is refused, so no owner gets rules from the description without turning it on.

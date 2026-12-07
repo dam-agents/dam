@@ -203,7 +203,7 @@ export function templateToolAccessOf(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the tools as a Connection stores them. Where the Template declares its own read list, as the Slack Account does, that list decides which tools read, whatever hints the server sets. */
+/* UNIT_BOUNDARY_DESCRIPTION: the tools as a Connection stores them, each with the description its server gives. Where the Template declares its own read list, as the Slack Account does, that list decides which tools read, whatever hints the server sets. */
 export function storedToolsOf(
   listed: readonly ConnectionTool[],
   template: ToolAccessTemplate | null | undefined,
@@ -212,6 +212,9 @@ export function storedToolsOf(
   return listed.map((tool) => ({
     name: tool.name,
     readOnly: readTools ? readTools.includes(tool.name) : tool.readOnly,
+    ...(tool.description !== undefined
+      ? { description: tool.description }
+      : {}),
   }));
 }
 

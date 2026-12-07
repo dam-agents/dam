@@ -820,6 +820,7 @@ export { platformOwnScope } from "./modules/connections/types.js";
 export {
   authConfig as connectionAuthConfigSchema,
   connectionToolAccessRecord as connectionToolAccessRecordSchema,
+  MAX_TOOL_DESCRIPTION_LENGTH,
   toolMode as toolModeSchema,
   toolRule as toolRuleSchema,
   grantToolAccess as grantToolAccessSchema,
