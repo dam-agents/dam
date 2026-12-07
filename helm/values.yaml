@@ -702,8 +702,9 @@ virtualization:
   # fetched when a machine first needs it. Size `budget` to hold the preloaded
   # set with room to spare: pins are never evicted, so a budget below their
   # total leaves the cache permanently over it and saying so in its log. An
-  # image whose size cannot be read may take half of it, and one that would
-  # need more than that half is refused as an image the cache cannot serve.
+  # image whose size cannot be read may take half of it: one that unpacks past
+  # that half is refused as an image the cache cannot serve, and one that
+  # unpacks past a cap the room left cut it to is refused as out of capacity.
   imageCache:
     # The root the node image caches live under: on every node a runner runs
     # on, the chart keeps this install's cache in its own subdirectory of it,

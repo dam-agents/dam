@@ -326,6 +326,7 @@ impl ImageCache {
                 return Lookup::failed(e.context(format!("reading the cached launch of {digest}")))
             }
         };
+        let incomplete = cached.is_none();
         if let Some((launch, origin)) = cached {
             match self.may_reuse(repo, &digest, &origin, auths, deadline) {
                 Ok(Reuse::Granted) => {
@@ -338,6 +339,12 @@ impl ImageCache {
                 }
                 Ok(Reuse::Unproven) => {}
                 Err(e) => return Lookup::failed(e),
+            }
+        }
+        if incomplete && entry.is_dir() {
+            let size = cache::dir_size(&entry);
+            if let Some(weighed) = locked(&self.memory).entries.get_mut(&entry) {
+                weighed.size = size;
             }
         }
         if self.config.crane.is_empty() {
@@ -433,10 +440,13 @@ impl ImageCache {
             .insert(digest.to_string(), Instant::now());
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete tree this host can boot, or nothing. A tree with no launch record beside it, or one whose records do not parse, is not complete; neither is one whose `rootfs` is gone, which a hold never pins and a resolve fetches again; neither is one written in an earlier boot and never flushed, whose files a host crash may have cut short; and one unpacked for another platform is not this host's: a claim that moved to a node of another architecture holds trees of the old one, and a pinned index digest names both. A record that cannot be read at all is an error, since fetching again would not fix the disk.
+    // UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete tree this host can boot, or nothing. A tree with no launch record beside it, or one whose records do not parse, is not complete; neither is one whose `rootfs` is gone or is no directory, which a hold never pins and a resolve fetches again, and a `rootfs` that cannot be read at all is an error rather than an incomplete tree, since replacing it would take a tree a machine may be booting; neither is one written in an earlier boot and never flushed, whose files a host crash may have cut short; and one unpacked for another platform is not this host's: a claim that moved to a node of another architecture holds trees of the old one, and a pinned index digest names both. A record that cannot be read at all is an error, since fetching again would not fix the disk.
     fn cached(&self, entry: &Path) -> anyhow::Result<Option<(ImageLaunch, Origin)>> {
-        if !entry.join(ROOTFS_DIR).is_dir() {
-            return Ok(None);
+        match fs::metadata(entry.join(ROOTFS_DIR)) {
+            Ok(rootfs) if rootfs.is_dir() => {}
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
         }
         let unparsable = |e: &anyhow::Error| e.downcast_ref::<serde_json::Error>().is_some();
         let launch = match read_launch(entry) {
@@ -784,14 +794,14 @@ impl ImageCache {
         if boot.is_some() {
             memory.unflushed.push(cached.to_path_buf());
         }
-        memory
-            .entries
-            .entry(cached.to_path_buf())
-            .or_insert_with(|| Entry {
+        memory.entries.insert(
+            cached.to_path_buf(),
+            Entry {
                 path: cached.to_path_buf(),
                 size,
                 modified: SystemTime::now(),
-            });
+            },
+        );
         if public {
             memory.public.insert(digest.to_string(), Instant::now());
         }
@@ -813,11 +823,11 @@ impl ImageCache {
                 Some((_, existing)) => return self.add_origins(entry, existing, origin),
                 None => {
                     tracing::warn!(entry = %entry.display(), "image cache: replacing a tree that is incomplete or of another platform");
-                    drop(
-                        self.discard(entry)
-                            .map_err(|e| written(e, "a stale entry"))?,
-                    );
+                    let aside = self
+                        .discard(entry)
+                        .map_err(|e| written(e, "a stale entry"))?;
                     sync_dir(&self.config.dir).map_err(|e| written(e, "a stale entry"))?;
+                    drop(aside);
                 }
             }
         }
@@ -882,7 +892,7 @@ impl ImageCache {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: holds each digest for another HOLD_LEASE. A hold only ever extends: a caller cannot drop what another holds, so a runner that sends a short list, or a wrong one, never frees a tree another owner's machine runs from. Only a digest whose tree is on disk, `rootfs` and all, is held, and a call naming more than HOLDS_PER_CALL is refused whole, so what callers can make the service remember is bounded by what the directory holds. The tree is read, and the hold stamped, under the memory lock an eviction renames a tree away under, so a hold is never recorded for a tree being retired; a call naming a digest whose tree is gone holds the rest and fails, since that machine's image has to be resolved again before it is safe.
+    // UNIT_BOUNDARY_DESCRIPTION: holds each digest for another HOLD_LEASE. A hold only ever extends: a caller cannot drop what another holds, so a runner that sends a short list, or a wrong one, never frees a tree another owner's machine runs from. Only a digest whose tree is on disk, `rootfs` and all, is held, and a call naming more than HOLDS_PER_CALL is refused whole, so what callers can make the service remember is bounded by what the directory holds. The trees are read, and every digest found stamped with one time taken after the last read, under the memory lock an eviction renames a tree away under: a hold is never recorded for a tree being retired, and one is never stamped with the moment before a read that outlasted its lease. A call naming a digest whose tree is gone holds the rest and fails, since that machine's image has to be resolved again before it is safe.
     pub fn hold(&self, digests: &BTreeSet<String>) -> anyhow::Result<()> {
         anyhow::ensure!(
             digests.len() <= HOLDS_PER_CALL,
@@ -890,14 +900,18 @@ impl ImageCache {
             digests.len()
         );
         let mut memory = locked(&self.memory);
-        let now = Instant::now();
+        let mut present = Vec::new();
         let mut gone = Vec::new();
         for digest in digests {
             if cache::is_digest(digest) && self.digest_entry(digest).join(ROOTFS_DIR).is_dir() {
-                memory.holds.insert(digest.clone(), now);
+                present.push(digest);
             } else {
                 gone.push(logged(digest));
             }
+        }
+        let now = Instant::now();
+        for digest in present {
+            memory.holds.insert(digest.clone(), now);
         }
         anyhow::ensure!(
             gone.is_empty(),
@@ -1037,7 +1051,7 @@ impl ImageCache {
         trim
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: takes one chosen entry out of the cache, with the entry's fetch gate taken so no resolve reads the tree while it goes. A resolve of the digest that comes after waits on the gate, then finds the entry gone and fetches it again. An entry a resolve is reading now, or one held since it was chosen, is passed over: a resolve holds its digest before it lets go of the gate, so a hold is either seen here or its resolve still has the gate. The check, the rename and the bookkeeping happen under the memory lock a hold is recorded under, so a hold that arrives midway reads the tree as gone instead of pinning one being retired. That rename is flushed once the lock is let go, so a hold waits on no disk. The tree is renamed away under the gate and deleted after it is let go, on a thread of its own, so the resolve or pass that chose it does not wait out a delete of every file of an image; until it is gone, eviction counts its size as free so it does not evict again for the same room, and admission waits for it. An entry that cannot be renamed away stays, whole, and is counted as it was.
+    // UNIT_BOUNDARY_DESCRIPTION: takes one chosen entry out of the cache, with the entry's fetch gate taken so no resolve reads the tree while it goes. A resolve of the digest that comes after waits on the gate, then finds the entry gone and fetches it again. An entry a resolve is reading now, or one held since it was chosen, is passed over: a resolve holds its digest before it lets go of the gate, so a hold is either seen here or its resolve still has the gate. The check, the rename, its bookkeeping and the victim's size counted as being reclaimed all happen under the memory lock a hold is recorded under, so a hold that arrives midway reads the tree as gone instead of pinning one being retired, and no fetch between the rename and the delete fails to see either the tree or its pending deletion. That rename is flushed once the lock is let go, so a hold waits out no fsync. The tree is renamed away under the gate and deleted after it is let go, on a thread of its own, so the resolve or pass that chose it does not wait out a delete of every file of an image; until it is gone, eviction counts its size as free so it does not evict again for the same room, and admission waits for it. An entry that cannot be renamed away stays, whole, and is counted as it was.
     fn remove(&self, victim: &Entry) -> bool {
         let Some(digest) = entry_digest(&victim.path) else {
             return false;
@@ -1068,6 +1082,9 @@ impl ImageCache {
             memory.public.remove(&digest);
             memory.private.remove(&digest);
             memory.granted.retain(|(granted, _), _| *granted != digest);
+            if aside.is_some() {
+                self.reclaiming.fetch_add(victim.size, Ordering::Relaxed);
+            }
             aside
         };
         drop(resolving);
@@ -1078,7 +1095,6 @@ impl ImageCache {
         }
         if let Some(aside) = aside {
             let reclaiming = self.reclaiming.clone();
-            reclaiming.fetch_add(victim.size, Ordering::Relaxed);
             let size = victim.size;
             std::thread::spawn(move || {
                 drop(aside);

@@ -251,13 +251,15 @@ fn a_hold_cannot_drop_what_another_holds() {
     assert!(cache.digest_entry(&held).exists());
 }
 
-// TEST_SCENARIO: any runner of the install on a node may hold over that install's socket, so what a hold makes the service remember is bounded: a digest with no tree on disk is not held at all, and a call naming more digests than any runner's machines could boot is refused whole. A call that names a digest whose tree is gone fails, and still holds every digest it could, since a runner that lost one image must not lose the holds of the machines it still runs.
+// TEST_SCENARIO: any runner of the install on a node may hold over that install's socket, so what a hold makes the service remember is bounded: a digest with no tree on disk is not held at all, and a call naming more digests than any runner's machines could boot is refused whole. A call that names a digest whose tree is gone fails, and still holds every digest it could, since a runner that lost one image must not lose the holds of the machines it still runs: the digests are taken in the order the call names them, so the one with no tree comes first and the call has to go on after it.
 #[test]
 fn a_hold_is_bounded_by_what_the_cache_holds() {
     let f = Fixture::new("hold-bounded", PUBLIC_CRANE);
     let cache = f.cache(|_| {});
     let present = digest_of(&cache, IMAGE);
-    let absent = format!("sha256:{}", "e".repeat(64));
+    locked(&cache.memory).holds.clear();
+    let absent = format!("sha256:{}", "0".repeat(64));
+    assert!(absent < present, "the digest with no tree must sort first");
     let refused = cache
         .hold(&[present.clone(), absent.clone()].into())
         .unwrap_err();
@@ -266,7 +268,10 @@ fn a_hold_is_bounded_by_what_the_cache_holds() {
         "a hold of a digest with no tree did not say which: {refused}"
     );
     let holds = locked(&cache.memory).holds.clone();
-    assert!(holds.contains_key(&present));
+    assert!(
+        holds.contains_key(&present),
+        "a call that named a tree the cache lacks held none of the trees it has"
+    );
     assert!(
         !holds.contains_key(&absent),
         "a digest with no entry was held"
@@ -285,7 +290,7 @@ fn a_hold_is_bounded_by_what_the_cache_holds() {
     assert!(cache.hold(&flood).is_err());
 }
 
-// TEST_SCENARIO: a hold is what tells eviction a tree is in use, so a hold recorded for a tree an eviction then renames away would keep neither: the tree goes and the caller is told its machine's image is safe. A retirement that goes through therefore acknowledges no hold taken while it ran, and the hold is started from inside the retirement, between its held check and its rename, so only the lock the two share can keep them apart: a hold that could run at all finishes at once, so waiting a moment for one is what shows it was held back.
+// TEST_SCENARIO: a hold is what tells eviction a tree is in use, so a hold recorded for a tree an eviction then renames away would keep neither: the tree goes and the caller is told its machine's image is safe. A retirement that goes through therefore acknowledges no hold taken while it ran. The hold is taken from inside the retirement, between its held check and its rename, and it reports whether the memory lock was taken when it arrived there: the retirement holds that lock across the window, so a hold that reached the window is blocked, and a hold that was not blocked was racing a retirement that had let the lock go. The retirement waits for the hold to reach the window before it renames, and a hold that never gets there fails the test.
 #[test]
 fn a_retirement_never_goes_through_over_a_hold() {
     let f = Fixture::new("hold-retire", PUBLIC_CRANE);
@@ -299,26 +304,33 @@ fn a_retirement_never_goes_through_over_a_hold() {
     };
 
     let (go, waiting) = std::sync::mpsc::channel::<()>();
-    let (outcome, outcomes) = std::sync::mpsc::channel::<bool>();
+    let (attempted, arrived) = std::sync::mpsc::channel::<()>();
     let holding = {
         let (cache, digest) = (cache.clone(), digest.clone());
         std::thread::spawn(move || {
             waiting.recv().unwrap();
+            let blocked = cache.memory.try_lock().is_err();
+            attempted.send(()).unwrap();
             let held = cache.hold(&[digest].into()).is_ok();
-            let _ = outcome.send(held);
-            held
+            (blocked, held)
         })
     };
     *locked(&cache.retiring) = Some(Box::new(move || {
         go.send(()).unwrap();
-        let _ = outcomes.recv_timeout(Duration::from_secs(2));
+        arrived
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the hold never reached the window the retirement holds open");
     }));
 
     let retired = {
         locked(&cache.memory).holds.clear();
         cache.remove(&victim)
     };
-    let acknowledged = holding.join().unwrap();
+    let (blocked, acknowledged) = holding.join().unwrap();
+    assert!(
+        blocked,
+        "the retirement held no lock where a hold arrives, so the two did not contend"
+    );
     assert!(
         !(retired && acknowledged),
         "a hold was acknowledged for a tree the retirement then took"
@@ -825,6 +837,36 @@ fn a_fetch_replaces_an_incomplete_tree_under_its_name() {
         "a tree with no rootfs was served"
     );
     assert!(entry.join(ROOTFS_DIR).join("hello").exists());
+}
+
+// TEST_SCENARIO: a tree that lost its rootfs is not the weight it once had: what is left of its digest directory is a few bytes, and the repair is admitted against that rather than against the image the entry used to hold. The tree that comes back is published at the size it measured, so the cache does not go on believing it holds the old one.
+#[test]
+fn a_tree_that_lost_its_rootfs_is_weighed_by_what_is_left_of_it() {
+    let f = Fixture::new("repair-weighed", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("size"), (15u64 << 20).to_string()).unwrap();
+    let cache = f.cache(|c| {
+        c.budget = 64 << 20;
+        c.fetch_ceiling = node_fetch_ceiling(64 << 20);
+    });
+    let digest = digest_of(&cache, IMAGE);
+    let entry = cache.digest_entry(&digest);
+    fs::remove_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    weigh(&cache, &digest, 60 << 20);
+
+    let repaired = cache.resolve(IMAGE, &[]);
+    assert!(
+        repaired.fetched.is_some_and(|fetched| fetched.ok),
+        "a repair was refused for the room the tree it replaces once took"
+    );
+    assert!(entry.join(ROOTFS_DIR).join("hello").exists());
+    assert_eq!(
+        locked(&cache.memory)
+            .entries
+            .get(&entry)
+            .map(|weighed| weighed.size),
+        Some(crate::cache::dir_size(&entry)),
+        "the repaired tree was published at the old tree's weight"
+    );
 }
 
 // TEST_SCENARIO: anyone can name a digest under a registry of their own that answers every manifest read. A private tree must not be served, or marked public, because a caller's own repository claims to hold its digest: access is checked against the repositories the tree was fetched from. A caller naming the digest elsewhere proves its access by fetching the digest from there, which a registry that lacks the bytes cannot answer; one that holds them joins the tree's origins, so that caller reuses the tree from then on without fetching it again.
