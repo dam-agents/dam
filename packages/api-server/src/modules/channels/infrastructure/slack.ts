@@ -3805,20 +3805,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     let deleted: boolean;
     try {
       deleted = await gw.deleteMessage(channel, post.ts, teamId);
-    } catch (err) {
-      return `Couldn't delete the post (${formatError(err)}). Run \`/${brandShort} delete\` again to retry.`;
+    } catch {
+      return `Couldn't delete the post. Run \`/${brandShort} delete\` again to retry.`;
     }
-    let fileFailure: string | null = null;
+    let fileFailed = false;
     for (const fileId of fileIds) {
       try {
         await gw.deleteFile(fileId, teamId);
-      } catch (err) {
-        fileFailure ??= formatError(err);
+      } catch {
+        fileFailed = true;
       }
     }
     if (!deleted)
-      return fileFailure
-        ? `This post was already deleted, but an attachment could not be (${fileFailure}).`
+      return fileFailed
+        ? "This post was already deleted, but an attachment could not be."
         : "This post was already deleted.";
     securityLog("info", "channel.post_deleted", {
       category: "channel",
@@ -3826,18 +3826,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       actorKind: "user",
       surface: "slack",
       agentId,
-      result: fileFailure ? "failure" : "success",
+      result: fileFailed ? "failure" : "success",
       detail: { channelId: channel, ts: post.ts, fileIds },
     });
     const told = await tellAgentPostDeleted({
       agentId,
       channel,
       post,
-      withFiles: fileIds.length > 0 && fileFailure === null,
+      withFiles: fileIds.length > 0 && !fileFailed,
       reason,
     });
-    if (fileFailure)
-      return `The post was deleted, but an attachment could not be (${fileFailure}).`;
+    if (fileFailed)
+      return "The post was deleted, but an attachment could not be.";
     return told ? "Post deleted. The agent will be told." : "Post deleted.";
   }
 

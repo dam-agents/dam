@@ -37,6 +37,7 @@ function scripted(updates: PromptUpdate[], response: string): SendPromptFn {
   };
 }
 
+const MARKER = "provider-marker";
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const signed = (t: string) => `:robot_face: *agent-1*\n\n${t}`;
 
@@ -561,6 +562,66 @@ describe("slack reply / react tools", () => {
         'your owner with stated reason: "Don\'t share that here.". Do not ' +
         "reply to this message, this is a notice only.</notice>",
     });
+  });
+
+  /**
+   * TEST_SCENARIO: Slack refuses the delete, and its own error names the post
+   * and the call behind it. The owner reads a line of this platform's own, so
+   * nothing Slack said reaches the channel.
+   */
+  it("keeps Slack's own text out of a refused delete", async () => {
+    const h = harness({
+      holdTurn: true,
+      linkedUser: (id) => (id === "U-OWNER" ? OWNER : null),
+    });
+    await h.mention();
+    await tick();
+    const posts = vi.spyOn(h.gw, "postMessage");
+    await h.worker.reply("agent-1", { text: "here you go" });
+    h.finishTurns();
+    await tick();
+    const posted = (await posts.mock.results[0]!.value) as { ts: string };
+    const sent = posts.mock.calls[0]![0];
+    h.gw.setMessage("C1", {
+      ts: posted.ts,
+      user: "U-BOT",
+      threadTs: "1.1",
+      text: "here you go",
+      ...(sent.blocks ? { blocks: sent.blocks } : {}),
+      ...(sent.metadata ? { metadata: sent.metadata } : {}),
+    });
+    const link = await h.gw.getPermalink("C1", posted.ts, "");
+    const modals = vi.spyOn(h.gw, "openModal");
+
+    expect(
+      await h.gw.fireCommand({
+        text: `delete ${link}`,
+        userId: "U-OWNER",
+        channelId: "C1",
+      }),
+    ).toBe("");
+
+    const view = modals.mock.calls[0]![0].view as { private_metadata: string };
+    vi.spyOn(h.gw, "deleteMessage").mockRejectedValue(
+      Object.assign(new Error(`An API error occurred: ${MARKER}`), {
+        data: { error: MARKER },
+      }),
+    );
+    await h.gw.fireViewSubmission({
+      callbackId: "agent_post_delete_confirm",
+      privateMetadata: view.private_metadata,
+      userId: "U-OWNER",
+      teamId: "",
+      inputs: { reason: "" },
+    });
+    await tick();
+
+    const told = h
+      .records()
+      .flatMap((r) => (r.kind === "ephemeral" ? [r.text] : []))
+      .at(-1);
+    expect(told).toContain("Couldn't delete the post.");
+    expect(told).not.toContain(MARKER);
   });
 
   it("reply errors when there is no active thread and none is given", async () => {

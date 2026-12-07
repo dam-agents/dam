@@ -570,11 +570,12 @@ export function createSlackOwnerRequests(deps: {
       );
       return "posted";
     } catch (err) {
+      const unreachable = lasting(err);
       getLogger().warn(
-        { card: card.id, teamId: link.teamId, error: formatError(err) },
+        { card: card.id, teamId: link.teamId, lasting: unreachable },
         "owner_request.card_post_failed",
       );
-      return lasting(err) ? "unreachable" : "failed";
+      return unreachable ? "unreachable" : "failed";
     }
   }
 

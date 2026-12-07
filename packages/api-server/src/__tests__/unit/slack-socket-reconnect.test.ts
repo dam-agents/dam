@@ -18,7 +18,7 @@ import { createBoltSlackGateway } from "../../modules/channels/infrastructure/bo
 import type { SlackGatewayHandlers } from "../../modules/channels/infrastructure/slack-gateway.js";
 import type { SlackAppTokenSource } from "../../modules/channels/services/slack-app-token-source.js";
 
-type OpenAnswer = "url" | "invalid_auth";
+type OpenAnswer = "url" | "invalid_auth" | "provider-marker";
 
 let server: WebSocketServer;
 let socketUrl: string;
@@ -177,6 +177,24 @@ describe("Slack Socket Mode reconnect", () => {
     expect(openCalls).toBe(4);
     expect(connections).toBe(2);
     expect(unhandled).toEqual([]);
+    await gateway.stop();
+  });
+
+  /**
+   * TEST_SCENARIO: Slack refuses the app token with a value of this platform's
+   * own invention, so the retry says only that it failed and when it tries
+   * again.
+   */
+  it("keeps Slack's own refusal value out of the retry line", async () => {
+    const gateway = createGateway();
+    expect(await gateway.start({} as SlackGatewayHandlers)).toBe(true);
+
+    openAnswers = ["provider-marker"];
+    await dropAndAwaitReconnectTimer();
+    await advanceUntil(() => openCalls === 2);
+
+    expect(logged.join("")).toContain("Socket Mode reconnect failed, retrying");
+    expect(logged.join("")).not.toContain("provider-marker");
     await gateway.stop();
   });
 

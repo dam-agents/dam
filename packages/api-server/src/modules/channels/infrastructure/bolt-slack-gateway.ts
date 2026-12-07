@@ -1,10 +1,11 @@
-import { App, LogLevel, SocketModeReceiver } from "@slack/bolt";
+import { App, SocketModeReceiver } from "@slack/bolt";
 import { OWNER_REQUEST_METADATA } from "../domain/owner-request-cards.js";
 import { z } from "zod";
 import { formatError } from "../../../core/format-error.js";
 import { agentActionOf } from "../domain/channel-blocks.js";
 import { FileTooLargeError } from "./slack-gateway.js";
 import { keepSocketModeConnected } from "./socket-mode-reconnect.js";
+import { fixedTextLogger } from "./sdk-logs.js";
 import { fetchWithCurrentAppToken } from "./slack-app-token-fetch.js";
 import type { SlackAppTokenSource } from "../services/slack-app-token-source.js";
 import { renderSlackPostText } from "./slack-post-text.js";
@@ -87,6 +88,14 @@ function socketModeAuth(source: SlackAppTokenSource) {
 function slackRefusal(err: unknown): string | null {
   const data = (err as { data?: { error?: unknown } } | null)?.data;
   return typeof data?.error === "string" ? data.error : null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the one Slack refusal the gateway acts on, kept
+ * for a log line. Any other value Slack writes is its own text and is dropped
+ * with the error that carried it. */
+function deadCredentialCode(err: unknown): string {
+  const refusal = slackRefusal(err);
+  return refusal !== null && DEAD_CREDENTIAL.has(refusal) ? `, ${refusal}` : "";
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: What Slack must have said about a person for the
@@ -377,16 +386,17 @@ export function createBoltSlackGateway(
     async start(handlers: SlackGatewayHandlers): Promise<boolean> {
       if (app) return true;
 
+      const logger = fixedTextLogger("slack");
       const receiver = new SocketModeReceiver({
         ...socketModeAuth(deps.appToken),
-        logLevel: LogLevel.INFO,
+        logger,
         autoReconnectEnabled: false,
       });
       const bolt = new App({
         receiver,
         socketMode: true,
         ignoreSelf: false,
-        logLevel: LogLevel.INFO,
+        logger,
         authorize: async ({ teamId }) => {
           const auth = await testedAuthFor(teamId ?? NO_WORKSPACE);
           if (!auth) throw new Error(`${INSTALL_TOKEN_MISSING}: ${teamId}`);
@@ -641,13 +651,8 @@ export function createBoltSlackGateway(
       });
 
       bolt.error(async (error) => {
-        const refusal = slackRefusal(error);
         process.stderr.write(
-          `[slack] Bolt reported an error${
-            refusal !== null && DEAD_CREDENTIAL.has(refusal)
-              ? `, ${refusal}`
-              : ""
-          }\n`,
+          `[slack] Bolt reported an error${deadCredentialCode(error)}\n`,
         );
       });
 
@@ -658,7 +663,7 @@ export function createBoltSlackGateway(
       } catch (err) {
         app = null;
         process.stderr.write(
-          `[slack] Failed to start Slack bot: ${formatError(err)}\n`,
+          `[slack] Failed to start Slack bot${deadCredentialCode(err)}\n`,
         );
         return false;
       }

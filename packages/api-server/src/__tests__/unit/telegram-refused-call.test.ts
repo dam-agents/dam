@@ -1,6 +1,7 @@
 import type { TelegramUser } from "@chat-adapter/telegram";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureLogger } from "../../core/logger.js";
+import { telegramRefusal } from "../../modules/channels/infrastructure/telegram.js";
 import type { ChannelSendResult } from "../../modules/channels/services/channel-manager.js";
 import { telegramWorkerHarness } from "../helpers/telegram-worker.js";
 
@@ -121,7 +122,7 @@ describe("Telegram refuses an Agent's call", () => {
     expect(JSON.stringify(result)).not.toContain(MARKER);
   });
 
-  // TEST_SCENARIO: the bot never starts because the Bot API refused one of its first calls; the line the worker writes names the refusal in its own words.
+  // TEST_SCENARIO: the bot never starts because the Bot API refused one of its first calls; the line the worker writes names the refusal in its own words, and the error it rejects with carries that line and nothing of Telegram's.
   it("logs a refused start in its own words", async () => {
     const h = harnessRefusing();
     h.refuse("deleteWebhook", 400);
@@ -131,12 +132,25 @@ describe("Telegram refuses an Agent's call", () => {
       return true;
     });
 
-    await expect(h.worker.start()).rejects.toBeInstanceOf(Error);
+    const failure = await h.worker.start().catch((err: Error) => err);
 
+    expect(String(failure)).toContain(
+      "failed to start platform bot: the request was refused",
+    );
+    expect(String(failure)).not.toContain(MARKER);
     const log = written.join("");
     expect(log).toContain(
       "failed to start platform bot: the request was refused",
     );
     expect(log).not.toContain(MARKER);
+  });
+
+  // TEST_SCENARIO: an error carries a code that is an object's own property name rather than one of the adapter's, such as `constructor`; no such name may reach the answer.
+  it("reads only the codes the adapter names", () => {
+    expect(telegramRefusal({ code: "constructor" })).toBe("the request failed");
+    expect(telegramRefusal({ code: "toString" })).toBe("the request failed");
+    expect(telegramRefusal({ code: "AUTH_FAILED" })).toBe(
+      "the bot's token was refused",
+    );
   });
 });

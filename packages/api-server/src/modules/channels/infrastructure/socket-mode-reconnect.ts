@@ -1,5 +1,3 @@
-import { formatError } from "../../../core/format-error.js";
-
 const SOCKET_RECONNECT_DELAYS_MS = [1_000, 5_000, 15_000, 30_000, 60_000];
 
 export interface ReconnectableSocket {
@@ -47,12 +45,12 @@ export function keepSocketModeConnected(
         return;
       }
       process.stderr.write("[slack] Socket Mode reconnected\n");
-    } catch (err) {
+    } catch {
       failures += 1;
       if (stopped) return;
       const delayMs = schedule();
       process.stderr.write(
-        `[slack] Socket Mode reconnect failed, retrying in ${delayMs / 1000}s: ${formatError(err ?? "the socket closed before Slack's hello")}\n`,
+        `[slack] Socket Mode reconnect failed, retrying in ${delayMs / 1000}s\n`,
       );
     } finally {
       reconnecting = false;
