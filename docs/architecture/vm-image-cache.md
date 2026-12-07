@@ -57,17 +57,17 @@ A cache whose half is under the least an unpack streams refuses it before evicti
 An image that unpacks past that half is an image problem.
 One that unpacks past a cap the room left cut down is a lack of room on the node.
 
-Held trees can keep the cache over its budget, but never past its **ceiling**, half again the budget.
-A fetch is admitted only when the trees it holds, the fetches under way and the new tree fit under it.
-It must also leave `imageCache.minFreePercent` of the node's filesystem free, counting the fetches under way.
-Set `imageCache.minFreePercent` above the kubelet's free-space eviction threshold.
+Held trees can keep the cache over its budget, and its **ceiling** is half again that.
+Admission counts the trees, fetches under way and a fetch's estimated bytes, not its blocks.
+A finished tree's blocks are charged unrechecked at install, so small files can finish above it.
+It must also leave `imageCache.minFreePercent` of the filesystem free for the fetches under way, as their reserved bytes.
+Free inodes need only meet that percentage at admission: checked, not reserved, an unpack can spend them, and a shortage evicts nothing.
+Keep `imageCache.minFreePercent` above the kubelet's free-space and inode thresholds.
 Evicting pods frees nothing the cache wrote.
-A tree still being deleted is not free space yet.
-A fetch that needs it waits for the delete, and admission counts only what the filesystem reports free.
-Both checks and the reservation happen at once, so two fetches never count the same room.
-The bounds count streamed bytes, not the blocks a tree takes.
-The services of other installs on the node do not see each other's fetches, and the share's margin absorbs both.
-A fetch failing either check, once nothing more can be evicted, is refused as out of capacity before it downloads anything.
+A tree still being deleted is not free space: a fetch that needs it waits, and admission counts what is free.
+Checks and the reservation happen at once: two fetches never share room.
+The bounds weigh blocks: a tree's own directory counts, a hardlink once, nothing followed.
+A fetch failing a check, with nothing to evict, is refused out of capacity before download.
 
 A runner exists only once its owner's agents need one.
 The service therefore preloads the harness images the install ships, resolves their tags on every pass, and pins them against eviction.
