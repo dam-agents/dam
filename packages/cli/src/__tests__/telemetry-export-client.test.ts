@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   createExportClient,
@@ -139,5 +141,65 @@ describe("createExportClient", () => {
 
     expect(called).toBe(false);
     expect(outcome.kind === "failed" && outcome.status).toBe(401);
+  });
+});
+
+const closers: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+async function listen(
+  handle: (
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+  ) => void,
+): Promise<string> {
+  const server: Server = createServer((req, res) => {
+    req.on("data", () => {});
+    req.on("end", () => handle(req, res));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  closers.push(() => {
+    server.closeAllConnections();
+    return new Promise<void>((r) => server.close(() => r()));
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+describe("createExportClient on a moved server", () => {
+  // TEST_SCENARIO: the configured server answers the export with a redirect. The export carries the user's bearer, and the other origin's 200 would be printed as this server's telemetry, so the client reports the move and never contacts the other origin.
+  it("reports the move instead of following it", async () => {
+    const asked: string[] = [];
+    const elsewhere = await listen((req, res) => {
+      asked.push(req.url ?? "");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}\n");
+    });
+    const moved = await listen((_req, res) => {
+      res.writeHead(307, {
+        location: `${elsewhere}/api/telemetry/export?agentId=agent-1`,
+      });
+      res.end();
+    });
+    const client = createExportClient({
+      host: moved,
+      getToken: async () => "tok",
+    });
+
+    const outcome = await client.run({
+      agentId: "agent-1",
+      sessionId: "sess-1",
+      signal: "logs",
+      sinceHours: 24,
+    });
+
+    expect(outcome).toEqual({
+      kind: "failed",
+      status: 307,
+      reason: `${moved} moved to ${elsewhere}/; run \`dam auth login ${elsewhere}\``,
+    });
+    expect(asked).toEqual([]);
   });
 });

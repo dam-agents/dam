@@ -1,4 +1,5 @@
 import type { TelemetryExportSignal } from "api-server-api";
+import { movedServerReason } from "../../shared/moved-server.js";
 
 export interface ExportRequest {
   agentId: string;
@@ -43,8 +44,18 @@ export function createExportClient(deps: {
         new URL(exportPath(req), deps.host).toString(),
         {
           headers: { authorization: `Bearer ${token}` },
+          redirect: "manual",
         },
       );
+      if (res.status >= 300 && res.status < 400) {
+        return {
+          kind: "failed",
+          status: res.status,
+          reason:
+            movedServerReason(deps.host, res.headers.get("location")) ??
+            res.statusText,
+        };
+      }
       if (!res.ok) {
         return {
           kind: "failed",
