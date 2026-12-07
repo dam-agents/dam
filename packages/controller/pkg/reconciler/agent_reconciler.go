@@ -438,11 +438,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return applyNetworkPolicy(ctx, r.client, BuildGatewayEgressNetworkPolicy(name, r.config, ownerRef))
 		}),
 		func() (err error) {
-			desired, err := r.ownerGatewayServiceFor(ctx, BuildGatewayService(name, r.config, ownerRef), owner)
-			if err != nil {
-				return fmt.Errorf("reading gateway service: %v", err)
-			}
-			if liveGatewaySvc, err = ensureGatewayService(ctx, r.client, desired, r.anchors); err != nil {
+			if liveGatewaySvc, err = r.reconcileGatewayService(ctx, BuildGatewayService(name, r.config, ownerRef), owner); err != nil {
 				return fmt.Errorf("ensuring gateway service: %v", err)
 			}
 			return nil

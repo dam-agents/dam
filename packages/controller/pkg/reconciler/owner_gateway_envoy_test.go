@@ -247,8 +247,8 @@ func TestRenderOwnerGateway_AGenerationReplacesOnlyTheInternalListener(t *testin
 	plain, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{version: ownerGatewayTemplateRev + "-repair-1"})
 	require.NoError(t, err)
 	regenerated, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{
-		version:     ownerGatewayTemplateRev + "-repair-1",
-		generations: map[string]int{"agent-a": 1},
+		version: ownerGatewayTemplateRev + "-repair-1",
+		agents:  map[string]*ownerGatewayRepair{"agent-a": {Repaired: 1}},
 	})
 	require.NoError(t, err)
 	require.NotEqual(t, plain.LDS, regenerated.LDS)
