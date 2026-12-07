@@ -3,7 +3,6 @@ import type { CompatService, ConfigService } from "../cli/index.js";
 import type { TrpcClient } from "../shared/trpc/trpc-client.js";
 import { buildAvatarsCommand } from "./commands/avatars.js";
 import { buildCreateCommand } from "./commands/create.js";
-import { buildCreateInteractiveCommand } from "./commands/create-interactive.js";
 import { buildDeleteCommand } from "./commands/delete.js";
 import { buildDisableCommand } from "./commands/disable.js";
 import { buildGetCommand } from "./commands/get.js";
@@ -45,7 +44,6 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
   parent.addCommand(buildKeptCommand(shared));
   parent.addCommand(buildGetCommand(shared));
   parent.addCommand(buildCreateCommand(shared));
-  parent.addCommand(buildCreateInteractiveCommand(shared));
   parent.addCommand(buildUpdateCommand(shared));
   parent.addCommand(buildAvatarsCommand(shared));
   parent.addCommand(buildModelsCommand(shared));

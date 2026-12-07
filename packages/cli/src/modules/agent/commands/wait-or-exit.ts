@@ -81,14 +81,14 @@ export async function waitForRunningOrExit(
   }
 }
 
-export const REFUSAL_HINT =
+const REFUSAL_HINT =
   "hint: delete an agent you no longer use to free room, then start this one again; it may also start by itself once room frees";
 
-export function refusalReason(agent: AgentView): string {
+function refusalReason(agent: AgentView): string {
   return agent.overBudgetMessage ?? "your agents' resources are in use";
 }
 
-export function failureReason(agent: AgentView): string {
+function failureReason(agent: AgentView): string {
   return agent.error ?? agent.podTerminationReason ?? "unknown";
 }
 

@@ -310,7 +310,7 @@ async function runCreate(
     if (matches.length !== 1) {
       process.stderr.write(
         matches.length === 0
-          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam agent create-interactive\` to add one\n`
+          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam connection connect\` to add one\n`
           : `error: multiple model-provider connections are named '${opts.provider}'; pass a connection id from \`dam connection list\`\n`,
       );
       process.exit(EXIT_INVALID_INPUT);

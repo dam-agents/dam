@@ -1,10 +1,12 @@
 import type {
   ConnectionAuthKind,
   ConnectionRequestSecretInput,
+  ConnectionView,
   CredentialCheck,
 } from "api-server-api";
 import type { BrowserOpener } from "../../auth/index.js";
 import { EXIT_RUNTIME_FAILURE } from "../../shared/exit-codes.js";
+import { pollUntil, sleep } from "../../shared/poll.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
@@ -42,16 +44,13 @@ export async function enterSecretOnPage(args: {
   exitOnServiceError(ticketRes, host);
   const { requestId, url } = ticketRes.value;
 
-  if (args.noBrowser) {
-    process.stderr.write(`Open this link to enter the secret:\n  ${url}\n`);
-  } else {
-    const opened = await args.browserOpener.open(url);
-    process.stderr.write(
-      opened.ok
-        ? `Opened a page to enter the secret:\n  ${url}\n`
-        : `Couldn't open a browser. Open this link to enter the secret:\n  ${url}\n`,
-    );
-  }
+  await openUrlOrPrint({
+    url,
+    browserOpener: args.browserOpener,
+    noBrowser: args.noBrowser,
+    openPrompt: "Open this link to enter the secret",
+    openedNotice: "Opened a page to enter the secret",
+  });
   process.stderr.write(
     "Waiting for the secret… (sign in as the same user; the link works once)\n",
   );
@@ -93,6 +92,76 @@ export async function enterSecretOnPage(args: {
       );
       process.exit(EXIT_RUNTIME_FAILURE);
     }
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    await sleep(POLL_INTERVAL_MS);
   }
+}
+
+export async function openUrlOrPrint(args: {
+  url: string;
+  browserOpener: BrowserOpener;
+  noBrowser: boolean;
+  openPrompt: string;
+  openedNotice?: string;
+}): Promise<void> {
+  if (args.noBrowser) {
+    process.stderr.write(`${args.openPrompt}:\n  ${args.url}\n`);
+    return;
+  }
+  const opened = await args.browserOpener.open(args.url);
+  if (opened.ok) {
+    if (args.openedNotice) {
+      process.stderr.write(`${args.openedNotice}:\n  ${args.url}\n`);
+    }
+    return;
+  }
+  process.stderr.write(
+    `Couldn't open a browser. ${args.openPrompt}:\n  ${args.url}\n`,
+  );
+}
+
+export async function authorizeConnectionOAuth(args: {
+  trpc: TrpcClient;
+  host: string;
+  connectionId: string;
+  browserOpener: BrowserOpener;
+  noBrowser: boolean;
+  timeoutSeconds: number;
+  until: (connection: ConnectionView) => boolean;
+  actionLabel: string;
+}): Promise<string> {
+  const started = await trpcCall(() =>
+    args.trpc.connections.startOAuth.mutate({
+      connectionId: args.connectionId,
+    }),
+  );
+  exitOnServiceError(started, args.host);
+  const { authUrl } = started.value;
+
+  await openUrlOrPrint({
+    url: authUrl,
+    browserOpener: args.browserOpener,
+    noBrowser: args.noBrowser,
+    openPrompt: "Open this URL to authorize",
+  });
+  process.stderr.write("Waiting for authorization…\n");
+
+  const done = await pollUntil(
+    () =>
+      trpcCall(() =>
+        args.trpc.connections.get.query({ id: args.connectionId }),
+      ),
+    {
+      timeoutSeconds: args.timeoutSeconds,
+      intervalMs: POLL_INTERVAL_MS,
+      until: (res) => (res.ok && res.value ? args.until(res.value) : false),
+    },
+  );
+  if (!done) {
+    process.stderr.write(
+      `error: couldn't confirm the ${args.actionLabel} finished within ${args.timeoutSeconds}s; ` +
+        "it may still complete — check `dam connection list`\n",
+    );
+    process.exit(EXIT_RUNTIME_FAILURE);
+  }
+  return authUrl;
 }
