@@ -54,7 +54,7 @@ index f8a8a68..2c7630c 100644
          argv.push(std::ptr::null());
  
 diff --git i/src/agent/manager.rs w/src/agent/manager.rs
-index bf5b27c..11ab2c1 100644
+index bf5b27c..5ee5606 100644
 --- i/src/agent/manager.rs
 +++ w/src/agent/manager.rs
 @@ -183,6 +183,9 @@ fn open_overlay_disk_for_manager(
@@ -82,13 +82,13 @@ index bf5b27c..11ab2c1 100644
 +    );
 +}
 +
-+/// UNIT_BOUNDARY_DESCRIPTION: formats the disks a launch boots from: the overlay disk an attached embedder made, and never the storage disk, which an embedder formats when it creates the machine. A format here would rewrite the whole disk with smolvm's template whenever the marker lookup missed, over the home it holds, so a storage disk is left as it is, and one that is absent is not made. A format that fails is a warning, since the boot that follows is what decides.
++/// UNIT_BOUNDARY_DESCRIPTION: formats the overlay disk an attached embedder made, and never the storage disk, which an embedder formats when it creates the machine: a format here would rewrite the whole disk with smolvm's template whenever the marker lookup missed, over the home it holds. The launch's disks are prepared in this one place, so the storage disk is named here though it is not read, and a format that fails is a warning, since the boot that follows is what decides.
 +fn format_launch_disks(
-+    storage_disk: &StorageDisk,
++    _storage_disk: &StorageDisk,
 +    overlay_disk: &OverlayDisk,
 +    attach_overlay: bool,
 +) {
-+    if !storage_disk.exists() || !attach_overlay {
++    if !attach_overlay {
 +        return;
 +    }
 +    if let Err(e) = overlay_disk.ensure_formatted() {
