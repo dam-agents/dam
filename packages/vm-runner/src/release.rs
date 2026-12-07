@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{RunnerRelease, HELD_REBOOT, HELD_UNSTAGED};
 
-// UNIT_BOUNDARY_DESCRIPTION: a runner release is the runner and the two guest binaries it copies into every share, staged together on the node so the runner and platform-init stay one version. runtime-id names the VM runtime the release was built against: the smolvm release with its patched libkrun, crane and the base image's libc. The runtime travels with the release, staged once per id beside the releases, because the runner is itself the VMM of every machine it starts and loads that runtime's libraries and guest agent. Three more files travel when the release has them: the reboot key it declares, the loader the loader above it becomes, and the manifest of every file's bytes (see REBOOT_ID, LOADER and MANIFEST).
+// UNIT_BOUNDARY_DESCRIPTION: a runner release is the runner and the two guest binaries it copies into every share, staged together on the node so the runner and platform-init stay one version. runtime-id names the VM runtime the release was built against: the smolvm release with its patched libkrun, crane, the btrfs disk template a machine's disk is made from, and the base image's libc. The runtime travels with the release, staged once per id beside the releases, because the runner is itself the VMM of every machine it starts and loads that runtime's libraries and guest agent. Three more files travel when the release has them: the reboot key it declares, the loader the loader above it becomes, and the manifest of every file's bytes (see REBOOT_ID, LOADER and MANIFEST).
 pub const FILES: [&str; 4] = ["vm-runner", "platform-init", "platform-runc", RUNTIME_ID];
 pub const RUNNER: &str = "vm-runner";
 pub const RUNTIME_ID: &str = "runtime-id";

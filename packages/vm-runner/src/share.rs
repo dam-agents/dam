@@ -42,8 +42,18 @@ pub const UNPACKED_AS_FILE: &str = "unpacked-as";
 // UNIT_BOUNDARY_DESCRIPTION: the share's mark that the owner's claim is short of room, which platform-init reads at guest::STORAGE_SHORT_PATH: one line, the id of the runner's request to give back scratch and the bytes asked of this machine. write_share leaves it alone: the runner's storage check owns it, and sets, replaces or clears it in every machine's share at each look.
 pub const STORAGE_SHORT_FILE: &str = "storage-short";
 
-// UNIT_BOUNDARY_DESCRIPTION: the share's grant of the bytes this machine's guest may still add to the owner's claim, which platform-init reads at guest::STORAGE_ROOM_PATH: one line, an id new at every look and the bytes. The runner's storage check owns it and rewrites it at each look, and removes it when the claim cannot be measured, so a guest is never held to a grant nobody renews.
+// UNIT_BOUNDARY_DESCRIPTION: the share's grant of the bytes this machine's guest may still add to the owner's claim, which platform-init reads at guest::STORAGE_ROOM_PATH: one line, an id new at every look and the bytes. The runner's storage check owns it and gives a machine that is up a new grant at each look, a grant of nothing included, since platform-init counts the guest's writes from it; it leaves a stopped machine's grant of nothing as it is, and removes it when the claim cannot be measured, so a guest is never held to a grant nobody renews.
 pub const STORAGE_ROOM_FILE: &str = "storage-room";
+
+// UNIT_BOUNDARY_DESCRIPTION: the bytes a machine's share grants its guest now, as platform-init reads them, or nothing while the share holds no grant: a look asks this before it writes a grant it has already written.
+pub fn granted_room(share: &Path) -> Option<u64> {
+    fs::read_to_string(share.join(STORAGE_ROOM_FILE))
+        .ok()?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
 
 pub fn grant_storage_room(share: &Path, grant: Option<&str>) -> io::Result<()> {
     let file = share.join(STORAGE_ROOM_FILE);

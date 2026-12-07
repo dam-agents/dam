@@ -92,7 +92,6 @@ type AgentReconciler struct {
 	resizeRefused         sync.Map
 	steppedSince          sync.Map
 	allocationWaits       sync.Map
-	vmDiskGrows           sync.Map
 	vmPools               sync.Map
 	usageSecrets          sync.Map
 	resizeNotices         sync.Map
@@ -122,8 +121,6 @@ type AgentReconciler struct {
 	// UNIT_BOUNDARY_DESCRIPTION: how many wide owner gateway renders this reconciler made, which no production code reads: a refused owner's reconciles are counted here, because a suppressed warning alone does not show that the render is gone.
 	ownerGatewayWideRenders atomic.Int64
 	ownerGatewayAnswered    sync.Map
-	// UNIT_BOUNDARY_DESCRIPTION: the revision a member's listener carries under the previous two-volume layout, which hashes differently because its credential root does. Readiness and cutover accept either, so a retained old-layout pod is not called stale while it serves; only a canonical answer ever authorises a repair, because the two layouts are separate publications and the canonical one is no receipt for the other.
-	ownerGatewayLegacyRevisions sync.Map
 	// UNIT_BOUNDARY_DESCRIPTION: the arrival epoch the revision the owner last published for an agent encodes. Recorded with the revision and adopted with it, so a probe answer can be matched to the epoch it is evidence about.
 	ownerGatewayEpochs sync.Map
 	ownerGatewayOffers sync.Map
@@ -131,10 +128,9 @@ type AgentReconciler struct {
 	ownerGatewayBudget int
 	ownerProbeClient   *http.Client
 
-	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing, and an owner gateway's previous-layout files (by gateway name). Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
-	ownGatewayGone              sync.Map
-	ownerGatewayGone            sync.Map
-	legacyOwnerGatewayFilesGone sync.Map
+	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing. Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
+	ownGatewayGone   sync.Map
+	ownerGatewayGone sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, cfg *config.Config) *AgentReconciler {
@@ -207,12 +203,6 @@ func (r *AgentReconciler) assertStoreAbsorbed(ctx context.Context) error {
 		return nil
 	}
 	return r.absorbed(ctx)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: AssertStoreAbsorbed is the gate the passes outside a reconcile call before
-// UNIT_BOUNDARY_DESCRIPTION: they collect anything.
-func (r *AgentReconciler) AssertStoreAbsorbed(ctx context.Context) error {
-	return r.assertStoreAbsorbed(ctx)
 }
 
 func (r *AgentReconciler) updateStatus(ctx context.Context, name string, mutate func(*apiv1.AgentStatus)) error {
@@ -694,6 +684,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		running, parked, awaiting, awaitingReason = false, true, machine.Message, vmrunner.ReasonStorageFull
 		r.recordParkedRetry(name)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: not every refusal is parked. One the worker settles after the put that launched it — the node's image cache with no room, every port the runner offers taken, an image the cache cannot fetch, a boot that failed — arrives behind an attempt, and parking is decided from an answer whose machine reads stopped or absent. It is published as the runner gave it instead: the reason and its message go on the Agent's conditions, the machine it describes is left as it is, and nothing is hibernated for it. The platform does not free room for a cache by stopping agents — an eviction does that, from the trees no machine runs — and a port is released only by a delete, so the refusal is retried at the health poll a minute on, like any other answer about a machine that is not ready.
 	// UNIT_BOUNDARY_DESCRIPTION: a start held on a node that has not reported what it granted keeps holding past the bound, but it stops promising an automatic start in seconds: it is published under a reason of its own that names the problem and is retried at the parked tick, so a person sees the diagnosis instead of a start that reads as coming up for ever.
 	if machine.Reason == apiv1.ReasonAllocationUnreadable {
 		running, parked, awaiting, awaitingReason = false, true, vmAllocationUnreadableMessage, apiv1.ReasonAllocationUnreadable
@@ -979,16 +970,13 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	r.vmRunning.Delete(name)
 	r.vmAnswers.Delete(name)
 	r.allocationWaits.Delete(name)
-	r.vmDiskGrows.Delete(name)
 	r.notReadyPolls.Delete(name)
 	r.vmStartClocks.Delete(name)
 	r.ownerGatewayRevisions.Delete(name)
 	r.ownerGatewayAnswered.Delete(name)
-	r.ownerGatewayLegacyRevisions.Delete(name)
 	r.ownerGatewayEpochs.Delete(name)
 	r.ownGatewayGone.Delete(name)
 	r.ownerGatewayGone.Delete(owner)
-	r.legacyOwnerGatewayFilesGone.Delete(ownerGatewayName(r.config.ReleaseName, owner))
 
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)

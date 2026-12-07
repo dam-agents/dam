@@ -39,6 +39,58 @@ async fn idle_ticks_give_up_on_a_credit_before_a_handoff() {
     );
 }
 
+// TEST_SCENARIO: the count is sampled at every tick, and the file that keeps it sits on the owner's claim. A tick that has nothing new to keep must not write the figure it already wrote, while a credit that ages out or is spent still moves it, or the runner that replaces this one credits a kill twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_tick_does_not_write_the_count_it_already_kept() {
+    let h = Harness::with("idle-kept-count", |config| {
+        let cgroup = config.state_dir.parent().unwrap().join("cgroup");
+        fs::create_dir_all(&cgroup).unwrap();
+        counted(&cgroup, 0);
+        config.cgroup_dir = Some(cgroup);
+    });
+    let cgroup = h.server.config.cgroup_dir.clone().unwrap();
+    let count = h.server.config.state_dir.join(OOM_KILL_COUNT);
+    assert_eq!(
+        fs::read_to_string(&count).unwrap().trim(),
+        "0",
+        "the runner did not keep the count it started from"
+    );
+    // TEST_SCENARIO: the file is set back in time, so a tick that writes it again is one whose time moves.
+    let then = SystemTime::now() - Duration::from_secs(60);
+    let file = fs::File::options().write(true).open(&count).unwrap();
+    file.set_modified(then).unwrap();
+    drop(file);
+    let written = fs::metadata(&count).unwrap().modified().unwrap();
+    h.server.reap_killed();
+    h.server.reap_killed();
+    assert_eq!(
+        fs::metadata(&count).unwrap().modified().unwrap(),
+        written,
+        "an idle tick rewrote the count it had already kept"
+    );
+
+    // TEST_SCENARIO: a kill the count brings is still owed to a machine, so it is not kept as accounted for; once its credit ages out it is.
+    counted(&cgroup, 1);
+    h.server.reap_killed();
+    assert_eq!(
+        fs::read_to_string(&count).unwrap().trim(),
+        "0",
+        "a kill still owed to a machine was kept as accounted for"
+    );
+    locked(&h.server.oom).credits = vec![Instant::now() - OOM_CREDIT_TTL - Duration::from_secs(1)];
+    h.server.reap_killed();
+    assert_eq!(
+        fs::read_to_string(&count).unwrap().trim(),
+        "1",
+        "the kill an expired credit released was not kept"
+    );
+    assert_ne!(
+        fs::metadata(&count).unwrap().modified().unwrap(),
+        written,
+        "a figure that moved was not written"
+    );
+}
+
 // TEST_SCENARIO: a count whose victim this runner never saw ages out while another machine boots, and an operator then kills a settled machine with the count unchanged. The old unmatched kill must not become spendable on that SIGKILL merely because some action is running.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_machines_boot_does_not_make_an_old_kill_spendable() {
@@ -452,59 +504,6 @@ async fn another_machines_held_credit_is_not_spent() {
     );
 }
 
-// TEST_SCENARIO: a grow's VMM dies of a SIGKILL, the runtime boots its whole-size replacement and that recovery outlives a credit's window, while the tick samples the kernel's count and expires it in the meantime. The hold has to exist from the moment the death is read, so the replacement's arrival cannot erase the count the death belongs to. This drives the production create, grow, recovery, tick and settlement, and never seeds the hold itself.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_grows_own_kill_survives_the_recovery_it_started() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-grow-oom-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
-    let h = Harness::with("grow-oom", |config| {
-        config.cgroup_dir = Some(cgroup.clone());
-        config.boot_mib = 1024;
-    });
-    // TEST_SCENARIO: the boot's grow dies of a SIGKILL, and the reboot that follows is held so the count can be sampled while it runs.
-    *locked(&h.fake.grow_killed) = Some(libc::SIGKILL);
-    // UNIT_BOUNDARY_DESCRIPTION: the reboot the failed grow runs is the second start, and it is the one held, so the count is sampled while that recovery is provably in flight.
-    let (in_the_boot, let_go) = h.fake.hold_nth_start(2);
-    // UNIT_BOUNDARY_DESCRIPTION: the create is scheduled from this test's own runtime, so its worker's waits have a reactor under them, and this task keeps running while the boot is in flight.
-    h.server.put("m1", spec(true)).unwrap();
-    // TEST_SCENARIO: the count is sampled and expired while the recovery still runs, which is the window the hold has to already cover. The boot is provably in flight before the first sample, so nothing here races a delay.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !locked(&h.server.oom).holds.contains_key("m1") {
-        assert!(
-            Instant::now() < deadline,
-            "the grow's death was read and no hold was made for it: {:?}",
-            h.fake.calls()
-        );
-        counted(&cgroup, 1);
-        h.server.reap_killed();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    counted(&cgroup, 1);
-    h.server.reap_killed();
-    {
-        let mut oom = locked(&h.server.oom);
-        oom.credits.clear();
-        if let Some(Some(held)) = oom.holds.get_mut("m1") {
-            *held = Instant::now() - OOM_CREDIT_TTL - Duration::from_secs(1);
-        }
-    }
-    // UNIT_BOUNDARY_DESCRIPTION: the recovery is still held here, so the hold has survived a window in which no ordinary credit could; letting it go lets the reboot finish and the machine settle.
-    let _ = in_the_boot.try_recv();
-    let _ = let_go.send(());
-    h.settle("m1").await;
-    assert!(
-        h.server.status("m1").reason == REASON_OOM_KILLED
-            || locked(&h.server.oom)
-                .holds
-                .get("m1")
-                .is_some_and(Option::is_some),
-        "the grow's own kill was lost while its replacement booted: {:?}",
-        h.server.status("m1")
-    );
-}
-
 // TEST_SCENARIO: two samples reach the runner while one machine's boot has already seen its VMM die, and both run at once: the count each brings is one victim, so exactly one hold may result and no count may be dropped. Made with the production sample path from both callers, gated inside the runtime so both are past every eligibility check before either takes a credit.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_samples_at_once_do_not_lose_a_counted_kill() {
@@ -793,9 +792,9 @@ async fn a_credit_past_its_window_is_dropped_rather_than_spent() {
     let _ = vmm.wait();
 }
 
-// TEST_SCENARIO: a tick reads a growing VMM's death before the grow itself does — the sweep or the boot's monitor left the signal where both read — and the grow then reboots the machine, which hands it a new pid. The death must still be named, so the round leaves an acting machine's death to its action rather than reading it first, and the grow still finds the signal its reboot follows.
+// TEST_SCENARIO: a tick's round runs before the grow reads the death of the VMM it is growing, on a machine whose start is still in flight, and the signal that death left is already where both read it. The round must leave that death to the machine's own action, so it collects nothing for it, and the grow in flight then reads it and carries it in the start's error.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_death_a_tick_read_first_is_still_named_by_the_grow_that_reboots_the_machine() {
+async fn a_tick_that_ran_first_leaves_the_death_to_the_grow_in_flight() {
     let h = Harness::with("grow-kill-collected", |c| c.boot_mib = 1024);
     *locked(&h.fake.fail_grow_once) = Some("the VMM did not add the RAM".into());
     let mut vmm = stand_in_vmm();

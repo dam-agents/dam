@@ -13,6 +13,7 @@ import {
   type PlatformVerdict,
 } from "api-server-api";
 import type { DocumentStoreBackend } from "../../../core/document-store.js";
+import { validSessionRecordSchema } from "./session-map-store.js";
 
 export const platformSessionMetaSchema = z.object({
   mode: z.string().optional(),
@@ -60,19 +61,10 @@ const VERDICTS_CAP = 500;
 const CUT_TOOL_CALLS_CAP = 500;
 const CONTINUED_SCHEDULES_CAP = 500;
 
-const sessionMetadataStateSchema = z
-  .object({
-    sessions: z.record(z.string(), z.unknown()).default({}),
-    tombstones: z.array(z.string()).default([]),
-  })
-  .transform(({ sessions, tombstones }) => {
-    const valid: Record<string, SessionMetaEntry> = {};
-    for (const [sessionId, entry] of Object.entries(sessions)) {
-      const result = sessionMetaEntrySchema.safeParse(entry);
-      if (result.success) valid[sessionId] = result.data;
-    }
-    return { sessions: valid, tombstones };
-  });
+const sessionMetadataStateSchema = z.object({
+  sessions: validSessionRecordSchema(sessionMetaEntrySchema),
+  tombstones: z.array(z.string()).default([]),
+});
 
 export type PlatformSessionMeta = z.infer<typeof platformSessionMetaSchema>;
 export type SessionMetaEntry = z.infer<typeof sessionMetaEntrySchema>;

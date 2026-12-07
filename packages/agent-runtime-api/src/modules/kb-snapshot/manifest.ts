@@ -33,20 +33,6 @@ export interface SnapshotManifest {
   search: SnapshotSearch | null;
 }
 
-export interface LegacySnapshotManifestV1 {
-  version: 1;
-  snapshotId: string;
-  createdAt: string;
-  roots: readonly string[];
-  files: SnapshotManifestFile[];
-  documentCount: number;
-  totalSizeBytes: number;
-  searchIndexKey?: string;
-  searchDegraded?: boolean;
-}
-
-export type AnySnapshotManifest = SnapshotManifest | LegacySnapshotManifestV1;
-
 const manifestFileSchema = z.object({
   path: z.string(),
   sizeBytes: z.number(),
@@ -54,19 +40,7 @@ const manifestFileSchema = z.object({
   key: z.string(),
 });
 
-const manifestV1Schema = z.object({
-  version: z.literal(1),
-  snapshotId: z.string(),
-  createdAt: z.string(),
-  roots: z.array(z.string()),
-  files: z.array(manifestFileSchema),
-  documentCount: z.number(),
-  totalSizeBytes: z.number(),
-  searchIndexKey: z.string().optional(),
-  searchDegraded: z.boolean().optional(),
-});
-
-const manifestV2Schema = z.object({
+const manifestSchema = z.object({
   version: z.literal(2),
   snapshotId: z.string(),
   createdAt: z.string(),
@@ -92,18 +66,13 @@ const manifestV2Schema = z.object({
     .nullable(),
 });
 
-const anyManifestSchema = z.discriminatedUnion("version", [
-  manifestV1Schema,
-  manifestV2Schema,
-]);
-
-export function parseManifest(raw: string): AnySnapshotManifest | null {
+export function parseManifest(raw: string): SnapshotManifest | null {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
     return null;
   }
-  const parsed = anyManifestSchema.safeParse(value);
+  const parsed = manifestSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }

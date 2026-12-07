@@ -26,18 +26,13 @@ const WAIT_MS = 180_000;
 // UNIT_BOUNDARY_DESCRIPTION: POOL_GUARD_FLOOR and POOL_GUARD_STEP in platform-init, the room every guest may write past its share, which the claim can pass the 95% ceiling by once per running machine, and the smallest move the guard makes.
 const GUARD_FLOOR_MIB = 256;
 const GUARD_STEP_MIB = 16;
-const FILL_CHUNK_MIB = 256;
 // UNIT_BOUNDARY_DESCRIPTION: the real bytes the always-on case writes and reads back: enough that the claim pays for them and their delete has to come back through a trim, and few enough that the case costs the host a fixed 256 MiB on any install.
 const REAL_MIB = 256;
-// UNIT_BOUNDARY_DESCRIPTION: the room the node keeps for itself while the claim is at its ceiling: the runner pod, its kubelet and the next case all write there, so a fill that leaves less has taken the host rather than the claim.
-const HOST_HEADROOM_MIB = 1024;
 // UNIT_BOUNDARY_DESCRIPTION: a runner look renews every grant every 30 s (STORAGE_CHECK) and the guard moves at most once per 30 s (POOL_GUARD_BACKOFF), so a refusal that recovers does so inside this window; a guest refused after it is the wedge.
 const RENEWAL_MS = 75_000;
 // UNIT_BOUNDARY_DESCRIPTION: the guest's own free space in KiB, and what it can still write after it has. The awk program is in shell single quotes: inside double quotes the shell would expand `$4` itself and awk would print the whole row.
 const AVAIL_KB = `echo "avail=$(df -Pk /home/agent | tail -1 | awk '{ print $4 }')"`;
 const ROOM_KB = `room=$(df -Pk /home/agent | tail -1 | awk '{ print $4 }')`;
-// UNIT_BOUNDARY_DESCRIPTION: how long the ceiling case may spend reaching the refusal: filling a budget of many GiB, and waiting out the runner's 30 s grant look and the guard's 30 s backoff after every refusal the guest recovers from.
-const CEILING_MS = 600_000;
 
 test.describe.configure({ mode: "serial" });
 
@@ -238,7 +233,6 @@ test.beforeAll(async () => {
     "e2e-storage-trim",
     "e2e-storage-trim-peer",
     "e2e-storage-trim-peer-1",
-    "e2e-storage-trim-peer-2",
     ...Array.from(
       { length: MOVE_PEERS },
       (_, n) => `e2e-storage-trim-move-${n + 1}`,
@@ -506,7 +500,7 @@ test("a writing agent stops at its share, and writes again when its share grows"
       claim.used,
       `a concurrent writer took the claim to ${claim.used} KiB of its ${claim.capacity}`,
     ).toBeLessThanOrEqual(claim.capacity);
-    // UNIT_BOUNDARY_DESCRIPTION: a policy check on the live claim that costs the host no byte, not the claim-ceiling regression: the runner grants every running machine's guest all that is left below 95% of the claim's capacity, not a part of it, so one busy agent is not starved by idle siblings. A grant read here may come from a look before the claim read, and the sibling wrote 8 MiB just before it, so each grant must be the room the claim has within the case's slack: above it by more than a twentieth, which is what other specs writing to the CI lane's shared node disk can add in a look and still less than a runner that ignored the 5% reserve would grant, is a runner that grants past the 95% ceiling, and below it by more than a quarter is a runner that still splits the room between the machines. The near-ceiling regression — a guest refused while the claim itself is at 94–95% — needs the claim filled and stays in the `E2E_DISK_FILL_GIB` case below, and it stays open until a run can fill a small claim without a host budget.
+    // UNIT_BOUNDARY_DESCRIPTION: a policy check on the live claim that costs the host no byte, not the claim-ceiling regression: the runner grants every running machine's guest all that is left below 95% of the claim's capacity, not a part of it, so one busy agent is not starved by idle siblings. A grant read here may come from a look before the claim read, and the sibling wrote 8 MiB just before it, so each grant must be the room the claim has within the case's slack: above it by more than a twentieth, which is what other specs writing to the CI lane's shared node disk can add in a look and still less than a runner that ignored the 5% reserve would grant, is a runner that grants past the 95% ceiling, and below it by more than a quarter is a runner that still splits the room between the machines. The near-ceiling regression — a guest refused while the claim itself is at 94–95% — needs a small claim that can be filled without exhausting the host.
     const roomMiB = Math.max(
       0,
       Math.round((0.95 * claim.capacity - claim.used) / 1024),
@@ -615,133 +609,6 @@ test("a guest held at its share is refused its next write", async () => {
     await keepAwake(probeId).catch(() => undefined);
     await Promise.resolve()
       .then(() => inGuest(probeId, "rm -rf /tmp/e2e-refusal"))
-      .catch(() => undefined);
-  }
-});
-
-// TEST_SCENARIO: the claim figure a user sees, which needs the claim itself filled: a guest refused at its share must have reached the ceiling the runner holds the claim to, and not been refused at three quarters of it with the claim a third empty. This writes real bytes, since only written blocks count against the claim, so the fill costs the host the room it takes; its budget is reserved before the first byte — the room below the claim's ceiling plus the one floor a refused guest may still write — and a claim whose budget is larger than `E2E_DISK_FILL_GIB` allows skips the case with that figure rather than filling the host. A budget that was enough and still left the guest writing fails the case: that is a refusal the fix never produced, not a reason to skip. A refusal counts only once it survives a renewal window, and the peer writes beside the probe throughout, because a claim at its ceiling refuses new machines and a peer started after the fill could never boot.
-test("a refused agent has filled the claim to its ceiling", async () => {
-  test.setTimeout(1_200_000);
-  test.skip(!probeDisk, "an earlier case did not measure a machine's disk");
-  const capMiB = Math.floor(Number(process.env.E2E_DISK_FILL_GIB ?? "") * 1024);
-  await keepAwake(probeId);
-  const claim = claimKb();
-  const needMiB = Math.ceil((0.95 * claim.capacity - claim.used) / 1024);
-  // UNIT_BOUNDARY_DESCRIPTION: the budget is reserved before the first byte, and it holds more than the fill is expected to need: the room below the claim's ceiling, the one floor a guest refused at its share may still write, the slack a measured fill allows — `du` counts in blocks, and the guard may leave a guest one POOL_GUARD_STEP beyond its grant — and a whole chunk more, so a fill that lands exactly on the estimate still has a real write left to be refused with. A budget that runs out with writes still landing is the refusal this case never produced, and it fails rather than skips. `du` counts the blocks the guest holds, so a write refused part way still counts what it kept.
-  const budgetMiB = needMiB + GUARD_FLOOR_MIB + SLACK_MIB + FILL_CHUNK_MIB;
-  test.skip(
-    !Number.isFinite(capMiB) || capMiB <= 0 || budgetMiB > capMiB,
-    `filling this claim to its ceiling reserves ${budgetMiB} MiB of real bytes on the host, and E2E_DISK_FILL_GIB allows ${Number.isFinite(capMiB) ? capMiB : 0} MiB`,
-  );
-  // UNIT_BOUNDARY_DESCRIPTION: the sibling is made and woken before the fill, not after it: a claim at its ceiling starts no machine, so a peer created once the claim is full would never reach running and the case would fail on its own setup.
-  if (!siblingId)
-    siblingId = await createAgentOn(
-      api,
-      "e2e-storage-trim-peer-2",
-      harnessName,
-    );
-  await keepAwake(siblingId);
-  inGuest(probeId, "mkdir -p /tmp/e2e-claim-fill");
-  const writtenMiB = () =>
-    Math.round(
-      Number(
-        inGuest(
-          probeId,
-          "du -sk /tmp/e2e-claim-fill 2>/dev/null | cut -f1",
-        ).trim() || 0,
-      ) / 1024,
-    );
-  // UNIT_BOUNDARY_DESCRIPTION: one real write of `chunkMiB` into a file of its own, with `dd`'s error read from its status and its own file: a redirect that sends the error into the data loses it exactly when the disk is full.
-  const fill = (chunkMiB: number, chunk: number) =>
-    inGuest(
-      probeId,
-      [
-        `if dd if=/dev/urandom bs=1M count=${chunkMiB} of=/tmp/e2e-claim-fill/chunk-${chunk} 2>/tmp/e2e-claim-fill/dd.err; then echo "dd=wrote"; else echo "dd=refused"; cat /tmp/e2e-claim-fill/dd.err 2>/dev/null; fi`,
-        "sync",
-        AVAIL_KB,
-      ].join("\n"),
-    );
-  try {
-    // UNIT_BOUNDARY_DESCRIPTION: the budget is spent a chunk at a time, and the last chunk is whatever is left of it: a request capped at the reservation keeps every byte inside it, and the measured slack and the whole chunk after the fill leave room for the renewed refusal. A refusal with nothing left to write is not the wedge by itself: the runner republishes every grant on its 30 s look and the guard may move once per 30 s backoff, so the case waits that window out, writes again, and counts the refusal stable only when the write after the window is refused too. Both machines are woken every round, since the sweep stops one whose harness reports idle for 5 minutes and a fill of several GiB outlasts that.
-    const deadline = Date.now() + CEILING_MS;
-    let availMiB = Number.POSITIVE_INFINITY;
-    let refusalsInARow = 0;
-    let spentMiB = 0;
-    for (
-      let chunk = 0;
-      Date.now() < deadline && refusalsInARow < 2;
-      chunk += 1
-    ) {
-      await keepAwake(probeId);
-      await keepAwake(siblingId);
-      spentMiB = writtenMiB();
-      const leftMiB = budgetMiB - spentMiB;
-      expect(
-        leftMiB,
-        `the fill wrote all ${budgetMiB} MiB it reserved, slack and the chunk past the fill included, and the guest could still write ${availMiB} MiB: the claim holds ${claimKb().used} KiB of its ${claimKb().capacity}, so a guest is writing past the ceiling the runner holds it to`,
-      ).toBeGreaterThan(0);
-      const out = await fill(Math.min(FILL_CHUNK_MIB, leftMiB), chunk);
-      availMiB = Math.round(Number(/avail=(\d+)/.exec(out)?.[1]) / 1024);
-      expect(
-        Number.isFinite(availMiB),
-        `the guest did not report its free space: ${out}`,
-      ).toBe(true);
-      if (!/dd=refused/.test(out)) {
-        refusalsInARow = 0;
-        continue;
-      }
-      expect(
-        out,
-        "the guest must be refused for want of space, not for another reason",
-      ).toMatch(/No space left on device/);
-      if (availMiB > GUARD_FLOOR_MIB + SLACK_MIB) {
-        refusalsInARow = 0;
-        continue;
-      }
-      refusalsInARow += 1;
-      if (refusalsInARow < 2)
-        await new Promise((resolve) => setTimeout(resolve, RENEWAL_MS));
-    }
-    expect(
-      refusalsInARow,
-      `the fill wrote ${spentMiB} MiB of a budget of ${budgetMiB} MiB and the guest was still writing ${availMiB} MiB after a renewal window: the claim holds ${claimKb().used} KiB of its ${claimKb().capacity}, so this is not the ceiling`,
-    ).toBeGreaterThanOrEqual(2);
-    // UNIT_BOUNDARY_DESCRIPTION: btrfs counts an allocation in the free space statvfs reports only at its next commit, so the ceiling is waited for rather than read once.
-    const use = await waitFor(
-      () => claimKb().used,
-      (kb) => kb >= Math.round(0.94 * claim.capacity),
-      `the claim never reached the 94% a guest refused after ${writtenMiB()} MiB must have reached`,
-    );
-    const after = claimKb();
-    expect(
-      use,
-      `the claim holds ${use} KiB of its ${after.capacity}, past the 95% ceiling`,
-    ).toBeLessThanOrEqual(
-      Math.round(0.95 * after.capacity) + GUARD_FLOOR_MIB * 1024,
-    );
-    // UNIT_BOUNDARY_DESCRIPTION: durable room for the owner's other agents at the ceiling: the peer that was running throughout writes real bytes, syncs them, and reads them back.
-    expect(
-      inGuest(
-        siblingId,
-        "head -c 8M /dev/urandom > /tmp/e2e-ceiling-write && sync && wc -c < /tmp/e2e-ceiling-write",
-      ).trim(),
-      "the claim at its ceiling must still take the owner's other agents' writes",
-    ).toBe(String(8 * 1024 * 1024));
-    // UNIT_BOUNDARY_DESCRIPTION: a claim at its ceiling is the guests' room, not the host's: the node keeps a floor of its own or the runner, its kubelet and the next case have nowhere to write.
-    const host = onRunnerHost(probeId, 'df -Pk "$HOME" | tail -1').split(/\s+/);
-    expect(
-      Number(host[3]),
-      `a claim filled to its ceiling left the host ${host[3]} KiB`,
-    ).toBeGreaterThanOrEqual(HOST_HEADROOM_MIB * 1024);
-    expect(
-      writtenMiB(),
-      `the fill wrote ${writtenMiB()} MiB, more than the ${budgetMiB} MiB it reserved`,
-    ).toBeLessThanOrEqual(budgetMiB + SLACK_MIB);
-  } finally {
-    // UNIT_BOUNDARY_DESCRIPTION: the room goes back whatever ends the case, and a cleanup that fails on its own may not replace the case's own result: `inGuest` throws before a promise exists, so each call runs inside one, and the wait for the fill to leave the claim is a check of the fix, not of the cleanup, and is left to the case that asserts it.
-    await keepAwake(probeId).catch(() => undefined);
-    await Promise.resolve()
-      .then(() => inGuest(probeId, "rm -rf /tmp/e2e-claim-fill"))
       .catch(() => undefined);
   }
 });

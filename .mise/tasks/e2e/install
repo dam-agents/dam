@@ -8,7 +8,6 @@ set -eo pipefail
 
 . "$MISE_CONFIG_ROOT/.mise/lib/cluster.sh"
 
-export E2E_MOCK_ONLY=1
 INSTALLED_FROM="$(e2e_checkout_commit)"
 
 INSTALL_ARGS=(

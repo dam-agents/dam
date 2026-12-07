@@ -375,11 +375,6 @@ func (n *fakeNode) set(id string, st vmrunner.MachineStatus) {
 	n.statuses[id] = st
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: makes the node an older runner that already holds the machine and reports no disk size, so the disk is sized from the Agent's spec.
-func (n *fakeNode) holdsOnAnOlderRelease(id string) {
-	n.set(id, vmrunner.MachineStatus{State: vmrunner.StateStopped})
-}
-
 func (n *fakeNode) current(id string) uint64 {
 	n.mu.Lock()
 	defer n.mu.Unlock()

@@ -55,6 +55,18 @@ export function wakeFailureUserCopy(c: WakeFailureCause): string {
             "This agent can't start right now: its owner's agents have run " +
             "out of storage. Contact its owner."
           );
+        case "MachineImageCacheFull":
+          return (
+            "This agent can't start right now: the server that runs its " +
+            "owner's agents has no room left in its image cache. Ask an admin " +
+            "to check that server."
+          );
+        case "MachineOutOfPorts":
+          return (
+            "This agent can't start right now: the server that runs its " +
+            "owner's agents has every port its agents may use taken. Tell an " +
+            "admin."
+          );
         case "MachineRunnerUnschedulable":
           return (
             "This agent failed to start: no server can run it right now. " +

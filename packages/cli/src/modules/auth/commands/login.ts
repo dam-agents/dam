@@ -161,11 +161,6 @@ function printLoginError(e: LoginError): void {
         case "server-unreachable":
           process.stderr.write(`error: cannot reach server: ${e.detail}\n`);
           return;
-        case "missing-cli-client-id":
-          process.stderr.write(
-            `error: server's /api/auth/config does not advertise cliClientId — upgrade the platform server\n`,
-          );
-          return;
         case "missing-device-endpoint":
           process.stderr.write(
             `error: the configured IdP realm is not enabled for the OAuth 2.0 Device Authorization Grant (${e.detail})\n`,

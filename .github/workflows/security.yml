@@ -394,10 +394,16 @@ jobs:
               failed+=("$image")
               continue
             fi
-            if ! echo "$report" | jq -e 'type == "object" and has("Results")' > /dev/null; then
+            # A report is told by its SchemaVersion header, not by Results:
+            # Trivy leaves Results out when it finds nothing to scan (no OS
+            # detected, no package files), and that is zero findings.
+            if ! echo "$report" | jq -e 'type == "object" and has("SchemaVersion")' > /dev/null; then
               echo "::error::the Trivy report of ${image} is not a Trivy report; see log"
               failed+=("$image")
               continue
+            fi
+            if ! echo "$report" | jq -e 'has("Results")' > /dev/null; then
+              echo "::notice::Trivy found nothing to scan in ${image} (OS: $(echo "$report" | jq -r '.Metadata.OS.Family // "none"'))"
             fi
             if ! out=$(echo "$report" | jq '
               ((.ArtifactName // "") | split("/") | last | split("@") | first | split(":") | first) as $component
@@ -443,9 +449,13 @@ jobs:
             exit 1
           }
           report=$(trivy rootfs --quiet --skip-db-update --format json "$tools")
-          if ! echo "$report" | jq -e 'type == "object" and has("Results")' > /dev/null; then
+          # Told by its header, as above: no Results is zero findings.
+          if ! echo "$report" | jq -e 'type == "object" and has("SchemaVersion")' > /dev/null; then
             echo "::error::the Trivy report of the harness tools is not a Trivy report; see log"
             exit 1
+          fi
+          if ! echo "$report" | jq -e 'has("Results")' > /dev/null; then
+            echo "::notice::Trivy found nothing to scan in the harness tools of ${IMAGE}"
           fi
           out=$(echo "$report" | jq '
             [ (.Results // [])[] | (.Vulnerabilities // [])[]

@@ -7,7 +7,11 @@ import type {
   ScheduleUpdateRRuleInput,
 } from "api-server-api";
 import { err, ok, type Result } from "../../../result.js";
-import { classifyTrpcError, trpcCall } from "../../shared/trpc/classify.js";
+import {
+  classifyTrpcError,
+  trpcCall,
+  trpcErrorCode,
+} from "../../shared/trpc/classify.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import type {
   AuthRequiredError,
@@ -17,10 +21,6 @@ import type {
 } from "../domain/errors.js";
 
 export type ScheduleView = inferRouterOutputs<AppRouter>["schedules"]["get"];
-
-function codeOf(e: unknown): string | undefined {
-  return (e as { data?: { code?: string } } | undefined)?.data?.code;
-}
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : "invalid schedule input";
@@ -103,7 +103,7 @@ export function createScheduleService(deps: {
       try {
         return ok(await deps.trpc.schedules.get.query({ id }));
       } catch (e) {
-        if (codeOf(e) === "NOT_FOUND") {
+        if (trpcErrorCode(e) === "NOT_FOUND") {
           return err({ kind: "schedule-not-found", id });
         }
         return classifyTrpcError(e);
@@ -113,7 +113,7 @@ export function createScheduleService(deps: {
       try {
         return ok(await deps.trpc.schedules.createRRule.mutate(input));
       } catch (e) {
-        if (codeOf(e) === "BAD_REQUEST") {
+        if (trpcErrorCode(e) === "BAD_REQUEST") {
           return err({ kind: "invalid-input", message: messageOf(e) });
         }
         return classifyTrpcError(e);
@@ -123,7 +123,7 @@ export function createScheduleService(deps: {
       try {
         return ok(await deps.trpc.schedules.updateRRule.mutate(input));
       } catch (e) {
-        const code = codeOf(e);
+        const code = trpcErrorCode(e);
         if (code === "NOT_FOUND") {
           return err({ kind: "schedule-not-found", id: input.id });
         }
@@ -137,7 +137,7 @@ export function createScheduleService(deps: {
       try {
         return ok(await deps.trpc.schedules.createOnce.mutate(input));
       } catch (e) {
-        if (codeOf(e) === "BAD_REQUEST") {
+        if (trpcErrorCode(e) === "BAD_REQUEST") {
           return err({ kind: "invalid-input", message: messageOf(e) });
         }
         return classifyTrpcError(e);
@@ -147,7 +147,7 @@ export function createScheduleService(deps: {
       try {
         return ok(await deps.trpc.schedules.updateOnce.mutate(input));
       } catch (e) {
-        const code = codeOf(e);
+        const code = trpcErrorCode(e);
         if (code === "NOT_FOUND") {
           return err({ kind: "schedule-not-found", id: input.id });
         }
@@ -161,7 +161,7 @@ export function createScheduleService(deps: {
       try {
         return ok(await deps.trpc.schedules.toggle.mutate({ id, enabled }));
       } catch (e) {
-        if (codeOf(e) === "NOT_FOUND") {
+        if (trpcErrorCode(e) === "NOT_FOUND") {
           return err({ kind: "schedule-not-found", id });
         }
         return classifyTrpcError(e);

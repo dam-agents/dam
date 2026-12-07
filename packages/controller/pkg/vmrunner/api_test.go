@@ -134,10 +134,9 @@ func TestTheUsageReadDecodesTheClaimTheMemoryAndEveryMachine(t *testing.T) {
 // TEST_SCENARIO: the states and reasons are the vocabulary the controller matches on. A value that differs by a character is not a compile error on either side — it is a controller that never recognises the state its runner is reporting, so the Agent sits in a condition nothing clears.
 func TestTheStatesAndReasonsAreTheOnesTheRunnerReports(t *testing.T) {
 	vocabulary := decodeStrictly[struct {
-		States            []string `json:"states"`
-		Reasons           []string `json:"reasons"`
-		SeedExitPermanent int32    `json:"seedExitPermanent"`
-		ReleaseHolds      []string `json:"releaseHolds"`
+		States       []string `json:"states"`
+		Reasons      []string `json:"reasons"`
+		ReleaseHolds []string `json:"releaseHolds"`
 	}](t, "vocabulary.json", contractFixture(t, "vocabulary.json"))
 
 	assert.Equal(t, []string{
@@ -145,9 +144,8 @@ func TestTheStatesAndReasonsAreTheOnesTheRunnerReports(t *testing.T) {
 		StateRestarting, StateRunning, StateStopping, StateStopped,
 	}, vocabulary.States)
 	assert.Equal(t, []string{
-		ReasonNotReady, ReasonOutOfCapacity, ReasonAwaitingAllocation, ReasonImageUnavailable, ReasonImageCacheUnreachable, ReasonBootFailed, ReasonSeedMissing, ReasonStorageFull, ReasonHomeFull, ReasonCopyingDisk,
+		ReasonNotReady, ReasonOutOfCapacity, ReasonImageCacheFull, ReasonOutOfPorts, ReasonAwaitingAllocation, ReasonImageUnavailable, ReasonImageCacheUnreachable, ReasonBootFailed, ReasonSeedMissing, ReasonStorageFull, ReasonHomeFull, ReasonCopyingDisk,
 		ReasonOOMKilled, ReasonSeccompKilled,
 	}, vocabulary.Reasons)
-	assert.Equal(t, int32(SeedExitPermanent), vocabulary.SeedExitPermanent)
 	assert.Equal(t, []string{HeldUnstaged, HeldRuntime, HeldReboot, HeldFailed}, vocabulary.ReleaseHolds)
 }

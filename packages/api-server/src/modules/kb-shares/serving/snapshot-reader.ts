@@ -2,16 +2,11 @@ import {
   INDEX_FORMAT_VERSION,
   parseManifest,
   parseSegment,
-  type AnySnapshotManifest,
   type IndexSegment,
-  type LegacySnapshotManifestV1,
+  type SnapshotManifest,
 } from "agent-runtime-api/kb-snapshot";
 
 import type { ArtifactService } from "../../artifacts/services/artifact-service.js";
-import {
-  parseSearchIndex,
-  type SearchIndex,
-} from "../domain/legacy-search-index.js";
 
 const MANIFEST_CACHE_BUDGET_BYTES = 64 * 1024 * 1024;
 const GUIDE_FILE_NAME = "USAGE_GUIDE.md";
@@ -25,7 +20,6 @@ export interface DocumentSlice {
 }
 
 export type LoadedSearch =
-  | { kind: "legacy"; index: SearchIndex }
   | { kind: "segmented"; segments: IndexSegment[]; degraded: boolean }
   | { kind: "none" }
   | { kind: "unreadable"; formatVersion: number };
@@ -34,22 +28,22 @@ export interface SnapshotReader {
   getManifest(
     manifestKey: string,
     snapshotId: string,
-  ): Promise<AnySnapshotManifest | null>;
-  getSearch(manifest: AnySnapshotManifest): Promise<LoadedSearch>;
+  ): Promise<SnapshotManifest | null>;
+  getSearch(manifest: SnapshotManifest): Promise<LoadedSearch>;
   readDocument(
-    manifest: AnySnapshotManifest,
+    manifest: SnapshotManifest,
     path: string,
     opts?: { offset?: number; maxChars?: number },
   ): Promise<DocumentSlice | null>;
   readDocumentText(
-    manifest: AnySnapshotManifest,
+    manifest: SnapshotManifest,
     path: string,
   ): Promise<string | null>;
-  readGuide(manifest: AnySnapshotManifest): Promise<string | null>;
+  readGuide(manifest: SnapshotManifest): Promise<string | null>;
 }
 
 interface CachedEntry {
-  value: AnySnapshotManifest | SearchIndex | IndexSegment;
+  value: SnapshotManifest | IndexSegment;
   bytes: number;
 }
 
@@ -116,7 +110,7 @@ export function createSnapshotReader(
   }
 
   async function readManifestEntryText(
-    manifest: AnySnapshotManifest,
+    manifest: SnapshotManifest,
     path: string,
   ): Promise<string | null> {
     const file = manifest.files.find((f) => f.path === path);
@@ -126,24 +120,10 @@ export function createSnapshotReader(
     return stored.content.toString("utf8");
   }
 
-  async function loadLegacyIndex(
-    manifest: LegacySnapshotManifestV1,
-  ): Promise<LoadedSearch> {
-    if (!manifest.searchIndexKey) return { kind: "none" };
-    const cached = recall(`i:${manifest.searchIndexKey}`);
-    if (cached) return { kind: "legacy", index: cached as SearchIndex };
-    const stored = await store.get(manifest.searchIndexKey);
-    if (!stored) return { kind: "none" };
-    const index = parseSearchIndex(stored.content.toString("utf8"));
-    if (!index) return { kind: "none" };
-    remember(`i:${manifest.searchIndexKey}`, index);
-    return { kind: "legacy", index };
-  }
-
   return {
     async getManifest(manifestKey, snapshotId) {
       const cached = recall(`m:${manifestKey}`);
-      if (cached) return cached as AnySnapshotManifest;
+      if (cached) return cached as SnapshotManifest;
       const stored = await store.get(manifestKey);
       if (!stored) return null;
       const manifest = parseManifest(stored.content.toString("utf8"));
@@ -153,7 +133,6 @@ export function createSnapshotReader(
     },
 
     async getSearch(manifest) {
-      if (manifest.version === 1) return loadLegacyIndex(manifest);
       const search = manifest.search;
       if (!search || search.segments.length === 0) return { kind: "none" };
       if (search.formatVersion !== INDEX_FORMAT_VERSION) {
