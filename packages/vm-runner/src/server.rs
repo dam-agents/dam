@@ -44,6 +44,9 @@ use crate::storage::StorageUse;
 pub const FRESH_BOOT_PROBE: Duration = Duration::from_millis(100);
 pub const BOOT_PROBE: Duration = Duration::from_millis(500);
 pub const STEADY_PROBE: Duration = Duration::from_secs(10);
+
+// UNIT_BOUNDARY_DESCRIPTION: how often the prober comes back to a machine whose port is not published: its own cadence or this, whichever is shorter, for as long as the port stays unpublished and with no retry limit. The probe is the full one, so a port that never binds keeps the guest's health checked too.
+const REPUBLISH_PROBE: Duration = Duration::from_secs(1);
 const PROBE_TICK: Duration = Duration::from_millis(50);
 const PROBES_IN_FLIGHT: usize = 16;
 
@@ -118,7 +121,7 @@ struct Seen {
     error: Option<String>,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the runner knows about one machine beyond its files. `asked` counts the specs stored in `desired`, so a worker can tell that a newer one arrived while its action ran. `seeding` is set while a seed is uploaded into the machine's share, and no worker starts while it is. `version` changes whenever the status this entry reports changes, which is what a waiting status read answers on. `looked` counts every change to `seen`, so a probe that ran while something newer was recorded drops its older answer. `secrets` holds every env value this machine was given, because a guest that prints its environment puts them on the console, and the console outlives a spec change. `cancel` is the machine's own child of the runner's lifetime, cancelled by a delete so the action in flight stops waiting on its fetch. `acting_mib` is the memory of the spec the action in flight runs with, which a newer spec stored behind it does not change. `resident_mib` is what the prober last measured the running machine's VMM holding, kept beside `seen` rather than in it, so a figure that moves at every probe does not move the status version and wake every waiting read. `resident_stale` is whether the last probe of the machine could not read that figure or the machine's state, which admission counts at least at the warm-up floor while it stands, because a figure from before the failure is not what the machine holds now. `warming_since` is when the machine's last boot began, which admission counts it at the warm-up floor for WARMUP after. `deletes` counts the delete calls in progress, and `deleting` stays set after one gave up waiting, and while any runtime call it waited on still runs, so the worker still takes no further action and no ensure clears it. `calls` is held by every start, stop or delete call into the runtime until that call returns, also after the runner gave up waiting for it, so it counts one more holder per call still running. `gave_up` is when the runner last restarted the machine for going quiet, which holds its next such restart back. `killed` is the signal that took the machine's VMM down, which the status reports until the guest answers again. `restarts` counts those restarts since the controller last asked the machine stopped: the controller publishes no count for a hibernated Agent, so one kept across the stop would read after the wake as a crash the user never had.
+// UNIT_BOUNDARY_DESCRIPTION: what the runner knows about one machine beyond its files. `asked` counts the specs stored in `desired`, so a worker can tell that a newer one arrived while its action ran. `seeding` is set while a seed is uploaded into the machine's share, and no worker starts while it is. `version` changes whenever the status this entry reports changes, which is what a waiting status read answers on. `looked` counts every change to `seen`, so a probe that ran while something newer was recorded drops its older answer. `secrets` holds every env value this machine was given, because a guest that prints its environment puts them on the console, and the console outlives a spec change. `cancel` is the machine's own child of the runner's lifetime, cancelled by a delete so the action in flight stops waiting on its fetch. `acting_mib` is the memory of the spec the action in flight runs with, which a newer spec stored behind it does not change. `resident_mib` is what the prober last measured the running machine's VMM holding, kept beside `seen` rather than in it, so a figure that moves at every probe does not move the status version and wake every waiting read. `resident_stale` is whether the last probe of the machine could not read that figure or the machine's state, which admission counts at least at the warm-up floor while it stands, because a figure from before the failure is not what the machine holds now. `warming_since` is when the machine's last boot began, which admission counts it at the warm-up floor for WARMUP after. `deletes` counts the delete calls in progress, and `deleting` stays set after one gave up waiting, and while any runtime call it waited on still runs, so the worker still takes no further action and no ensure clears it. `calls` is held by every start, stop or delete call into the runtime until that call returns, also after the runner gave up waiting for it, so it counts one more holder per call still running. `gave_up` is when the runner last restarted the machine for going quiet, which holds its next such restart back. `killed` is the signal that took the machine's VMM down, which the status reports until the guest answers again. `restarts` counts those restarts since the controller last asked the machine stopped: the controller publishes no count for a hibernated Agent, so one kept across the stop would read after the wake as a crash the user never had. `unpublished` is whether the machine's port has no listener, which the prober retries at REPUBLISH_PROBE.
 #[derive(Default)]
 struct MachineEntry {
     desired: Option<MachineSpec>,
@@ -154,6 +157,7 @@ struct MachineEntry {
     cancel: Option<CancellationToken>,
     deletes: u32,
     calls: Arc<()>,
+    unpublished: bool,
 }
 
 impl MachineEntry {
@@ -175,14 +179,21 @@ fn probe_every(entry: &MachineEntry) -> Option<Duration> {
             BOOT_PROBE
         }
     });
-    if let Some(action) = entry.action {
-        return reads_ready(action.state()).then_some(booting.unwrap_or(BOOT_PROBE));
-    }
-    match &entry.seen {
-        None => Some(Duration::ZERO),
-        Some(seen) if matches!(seen.state, State::Absent | State::Stopped) => None,
-        Some(_) => Some(booting.unwrap_or(STEADY_PROBE)),
-    }
+    let every = match entry.action {
+        Some(action) => reads_ready(action.state()).then_some(booting.unwrap_or(BOOT_PROBE)),
+        None => match &entry.seen {
+            None => Some(Duration::ZERO),
+            Some(seen) if matches!(seen.state, State::Absent | State::Stopped) => None,
+            Some(_) => Some(booting.unwrap_or(STEADY_PROBE)),
+        },
+    };
+    every.map(|every| {
+        if entry.unpublished {
+            every.min(REPUBLISH_PROBE)
+        } else {
+            every
+        }
+    })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the runner's memory pressure as its sampler last read it. `signalled` is when its version last moved while pressure lasted. `oom_group` is the cgroup's own memory.oom.group at that same sample, since a node's kubelet can change it under a running runner.
@@ -536,12 +547,6 @@ impl Server {
             metrics: Metrics::default(),
         });
         for id in state::machine_ids(&server.config.state_dir)? {
-            let port = state::port(&server.config.state_dir, &id);
-            if port != 0 {
-                if let Err(e) = server.forwarder.publish(&id, port) {
-                    tracing::warn!(machine = %id, error = %e, "republishing machine port");
-                }
-            }
             if let Some(spec) = read_spec(&server.config.state_dir, &id) {
                 server.serve_link(&id, &spec);
             }
@@ -550,7 +555,7 @@ impl Server {
                     let resident = server.runtime.resident_mib(&id);
                     locked(&server.machines)
                         .entries
-                        .entry(id)
+                        .entry(id.clone())
                         .or_default()
                         .resident_mib = resident;
                 }
@@ -558,7 +563,11 @@ impl Server {
                 Ok(_) => {}
                 Err(e) => {
                     if server.runtime.holds_vmm(&id) {
-                        locked(&server.machines).entries.entry(id).or_default().seen = Some(Seen {
+                        locked(&server.machines)
+                            .entries
+                            .entry(id.clone())
+                            .or_default()
+                            .seen = Some(Seen {
                             state: State::Unknown,
                             ready: false,
                             error: Some(format!("{e:#}")),
@@ -566,6 +575,8 @@ impl Server {
                     }
                 }
             }
+            // UNIT_BOUNDARY_DESCRIPTION: after the match, so a running machine already has the entry that remembers a port this runner could not bind, and the prober comes back to it sooner than its steady cadence.
+            server.republish(&id);
         }
         server.hold_images();
         server.every(HOLD_REFRESH, |server| server.hold_images());
@@ -1246,7 +1257,7 @@ impl Server {
         self.bump(entry);
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: removes a machine, its disks and its state, and answers only once they are gone. It marks the machine as being deleted, so its worker takes no further action and any spec stored behind the current one is dropped, cancels the machine's token so an action waiting on a fetch returns now, then waits up to DELETE_WAIT for the action in flight to return. The same wait, polled since such a call returns on a thread that cannot signal it, covers a runtime call the worker gave up on at RUNTIME_CALL_LIMIT, which still holds the runtime's lock on the machine, and the runtime's own delete, which gets only what is left of DELETE_WAIT. A call still running then is answered with a 503, and the delete starts no runtime call of its own behind it, so a VMM stuck for good costs one blocked thread rather than one per retry; the mark stays, so the worker ends when its call returns, and the controller's next delete finds it gone.
+    // UNIT_BOUNDARY_DESCRIPTION: removes a machine, its disks and its state, and answers only once they are gone. It marks the machine as being deleted, so its worker takes no further action and any spec stored behind the current one is dropped, cancels the machine's token so an action waiting on a fetch returns now, then waits up to DELETE_WAIT for the action in flight to return. A probe in flight is waited out the same way, since one that read the port before the delete would otherwise bind it again after the delete unpublished it, and the next machine given that port could not bind it. The same wait, polled since such a call returns on a thread that cannot signal it, covers a runtime call the worker gave up on at RUNTIME_CALL_LIMIT, which still holds the runtime's lock on the machine, and the runtime's own delete, which gets only what is left of DELETE_WAIT. A call still running then is answered with a 503, and the delete starts no runtime call of its own behind it, so a VMM stuck for good costs one blocked thread rather than one per retry; the mark stays, so the worker ends when its call returns, and the controller's next delete finds it gone.
     pub fn delete(&self, id: &str) -> Result<(), Rejected> {
         self.delete_within(id, DELETE_WAIT)
     }
@@ -1263,18 +1274,22 @@ impl Server {
                 .cancel
                 .get_or_insert_with(|| self.lifetime.child_token())
                 .cancel();
-            while let Some(action) = machines
-                .entries
-                .get(id)
-                .filter(|e| e.converging || Arc::strong_count(&e.calls) > 1)
-                .map(|e| e.action.filter(|_| e.converging))
-            {
+            while let Some(doing) = machines.entries.get(id).and_then(|e| {
+                let busy = e.converging || e.probing || Arc::strong_count(&e.calls) > 1;
+                let doing = if e.converging {
+                    e.action.map_or("in a runtime call", Action::label)
+                } else if e.probing {
+                    "probing its port"
+                } else {
+                    "in a runtime call"
+                };
+                busy.then_some(doing)
+            }) {
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left.is_zero() {
                     if let Some(entry) = machines.entries.get_mut(id) {
                         entry.deletes -= 1;
                     }
-                    let doing = action.map_or("in a runtime call", Action::label);
                     return Err(Rejected::unavailable(format!(
                         "the machine is still {doing}; it is deleted once that returns, so ask again"
                     )));
@@ -2584,6 +2599,29 @@ impl Server {
         }
     }
 
+    // UNIT_BOUNDARY_DESCRIPTION: gives a machine's port another try, and remembers whether it still has no listener so the prober comes back at REPUBLISH_PROBE instead of at the steady cadence. Nothing else would republish it: a guest that keeps answering plans no action, and the controller sends no new spec for a machine that already matches its own. The start of an episode is said once, since a machine no Service can reach is worth a line, and not once per retry; a machine the prober has no entry for is a stopped one, whose port nothing reaches and whose next start publishes it and fails loudly if it cannot.
+    fn republish(&self, id: &str) {
+        let port = state::port(&self.config.state_dir, id);
+        let error = (port != 0 && !self.forwarder.is_published(id))
+            .then(|| self.forwarder.publish(id, port).err())
+            .flatten();
+        let failed = error.is_some();
+        let said = {
+            let mut machines = locked(&self.machines);
+            match machines.entries.get_mut(id) {
+                Some(entry) => {
+                    let said = entry.unpublished != failed;
+                    entry.unpublished = failed;
+                    said
+                }
+                None => false,
+            }
+        };
+        if let Some(e) = error.filter(|_| said) {
+            tracing::warn!(machine = %id, error = %format!("{e:#}"), "could not publish the machine's port; retrying it");
+        }
+    }
+
     // UNIT_BOUNDARY_DESCRIPTION: one probe of one machine. While an action is in flight the runtime is not asked — the action is the state — but the guest is, because it can answer before the start call that booted it returns. A probe that finds the machine quiet past its limit restarts it at once, by ensuring the latest spec the controller sent, rather than waiting for the controller's next reconcile to do the same. A probe whose read of the resident memory fails keeps the figure the last one read, as the adoption of a handed-off machine does, and one whose read of the machine's state fails keeps both figures too, since the runtime did not say the VMM stopped: neither a failed measurement nor an unread state is a machine holding nothing, and either leaves a figure no probe could refresh, which admission counts at least at the warm-up floor. A machine known not to be running holds none, so no figure outlives its VMM.
     fn probe(self: &Arc<Self>, id: &str) {
         let Some((action, looked)) = locked(&self.machines)
@@ -2611,6 +2649,7 @@ impl Server {
             .map(|usec| (Instant::now(), usec));
         self.record(id, seen, Some(looked));
         if running {
+            self.republish(id);
             self.note_guest_room(id);
         }
         if let Some(entry) = locked(&self.machines).entries.get_mut(id) {

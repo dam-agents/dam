@@ -40,7 +40,7 @@ impl Forwarder {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: publishes one machine's port, or does nothing when it is already published. Called on every ensure, because a runner that restarted has lost its listeners while its machines' ports are still on disk.
+    // UNIT_BOUNDARY_DESCRIPTION: publishes one machine's port, or does nothing when it is already published. Called on every ensure, because a runner that restarted has lost its listeners while its machines' ports are still on disk. The listener is registered with the runtime before the machine counts as published, so a port whose registration fails is not left remembered as published with nothing behind it.
     pub fn publish(&self, id: &str, port: u16) -> anyhow::Result<()> {
         let mut published = locked(&self.published);
         if published.contains_key(id) {
@@ -48,15 +48,15 @@ impl Forwarder {
         }
         let listener = self
             .bind(port)
+            .and_then(|listener| {
+                listener.set_nonblocking(true)?;
+                tokio::net::TcpListener::from_std(listener)
+            })
             .map_err(|e| anyhow::anyhow!("publishing machine {id} on :{port}: {e}"))?;
-        listener.set_nonblocking(true)?;
         let stop = CancellationToken::new();
         published.insert(id.to_string(), stop.clone());
         let guest = guest_address(port);
         self.runtime.spawn(async move {
-            let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
-                return;
-            };
             loop {
                 let accepted = tokio::select! {
                     _ = stop.cancelled() => return,
@@ -95,7 +95,7 @@ impl Forwarder {
         }
     }
 
-    #[cfg(test)]
+    // UNIT_BOUNDARY_DESCRIPTION: whether the machine's port has a listener now, which its Service needs to reach its guest. Asked by the prober, so a port that could not be bound when the machine was created or adopted is tried again while the machine runs.
     pub fn is_published(&self, id: &str) -> bool {
         locked(&self.published).contains_key(id)
     }
