@@ -129,18 +129,27 @@ func (r *AgentReconciler) clearMemoryGrace(name string) {
 	delete(r.memoryGraces, name)
 }
 
-func (r *AgentReconciler) ownerLock(owner string) *sync.Mutex {
-	r.budgetMu.Lock()
-	defer r.budgetMu.Unlock()
-	if r.ownerLocks == nil {
-		r.ownerLocks = make(map[string]*sync.Mutex)
+type ownerLocker struct {
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func (l *ownerLocker) lock(owner string) *sync.Mutex {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.locks == nil {
+		l.locks = make(map[string]*sync.Mutex)
 	}
-	l, ok := r.ownerLocks[owner]
+	m, ok := l.locks[owner]
 	if !ok {
-		l = &sync.Mutex{}
-		r.ownerLocks[owner] = l
+		m = &sync.Mutex{}
+		l.locks[owner] = m
 	}
-	return l
+	return m
+}
+
+func (r *AgentReconciler) ownerLock(owner string) *sync.Mutex {
+	return r.ownerLocks.lock(owner)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the conditions a parked agent carries, for the reconcile that writes them beside the kill in one status update.

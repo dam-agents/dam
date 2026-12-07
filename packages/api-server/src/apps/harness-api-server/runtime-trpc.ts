@@ -11,15 +11,11 @@ import type {
   ToolApprovalReports,
 } from "api-server-api";
 import { harnessRouter } from "api-server-api/harness-router";
-import type {
-  K8sClient,
-  KubeObject,
-} from "../../modules/agents/infrastructure/k8s.js";
+import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { resolveAgent } from "./agent-auth.js";
 import { MAX_TRPC_BATCH_SIZE } from "../../core/request-body-bounds.js";
 
 export interface RuntimeTrpcDeps {
-  k8s: K8sClient;
   readAgent: (id: string) => Promise<KubeObject | null>;
   hello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;

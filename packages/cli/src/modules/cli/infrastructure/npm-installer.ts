@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { err, ok, type Result } from "../../../result.js";
+import { isNpmVersion } from "../domain/compat.js";
 import { errorMessage, errnoCode } from "../../shared/error-message.js";
 import { CLI_PACKAGE } from "./npm-latest-probe.js";
 
@@ -13,6 +14,7 @@ export interface NpmInstaller {
 }
 
 export function upgradeAdvice(version: string): string {
+  if (!isNpmVersion(version)) return "upgrade the CLI and retry";
   return version.includes("-")
     ? `run \`npm install -g ${CLI_PACKAGE}@${version}\` — \`dam update\` installs only the latest stable`
     : "run `dam update`";

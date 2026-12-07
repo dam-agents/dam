@@ -226,7 +226,7 @@ async function mcpClient() {
   };
   const session = createMcpSession("agent-1", {
     channelManager: {},
-    k8s: { namespace: "platform" },
+    namespace: "platform",
     maxArtifactBytes: 10 * 1024 * 1024,
     artifactLibrary,
   } as unknown as McpSessionDeps);

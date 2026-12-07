@@ -4,7 +4,9 @@ import type {
   GrantScope,
   GrantToolAccess,
 } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   audienceOf,
@@ -26,8 +28,8 @@ import {
   scopeFlagsHint,
 } from "../domain/github-parent.js";
 import type { AgentGrant } from "../domain/default-account.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import {
+  readAgentGrants,
   resolveAgentConnections,
   type ConnectionCommandDeps,
 } from "./resolve-agent-connections.js";
@@ -86,11 +88,8 @@ export function buildGrantCommand(
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const { host, agent, svc, connections } = await resolveAgentConnections(
-          deps,
-          ref,
-          opts.server,
-        );
+        const { host, agent, trpc, connections } =
+          await resolveAgentConnections(deps, ref, opts.server);
         const connectionIds: string[] = [];
         const unknown: string[] = [];
         for (const r of requested) {
@@ -108,14 +107,26 @@ export function buildGrantCommand(
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const res = await svc.grant(agent.id, connectionIds);
+        const res = await trpcCall(async () => {
+          const current = (
+            await trpc.connections.getAgentConnections.query({
+              agentId: agent.id,
+            })
+          ).connections.map((c) => c.connectionId);
+          const next = Array.from(new Set([...current, ...connectionIds]));
+          await trpc.connections.setAgentConnections.mutate({
+            agentId: agent.id,
+            connectionIds: next,
+          });
+          return next as readonly string[];
+        });
         exitOnServiceError(res, host);
 
         const named = connections.filter((c) => connectionIds.includes(c.id));
         const mcp = named.filter((c) => c.toolAccess !== undefined);
         const accounts = named.filter((c) => grantScopeKindOf(c) !== undefined);
         const after = await grantsAfter(
-          svc,
+          trpc,
           agent,
           mcp.length > 0 || accounts.length > 0,
         );
@@ -202,12 +213,12 @@ export function buildGrantCommand(
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Agent's grants as the server stored them, read once after the grant when something granted has more to show than its name. A read that fails is said, and nothing is shown for it. */
 async function grantsAfter(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   agent: { id: string; name: string },
   wanted: boolean,
 ): Promise<readonly AgentGrant[] | null> {
   if (!wanted) return null;
-  const grants = await svc.agentGrants(agent.id);
+  const grants = await readAgentGrants(trpc, agent.id);
   if (grants.ok) return grants.value;
   process.stderr.write(
     `note: couldn't read what the agent got after the grant (${grants.error.reason}); ` +

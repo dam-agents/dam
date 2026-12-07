@@ -57,11 +57,6 @@ data:
     {{- with $tmpl.releaseNotesUrl }}
     releaseNotesUrl: {{ . | quote }}
     {{- end }}
-    {{- with $tmpl.setupNote }}
-    setupNote:
-      title: {{ .title | quote }}
-      body: {{ .body | quote }}
-    {{- end }}
     {{- if $tmpl.experimental }}
     experimental: true
     {{- end }}

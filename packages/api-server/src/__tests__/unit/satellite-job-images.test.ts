@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import {
   MAX_JOB_IMAGES,
   MAX_JOB_OUTPUT_BYTES,
-  reportInputSchema,
+  reportFencedInputSchema,
   satelliteImagesSchema,
   storedPayloadBytes,
   type JobOutcome,
@@ -45,6 +45,7 @@ const IMAGE = { type: "image", data: PNG_1X1, mimeType: "image/png" } as const;
 const REPORT = {
   satellite: "gpu-box",
   sequence: 7,
+  incarnation: "11111111-1111-4111-8111-111111111111",
   outcome: {
     status: "done" as const,
     isError: false,
@@ -186,29 +187,31 @@ describe("the images a report may carry", () => {
       });
     const bigger = 4 + room - (room % 4);
     expect(
-      reportInputSchema.safeParse(report([image(4), image(bigger)])).success,
+      reportFencedInputSchema.safeParse(report([image(4), image(bigger)]))
+        .success,
     ).toBe(true);
     expect(
-      reportInputSchema.safeParse(report([image(4), image(bigger + 4)]))
+      reportFencedInputSchema.safeParse(report([image(4), image(bigger + 4)]))
         .success,
     ).toBe(false);
   });
 
   it("refuses images that are each allowed but together pass the ceiling", () => {
     expect(
-      reportInputSchema.safeParse(report([image(600_000), image(600_000)]))
-        .success,
+      reportFencedInputSchema.safeParse(
+        report([image(600_000), image(600_000)]),
+      ).success,
     ).toBe(false);
   });
 
   it("counts the text against the ceiling in bytes, not characters", () => {
     const wide = "\u0800".repeat(Math.ceil((MAX_JOB_OUTPUT_BYTES + 30) / 3));
     expect(
-      reportInputSchema.safeParse(report([], wide)).success,
+      reportFencedInputSchema.safeParse(report([], wide)).success,
       "a report with no image keeps the character cap it always had",
     ).toBe(true);
     expect(
-      reportInputSchema.safeParse(report([image(4096)], wide)).success,
+      reportFencedInputSchema.safeParse(report([image(4096)], wide)).success,
     ).toBe(false);
   });
 
@@ -223,8 +226,10 @@ describe("the images a report may carry", () => {
     const envelope = storedPayloadBytes({ output: "", images: [IMAGE] });
     const fits = Math.floor((MAX_JOB_OUTPUT_BYTES - envelope) / 6);
     const escaped = (chars: number) => report([IMAGE], "\u0001".repeat(chars));
-    expect(reportInputSchema.safeParse(escaped(fits)).success).toBe(true);
-    expect(reportInputSchema.safeParse(escaped(fits + 1)).success).toBe(false);
+    expect(reportFencedInputSchema.safeParse(escaped(fits)).success).toBe(true);
+    expect(reportFencedInputSchema.safeParse(escaped(fits + 1)).success).toBe(
+      false,
+    );
   });
 
   it("refuses more images than a Job may carry", () => {
@@ -483,7 +488,7 @@ describe("a settlement that fails", () => {
         code: "INTERNAL_SERVER_ERROR",
         cause: failure,
       }),
-      path: "satellites.report",
+      path: "satellites.reportFenced",
     });
 
     expect(CAPTURED).toHaveLength(1);

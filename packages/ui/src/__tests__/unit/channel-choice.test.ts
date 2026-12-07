@@ -87,6 +87,7 @@ describe("a bound channel's pick", () => {
         ),
       );
       expect(state.mutate).toHaveBeenCalledWith({
+        agentId: "agent",
         type: "slack",
         slackChannelId: "C1",
         pair: {

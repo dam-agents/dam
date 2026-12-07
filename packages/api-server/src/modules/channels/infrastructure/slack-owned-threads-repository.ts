@@ -49,7 +49,6 @@ export interface SlackOwnedThreads {
     channelId: string,
     teamId: string,
   ): Promise<number>;
-  listAgentIds(): Promise<string[]>;
   forgetAgent(agentId: string): Promise<void>;
 }
 
@@ -160,12 +159,6 @@ export function createSlackOwnedThreadsRepository(db: Db): SlackOwnedThreads {
         .returning({ threadTs: slackOwnedThreads.threadTs });
       return removed.length;
     },
-    async listAgentIds() {
-      const rows = await db
-        .selectDistinct({ agentId: slackOwnedThreads.agentId })
-        .from(slackOwnedThreads);
-      return rows.map((row) => row.agentId);
-    },
     async forgetAgent(agentId) {
       await db
         .delete(slackOwnedThreads)
@@ -231,9 +224,6 @@ export function createMemorySlackOwnedThreads(): SlackOwnedThreads {
           removed += 1;
         }
       return removed;
-    },
-    async listAgentIds() {
-      return [...new Set([...rows.values()].map((r) => r.agentId))];
     },
     async forgetAgent(agentId) {
       for (const [k, r] of rows) if (r.agentId === agentId) rows.delete(k);

@@ -17,8 +17,6 @@ export interface SessionPinsRepository {
   countForOwner(owner: string): Promise<number>;
   delete(owner: string, key: SessionPinKey): Promise<void>;
   listPinnedSessionKeys(): Promise<Set<string>>;
-  listAgentIds(): Promise<string[]>;
-  deleteForAgent(agentId: string): Promise<void>;
   deleteSessions(agentId: string, sessionIds: readonly string[]): Promise<void>;
 }
 
@@ -94,17 +92,6 @@ export function createSessionPinsRepository(db: Db): SessionPinsRepository {
         })
         .from(sessionPins);
       return new Set(rows.map((row) => `${row.agentId}:${row.sessionId}`));
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .selectDistinct({ agentId: sessionPins.agentId })
-        .from(sessionPins);
-      return rows.map((row) => row.agentId);
-    },
-
-    async deleteForAgent(agentId) {
-      await db.delete(sessionPins).where(eq(sessionPins.agentId, agentId));
     },
 
     async deleteSessions(agentId, sessionIds) {

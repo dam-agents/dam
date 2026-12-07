@@ -8,10 +8,13 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { formatExpiry } from "../domain/credential-check.js";
@@ -25,7 +28,7 @@ import { childrenOf, parentLabel } from "../domain/github-parent.js";
 import { formatScope, scopeKindOf, scopeOf } from "../domain/github-scope.js";
 import { formatToolAccess } from "../domain/grant-tool-access.js";
 import { formatToolMode } from "../domain/tool-mode.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { readAgentGrants } from "./resolve-agent-connections.js";
 
 const HEADER = [
   "ID",
@@ -160,12 +163,11 @@ function onlyProviders(
     : views;
 }
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description(
       "List team connections, or the connections granted to one Agent",
@@ -227,10 +229,10 @@ export function buildListCommand(deps: {
         opts: { server?: string; json?: boolean; providers?: boolean },
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
         if (ref === undefined) {
-          const result = await svc.list();
+          const result = await trpcCall(() => trpc.connections.list.query());
           exitOnServiceError(result, host);
           const views = onlyProviders(result.value, opts.providers);
           if (opts.json) {
@@ -257,8 +259,8 @@ export function buildListCommand(deps: {
         );
 
         const [grantsRes, allRes] = await Promise.all([
-          svc.agentGrants(agent.id),
-          svc.list(),
+          readAgentGrants(trpc, agent.id),
+          trpcCall(() => trpc.connections.list.query()),
         ]);
         exitOnServiceError(grantsRes, host);
         exitOnServiceError(allRes, host);

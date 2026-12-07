@@ -13,6 +13,7 @@ import {
   filterActivitySessions,
   toActivitySessions,
 } from "../../modules/home/lib/activity-sessions.js";
+import { approvalsBannerCopy } from "../../modules/home/lib/approval-copy.js";
 import {
   type FeedItem,
   sortFeedItems,
@@ -178,5 +179,29 @@ describe("the activity filters", () => {
     expect(byState("unread")).toEqual(["chat", "sched", "slack"]);
     expect(byState("any")).toHaveLength(items.length);
     expect(byState("unread")).not.toEqual(byState("in-progress"));
+  });
+});
+
+describe("approvals banner copy", () => {
+  it("TEST_SCENARIO: counts agents, not approvals, in the detail line", () => {
+    const approvals = ["a", "a", "a", "b", "b"].map((agentId) => ({ agentId }));
+    expect(approvalsBannerCopy(approvals)).toEqual({
+      title: "5 approvals waiting",
+      detail: "2 agents need your decision",
+    });
+  });
+
+  it("TEST_SCENARIO: one agent with several approvals is one agent", () => {
+    expect(approvalsBannerCopy([{ agentId: "a" }, { agentId: "a" }])).toEqual({
+      title: "2 approvals waiting",
+      detail: "An agent needs your decision",
+    });
+  });
+
+  it("TEST_SCENARIO: a single approval reads in the singular", () => {
+    expect(approvalsBannerCopy([{ agentId: "a" }])).toEqual({
+      title: "1 approval waiting",
+      detail: "An agent needs your decision",
+    });
   });
 });

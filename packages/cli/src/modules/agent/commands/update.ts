@@ -7,7 +7,7 @@ import {
   type SessionDefaultsView,
   type SessionPair,
 } from "api-server-api";
-import { resolveConnectionRef } from "../../connection/index.js";
+import { resolveConnectionRef } from "../../connection/domain/connection-ref.js";
 import type { AgentService } from "../services/agent-service.js";
 import { readAgentModels } from "../services/agent-models-service.js";
 import {

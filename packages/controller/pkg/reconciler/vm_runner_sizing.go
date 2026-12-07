@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -70,16 +69,12 @@ func (r *AgentReconciler) heldRunnerDemand(ctx context.Context, owner string, se
 
 // UNIT_BOUNDARY_DESCRIPTION: the controller knows an agent should run before its machine does, so demand is read from the Agents rather than from the runner — a request raised from the runner's own count would always arrive one machine late, after the runner had admitted it. The agent being reconciled is counted by the decision just made for it; its peers by their gateway, which is scaled up exactly when their machine should run. Only the reconcile that made that decision records it for the peers' later reads: a caller that merely sizes, like the memory pass, passes its own read and leaves the record alone, so it cannot put back a decision a reconcile has since changed. An agent whose disk size cannot be read is left out, because its own reconcile already refuses it. A machine the runner refused for room or for storage holds nothing until a retry gets it running, so it is left out with `ownStart` unset, and counted under it only as the start its count is for.
 func (r *AgentReconciler) runnerDemand(ctx context.Context, owner string, self *apiv1.Agent, selfRunning, ownStart bool) (runnerDemand, error) {
-	items, err := r.ownerAgents(ctx, owner)
+	owned, err := r.ownerAgents(ctx, owner, false)
 	if err != nil {
 		return runnerDemand{}, err
 	}
 	agents := []*apiv1.Agent{self}
-	for _, obj := range items {
-		a, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil {
-			return runnerDemand{}, fmt.Errorf("decoding an agent of owner %s: %w", owner, err)
-		}
+	for _, a := range owned {
 		if a.Name != self.Name {
 			agents = append(agents, a)
 		}
@@ -119,7 +114,7 @@ func (r *AgentReconciler) runnerDemand(ctx context.Context, owner string, self *
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: demand is read on every reconcile of every vm agent, and a starting machine is reconciled every half second, so the owner's agents come from the informer cache the controller already keeps rather than from a live List. A reconciler built without that cache — the tests — lists them live. A cache that has not synced is not an empty owner: it is no answer at all, and it says so, so a caller that would render or tear down on an empty list waits instead.
-func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string) ([]runtime.Object, error) {
+func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string, skipInvalid bool) ([]*apiv1.Agent, error) {
 	selector := labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner})
 	if r.agentCache != nil {
 		if !r.agentCacheReady() {
@@ -129,17 +124,35 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string) ([]runt
 		if err != nil {
 			return nil, fmt.Errorf("listing the owner's agents: %w", err)
 		}
-		return items, nil
+		agents := make([]*apiv1.Agent, 0, len(items))
+		for _, obj := range items {
+			a, err := FromCacheObject[apiv1.Agent](obj)
+			if err != nil {
+				if skipInvalid {
+					continue
+				}
+				return nil, fmt.Errorf("decoding an agent of owner %s: %w", owner, err)
+			}
+			agents = append(agents, a)
+		}
+		return agents, nil
 	}
 	list, err := r.backend.List(ctx, selector)
 	if err != nil {
 		return nil, fmt.Errorf("listing the owner's agents: %w", err)
 	}
-	items := make([]runtime.Object, len(list))
+	agents := make([]*apiv1.Agent, 0, len(list))
 	for i := range list {
-		items[i] = &list[i]
+		a, err := FromCacheObject[apiv1.Agent](&list[i])
+		if err != nil {
+			if skipInvalid {
+				continue
+			}
+			return nil, fmt.Errorf("decoding an agent of owner %s: %w", owner, err)
+		}
+		agents = append(agents, a)
 	}
-	return items, nil
+	return agents, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run, as its own last reconcile decided. The queue that wakes an owner's agents when their runner changes reads it to send the waking agent's start before the hibernated agents' stops; an agent this process has not reconciled yet is not one of those, and it is read from the cluster by its gateway instead (peerShouldRun).

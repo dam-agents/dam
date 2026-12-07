@@ -16,6 +16,7 @@ interface UpdateFrame {
 interface UserMessage {
   ids: Set<string>;
   text: string;
+  heads: string[];
   first: number;
 }
 
@@ -42,9 +43,13 @@ function textOf(update: Record<string, unknown>): string {
     : "";
 }
 
+function normalized(text: string): string {
+  return stripContinuedFrom(text).replace(/\s+/g, " ").trim();
+}
+
 function userMessagesOf(frames: readonly UpdateFrame[]): UserMessage[] {
-  const messages: UserMessage[] = [];
-  let open: UserMessage | null = null;
+  const messages: { ids: Set<string>; parts: string[]; first: number }[] = [];
+  let open: (typeof messages)[number] | null = null;
   frames.forEach((frame, index) => {
     const { update } = frame;
     const id = update.messageId;
@@ -57,24 +62,37 @@ function userMessagesOf(frames: readonly UpdateFrame[]): UserMessage[] {
     }
     if (open !== null) {
       open.ids.add(id);
-      open.text += textOf(update);
+      open.parts.push(textOf(update));
       return;
     }
-    open = { ids: new Set([id]), text: textOf(update), first: index };
+    open = { ids: new Set([id]), parts: [textOf(update)], first: index };
     messages.push(open);
   });
-  return messages.map((m) => ({
-    ...m,
-    text: stripContinuedFrom(m.text).replace(/\s+/g, " ").trim(),
+  return messages.map(({ ids, parts, first }) => ({
+    ids,
+    first,
+    text: normalized(parts.join("")),
+    heads: parts.map((_, i) => normalized(parts.slice(0, i + 1).join(""))),
   }));
 }
 
-function laterWithSameText(
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A batch holds the message the log echoed when
+ * its first chunks carry exactly the echoed text: a stopped turn adds the
+ * harness's own note of the stop to the batch, as a chunk of its own after
+ * the message, and the log never echoes that note. A batch whose text merely
+ * begins with the echoed text, in the middle of a chunk, is another message.
+ */
+function holds(batch: UserMessage, sent: UserMessage): boolean {
+  return batch.heads.includes(sent.text);
+}
+
+function laterHolding(
   messages: readonly UserMessage[],
   target: UserMessage,
 ): number {
   const at = messages.indexOf(target);
-  return messages.slice(at + 1).filter((m) => m.text === target.text).length;
+  return messages.slice(at + 1).filter((m) => holds(m, target)).length;
 }
 
 function historyMessageFor(
@@ -86,9 +104,9 @@ function historyMessageFor(
   if (direct) return direct;
   const sent = log.find((m) => m.ids.has(messageId));
   if (!sent || sent.text === "") return null;
-  const later = laterWithSameText(log, sent);
-  const sameText = history.filter((m) => m.text === sent.text);
-  return sameText[sameText.length - 1 - later] ?? null;
+  const later = laterHolding(log, sent);
+  const holding = history.filter((m) => holds(m, sent));
+  return holding[holding.length - 1 - later] ?? null;
 }
 
 /**
@@ -101,8 +119,11 @@ function historyMessageFor(
  * The message is named by the id the client shows: the harness's own id after
  * a cold load, or the sender's prompt id for a message the runtime's log
  * echoed live, which is matched to the history by text and by how many later
- * messages share that text. Null when the history carries no entry stamps,
- * so the caller falls back to the client's own cut.
+ * messages share that text. A batch whose first chunks carry the echoed text
+ * still holds it when more chunks follow: a turn stopped before the agent
+ * wrote anything leaves the harness's note of the stop in the message's
+ * batch. Null when the history carries no entry stamps, so the caller falls
+ * back to the client's own cut.
  */
 export function rewriteCutOf(
   historyLines: readonly string[],

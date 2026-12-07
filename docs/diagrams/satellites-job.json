@@ -42,7 +42,7 @@
       "to": "api",
       "label": "claim",
       "sub": "long-poll, outbound HTTPS",
-      "code": "packages/api-server-api/src/modules/satellites/router.ts#claim: serveSatellitesProcedure"
+      "code": "packages/api-server-api/src/modules/satellites/router.ts#claimFenced: serveSatellitesProcedure"
     },
     { "from": "agent", "to": "api", "label": "gpu_box__run" },
     {
@@ -64,7 +64,7 @@
       "from": "worker",
       "to": "api",
       "label": "report",
-      "code": "packages/api-server-api/src/modules/satellites/router.ts#report: serveSatellitesProcedure"
+      "code": "packages/api-server-api/src/modules/satellites/router.ts#reportFenced: serveSatellitesProcedure"
     },
     {
       "from": "api",

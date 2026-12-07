@@ -1,22 +1,20 @@
 import { Command } from "commander";
 import { ChannelType } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import type { ChannelService } from "../services/channel-service.js";
 
 const PROVIDER_ORDER: readonly ChannelType[] = [
   ChannelType.Slack,
   ChannelType.Telegram,
 ];
 
-export function buildAvailableCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createChannelService: (host: string) => ChannelService;
-}): Command {
+export function buildAvailableCommand(deps: TrpcCommandDeps): Command {
   return new Command("available")
     .description(
       "List the messenger providers the operator enabled on this host",
@@ -34,9 +32,10 @@ export function buildAvailableCommand(deps: {
     )
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createChannelService(host);
 
-      const res = await svc.available();
+      const res = await trpcCall(() =>
+        deps.buildTrpc(host).channels.available.query(),
+      );
       exitOnServiceError(res, host);
 
       if (opts.json) {

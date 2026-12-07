@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { renderTable } from "../../shared/render-table.js";
 import type { ChatService } from "../services/chat-service.js";
-import { exitCodeFor, printError } from "./chat.js";
+import { describeChatError } from "./chat.js";
 
 export function buildSessionListCommand(deps: {
   chatService: ChatService;
@@ -18,10 +18,11 @@ export function buildSessionListCommand(deps: {
           serverFlag: opts.server,
         });
         if (!result.ok) {
-          printError(result.error, {
+          const { stderr, exitCode } = describeChatError(result.error, {
             serverOverride: opts.server !== undefined,
           });
-          process.exit(exitCodeFor(result.error));
+          if (stderr) process.stderr.write(stderr);
+          process.exit(exitCode);
         }
 
         if (opts.json) {

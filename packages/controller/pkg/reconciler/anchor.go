@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -189,6 +188,7 @@ func (r *AgentReconciler) forgetAgent(name string) {
 	r.ownGatewayGone.Delete(name)
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)
+	r.orphans.clear(orphanAnchorPrefix + name)
 	unresolvedGrants.forget(name)
 }
 
@@ -224,7 +224,7 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 			continue
 		}
 		if incarnation, live := agents[name]; live && string(incarnation) == anchor.Data[anchorIncarnation] {
-			r.anchorOrphanSince.Delete(name)
+			r.orphans.clear(orphanAnchorPrefix + name)
 			continue
 		}
 		live, err := r.backend.Get(ctx, name)
@@ -239,7 +239,7 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 			orphaned = true
 		}
 		if !orphaned {
-			r.anchorOrphanSince.Delete(name)
+			r.orphans.clear(orphanAnchorPrefix + name)
 			continue
 		}
 		// UNIT_BOUNDARY_DESCRIPTION: a sweep that finds an anchor unclaimed waits the
@@ -247,13 +247,12 @@ func (r *AgentReconciler) ReconcileOrphanAnchors(ctx context.Context, enqueue fu
 		// UNIT_BOUNDARY_DESCRIPTION: back empty is not proof the Agent is gone and its disk
 		// UNIT_BOUNDARY_DESCRIPTION: has no backup. The feed's own delete is immediate.
 		// UNIT_BOUNDARY_DESCRIPTION: the grace is measured from the read that confirmed the anchor unclaimed, not from the pass's start, so a slow fleet read cannot shorten it.
-		now := r.clockNow()
-		first, seen := r.anchorOrphanSince.LoadOrStore(name, now)
-		if !seen {
+		_, first, expired := r.orphans.check(orphanAnchorPrefix+name, r.clockNow(), orphanGrace)
+		if first {
 			slog.Info("anchor sweep: an anchor's Agent is gone; it is removed if that lasts", "agent", name, "grace", orphanGrace)
 			continue
 		}
-		if now.Sub(first.(time.Time)) < orphanGrace {
+		if !expired {
 			continue
 		}
 		enqueue(name)

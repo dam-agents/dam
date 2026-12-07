@@ -1,5 +1,4 @@
 // TEST_OVERVIEW: a start that never came up leaves the runner's own explanation on the StartFailed condition, which hibernation does not touch. The Agent view must carry that failure while it is the current spec's, so a user who opens an agent that was put to sleep after a failed boot reads why it never ran, and must drop it once the spec changed or the failure is gone.
-import type { RuntimeFeatures } from "agent-runtime-api";
 import { toAgentView } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -40,7 +39,6 @@ const view = (
       5,
       false,
       undefined,
-      {} as RuntimeFeatures,
       [],
       [],
     ),

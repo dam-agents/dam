@@ -6,7 +6,9 @@ import type {
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
@@ -18,15 +20,15 @@ import {
   writesWithoutAsking,
   writesWithoutAskingNote,
 } from "../domain/grant-tool-access.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import { readBackWarning } from "./connect-account.js";
+import { readAgentGrants } from "./resolve-agent-connections.js";
 
 type McpConnection = ConnectionView & { toolAccess: ConnectionToolAccess };
 
 /** UNIT_BOUNDARY_DESCRIPTION: finds the Agent and its grant of one MCP Connection, and exits with the reason when the Agent does not hold the Connection or the grant has no tool access, as on a server with no auth whose requests the gateway does not read. `scope --agent` and `tools --agent` both start here, so they refuse the same cases in the same words. */
 export async function resolveGrantToolAccessOrExit(deps: {
   createAgentService: (host: string) => AgentService;
-  svc: ConnectionService;
+  trpc: TrpcClient;
   host: string;
   connection: McpConnection;
   agentRef: string;
@@ -37,7 +39,7 @@ export async function resolveGrantToolAccessOrExit(deps: {
     deps.agentRef,
     host,
   );
-  const grants = await deps.svc.agentGrants(agent.id);
+  const grants = await readAgentGrants(deps.trpc, agent.id);
   exitOnServiceError(grants, host);
   const grant = grants.value.find((g) => g.connectionId === connection.id);
   if (!grant) {
@@ -59,14 +61,14 @@ export async function resolveGrantToolAccessOrExit(deps: {
 
 export async function scopeGrantToolAccess(deps: {
   createAgentService: (host: string) => AgentService;
-  svc: ConnectionService;
+  trpc: TrpcClient;
   host: string;
   connection: McpConnection;
   agentRef: string;
   change: ToolAccessChange | null;
   json: boolean;
 }): Promise<never> {
-  const { svc, host, connection, change, json } = deps;
+  const { trpc, host, connection, change, json } = deps;
   const { agent, access: current } = await resolveGrantToolAccessOrExit(deps);
   const tools = connection.toolAccess.tools;
 
@@ -83,13 +85,15 @@ export async function scopeGrantToolAccess(deps: {
       );
     }
     const sent = changeToolAccess(current, change);
-    const res = await svc.setGrantToolAccess({
-      agentId: agent.id,
-      connectionId: connection.id,
-      access: sent,
+    const res = await trpcCall(async () => {
+      await trpc.connections.setGrantToolAccess.mutate({
+        agentId: agent.id,
+        connectionId: connection.id,
+        access: sent,
+      });
     });
     exitOnServiceError(res, host);
-    access = await readBack(svc, agent, connection, sent);
+    access = await readBack(trpc, agent, connection, sent);
   }
 
   if (json) {
@@ -117,12 +121,12 @@ export async function scopeGrantToolAccess(deps: {
 }
 
 async function readBack(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   agent: AgentView,
   connection: ConnectionView,
   sent: GrantToolAccess,
 ): Promise<GrantToolAccess> {
-  const grants = await svc.agentGrants(agent.id);
+  const grants = await readAgentGrants(trpc, agent.id);
   const stored = grants.ok
     ? grants.value.find((g) => g.connectionId === connection.id)?.toolAccess
     : undefined;

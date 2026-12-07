@@ -294,14 +294,3 @@ export function composeSpendSystem(deps: {
     }),
   };
 }
-
-export function createSpendLimitsCleanupHook(
-  db: Db,
-): (agentId: string) => Promise<void> {
-  const limits = createSpendLimits(db);
-  return (agentId) => limits.deleteForAgent(agentId);
-}
-
-export function listSpendLimitAgentIds(db: Db): Promise<string[]> {
-  return createSpendLimits(db).listAgentIds();
-}

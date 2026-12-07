@@ -8,6 +8,7 @@ import {
   processTitle,
 } from "../../modules/processes/lib/process-copy.js";
 import { groupProcesses } from "../../modules/processes/lib/process-groups.js";
+import { processesBadgeTone } from "../../modules/processes/lib/process-summary.js";
 
 function row(
   key: string,
@@ -85,5 +86,27 @@ describe("container row order", () => {
   test("lists the user's own work first, then runtimes, then containers", () => {
     const [group] = groupProcesses([container, runtime, plain]);
     expect(group?.rows.map((r) => r.key)).toEqual(["sleep", "k3s", "shim"]);
+  });
+});
+
+describe("processesBadgeTone", () => {
+  test("stays neutral while no process keeps the agent awake", () => {
+    expect(
+      processesBadgeTone({
+        running: 3,
+        keepingAwake: 0,
+        restartPending: false,
+      }),
+    ).toBe("neutral");
+  });
+
+  test("takes the accent colour once a process keeps the agent awake", () => {
+    expect(
+      processesBadgeTone({
+        running: 2,
+        keepingAwake: 1,
+        restartPending: false,
+      }),
+    ).toBeUndefined();
   });
 });

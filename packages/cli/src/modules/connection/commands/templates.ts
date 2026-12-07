@@ -4,14 +4,16 @@ import {
   PROVIDER_TEMPLATE_IDS,
   type ConnectionTemplateView,
 } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { offeredHostsOf } from "../domain/github-enterprise-host.js";
-import type { ConnectionService } from "../services/connection-service.js";
 
 const HEADER = ["ID", "NAME", "CATEGORY", "AUTH", "PROVIDER", "DESCRIPTION"];
 
@@ -56,11 +58,7 @@ function tableFor(views: readonly ConnectionTemplateView[]): string {
   ]);
 }
 
-export function buildTemplatesCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildTemplatesCommand(deps: TrpcCommandDeps): Command {
   return new Command("templates")
     .description(
       "List the connection providers you can create a connection from",
@@ -91,9 +89,10 @@ export function buildTemplatesCommand(deps: {
         providers?: boolean;
       }) => {
         const host = await resolveActiveHost(deps, opts.server);
-        const svc = deps.createConnectionService(host);
 
-        const result = await svc.listTemplates();
+        const result = await trpcCall(() =>
+          deps.buildTrpc(host).connections.listTemplates.query(),
+        );
         exitOnServiceError(result, host);
 
         const connectable = result.value.filter((t) =>

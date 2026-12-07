@@ -155,7 +155,9 @@ it("saves on Enter and closes on success", () => {
 it("cancels on Escape", () => {
   type("Deep review");
   act(() =>
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
   );
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(state.mutate).not.toHaveBeenCalled();

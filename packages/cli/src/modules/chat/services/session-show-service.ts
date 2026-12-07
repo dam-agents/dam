@@ -22,7 +22,7 @@ import {
   type Step,
   type StepChange,
 } from "../domain/session-steps.js";
-import type { BootstrapContext, BootstrapError } from "./bootstrap.js";
+import type { BootstrapContext, BootstrapError } from "./chat-service.js";
 
 export type ShowError =
   | BootstrapError

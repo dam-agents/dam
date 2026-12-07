@@ -26,9 +26,7 @@ export interface SpendLimits {
   }): Promise<string>;
   clear(ownerSub: string, scope: LimitScope): Promise<string | null>;
   extend(limitId: string, day: string, extensions: number): Promise<void>;
-  deleteForAgent(agentId: string): Promise<void>;
   deleteForConnection(connectionId: string): Promise<string[]>;
-  listAgentIds(): Promise<string[]>;
 }
 
 function scopeColumns(scope: LimitScope): {
@@ -179,23 +177,12 @@ export function createSpendLimits(db: Db): SpendLimits {
       `);
     },
 
-    async deleteForAgent(agentId) {
-      await db.delete(spendLimits).where(eq(spendLimits.agentId, agentId));
-    },
-
     async deleteForConnection(connectionId) {
       const rows = await db
         .delete(spendLimits)
         .where(eq(spendLimits.connectionId, connectionId))
         .returning({ id: spendLimits.id });
       return rows.map((row) => row.id);
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .selectDistinct({ agentId: spendLimits.agentId })
-        .from(spendLimits);
-      return rows.flatMap((row) => (row.agentId ? [row.agentId] : []));
     },
   };
 }

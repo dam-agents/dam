@@ -26,7 +26,7 @@ function replica() {
       },
       spec: {},
     }),
-    k8s: { namespace: "platform" },
+    namespace: "platform",
     composeSkills: () => ({}),
     schedulesServiceFor: () => ({}),
     artifactLibraryFor: () => ({}),

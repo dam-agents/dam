@@ -1,20 +1,22 @@
 import { Command } from "commander";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { resolveConnectionRef } from "../domain/connection-ref.js";
 import { isDefaultAccount } from "../domain/default-account.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { readAgentGrants } from "./resolve-agent-connections.js";
 
-export function buildDefaultCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildDefaultCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("default")
     .description(
       "Set which of an Agent's accounts on one host it acts as by default",
@@ -49,11 +51,11 @@ export function buildDefaultCommand(deps: {
           ref,
           host,
         );
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
         const [allRes, grantsRes] = await Promise.all([
-          svc.list(),
-          svc.agentGrants(agent.id),
+          trpcCall(() => trpc.connections.list.query()),
+          readAgentGrants(trpc, agent.id),
         ]);
         exitOnServiceError(allRes, host);
         exitOnServiceError(grantsRes, host);
@@ -80,7 +82,12 @@ export function buildDefaultCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const res = await svc.setDefault(agent.id, match.id);
+        const res = await trpcCall(async () => {
+          await trpc.connections.setPreferredConnection.mutate({
+            agentId: agent.id,
+            connectionId: match.id,
+          });
+        });
         exitOnServiceError(res, host);
 
         if (opts.json) {

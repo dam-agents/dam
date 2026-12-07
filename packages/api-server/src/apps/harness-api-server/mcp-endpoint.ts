@@ -37,10 +37,7 @@ import type {
   ChannelManager,
   ChannelAttachment,
 } from "./../../modules/channels/services/channel-manager.js";
-import type {
-  K8sClient,
-  KubeObject,
-} from "../../modules/agents/infrastructure/k8s.js";
+import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { agentServiceClient } from "../../core/agent-service-client.js";
 import type {
   SubAgentAwaitMarks,
@@ -99,7 +96,7 @@ import {
 import {
   registerAgentTelemetryTools,
   type AgentTelemetryService,
-} from "../../modules/metrics/index.js";
+} from "../../modules/telemetry/index.js";
 import {
   DEFAULT_SATELLITE_WAIT_MS,
   registerSatelliteTools,
@@ -222,7 +219,7 @@ const SESSION_LOOKUP_TIMEOUT_MS = 2_000;
 export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
-  k8s: K8sClient;
+  namespace: string;
   skills: SkillsService;
   schedules: SchedulesService;
   markOnboardingComplete: ((agentId: string) => Promise<void>) | null;
@@ -366,7 +363,7 @@ export function createMcpSession(
     },
   );
 
-  const runtimeClient = agentServiceClient(agentId, deps.k8s.namespace, {
+  const runtimeClient = agentServiceClient(agentId, deps.namespace, {
     timeoutMs: MCP_RUNTIME_TIMEOUT_MS,
   });
 
@@ -2044,7 +2041,7 @@ function localTime(iso: string, timeZone: string): string {
 
 export interface MountMcpDeps {
   channelManager: ChannelManager;
-  k8s: K8sClient;
+  namespace: string;
   readAgent: (id: string) => Promise<KubeObject | null>;
   composeSkills: (owner: string) => SkillsService;
   schedulesServiceFor: (owner: string) => SchedulesService;
@@ -2207,7 +2204,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       chatForms,
       readsChannelHistory,
       channelManager: deps.channelManager,
-      k8s: deps.k8s,
+      namespace: deps.namespace,
       skills,
       schedules,
       markOnboardingComplete: verified.onboardingPending
