@@ -115,8 +115,27 @@ function templateCopy(
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the words of a tool-call approval card, the same in the chat and on Home. The title says who wants to do what where ("Standup writer wants to post in #launch-team"), the line under it the account the call acts as, the stamps when and how a message goes out, and the line the card shows after the answer. The buttons are "Allow once" / "Deny" on every card, as on every other approval, so the same answer has the same words; the title names the action. `actor` is "you" for the owner and the owner's email for an Agent Editor, since the call runs with the owner's Connection.
+// UNIT_BOUNDARY_DESCRIPTION: the words of a tool-call approval card, the same in the chat and on Home. The title says who wants to do what where ("Standup writer wants to post in #launch-team"), the line under it the account the call acts as, the stamps when and how a message goes out, and the line the card shows after the answer. The buttons are "Allow once" / "Deny", as on every other approval, so the same answer has the same words; the title names the action. A call held for an Ask once rule is the exception: its answer is remembered, so the buttons are "Allow" / "Deny" and the line after the answer says it is remembered. `actor` is "you" for the owner and the owner's email for an Agent Editor, since the call runs with the owner's Connection.
 export function toolCallCardCopy(
+  payload: McpToolCallPayload,
+  context: ToolCallCardContext,
+): ToolCallCardCopy {
+  const copy = toolCallCardCopyOf(payload, context);
+  if ((payload.askOnceRules?.length ?? 0) === 0) return copy;
+  return {
+    ...copy,
+    allow: {
+      label: "Allow",
+      done: `Allowed, and remembered: ${toolCallObject(payload)}`,
+    },
+    deny: {
+      label: "Deny",
+      done: `Denied, and remembered. ${context.agentName} was told.`,
+    },
+  };
+}
+
+function toolCallCardCopyOf(
   payload: McpToolCallPayload,
   context: ToolCallCardContext,
 ): ToolCallCardCopy {
