@@ -55,7 +55,11 @@ describe("createS3CredentialProbe", () => {
         );
       });
 
-      const outcome = await createS3CredentialProbe({ timeoutMs: 3000 }).probe({
+      const outcome = await createS3CredentialProbe({
+        timeoutMs: 3000,
+        refuseTarget: async () => null,
+        lookup: null,
+      }).probe({
         endpoint,
         region: "us-east-1",
         accessKeyId: "AKIA",
@@ -75,8 +79,12 @@ describe("createS3CredentialProbe", () => {
   // TEST_SCENARIO: an unrecognized transport/SDK error message (such as a malformed header quoting a secret key) never surfaces in the unreachable detail.
   it("keeps arbitrary SDK error messages out of unreachable detail", async () => {
     const keyMarker = "s3-secret-key-marker-882";
-    const outcome = await createS3CredentialProbe({ timeoutMs: 3000 }).probe({
-      endpoint: "http://127.0.0.1:1",
+    const outcome = await createS3CredentialProbe({
+      timeoutMs: 3000,
+      refuseTarget: async () => null,
+      lookup: null,
+    }).probe({
+      endpoint: "https://s3.example.com",
       region: `us-east-1\r\n${keyMarker}`,
       accessKeyId: "AKIA",
       secretAccessKey: keyMarker,
@@ -95,7 +103,11 @@ describe("createS3CredentialProbe", () => {
       );
     });
 
-    const outcome = await createS3CredentialProbe({ timeoutMs: 3000 }).probe({
+    const outcome = await createS3CredentialProbe({
+      timeoutMs: 3000,
+      refuseTarget: async () => null,
+      lookup: null,
+    }).probe({
       endpoint,
       region: "us-east-1",
       accessKeyId: "AKIA",
@@ -127,6 +139,7 @@ describe("createS3CredentialProbe", () => {
       providerBalance: unused(),
       credentialProbe: unused(),
       providerKeyProbe: unused(),
+      providerModelCatalog: unused(),
       oauthCallbackUrl: "https://example.com/callback",
       brandName: "Test",
       connectionLock: (_key, fn) => fn(),

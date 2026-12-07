@@ -99,7 +99,7 @@ A grant that collides with another Connection without an address is refused.
 A custom MCP server becomes an MCP entry when an Agent holds it.
 Setup rejects MCP URLs, host inputs and discovered OAuth endpoints with embedded credentials.
 For OAuth, setup picks a client ID in spec order: user input, then Client ID Metadata Document, else Dynamic Client Registration.
-Sign-in takes scopes and the resource identifier from Protected Resource Metadata and stores them so refreshes do not re-read metadata.
+Sign-in takes scopes and the resource identifier from Protected Resource Metadata and keeps them for refresh.
 
 The api-server reads the server's **tool list** itself, as an MCP client with the Connection's credential.
 It refreshes the list on first use, credential change, and owner request, marking read-only tools.

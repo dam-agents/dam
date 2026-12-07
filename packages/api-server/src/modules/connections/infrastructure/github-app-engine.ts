@@ -7,6 +7,7 @@ import type {
 } from "api-server-api";
 import { OAuthTokenEndpointError } from "./oauth-engine.js";
 import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 import { displayLabel } from "./github-identity.js";
 
 export interface GitHubAppTokenSet {
@@ -195,7 +196,8 @@ async function reachGitHub(
 ): Promise<Response> {
   try {
     return await request();
-  } catch {
+  } catch (err) {
+    if (err instanceof RefusedTarget) throw err;
     throw new Error(
       `Could not reach GitHub at ${sanitizedOrigin(apiBaseUrl)}. Check the host name.`,
     );

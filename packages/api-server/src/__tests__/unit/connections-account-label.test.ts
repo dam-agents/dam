@@ -210,8 +210,7 @@ describe("connection account label", () => {
   it("keeps provider response text out of account lookup errors and logs", async () => {
     const marker = "ACCT_LOOKUP_MARKER_409";
 
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
     );
     const { repo, merged } = fakeRepo();
@@ -223,8 +222,7 @@ describe("connection account label", () => {
     expect(JSON.stringify([...merged.values()])).not.toContain(marker);
 
     logLines.length = 0;
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () => json({ ok: false, error: `denied: ${marker}` })),
     );
     const slackErr = await lookupSlackAccount("xoxp-tok").catch(
@@ -233,8 +231,7 @@ describe("connection account label", () => {
     expect(slackErr).toBeInstanceOf(Error);
     expect((slackErr as Error).message).not.toContain(marker);
 
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async () =>
         json({ ok: false, error: "secret_lowercase_slack_code" }),
       ),
@@ -250,8 +247,7 @@ describe("connection account label", () => {
       "secret_lowercase_slack_code",
     );
 
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(
         async () =>
           new Response("", { status: 500, statusText: `err ${marker}` }),
@@ -266,8 +262,7 @@ describe("connection account label", () => {
 
     logLines.length = 0;
     const secretUser = "U_SECRET_QUERY_908";
-    vi.stubGlobal(
-      "fetch",
+    stubTransport(
       vi.fn(async (url: string | URL) =>
         String(url).endsWith("/auth.test")
           ? json({ ok: true, user: "jan", user_id: secretUser, team: "Acme" })
@@ -287,6 +282,10 @@ describe("connection account label", () => {
   // TEST_SCENARIO: a malformed bearer token triggers Node's header-validation TypeError carrying the token itself; the account-lookup adapter translates fetch rejections to a fixed message so the connection.account_lookup security log never carries the token.
   it("keeps a malformed bearer out of the connection.account_lookup security log", async () => {
     const marker = "ACCT_BEARER_SECRET_114";
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
     const { repo } = fakeRepo();
 
     await recordAccountLabel(connection("slack"), `xoxp_${marker}\r\nbad`, {

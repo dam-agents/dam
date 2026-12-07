@@ -1,5 +1,6 @@
 import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
+import type { LookupFunction } from "node:net";
 import {
   HeadBucketCommand,
   ListBucketsCommand,
@@ -117,9 +118,15 @@ function classify(err: unknown): S3CredentialProbeOutcome {
 }
 
 export function createS3CredentialProbe(
-  opts: { timeoutMs?: number } = {},
+  opts: {
+    timeoutMs?: number;
+    refuseTarget?: typeof refusedTargetReason;
+    lookup?: LookupFunction | null;
+  } = {},
 ): S3CredentialProbe {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const refuseTarget = opts.refuseTarget ?? refusedTargetReason;
+  const lookup = opts.lookup === undefined ? connectLookup : opts.lookup;
   return {
     async probe(input) {
       let target: URL;
@@ -137,17 +144,17 @@ export function createS3CredentialProbe(
         };
       }
       const deadline = AbortSignal.timeout(timeoutMs);
-      const refused = await refusedTargetReason(target.hostname, deadline);
+      const refused = await refuseTarget(target.hostname, deadline);
       if (refused !== null) {
         return { ok: false, reason: "unreachable", detail: refused };
       }
       const httpAgent = new HttpAgent({
         keepAlive: false,
-        lookup: connectLookup,
+        ...(lookup ? { lookup } : {}),
       });
       const httpsAgent = new HttpsAgent({
         keepAlive: false,
-        lookup: connectLookup,
+        ...(lookup ? { lookup } : {}),
       });
       const client = new S3Client({
         defaultsMode: "standard",

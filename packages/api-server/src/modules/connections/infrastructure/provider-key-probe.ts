@@ -13,6 +13,7 @@ import type {
 import { getLogger } from "../../../core/logger.js";
 import { stripControlChars } from "./github-identity.js";
 import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -218,7 +219,7 @@ export function createProviderKeyProbe(
       return await lookup(res, key, get);
     } catch (err) {
       const error =
-        err instanceof AccountLookupError
+        err instanceof AccountLookupError || err instanceof RefusedTarget
           ? err.message
           : err instanceof Error && err.name === "TimeoutError"
             ? "the account lookup timed out"
@@ -264,6 +265,9 @@ export function createProviderKeyProbe(
           detail: `HTTP ${res.status}`,
         };
       } catch (err) {
+        if (err instanceof RefusedTarget) {
+          return { ok: false, reason: "unverified", detail: err.message };
+        }
         return {
           ok: false,
           reason: "unverified",

@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: A label the platform did not write, such as a GitHub account or repository name from a custom endpoint, can reach a terminal. ESC starts a C0 escape sequence, but so does U+009B, the C1 CSI: a UTF-8 terminal decodes it to the same control and runs the sequence. The filter drops every control up to U+009F and keeps printable text, so neither can spoof the output. Such a label can also have any length, so `displayLabel` caps it at 200 characters, counted in code points: a cap counted in UTF-16 code units could cut a character outside the BMP in half, and PostgreSQL `jsonb` refuses to store the lone surrogate that leaves.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Connection } from "api-server-api";
 import { configureLogger } from "../../core/logger.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
@@ -12,6 +12,8 @@ import {
   stripControlChars,
 } from "../../modules/connections/infrastructure/github-identity.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createOAuthFlowService } from "../../modules/connections/services/oauth-flow.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import {
@@ -52,22 +54,24 @@ describe("displayLabel", () => {
 
 describe("resolveGitHubIdentity", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   // TEST_SCENARIO: status text or malformed JSON from GitHub /user never escapes into the thrown error.
   it("keeps provider response text out of thrown errors", async () => {
     const marker = "GH_IDENTITY_MARKER_219";
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async () =>
-          new Response(`body ${marker}`, {
-            status: 500,
-            statusText: `status ${marker}`,
-          }),
-      ),
+    configureOutboundTransport(
+      async () =>
+        new Response(`body ${marker}`, {
+          status: 500,
+          statusText: `status ${marker}`,
+        }),
     );
     const statusErr = await resolveGitHubIdentity("ghp_tok").catch(
       (e: Error) => e,
@@ -76,9 +80,8 @@ describe("resolveGitHubIdentity", () => {
     expect((statusErr as Error).message).toContain("500");
     expect((statusErr as Error).message).not.toContain(marker);
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(`${marker} not json`, { status: 200 })),
+    configureOutboundTransport(
+      async () => new Response(`${marker} not json`, { status: 200 }),
     );
     const jsonErr = await resolveGitHubIdentity("ghp_tok").catch(
       (e: Error) => e,
@@ -92,6 +95,10 @@ describe("resolveGitHubIdentity", () => {
     const marker = "GH_BEARER_SECRET_219";
     const logLines: string[] = [];
     configureLogger({ level: "info", write: (line) => logLines.push(line) });
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
 
     const conn: Connection = {
       id: "conn-gh",

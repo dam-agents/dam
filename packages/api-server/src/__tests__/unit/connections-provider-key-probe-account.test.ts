@@ -245,10 +245,12 @@ describe("provider key probe account", () => {
   // TEST_SCENARIO: a fetch or header-validation error can quote the malformed API key itself; neither the probe outcome detail nor the account lookup warning log may retain raw fetch error text.
   it("keeps raw fetch error text out of probe detail and account lookup logs", async () => {
     const keyMarker = "sk-key-marker-header-994";
-    vi.stubGlobal("fetch", async () => {
-      throw new TypeError(
-        `Invalid header value for "authorization": "Bearer ${keyMarker}\\n"`,
-      );
+    stubFetch({
+      "https://api.openai.com/v1/models": () => {
+        throw new TypeError(
+          `Invalid header value for "authorization": "Bearer ${keyMarker}\\n"`,
+        );
+      },
     });
     const probeOutcome = await createProviderKeyProbe().probe(
       "openai",
@@ -261,9 +263,11 @@ describe("provider key probe account", () => {
     });
     expect(JSON.stringify(probeOutcome)).not.toContain(keyMarker);
 
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === ANTHROPIC_MODELS) return json({ data: [] });
-      throw new TypeError(`fetch rejected with Bearer ${keyMarker}`);
+    stubFetch({
+      [ANTHROPIC_MODELS]: () => json({ data: [] }),
+      [ANTHROPIC_PROFILE]: () => {
+        throw new TypeError(`fetch rejected with Bearer ${keyMarker}`);
+      },
     });
     await expect(
       createProviderKeyProbe().probe("anthropic-oauth", keyMarker),
