@@ -160,6 +160,7 @@ describe("request body bounds", () => {
         metadata: { labels: { [LABEL_OWNER]: "owner" } },
       }),
       hello: {} as never,
+      sessionTokens: {} as never,
       spendCalls: {} as never,
       sessionDirectory: {} as never,
       kbPublish: {} as KbPublishGate,

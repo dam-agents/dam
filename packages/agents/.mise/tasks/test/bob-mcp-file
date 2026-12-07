@@ -88,7 +88,7 @@ try {
   assert.deepEqual(Object.keys(onDisk), ["slack", "b", "platform-outbound"]);
   assert.deepEqual(onDisk["platform-outbound"], platform);
 
-  // TEST_SCENARIO: the mcp-entry driver also wrote a Connection's entry, github, and names it in its state file. A chat session carries it with its session ref, so the preload hides it from Bob's reads as it hides the platform entry, keeps slack, which an agent added itself, and puts github back into a write that lacks it.
+  // TEST_SCENARIO: the mcp-entry driver also wrote a Connection's entry, github, and names it in its state file. A chat session carries it with its session token, so the preload hides it from Bob's reads as it hides the platform entry, keeps slack, which an agent added itself, and puts github back into a write that lacks it.
   const github = { type: "http", url: "https://api.githubcopilot.com/mcp", transportType: "http" };
   writeFileSync(target, JSON.stringify({ mcpServers: { "platform-outbound": platform, github, slack } }, null, 2));
   mkdirSync(join(home, ".platform/plugins/mcp-entry"), { recursive: true });

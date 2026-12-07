@@ -400,6 +400,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "platform.fullname" . }}-apiserver-apikeys
                   key: API_KEY_HMAC_KEY
+            - name: SESSION_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "platform.fullname" . }}-apiserver-session-tokens
+                  key: SESSION_TOKEN_KEY
             - name: SHARE_BASE_URL
               value: {{ include "platform.url.share" . | quote }}
             - name: CONTENT_BASE_URL

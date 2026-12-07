@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-//MISE description="Test that each Pi chat session reaches the platform MCP server with its own session ref, two at once and after a reload, through the patched pi-acp"
+//MISE description="Test that each Pi chat session reaches the platform MCP server with its own session ref, and a Connection's MCP server with its own session token, two at once and after a reload, through the patched pi-acp"
 //MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/bin/harness-chat", "pi-agent/rootfs/usr/local/share/pi-platform/**", "pi-agent/image.toml", "test-lib/acp-client.mjs", "test-lib/pi-launch.mjs", ".mise/tasks/test/pi-session-ref", "../../pnpm-lock.yaml", "!**/node_modules/**"]
 //MISE cache.enabled=true
 //MISE outputs=[]
@@ -12,9 +12,10 @@ import { join } from "node:path";
 import { acpClient, fakePlatformMcp, responsesText } from "../../../test-lib/acp-client.mjs";
 import { createPiHome, piCatalogEntry } from "../../../test-lib/pi-launch.mjs";
 
-// TEST_OVERVIEW: The real pi-acp, patched as harness-chat loads it, drives the real Pi against a fake Model Router and a fake platform MCP server. The home holds the platform entry as the pi-agent manifest's mcp-entry binding writes it, its header naming PLATFORM_SESSION_REF. The fake server records the session ref of each connection, one initialize per connection.
+// TEST_OVERVIEW: The real pi-acp, patched as harness-chat loads it, drives the real Pi against a fake Model Router and a fake platform MCP server. The home holds the platform entry and a Connection's entry as the pi-agent manifest's mcp-entry binding writes them, the platform's header naming PLATFORM_SESSION_REF and the Connection's PLATFORM_SESSION_TOKEN. Each fake server records the session header of each connection, one initialize per connection: the platform server the ref, the Connection's server the token, which never carries the ref.
 
 const HEADER = "x-platform-session-ref";
+const TOKEN_HEADER = "x-platform-session-token";
 const MODEL = "ibm/gpt-5.5";
 
 const router = createServer((req, res) => {
@@ -34,10 +35,17 @@ const router = createServer((req, res) => {
 });
 
 const platform = await fakePlatformMcp();
-const refs = () => platform.calls.filter((c) => c.method === "initialize").map((c) => c.headers[HEADER]);
+const connection = await fakePlatformMcp();
+const initializes = (server) => server.calls.filter((c) => c.method === "initialize");
 const connections = async (count) => {
   await platform.waitFor((calls) => calls.filter((c) => c.method === "initialize").length >= count, `${count} platform connections`);
-  return refs().slice(0, count);
+  return initializes(platform).map((c) => c.headers[HEADER]).slice(0, count);
+};
+const connectionTokens = async (count) => {
+  await connection.waitFor((calls) => calls.filter((c) => c.method === "initialize").length >= count, `${count} Connection connections`);
+  const calls = initializes(connection).slice(0, count);
+  assert.deepEqual(calls.map((c) => c.headers[HEADER]), calls.map(() => undefined), "a Connection's server never sees the session ref");
+  return calls.map((c) => c.headers[TOKEN_HEADER]);
 };
 
 router.listen(0, "127.0.0.1");
@@ -47,54 +55,70 @@ const platformUrl = platform.url;
 const piHome = createPiHome("pi-session-ref-", {
   acp: true,
   settings: { packages: [] },
-  mcp: { mcpServers: { "platform-outbound": { type: "http", url: platformUrl, headers: { [HEADER]: "${PLATFORM_SESSION_REF}" }, exposure: "direct" } } },
+  mcp: {
+    mcpServers: {
+      "platform-outbound": { type: "http", url: platformUrl, headers: { [HEADER]: "${PLATFORM_SESSION_REF}" }, exposure: "direct" },
+      github: { type: "http", url: connection.url, headers: { [TOKEN_HEADER]: "${PLATFORM_SESSION_TOKEN}" }, exposure: "direct" },
+    },
+  },
 });
 const imageRef = readFileSync(join(piHome.root, "image.toml"), "utf8").match(/^PLATFORM_SESSION_REF = "([^"]*)"$/m)?.[1];
 assert.equal(typeof imageRef, "string", "image.toml sets no PLATFORM_SESSION_REF");
+const imageToken = readFileSync(join(piHome.root, "image.toml"), "utf8").match(/^PLATFORM_SESSION_TOKEN = "([^"]*)"$/m)?.[1];
+assert.equal(typeof imageToken, "string", "image.toml sets no PLATFORM_SESSION_TOKEN");
 
 const env = piHome.env({
   NO_PROXY: "127.0.0.1,localhost",
   PLATFORM_SESSION_REF: imageRef,
+  PLATFORM_SESSION_TOKEN: imageToken,
   PLATFORM_MODEL_ROUTER_URL: `http://127.0.0.1:${router.address().port}`,
   PLATFORM_MODEL_ROUTER_SERVES: "1",
   PLATFORM_MODEL: MODEL,
 });
 const stderr = [];
 const acp = acpClient("/bin/sh", [piHome.harnessChat], { env, cwd: piHome.work, name: "pi-acp", log: (line) => stderr.push(line), onRequest: () => ({}) });
-const platformServer = (ref) => [{ type: "http", name: "platform-outbound", url: platformUrl, headers: [{ name: HEADER, value: ref }] }];
+const platformServer = (ref) => [
+  { type: "http", name: "platform-outbound", url: platformUrl, headers: [{ name: HEADER, value: ref }] },
+  { type: "http", name: "github", url: connection.url, headers: [{ name: TOKEN_HEADER, value: `token-${ref}` }] },
+];
 
 let terminal;
 try {
   await acp.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true } } }, 60_000);
   assert.equal(stderr.some((line) => line.includes("pi-acp-patch: not applied")), false, stderr.join("\n"));
 
-  // TEST_SCENARIO: Two sessions opened one after the other each start their own pi, and each pi reaches the platform server with the ref its own session/new carried, while the other's pi stays alive.
+  // TEST_SCENARIO: Two sessions opened one after the other each start their own pi, and each pi reaches the platform server with the ref its own session/new carried, and the Connection's server with the token it carried, while the other's pi stays alive.
   const a = await acp.request("session/new", { cwd: piHome.work, mcpServers: platformServer("ref-a") });
   const b = await acp.request("session/new", { cwd: piHome.work, mcpServers: platformServer("ref-b") });
   assert.deepEqual(await connections(2), ["ref-a", "ref-b"]);
+  assert.deepEqual(await connectionTokens(2), ["token-ref-a", "token-ref-b"]);
   assert.notEqual(a.sessionId, b.sessionId);
   const turnA = await acp.request("session/prompt", { sessionId: a.sessionId, prompt: [{ type: "text", text: "Say ok." }] });
   assert.equal(turnA.stopReason, "end_turn");
 
-  // TEST_SCENARIO: A session closed and loaded again starts a new pi that carries the ref the session had.
+  // TEST_SCENARIO: A session closed and loaded again starts a new pi that carries the ref and the token the session had.
   await acp.request("session/close", { sessionId: a.sessionId });
   await acp.request("session/load", { sessionId: a.sessionId, cwd: piHome.work, mcpServers: platformServer("ref-a") });
   assert.deepEqual((await connections(3)).slice(2), ["ref-a"]);
+  assert.deepEqual((await connectionTokens(3)).slice(2), ["token-ref-a"]);
 
-  // TEST_SCENARIO: A session whose pi is gone gets a new pi on its next prompt, which names no MCP servers, and that pi keeps the session's ref.
+  // TEST_SCENARIO: A session whose pi is gone gets a new pi on its next prompt, which names no MCP servers, and that pi keeps the session's ref and token.
   await acp.request("session/close", { sessionId: b.sessionId });
   const turnB = await acp.request("session/prompt", { sessionId: b.sessionId, prompt: [{ type: "text", text: "Say ok again." }] });
   assert.equal(turnB.stopReason, "end_turn");
   assert.deepEqual(await connections(4), ["ref-a", "ref-b", "ref-a", "ref-b"]);
+  assert.deepEqual(await connectionTokens(4), ["token-ref-a", "token-ref-b", "token-ref-a", "token-ref-b"]);
 
-  // TEST_SCENARIO: A pi that serves no chat session, as in the terminal, starts on the image's blank ref, still connects, and names no session.
+  // TEST_SCENARIO: A pi that serves no chat session, as in the terminal, starts on the image's blank ref and token, still connects to both servers, and names no session.
   terminal = spawn(piHome.piPlatform, ["--mode", "rpc", "--no-session"], { cwd: piHome.work, env, stdio: ["pipe", "pipe", "pipe"] });
   assert.deepEqual((await connections(5)).slice(4), [""]);
-  console.log("each pi session reaches the platform server with its own session ref, after a reload too");
+  assert.deepEqual((await connectionTokens(5)).slice(4), [""]);
+  console.log("each pi session reaches the platform server with its own session ref, and a Connection's server with its own session token, after a reload too");
 } finally {
   if (terminal && terminal.exitCode === null) { terminal.kill(); await once(terminal, "exit"); }
   await acp.close();
   router.close();
   platform.close();
+  connection.close();
   piHome.remove();
 }

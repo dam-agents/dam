@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { SESSION_REF_HEADER, type Plugin } from "agent-runtime-api";
+import {
+  PLATFORM_MCP_ENTRY_NAME,
+  SESSION_REF_HEADER,
+  SESSION_TOKEN_HEADER,
+  type Plugin,
+} from "agent-runtime-api";
 import { parseFile } from "../infrastructure/file-codec.js";
 import { applyFiles, type FileDesired } from "../infrastructure/file-ops.js";
 import {
@@ -56,6 +61,7 @@ const bindingSchema = z
     headersKey: z.string().min(1).optional(),
     extraFields: z.record(z.string(), z.string()).optional(),
     sessionRef: z.string().min(1).optional(),
+    sessionToken: z.string().min(1).optional(),
     toolTimeout: toolTimeoutSchema.optional(),
   })
   .superRefine((b, ctx) => {
@@ -73,7 +79,7 @@ const bindingSchema = z
     }
   });
 
-/* UNIT_BOUNDARY_DESCRIPTION: writes the MCP entries of a harness's config file. With a `sessionRef` binding, as Pi's, every entry carries the Session reference header, written as the variable each harness process of a Session is started with, so each call names its Session; the gateway removes it before a Connection's call goes upstream. `onEntries` hears every entry it wrote, with its own headers, for the Sessions that carry them in their session/new. */
+/* UNIT_BOUNDARY_DESCRIPTION: writes the MCP entries of a harness's config file. With `sessionRef` and `sessionToken` bindings, as Pi's, the platform's own entry carries the Session reference header and every Connection's entry the Session token header instead, each written as the variable each harness process of a Session is started with, so each call names its Session; the gateway removes both before a Connection's call goes upstream. `onEntries` hears every entry it wrote, with its own headers, for the Sessions that carry them in their session/new. */
 export function createMcpEntryPlugin(deps?: {
   onEntries?: (
     entries: { name: string; url: string; headers?: Record<string, string> }[],
@@ -94,6 +100,7 @@ export function createMcpEntryPlugin(deps?: {
       headersKey,
       extraFields,
       sessionRef,
+      sessionToken,
       toolTimeout,
     } = parsed.data;
     const effectiveKey = keyPath ?? DEFAULT_KEY_PATH;
@@ -120,9 +127,12 @@ export function createMcpEntryPlugin(deps?: {
           url: c.url,
           ...(c.headers ? { headers: c.headers } : {}),
         });
-        const headers = sessionRef
-          ? { ...c.headers, [SESSION_REF_HEADER]: sessionRef }
-          : c.headers;
+        const headers = withSessionHeader(
+          c.headers,
+          c.name === PLATFORM_MCP_ENTRY_NAME
+            ? headerOf(SESSION_REF_HEADER, sessionRef)
+            : headerOf(SESSION_TOKEN_HEADER, sessionToken),
+        );
         entries[c.name] = {
           ...(urlKey ? { [urlKey]: c.url } : { type: "http", url: c.url }),
           ...(headers ? { [effectiveHeadersKey]: headers } : {}),
@@ -169,6 +179,26 @@ export function createMcpEntryPlugin(deps?: {
       deps?.onEntries?.(sessionEntries);
     };
   });
+}
+
+function headerOf(
+  name: string,
+  value: string | undefined,
+): { name: string; value: string } | undefined {
+  return value === undefined ? undefined : { name, value };
+}
+
+function withSessionHeader(
+  headers: Record<string, string> | undefined,
+  session: { name: string; value: string } | undefined,
+): Record<string, string> | undefined {
+  if (!session) return headers;
+  const own = Object.entries(headers ?? {}).filter(
+    ([name]) =>
+      name.toLowerCase() !== SESSION_REF_HEADER &&
+      name.toLowerCase() !== SESSION_TOKEN_HEADER,
+  );
+  return { ...Object.fromEntries(own), [session.name]: session.value };
 }
 
 function readKeyedObject(

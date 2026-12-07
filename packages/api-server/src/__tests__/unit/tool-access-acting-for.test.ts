@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the gate's tool-access step tells the policy whom the Agent acts for: the people of the open turns of the Session that made the call, in the ACP relay's record, each by Keycloak username with their realm roles. The call names its Session by the reference every MCP entry of the runtime carries, which the Agent's runtime maps to the Session the relay knows. A call with no reference, or one the runtime does not know or cannot answer for, acts for nobody, as does a scheduled run's call while someone's turn is open in another Session. Alice and Bob in separate Sessions are each decided for themselves; two people in one Session (one steered the other's turn) are both named. With no company rule the chart's policy gives the same decision for one person, two people and nobody.
+// TEST_OVERVIEW: the gate's tool-access step tells the policy whom the Agent acts for: the people of the open turns of the Session that made the call, in the ACP relay's record, each by Keycloak username with their realm roles. The call names its Session by the Session token every Connection's MCP entry of the runtime carries: the gate checks its signature and that its Agent is the calling Agent, and the Agent's runtime maps the reference it names to the Session the relay knows. A call with no token, a malformed, altered or wrongly signed one, another Agent's, a plain reference in its place, or one whose reference the runtime does not know or cannot answer for, acts for nobody, as does a scheduled run's call while someone's turn is open in another Session. Alice and Bob in separate Sessions are each decided for themselves; two people in one Session (one steered the other's turn) are both named. With no company rule the chart's policy gives the same decision for one person, two people and nobody.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection } from "api-server-api";
 import {
@@ -17,6 +17,7 @@ import {
   type ActingFor,
 } from "../../modules/tool-policy/domain/acting-for.js";
 import { createSessionPeople } from "../../modules/tool-policy/services/session-people.js";
+import { createSessionTokens } from "../../modules/tool-policy/domain/session-token.js";
 import {
   fakeOpaDecisionsOf,
   opaDecisionsOf,
@@ -81,6 +82,8 @@ function bodyOf(tool: string): GatewayBody {
   };
 }
 
+const tokens = createSessionTokens("the install's session token key");
+
 const SESSIONS: Record<string, string> = {
   "ref-alice": "s-alice",
   "ref-bob": "s-bob",
@@ -94,8 +97,11 @@ function world(
   const actingFor: ActingFor = createActingFor({ ttlMs: 60_000 });
   const lookups: string[] = [];
   let runtimeUp = true;
+  const warnings: string[] = [];
   const people = createSessionPeople({
     actingFor,
+    tokens,
+    warn: (message) => warnings.push(message),
     sessionOfRef: async (agentId, ref) => {
       lookups.push(`${agentId}:${ref}`);
       if (!runtimeUp) throw new Error("the runtime did not answer");
@@ -120,7 +126,7 @@ function world(
     },
     people,
   });
-  const call = (sessionRef: string | null, tool = "notes_write") =>
+  const callWith = (sessionToken: string | null, tool = "notes_write") =>
     gate.check({
       agentId: "agent-1",
       identity: { ownerSub: "alice-sub", agentId: "agent-1" },
@@ -132,13 +138,22 @@ function world(
       path: "/mcp",
       connectionId: "conn-a",
       body: bodyOf(tool),
-      sessionRef,
+      sessionToken,
     });
+  const call = async (sessionRef: string | null, tool = "notes_write") =>
+    callWith(
+      sessionRef?.trim()
+        ? await tokens.issue("agent-1", sessionRef)
+        : sessionRef,
+      tool,
+    );
   return {
     actingFor,
     queries,
     call,
+    callWith,
     lookups,
+    warnings,
     runtimeDown: () => {
       runtimeUp = false;
     },
@@ -190,6 +205,30 @@ describe("the people in the tool-access decision", () => {
     w.runtimeDown();
     await w.call("ref-other");
     expect(w.queries.map(people)).toEqual([null, null, null, null, null]);
+  });
+
+  // TEST_SCENARIO: Alice's turn is open in her Session, and a call presents something other than the token the api-server signed for her Session: her plain reference, a malformed token, her token with its reference changed to Bob's, one signed with another key, and one the api-server signed for another Agent's Session of the same reference. Each acts for nobody, and the runtime is never asked about a reference such a call names.
+  it("acts for nobody on a token it did not sign for the calling Agent", async () => {
+    const w = world();
+    w.actingFor.promptRelayed("agent-1", "1:1", "s-alice", alice);
+    w.actingFor.promptRelayed("agent-1", "2:1", "s-bob", bob);
+    const own = await tokens.issue("agent-1", "ref-alice");
+    const [header, , signature] = own.split(".");
+    const toBob = Buffer.from(
+      JSON.stringify({ agent: "agent-1", ref: "ref-bob", iat: 1 }),
+    ).toString("base64url");
+    await w.callWith("ref-alice");
+    await w.callWith("not.a-token");
+    await w.callWith(`${header}.${toBob}.${signature}`);
+    await w.callWith(
+      await createSessionTokens("another key").issue("agent-1", "ref-alice"),
+    );
+    await w.callWith(await tokens.issue("agent-2", "ref-alice"));
+    expect(w.queries.map(people)).toEqual([null, null, null, null, null]);
+    expect(w.lookups).toEqual([]);
+    expect(w.warnings).toHaveLength(5);
+    await w.callWith(own);
+    expect(w.queries.map(people).at(-1)).toEqual(["alice"]);
   });
 
   // TEST_SCENARIO: a Session's reference is mapped to its Session once; its later calls do not ask the runtime again.

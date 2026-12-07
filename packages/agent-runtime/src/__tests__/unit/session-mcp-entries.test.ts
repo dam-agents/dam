@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the MCP entries a Session carries in its session/new, session/load and session/resume. Every entry the mcp-entry driver wrote goes, the platform's own first, each with the Session's reference as a header after its own, so a Connection's tool call names its Session as the platform's calls do. An entry's own header of that name is replaced, never doubled. Nothing written yet carries nothing.
+// TEST_OVERVIEW: the MCP entries a Session carries in its session/new, session/load and session/resume. Every entry the mcp-entry driver wrote goes, the platform's own first. The platform's entry carries the Session's reference as a header after its own, for the platform server; every Connection's entry carries the Session's token instead, which the gateway's check verifies, and never the plain reference. An entry's own header of either name is dropped, never doubled or kept. A Session with no token gives a Connection's entry no session header. Nothing written yet carries nothing.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,24 +17,34 @@ const backend = () => {
   return createFileDocumentStoreBackend(home);
 };
 
+const written = () => {
+  const store = createPlatformMcpEntryStore(backend());
+  store.set([
+    {
+      name: "github",
+      url: "https://api.githubcopilot.com/mcp",
+      headers: {
+        "x-platform-session-ref": "forged",
+        "X-Platform-Session-Token": "forged",
+      },
+    },
+    {
+      name: "platform-outbound",
+      url: "http://hs/mcp",
+      headers: { "X-A": "1", "x-platform-session-token": "forged" },
+    },
+  ]);
+  return store;
+};
+
 describe("the MCP entries of a Session", () => {
-  // TEST_SCENARIO: a Connection's entry and the platform's are written; a Session's servers carry both, the platform's first, each with its ref.
-  it("carries every entry with the Session's reference", () => {
-    const store = createPlatformMcpEntryStore(backend());
-    expect(store.sessionServers("ref-a")).toEqual([]);
-    store.set([
-      {
-        name: "github",
-        url: "https://api.githubcopilot.com/mcp",
-        headers: { "x-platform-session-ref": "forged" },
-      },
-      {
-        name: "platform-outbound",
-        url: "http://hs/mcp",
-        headers: { "X-A": "1" },
-      },
-    ]);
-    expect(store.sessionServers("ref-a")).toEqual([
+  // TEST_SCENARIO: a Connection's entry and the platform's are written; a Session's servers carry both, the platform's first with the Session's ref, the Connection's with its token alone.
+  it("carries the ref on the platform's entry and the token on a Connection's", () => {
+    expect(
+      createPlatformMcpEntryStore(backend()).sessionServers("ref-a", "tok-a"),
+    ).toEqual([]);
+    const store = written();
+    expect(store.sessionServers("ref-a", "tok-a")).toEqual([
       {
         type: "http",
         name: "platform-outbound",
@@ -48,11 +58,23 @@ describe("the MCP entries of a Session", () => {
         type: "http",
         name: "github",
         url: "https://api.githubcopilot.com/mcp",
-        headers: [{ name: "x-platform-session-ref", value: "ref-a" }],
+        headers: [{ name: "x-platform-session-token", value: "tok-a" }],
       },
     ]);
-    expect(store.sessionServers("ref-b")[1]).toMatchObject({
-      headers: [{ name: "x-platform-session-ref", value: "ref-b" }],
+    expect(store.sessionServers("ref-b", "tok-b")[1]).toMatchObject({
+      headers: [{ name: "x-platform-session-token", value: "tok-b" }],
     });
+  });
+
+  // TEST_SCENARIO: the api-server gave the Session no token; the platform's entry still carries the ref, and a Connection's entry carries no session header, so its calls act for nobody rather than name the Session by its plain reference.
+  it("gives a Connection's entry no session header without a token", () => {
+    const servers = written().sessionServers("ref-a", null);
+    expect(servers[0]).toMatchObject({
+      headers: [
+        { name: "X-A", value: "1" },
+        { name: "x-platform-session-ref", value: "ref-a" },
+      ],
+    });
+    expect(servers[1]).toMatchObject({ headers: [] });
   });
 });

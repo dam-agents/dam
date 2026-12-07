@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A Check that carries both must name one host: when they disagree, the api-server refuses it before any rule speaks, so no rule is evaluated for a host the request's chain does not carry. A Check with only one of the two, as the plain-HTTP listener and the tunnel chain send, goes on as before. The Session reference a request carries reaches the gate.
+// TEST_OVERVIEW: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A Check that carries both must name one host: when they disagree, the api-server refuses it before any rule speaks, so no rule is evaluated for a host the request's chain does not carry. A Check with only one of the two, as the plain-HTTP listener and the tunnel chain send, goes on as before. The Session token a request carries reaches the gate, and a plain Session reference does not.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as grpc from "@grpc/grpc-js";
 import { startExtAuthzGrpcApp } from "../../apps/ext-authz/grpc.js";
@@ -21,7 +21,7 @@ describe("ext-authz gRPC Check: the host it judges", () => {
     host: string;
     port: number;
     tlsHost: string | null;
-    sessionRef: string | null;
+    sessionToken: string | null;
   }> = [];
   let stop: ((deadlineMs: number) => Promise<void>) | undefined;
   let client: CheckClient | undefined;
@@ -32,12 +32,12 @@ describe("ext-authz gRPC Check: the host it judges", () => {
       holdSeconds: 30,
       releaseName: "rel",
       gate: {
-        gateRequest: async ({ host, port, tlsHost, sessionRef }) => {
+        gateRequest: async ({ host, port, tlsHost, sessionToken }) => {
           seen.push({
             host,
             port,
             tlsHost: tlsHost ?? null,
-            sessionRef: sessionRef ?? null,
+            sessionToken: sessionToken ?? null,
           });
           return "allow";
         },
@@ -130,8 +130,8 @@ describe("ext-authz gRPC Check: the host it judges", () => {
     });
   });
 
-  // TEST_SCENARIO: an MCP entry's request carries its Session's reference in the header every entry of the runtime writes; the check hands it to the gate, which decides the call for the people of that Session. A request with no reference, or a blank one, hands none.
-  it("hands the gate the Session reference a request carries", async () => {
+  // TEST_SCENARIO: a Connection's MCP entry carries its Session's token in the header the runtime writes on it; the check hands it to the gate, which decides the call for the people of the Session the token names. A request with no token, a blank one, or only the plain Session reference hands none, so a reference a call claims never reaches the gate.
+  it("hands the gate the Session token a request carries, never a plain reference", async () => {
     const at = (headers: Record<string, string>) =>
       check({
         request: {
@@ -145,11 +145,14 @@ describe("ext-authz gRPC Check: the host it judges", () => {
         tlsSession: { sni: "mcp.example.com" },
       });
     expect(
-      (await at({ "x-platform-session-ref": "ref-alice" })).gate,
-    ).toMatchObject({ sessionRef: "ref-alice" });
-    expect((await at({})).gate).toMatchObject({ sessionRef: null });
-    expect((await at({ "x-platform-session-ref": " " })).gate).toMatchObject({
-      sessionRef: null,
+      (await at({ "x-platform-session-token": "token-alice" })).gate,
+    ).toMatchObject({ sessionToken: "token-alice" });
+    expect((await at({})).gate).toMatchObject({ sessionToken: null });
+    expect((await at({ "x-platform-session-token": " " })).gate).toMatchObject({
+      sessionToken: null,
     });
+    expect(
+      (await at({ "x-platform-session-ref": "ref-alice" })).gate,
+    ).toMatchObject({ sessionToken: null });
   });
 });

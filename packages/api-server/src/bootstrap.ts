@@ -419,6 +419,7 @@ import {
 import { composeToolPolicy } from "./modules/tool-policy/compose.js";
 import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
 import { createSessionPeople } from "./modules/tool-policy/services/session-people.js";
+import { createSessionTokens } from "./modules/tool-policy/domain/session-token.js";
 import { agentServiceClient } from "./core/agent-service-client.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
@@ -1339,6 +1340,7 @@ export async function bootstrap() {
   );
   void toolPolicy.sync.start();
   const actingFor = createActingFor({ ttlMs: ACTING_FOR_TTL_MS });
+  const sessionTokens = createSessionTokens(config.sessionTokenKey);
   const damKeyFor = (ownerId: string) =>
     damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
   const connectionsServiceFor = (ownerId: string) =>
@@ -2628,6 +2630,7 @@ export async function bootstrap() {
     toolAccessDecisions: toolPolicy.decisions,
     toolAccessPeople: createSessionPeople({
       actingFor,
+      tokens: sessionTokens,
       sessionOfRef: async (agentId, ref) =>
         (
           await agentServiceClient(agentId, config.namespace, {
@@ -3346,6 +3349,7 @@ export async function bootstrap() {
     channelManager,
     runtimeHello: runtimeDelivery.hello,
     sessionDirectory,
+    sessionTokens,
     artifacts,
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
