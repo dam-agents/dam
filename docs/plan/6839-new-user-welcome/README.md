@@ -107,7 +107,7 @@ The assistant's onboarding rules (`ASSISTANT_ONBOARDING_RULES` in `packages/api-
 | --- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ---- |
 | 01  | [The assistant record remembers the welcome](./01-welcome-seen-mark.md)      | `welcomed_at` column, migration with backfill, `AssistantState.welcomed`, `assistants.markWelcomed`, reset clears it                                       | —          | ✅   |
 | 02  | [The welcome opens on the first landing](./02-welcome-behaviour.md)          | landing rule, the welcome's steps, copy, links and close, its two variants, overlays wait, `assistant.md`, QA journey, e2e spec; plain illustration blocks | 01         | ✅   |
-| 03  | [The welcome looks like the design](./03-welcome-visual-pass.md)             | the Figma pass: illustrations, icon chips, text sizes, link row, step dots, dark mode, phones and short windows                                            | 02         |      |
+| 03  | [The welcome looks like the design](./03-welcome-visual-pass.md)             | the Figma pass: illustrations, icon chips, text sizes, link row, step dots, dark mode, phones and short windows                                            | 02         | ✅   |
 | 04  | [Dammy points to the Terms of Use for data questions](./04-terms-pointer.md) | one rule in the onboarding rules and the `dam` skill page, one line in `assistant.md`                                                                      | —          |      |
 
 04 is independent and may run before or after the other three.

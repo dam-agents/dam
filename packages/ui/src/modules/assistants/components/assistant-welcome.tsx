@@ -11,6 +11,12 @@ import { useAssistantWelcome } from "../hooks/use-assistant-welcome.js";
 import { type WelcomeStep, welcomeSteps } from "../lib/welcome-steps.js";
 import { WelcomeStepContent } from "./welcome-step-content.js";
 
+const BAND_ART: Record<WelcomeStep, { src: string; height: number }> = {
+  product: { src: "/welcome/welcome-product.svg", height: 166 },
+  curveBender: { src: "/welcome/welcome-curve-bender.svg", height: 316 },
+  assistant: { src: "/welcome/welcome-assistant.svg", height: 316 },
+};
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The welcome a new person meets over their
  * assistant's chat on the first landing: what the product is, that it is free
@@ -45,45 +51,21 @@ function WelcomeModal({ steps }: { steps: WelcomeStep[] }) {
   };
 
   return (
-    <Modal size="md" dismissOnBackdrop={false} onClose={handleClose}>
-      <div
-        data-testid="assistant-welcome"
-        className={cn(
-          "relative shrink-0 bg-[#fafaf9]",
-          step === "product" ? "h-[166px]" : "h-[316px]",
-        )}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={handleClose}
-          aria-label="Close"
-          tooltip="Close"
-          data-dialog-close
-          className="absolute right-3 top-3 text-muted-foreground"
-        >
-          <Close size={16} />
-        </Button>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-8 py-6">
-        <p className="text-xs font-medium text-muted-foreground">
+    <Modal
+      size="md"
+      heightClass="h-[681px]"
+      dismissOnBackdrop={false}
+      onClose={handleClose}
+    >
+      <WelcomeBand step={step} onClose={handleClose} />
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pt-6 leading-[1.45] md:px-8">
+        <p className="text-[13px] font-medium text-muted-foreground">
           {index + 1} of {steps.length}
         </p>
         <WelcomeStepContent step={step} />
       </div>
-      <div className="flex shrink-0 items-center gap-2 px-8 pb-6">
-        <div aria-hidden className="flex flex-1 items-center gap-1.5">
-          {steps.map((s, i) => (
-            <span
-              key={s}
-              className={cn(
-                "h-2 rounded-full",
-                i === index ? "w-[22px] bg-foreground" : "w-2 bg-border",
-              )}
-            />
-          ))}
-        </div>
+      <div className="flex shrink-0 items-center gap-2 px-5 pb-6 pt-2.5 md:px-8">
+        <StepDots count={steps.length} index={index} />
         {index > 0 && (
           <Button type="button" variant="outline" onClick={handleBack}>
             Back
@@ -98,5 +80,58 @@ function WelcomeModal({ steps }: { steps: WelcomeStep[] }) {
         </Button>
       </div>
     </Modal>
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the step's art, which stays light in both themes and keeps its proportions as a phone narrows the panel. The close button sits on it, so its ink is fixed dark rather than the theme's. */
+function WelcomeBand({
+  step,
+  onClose,
+}: {
+  step: WelcomeStep;
+  onClose: () => void;
+}) {
+  const art = BAND_ART[step];
+  return (
+    <div
+      data-testid="assistant-welcome"
+      className="relative shrink-0 bg-[#fafaf9]"
+    >
+      <img
+        src={art.src}
+        alt=""
+        width={560}
+        height={art.height}
+        className="block h-auto w-full"
+      />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        onClick={onClose}
+        aria-label="Close"
+        tooltip="Close"
+        data-dialog-close
+        className="absolute right-3 top-3 text-[#121619] hover:bg-black/5 hover:text-[#121619]"
+      >
+        <Close size={20} />
+      </Button>
+    </div>
+  );
+}
+
+function StepDots({ count, index }: { count: number; index: number }) {
+  return (
+    <div aria-hidden className="flex flex-1 items-center gap-1.5">
+      {Array.from({ length: count }, (_, i) => (
+        <span
+          key={i}
+          className={cn(
+            "h-2 rounded-[4px]",
+            i === index ? "w-[22px] bg-foreground" : "w-2 bg-border",
+          )}
+        />
+      ))}
+    </div>
   );
 }

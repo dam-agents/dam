@@ -1,9 +1,11 @@
-import { Launch } from "@carbon/icons-react";
+import { EventSchedule, Help, Launch, Security } from "@carbon/icons-react";
 import type { ReactNode } from "react";
 
 import { getBrand } from "@/brand";
+import { SlackColorIcon } from "@/components/brand-icons";
 import { useModalLabelId } from "@/components/modal";
 import { externalLinkProps } from "@/lib/external-link";
+import { cn } from "@/lib/utils";
 
 import { routeToPath } from "../../platform/lib/routes.js";
 import { CURVE_BENDER_RESTRICTIONS_URL } from "../../providers/components/curve-bender-restriction.js";
@@ -13,16 +15,22 @@ const PRODUCT_FEATURES = [
   {
     title: "Agents in Slack DMs and team channels",
     text: "Slack agents watch channels, answer questions, triage issues, schedule meetings, and organize team knowledge.",
+    chip: "border border-border bg-card",
+    icon: <SlackColorIcon width={20} height={20} aria-hidden />,
   },
   {
     title: "Safe, secure, private",
     text: "Each agent remembers and maintains separate files, skills, and tools. Your credentials stay private.",
+    chip: "bg-[#de9950] text-white",
+    icon: <Security size={20} aria-hidden />,
   },
   {
     title: "Works on a schedule",
     text: "Automate daily or weekly tasks that will run with your laptop closed.",
+    chip: "bg-[#5b76d2] text-white",
+    icon: <EventSchedule size={20} aria-hidden />,
   },
-] as const;
+];
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what one step of the welcome says, in the words of
@@ -40,11 +48,23 @@ export function WelcomeStepContent({ step }: { step: WelcomeStep }) {
             that learn how you work.
           </StepHeader>
           {PRODUCT_FEATURES.map((feature) => (
-            <div key={feature.title} className="flex flex-col gap-0.5">
-              <p className="text-sm font-semibold text-foreground">
-                {feature.title}
-              </p>
-              <p className="text-sm text-muted-foreground">{feature.text}</p>
+            <div key={feature.title} className="flex items-start gap-3.5">
+              <span
+                className={cn(
+                  "flex size-10 shrink-0 items-center justify-center rounded-[10px]",
+                  feature.chip,
+                )}
+              >
+                {feature.icon}
+              </span>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="text-[15px] font-semibold text-foreground">
+                  {feature.title}
+                </p>
+                <p className="text-[14px] text-muted-foreground">
+                  {feature.text}
+                </p>
+              </div>
             </div>
           ))}
         </>
@@ -69,12 +89,15 @@ export function WelcomeStepContent({ step }: { step: WelcomeStep }) {
           <a
             href={CURVE_BENDER_RESTRICTIONS_URL}
             {...externalLinkProps}
-            className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-sm font-semibold text-foreground hover:bg-muted"
+            className="flex items-center gap-3 rounded-lg border border-border bg-card py-2.5 pl-3 pr-3.5 hover:bg-muted"
           >
-            <span className="flex-1">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-accent">
+              <Help size={16} aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1 text-[15px] font-semibold text-foreground">
               What can’t I use CurveBender models for?
             </span>
-            <Launch size={16} aria-hidden />
+            <Launch size={16} aria-hidden className="shrink-0 text-accent" />
           </a>
         </>
       );
@@ -98,11 +121,14 @@ function StepHeader({
 }) {
   const labelId = useModalLabelId();
   return (
-    <div className="flex flex-col gap-2">
-      <h2 id={labelId} className="text-xl font-semibold text-foreground">
+    <div className="flex flex-col gap-2 pb-2.5">
+      <h2
+        id={labelId}
+        className="text-[26px] font-semibold leading-[1.45] text-foreground"
+      >
         {title}
       </h2>
-      <p className="text-sm text-muted-foreground">{children}</p>
+      <p className="text-[15px] text-muted-foreground">{children}</p>
     </div>
   );
 }
