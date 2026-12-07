@@ -7,7 +7,7 @@ One image backs **two curated presets**, SkyDiscover's own search strategies:
 - **AdaEvolve** (`--search adaevolve`) — multi-island adaptive search (UCB, migration, paradigm breakthroughs); adapts search parameters on the fly for fast early gains on short budgets.
 - **EvoX** (`--search evox`) — a self-evolving paradigm that co-adapts solution generation and experience management, evolving the search strategy itself for stronger long-horizon gains.
 
-Each preset is its own template over this single image, differing only in the injected `SKYDISCOVER_SEARCH` env (the agent defaults every run's `--search` to it) — the same one-image/N-templates pattern as k-search/k-search-local.
+Each preset is its own template over this single image, differing only in the injected `SKYDISCOVER_SEARCH` env (the agent defaults every run's `--search` to it).
 SkyDiscover's *wrapped* backends (`--search openevolve|gepa|shinkaevolve` and the `*_native` variants) are deliberately **not** installed — those ship as their own workload images (openevolve, gepa, shinkaevolve packages).
 
 This is a **conversational, claude-code-driven workload**, not a bare CLI.

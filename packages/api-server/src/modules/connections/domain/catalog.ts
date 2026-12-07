@@ -437,8 +437,7 @@ const MODAL: HeaderConnectionTemplate = {
   name: "Modal",
   category: "app",
   isCustom: false,
-  description:
-    "Modal cloud GPUs for kernel-evaluation workloads (e.g. K-Search).",
+  description: "Modal cloud GPUs for kernel-evaluation workloads.",
   iconSlug: "modal",
   authKind: "header",
   host: MODAL_HOST,

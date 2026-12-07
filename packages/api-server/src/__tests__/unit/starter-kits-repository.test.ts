@@ -861,7 +861,6 @@ describe("the shipped proof-of-concept catalog", () => {
       "adaevolve",
       "evox",
       "gepa",
-      "k-search",
       "nous",
       "openevolve",
       "shinkaevolve",

@@ -61,7 +61,7 @@ AGENTS="default"
 HARNESSES="claude-code codex pi-agent bob copilot hermes"
 # workloads, each packed onto the default image; single registration point,
 # also emitted as CI's `workloads` build/merge matrix
-WORKLOADS="nous openevolve shinkaevolve gepa skydiscover k-search"
+WORKLOADS="nous openevolve shinkaevolve gepa skydiscover"
 # Components image:pack builds on the host, plus the task that packs them, the
 # base and toolchain pins in the root config and the tools' exact versions in
 # mise.lock. A lockfile bump for another tool re-tags them too, which errs
@@ -235,7 +235,6 @@ self_check() {
   chk "$(base_of shinkaevolve)" default
   chk "$(base_of gepa)" default
   chk "$(base_of skydiscover)" default
-  chk "$(base_of k-search)" default
   chk "$(base_of mock)" default
   base_of claude-code >/dev/null 2>&1 && { echo "FAIL: a harness resolves as an image" >&2; f=1; }
   chk "$(base_of default)" ""
@@ -276,7 +275,6 @@ self_check() {
   has "$(effective_paths nous)" packages/agents/base
   has "$(effective_paths mock)" packages/e2e/agents/mock-api
   has "$(effective_paths mock)" packages/api-server-api
-  has "$(effective_paths k-search)" packages/agents/claude-code
   has "$(effective_paths nous)" packages/agents/claude-code
   has "$(effective_paths nous)" packages/agents/nous
   has "$(effective_paths shinkaevolve)" packages/agents/shinkaevolve
@@ -289,7 +287,7 @@ self_check() {
   # git or a registry.
   local out; out="$(EVENT=push GITHUB_REF=refs/heads/main GITHUB_SHA=deadbeef RESOLVE_NO_REUSE=1; export EVENT GITHUB_REF GITHUB_SHA RESOLVE_NO_REUSE; gha_outputs)"
   has "$out" 'agents=["default"]'
-  has "$out" 'workloads=["nous","openevolve","shinkaevolve","gepa","skydiscover","k-search"]'
+  has "$out" 'workloads=["nous","openevolve","shinkaevolve","gepa","skydiscover"]'
   has "$out" '
 archs=["amd64","arm64"]'
   has "$out" 'image_archs=["amd64"]'
