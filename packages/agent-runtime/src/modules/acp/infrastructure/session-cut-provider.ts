@@ -1,4 +1,4 @@
-import { createWorkerCall } from "./worker-call.js";
+import { createWorkerCall } from "./module-worker.js";
 
 export type SessionCutOutcome =
   { ok: true } | { ok: false; refused: boolean; message: string };
