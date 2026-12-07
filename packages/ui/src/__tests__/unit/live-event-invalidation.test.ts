@@ -95,9 +95,6 @@ it("refreshes every live family on a sync hint", async () => {
     "harness config status": trpc.harnessConfig.status.queryKey({
       agentId: "A",
     }),
-    "harness config settled": trpc.harnessConfig.settled.queryKey({
-      agentId: "A",
-    }),
     "owner approvals": approvalsKeys.forOwner(),
     "agent approvals": approvalsKeys.forAgent("A"),
     "egress rules": egressRulesKeys.forAgent("A"),
@@ -111,9 +108,6 @@ it("refreshes every live family on a sync hint", async () => {
     }),
     "knowledge-base shares": trpc.kbShares.list.queryKey(),
     "artifact library": trpc.artifactLibrary.list.queryKey({ agentId: "A" }),
-    "artifact touches": trpc.artifactLibrary.touches.queryKey({
-      agentId: "A",
-    }),
     "owner attention": trpc.attention.listForOwner.queryKey(),
     "agent attention": trpc.attention.sessionsForAgent.queryKey({
       agentId: "A",

@@ -135,11 +135,6 @@ export const agentSetEnvInputSchema = z.object({
   env: z.array(envVarSchema).max(64),
 });
 
-export const agentSetSecretRefInputSchema = z.object({
-  id: z.string().min(1),
-  secretRef: z.string(),
-});
-
 export const agentSetCredentialInjectionInputSchema = z.object({
   id: z.string().min(1),
   requireConnectionAddress: z.boolean(),

@@ -20,7 +20,6 @@ import type {
   ArtifactSendPromptResult,
   ArtifactSharingInput,
   ArtifactUpdateInput,
-  ArtifactUploadTicket,
   ArtifactVersionAuthor,
   ArtifactVisibility,
   ArtifactWriteAttribution,
@@ -85,6 +84,13 @@ function storedIcon(raw: string): string {
 
 export type ArtifactSurface = "ui" | "cli" | "mcp" | "system" | "other";
 
+export interface ArtifactUploadTicket {
+  url: string;
+  uploadRef: string;
+  expiresSeconds: number;
+  maxBytes: number;
+}
+
 export interface ArtifactAgentDownloadTicket {
   url: string;
   fileName: string;
@@ -111,6 +117,7 @@ export interface ArtifactLibraryServiceImpl extends ArtifactLibraryService {
     },
   ): Promise<LibraryArtifact>;
   resolveContentRef(id: string, version?: number): Promise<ContentRef | null>;
+  createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
   createAgentDownloadUrl(
     id: string,
     version?: number,
@@ -1082,23 +1089,5 @@ export function createArtifactLibraryService(
       if (!artifact || artifact.agentId !== agentId) return false;
       return repo.attributeVersion({ artifactId, version, owner, sessionId });
     },
-
-    listTouches: ({ agentId, sessionIds, limit }) =>
-      repo
-        .listTouches({
-          owner,
-          agentId,
-          sessionIds,
-          ...(limit === undefined ? {} : { limit }),
-        })
-        .then((rows) =>
-          rows.map((row) => ({
-            artifactId: row.artifactId,
-            version: row.version,
-            sessionId: row.sessionId,
-            touchedAt: row.touchedAt.toISOString(),
-            fileName: row.fileName,
-          })),
-        ),
   };
 }

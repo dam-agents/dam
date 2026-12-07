@@ -30,7 +30,6 @@ type MergeCall = {
 
 function makeService(opts?: {
   owned?: boolean;
-  settled?: boolean;
   capabilities?: unknown;
   snapshot?: HarnessConfigSnapshot | null;
   granted?: GrantedProvider[];
@@ -138,7 +137,6 @@ function makeService(opts?: {
     isOwnedAgent: async () => opts?.owned ?? true,
     specHarness: async () => undefined,
     getCapabilities: async () => opts?.capabilities,
-    isSettled: async () => opts?.settled ?? true,
     hiddenHarnesses: async () => new Set(opts?.hidden),
   });
   return { service, calls };
@@ -329,13 +327,6 @@ describe("harness-config service", () => {
     });
     expect(calls.queues).toHaveLength(0);
     expect(calls.enqueues).toHaveLength(0);
-  });
-
-  it("rejects settled for an agent the caller doesn't own", async () => {
-    const { service } = makeService({ owned: false });
-    await expect(service.settled("a1")).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
   });
 
   it("status maps the agent's advertised harnessConfig capability", async () => {

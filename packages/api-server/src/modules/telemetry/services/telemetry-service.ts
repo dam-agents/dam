@@ -2,8 +2,6 @@ import {
   TELEMETRY_MAX_SINCE_HOURS,
   type TelemetryInvocationTurnsQuery,
   type TelemetryInvocationTurnsResult,
-  type TelemetryLogsQuery,
-  type TelemetryLogsResult,
   type TelemetryService,
   type TelemetrySpan,
   type TelemetryTurnQuery,
@@ -35,11 +33,8 @@ export interface TelemetryWindow {
 }
 
 export interface TelemetryLogFilter extends TelemetryWindow {
-  traceId?: string;
   promptId?: string;
   routerCallsWithin?: { fromIso: string; toIso: string };
-  event?: string;
-  contains?: string;
 }
 
 const shiftIso = (iso: string, deltaMs: number): string => {
@@ -291,31 +286,6 @@ export function createTelemetryService(deps: {
         truncatedIds: capped ? [...new Set(query.ids)] : [],
       };
     },
-
-    async logs(query: TelemetryLogsQuery): Promise<TelemetryLogsResult> {
-      const ids = await readableIds(query.agentId);
-      if (ids.length === 0) {
-        return { available: true, records: [], truncated: false };
-      }
-      const records = await deps.reader.logRecords(
-        ids,
-        {
-          hours: query.sinceHours,
-          ...(query.sessionId === undefined
-            ? {}
-            : { sessionId: query.sessionId }),
-          ...(query.traceId === undefined ? {} : { traceId: query.traceId }),
-          ...(query.event === undefined ? {} : { event: query.event }),
-          ...(query.contains === undefined ? {} : { contains: query.contains }),
-        },
-        query.limit,
-      );
-      return {
-        available: true,
-        records: attachLogsToSpans([], records),
-        truncated: records.length >= query.limit,
-      };
-    },
   };
 }
 
@@ -328,6 +298,5 @@ export function createDisabledTelemetryService(): TelemetryService {
     turns: async () => unavailable,
     turn: async () => unavailable,
     invocationTurns: async () => unavailable,
-    logs: async () => unavailable,
   };
 }

@@ -133,7 +133,6 @@ const service = createHarnessConfigService({
   }),
   ownerCatalog: async () => ({ providers: [] }) as never,
   specHarness: async () => undefined,
-  isSettled: async () => true,
   hiddenHarnesses: async () => new Set(),
   publishDefaults: async () => {},
   resolveProfile: async () => null,

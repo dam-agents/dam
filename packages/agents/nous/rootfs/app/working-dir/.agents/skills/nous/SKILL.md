@@ -279,7 +279,7 @@ Phases are long (DESIGN ~10–15 min) — poll infrequently with wide spacing; l
 ## Reporting progress to Slack/Telegram (the channel bridge)
 
 Nous's native `channels:` feature POSTs a markdown summary at every DESIGN/FINDINGS gate — and it fires under `--auto-approve` (the notify runs before the gate auto-passes), so it serves as unattended progress reporting.
-In this pod, don't point it at an external webhook (that needs egress allowlisting + a secret on disk); point it at the in-pod **channel bridge**, which relays each summary to the agent's bound Slack/Telegram thread via the platform's `send_channel_message` — no external egress, no secret.
+In this pod, don't point it at an external webhook (that needs egress allowlisting + a secret on disk); point it at the in-pod **channel bridge**, which relays each summary to the agent's bound Slack/Telegram thread via the platform's `post` — no external egress, no secret.
 
 The agent wires this in **automatically when a channel is bound** to the agent (it checks `describe_channel` before each run); you don't have to ask.
 See `AGENTS.md` for the operate-in-this-pod steps (incl. resume-on-restart).

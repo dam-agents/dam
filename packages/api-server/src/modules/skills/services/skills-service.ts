@@ -1236,14 +1236,6 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       deps.invalidateScan(source.gitUrl, source.path);
     },
 
-    async listLocal(agentId: string): Promise<LocalSkill[]> {
-      const infra = await deps.agentsRepo.get(agentId, deps.owner);
-      if (!infra) return [];
-      if (computeAgentState(infra) !== "running") return [];
-      const tracked = await deps.agentSkillsRepo.listSkills(agentId);
-      return standaloneFor(deps, agentId, tracked);
-    },
-
     async getState(agentId: string): Promise<SkillsState> {
       const infra = await deps.agentsRepo.get(agentId, deps.owner);
       if (!infra)
