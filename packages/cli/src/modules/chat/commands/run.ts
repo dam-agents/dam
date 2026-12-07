@@ -67,7 +67,7 @@ export function choicesOrInvalid(opts: {
   return ok(choices);
 }
 
-function fail(e: RunError): void {
+function fail(e: RunError, serverOverride: boolean): void {
   if (e.kind === "run-failed") {
     process.stderr.write(`error: ${e.reason}\n`);
     if (e.sessionId !== undefined)
@@ -86,7 +86,7 @@ function fail(e: RunError): void {
     process.exitCode = EXIT_AGENT_NOT_REACHABLE;
     return;
   }
-  printError(e);
+  printError(e, { serverOverride });
   process.exitCode = exitCodeFor(e);
 }
 
@@ -192,7 +192,7 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
           timeoutSeconds: timeoutOrInvalid(opts.timeout),
         });
         if (!result.ok) {
-          fail(result.error);
+          fail(result.error, opts.server !== undefined);
           return;
         }
 
@@ -256,7 +256,7 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
           timeoutSeconds: timeoutOrInvalid(opts.timeout),
         });
         if (!result.ok) {
-          fail(result.error);
+          fail(result.error, opts.server !== undefined);
           return;
         }
 
@@ -323,7 +323,7 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
           sessionId,
         });
         if (!result.ok) {
-          fail(result.error);
+          fail(result.error, opts.server !== undefined);
           return;
         }
         if (result.value.kind === "not-running") {

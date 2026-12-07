@@ -18,7 +18,9 @@ export function buildSessionListCommand(deps: {
           serverFlag: opts.server,
         });
         if (!result.ok) {
-          printError(result.error);
+          printError(result.error, {
+            serverOverride: opts.server !== undefined,
+          });
           process.exit(exitCodeFor(result.error));
         }
 

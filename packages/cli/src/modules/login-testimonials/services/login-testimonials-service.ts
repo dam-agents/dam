@@ -32,6 +32,7 @@ export function createLoginTestimonialsService(deps: {
       if (!token.ok) throw new Error(`not logged in to ${deps.host}`);
       const res = await fetch(`${deps.host}/api/avatars`, {
         method: "POST",
+        redirect: "error",
         headers: {
           Authorization: `Bearer ${token.value}`,
           "Content-Type": image.type,

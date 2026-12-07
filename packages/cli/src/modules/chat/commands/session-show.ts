@@ -103,7 +103,7 @@ function header(watch: SessionWatch, now: number): string {
   ].join("\n");
 }
 
-function fail(e: ShowError): void {
+function fail(e: ShowError, serverOverride: boolean): void {
   if (e.kind === "session-not-found") {
     process.stderr.write(
       `error: no session '${e.sessionId}' on this agent; list its sessions with: dam session list <agent>\n`,
@@ -111,7 +111,7 @@ function fail(e: ShowError): void {
     process.exitCode = EXIT_INVALID_INPUT;
     return;
   }
-  printError(e);
+  printError(e, { serverOverride });
   process.exitCode = exitCodeFor(e);
 }
 
@@ -145,7 +145,7 @@ export function buildSessionShowCommand(deps: {
           sessionId,
         });
         if (!opened.ok) {
-          fail(opened.error);
+          fail(opened.error, opts.server !== undefined);
           return;
         }
         const watch = opened.value;

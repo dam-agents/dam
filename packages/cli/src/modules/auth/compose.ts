@@ -41,20 +41,15 @@ export interface AuthModule {
   exports: { tokenProvider: TokenProvider };
 }
 
-function createTokenEndpointResolver(
-  authConfigProbe: ReturnType<typeof createAuthConfigProbe>,
+export function createTokenEndpointResolver(
   oidcDiscovery: ReturnType<typeof createOidcDiscovery>,
 ): HostMetadataResolver {
   const cache = new Map<string, { tokenEndpoint: string }>();
   return {
-    async resolve(host) {
-      const cached = cache.get(host);
+    async resolve(host, issuer) {
+      const cached = cache.get(issuer);
       if (cached) return ok(cached);
-      const cfg = await authConfigProbe.probe(host);
-      if (!cfg.ok) {
-        return err({ kind: "refresh-failed", host, reason: cfg.error.message });
-      }
-      const oidc = await oidcDiscovery.discover(cfg.value.issuer);
+      const oidc = await oidcDiscovery.discover(issuer);
       if (!oidc.ok) {
         return err({
           kind: "refresh-failed",
@@ -63,7 +58,7 @@ function createTokenEndpointResolver(
         });
       }
       const value = { tokenEndpoint: oidc.value.tokenEndpoint };
-      cache.set(host, value);
+      cache.set(issuer, value);
       return ok(value);
     },
   };
@@ -79,10 +74,7 @@ export function composeAuthModule(opts: AuthModuleOptions): AuthModule {
   const revokeClient = createRevokeClient();
   const browserOpener = createBrowserOpener();
 
-  const hostMetadata = createTokenEndpointResolver(
-    authConfigProbe,
-    oidcDiscovery,
-  );
+  const hostMetadata = createTokenEndpointResolver(oidcDiscovery);
 
   const tokenProvider = createTokenProvider({
     authStore,

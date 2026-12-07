@@ -12,7 +12,10 @@ import {
   SatelliteRemovedError,
   type WorkerTransport,
 } from "../modules/satellite/services/worker.js";
-import { AuthRequiredAtTransportError } from "../modules/shared/trpc/trpc-client.js";
+import {
+  AuthRequiredAtTransportError,
+  HostMovedAtTransportError,
+} from "../modules/shared/trpc/trpc-client.js";
 
 /**
  * TEST_OVERVIEW: The satellite worker and the command-surface backend, which is
@@ -1268,9 +1271,10 @@ describe("surviving a drop", () => {
    * and the transport delivers the failure wrapped in its own error.
    */
   it("says what ends a missing sign-in instead of naming an error class", () => {
+    vi.stubEnv("DAM_TOKEN", undefined);
     expect(
       describeOffline(new AuthRequiredAtTransportError("session expired")),
-    ).toContain("set DAM_TOKEN");
+    ).toBe("not authenticated: session expired — run `dam auth login` first");
     expect(
       describeOffline(
         new Error("TRPCClientError", {
@@ -1278,10 +1282,32 @@ describe("surviving a drop", () => {
         }),
       ),
       "the transport wraps the failure the worker has to name",
-    ).toContain("set DAM_TOKEN");
+    ).toBe("not authenticated: session expired — run `dam auth login` first");
     expect(describeOffline(new Error("fetch failed"))).toBe(
       "offline: Error: fetch failed",
     );
+    vi.unstubAllEnvs();
+  });
+
+  /**
+   * TEST_SCENARIO: the platform a worker talks to answers with a redirect to a
+   * new install. That is not a generic drop: the saved credential is not for
+   * the new address, and the line says so in the words the rest of the CLI
+   * uses, so whoever reads the log knows waiting will not fix it.
+   */
+  it("names a moved install instead of calling it an offline drop", () => {
+    vi.stubEnv("DAM_TOKEN", undefined);
+
+    expect(
+      describeOffline(
+        new HostMovedAtTransportError(
+          "http://dam.example moved to https://new.example/",
+        ),
+      ),
+    ).toBe(
+      "not authenticated: http://dam.example moved to https://new.example/; run `dam auth login` to sign in there",
+    );
+    vi.unstubAllEnvs();
   });
 });
 

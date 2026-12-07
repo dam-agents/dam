@@ -5,7 +5,9 @@ import {
   AgentUnavailableAtTransportError,
   AuthRequiredAtTransportError,
   ForbiddenAtTransportError,
+  HostMovedAtTransportError,
   NonJsonAnswerAtTransportError,
+  RedirectRefusedAtTransportError,
   TermsStaleAtTransportError,
 } from "./trpc-client.js";
 
@@ -22,6 +24,18 @@ export function classifyTrpcError(
     if (cursor instanceof ForbiddenAtTransportError) throw cursor;
     if (cursor instanceof AuthRequiredAtTransportError)
       return err({ kind: "auth-required", reason: cursor.message });
+    if (cursor instanceof HostMovedAtTransportError)
+      return err({
+        kind: "auth-required",
+        reason: cursor.message,
+        moved: true,
+      });
+    if (cursor instanceof RedirectRefusedAtTransportError)
+      return err({
+        kind: "transport",
+        reason: cursor.message,
+        serverCode: `HTTP_${String(cursor.status)}`,
+      });
     if (cursor instanceof AgentUnavailableAtTransportError)
       return err({
         kind: "transport",
