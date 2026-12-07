@@ -12,6 +12,7 @@ import {
   type TrpcClient,
 } from "../shared/trpc/trpc-client.js";
 import { createAuthConfigProbe } from "./infrastructure/auth-config-probe.js";
+import type { AuthStore } from "./infrastructure/auth-store.js";
 import { createProcessAuthEnvReader } from "./infrastructure/auth-env-reader.js";
 import { defaultAuthPath } from "./infrastructure/auth-path.js";
 import { createTomlAuthStore } from "./infrastructure/auth-store.js";
@@ -42,19 +43,32 @@ export interface AuthModule {
 }
 
 function createTokenEndpointResolver(
-  authConfigProbe: ReturnType<typeof createAuthConfigProbe>,
+  authStore: AuthStore,
   oidcDiscovery: ReturnType<typeof createOidcDiscovery>,
 ): HostMetadataResolver {
   const cache = new Map<string, { tokenEndpoint: string }>();
   return {
     async resolve(host) {
-      const cached = cache.get(host);
-      if (cached) return ok(cached);
-      const cfg = await authConfigProbe.probe(host);
-      if (!cfg.ok) {
-        return err({ kind: "refresh-failed", host, reason: cfg.error.message });
+      const stored = await authStore.read();
+      if (!stored.ok) {
+        return err({
+          kind: "refresh-failed",
+          host,
+          reason: stored.error.reason,
+        });
       }
-      const oidc = await oidcDiscovery.discover(cfg.value.issuer);
+      const saved = stored.value.get(host);
+      if (saved === undefined) {
+        return err({
+          kind: "refresh-failed",
+          host,
+          reason: `no saved sign-in for ${host}`,
+        });
+      }
+      const key = `${host}\n${saved.issuer}`;
+      const cached = cache.get(key);
+      if (cached) return ok(cached);
+      const oidc = await oidcDiscovery.discover(saved.issuer);
       if (!oidc.ok) {
         return err({
           kind: "refresh-failed",
@@ -63,7 +77,7 @@ function createTokenEndpointResolver(
         });
       }
       const value = { tokenEndpoint: oidc.value.tokenEndpoint };
-      cache.set(host, value);
+      cache.set(key, value);
       return ok(value);
     },
   };
@@ -79,10 +93,7 @@ export function composeAuthModule(opts: AuthModuleOptions): AuthModule {
   const revokeClient = createRevokeClient();
   const browserOpener = createBrowserOpener();
 
-  const hostMetadata = createTokenEndpointResolver(
-    authConfigProbe,
-    oidcDiscovery,
-  );
+  const hostMetadata = createTokenEndpointResolver(authStore, oidcDiscovery);
 
   const tokenProvider = createTokenProvider({
     authStore,
