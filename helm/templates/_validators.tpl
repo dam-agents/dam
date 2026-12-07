@@ -13,7 +13,6 @@ add it to the include list in `platform.validate`.
 {{- include "platform.validate.openShiftSccForPrivilegedVMPieces" . -}}
 {{- include "platform.validate.vmRunnersHaveANodeImageCache" . -}}
 {{- include "platform.validate.vmImageCachePathIsItsOwn" . -}}
-{{- include "platform.validate.vmImageCacheLegacyPath" . -}}
 {{- include "platform.validate.vmImageCacheEgress" . -}}
 {{- include "platform.validate.vmValuesTheControllerCanUse" . -}}
 {{- include "platform.validate.vmRunnerPodsNeedAReleaseDirectory" . -}}
@@ -347,36 +346,6 @@ same directory as `a/b`.
 {{- $release = printf "%s/" ($release | clean) -}}
 {{- if or (hasPrefix $release (printf "%s/" $dir)) (hasPrefix (printf "%s/" $dir) $release) -}}
 {{- fail (printf "virtualization.imageCache.hostPath %q puts this install's cache directory %q in the release directory %q: the release stager prunes every entry there that is not one of its own releases, which would delete the cached trees a machine is booting from. Give the cache a root outside it." $root $dir ($release | trimSuffix "/")) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-An upgrade that moves the cache directory reaches every runner that rolls,
-and the rollout waits out a busy owner's turn — `runner.rollout.idleWait`, a
-day by default — so for that long a runner still mounts the directory the
-previous release gave it. That directory's socket is gone once the service
-serves the new one, and a runner that dials it boots only the trees its own
-machines already hold. `imageCache.legacyPath` is that old directory, kept
-alive by a second cache service over it until the roll reaches every runner.
-It has to be the whole host directory a previous release served, and share no
-directory with this install's own: one service over a directory that holds the
-other's trees evicts them as its own least recently written.
-*/}}
-{{- define "platform.validate.vmImageCacheLegacyPath" -}}
-{{- $v := .Values.virtualization -}}
-{{- $legacy := (($v.imageCache | default dict).legacyPath | default "") | toString -}}
-{{- if and (not $v.runner.hostAddress) $legacy -}}
-{{- if not (hasPrefix "/" $legacy) -}}
-{{- fail (printf "virtualization.imageCache.legacyPath %q is not an absolute path: it is the host directory a previous release served on every runner node, so it starts at /." $legacy) -}}
-{{- end -}}
-{{- $dir := include "platform.vmImageCache.dir" . | clean -}}
-{{- if $dir -}}
-{{- $old := printf "%s/" ($legacy | clean) -}}
-{{- $new := printf "%s/" $dir -}}
-{{- if or (eq ($legacy | clean) $dir) (hasPrefix $new $old) (hasPrefix $old $new) -}}
-{{- fail (printf "virtualization.imageCache.legacyPath %q shares a directory with the cache directory %q this install serves: the window runs a second service over the legacy directory, and one over a directory that holds the other's trees evicts them as its own least recently written. Name the old directory alone, outside %q." $legacy $dir $dir) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

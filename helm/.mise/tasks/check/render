@@ -46,19 +46,13 @@ helm template platform . "${COMMON[@]}" \
 # directory lands in the release directory — however the path is spelled, since
 # `a//b`, `a/./b` and `a/x/../b` are the same directory — a range the API
 # server or the controller's own parser refuses, a leading zero in the prefix
-# included, a port the API server would reject the whole cache policy on, and a
-# legacy window over a directory this install's own cache shares.
+# included, and a port the API server would reject the whole cache policy on.
 for refused in 'virtualization.imageCache.hostPath=' \
   'virtualization.imageCache.hostPath=var/lib/platform-images' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases/platform-agents' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases//platform-agents' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases/./platform-agents' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases/x/../platform-agents' \
-  'virtualization.imageCache.legacyPath=var/lib/platform-images' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images/default' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images/default/platform' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images/default/platform/old' \
   'virtualization.imageCache.egressCidrs[0]=not-a-cidr' \
   'virtualization.imageCache.egressCidrs[0]=0.0.0.0/0' \
   'virtualization.imageCache.egressCidrs[0]=1.2.3.4/33' \
@@ -203,37 +197,6 @@ dashed=$(collide_dir a-b c)
 sliced=$(collide_dir a b-c)
 [ "$dashed" = "/var/lib/platform-images/a-b/c" ] && [ "$sliced" = "/var/lib/platform-images/a/b-c" ] ||
   { echo "the derived cache directory is not one segment per namespace and release name: $dashed, $sliced" >&2; exit 1; }
-# Moving that directory strands the runner of a busy owner for up to
-# runner.rollout.idleWait: it goes on mounting and dialing the directory the
-# previous release gave it. With the window open, a second cache service
-# answers on that socket out of that directory — preloading nothing, so the
-# window costs no second copy of the harness images — while the install serves
-# its own and every runner is pointed at it.
-window=$(helm template platform . "${COMMON[@]}" \
-  --set virtualization.imageCache.hostPath=/var/lib/vm-images \
-  --set virtualization.imageCache.legacyPath=/var/lib/platform-images | yq -o=json)
-jq -e -s '
-  (map(select(.kind == "DaemonSet"))[0].spec.template.spec) as $pod
-  | ($pod.containers | map(select(.name == "vm-image-cache"))[0]) as $own
-  | ($pod.containers | map(select(.name == "vm-image-cache-legacy"))[0]) as $legacy
-  | ($pod.volumes | map(select(.name == "image-cache"))[0].hostPath.path) as $ownerDir
-  | ($pod.volumes | map(select(.name == "image-cache-legacy"))[0].hostPath.path) as $legacyDir
-  | ($pod.volumes | map(select(.name == "image-cache-legacy"))[0].hostPath.type) as $legacyType
-  | ($pod.containers | map(.volumeMounts) | add | map(select(.name == "image-cache-legacy"))[0]) as $legacyMount
-  | (map(select(.kind == "Deployment")) | map(.spec.template.spec.containers)
-      | add | map(.env // []) | add | map(select(.name == "AGENT_VM")) | .[0].value | fromjson
-      | .runner.imageCacheHostPath) as $runnerDir
-  | $ownerDir == "/var/lib/vm-images/default/platform"
-  and $legacyDir == "/var/lib/platform-images" and $legacyType == "DirectoryOrCreate"
-  and $runnerDir == $ownerDir
-  and ($own.args | index("--socket=/var/lib/platform/images/.cache.sock")) != null
-  and ($own.args | index("--image-dir=/var/lib/platform/images")) != null
-  and ($legacy.args | index("--socket=/var/lib/platform/images-legacy/.cache.sock")) != null
-  and ($legacy.args | index("--image-dir=/var/lib/platform/images-legacy")) != null
-  and ([$legacy.args[] | select(startswith("--images="))] | length) == 0
-  and $legacyMount.mountPath == "/var/lib/platform/images-legacy" and ($legacyMount.readOnly // false) == false
-  and $legacy.securityContext == $own.securityContext' <<<"$window" >/dev/null ||
-  { echo "the upgrade window does not keep a cache service on the directory an unrolled runner still dials: $window" >&2; exit 1; }
 # An unquoted `seccomp: off` in a values file arrives as a boolean, and must
 # still mean no filter rather than the default.
 seccomp=$(helm template platform . "${COMMON[@]}" --set virtualization.runner.seccomp=false)

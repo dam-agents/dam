@@ -55,8 +55,6 @@ elif [ -n "$AWS_BEARER_TOKEN_BEDROCK" ]; then
   provider=amazon-bedrock pin=$AWS_BEDROCK_MODEL
 elif [ -n "$OPENAI_PROXY_URL" ]; then
   provider=openai-proxy pin=$OPENAI_PROXY_MODEL
-elif [ -n "$RITS_URL" ]; then
-  provider=rits pin=$RITS_MODEL
 elif [ -n "$OPENAI_BASE_URL" ]; then
   provider=openai pin=$OPENAI_MODEL
 fi
