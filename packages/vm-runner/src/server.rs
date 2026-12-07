@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -1722,7 +1721,7 @@ impl Server {
         if spec.running {
             self.hold_images();
         }
-        // UNIT_BOUNDARY_DESCRIPTION: the tree the record boots is a question only for a spec the record already names. An image update resolves the image it asks for, whatever the old tree is or whether it can be read at all: repairing the old entry there would boot the old image and record the new one as applied. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. A pin is matched against the path the record names before any record beside that tree is read, so a tree the spec does not name cannot hold the wake back by being unreadable; an error stays for the tree the wake reuses. What it reuses is the tree a start can boot as it is; an entry the record names without its launch record, or one the cache no longer holds after its directory moved, is fetched again under the digest the machine recorded, never named by its path: the tag may have moved while the machine slept.
+        // UNIT_BOUNDARY_DESCRIPTION: the tree the record boots is a question only for a spec the record already names. An image update resolves the image it asks for, whatever the old tree is or whether it can be read at all: repairing the old entry there would boot the old image and record the new one as applied. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one digest while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. A pin is matched against the digest of the entry the record names, before any record beside that tree is read, so a tree the spec does not name cannot hold the wake back by being unreadable; an error stays for the tree the wake reuses. An entry the record names without its launch record is the cache's to fetch again, and it is asked for by digest: the tag may have moved while the machine slept. Any other tree the cache does not hold is resolved again.
         let names_it = applied
             .as_ref()
             .is_some_and(|applied| applied.image == spec.image);
@@ -1730,10 +1729,7 @@ impl Server {
             && self.names_the_pin(self.runtime.image_path(id)?.as_deref(), &spec.image)?
         {
             match self.runtime.image_tree(id)? {
-                Some(ImageTree::Whole(tree)) => self
-                    .moved_entry(&tree, id)?
-                    .map(|digest| self.repair(id, &spec.image, auths, &digest))
-                    .transpose()?,
+                Some(ImageTree::Whole(_)) => None,
                 Some(ImageTree::Incomplete { digest, .. })
                     if pinned_digest(&spec.image).is_none() =>
                 {
@@ -1823,7 +1819,7 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it pins a digest: the cache entry of that digest, or the tree staged for that very reference. The two are compared as paths resolve, since the record names the path a start resolved and the cache root may be reached through a symlink. Every other tree is not the pin: another digest's entry, another reference's staged tree, and one nothing here names alike.
+    // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it pins a digest: that digest's cache entry, under this runner's cache root. Nothing else is the pin, another digest's entry and a staged tree alike, so a spec that pins is resolved again rather than booted from a tree that cannot be told apart from the image it names.
     fn names_the_pin(&self, tree: Option<&Path>, image: &str) -> anyhow::Result<bool> {
         let Some(pinned) = pinned_digest(image) else {
             return Ok(true);
@@ -1831,37 +1827,8 @@ impl Server {
         let Some(tree) = tree else {
             return Ok(false);
         };
-        if cache::entry_of(tree, &self.config.image_dir)?
-            .is_some_and(|(_, digest)| digest == pinned)
-        {
-            return Ok(true);
-        }
-        let staged = cache::staged_path(&self.config.image_dir, image).join(ROOTFS_DIR);
-        let staged = match staged.canonicalize() {
-            Ok(staged) => staged,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => {
-                return Err(e).with_context(|| format!("resolving {}", staged.display()));
-            }
-        };
-        Ok(tree
-            .canonicalize()
-            .with_context(|| format!("resolving {}", tree.display()))?
-            == staged)
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: the digest a whole tree is fetched again under, when it is an entry this runner's cache no longer holds and it lost the launch record that names its generation: the cache's directory can be moved under a sleeping machine, and the record then names a tree under the old root, which a start would name by its path and so clear the machine's kept root. The digest is taken only where the machine recorded that very entry, so a local directory of a digest-shaped name is never one, and a tree that still carries its record boots as it is.
-    fn moved_entry(&self, tree: &Path, id: &str) -> anyhow::Result<Option<String>> {
-        let (Some(entry), Some(recorded)) = (tree.parent(), self.recorded_digest(id)) else {
-            return Ok(None);
-        };
-        if cache::entry_digest(entry).as_deref() != Some(recorded.as_str())
-            || cache::entry_of(tree, &self.config.image_dir)?.is_some()
-            || read_launch(entry).ok().flatten().is_some()
-        {
-            return Ok(None);
-        }
-        Ok(Some(recorded))
+        Ok(cache::entry_of(tree, &self.config.image_dir)?
+            .is_some_and(|(_, digest)| digest == pinned))
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: what a machine of this spec boots: the tree an install with no registry staged for the reference, or else the tree the image cache resolves it to, with the launch recorded beside it. If the node's cache service cannot be reached, a reference one of this runner's own machines already boots still boots the tree that machine holds: it is only read, and it was checked for this owner when that machine got it. Anything else the cache cannot serve is refused as the cache's fault or the image's, whichever it is, and never booted straight from the registry. The machine stops waiting for the cache once its token is cancelled; the fetch itself is the cache's, may serve other machines of the image, and runs on to its own end.
@@ -1882,7 +1849,7 @@ impl Server {
         self.fetch(id, image, auths)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here and never looked up as a staged tree, and the repository and the digest are what the cache validates: a repository at the reference limit can still be repaired, where appending the digest to it would pass that limit.
+    // UNIT_BOUNDARY_DESCRIPTION: fetches one exact digest for a machine whose cache entry is incomplete, named by the repository its spec asks and the digest that entry was. The reference is built here and never looked up as a staged tree, and the cache validates the repository and the digest apart rather than as one reference, so a repository at the reference limit is repaired as any other: the repository passes the length a reference may carry on its own, and the digest is a digest.
     fn repair(
         &self,
         id: &str,

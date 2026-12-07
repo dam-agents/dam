@@ -232,9 +232,10 @@ impl Runtime for Smolvm {
             let allowed_cidrs = allowed_cidrs(desired)?;
             record_gateway_host_port(id, desired)?;
             let resolver = guest_resolver(desired)?;
-            let image_env = recorded_image_env(record.image.as_deref(), &self.image_dir)
-                .ok()
-                .flatten();
+            let image_env = match image {
+                Some(_) => None,
+                None => recorded_image_env(record.image.as_deref()).ok().flatten(),
+            };
             let relaunch = image
                 .map(|(image, launch)| {
                     anyhow::Ok((resolved_image(image)?, workload(desired, launch)?))
@@ -280,7 +281,7 @@ impl Runtime for Smolvm {
             anyhow::bail!("smolvm machine start: {id} records no egress allowlist, which smolvm reads as no filter");
         }
         if let Some(record) = &record {
-            write_boot_image(record, &self.image_dir)?;
+            write_boot_image(record)?;
             write_boot_unpacked_as(record)?;
             write_launch(record)?;
         }
@@ -657,7 +658,7 @@ fn write_launch(record: &VmRecord) -> anyhow::Result<()> {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: writes the share's image record for the boot about to run, or removes it for a record that names no image. A record that cannot be written fails the start, after an attempt to remove it: a stale record naming the last image would have platform-init keep that image's root under a new one.
-fn write_boot_image(record: &VmRecord, image_dir: &Path) -> anyhow::Result<()> {
+fn write_boot_image(record: &VmRecord) -> anyhow::Result<()> {
     let Some((share, _, _)) = record
         .mounts
         .iter()
@@ -669,12 +670,7 @@ fn write_boot_image(record: &VmRecord, image_dir: &Path) -> anyhow::Result<()> {
     let identity = record
         .image
         .as_deref()
-        .map(|image| {
-            image_identity(
-                image,
-                recorded_image_env(Some(image), image_dir)?.as_deref(),
-            )
-        })
+        .map(|image| image_identity(image, recorded_image_env(Some(image))?.as_deref()))
         .transpose()?;
     let written = match identity {
         Some(identity) => crate::files::write(
@@ -757,18 +753,15 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<S
     ))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside. The image cache publishes a launch record beside every tree it stages, and the record is what marks an entry whole: an entry the wake's check found whole and that has lost the record by this start was evicted under the boot, so it is an error here rather than an image named by its path alone, which platform-init reads as another image and clears the kept root. Which trees are entries is the cache's layout under its root, never a file inside one. A staged tree keeps the old answer: one an install staged without a record names none.
-fn recorded_image_env(
-    image: Option<&str>,
-    image_dir: &Path,
-) -> anyhow::Result<Option<Vec<String>>> {
+// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside. The image cache publishes a launch record beside every tree it stages, and that record marks an entry whole: a tree shaped like an entry that has none is not whole — the cache repairs it by its digest when it is the cache's, and one the cache no longer holds after its directory moved is left alone — so it is an error here rather than an image named by its path alone, which platform-init reads as another image and clears the kept root. Which trees are shaped so is the layout, never a file inside one. A staged tree keeps the old answer: one an install staged without a record names none.
+fn recorded_image_env(image: Option<&str>) -> anyhow::Result<Option<Vec<String>>> {
     let Some(rootfs) = image.and_then(packed_layers_dir_for_ref) else {
         return Ok(None);
     };
     let env = image_env_beside(&rootfs)?;
-    if env.is_none() && crate::cache::entry_of(&rootfs, image_dir)?.is_some() {
+    if env.is_none() && crate::cache::entry_shaped(&rootfs).is_some() {
         anyhow::bail!(
-            "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so its entry was evicted under this boot; it is not named here",
+            "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so it is not whole; the machine is not booted on it and the wake is retried",
             rootfs.display()
         );
     }
@@ -1228,7 +1221,7 @@ mod tests {
                 "{}\n",
                 image_identity(
                     record.image.as_deref().unwrap(),
-                    recorded_image_env(record.image.as_deref(), &home.path.join("images"))
+                    recorded_image_env(record.image.as_deref())
                         .unwrap()
                         .as_deref()
                 )
@@ -1446,7 +1439,52 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: the launch record is what makes a cache entry whole, and the cache fetches that digest again rather than serving a tree without one. A record read that fails is not an entry without one: the disk is what fails, and fetching would not fix it, so it stops the wake instead. A tree that is not under the cache root owes no record at all, and is whole as it always was.
+    // TEST_SCENARIO: the cache's directory can be moved under a sleeping machine, and the record then names a tree under the old root. A tree shaped like an entry that is not under the runner's cache root and has lost its launch record is still not named by its path, which platform-init reads as another image: the start stops and the machine keeps the generation its share names, rather than booting a tree the cache no longer holds or names.
+    #[test]
+    fn a_start_on_an_entry_the_moved_cache_left_behind_keeps_the_kept_root() {
+        let home = Home::new("moved-entry");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let old = home.path.join("images-old");
+        let entry = old.join(format!("sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&launch_file, &declared).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n"
+        );
+
+        fs::remove_file(&launch_file).unwrap();
+        let left = smolvm.start("m1", 1024, 1024);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "a start on an entry the moved cache left behind must not name another image"
+        );
+        let left = format!("{:#}", left.unwrap_err());
+        assert!(left.contains("launch record"), "{left}");
+    }
+
+    // TEST_SCENARIO: the launch record is what makes a cache entry whole, and the cache fetches that digest again rather than serving a tree without one. A record read that fails is not an entry without one: the disk is what fails, and fetching would not fix it, so it stops the wake instead. A tree that is not shaped like an entry owes no record at all, and is whole as it always was.
     #[test]
     fn an_entry_without_its_record_is_incomplete_and_one_it_cannot_read_stops_the_wake() {
         let home = Home::new("incomplete-entry");
@@ -1818,6 +1856,69 @@ mod tests {
                 },
             )
             .is_err());
+    }
+
+    // TEST_SCENARIO: an update that carries a new image reads no record of the image it replaces: the record beside the old tree belongs to another image, and a read of it that stalls would hold the new image back for nothing. The old env is read only where the image stays, and the new image's workload is what the record gets.
+    #[test]
+    fn an_update_to_a_new_image_reads_no_record_of_the_old_one() {
+        let home = Home::new("update-past-record");
+        let share = home.path.join("share");
+        let images = home.path.join("images");
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        let next = images
+            .join(format!("sha256_{}", "b".repeat(64)))
+            .join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        fs::create_dir_all(&next).unwrap();
+        let stall = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&stall, r#"{"env":["OLD=1"]}"#).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let applied = spec();
+        let launch = launch();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &applied,
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch,
+                },
+            )
+            .unwrap();
+
+        fs::remove_file(&stall).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&stall)
+                .status()
+                .unwrap()
+                .success(),
+            "the tests need mkfifo"
+        );
+
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut desired = spec();
+            desired.cpus = 4;
+            let _ = done.send(smolvm.update(
+                "m1",
+                &Update {
+                    desired: &desired,
+                    applied: Some(&applied),
+                    image: Some((next.to_str().unwrap(), &launch)),
+                },
+            ));
+        });
+        assert!(
+            waited
+                .recv_timeout(Duration::from_secs(10))
+                .is_ok_and(|updated| updated.is_ok()),
+            "the update waited on a record of the image it replaces"
+        );
     }
 
     // TEST_SCENARIO: a storage disk of smolvm's default size would otherwise be a qcow2 overlay over the template in the runner image, named by its path there — a runner upgrade that ships another template would change the bytes under that agent's home. The create leaves a raw disk behind instead, which smolvm then boots as it is.

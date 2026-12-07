@@ -470,40 +470,35 @@ async fn an_image_update_resolves_its_own_image_whatever_the_old_entry_is() {
     );
 }
 
-// TEST_SCENARIO: a staged pin is reused when it is the pin's own tree, whatever the paths look like: the record names the path a start resolved, so a cache directory this runner reaches through a symlink is the same tree as the one under it. A tree staged for the pin is not resolved again.
+// TEST_SCENARIO: a pin whose recorded tree is gone is resolved again, never refused: the old cache root may have been removed under a sleeping machine, and the absence of that path says the tree is not this machine's image, not that the pin cannot be fetched. Every other error resolving a root still stops the wake.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pinned_wake_reuses_the_staged_tree_its_pin_names() {
-    let h = Harness::with("pin-staged-linked", |c| {
-        let link = c.image_dir.with_extension("link");
-        std::os::unix::fs::symlink(&c.image_dir, &link).unwrap();
-        c.image_dir = link;
-    });
+async fn a_pinned_wake_resolves_its_pin_when_its_old_tree_is_gone() {
+    let h = Harness::new("pin-tree-gone");
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     h.server.put("m1", spec(false)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    let old = h.dir.join("images-old");
+    fs::create_dir_all(&old).unwrap();
+    let moved = old.join(format!("sha256_{}", "a".repeat(64)));
+    fs::create_dir_all(moved.join(ROOTFS_DIR)).unwrap();
+    let record = moved.join(ROOTFS_DIR).to_string_lossy().into_owned();
+    locked(&h.fake.images).insert("m1".to_string(), record);
+    fs::remove_dir_all(&old).unwrap();
 
-    let pin = format!("quay.io/x/default@sha256:{}", "e".repeat(64));
-    let tree = staged_path(&h.dir.join("images"), &pin);
-    fs::create_dir_all(tree.join(ROOTFS_DIR)).unwrap();
-    fs::write(
-        tree.join(LAUNCH_FILE),
-        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
-    )
-    .unwrap();
-    locked(&h.fake.images).insert(
-        "m1".to_string(),
-        tree.join(ROOTFS_DIR).to_string_lossy().into_owned(),
-    );
+    let digest = format!("sha256:{}", "b".repeat(64));
     let mut asked = spec(true);
-    asked.image = pin;
+    asked.image = format!("quay.io/x/vm@{digest}");
     write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
     assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     assert_eq!(
-        h.fake.last_update().image,
-        None,
-        "the staged tree the pin names was resolved again"
+        h.settle("m1").await.state,
+        STATE_RUNNING,
+        "a tree under a removed root stopped the pin from being fetched"
+    );
+    assert_eq!(
+        h.fake.last_update().image.map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR))
     );
 }
 
@@ -545,7 +540,7 @@ async fn a_wake_repairs_a_repository_at_the_reference_limit() {
     );
 }
 
-// TEST_SCENARIO: an update stopped between its record and its spec leaves a spec pinned to A while the record boots B, and B's launch record may be the very file a disk fails on. A pin is matched against the path the record names, so the wake asks for A and never reads B's record: the failure stays with the tree the wake actually reuses.
+// TEST_SCENARIO: an update stopped between its record and its spec leaves a spec pinned to A while the record boots B, and B's launch record may be the very file a disk fails on. A pin is matched against the digest of the entry the record names, so the wake asks for A without reading B's record, and its update reads no record of the image it replaces either: the failure stays with the tree the wake actually reuses.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pinned_wake_resolves_its_pin_past_an_unreadable_old_entry() {
     let h = Harness::new("pin-past-unreadable");
@@ -570,55 +565,6 @@ async fn a_pinned_wake_resolves_its_pin_past_an_unreadable_old_entry() {
     assert_eq!(
         h.fake.last_update().image.map(PathBuf::from),
         Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR))
-    );
-}
-
-// TEST_SCENARIO: the cache's directory can be moved under a sleeping machine, and the record then names a tree under the old root. When that entry lost its launch record, a boot would name it by its path and so clear the machine's kept root, so the image is fetched again into the current cache under the digest the machine recorded. An entry that still carries its record boots as it was.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_wake_fetches_its_recorded_digest_when_the_cache_moved() {
-    let h = Harness::new("cache-moved");
-    h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    h.server.put("m1", spec(false)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
-    let old = h.dir.join("images-old");
-    fs::create_dir_all(&old).unwrap();
-    let moved = old.join(digest.replace(':', "_"));
-    fs::rename(digest_path(&h.dir.join("images"), &digest), &moved).unwrap();
-    locked(&h.fake.images).insert(
-        "m1".to_string(),
-        moved.join(ROOTFS_DIR).to_string_lossy().into_owned(),
-    );
-    fs::remove_file(moved.join(LAUNCH_FILE)).unwrap();
-    fs::write(h.dir.join("crane.log"), "").unwrap();
-
-    h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    assert_eq!(
-        h.fake.last_update().image.map(PathBuf::from),
-        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR)),
-        "the wake booted the tree under the old cache instead of fetching its digest"
-    );
-    assert_eq!(
-        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
-        digest
-    );
-
-    h.server.put("m1", spec(false)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    fs::remove_dir_all(&moved).unwrap();
-    fs::rename(digest_path(&h.dir.join("images"), &digest), &moved).unwrap();
-    locked(&h.fake.images).insert(
-        "m1".to_string(),
-        moved.join(ROOTFS_DIR).to_string_lossy().into_owned(),
-    );
-    h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    assert_eq!(
-        h.fake.last_update().image,
-        None,
-        "a tree under the old cache that still carries its record was fetched again"
     );
 }
 
