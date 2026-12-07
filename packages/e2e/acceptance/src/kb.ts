@@ -10,7 +10,7 @@ const target = new URL(baseUrl);
 const shareHost = `share.${target.hostname}`;
 
 /** UNIT_BOUNDARY_DESCRIPTION: a share string split into the share it names and the secret that opens it. */
-export function partsOf(shareString: string): {
+function partsOf(shareString: string): {
   shareId: string;
   secret: string;
 } {

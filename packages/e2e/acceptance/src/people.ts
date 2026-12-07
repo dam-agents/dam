@@ -7,7 +7,7 @@ import { accountPassword, accountSlots, mockTemplateId } from "./config.js";
 export const personas = ["Ada", "Ben", "Jo", "Kim"] as const;
 
 /** UNIT_BOUNDARY_DESCRIPTION: the persona who has never accepted the Terms of Use: nothing in the suite accepts them for Kim. */
-export const newcomer = "Kim";
+const newcomer = "Kim";
 
 const providerTemplateId = "openai";
 
@@ -21,7 +21,7 @@ export interface Person {
   acceptedTerms: boolean;
 }
 
-export function accountOf(persona: Persona, slot: number): Account {
+function accountOf(persona: Persona, slot: number): Account {
   if (slot >= accountSlots)
     throw new Error(
       `worker slot ${slot} has no accounts: the install provisions ${accountSlots} slots (helm/values-e2e.yaml)`,

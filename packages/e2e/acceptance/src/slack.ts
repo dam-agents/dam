@@ -11,7 +11,7 @@ export type SlackRecord =
   | { kind: string; channel?: string; channelId?: string };
 
 /** UNIT_BOUNDARY_DESCRIPTION: what an example knows of Slack: the run-unique id of each channel it names, the Slack ids of its personas, the thread each person's last message opened, which personas linked a Slack account, where the log of bot posts stood when the When step began, and the answer of the last slash command. */
-export interface SlackState {
+interface SlackState {
   channels: Map<string, string>;
   threads: Map<string, string>;
   linked: Set<Persona>;
