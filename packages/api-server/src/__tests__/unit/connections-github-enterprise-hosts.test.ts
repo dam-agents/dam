@@ -353,21 +353,26 @@ describe("a host typed as a URL", () => {
       true,
     );
 
-    await expect(
-      buildConnection(
-        pat,
-        {
-          templateId: pat.id,
-          name: "ghe-pat-2",
-          authKind: "header",
-          host: "not a host",
-          value: "ghp_x",
-        },
-        mintRef,
-        CALLBACK,
-        "Test",
-      ),
-    ).rejects.toThrow(/is not a GitHub Enterprise hostname/);
+    const badGheErr = await buildConnection(
+      pat,
+      {
+        templateId: pat.id,
+        name: "ghe-pat-2",
+        authKind: "header",
+        host: "not a host SECRET_GHE_HOST_MARKER",
+        value: "ghp_x",
+      },
+      mintRef,
+      CALLBACK,
+      "Test",
+    ).catch((e: Error) => e);
+    expect(badGheErr).toBeInstanceOf(Error);
+    expect((badGheErr as Error).message).toMatch(
+      /is not a GitHub Enterprise hostname/,
+    );
+    expect((badGheErr as Error).message).not.toContain(
+      "SECRET_GHE_HOST_MARKER",
+    );
   });
 });
 

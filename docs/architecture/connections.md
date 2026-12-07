@@ -37,7 +37,7 @@ The result and its time stay on the Connection, so a broken credential does not 
 A stored credential can be **rotated in place**.
 Identity, Contributions and every grant stay, and the gateway reads the new value without a restart.
 An OAuth credential is renewed by signing in again on the same Connection.
-An OAuth token the provider rejects marks the Connection **expired**, and it is not retried until a new credential arrives.
+A permanent credential rejection marks the Connection **expired** until a new credential arrives; a retryable or unrecognized refusal backs off.
 A Connection that acts as a person records **whose account** it uses, asked from the provider with the Connection's own credential.
 
 A secret can also be typed on a **secret-entry page** instead of the requesting client.
@@ -97,10 +97,9 @@ A grant that collides with another Connection without an address is refused.
 ### MCP servers
 
 A custom MCP server becomes an MCP entry when an Agent holds it.
-For OAuth, the platform finds a client at create time in the order the MCP authorization spec gives.
-It takes a client ID the user entered, else the platform's Client ID Metadata Document when the server accepts one, else Dynamic Client Registration.
-Sign-in takes the scopes and the resource identifier from the server's Protected Resource Metadata.
-The Connection stores them so refreshes do not re-read metadata.
+Setup rejects MCP URLs, host inputs and discovered OAuth endpoints with embedded credentials.
+For OAuth, setup picks a client ID in spec order: user input, then Client ID Metadata Document, else Dynamic Client Registration.
+Sign-in takes scopes and the resource identifier from Protected Resource Metadata and keeps them for refresh.
 
 The api-server reads the server's **tool list** itself, as an MCP client with the Connection's credential.
 It refreshes the list on first use, credential change, and owner request, marking read-only tools.
@@ -139,6 +138,7 @@ A custom MCP server with no auth has no Secret, so every tool is allowed.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
 - Approve once sends at most one call, and only while the Agent still holds the Connection.
 - Setup and tool-listing requests refuse redirects.
+- Connection setup rejects embedded credentials in MCP URLs, host inputs and discovered OAuth endpoints.
 - Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
   Catalog refreshes, price refreshes, and balance reads for existing Connections follow the same switch.
 - A provider key check whose host resolves to a refused range reports unverified and still allows saving.

@@ -1,5 +1,8 @@
 // TEST_OVERVIEW: a connection's host and header name are rendered into the agent's Envoy gateway, and its value format decides what the gateway injects. The create schema must refuse every input Envoy rejects or that would inject without the secret.
-import { connectionCreateInputSchema } from "api-server-api";
+import {
+  connectionCreateInputSchema,
+  connectionDiscoverMcpInputSchema,
+} from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 const header = {
@@ -40,10 +43,14 @@ describe("connectionCreateInputSchema gateway-bound fields", () => {
     "foo*.example.com",
     "*example.com",
     "https://*",
+    "https://user:secret-pass@api.example.com",
+    "user:secret-pass@api.example.com",
   ])("refuses host %s", (host) => {
-    expect(issues({ ...header, host })).toEqual([
+    const errs = issues({ ...header, host });
+    expect(errs).toEqual([
       expect.stringMatching(/host must be a DNS hostname/),
     ]);
+    expect(errs.join(" ")).not.toContain("secret-pass");
   });
 
   it.each(["Bad Header:", "X Bad:Hdr", ":authority", "X-Key\r\n"])(
@@ -76,6 +83,36 @@ describe("connectionCreateInputSchema gateway-bound fields", () => {
     expect(issues(mcp)).toEqual([]);
   });
 
+  // TEST_SCENARIO: an MCP URL with embedded user info is refused at the input schema for create (both auth kinds) and discovery, and the error never echoes the credential.
+  it.each([
+    "https://user:secret-pass@mcp.example.com/mcp",
+    "https://only-user@mcp.example.com/mcp",
+    "https://:only-pass@mcp.example.com/mcp",
+  ])("refuses an MCP URL carrying embedded credentials: %s", (url) => {
+    const oauthMcp = {
+      templateId: "custom-mcp-oauth",
+      name: "my-mcp",
+      authKind: "oauth" as const,
+      url,
+    };
+    for (const input of [{ ...mcp, url }, oauthMcp]) {
+      const errs = issues(input);
+      expect(errs).toEqual([expect.stringMatching(/embedded credentials/i)]);
+      expect(errs.join(" ")).not.toContain("secret-pass");
+      expect(errs.join(" ")).not.toContain("only-user");
+      expect(errs.join(" ")).not.toContain("only-pass");
+    }
+    const discover = connectionDiscoverMcpInputSchema.safeParse({ url });
+    expect(discover.success).toBe(false);
+    if (!discover.success) {
+      const msg = discover.error.issues.map((i) => i.message).join(" ");
+      expect(msg).toMatch(/embedded credentials/i);
+      expect(msg).not.toContain("secret-pass");
+      expect(msg).not.toContain("only-user");
+      expect(msg).not.toContain("only-pass");
+    }
+  });
+
   it("applies the same checks to client-credentials connections", () => {
     const cc = {
       templateId: "custom-client-credentials",
@@ -85,5 +122,13 @@ describe("connectionCreateInputSchema gateway-bound fields", () => {
     expect(issues({ ...cc, host: "*" })).toHaveLength(1);
     expect(issues({ ...cc, headerName: "Bad Header:" })).toHaveLength(1);
     expect(issues({ ...cc, valueFormat: "Bearer" })).toHaveLength(1);
+    const ccIssuerErrs = issues({
+      ...cc,
+      issuerUrl: "https://user:secret-issuer@auth.example.com",
+    });
+    expect(ccIssuerErrs).toEqual([
+      expect.stringMatching(/embedded credentials/i),
+    ]);
+    expect(ccIssuerErrs.join(" ")).not.toContain("secret-issuer");
   });
 });

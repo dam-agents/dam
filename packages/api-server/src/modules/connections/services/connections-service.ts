@@ -72,6 +72,7 @@ import {
   gitHubAppApiBase,
   normalizePrivateKeyPem,
 } from "../domain/build-connection.js";
+import { parseClusterEndpoint } from "../domain/kubernetes-contributions.js";
 import {
   grantAccessOf,
   isMcpConnection,
@@ -144,10 +145,16 @@ import {
   type ProviderKeyProbe,
   type ProviderKeyProbeOutcome,
 } from "../domain/provider-key-probe.js";
-import { discoverMcpAuth } from "../infrastructure/mcp-discovery.js";
+import {
+  DiscoveryEndpointCredentialsError,
+  discoverMcpAuth,
+} from "../infrastructure/mcp-discovery.js";
 import { oauthClientSource } from "../domain/client-id-metadata.js";
 import { probeClusterCa } from "../infrastructure/cluster-ca-probe.js";
-import type { OAuthEngine } from "../infrastructure/oauth-engine.js";
+import {
+  UNRECOGNIZED_OAUTH_ERROR,
+  type OAuthEngine,
+} from "../infrastructure/oauth-engine.js";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import { stripControlChars } from "../infrastructure/github-identity.js";
 import type { ContributionFanOut } from "./contribution-fanout.js";
@@ -3760,15 +3767,28 @@ export function createConnectionsService(deps: {
     },
 
     async discoverMcp(input): Promise<{ auth: "oauth" | "none" }> {
+      const url = new URL(input.url);
+      if (url.username !== "" || url.password !== "") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "MCP URL must not contain embedded credentials",
+        });
+      }
       try {
-        const meta = await discoverMcpAuth(new URL(input.url));
+        const meta = await discoverMcpAuth(url);
         return {
           auth:
             meta && oauthClientSource(meta, deps.oauthCallbackUrl)
               ? "oauth"
               : "none",
         };
-      } catch {
+      } catch (err) {
+        if (err instanceof DiscoveryEndpointCredentialsError) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: err.message,
+          });
+        }
         return { auth: "none" };
       }
     },
@@ -4440,10 +4460,11 @@ function githubAppScopeView(
 function reviveFailureReason(err: unknown): string {
   const rejection = tokenRejectionOf(err);
   if (rejection) {
-    return (
-      rejection.oauthError ??
-      `token endpoint status ${rejection.status ?? "unknown"}`
-    );
+    const code =
+      rejection.oauthError && rejection.oauthError !== UNRECOGNIZED_OAUTH_ERROR
+        ? rejection.oauthError
+        : undefined;
+    return code ?? `token endpoint status ${rejection.status ?? "unknown"}`;
   }
   return err instanceof Error ? err.name : "unknown";
 }
@@ -4509,6 +4530,11 @@ function recordedInputsOf(input: {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     if (UNRECORDED_KEYS.includes(k)) continue;
+    if (k === "host" && typeof v === "string" && v.trim() !== "") {
+      const { host, port } = parseClusterEndpoint(v);
+      out[k] = port ? `${host}:${port}` : host;
+      continue;
+    }
     out[k] = v;
   }
   return out;
@@ -4600,6 +4626,9 @@ function s3ProbeFailureMessage(
     case "unreachable":
       return `Could not reach the endpoint (${detail}). Check the URL, and that the platform can reach it.`;
     case "failed":
+      if (detail.startsWith("RequestTimeTooSkewed")) {
+        return `The endpoint rejected the request because the server clock is out of sync (${detail}). Check the cluster node clock.`;
+      }
       return `The endpoint did not accept the check request (${detail}).`;
   }
 }

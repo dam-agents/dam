@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { displayLabel, resolveGitHubIdentity } from "./github-identity.js";
 import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 
 const LOOKUP_TIMEOUT_MS = 10_000;
 
@@ -31,34 +32,65 @@ const slackUserInfoSchema = z.object({
 
 const googleUserInfoSchema = z.object({ email: z.string().min(1) });
 
+const RECOGNIZED_SLACK_ERRORS = new Set([
+  "invalid_auth",
+  "not_authed",
+  "account_inactive",
+  "token_revoked",
+  "token_expired",
+  "missing_scope",
+  "no_permission",
+  "ratelimited",
+]);
+
 export async function getJson(
   url: string,
   accessToken: string,
   method: "GET" | "POST" = "GET",
   signal: AbortSignal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+  operation = "account lookup",
 ): Promise<unknown> {
-  const res = await outboundFetch(url, {
-    method,
-    signal,
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) {
-    throw new Error(`${method} ${url} failed: ${res.status} ${res.statusText}`);
+  let res: Response;
+  try {
+    res = await outboundFetch(url, {
+      method,
+      signal,
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    if (err instanceof RefusedTarget) throw err;
+    throw new Error(
+      err instanceof Error && err.name === "TimeoutError"
+        ? `${operation} timed out`
+        : `${operation} could not be reached`,
+    );
   }
-  return res.json();
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`${operation} failed: HTTP ${res.status}`);
+  }
+  const parsed = await res.json().catch(() => null);
+  if (parsed === null) {
+    throw new Error(`${operation} returned invalid JSON`);
+  }
+  return parsed;
 }
 
 async function slackPersonName(
   accessToken: string,
   userId: string,
 ): Promise<string | undefined> {
-  const info = slackUserInfoSchema.parse(
+  const parsed = slackUserInfoSchema.safeParse(
     await getJson(
       `https://slack.com/api/users.info?user=${encodeURIComponent(userId)}`,
       accessToken,
+      "GET",
+      AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      "Slack users.info",
     ),
   );
-  if (!info.ok) return undefined;
+  if (!parsed.success || !parsed.data.ok) return undefined;
+  const info = parsed.data;
   return (
     info.user?.profile?.real_name ||
     info.user?.real_name ||
@@ -68,11 +100,27 @@ async function slackPersonName(
 }
 
 export const lookupSlackAccount: AccountLookup = async (accessToken) => {
-  const who = slackAuthTestSchema.parse(
-    await getJson("https://slack.com/api/auth.test", accessToken, "POST"),
+  const parsed = slackAuthTestSchema.safeParse(
+    await getJson(
+      "https://slack.com/api/auth.test",
+      accessToken,
+      "POST",
+      AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      "Slack auth.test",
+    ),
   );
+  if (!parsed.success) {
+    throw new Error("Slack auth.test returned an invalid response");
+  }
+  const who = parsed.data;
   if (!who.ok || !who.user_id) {
-    throw new Error(`Slack auth.test failed: ${who.error ?? "no user"}`);
+    const code =
+      who.error && RECOGNIZED_SLACK_ERRORS.has(who.error)
+        ? who.error
+        : who.ok
+          ? "no user"
+          : "refused";
+    throw new Error(`Slack auth.test failed: ${code}`);
   }
   const person =
     (await slackPersonName(accessToken, who.user_id)) ??
@@ -86,11 +134,17 @@ export const lookupGitHubAccount: AccountLookup = async (accessToken) =>
   (await resolveGitHubIdentity(accessToken)).login;
 
 export const lookupGoogleAccount: AccountLookup = async (accessToken) => {
-  const info = googleUserInfoSchema.parse(
+  const parsed = googleUserInfoSchema.safeParse(
     await getJson(
       "https://openidconnect.googleapis.com/v1/userinfo",
       accessToken,
+      "GET",
+      AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      "Google userinfo",
     ),
   );
-  return displayLabel(info.email);
+  if (!parsed.success) {
+    throw new Error("Google userinfo returned an invalid response");
+  }
+  return displayLabel(parsed.data.email);
 };

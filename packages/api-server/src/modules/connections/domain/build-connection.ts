@@ -75,6 +75,10 @@ export async function buildConnection(
     );
   }
 
+  if ("host" in input && typeof input.host === "string" && input.host.trim()) {
+    parseClusterEndpoint(input.host);
+  }
+
   if (
     GITHUB_ENTERPRISE_TEMPLATE_IDS.has(template.id) &&
     "host" in input &&
@@ -83,7 +87,7 @@ export async function buildConnection(
     const { host, port } = parseClusterEndpoint(input.host.toLowerCase());
     if (!/^[a-z0-9.-]+$/.test(host) || !host.includes(".")) {
       throw new Error(
-        `${input.host.trim()} is not a GitHub Enterprise hostname. Enter the host alone, e.g. github.example.com.`,
+        "That value is not a GitHub Enterprise hostname. Enter the host alone, e.g. github.example.com.",
       );
     }
     if (port && template.id !== "github-enterprise-pat") {
@@ -329,10 +333,18 @@ async function buildOAuthDcr(
     );
   }
   const url = new URL(mcpUrl);
+  if (url.username !== "" || url.password !== "") {
+    throw new Error("MCP URL must not contain embedded credentials");
+  }
   const meta = await discoverMcpAuth(url);
   if (!meta) {
-    throw new Error(`No OAuth discovery metadata at ${mcpUrl}`);
+    throw new Error(
+      `No OAuth discovery metadata at ${withoutCredentials(mcpUrl)}`,
+    );
   }
+  assertNoUrlCredentials(meta.authorizationEndpoint, "authorization endpoint");
+  assertNoUrlCredentials(meta.tokenEndpoint, "token endpoint");
+  assertNoUrlCredentials(meta.resource, "resource URL");
 
   let clientId: string;
   let clientSecret: string | undefined;
@@ -343,7 +355,7 @@ async function buildOAuthDcr(
     const source = oauthClientSource(meta, oauthCallbackUrl);
     if (!source) {
       throw new Error(
-        `MCP server at ${mcpUrl} supports neither dynamic client registration nor client ID metadata documents — enter a client ID registered with its authorization server`,
+        `MCP server at ${withoutCredentials(mcpUrl)} supports neither dynamic client registration nor client ID metadata documents — enter a client ID registered with its authorization server`,
       );
     }
     if (source.kind === "metadata-document") {
@@ -401,11 +413,20 @@ async function buildOAuthDcr(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an address as an error may repeat it: the origin and the path, never the user name or password a person typed into it. */
+function assertNoUrlCredentials(raw: string, label: string): void {
+  const url = new URL(raw);
+  if (url.username !== "" || url.password !== "") {
+    throw new Error(`OAuth ${label} must not contain embedded credentials`);
+  }
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an address as an error may repeat it: the origin and the path for http(s) URLs only, never user info or non-http(s) path payloads such as blob URLs. */
 function withoutCredentials(raw: string): string {
   try {
     const url = new URL(raw);
-    return `${url.origin}${url.pathname}`;
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? `${url.origin}${url.pathname}`
+      : "the address as given";
   } catch {
     return "the address as given";
   }
@@ -425,6 +446,7 @@ async function buildClientCredentials(
   let issuerUrl: string;
   let issuerMeta: { tokenEndpoint: string; grantTypesSupported?: string[] };
   if (explicitIssuer) {
+    assertNoUrlCredentials(explicitIssuer, "issuer URL");
     const meta = await discoverIssuerMetadata(explicitIssuer);
     if (!meta) {
       throw new Error(
@@ -444,12 +466,13 @@ async function buildClientCredentials(
     issuerUrl = derived.issuerUrl;
     issuerMeta = derived;
   }
+  assertNoUrlCredentials(issuerMeta.tokenEndpoint, "token endpoint");
   if (
     issuerMeta.grantTypesSupported &&
     !issuerMeta.grantTypesSupported.includes("client_credentials")
   ) {
     throw new Error(
-      `The authorization server at ${issuerUrl} does not support the client_credentials grant`,
+      `The authorization server at ${withoutCredentials(issuerUrl)} does not support the client_credentials grant`,
     );
   }
   const clientId = input.clientId;
@@ -948,6 +971,9 @@ function buildNone(
 
   if (input.url) {
     const url = new URL(input.url);
+    if (url.username !== "" || url.password !== "") {
+      throw new Error("MCP URL must not contain embedded credentials");
+    }
     contributions.push({
       kind: "egress-allow",
       host: url.hostname,

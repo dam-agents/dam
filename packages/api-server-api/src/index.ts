@@ -781,6 +781,7 @@ export {
   CONNECTION_ENV_NAME_HINT,
   CONNECTION_ENV_NAME_RE,
   connectionCreateInputSchema,
+  connectionDiscoverMcpInputSchema,
   connectionHeaderNameSchema,
   connectionNameSchema,
   isGatewayHostname,
