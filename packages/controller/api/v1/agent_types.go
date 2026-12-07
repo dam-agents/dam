@@ -250,22 +250,15 @@ const (
 	// ConditionReconciled reports whether the controller accepted and rendered
 	// the spec; its message carries the last reconcile error, if any.
 	ConditionReconciled = "Reconciled"
-	// ConditionRuntimeMigrating reports a runtime migration from the
-	// container backend to the vm backend. It is absent when none runs.
-	// True while the migration is under way, its reason naming the phase;
-	// False with ReasonRuntimeMigrationFailed once it gave up. The api-server
-	// switches the Backend when the reason is ReasonRuntimeMigrationVerified.
-	ConditionRuntimeMigrating = "RuntimeMigrating"
 	// ConditionNestedVirtualization is present only on an Agent that asks for
 	// spec.backend.vm.nestedVirtualization, and says whether its machine got it.
 	ConditionNestedVirtualization = "NestedVirtualization"
-	// ConditionStartFailed is present only while the pod or machine that runs
-	// the spec its observedGeneration names keeps failing after it started:
-	// its container keeps exiting (ReasonCrashLoop), or it runs without
-	// becoming ready (ReasonNeverReady); or while admission refuses the agent
-	// StatefulSet that spec's image (ReasonAdmissionDenied). AgentPodReady's
-	// termination cause can come from the pod a roll replaces; this condition
-	// never does, so the api-server can roll an image update back on it.
+	// ConditionStartFailed is present only while the machine that runs the spec
+	// its observedGeneration names keeps failing after it started: its guest
+	// keeps exiting (ReasonCrashLoop), or it runs without becoming ready
+	// (ReasonNeverReady). AgentPodReady's termination cause can come from the
+	// pod a roll replaces; this condition never does, so the api-server can
+	// roll an image update back on it.
 	ConditionStartFailed = "StartFailed"
 	// ConditionRunnerCapacity is present only on a vm agent whose owner's
 	// runner pod the node cannot give what the owner's pool asks of it: an
@@ -291,31 +284,6 @@ const (
 	// ReasonNeverReady: the current pod's agent container, or the machine,
 	// has run for ten minutes on this spec without becoming ready.
 	ReasonNeverReady = "NeverReady"
-	// ReasonAdmissionDenied: an admission webhook or policy refused the agent
-	// StatefulSet with this spec's image, so the old pod keeps running.
-	ReasonAdmissionDenied = "AdmissionDenied"
-)
-
-// Reasons on ConditionRuntimeMigrating. Until Verified the container spec is
-// still the Agent's spec, so the migration can be aborted back to it.
-const (
-	// ReasonRuntimeMigrationRequested: the owner's runner and a stopped
-	// machine are being made while the container keeps running (preflight).
-	ReasonRuntimeMigrationRequested = "Requested"
-	// ReasonRuntimeMigrationStopping: preflight passed; the container is
-	// being stopped so its volumes can be copied.
-	ReasonRuntimeMigrationStopping = "Stopping"
-	// ReasonRuntimeMigrationCopying: the copy Job is streaming the volumes to
-	// the runner as the machine's seed.
-	ReasonRuntimeMigrationCopying = "Copying"
-	// ReasonRuntimeMigrationBooting: the machine boots from the seed.
-	ReasonRuntimeMigrationBooting = "Booting"
-	// ReasonRuntimeMigrationVerified: the guest answered after booting from
-	// the seed. The migration can no longer be aborted.
-	ReasonRuntimeMigrationVerified = "Verified"
-	// ReasonRuntimeMigrationFailed: the copy attempts or the time budget ran
-	// out. Terminal until an operator retries or aborts.
-	ReasonRuntimeMigrationFailed = "Failed"
 )
 
 // ReasonHibernated is stamped on the readiness conditions when the idle checker

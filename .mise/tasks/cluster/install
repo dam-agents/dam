@@ -481,36 +481,23 @@ K3S_CONFIG_YAML='kubelet-arg:
   - "container-log-max-size=10Mi"
   - "container-log-max-files=3"
 '
-if [ "$CLUSTER_TARGET" = environment ]; then
-  if ! node_sh grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
-    echo "Configuring k3s container log rotation (issue #244)..."
-    node_sh mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
-    printf '%s' "$K3S_CONFIG_YAML" | node_sh tee "$K3S_LOGROT_DROPIN" >/dev/null
-    env_k3s restart
+if ! node_sh grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
+  echo "Configuring k3s container log rotation (issue #244)..."
+  node_sh mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
+  printf '%s' "$K3S_CONFIG_YAML" | node_sh tee "$K3S_LOGROT_DROPIN" >/dev/null
+  if [ "$CLUSTER_TARGET" = host ] && ! k3s_has_service; then
+    echo "No service manager here — container log rotation applies the next time k3s starts."
+  else
+    case "$CLUSTER_TARGET" in
+      environment) env_k3s restart ;;
+      host)
+        rc=0
+        k3s_service restart || rc=$?
+        [ "$rc" = 0 ] || { echo "FATAL: k3s did not restart (rc=$rc); container log rotation is not applied." >&2; exit 1; }
+        ;;
+      lima) limactl shell "$LIMA_INSTANCE" sudo systemctl restart k3s ;;
+    esac
     wait_for_nodes
-    kubectl wait --for=condition=Ready node --all --timeout=120s
-  fi
-elif [ -n "${IS_SANDBOX:-}" ]; then
-  if ! as_root grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
-    echo "Configuring k3s container log rotation (issue #244)..."
-    as_root mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
-    printf '%s' "$K3S_CONFIG_YAML" | as_root tee "$K3S_LOGROT_DROPIN" >/dev/null
-    if ! k3s_has_service; then
-      echo "No service manager here — container log rotation applies the next time k3s starts."
-    else
-      rc=0
-      k3s_service restart || rc=$?
-      [ "$rc" = 0 ] || { echo "FATAL: k3s did not restart (rc=$rc); container log rotation is not applied." >&2; exit 1; }
-      wait_for_nodes
-      kubectl wait --for=condition=Ready node --all --timeout=120s
-    fi
-  fi
-else
-  if ! limactl shell "$LIMA_INSTANCE" sudo grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
-    echo "Configuring k3s container log rotation (issue #244)..."
-    limactl shell "$LIMA_INSTANCE" sudo mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
-    printf '%s' "$K3S_CONFIG_YAML" | limactl shell "$LIMA_INSTANCE" sudo tee "$K3S_LOGROT_DROPIN" >/dev/null
-    limactl shell "$LIMA_INSTANCE" sudo systemctl restart k3s
     kubectl wait --for=condition=Ready node --all --timeout=120s
   fi
 fi
@@ -1250,11 +1237,6 @@ fi
 # operator.version override this install carried while the chart lagged is gone.
 if [ -n "${CLICKSTACK:-}" ]; then
   echo "Installing ClickStack operators (ClickHouse + MongoDB)..."
-  # A cluster installed with the umbrella: its CRDs outlive the uninstall (resource-policy
-  # keep, crds/), so the CRs and their data survive, and --take-ownership adopts them.
-  if helm status clickstack-operators --namespace clickstack-operators >/dev/null 2>&1; then
-    helm uninstall clickstack-operators --namespace clickstack-operators --wait
-  fi
   helm upgrade --install clickhouse-operator oci://ghcr.io/clickhouse/clickhouse-operator-helm \
     --version 0.0.8 --namespace clickstack-operators --create-namespace --wait --timeout 5m \
     --take-ownership \

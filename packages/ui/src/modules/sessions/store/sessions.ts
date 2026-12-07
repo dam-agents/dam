@@ -138,7 +138,6 @@ export interface SessionsSlice {
   setRewritePending: (pending: PendingRewrite | null) => void;
   addRunStart: (at: string) => void;
   setNextSessionPair: (agentId: string, pair: SessionPair) => void;
-  clearNextSessionPair: (agentId: string) => void;
   setNextTerminalLaunch: (
     agentId: string,
     launch: TerminalLaunch | null,
@@ -329,14 +328,6 @@ export const createSessionsSlice: StateCreator<
     setNextSessionPair: (agentId, pair) =>
       set((state) => ({
         nextSessionPair: { ...state.nextSessionPair, [agentId]: pair },
-      })),
-    clearNextSessionPair: (agentId) =>
-      set((state) => ({
-        nextSessionPair: Object.fromEntries(
-          Object.entries(state.nextSessionPair).filter(
-            ([id]) => id !== agentId,
-          ),
-        ),
       })),
     setNextTerminalLaunch: (agentId, launch) =>
       set((state) => ({

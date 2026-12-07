@@ -21,8 +21,7 @@ interface ModalProps {
   size?: keyof typeof MODAL_SIZE;
   widthClass?: string;
   heightClass?: string;
-
-  onClose?: () => void;
+  onClose: (() => void) | undefined;
   children: ReactNode;
 }
 

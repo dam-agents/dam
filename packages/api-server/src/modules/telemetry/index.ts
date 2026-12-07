@@ -1,4 +1,3 @@
-export { composeTelemetryReader } from "./compose.js";
 export { createTelemetryRoutes } from "./routes.js";
 export { attachLogsToSpans, type UnattachedLog } from "./domain/attach-logs.js";
 export {

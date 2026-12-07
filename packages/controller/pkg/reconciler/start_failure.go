@@ -11,11 +11,7 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
-const (
-	startFailureRestarts = 3
-	startFailureNotReady = 10 * time.Minute
-	admissionMessageMax  = 1024
-)
+const startFailureRestarts = 3
 
 // UNIT_BOUNDARY_DESCRIPTION: how long a vm machine may run on one spec without answering before it is reported NeverReady. It must be well under the chart's vm idle timeout, five minutes from the wake: an Agent moved while hibernated takes the new image on its next wake, so the report and the image update job's move back have to land before the idle checker hibernates it again. It must also be under the runner's own ten-minute restart of a quiet guest that once answered, which every moved machine has, since that restart stops the clock. A guest boots in seconds and the runner reports one silent for a minute as a slow boot, so two minutes running without an answer is a failure. The idle checker holds a vm agent whose boot is in progress until its start is decided, so the report lands under a shorter vm idle timeout too.
 const vmStartFailureNotReady = 2 * time.Minute

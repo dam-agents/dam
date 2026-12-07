@@ -1,17 +1,19 @@
 import type { AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
+import type { DomainEvent } from "../../events.js";
+import {
+  createSlackWorker,
+  type SlackDmBridgePort,
+  type SlackDmPairingPort,
+  type SlackOAuthPending,
+  type SlackWorkerDeps,
+} from "../../modules/channels/infrastructure/slack.js";
 import {
   createFakeSlackGateway,
   type FakeSlackChannel,
 } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import type { AcpClient, AcpSessionInfo } from "../../core/acp-client.js";
-import type {
-  SlackDmBridgePort,
-  SlackDmPairingPort,
-  SlackOAuthPending,
-} from "../../modules/channels/infrastructure/slack.js";
 import type { TtlStore } from "../../core/ttl-store.js";
 import type { SlackOwnedThreads } from "../../modules/channels/infrastructure/slack-owned-threads-repository.js";
 import type { SlackUntaggedReplyNotes } from "../../modules/channels/infrastructure/slack-untagged-reply-notes-repository.js";
@@ -40,7 +42,7 @@ export function slackWorkerHarness(
     linkedSlackUsers?: string[];
     sessions?: AcpSessionInfo[];
     settleMs?: number;
-    makeAcp?: (base: AcpClient) => AcpClient;
+    makeAcp?: (base: AcpClient, agentId: string) => AcpClient;
     workspaceFiles?: AgentWorkspaceFilesFactory;
     channelPair?: ChannelPair;
     dmBridges?: SlackDmBridgePort;
@@ -53,6 +55,7 @@ export function slackWorkerHarness(
     reportSession?: boolean;
     connected?: () => boolean;
     unbindSlackChannel?: (agentId: string, channelId: string) => Promise<void>;
+    deps?: Partial<SlackWorkerDeps>;
   } = {},
 ) {
   const boundChannelId = opts.boundChannelId ?? "C1";
@@ -65,35 +68,45 @@ export function slackWorkerHarness(
   const agentNames = opts.agentNames ?? { "agent-1": "Helper" };
   const gw = createFakeSlackGateway();
   if (opts.channels) gw.setChannels(opts.channels);
+  const events: DomainEvent[] = [];
   const prompts: Array<string | ContentBlock[]> = [];
   const created: AcpSessionInfo[] = [];
-  const baseAcp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [...created, ...(opts.sessions ?? [])],
-    sendPrompt: async (prompt, sendOpts) => {
-      prompts.push(prompt);
-      /* TEST_SCENARIO: a runtime reports the turn's session and prompt as it
-       * starts one, which is what lets a later message steer it and what a
-       * recovery nudge is watched against. */
-      if (opts.reportSession) {
-        const session =
-          "sessionId" in sendOpts && sendOpts.sessionId
-            ? String(sendOpts.sessionId)
-            : `s-${created.length + 1}`;
-        sendOpts.onSession?.(session, `p-${prompts.length}`);
-      }
-      if ("platformMeta" in sendOpts && sendOpts.platformMeta) {
-        created.push({
-          sessionId: `s-${created.length + 1}`,
-          platform: sendOpts.platformMeta,
-        } as AcpSessionInfo);
-      }
-      return "the answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
+  const createdByAgent = new Map<string, AcpSessionInfo[]>();
+  const makeBaseAcp = (agentId: string): AcpClient => {
+    let agentCreated = createdByAgent.get(agentId);
+    if (!agentCreated) {
+      agentCreated = [];
+      createdByAgent.set(agentId, agentCreated);
+    }
+    return {
+      steer: async () => "unsupported" as const,
+      listSessions: async () => [...agentCreated, ...(opts.sessions ?? [])],
+      sendPrompt: async (prompt, sendOpts) => {
+        prompts.push(prompt);
+        /* TEST_SCENARIO: a runtime reports the turn's session and prompt as it
+         * starts one, which is what lets a later message steer it and what a
+         * recovery nudge is watched against. */
+        if (opts.reportSession) {
+          const session =
+            "sessionId" in sendOpts && sendOpts.sessionId
+              ? String(sendOpts.sessionId)
+              : `s-${agentCreated.length + 1}`;
+          sendOpts.onSession?.(session, `p-${prompts.length}`);
+        }
+        if ("platformMeta" in sendOpts && sendOpts.platformMeta) {
+          const info = {
+            sessionId: `s-${agentCreated.length + 1}`,
+            platform: sendOpts.platformMeta,
+          } as AcpSessionInfo;
+          agentCreated.push(info);
+          created.push(info);
+        }
+        return "the answer";
+      },
+      triggerSession: () => Promise.reject(new Error("unused")),
+      turnStatus: async () => "unknown" as const,
+    };
   };
-  const acp = opts.makeAcp?.(baseAcp) ?? baseAcp;
   const agents = {
     ensureReady: opts.ensureReady ?? (async () => {}),
     get: async (id: string) =>
@@ -103,7 +116,10 @@ export function slackWorkerHarness(
   } as unknown as AgentsService;
 
   const worker = createSlackWorker({
-    makeAcpClient: () => acp,
+    makeAcpClient: (agentId) => {
+      const base = makeBaseAcp(agentId);
+      return opts.makeAcp ? opts.makeAcp(base, agentId) : base;
+    },
     ...(opts.channelPair ? { channelPair: opts.channelPair } : {}),
     createGateway: () => gw,
     agents: () => agents,
@@ -117,7 +133,13 @@ export function slackWorkerHarness(
           source: "oauth" as const,
         })),
     } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
+    oauthConfig: {
+      keycloakExternalUrl: "http://kc",
+      keycloakUrl: "http://kc",
+      keycloakRealm: "platform",
+      keycloakClientId: "c",
+      callbackUrl: "http://ui/api/slack/oauth/callback",
+    },
     pendingOAuthFlows: opts.pendingOAuthFlows ?? createMemoryTtlStore(600_000),
     getInstanceOwner: async () => SLACK_HARNESS_OWNER,
     ownerDisplayName: async () => null,
@@ -129,6 +151,7 @@ export function slackWorkerHarness(
               {
                 instanceName: "agent-1",
                 owner: SLACK_HARNESS_OWNER,
+                teamId: "",
                 ambient: opts.ambient ?? false,
                 history: history.on,
                 isDefault: true,
@@ -165,7 +188,7 @@ export function slackWorkerHarness(
     attendance: stubTurnAttendance(),
     workspaceFiles: opts.workspaceFiles ?? stubWorkspaceFiles(),
     listWorkspaces: async () => [],
-    emit: () => {},
+    emit: (event) => events.push(event),
     settleMs: opts.settleMs ?? 0,
     ...(opts.ownedThreads ? { ownedThreads: opts.ownedThreads } : {}),
     ...(opts.untaggedReplyNotes
@@ -174,14 +197,24 @@ export function slackWorkerHarness(
     ...(opts.untaggedNoteQuietMs !== undefined
       ? { untaggedNoteQuietMs: opts.untaggedNoteQuietMs }
       : {}),
+    ...opts.deps,
   });
 
   async function settled(done: () => boolean): Promise<boolean> {
-    for (let i = 0; i < 100 && !done(); i++) {
+    for (let i = 0; i < 200 && !done(); i++) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
     return done();
   }
 
-  return { gw, prompts, created, worker, settled, history, historyCalls };
+  return {
+    gw,
+    prompts,
+    created,
+    events,
+    worker,
+    settled,
+    history,
+    historyCalls,
+  };
 }

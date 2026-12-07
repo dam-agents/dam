@@ -3,7 +3,6 @@
 #
 # Example:
 # apiServer:
-#   slackBotToken: "xoxb-..."
 #   slackAppToken: "xapp-..."
 #
 # Raise the per-user compute ceiling (summed limits across your running agents).

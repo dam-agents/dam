@@ -24,7 +24,6 @@ func preflightConfig() *config.Config {
 		ReleaseNamespace: "platform",
 		ReleaseName:      "platform",
 		PodName:          "controller-0",
-		KubeAPIAddr:      "172.30.0.1:443",
 		VM: config.VMConfig{Runner: config.VMRunnerSpec{
 			Image: "vm-runner:1", Storage: "100Gi", ReserveMiB: 512,
 			ServiceAccountName: "platform-vm-runner", ImageCacheBudget: "50Gi", ImageCacheHostPath: "/var/lib/platform-images",

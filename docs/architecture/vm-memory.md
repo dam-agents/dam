@@ -1,6 +1,6 @@
 # VM memory
 
-Last verified: 2026-12-02
+Last verified: 2026-12-04
 
 An owner's machines share the memory of their [runner](vm-runner.md), counted by what they use rather than by their sizes.
 That memory is the owner's **pool**, and their agents have no size of their own.
@@ -32,7 +32,7 @@ The [host runner](vm-host-runner.md) has no pool, so there each machine takes `v
 A new size reaches a running machine at its next start.
 
 A machine's size is the most its guest can see.
-The host commits only the pages the guest touches, and the guest hands freed pages back, so an idle agent holds a few hundred MiB.
+The host commits only the pages the guest touches, so an idle agent holds a few hundred MiB.
 
 ### A machine boots small and grows
 
@@ -40,6 +40,7 @@ A guest kernel sets up every page of its RAM before it runs anything, which is s
 So the runner boots each machine at a **warm-up floor**, `virtualization.runner.bootMiB`, and grows it to its size as soon as the start returns.
 Readiness does not wait for the grow.
 A machine that cannot grow is recorded, and boots whole from then on.
+A grow killed by a signal fails the start and records nothing.
 On a Linux runner, libkrun places guest RAM so a host with transparent huge pages set to `always` backs it with huge pages.
 That makes nested boots several times faster.
 
@@ -86,8 +87,7 @@ A start that freed room this way reads as waiting for memory, not as refused, an
 After the owner's runner restarts, a start refused for room is read as waiting out the warm-up wave instead, and no agent is hibernated for it.
 No other owner's agent is ever touched.
 
-The controller asks each owner's runner about its machines on a short interval, in one usage read.
-That read is what pressure is judged from and what moves the pod's request between reconciles.
+The controller asks each owner's runner about its machines on a short interval, in one usage read that judges pressure and moves the pod's request between reconciles.
 
 ### Pressure
 

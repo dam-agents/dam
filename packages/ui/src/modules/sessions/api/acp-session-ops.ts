@@ -307,21 +307,6 @@ export async function handOverUndelivered(
   );
 }
 
-export async function setSessionMode(
-  agentId: string,
-  sessionId: string,
-  mode: SessionMode,
-): Promise<void> {
-  await withConnection(agentId, (conn) =>
-    conn.agent.request("session/resume", {
-      sessionId,
-      cwd: ".",
-      mcpServers: [],
-      _meta: { platform: { mode } },
-    }),
-  );
-}
-
 export async function readSessionHistory(
   agentId: string,
   sessionId: string,

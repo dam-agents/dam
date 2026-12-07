@@ -1,24 +1,22 @@
 // TEST_OVERVIEW: `dam kit apply <agent> <kit>` sets a starter kit up on an agent that already exists, through starterKits.applyToAgent. It sends the agent's id, the connections the user named plus the ones the web app would preselect, counting the ones the agent already holds, and the schedules to skip. It prints what applied, what the agent keeps that only a create sets, and the setup that is left; the server's refusal of a conflict comes back as an error that says why.
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { TRPCError } from "@trpc/server";
-import { appRouter } from "api-server-api/router";
-import {
-  ALL_SCOPES,
-  type Agent,
-  type ApiContext,
-  type ConnectionTemplateView,
-  type ConnectionView,
-  type StarterKitApplyToAgentInput,
-  type StarterKitApplyToAgentResult,
-  type StarterKitView,
+import type {
+  ConnectionTemplateView,
+  ConnectionView,
+  StarterKitApplyToAgentInput,
+  StarterKitApplyToAgentResult,
+  StarterKitView,
 } from "api-server-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type FakeApiServer,
+  makeAgent,
+  startFakeApiServer,
+} from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
 
 const KIT_COMMIT = "a".repeat(40);
 const KIT_DIGEST = "d".repeat(64);
@@ -67,26 +65,11 @@ const CONNECTIONS = [
   { id: "conn-gh", name: "github", templateId: "github" },
 ] as ConnectionView[];
 
-const HELPER: Agent = {
-  id: "agent-0000000000000001",
-  name: "helper",
-  spec: { name: "helper", image: "" },
-  state: "running",
-  effectiveHibernationTimeoutMin: 60,
-  features: { liveUpdates: true },
-  stopRequested: false,
-  disabled: false,
-  overBudget: false,
-  podRestarts: 0,
-  contributionFailures: [],
-  unsupportedContributionKinds: [],
-  workspaceFailures: [],
-  channels: [],
-};
+const HELPER = makeAgent({ name: "helper" });
 
 describe("dam kit apply (integration)", () => {
   let home: string;
-  let server: Server;
+  let fixture: FakeApiServer | undefined;
   let host: string;
   let applied: StarterKitApplyToAgentInput[];
   let held: string[];
@@ -100,79 +83,53 @@ describe("dam kit apply (integration)", () => {
     kept = [];
     refusal = null;
 
-    const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
-      actOnAgent: async () => ({ ok: true, ctx: apiContext }),
-      terms: { isAccepted: async () => true },
-      invocationsQuery: { listTargets: async () => [] },
-      agents: ownedAgents({
+    fixture = await startFakeApiServer({
+      agents: {
         list: async () => [HELPER],
         get: async (id: string) => (id === HELPER.id ? HELPER : null),
-      }),
-      connections: {
-        listTemplates: async () => TEMPLATES,
-        listAndReconcileConnections: async () => CONNECTIONS,
-        getAgentConnections: async (agentId: string) => ({
-          agentId,
-          connections: held.map((connectionId) => ({
-            connectionId,
-            grantedAt: new Date(0).toISOString(),
-            preferred: false,
-          })),
-        }),
       },
-      starterKits: {
-        list: async () => [RESEARCH, RESEARCH_ONBOARDING],
-        applyToAgent: async (input: StarterKitApplyToAgentInput) => {
-          if (refusal) throw refusal;
-          applied.push(input);
-          return {
-            agent: {
-              ...HELPER,
-              starterKit: `${input.catalog}/${input.kitId}@${KIT_COMMIT}`,
-            },
-            skills: null,
-            skillsError: null,
-            kept,
-          };
+      ctx: {
+        connections: {
+          listTemplates: async () => TEMPLATES,
+          listAndReconcileConnections: async () => CONNECTIONS,
+          getAgentConnections: async (agentId: string) => ({
+            agentId,
+            connections: held.map((connectionId) => ({
+              connectionId,
+              grantedAt: new Date(0).toISOString(),
+              preferred: false,
+            })),
+          }),
+        },
+        starterKits: {
+          list: async () => [RESEARCH, RESEARCH_ONBOARDING],
+          applyToAgent: async (input: StarterKitApplyToAgentInput) => {
+            if (refusal) throw refusal;
+            applied.push(input);
+            return {
+              agent: {
+                ...HELPER,
+                starterKit: `${input.catalog}/${input.kitId}@${KIT_COMMIT}`,
+              },
+              skills: null,
+              skillsError: null,
+              kept,
+            };
+          },
         },
       },
-    } as unknown as ApiContext;
-
-    server = createServer(async (req, res) => {
-      if (req.url === "/api/version") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ serverVersion: "0.0.1", minClientVersion: "0.0.0" }),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = Buffer.concat(chunks);
-      const response = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: { "content-type": "application/json" },
-          body: body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => apiContext,
-        onError: () => {},
-      });
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
+      onError: () => {},
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    host = `http://127.0.0.1:${address.port}`;
+    host = fixture.url;
   });
 
   afterEach(async () => {
-    await new Promise<void>((done) => server.close(() => done()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   function dam(...args: string[]) {

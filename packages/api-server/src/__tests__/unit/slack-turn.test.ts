@@ -1,14 +1,11 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { configureLogger } from "../../core/logger.js";
 import { describe, it, expect, vi } from "vitest";
 import { slackThreadKey, type AgentsService } from "api-server-api";
 import {
-  createSlackWorker,
   TURN_LINGER_MS,
   undeliveredNudge,
   type SlackWorkerDeps,
 } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import {
   AcpModelCallFailedError,
   AcpModelRefusedError,
@@ -17,21 +14,16 @@ import {
   type PromptUpdate,
   type SendPromptOpts,
 } from "../../core/acp-client.js";
-import {
-  EventType,
-  type ChannelTurnRelayed,
-  type DomainEvent,
-} from "../../events.js";
+import { EventType, type ChannelTurnRelayed } from "../../events.js";
 import {
   AgentWakeTimeoutError,
   type PodRestartState,
 } from "../../modules/agents/index.js";
 import type { ChannelTurnAttendance } from "../../core/turn-attendance.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
-
-const OWNER = "kc|owner-1";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 type SendPromptFn = (
   prompt: string | Array<unknown>,
@@ -62,23 +54,8 @@ function harness(opts: {
   holdTurn?: boolean;
   readPodRestarts?: SlackWorkerDeps["readPodRestarts"];
 }) {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const held: Array<() => void> = [];
   const respond = opts.sendPrompt ?? scripted([], "the answer");
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: opts.listSessions ?? (async () => []),
-    sendPrompt: opts.holdTurn
-      ? async (prompt, sendOpts) => {
-          const response = await respond(prompt, sendOpts);
-          await new Promise<void>((release) => held.push(release));
-          return response;
-        }
-      : respond,
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: opts.turnStatus ?? (async () => "unknown" as const),
-  };
   const agents = {
     ensureReady: opts.ensureReady ?? (async () => {}),
     ...(opts.agentName !== undefined
@@ -86,55 +63,48 @@ function harness(opts: {
       : {}),
   } as unknown as AgentsService;
 
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async (_provider: string, slackUserId: string) =>
-        opts.linkedUser ? opts.linkedUser(slackUserId) : OWNER,
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: opts.ambient === true,
-          isDefault: true,
-        },
-      ],
-      resolveSlackChannelsByInstance: async () => [
-        { id: opts.boundChannel?.() ?? "C1", teamId: "" },
-      ],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
+  const { gw, events, worker } = slackWorkerHarness({
+    ambient: opts.ambient === true,
+    makeAcp: (base) => ({
+      ...base,
+      listSessions: opts.listSessions ?? base.listSessions,
+      sendPrompt: opts.holdTurn
+        ? async (prompt, sendOpts) => {
+            const response = await respond(prompt, sendOpts);
+            await new Promise<void>((release) => held.push(release));
+            return response;
+          }
+        : respond,
+      turnStatus: opts.turnStatus ?? base.turnStatus,
+    }),
+    deps: {
+      agents: () => agents,
+      identityLinks: {
+        resolve: async (_provider: string, slackUserId: string) =>
+          opts.linkedUser ? opts.linkedUser(slackUserId) : OWNER,
+      } as never,
+      channelRegistry: {
+        resolveSlackBindings: async () => [
+          {
+            instanceName: "agent-1",
+            owner: OWNER,
+            ambient: opts.ambient === true,
+            isDefault: true,
+          },
+        ],
+        resolveSlackChannelsByInstance: async () => [
+          { id: opts.boundChannel?.() ?? "C1", teamId: "" },
+        ],
+      } as never,
+      ...(opts.attendance ? { attendance: opts.attendance } : {}),
+      wakeWait: {
+        patienceMs: opts.wakePatienceMs ?? 60_000,
+        sleep: async () => {},
+      },
+      ...(opts.readPodRestarts
+        ? { readPodRestarts: opts.readPodRestarts }
+        : {}),
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: opts.attendance ?? stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
-    settleMs: 0,
-    wakeWait: {
-      patienceMs: opts.wakePatienceMs ?? 60_000,
-      sleep: async () => {},
-    },
-    ...(opts.readPodRestarts ? { readPodRestarts: opts.readPodRestarts } : {}),
   });
 
   return {

@@ -40,11 +40,7 @@ type Config struct {
 
 	HarnessTemplateDefaults HarnessTemplateDefaults
 
-	VM          VMConfig
-	KubeAPIAddr string
-
-	DefaultUserCPUBudget    resource.Quantity
-	DefaultUserMemoryBudget resource.Quantity
+	VM VMConfig
 
 	HarnessServerURL       string
 	HarnessServerPort      int
@@ -65,9 +61,8 @@ type Config struct {
 	TelemetryCollectorPort int
 	ObjectStoreHost        string
 	ObjectStorePort        int
-	// UNIT_BOUNDARY_DESCRIPTION: the install's environments domain, empty when it serves no Environments, and the api-server's public port, where its Environment gate answers; an agent's gateway sends that domain there with the Agent's key.
-	EnvironmentsDomain string
-	APIServerPort      int
+	// UNIT_BOUNDARY_DESCRIPTION: the api-server's public port, where its Environment gate answers; an agent's gateway sends the environments domain there with the Agent's key.
+	APIServerPort int
 
 	GatewayUpstreamTrustBundle string
 	ExtraTrustedCAs            string
@@ -289,9 +284,6 @@ func LoadFromEnv() (*Config, error) {
 	if d := cfg.VM.Runner.Rollout.StalledTimeout; d < 0 {
 		return nil, fmt.Errorf("AGENT_VM: runner.rollout.stalledTimeout is %s, it must not be negative", d.AsDuration())
 	}
-	if h := os.Getenv("KUBERNETES_SERVICE_HOST"); h != "" {
-		cfg.KubeAPIAddr = net.JoinHostPort(h, envOrDefault("KUBERNETES_SERVICE_PORT", "443"))
-	}
 	cfg.OTelEnv = collectOTelEnv()
 	cfg.GatewayOTLPEndpoint = os.Getenv("PLATFORM_GATEWAY_OTLP_ENDPOINT")
 	cfg.GatewayOTLPProtocol = os.Getenv("PLATFORM_GATEWAY_OTLP_PROTOCOL")
@@ -313,7 +305,6 @@ func LoadFromEnv() (*Config, error) {
 	}
 	cfg.IstioHostProbeSNAT = probeSNAT
 	cfg.TelemetryCollectorHost = os.Getenv("PLATFORM_TELEMETRY_COLLECTOR_HOST")
-	cfg.EnvironmentsDomain = strings.ToLower(strings.TrimSpace(os.Getenv("PLATFORM_ENVIRONMENTS_DOMAIN")))
 	cfg.APIServerPort = envOrDefaultInt("PLATFORM_APISERVER_PORT", 4000)
 	cfg.TelemetryCollectorPort = envOrDefaultInt("PLATFORM_TELEMETRY_COLLECTOR_PORT", 4318)
 	if extra := os.Getenv("PLATFORM_GATEWAY_UPSTREAM_EXTRA_CAS"); strings.TrimSpace(extra) != "" {
@@ -327,19 +318,6 @@ func LoadFromEnv() (*Config, error) {
 		}
 		cfg.GatewayUpstreamTrustBundle = bundle
 		cfg.ExtraTrustedCAs = extras
-	}
-	for _, q := range []struct {
-		dst      *resource.Quantity
-		key, def string
-	}{
-		{&cfg.DefaultUserCPUBudget, "DEFAULT_USER_CPU_BUDGET", "4"},
-		{&cfg.DefaultUserMemoryBudget, "DEFAULT_USER_MEMORY_BUDGET", "8Gi"},
-	} {
-		v, err := resource.ParseQuantity(envOrDefault(q.key, q.def))
-		if err != nil {
-			return nil, fmt.Errorf("%s is not a valid K8s quantity: %w", q.key, err)
-		}
-		*q.dst = v
 	}
 	if v := os.Getenv("PLATFORM_OBJECT_STORE_AUTHORITY"); v != "" {
 		host, port, err := net.SplitHostPort(v)

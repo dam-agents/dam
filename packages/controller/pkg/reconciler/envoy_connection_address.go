@@ -22,56 +22,6 @@ func connectionAddressHTTPFilter(p bootstrapParams, c envoyHostChain) ev {
 	}
 }
 
-func (c envoyHostChain) RivalsOf(cred envoyCredential) []string {
-	if cred.ConnectionID == "" {
-		return nil
-	}
-	scope := injectionScope(cred.PathPattern)
-	seen := map[string]bool{}
-	var out []string
-	for _, other := range c.Credentials {
-		if other.ConnectionID == "" || other.ConnectionID == cred.ConnectionID || seen[other.ConnectionID] {
-			continue
-		}
-		if !strings.EqualFold(other.HeaderName, cred.HeaderName) {
-			continue
-		}
-		if !scopesOverlap(scope, injectionScope(other.PathPattern)) {
-			continue
-		}
-		seen[other.ConnectionID] = true
-		out = append(out, other.ConnectionID)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func skippedForRivals(filter ev, innerName string, rivals []string) ev {
-	if len(rivals) == 0 {
-		return filter
-	}
-	skips := ev{}
-	for _, rival := range rivals {
-		skips[rival] = ev{"action": ev{"name": "skip", "typed_config": ev{"@type": skipFilterActionType}}}
-	}
-	return ev{
-		"name": filter["name"],
-		"typed_config": ev{
-			"@type":            extensionWithMatcherType,
-			"extension_config": ev{"name": innerName, "typed_config": filter["typed_config"]},
-			"xds_matcher": ev{
-				"matcher_tree": ev{
-					"input": ev{
-						"name":         "request-headers",
-						"typed_config": ev{"@type": requestHeaderInputType, "header_name": connectionAddressHeader},
-					},
-					"exact_match_map": ev{"map": skips},
-				},
-			},
-		},
-	}
-}
-
 func addressedRoute(c envoyHostChain, connectionID, scope, match, rewrite string) ev {
 	return addAddress(routeEntry(c, connectionID, scope, scopeMatch(scope, match), rewrite), connectionID)
 }
@@ -145,16 +95,6 @@ func claimedQueryParams(c envoyHostChain) []string {
 	return out
 }
 
-func refusedScopes(c envoyHostChain) []string {
-	var out []string
-	for _, scope := range c.PathScopes() {
-		if c.RefusesUnaddressedAt(scope) {
-			out = append(out, scope)
-		}
-	}
-	return out
-}
-
 func luaStringList(items []string) string {
 	quoted := make([]string, 0, len(items))
 	for _, item := range items {
@@ -163,24 +103,11 @@ func luaStringList(items []string) string {
 	return "{" + strings.Join(quoted, ", ") + "}"
 }
 
-func luaContestedList(c envoyHostChain) string {
-	entries := make([]string, 0)
-	for _, scope := range refusedScopes(c) {
-		entries = append(entries, "{scope = "+strconv.Quote(scope)+", body = "+strconv.Quote(refusedBody(c, scope))+"}")
-	}
-	return "{" + strings.Join(entries, ", ") + "}"
-}
-
-func luaConnectionAddressScript(c envoyHostChain) string {
-	return luaConnectionAddressParams(c) + luaConnectionAddressBody
-}
-
 const luaConnectionAddressKey = "connection-address.lua"
 
 func luaConnectionAddressParams(c envoyHostChain) string {
 	return "local HEADERS = " + luaStringList(claimedHeaderNames(c)) + "\n" +
 		"local PARAMS = " + luaStringList(claimedQueryParams(c)) + "\n" +
-		"local CONTESTED = " + luaContestedList(c) + "\n" +
 		"local ADDRESS_HEADER = " + strconv.Quote(connectionAddressHeader) + "\n" +
 		"local PREFIX = " + strconv.Quote(connectionEgressPlaceholderPrefix) + "\n" +
 		"local PATH_SEGMENT = " + strconv.Quote(connectionEgressPathSegment) + "\n"
@@ -267,14 +194,6 @@ local function address_in_query(path)
   end
   return nil
 end
-local function refusal_for(path)
-  for _, contested in ipairs(CONTESTED) do
-    if string.sub(path, 1, #contested.scope) == contested.scope then
-      return contested.body
-    end
-  end
-  return nil
-end
 function envoy_on_request(rh)
   local h = rh:headers()
   h:remove(ADDRESS_HEADER)
@@ -290,11 +209,6 @@ function envoy_on_request(rh)
   if id ~= nil then
     h:add(ADDRESS_HEADER, id)
     rh:clearRouteCache()
-    return
-  end
-  local body = refusal_for(path)
-  if body ~= nil then
-    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, body)
   end
 end
 `

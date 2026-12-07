@@ -11,7 +11,6 @@ import type {
   starterKitEntryPublisherSchema,
   starterKitEgressRuleSchema,
   onboardingStepSchema,
-  starterKitResourcesSchema,
   starterKitScheduleOverrideSchema,
   starterKitScheduleSchema,
   starterKitSchema,
@@ -29,7 +28,6 @@ export type StarterKitScheduleOverride = z.infer<
 >;
 export type OnboardingStep = z.infer<typeof onboardingStepSchema>;
 export type StarterKitEgressRule = z.infer<typeof starterKitEgressRuleSchema>;
-export type StarterKitResources = z.infer<typeof starterKitResourcesSchema>;
 export type StarterKit = z.infer<typeof starterKitSchema>;
 
 export type ResolvedStarterKit = Omit<StarterKit, "seed" | "avatar"> & {

@@ -57,7 +57,6 @@ const HARNESSES: Record<string, ModelRouterBinding> = {
   bob: {
     dialects: ["openai-chat"],
     modelFromSession: true,
-    tierAliases: ["premium-ide", "explorer", "fast", "premium", "ultra"],
   },
 };
 

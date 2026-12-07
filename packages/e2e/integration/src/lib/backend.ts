@@ -80,7 +80,7 @@ function agentTrpcUrl(agentId: string, procedure: string): string {
   return `${baseUrl}/api/agents/${encodeURIComponent(agentId)}/trpc/${procedure}`;
 }
 
-export async function mutateAgentFiles(
+async function mutateAgentFiles(
   token: () => Promise<string>,
   agentId: string,
   procedure: string,

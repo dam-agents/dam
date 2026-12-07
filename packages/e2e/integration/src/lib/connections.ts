@@ -1,6 +1,6 @@
 import type { ApiClient } from "./api-client.js";
 
-export interface CustomHeaderConnectionInput {
+interface CustomHeaderConnectionInput {
   name: string;
   host: string;
   headerName: string;

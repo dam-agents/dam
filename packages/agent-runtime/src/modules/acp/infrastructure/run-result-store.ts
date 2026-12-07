@@ -2,45 +2,13 @@ import {
   platformRunResultSchema,
   type PlatformRunResult,
 } from "api-server-api";
-import { z } from "zod";
-
 import type { DocumentStoreBackend } from "../../../core/document-store.js";
-
-const BYTES_CAP = 16 * 1024 * 1024;
-
-const stateSchema = z
-  .object({
-    sessions: z.record(z.string(), z.unknown()).default({}),
-  })
-  .transform(({ sessions }) => {
-    const valid: Record<string, PlatformRunResult> = {};
-    for (const [sessionId, entry] of Object.entries(sessions)) {
-      const parsed = platformRunResultSchema.safeParse(entry);
-      if (parsed.success) valid[sessionId] = parsed.data;
-    }
-    return { sessions: valid };
-  });
+import { openSessionMapStore } from "./session-map-store.js";
 
 export interface RunResultStore {
   readFor(sessionId: string): PlatformRunResult | null;
   record(sessionId: string, result: PlatformRunResult): void;
   forgetSession(sessionId: string): void;
-}
-
-function withinCap(
-  sessions: Record<string, PlatformRunResult>,
-  keep: string,
-): Record<string, PlatformRunResult> {
-  if (JSON.stringify(sessions).length <= BYTES_CAP) return sessions;
-  const stale = Object.entries(sessions)
-    .filter(([sessionId]) => sessionId !== keep)
-    .sort(([, a], [, b]) => a.endedAt.localeCompare(b.endedAt));
-  const next = { ...sessions };
-  for (const [sessionId] of stale) {
-    delete next[sessionId];
-    if (JSON.stringify(next).length <= BYTES_CAP) break;
-  }
-  return next;
 }
 
 /**
@@ -61,29 +29,22 @@ function withinCap(
 export function createRunResultStore(
   backend: DocumentStoreBackend,
 ): RunResultStore {
-  const store = backend.open("run-results", {
-    schema: stateSchema,
-    initial: () => ({ sessions: {} }),
+  const store = openSessionMapStore(backend, "run-results", {
+    entrySchema: platformRunResultSchema,
+    cap: { sortKey: (entry) => entry.endedAt },
   });
 
   return {
     readFor(sessionId) {
-      return store.read().sessions[sessionId] ?? null;
+      return store.get(sessionId) ?? null;
     },
 
     record(sessionId, result) {
-      const { sessions } = store.read();
-      store.write({
-        sessions: withinCap({ ...sessions, [sessionId]: result }, sessionId),
-      });
+      store.set(sessionId, result);
     },
 
     forgetSession(sessionId) {
-      const { sessions } = store.read();
-      if (sessions[sessionId] === undefined) return;
-      const next = { ...sessions };
-      delete next[sessionId];
-      store.write({ sessions: next });
+      store.delete(sessionId);
     },
   };
 }

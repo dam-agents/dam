@@ -163,7 +163,7 @@ export interface AssistantDriver {
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: what an owner sees of a satellite: the machine it runs on, the tools it offers, and whether it takes work. */
-export interface SatelliteView {
+interface SatelliteView {
   host: string;
   tools: string[];
   state: "online" | "shutting down";

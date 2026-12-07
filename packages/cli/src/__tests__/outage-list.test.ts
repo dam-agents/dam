@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: `dam outage list` reads the Provider Status query and the owner's outage alerts, the same data the bell shows, and prints them as two plain sections: where each provider stands, with its start time and status page, then the alerts, recovered ones included, with the agents each one hits. `--json` prints the status and the alerts as one object.
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { OutageAlertNotice, ProviderStatusView } from "api-server-api";
 import { buildListCommand } from "../modules/outage/commands/list.js";
 import { createOutageService } from "../modules/outage/services/outage-service.js";
@@ -8,30 +8,26 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../modules/shared/exit-codes.js";
-
-const ok = <T>(value: T) => ({ ok: true as const, value });
+import {
+  captureCommandOutput,
+  commandOutput,
+  okPreflightDeps,
+  runCommand,
+} from "./command-harness.js";
 
 const CHECKED_AT = "2026-11-18T10:00:00.000Z";
 
-function commandFor(trpc: TrpcClient) {
-  return buildListCommand({
-    compatService: {
-      check: async () =>
-        ok({
-          kind: "ok" as const,
-          localCli: "1.0.0",
-          serverVersion: "1.0.0",
-          serverMinClient: undefined,
-          serverRecommendedClient: undefined,
-        }),
-    },
-    configService: {
-      getResolved: async () => ok({ server: "http://localhost:4444" }),
-      set: vi.fn(),
-    },
-    createOutageService: () => createOutageService({ trpc }),
-  });
-}
+captureCommandOutput();
+
+const parse = (trpc: TrpcClient, args: string[], code: number) =>
+  runCommand(
+    buildListCommand({
+      ...okPreflightDeps(),
+      createOutageService: () => createOutageService({ trpc }),
+    }),
+    args,
+    code,
+  );
 
 function makeTrpc(
   providerStatus: ProviderStatusView,
@@ -44,37 +40,6 @@ function makeTrpc(
     },
   } as unknown as TrpcClient;
 }
-
-let stdout = "";
-let stderr = "";
-
-async function parse(trpc: TrpcClient, args: string[], code: number) {
-  stdout = "";
-  stderr = "";
-  await expect(
-    commandFor(trpc).parseAsync(args, { from: "user" }),
-  ).rejects.toThrow(`exit ${code}`);
-  return stdout;
-}
-
-beforeEach(() => {
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Error(`exit ${code}`);
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(
-    (chunk: unknown, done?: unknown) => {
-      stdout += String(chunk);
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    },
-  );
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
-    stderr += String(chunk);
-    return true;
-  });
-});
-
-afterEach(() => vi.restoreAllMocks());
 
 /**
  * TEST_SCENARIO: A quiet install whose status job has not run in the last
@@ -204,5 +169,5 @@ it("should fail when the status cannot be read", async () => {
   } as unknown as TrpcClient;
   const text = await parse(trpc, [], EXIT_RUNTIME_FAILURE);
   expect(text).toBe("");
-  expect(stderr).toContain("connection refused");
+  expect(commandOutput.stderr).toContain("connection refused");
 });

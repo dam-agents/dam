@@ -2,7 +2,6 @@ export { modelDialect, type ModelDialect } from "./dialects.js";
 export type {
   CatalogEntry,
   CatalogProvider,
-  MetadataSource,
   ModelMetadata,
   ModelPrices,
   ProviderListingStatus,
@@ -26,11 +25,7 @@ export {
   type HarnessBinding,
   type HarnessOffer,
 } from "./render.js";
-export {
-  internalModel,
-  layerMetadata,
-  type ProviderModelInfo,
-} from "./metadata.js";
+export { internalModel, layerMetadata } from "./metadata.js";
 export {
   lookupPrice,
   normalizeModelKey,
@@ -51,8 +46,4 @@ export {
   type ModelDiscoverySpec,
 } from "./discovery.js";
 export { harnessCatalogOf } from "./harness-view.js";
-export type {
-  OwnerModelCatalogView,
-  ProviderCatalogModel,
-  ProviderCatalogView,
-} from "./types.js";
+export type { OwnerModelCatalogView, ProviderCatalogView } from "./types.js";

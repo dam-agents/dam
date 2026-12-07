@@ -9,7 +9,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -152,22 +151,4 @@ func resolveSpecMounts(agentSpec *apiv1.AgentSpec, defaults config.HarnessTempla
 		out = append(out, apiv1.Mount{Path: m.Path, Persist: m.Persist, Size: m.Size})
 	}
 	return out
-}
-func BuildAgentService(name string, cfg *config.Config, ownerRef metav1.OwnerReference) *corev1.Service {
-	selector := map[string]string{LabelPair: name, LabelRole: RoleAgent}
-	return &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			Namespace:       cfg.Namespace,
-			Labels:          map[string]string{LabelAgent: name, LabelPair: name, LabelRole: RoleAgent},
-			OwnerReferences: []metav1.OwnerReference{ownerRef},
-		},
-		Spec: corev1.ServiceSpec{
-			ClusterIP: corev1.ClusterIPNone,
-			Selector:  selector,
-			Ports: []corev1.ServicePort{{
-				Name: "acp", Port: 8080, TargetPort: intstr.FromInt32(8080),
-			}},
-		},
-	}
 }

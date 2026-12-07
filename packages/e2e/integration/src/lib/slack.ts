@@ -1,6 +1,6 @@
 import type { ApiClient } from "./api-client.js";
 
-export const ownerSlackUserId = "U-E2E-OWNER";
+const ownerSlackUserId = "U-E2E-OWNER";
 
 export async function connectSlackAsMember(
   api: ApiClient,

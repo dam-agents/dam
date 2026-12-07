@@ -42,6 +42,8 @@ A generation is a key an image declares in its environment, and the runner compa
 The default image names one, and an image the platform builds on it appends its own segment.
 An image changes its key only when a change would break an older root.
 Any other key boots onto an empty upper layer, so what must outlast that belongs under `HOME`.
+The runner names the boot's generation in the share, or the image itself when it declares none, and the disk records the one its root holds.
+A boot that cannot read either record stops with the reason on the machine's console and leaves the kept root as it is.
 
 Nothing the platform writes at boot lands in the kept root, since a file written there would hide every later image's copy.
 So the CA bundle is built under `/run`, and the entry that maps the `agent` login to uid 0 is in a layer platform-init builds in memory at every boot.
@@ -76,10 +78,9 @@ So the controller trims the claim right before it scales an idle runner to zero 
 ### Restoring a claim
 
 The claim holds smolvm's database, which records every machine, beside the machines' directories and disks.
-The runner treats a machine directory that no database record owns as left over from a delete.
-It deletes that directory, disk and home included, when it next creates or deletes a machine under that name, so a new Agent never boots on a deleted one's home.
+The runner deletes a machine directory no database record owns, disk and home included, at its next create or delete under that name.
+This keeps a new Agent from booting on a deleted one's home.
 So a claim is restored whole, with the database and the disks from the same copy.
-A machine directory restored without its database record is deleted at the runner's next create or delete under that name.
 
 ### The runner holds each guest to the claim's room
 
@@ -90,9 +91,7 @@ The claim is overcommitted on purpose: agents that write at once may each write 
 A burst faster than that fills the claim, and every guest's writes then wait for room, as below.
 A guest that has used up its room may still write a small floor, so it can free its own files.
 A write past it fails inside the guest as on any full disk, and the claim stays writable for the owner's other agents.
-A machine that is stopped is granted nothing.
-A look does not rewrite a stopped machine's existing zero grant.
-A start takes a fresh look before booting.
+A stopped machine keeps a zero grant, written once; its start looks again before booting.
 
 ### Refusals
 
@@ -120,6 +119,7 @@ A flush is never retried, since a second fsync could report data written that th
 - A boot never seeds a fresh home onto a disk that held one.
 - Nothing from `HOME` is ever run by platform-init.
 - Nothing the platform writes at boot lands in the kept root.
+- A boot that cannot read the root generation record never clears the kept root.
 - Cache eviction deletes only from `HOME`'s `.cache` and `.npm`, and only whole entries.
 - A storage refusal never stops a running machine.
 - A guest write the claim has no room for waits instead of failing as a broken disk.

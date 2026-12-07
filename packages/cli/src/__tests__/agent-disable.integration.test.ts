@@ -1,149 +1,20 @@
 // TEST_OVERVIEW: `dam agent disable` and `dam agent enable` resolve the Agent by name or id and call agents.setDisabled with the right flag. Success prints one line that says what wakes the Agent next. A runtime migration hold answers CONFLICT, which the CLI names and exits non-zero on. `dam agent list` and `get` show a disabled Agent's state as `disabled`.
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { appRouter } from "api-server-api/router";
+import { describe, expect, it } from "vitest";
+import type { Agent, AgentsService } from "api-server-api";
 import {
-  ALL_SCOPES,
-  type Agent,
-  type AgentsService,
-  type ApiContext,
-  type UserIdentity,
-} from "api-server-api";
+  makeAgent as baseAgent,
+  withFakeApiServer,
+} from "./fake-api-server.js";
+import { runDam } from "./run-dam.js";
 
-const FIXTURE_USER: UserIdentity = {
-  sub: "fixture-user",
-  preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
-  agentIds: "*",
-};
-
-async function startFixture(
-  agents: Partial<AgentsService>,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const ctx = new Proxy(
-    {
-      agents: ownedAgents(agents),
-      invocationsQuery: { listTargets: async () => [] },
-      terms: { isAccepted: async () => true },
-      user: FIXTURE_USER,
-      actOnAgent: async () => ({ ok: true, ctx }),
-    } as Record<string, unknown>,
-    {
-      get(target, prop) {
-        if (prop in target) return target[prop as string];
-        if (prop === "then") return undefined;
-        throw new Error(
-          `fake api-server: unexpected ctx access: ${String(prop)}`,
-        );
-      },
-    },
-  ) as unknown as ApiContext;
-
-  const server: Server = createServer(async (req, res) => {
-    if (req.url === "/api/version") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({ serverVersion: "1.0.0", minClientVersion: "0.0.0" }),
-      );
-      return;
-    }
-
-    if (req.url?.startsWith("/api/trpc/")) {
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = chunks.length ? Buffer.concat(chunks) : undefined;
-      const fetchRes = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: Object.entries(req.headers).reduce<Record<string, string>>(
-            (acc, [k, v]) => {
-              if (typeof v === "string") acc[k] = v;
-              return acc;
-            },
-            {},
-          ),
-          body: body && body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => ctx,
-      });
-      res.writeHead(
-        fetchRes.status,
-        Object.fromEntries(fetchRes.headers.entries()),
-      );
-      res.end(Buffer.from(await fetchRes.arrayBuffer()));
-      return;
-    }
-
-    res.writeHead(404).end();
-  });
-
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const addr = server.address();
-  if (typeof addr !== "object" || addr === null) {
-    throw new Error("fixture failed to bind");
-  }
-  return {
-    url: `http://127.0.0.1:${addr.port}`,
-    close: () => new Promise<void>((r) => server.close(() => r())),
-  };
-}
-
-function makeAgent(overrides: Partial<Agent> = {}): Agent {
-  return {
-    id: "agent-0000000000000001",
-    name: "demo",
-    templateId: "claude-code",
-    spec: { name: overrides.name ?? "demo", image: "" },
-    state: "hibernated",
-    effectiveHibernationTimeoutMin: 60,
-    features: { liveUpdates: true },
-    stopRequested: false,
-    disabled: false,
-    overBudget: false,
-    podRestarts: 0,
-    contributionFailures: [],
-    workspaceFailures: [],
-    unsupportedContributionKinds: [],
-    channels: [],
-    ...overrides,
-  };
-}
+const makeAgent = (overrides: Partial<Agent> = {}) =>
+  baseAgent({ state: "hibernated", ...overrides });
 
 describe("dam agent disable / enable (integration)", () => {
-  let home: string;
-  let env: Record<string, string>;
-
-  beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), "dam-agentdisable-"));
-    env = { HOME: home, PATH: process.env.PATH ?? "", DAM_TOKEN: "test-token" };
-  });
-
-  afterEach(async () => {
-    await rm(home, { recursive: true, force: true });
-  });
-
-  async function withFixture(
+  const withFixture = (
     agents: Partial<AgentsService>,
-    body: () => Promise<void>,
-  ): Promise<void> {
-    const fixture = await startFixture(agents);
-    try {
-      const dir = join(home, ".config", "dam");
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "config.toml"), `server = "${fixture.url}"\n`);
-      await body();
-    } finally {
-      await fixture.close();
-    }
-  }
+    body: (env: Record<string, string>) => Promise<void>,
+  ) => withFakeApiServer({ agents }, ({ env }) => body(env));
 
   /** TEST_SCENARIO: Disable by name resolves the id through the list and sends
    * disabled=true. The line tells the owner how to undo it. */
@@ -158,7 +29,7 @@ describe("dam agent disable / enable (integration)", () => {
           return { ok: true, value: { ...agent, disabled } };
         },
       },
-      async () => {
+      async (env) => {
         const r = await runDam(["agent", "disable", "prod"], env);
 
         expect(r.exitCode, `stderr: ${r.stderr}`).toBe(0);
@@ -184,7 +55,7 @@ describe("dam agent disable / enable (integration)", () => {
           value: { ...agent, disabled },
         }),
       },
-      async () => {
+      async (env) => {
         const r = await runDam(
           ["agent", "disable", "agent-00000000000000aa"],
           env,
@@ -215,7 +86,7 @@ describe("dam agent disable / enable (integration)", () => {
           return { ok: true, value: { ...agent, disabled } };
         },
       },
-      async () => {
+      async (env) => {
         const r = await runDam(
           ["agent", "enable", "agent-00000000000000bb"],
           env,
@@ -236,7 +107,7 @@ describe("dam agent disable / enable (integration)", () => {
     const agent = makeAgent({ name: "prod", disabled: true });
     await withFixture(
       { list: async () => [agent], get: async () => agent },
-      async () => {
+      async (env) => {
         const list = await runDam(["agent", "list"], env);
         expect(list.exitCode, `stderr: ${list.stderr}`).toBe(0);
         expect(list.stdout).toMatch(/^prod\s+\S+\s+\S+\s+disabled\s*$/m);
