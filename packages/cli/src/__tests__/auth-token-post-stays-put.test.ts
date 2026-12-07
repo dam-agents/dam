@@ -165,13 +165,14 @@ describe("CLI OIDC discovery", () => {
     expect(asked).toEqual([]);
   });
 
-  // TEST_SCENARIO: the discovery document names an issuer other than the one it was fetched for, so its token endpoint belongs to another identity provider; discovery fails instead of returning that endpoint.
+  // TEST_SCENARIO: the discovery document names an issuer other than the one it was fetched for, so its token endpoint belongs to another identity provider; discovery fails instead of returning that endpoint, and the failure does not repeat the document's own claim.
   it("refuses a discovery document that names another issuer", async () => {
     const port = await listen((_req, res, { base }) => {
       json(res, {
         issuer: `${base}/realms/other`,
         token_endpoint: `${base}/token`,
         revocation_endpoint: `${base}/revoke`,
+        device_authorization_endpoint: `${base}/device`,
       });
     });
 
@@ -180,26 +181,35 @@ describe("CLI OIDC discovery", () => {
     );
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("issuer-mismatch");
+    if (result.ok) return;
+    expect(result.error.code).toBe("issuer-mismatch");
+    expect(result.error.message).not.toContain("/realms/other");
   });
 
-  // TEST_SCENARIO: the saved issuer names its own URL with a trailing slash; the document still belongs to it.
-  it("accepts an issuer written with a trailing slash", async () => {
-    const port = await listen((_req, res, { base }) => {
-      json(res, {
-        issuer: `${base}/realms/platform`,
-        token_endpoint: `${base}/token`,
-        revocation_endpoint: `${base}/revoke`,
-        device_authorization_endpoint: `${base}/device`,
+  // TEST_SCENARIO: OpenID Connect Discovery compares the issuer exactly, so an issuer the document names with a trailing slash and one it names without are two issuers: the document written without the slash does not belong to the issuer asked for with one, and the matching spelling is accepted.
+  it.each([
+    ["http://127.0.0.1:PORT/realms/platform", true],
+    ["http://127.0.0.1:PORT/realms/platform/", false],
+  ])(
+    "compares the issuer exactly: %s, accepted: %s",
+    async (spelling, accepted) => {
+      const port = await listen((_req, res, { base }) => {
+        json(res, {
+          issuer: `${base}/realms/platform`,
+          token_endpoint: `${base}/token`,
+          revocation_endpoint: `${base}/revoke`,
+          device_authorization_endpoint: `${base}/device`,
+        });
       });
-    });
 
-    const result = await createOidcDiscovery().discover(
-      `http://127.0.0.1:${port}/realms/platform/`,
-    );
+      const result = await createOidcDiscovery().discover(
+        spelling.replace("PORT", String(port)),
+      );
 
-    expect(result.ok).toBe(true);
-  });
+      expect(result.ok).toBe(accepted);
+      if (!result.ok) expect(result.error.code).toBe("issuer-mismatch");
+    },
+  );
 });
 
 describe("dam auth status on a host that moved", () => {

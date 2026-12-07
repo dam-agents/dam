@@ -22,10 +22,6 @@ const oidcDiscoverySchema = z.object({
   device_authorization_endpoint: z.string().min(1).optional(),
 });
 
-function withoutTrailingSlash(url: string): string {
-  return url.replace(/\/+$/, "");
-}
-
 export function createOidcDiscovery(): OidcDiscovery {
   return {
     async discover(issuer) {
@@ -73,14 +69,11 @@ export function createOidcDiscovery(): OidcDiscovery {
         });
       }
 
-      if (
-        withoutTrailingSlash(parsed.data.issuer) !==
-        withoutTrailingSlash(issuer)
-      ) {
+      if (parsed.data.issuer !== issuer) {
         return err({
           kind: "oidc-discovery",
           code: "issuer-mismatch",
-          message: `${url} names issuer ${parsed.data.issuer}, not ${issuer}`,
+          message: `${url} names an issuer other than ${issuer}`,
         });
       }
 
