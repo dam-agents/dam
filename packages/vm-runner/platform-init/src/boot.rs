@@ -54,13 +54,17 @@ fn fatal_line(message: &str) -> String {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a line the runner must be able to read as well as the boot log. The boot log is on the guest's disk, which the host never reads, and before it is open stderr is /dev/null. The kernel log reaches the machine's console, whose end the runner puts in the Agent's status when a boot fails or goes quiet, so these lines go there too. The steps of a boot are among them, so a boot the host cut short says how far it had got.
-fn announce(message: &str) {
-    log(format_args!("{message}"));
+fn announce_console(message: &str) {
     let _ = OpenOptions::new()
         .write(true)
         .open(KMSG)
         .and_then(|mut kmsg| kmsg.write_all(console_line(message).as_bytes()));
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a line the runner must be able to read as well as the boot log. The boot log is on the guest's disk, which the host never reads, and before it is open stderr is /dev/null. The kernel log reaches the machine's console, whose end the runner puts in the Agent's status when a boot fails or goes quiet, so these lines go there too. The steps of a boot are among them, so a boot the host cut short says how far it had got.
+fn announce(message: &str) {
+    log(format_args!("{message}"));
+    announce_console(message);
 }
 
 const KMSG: &str = "/dev/kmsg";
@@ -115,7 +119,13 @@ pub fn run() -> ! {
             .strip_prefix(guest::SHARE_PATH)
             .expect("the image record is in the share"),
     );
-    let generation = match prepare_disk_for_boot(&disk, &booting_record, attach_boot_log) {
+    let generation = match prepare_disk_for_boot(
+        &disk,
+        &booting_record,
+        announce_console,
+        attach_boot_log,
+        |line| log(format_args!("{line}")),
+    ) {
         Ok(generation) => generation,
         Err(e) => fatal!("{e}"),
     };
@@ -451,19 +461,23 @@ fn stop_propagation() {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: checks layout compatibility and both root-generation records read-only, then rotates the boot log and writes any missing layout mark. Validating read-only first keeps an incompatible layout or unreadable generation record from rotating or removing old logs or rewriting an empty layout mark before the boot stops.
+// UNIT_BOUNDARY_DESCRIPTION: announces the mounted disk on the console, checks layout compatibility and both root-generation records read-only, then rotates the boot log, writes the mount line to the new log, and writes any missing layout mark. Emitting the console line first keeps a stalled or failing read from hiding the mount milestone, while validating read-only first keeps an incompatible layout or unreadable generation record from rotating old logs or rewriting an empty layout mark before the boot stops.
 fn prepare_disk_for_boot(
     disk: &Path,
     booting_record: &Path,
+    emit_console: impl FnOnce(&str),
     attach_log: impl FnOnce(CappedLog),
+    write_boot_log: impl FnOnce(&str),
 ) -> io::Result<RootGeneration> {
+    let mounted = format!("storage disk mounted at {}", disk.display());
+    emit_console(&mounted);
     let needs_layout_mark = check_layout(disk, guest::LAYOUT_VERSION)
         .map_err(|e| io::Error::new(e.kind(), format!("reading the disk's layout: {e}")))?;
     let generation = FreshRoot::on(disk).check_generation(booting_record)?;
     if let Some(log) = rotate_boot_log(disk) {
         attach_log(log);
+        write_boot_log(&mounted);
     }
-    announce(&format!("storage disk mounted at {}", disk.display()));
     if needs_layout_mark {
         claim_layout(disk)?;
     }
@@ -5717,13 +5731,14 @@ mod tests {
 
         let blocker = share.path().join("blocker");
         fs::write(&blocker, b"x").unwrap();
-        let refused = prepare_disk_for_boot(disk.path(), &blocker.join("image"), |_| {})
-            .unwrap_err()
-            .to_string();
+        let refused =
+            prepare_disk_for_boot(disk.path(), &blocker.join("image"), |_| {}, |_| {}, |_| {})
+                .unwrap_err()
+                .to_string();
         assert!(refused.contains("image record"), "{refused}");
 
         fs::write(&layers.image, [0xff, 0xfe]).unwrap();
-        let refused = prepare_disk_for_boot(disk.path(), &booting, |_| {})
+        let refused = prepare_disk_for_boot(disk.path(), &booting, |_| {}, |_| {}, |_| {})
             .unwrap_err()
             .to_string();
         assert!(refused.contains("image record"), "{refused}");
@@ -5752,7 +5767,9 @@ mod tests {
 
         fs::write(&layers.image, b"   \n").unwrap();
         let missing_share_record = share.path().join("absent-image");
-        let generation = prepare_disk_for_boot(disk.path(), &missing_share_record, |_| {}).unwrap();
+        let generation =
+            prepare_disk_for_boot(disk.path(), &missing_share_record, |_| {}, |_| {}, |_| {})
+                .unwrap();
         assert_eq!(generation.booting, None);
         assert!(generation.fresh.is_some());
         assert_eq!(fs::read_to_string(&prev_log).unwrap(), "last boot log\n");
@@ -5788,9 +5805,10 @@ mod tests {
         fs::write(&rotated_log, b"newer rotated log\n").unwrap();
 
         let mut attached = false;
-        let refused = prepare_disk_for_boot(disk.path(), &booting, |_| attached = true)
-            .unwrap_err()
-            .to_string();
+        let refused =
+            prepare_disk_for_boot(disk.path(), &booting, |_| {}, |_| attached = true, |_| {})
+                .unwrap_err()
+                .to_string();
         assert!(
             refused.contains("a newer platform-init wrote"),
             "expected newer-layout refusal, got: {refused}"
@@ -5809,6 +5827,51 @@ mod tests {
             "newer rotated log\n"
         );
         assert_eq!(fs::read(&layers.kept).unwrap(), b"newer-layout-entry");
+    }
+
+    // TEST_SCENARIO: the boot matrix watches the console for the "storage disk mounted" milestone, so it must reach the console before layout or generation-record reads run. Its disk-log copy is written only after validation succeeds and the new boot log is attached.
+    #[test]
+    fn the_mount_milestone_reaches_the_console_before_validation_and_the_disk_log_after_attach() {
+        let disk = TempDir::new("mount-milestone");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("mount-milestone-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+        fs::create_dir_all(&layers.kept).unwrap();
+        fs::write(&layers.image, [0xff, 0xfe]).unwrap();
+
+        let expected = format!("storage disk mounted at {}", disk.path().display());
+        let events = std::cell::RefCell::new(Vec::new());
+        let err = prepare_disk_for_boot(
+            disk.path(),
+            &booting,
+            |line| events.borrow_mut().push(format!("console:{line}")),
+            |_| events.borrow_mut().push("attach_log".to_string()),
+            |line| events.borrow_mut().push(format!("disk_log:{line}")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("image record"), "{err}");
+        assert_eq!(*events.borrow(), vec![format!("console:{expected}")]);
+
+        fs::write(&layers.image, b"image-a\n").unwrap();
+        events.borrow_mut().clear();
+        prepare_disk_for_boot(
+            disk.path(),
+            &booting,
+            |line| events.borrow_mut().push(format!("console:{line}")),
+            |_| events.borrow_mut().push("attach_log".to_string()),
+            |line| events.borrow_mut().push(format!("disk_log:{line}")),
+        )
+        .unwrap();
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                format!("console:{expected}"),
+                "attach_log".to_string(),
+                format!("disk_log:{expected}"),
+            ]
+        );
     }
 
     // TEST_SCENARIO: the last boot's /tmp is moved aside so the boot starts on an empty one, and the background delete reclaims it and a home cache an earlier boot moved aside by name, without following a link and without touching anything else. An empty folder, or none, is left as it is.
