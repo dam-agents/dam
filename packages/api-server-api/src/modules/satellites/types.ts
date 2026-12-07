@@ -1,10 +1,10 @@
 import type { z } from "zod";
 import type {
-  claimInputSchema,
+  claimFencedInputSchema,
   fileResultInputSchema,
-  heartbeatInputSchema,
+  heartbeatFencedInputSchema,
   jobStatusSchema,
-  reportInputSchema,
+  reportFencedInputSchema,
   satelliteImageSchema,
   satelliteKindSchema,
   satelliteManifestSchema,
@@ -16,15 +16,9 @@ export type SatelliteTool = z.infer<typeof satelliteToolSchema>;
 export type SatelliteImage = z.infer<typeof satelliteImageSchema>;
 export type SatelliteManifest = z.infer<typeof satelliteManifestSchema>;
 export type JobStatus = z.infer<typeof jobStatusSchema>;
-export type ClaimInput = z.infer<typeof claimInputSchema> & {
-  incarnation?: string;
-};
-export type HeartbeatInput = z.infer<typeof heartbeatInputSchema> & {
-  incarnation?: string;
-};
-export type ReportInput = z.infer<typeof reportInputSchema> & {
-  incarnation?: string;
-};
+export type ClaimInput = z.infer<typeof claimFencedInputSchema>;
+export type HeartbeatInput = z.infer<typeof heartbeatFencedInputSchema>;
+export type ReportInput = z.infer<typeof reportFencedInputSchema>;
 export type FileResultInput = z.infer<typeof fileResultInputSchema>;
 
 export interface SatelliteView {

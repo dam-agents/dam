@@ -8,11 +8,12 @@ import type { ChannelTurnAttendance } from "../../core/turn-attendance.js";
 import { createRedisTtlStore } from "../../core/ttl-store.js";
 import type { SpendHoldReason } from "../spend/index.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
-import { RELAY_TOKEN_TTL_MS, type RelayGrant } from "./domain/relay-grant.js";
 import {
+  RELAY_TOKEN_TTL_MS,
   RENDER_TOKEN_TTL_MS,
+  type RelayGrant,
   type RenderGrant,
-} from "./domain/render-grant.js";
+} from "./domain/share-grant.js";
 import {
   SHARE_LOGIN_TTL_MS,
   SHARE_SESSION_TTL_MS,
@@ -47,12 +48,10 @@ import {
 } from "./services/expiry-sweeper.js";
 import {
   createRelayTokenService,
-  type RelayTokenService,
-} from "./services/relay-token-service.js";
-import {
   createRenderTokenService,
+  type RelayTokenService,
   type RenderTokenService,
-} from "./services/render-token-service.js";
+} from "./services/grant-token-service.js";
 import {
   createShareAuthService,
   type ShareAuthService,
