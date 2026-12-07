@@ -144,9 +144,9 @@ export function storageFullMessage(figures?: {
       : null,
     `${used}, so new VM agents can't be created and their disks can't grow.`,
     percent === null
-      ? "Once storage is nearly full, sleeping VM agents can't be started until space is freed, except one while none is running: open it and ask it to clear its caches."
+      ? "Once storage is nearly full, sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches."
       : percent >= STORAGE_NEARLY_FULL_PERCENT
-        ? "Sleeping VM agents can't be started until space is freed, except one while none is running: open it and ask it to clear its caches."
+        ? "Sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches."
         : "Sleeping VM agents can still be started until storage is nearly full, so you can open one and ask it to clear its caches.",
     "To free space, delete a VM agent you no longer need, open an agent and ask it to clear its caches, or request more storage.",
   ]

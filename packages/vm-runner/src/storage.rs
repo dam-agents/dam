@@ -76,7 +76,7 @@ impl StorageUse {
         let (failing, starts) = if self.full() {
             (
                 "Your running VM agents may be failing to write files now. ",
-                "Sleeping VM agents can't be started until space is freed, except one while none is running: open it and ask it to clear its caches.",
+                "Sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches.",
             )
         } else {
             (
@@ -257,7 +257,7 @@ mod tests {
         let nearly_full = at(95).refusal();
         assert!(nearly_full.contains("can't be started"), "{nearly_full}");
         assert!(
-            nearly_full.contains("except one while none is running"),
+            nearly_full.contains("while none is running or starting you can start one"),
             "{nearly_full}"
         );
         assert!(

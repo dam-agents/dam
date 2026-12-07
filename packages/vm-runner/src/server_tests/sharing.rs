@@ -103,6 +103,31 @@ async fn a_full_claim_still_starts_one_machine_when_none_is_up() {
     assert_eq!(after.reason, REASON_STORAGE_FULL, "{after:?}");
 }
 
+// TEST_SCENARIO: a wake that arrives while its machine is stopping is booted by the worker once the stop ends, not by the put that asked for it, so the worker holds that boot to the full claim too: another machine started meanwhile keeps the slot, and the wake is refused rather than booted beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_queued_behind_a_stop_is_refused_once_another_machine_took_the_slot() {
+    let (h, claim) = with_claim("storage-full-queued");
+    *locked(&claim) = filled(50);
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m2", spec(false)).unwrap();
+    assert_eq!(h.settle("m2").await.state, STATE_STOPPED);
+
+    *locked(&h.fake.stop_delay) = Duration::from_secs(5);
+    assert_eq!(
+        h.server.put("m1", spec(false)).unwrap().state,
+        STATE_STOPPING
+    );
+    h.server.put("m1", spec(true)).unwrap();
+    h.server.put("m2", spec(true)).unwrap();
+    assert_eq!(h.settle("m2").await.state, STATE_RUNNING);
+    *locked(&claim) = filled(95);
+
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.reason, REASON_STORAGE_FULL, "{woken:?}");
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+}
+
 // TEST_SCENARIO: a guest whose writes fail on a full claim makes its boot fail with nothing typed in the error, so a failed boot on a critical claim is reported as the owner's storage being full, with the console it left, rather than as a boot to retry.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_boot_that_fails_on_a_critical_claim_reports_full_storage() {

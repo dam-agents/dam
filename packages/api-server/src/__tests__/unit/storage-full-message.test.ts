@@ -18,11 +18,13 @@ describe("storageFullMessage", () => {
     expect(msg).not.toContain("failing to write");
   });
 
-  // TEST_SCENARIO: At 95% starts are refused too, except one while none is running, which is the owner's way in to clear caches.
+  // TEST_SCENARIO: At 95% starts are refused too, but one while none is running or starting, which is the owner's way in to clear caches.
   it("says stopped agents can't start once storage is nearly full, but one while none runs", () => {
     const msg = storageFullMessage(at(95));
     expect(msg).toContain("can't be started");
-    expect(msg).toContain("except one while none is running");
+    expect(msg).toContain(
+      "while none is running or starting you can start one",
+    );
     expect(msg).not.toContain("can still be started");
   });
 
