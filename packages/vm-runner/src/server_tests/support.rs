@@ -262,7 +262,7 @@ impl Runtime for Fake {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a crane that answers the two questions the runner asks — what an image says to run, and what its filesystem holds — and logs each call, so a test can count fetches. A fake that answered only one would let a change that stopped asking the other pass. It reads its own directory from `$0` once instead of forking `dirname` at each use: a resolve runs it four times, a stress run resolves one image per test, and the runner always runs it by the absolute path it was given.
+// UNIT_BOUNDARY_DESCRIPTION: a crane that answers the questions the runner asks — what an image says to run, what its layers weigh, and what its filesystem holds — and logs each call, so a test can count fetches. A fake that answered only some would let a change that stopped asking one pass. Its manifest names one layer of a single byte, so an image is sized rather than one of unknown size, which a cache with a budget of a few bytes refuses before it fetches anything. It reads its own directory from `$0` once instead of forking `dirname` at each use: a resolve runs it four times, a stress run resolves one image per test, and the runner always runs it by the absolute path it was given.
 const FAKE_CRANE: &str = r#"#!/bin/sh
 here=${0%/*}
 echo "$@" >> "$here/crane.log"
@@ -274,6 +274,10 @@ if [ "$1" = digest ]; then
 fi
 if [ "$1" = config ]; then
   printf '{"config":{"Entrypoint":["/entry"],"Cmd":["serve"],"Env":["PATH=/bin","A=image"],"WorkingDir":"/app"}}'
+  exit 0
+fi
+if [ "$1" = manifest ]; then
+  printf '{"layers":[{"size":1}]}'
   exit 0
 fi
 d=$(mktemp -d); echo rootfs > "$d/hello"; tar -cf - -C "$d" .; rm -rf "$d"
