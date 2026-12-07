@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { displayLabel, resolveGitHubIdentity } from "./github-identity.js";
+import { outboundFetch } from "./outbound-fetch.js";
 
 const LOOKUP_TIMEOUT_MS = 10_000;
 
@@ -36,7 +37,7 @@ export async function getJson(
   method: "GET" | "POST" = "GET",
   signal: AbortSignal = AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
 ): Promise<unknown> {
-  const res = await fetch(url, {
+  const res = await outboundFetch(url, {
     method,
     signal,
     headers: { Authorization: `Bearer ${accessToken}` },

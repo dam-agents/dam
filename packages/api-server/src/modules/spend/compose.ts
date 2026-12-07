@@ -24,6 +24,7 @@ import { createOtelPriceMetrics } from "./infrastructure/price-metrics.js";
 import {
   createModelInfoPriceFetch,
   hasPriceListing,
+  type PriceFetchImpl,
 } from "./infrastructure/model-info-prices.js";
 import { createProviderPriceStore } from "./infrastructure/provider-prices.js";
 import { createLivePriceBook } from "./infrastructure/price-book.js";
@@ -132,6 +133,7 @@ export function composeSpendSystem(deps: {
   sessions: SessionOwnership & SessionCategories;
   subAgents: SpawnedSubAgents;
   pricedConnections: PricedConnections;
+  fetchImpl: PriceFetchImpl;
 }): SpendSystem {
   const ledger = createSpendLedger(deps.db);
   const counters = createRedisDayCounters(deps.redis);
@@ -166,7 +168,7 @@ export function composeSpendSystem(deps: {
   });
   const prices = createPriceReader({
     connections: deps.pricedConnections,
-    fetch: createModelInfoPriceFetch(),
+    fetch: createModelInfoPriceFetch({ fetchImpl: deps.fetchImpl }),
     store: priceStore,
     operatorPrices: fixed.operatorPrices,
     metrics,

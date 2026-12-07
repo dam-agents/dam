@@ -1,3 +1,5 @@
+import { Agent as HttpAgent } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 import {
   HeadBucketCommand,
   ListBucketsCommand,
@@ -7,6 +9,11 @@ import type {
   S3CredentialProbe,
   S3CredentialProbeOutcome,
 } from "../domain/s3-credential-probe.js";
+import {
+  RefusedTarget,
+  connectLookup,
+  refusedTargetReason,
+} from "./refused-target.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -28,6 +35,9 @@ interface SdkError {
 }
 
 function classify(err: unknown): S3CredentialProbeOutcome {
+  if (err instanceof RefusedTarget) {
+    return { ok: false, reason: "unreachable", detail: err.message };
+  }
   const e = (err ?? {}) as SdkError;
   const name = e.name ?? "Error";
   const status = e.$metadata?.httpStatusCode;
@@ -53,7 +63,35 @@ export function createS3CredentialProbe(
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return {
     async probe(input) {
+      let target: URL;
+      try {
+        target = new URL(input.endpoint);
+      } catch (err) {
+        return classify(err);
+      }
+      if (target.username !== "" || target.password !== "") {
+        return {
+          ok: false,
+          reason: "unreachable",
+          detail:
+            "the address carries a credential, which the platform does not send",
+        };
+      }
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const refused = await refusedTargetReason(target.hostname, deadline);
+      if (refused !== null) {
+        return { ok: false, reason: "unreachable", detail: refused };
+      }
+      const httpAgent = new HttpAgent({
+        keepAlive: false,
+        lookup: connectLookup,
+      });
+      const httpsAgent = new HttpsAgent({
+        keepAlive: false,
+        lookup: connectLookup,
+      });
       const client = new S3Client({
+        defaultsMode: "standard",
         endpoint: input.endpoint,
         region: input.region,
         forcePathStyle: true,
@@ -67,19 +105,27 @@ export function createS3CredentialProbe(
         requestHandler: {
           connectionTimeout: timeoutMs,
           requestTimeout: timeoutMs,
+          httpAgent,
+          httpsAgent,
         },
       });
       try {
         if (input.bucket) {
-          await client.send(new HeadBucketCommand({ Bucket: input.bucket }));
+          await client.send(new HeadBucketCommand({ Bucket: input.bucket }), {
+            abortSignal: deadline,
+          });
         } else {
-          await client.send(new ListBucketsCommand({}));
+          await client.send(new ListBucketsCommand({}), {
+            abortSignal: deadline,
+          });
         }
         return { ok: true };
       } catch (err) {
         return classify(err);
       } finally {
         client.destroy();
+        httpAgent.destroy();
+        httpsAgent.destroy();
       }
     },
   };

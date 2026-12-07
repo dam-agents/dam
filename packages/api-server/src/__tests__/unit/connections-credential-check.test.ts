@@ -80,6 +80,7 @@ function makeService(initial: CredentialProbeOutcome) {
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     providerKeyProbe: {
       probe: async (templateId) =>

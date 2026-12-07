@@ -6,6 +6,7 @@ import type {
   GitHubUserTokenProbe,
 } from "api-server-api";
 import { OAuthTokenEndpointError } from "./oauth-engine.js";
+import { outboundFetch } from "./outbound-fetch.js";
 import { displayLabel } from "./github-identity.js";
 
 export interface GitHubAppTokenSet {
@@ -235,7 +236,7 @@ export function createGitHubAppEngine(
   opts?: CreateGitHubAppEngineOptions,
 ): GitHubAppEngine {
   const now = opts?.now ?? (() => Date.now());
-  const fetchImpl = opts?.fetchImpl ?? fetch;
+  const fetchImpl = opts?.fetchImpl ?? outboundFetch;
   const userAgent = opts?.userAgent ?? "dam-agent-platform";
 
   function signAppJwt(
@@ -294,6 +295,7 @@ export function createGitHubAppEngine(
     const res = await reachGitHub(apiBaseUrl, () =>
       fetchImpl(url, {
         method: "POST",
+        redirect: "error",
         headers: {
           Authorization: `Bearer ${jwt}`,
           Accept: "application/vnd.github+json",
@@ -392,6 +394,7 @@ export function createGitHubAppEngine(
       try {
         await fetchImpl(`${opts.base}/installation/token`, {
           method: "DELETE",
+          redirect: "error",
           headers: asInstallation,
         });
       } catch {}
@@ -461,7 +464,11 @@ export function createGitHubAppEngine(
     try {
       const res = await fetchImpl(
         `${apiBaseUrl.replace(/\/+$/, "")}/installation/token`,
-        { method: "DELETE", headers: githubHeaders(`Bearer ${accessToken}`) },
+        {
+          method: "DELETE",
+          redirect: "error",
+          headers: githubHeaders(`Bearer ${accessToken}`),
+        },
       );
       await res.body?.cancel();
     } catch {}

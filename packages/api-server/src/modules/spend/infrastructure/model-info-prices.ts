@@ -23,6 +23,11 @@ export type FetchedPrices =
 
 export type PriceFetch = (source: PriceSource) => Promise<FetchedPrices>;
 
+export type PriceFetchImpl = (
+  url: string | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
 export function hasPriceListing(provider: string): boolean {
   return priceListingForTemplate(provider) !== null;
 }
@@ -35,11 +40,16 @@ export function hasPriceListing(provider: string): boolean {
  * settings, so neither reaches a row or a log line.
  */
 export function createModelInfoPriceFetch(
-  deps: { discover?: ModelDiscovery } = {},
+  deps:
+    | { discover: ModelDiscovery; fetchImpl?: never }
+    | { fetchImpl: PriceFetchImpl; discover?: never },
 ): PriceFetch {
   const discover =
     deps.discover ??
-    createModelDiscovery({ log: (message) => getLogger().info(message) });
+    createModelDiscovery({
+      log: (message) => getLogger().info(message),
+      fetchImpl: deps.fetchImpl,
+    });
   return async (source) => {
     const listing = priceListingForTemplate(source.provider);
     const credential = listing ? await source.credential() : null;

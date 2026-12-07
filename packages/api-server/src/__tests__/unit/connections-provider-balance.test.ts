@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   bobBalance,
   liteLlmBalance,
 } from "../../modules/connections/domain/provider-balance.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import { createProviderBalanceSource } from "../../modules/connections/infrastructure/provider-balance-source.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 
 /**
  * TEST_OVERVIEW: the Providers page shows how much of a provider's budget the
@@ -68,16 +70,18 @@ describe("provider balance", () => {
 
 describe("provider balance source", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   it.each([401, 403])(
     "shows no balance when Bob refuses the key with %i",
     async (status) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => new Response("", { status })),
-      );
+      configureOutboundTargets({
+        allowPrivateTargets: false,
+        resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+      });
+      configureOutboundTransport(async () => new Response("", { status }));
 
       await expect(
         createProviderBalanceSource().lookup(

@@ -47,10 +47,7 @@ import {
 } from "api-server-api";
 import type { SecretStore } from "../../secret-store/index.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
-import {
-  createProviderModelCatalog,
-  type ProviderModelCatalog,
-} from "./provider-model-catalog.js";
+import type { ProviderModelCatalog } from "./provider-model-catalog.js";
 import type {
   ConnectionTemplate,
   ConnectionTemplateRegistry,
@@ -343,7 +340,7 @@ export function createConnectionsService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP server, with the credential the service hands over; the service stores what it returns on the Connection. */
   mcpToolLister: McpToolLister;
   harnesses: Pick<HarnessCatalog, "default" | "harnesses">;
-  providerModelCatalog?: ProviderModelCatalog;
+  providerModelCatalog: ProviderModelCatalog;
   /* UNIT_BOUNDARY_DESCRIPTION: the Connection a plain create grants from the owner's default for new agents, and the harness that default boots the agent on, in place of the default harness's provider order; null while that default names none the owner holds. */
   newAgentProvider?: () => Promise<{
     connectionId: string;
@@ -356,11 +353,6 @@ export function createConnectionsService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
-  let catalog: ProviderModelCatalog | undefined;
-  const providerModelCatalog = () =>
-    (catalog ??=
-      deps.providerModelCatalog ??
-      createProviderModelCatalog({ secretStore: deps.secretStore }));
   const maxSharedKbConnections =
     deps.maxSharedKbConnections ?? MAX_SHARED_KB_CONNECTIONS_PER_OWNER;
   const toolList = createMcpToolList({
@@ -2790,7 +2782,7 @@ export function createConnectionsService(deps: {
                 (g) => g.connectionId,
               ),
             );
-      return providerModelCatalog().read(
+      return deps.providerModelCatalog.read(
         granted ? owned.filter((c) => granted.has(c.id)) : owned,
         deps.harnesses,
       );

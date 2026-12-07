@@ -458,6 +458,7 @@ import {
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
+import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
 import { SECRET_REQUEST_TTL_MS } from "./modules/connections/services/secret-requests.js";
 import { startAttachFirstProviderSaga } from "./modules/connections/sagas/attach-first-provider.js";
@@ -1931,6 +1932,7 @@ export async function bootstrap() {
     sessions: sessionDirectory,
     subAgents: createSpawnSessionsAdapter(db),
     pricedConnections: createPricedConnections({ db, secretStore }),
+    fetchImpl: outboundFetch,
   });
   await periodicJobs.register("spend-provider-prices", 60 * 60_000, () =>
     spend.readAllPrices(),

@@ -267,7 +267,7 @@ function modelIdOf(
 
 export function createModelDiscovery(deps: {
   log: (msg: string) => void;
-  fetchImpl?: typeof globalThis.fetch;
+  fetchImpl?: (url: string | URL, init?: RequestInit) => Promise<Response>;
 }): ModelDiscovery {
   const doFetch = deps.fetchImpl ?? globalThis.fetch;
 
