@@ -186,7 +186,6 @@ export const skillsRouter = t.router({
     .output(z.array(localSkillSchema))
     .mutation(({ ctx, input }) => ctx.skills.deleteLocal(input)),
 
-
   readLocal: actsOnAgent({
     needs: "skills:read",
     input: skillReadLocalInputSchema,

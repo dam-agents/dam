@@ -26,7 +26,6 @@ export const harnessConfigRouter = t.router({
       return ctx.harnessConfig.status(input.agentId);
     }),
 
-
   snapshot: actsOnAgent({
     needs: "settings:read",
     input: harnessConfigSnapshotInputSchema,

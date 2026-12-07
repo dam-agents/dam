@@ -165,7 +165,6 @@ export const agentsRouter = t.router({
     target: (input) => agentTarget(input.id),
   }).mutation(({ ctx, input }) => updated(ctx, input)),
 
-
   setCredentialInjection: actsOnAgent({
     needs: "credentialInjection:manage",
     input: agentSetCredentialInjectionInputSchema,
