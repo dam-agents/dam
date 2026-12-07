@@ -68,12 +68,14 @@ export const artifactLibraryRouter = t.router({
     permission: "artifacts:manage",
     input: artifactCreateInputSchema,
     agent: (input) => agentRef(input.agentId),
-  }).mutation(({ ctx, input: { agentId, ...rest } }) =>
-    ctx.artifactLibrary.create(rest, {
-      author: actingAgentOf(ctx.access) ? "agent" : "user",
-      ...(agentId === undefined ? {} : { agentId }),
-    }),
-  ),
+  }).mutation(({ ctx, input: { agentId, ...rest } }) => {
+    const acting = actingAgentOf(ctx.access);
+    const owningAgent = agentId ?? acting;
+    return ctx.artifactLibrary.create(rest, {
+      author: acting === undefined ? "user" : "agent",
+      ...(owningAgent === undefined ? {} : { agentId: owningAgent }),
+    });
+  }),
 
   update: onAgent({
     permission: "artifacts:manage",

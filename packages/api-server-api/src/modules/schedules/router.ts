@@ -17,8 +17,17 @@ import {
   scheduleUpdateOnceInputSchema,
   scheduleUpdateRRuleInputSchema,
 } from "./schemas.js";
-import type { AgentRef } from "../access/targets.js";
-import type { OnceSessionChoice, Schedule, ScheduleSpecOnce } from "./types.js";
+import {
+  actingAgentOf,
+  type AgentRef,
+  type RequestAccess,
+} from "../access/targets.js";
+import type {
+  OnceSessionChoice,
+  Schedule,
+  ScheduleCreator,
+  ScheduleSpecOnce,
+} from "./types.js";
 
 function onceSessionChoice(spec: ScheduleSpecOnce): OnceSessionChoice {
   return spec.origin?.mode ?? "fresh";
@@ -80,6 +89,11 @@ function toView(sched: Schedule) {
   }
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: who a new schedule is made by. An Agent's key makes an agent's schedule, which the service holds to the Agent's limits; anyone else makes a user's. */
+function creatorOf(access: RequestAccess): ScheduleCreator {
+  return actingAgentOf(access) === undefined ? "user" : "agent";
+}
+
 function scheduleTarget(scheduleIds: readonly string[]): AgentRef {
   return { kind: "schedules", scheduleIds };
 }
@@ -116,7 +130,7 @@ export const schedulesRouter = t.router({
     input: scheduleCreateCronInputSchema,
     agent: (input) => agentRef(input.agentId),
   }).mutation(async ({ ctx, input }) => {
-    const sched = await ctx.schedules.createCron(input);
+    const sched = await ctx.schedules.createCron(input, creatorOf(ctx.access));
     return toView(sched);
   }),
 
@@ -135,7 +149,7 @@ export const schedulesRouter = t.router({
     input: scheduleCreateRRuleInputSchema,
     agent: (input) => agentRef(input.agentId),
   }).mutation(async ({ ctx, input }) => {
-    const sched = await ctx.schedules.createRRule(input);
+    const sched = await ctx.schedules.createRRule(input, creatorOf(ctx.access));
     return toView(sched);
   }),
 
@@ -154,7 +168,7 @@ export const schedulesRouter = t.router({
     input: scheduleCreateOnceInputSchema,
     agent: (input) => agentRef(input.agentId),
   }).mutation(async ({ ctx, input }) => {
-    const sched = await ctx.schedules.createOnce(input);
+    const sched = await ctx.schedules.createOnce(input, creatorOf(ctx.access));
     return toView(sched);
   }),
 
