@@ -178,6 +178,7 @@ function makeRepoFake(initial: Connection) {
       rows.delete(id);
     },
     grant: async () => {},
+    grantSet: async () => {},
     revoke: async () => {},
     setPreferred: async () => {},
     listAgentGrants: async () => [],
