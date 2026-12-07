@@ -226,4 +226,25 @@ describe("discoverMcpAuth", () => {
 
     expect(meta?.scopes).toBeUndefined();
   });
+
+  // TEST_SCENARIO: an MCP URL carrying embedded user info is refused before deriving well-known candidate URLs, so nothing is fetched and no credential leaks into the error.
+  it("refuses an MCP URL with embedded user info before fetching", async () => {
+    const { impl, urls } = fetchStub({
+      "https://mcp.example.com/.well-known/oauth-protected-resource/mcp": {
+        authorization_servers: [AS],
+      },
+      [`${AS}/.well-known/oauth-authorization-server`]: AS_METADATA,
+    });
+
+    const failure = await discoverMcpAuth(
+      new URL("https://user:secret-pass@mcp.example.com/mcp"),
+      impl,
+    ).catch((err: Error) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/embedded credentials/i);
+    expect((failure as Error).message).not.toContain("secret-pass");
+    expect((failure as Error).message).not.toContain("user:");
+    expect(urls).toEqual([]);
+  });
 });

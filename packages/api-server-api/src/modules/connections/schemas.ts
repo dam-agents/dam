@@ -24,12 +24,25 @@ export const connectionHostSchema = z
     }
   }, "host must be a DNS hostname or a *.wildcard such as *.example.com, optionally with https:// and a port");
 
+const hasUrlCredentials = (raw: string): boolean => {
+  try {
+    const url = new URL(raw);
+    return url.username !== "" || url.password !== "";
+  } catch {
+    return false;
+  }
+};
+
 const connectionUrlSchema = z
   .string()
   .url()
   .refine(
     (url) => URL.canParse(url) && isGatewayHostname(new URL(url).hostname),
     "URL host must be a DNS hostname",
+  )
+  .refine(
+    (url) => !hasUrlCredentials(url),
+    "URL must not contain embedded credentials",
   );
 
 export const connectionHeaderNameSchema = z
@@ -97,7 +110,13 @@ export const connectionStartOAuthInputSchema = z.object({
 });
 
 export const connectionDiscoverMcpInputSchema = z.object({
-  url: z.string().url(),
+  url: z
+    .string()
+    .url()
+    .refine(
+      (url) => !hasUrlCredentials(url),
+      "URL must not contain embedded credentials",
+    ),
 });
 
 export const connectionProbeClusterCaInputSchema = z.object({

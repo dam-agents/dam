@@ -641,6 +641,21 @@ describe("discoverMcp", () => {
       auth: "none",
     });
   });
+
+  // TEST_SCENARIO: an MCP URL carrying embedded credentials is refused by discoverMcp before any request is made, without echoing the credential.
+  it("refuses a credential-bearing URL without calling the server", async () => {
+    const { calls } = mcpServer({ cimd: true });
+
+    const failure = await service()
+      .discoverMcp({ url: "https://user:secret-pass@mcp.example.com/mcp" })
+      .catch((err: Error) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/embedded credentials/i);
+    expect((failure as Error).message).not.toContain("secret-pass");
+    expect((failure as Error).message).not.toContain("user:");
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("client ID metadata document route", () => {

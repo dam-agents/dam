@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
-import type { SecretRef } from "api-server-api";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Connection, SecretRef } from "api-server-api";
 import { buildConnection } from "../../modules/connections/domain/build-connection.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
+import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
+import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
+import type { SecretStore } from "../../modules/secret-store/index.js";
+import {
+  fakeMcpToolLister,
+  noConnectionsParent,
+  unused,
+} from "../helpers/connections-service.js";
 
 function mintRef(purpose: string): SecretRef {
   return { storeId: "k8s", path: `secret-${purpose}`, field: "" };
@@ -12,6 +22,16 @@ function mcpNoneTemplate() {
   if (!t) throw new Error("custom-mcp-none template missing from catalog");
   return t;
 }
+
+function mcpOAuthTemplate() {
+  const t = buildCatalog().find((t) => t.id === "custom-mcp-oauth");
+  if (!t) throw new Error("custom-mcp-oauth template missing from catalog");
+  return t;
+}
+
+afterEach(() => {
+  configureOutboundTransport();
+});
 
 describe("custom-mcp-none build", () => {
   it("without a header credential stays auth-less", async () => {
@@ -78,5 +98,150 @@ describe("custom-mcp-none build", () => {
     const secret = built.secrets.get("secret-connection:custom-mcp-none");
     expect(secret?.value).toBe("s3cret");
     expect(JSON.stringify(built.contributions)).not.toContain("s3cret");
+  });
+});
+
+describe("MCP URL credential rejection and redaction", () => {
+  // TEST_SCENARIO: a credential-bearing MCP URL is refused at create for both OAuth and auth-less custom MCP templates, before any network call or persistence, and the error never echoes the credential.
+  it.each(["custom-mcp-none", "custom-mcp-oauth"] as const)(
+    "refuses a credential-bearing MCP URL on %s create and stores nothing",
+    async (templateId) => {
+      const asked: string[] = [];
+      configureOutboundTransport(async (target) => {
+        asked.push(String(target));
+        return new Response("not found", { status: 404 });
+      });
+
+      const rows = new Map<string, Connection>();
+      const secrets = new Map<string, Record<string, string>>();
+      const svc = createConnectionsService({
+        parentOf: noConnectionsParent,
+        mcpToolLister: fakeMcpToolLister(),
+        harnesses: { default: "claude-code", harnesses: [] },
+        ownerId: "owner",
+        templates: createConnectionTemplateRegistry(buildCatalog()),
+        repo: unused<ConnectionsRepository>({
+          insert: async (c) => void rows.set(c.id, c),
+          get: async (id) => rows.get(id) ?? null,
+          listByOwner: async () => [...rows.values()],
+        }),
+        secretStore: unused<SecretStore>({
+          storeId: "test",
+          mintRef: (meta) => ({
+            storeId: "test",
+            path: meta.purpose,
+            field: "",
+          }),
+          put: async (ref, fields) => void secrets.set(ref.path, fields),
+        }),
+        fanOut: unused(),
+        oauthFlow: unused(),
+        oauthEngine: unused(),
+        githubAppEngine: unused(),
+        s3CredentialProbe: unused(),
+        providerBalance: unused(),
+        credentialProbe: unused(),
+        providerKeyProbe: unused(),
+        oauthCallbackUrl: "https://platform.example.com/api/oauth/callback",
+        brandName: "Test",
+        connectionLock: (_key, fn) => fn(),
+        isOwnedAgent: async () => true,
+        resolveKbShare: unused(),
+      });
+
+      const url = "https://mcp-user:mcp-secret-pw@mcp.example.com/mcp";
+      const input =
+        templateId === "custom-mcp-none"
+          ? {
+              templateId,
+              authKind: "none" as const,
+              name: "bad-mcp",
+              url,
+            }
+          : {
+              templateId,
+              authKind: "oauth" as const,
+              name: "bad-mcp",
+              url,
+            };
+
+      const failure = await svc
+        .createFromTemplate(input)
+        .catch((err: Error) => err);
+
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toMatch(/embedded credentials/i);
+      expect((failure as Error).message).not.toContain("mcp-secret-pw");
+      expect((failure as Error).message).not.toContain("mcp-user");
+      expect(rows.size).toBe(0);
+      expect(secrets.size).toBe(0);
+      expect(asked).toEqual([]);
+    },
+  );
+
+  // TEST_SCENARIO: a failure during OAuth MCP discovery or client-source lookup redacts the URL to its origin and path so no query or credential ever appears in the error message.
+  it("redacts the MCP URL on discovery and client-source failure paths", async () => {
+    configureOutboundTransport(
+      async () => new Response("not found", { status: 404 }),
+    );
+    const noMeta = await buildConnection(
+      mcpOAuthTemplate(),
+      {
+        templateId: "custom-mcp-oauth",
+        authKind: "oauth",
+        name: "missing-meta",
+        url: "https://mcp.example.com/mcp?api_key=secret-query-marker",
+      },
+      mintRef,
+      "https://platform.example.com/api/oauth/callback",
+      "Test",
+    ).catch((err: Error) => err);
+
+    expect(noMeta).toBeInstanceOf(Error);
+    expect((noMeta as Error).message).toContain("https://mcp.example.com/mcp");
+    expect((noMeta as Error).message).not.toContain("secret-query-marker");
+
+    configureOutboundTransport(async (target) => {
+      const href = String(target);
+      if (
+        href ===
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+      ) {
+        return Response.json({
+          authorization_servers: ["https://auth.example.com"],
+        });
+      }
+      if (
+        href ===
+        "https://auth.example.com/.well-known/oauth-authorization-server"
+      ) {
+        return Response.json({
+          authorization_endpoint: "https://auth.example.com/authorize",
+          token_endpoint: "https://auth.example.com/token",
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const noClientSource = await buildConnection(
+      mcpOAuthTemplate(),
+      {
+        templateId: "custom-mcp-oauth",
+        authKind: "oauth",
+        name: "no-dcr",
+        url: "https://mcp.example.com/mcp?api_key=secret-query-marker",
+      },
+      mintRef,
+      "https://platform.example.com/api/oauth/callback",
+      "Test",
+    ).catch((err: Error) => err);
+
+    expect(noClientSource).toBeInstanceOf(Error);
+    expect((noClientSource as Error).message).toContain(
+      "https://mcp.example.com/mcp",
+    );
+    expect((noClientSource as Error).message).not.toContain(
+      "secret-query-marker",
+    );
   });
 });

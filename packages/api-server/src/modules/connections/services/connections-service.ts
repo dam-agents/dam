@@ -3725,8 +3725,15 @@ export function createConnectionsService(deps: {
     },
 
     async discoverMcp(input): Promise<{ auth: "oauth" | "none" }> {
+      const url = new URL(input.url);
+      if (url.username !== "" || url.password !== "") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "MCP URL must not contain embedded credentials",
+        });
+      }
       try {
-        const meta = await discoverMcpAuth(new URL(input.url));
+        const meta = await discoverMcpAuth(url);
         return {
           auth:
             meta && oauthClientSource(meta, deps.oauthCallbackUrl)

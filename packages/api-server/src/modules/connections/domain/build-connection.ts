@@ -329,9 +329,14 @@ async function buildOAuthDcr(
     );
   }
   const url = new URL(mcpUrl);
+  if (url.username !== "" || url.password !== "") {
+    throw new Error("MCP URL must not contain embedded credentials");
+  }
   const meta = await discoverMcpAuth(url);
   if (!meta) {
-    throw new Error(`No OAuth discovery metadata at ${mcpUrl}`);
+    throw new Error(
+      `No OAuth discovery metadata at ${withoutCredentials(mcpUrl)}`,
+    );
   }
 
   let clientId: string;
@@ -343,7 +348,7 @@ async function buildOAuthDcr(
     const source = oauthClientSource(meta, oauthCallbackUrl);
     if (!source) {
       throw new Error(
-        `MCP server at ${mcpUrl} supports neither dynamic client registration nor client ID metadata documents — enter a client ID registered with its authorization server`,
+        `MCP server at ${withoutCredentials(mcpUrl)} supports neither dynamic client registration nor client ID metadata documents — enter a client ID registered with its authorization server`,
       );
     }
     if (source.kind === "metadata-document") {
@@ -405,7 +410,9 @@ async function buildOAuthDcr(
 function withoutCredentials(raw: string): string {
   try {
     const url = new URL(raw);
-    return `${url.origin}${url.pathname}`;
+    return url.origin !== "null"
+      ? `${url.origin}${url.pathname}`
+      : "the address as given";
   } catch {
     return "the address as given";
   }
@@ -449,7 +456,7 @@ async function buildClientCredentials(
     !issuerMeta.grantTypesSupported.includes("client_credentials")
   ) {
     throw new Error(
-      `The authorization server at ${issuerUrl} does not support the client_credentials grant`,
+      `The authorization server at ${withoutCredentials(issuerUrl)} does not support the client_credentials grant`,
     );
   }
   const clientId = input.clientId;
@@ -948,6 +955,9 @@ function buildNone(
 
   if (input.url) {
     const url = new URL(input.url);
+    if (url.username !== "" || url.password !== "") {
+      throw new Error("MCP URL must not contain embedded credentials");
+    }
     contributions.push({
       kind: "egress-allow",
       host: url.hostname,

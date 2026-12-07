@@ -41,6 +41,9 @@ export async function discoverMcpAuth(
   mcpUrl: URL,
   fetchImpl: OutboundFetch = outboundFetch,
 ): Promise<DiscoveredMcpAuth | null> {
+  if (mcpUrl.username !== "" || mcpUrl.password !== "") {
+    throw new Error("MCP URL must not contain embedded credentials");
+  }
   const base = `${mcpUrl.protocol}//${mcpUrl.host}`;
   const expectedResource = canonicalResource(mcpUrl);
 
