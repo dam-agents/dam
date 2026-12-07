@@ -77,7 +77,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "platform.controller.db.password.secretName" . }}
+                  name: {{ include "platform.db.passwordSecretName" (dict "root" . "password" .Values.controller.db.password "secretName" (include "platform.apiserver.secrets.fullname" .)) }}
                   key: POSTGRES_CONTROLLER_PASSWORD
             - name: PLATFORM_DATABASE_URL
               value: {{ include "platform.controller.postgres.dsn" . | quote }}

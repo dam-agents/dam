@@ -8,19 +8,14 @@
   takes the fresh path — that's fine, it's a render-time tool.
 */}}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace $authSecretName }}
-{{- $password := "" }}
-{{- if and $existing $existing.data $existing.data.password }}
-  {{- $password = index $existing.data "password" | b64dec }}
-  {{- /* The config file below takes the password as one double-quoted token, and
-         neither the server nor the client escapes anything else. */ -}}
-  {{- if not (regexMatch "^[[:print:]]*$" $password) }}
-    {{- fail "the Redis auth Secret holds a password that is not printable ASCII, which this chart cannot write into the server's config file. Delete the Secret to have the chart generate one, or set a printable one." }}
-  {{- end }}
-  {{- if or (contains "\"" $password) (contains "\\" $password) }}
-    {{- fail "the Redis auth Secret holds a password with a double quote or a backslash, which this chart cannot quote in the server's config file. Delete the Secret to have the chart generate one, or set one without either." }}
-  {{- end }}
-{{- else }}
-  {{- $password = randAlphaNum 32 }}
+{{- $password := include "platform.secret.persistedValue" (dict "existing" $existing "key" "password" "len" 32 "allowAbsentData" true) }}
+{{- /* The config file below takes the password as one double-quoted token, and
+       neither the server nor the client escapes anything else. */ -}}
+{{- if not (regexMatch "^[[:print:]]*$" $password) }}
+  {{- fail "the Redis auth Secret holds a password that is not printable ASCII, which this chart cannot write into the server's config file. Delete the Secret to have the chart generate one, or set a printable one." }}
+{{- end }}
+{{- if or (contains "\"" $password) (contains "\\" $password) }}
+  {{- fail "the Redis auth Secret holds a password with a double quote or a backslash, which this chart cannot quote in the server's config file. Delete the Secret to have the chart generate one, or set one without either." }}
 {{- end }}
 ---
 apiVersion: v1

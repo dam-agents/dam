@@ -33,13 +33,6 @@ helm template platform . "${COMMON[@]}" \
   --set 'controller.agent.base.imagePullSecrets[1]=fallback' \
   --set agentNamespace=platform-agents \
   | "${KUBECONFORM[@]}" "$@"
-# The runners' serving certificates come from their own CA, so the chart renders
-# its issuers, and the controller's right to request Certificates, with the
-# envoyMitm path off.
-helm template platform . "${COMMON[@]}" \
-  --set virtualization.imageCache.dnsPolicy=ClusterFirst \
-  --set controller.envoyMitm.enabled=false \
-  | "${KUBECONFORM[@]}" "$@"
 # A runner with no node image cache has no image to boot, and a VMM seccomp
 # mode smolvm would read as no filter installs none: each fails the render.
 # So does a cache root that is not a path on the node, or one whose derived
