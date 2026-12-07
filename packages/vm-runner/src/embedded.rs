@@ -1554,7 +1554,7 @@ mod tests {
         assert!(!vm_data_dir("m1").join("storage.qcow2").exists());
     }
 
-    // TEST_SCENARIO: smolvm formats a storage disk that lacks its format marker by copying its template over it, and a first boot whose resize failed leaves the marker unwritten, as a Mac without resize2fs does for every disk below the template's size. A start of this runner does not format a storage disk at all, and a start of an earlier image still does, so a machine whose disk already holds a filesystem, and no marker, is started here: after the runner has prepared it, that format must leave the agent's home on it, and leave a fresh machine's disk, which the create made btrfs, btrfs.
+    // TEST_SCENARIO: smolvm formats a storage disk that lacks its format marker by copying its template over it, and a start of an earlier runner image runs that format on every start. This runner's create writes the marker, so a machine whose marker went missing is prepared here: the runner must put the marker back before an earlier image's format runs, so that format leaves the agent's home on the disk, and leaves a fresh machine's disk, which the create made btrfs, btrfs.
     #[test]
     fn a_start_never_copies_the_template_over_a_disk_that_holds_a_filesystem() {
         use std::os::unix::fs::FileExt;
@@ -1606,7 +1606,13 @@ mod tests {
         fs::create_dir_all(&proc_root).unwrap();
 
         for id in ["used", "fresh"] {
+            let marker = storage_disk_path(id).with_extension("formatted");
+            fs::remove_file(&marker).unwrap();
             clear_for_start(id, &proc_root, &vm_data_dir(id), Vec::new(), VMM_EXIT_WAIT).unwrap();
+            assert!(
+                marker.exists(),
+                "the runner must put back the marker an earlier image's format reads"
+            );
             StorageDisk::open_or_create_at(&storage_disk_path(id), 20)
                 .unwrap()
                 .ensure_formatted()

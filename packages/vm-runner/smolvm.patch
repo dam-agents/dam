@@ -54,7 +54,7 @@ index f8a8a68..2c7630c 100644
          argv.push(std::ptr::null());
  
 diff --git i/src/agent/manager.rs w/src/agent/manager.rs
-index bf5b27c..3d4eac8 100644
+index bf5b27c..11ab2c1 100644
 --- i/src/agent/manager.rs
 +++ w/src/agent/manager.rs
 @@ -183,6 +183,9 @@ fn open_overlay_disk_for_manager(
@@ -67,7 +67,7 @@ index bf5b27c..3d4eac8 100644
      match (format, access) {
          (DiskFormat::Qcow2, _) => OverlayDisk::open_existing_with_format(path, format),
          (DiskFormat::Raw, DiskAccess::Observe) if path.exists() => {
-@@ -2255,6 +2258,17 @@ fn console_tail(console: &str, max: usize) -> String {
+@@ -2255,6 +2258,34 @@ fn console_tail(console: &str, max: usize) -> String {
          .to_string()
  }
  
@@ -82,10 +82,27 @@ index bf5b27c..3d4eac8 100644
 +    );
 +}
 +
++/// UNIT_BOUNDARY_DESCRIPTION: formats the disks a launch boots from: the overlay disk an attached embedder made, and never the storage disk, which an embedder formats when it creates the machine. A format here would rewrite the whole disk with smolvm's template whenever the marker lookup missed, over the home it holds, so a storage disk is left as it is, and one that is absent is not made. A format that fails is a warning, since the boot that follows is what decides.
++fn format_launch_disks(
++    storage_disk: &StorageDisk,
++    overlay_disk: &OverlayDisk,
++    attach_overlay: bool,
++) {
++    if !storage_disk.exists() || !attach_overlay {
++        return;
++    }
++    if let Err(e) = overlay_disk.ensure_formatted() {
++        tracing::warn!(
++            error = %e,
++            "failed to pre-format overlay disk on host"
++        );
++    }
++}
++
  impl AgentManager {
      /// Create a new agent manager with explicit paths (low-level).
      ///
-@@ -3760,7 +3774,9 @@ impl AgentManager {
+@@ -3760,7 +3791,9 @@ impl AgentManager {
          // A manager opened to observe a never-started machine has no disks to
          // boot from; creating them here would be creating them at a guessed
          // size. Launches go through a manager opened with the machine's sizes.
@@ -96,7 +113,7 @@ index bf5b27c..3d4eac8 100644
              let mut inner = self.inner.lock();
              inner.state = AgentState::Stopped;
              return Err(Error::agent(
-@@ -3782,28 +3798,17 @@ impl AgentManager {
+@@ -3782,29 +3815,7 @@ impl AgentManager {
              ));
          }
  
@@ -122,21 +139,12 @@ index bf5b27c..3d4eac8 100644
 -                    );
 -                }
 -            });
-+        // A storage disk is the embedder's, formatted when the embedder creates
-+        // it and never at a start: smolvm formats by rewriting the whole disk
-+        // with its template whenever the marker lookup misses, over the home the
-+        // disk holds. A disk to boot is checked to exist above.
-+        if attach_overlay {
-+            if let Err(e) = self.overlay_disk.ensure_formatted() {
-+                tracing::warn!(
-+                    error = %e,
-+                    "failed to pre-format overlay disk on host"
-+                );
-+            }
-         }
+-        }
++        format_launch_disks(&self.storage_disk, &self.overlay_disk, attach_overlay);
  
          self.clear_previous_run_files();
-@@ -3861,6 +3866,14 @@ impl AgentManager {
+ 
+@@ -3861,6 +3872,14 @@ impl AgentManager {
          {
              tracing::warn!(pid, %error, "could not persist failed launch identity; retaining child handle");
          }
@@ -151,7 +159,7 @@ index bf5b27c..3d4eac8 100644
          process::stop_vm_process(pid, Duration::ZERO, process::VM_SIGKILL_TIMEOUT)?;
          if process::is_alive(pid) {
              return Err(Error::agent("abort launch", "VMM is still alive"));
-@@ -4909,6 +4922,9 @@ impl AgentManager {
+@@ -4909,6 +4928,9 @@ impl AgentManager {
              .map_err(|e| Error::agent("spawn boot subprocess", e.to_string()))?;
  
          let child_pid = child.id() as i32;
@@ -161,7 +169,7 @@ index bf5b27c..3d4eac8 100644
          #[cfg(target_os = "linux")]
          if let Some(uid) = launch_uid {
              process::record_vm_uid_launch(&registry, uid, child_pid);
-@@ -6380,6 +6396,18 @@ mod tests {
+@@ -6380,6 +6402,18 @@ mod tests {
          assert!(!super::branchable_from(&record, None));
      }
  
@@ -180,30 +188,17 @@ index bf5b27c..3d4eac8 100644
      #[test]
      fn egress_flow_summary_round_trips_through_its_file_and_goes_stale() {
          use super::*;
-@@ -6839,6 +6867,74 @@ mod tests {
+@@ -6839,6 +6873,63 @@ mod tests {
          assert_eq!(manager.inner.lock().state, AgentState::Stopped);
      }
  
-+    /// A launch formats the overlay disk it made itself, and never a storage
-+    /// disk: the embedder formats that one when it creates it. A disk whose
-+    /// format marker the lookup misses is therefore left with every byte on it,
-+    /// not rewritten from the disk template over the home it holds.
++    // TEST_SCENARIO: a launch formats the overlay disk an attached embedder made and never the storage disk, which its embedder formatted when it created the machine: a storage disk whose marker a lookup missed keeps every byte it holds, with and without an overlay attached, and an overlay is formatted only when it is attached. These are the test's own templates, so a format here cannot pass unnoticed on a host with neither its own template nor mkfs.ext4.
 +    #[test]
-+    fn a_launch_leaves_a_storage_disk_it_did_not_format_alone() {
++    fn a_launch_formats_only_the_overlay_disk_it_made() {
 +        use crate::storage::{DiskType, Overlay, Storage};
 +        use std::io::{Read, Write};
 +
-+        // A host that cannot launch a VM refuses every launch before it reaches
-+        // the disks, so there is nothing here to hold.
-+        #[cfg(target_os = "linux")]
-+        if crate::platform::linux::check_kvm_available().is_err() {
-+            return;
-+        }
-+
 +        let temp = tempfile::tempdir().unwrap();
-+        // The templates a format would reach for, so one cannot go unnoticed: a
-+        // host with neither its own template nor mkfs.ext4 would otherwise leave
-+        // the disk alone whatever this code does.
 +        let templates = temp.path().join("templates");
 +        std::fs::create_dir(&templates).unwrap();
 +        for name in [Storage::TEMPLATE_FILENAME, Overlay::TEMPLATE_FILENAME] {
@@ -212,44 +207,46 @@ index bf5b27c..3d4eac8 100644
 +        smolvm_pack::assets::add_template_root(templates);
 +
 +        let home = b"the agent's home, on a disk no marker names";
-+        let storage_path = temp.path().join("storage.raw");
-+        let storage = StorageDisk::open_or_create_at(&storage_path, 1).unwrap();
-+        std::fs::OpenOptions::new()
-+            .write(true)
-+            .open(&storage_path)
-+            .unwrap()
-+            .write_all(home)
-+            .unwrap();
-+        assert!(
-+            !storage_path.with_extension("formatted").exists(),
-+            "the marker the format lookup reads is missing"
-+        );
++        let read = |path: &Path, len: usize| {
++            let mut head = vec![0u8; len];
++            std::fs::File::open(path)
++                .unwrap()
++                .read_exact(&mut head)
++                .unwrap();
++            head
++        };
++        for attach_overlay in [false, true] {
++            let dir = temp.path().join(format!("launch-{attach_overlay}"));
++            std::fs::create_dir(&dir).unwrap();
++            let storage_path = dir.join("storage.raw");
++            let storage = StorageDisk::open_or_create_at(&storage_path, 1).unwrap();
++            std::fs::OpenOptions::new()
++                .write(true)
++                .open(&storage_path)
++                .unwrap()
++                .write_all(home)
++                .unwrap();
++            assert!(
++                !storage_path.with_extension("formatted").exists(),
++                "the marker the format lookup reads is missing"
++            );
++            let overlay_path = dir.join("overlay.raw");
++            let overlay = OverlayDisk::open_or_create_at(&overlay_path, 1).unwrap();
 +
-+        let overlay = OverlayDisk::open_or_create_at(&temp.path().join("overlay.raw"), 1).unwrap();
-+        let rootfs = temp.path().join("rootfs");
-+        std::fs::create_dir(&rootfs).unwrap();
-+        let mut manager = AgentManager::new(rootfs, storage, overlay).unwrap();
-+        manager.pid_file = temp.path().join("agent.pid");
-+        manager.vsock_socket = temp.path().join("agent.sock");
-+        manager.startup_error_log = temp.path().join("agent-startup-error.log");
-+        #[cfg(unix)]
-+        {
-+            manager.vm_lock = temp.path().join("vm.lock");
++            super::format_launch_disks(&storage, &overlay, attach_overlay);
++
++            assert_eq!(
++                read(&storage_path, home.len()),
++                &home[..],
++                "a launch must leave a storage disk it did not format as it found it"
++            );
++            let overlay_head = read(&overlay_path, 16);
++            let templated = overlay_head == *b"a disk template\0";
++            assert_eq!(
++                templated, attach_overlay,
++                "an overlay is formatted when it is attached, and only then"
++            );
 +        }
-+        manager
-+            .prepare_for_launch(&[], &[], VmResources::default())
-+            .unwrap();
-+
-+        let mut head = vec![0u8; home.len()];
-+        std::fs::File::open(&storage_path)
-+            .unwrap()
-+            .read_exact(&mut head)
-+            .unwrap();
-+        assert_eq!(
-+            &head[..],
-+            &home[..],
-+            "a launch must leave a storage disk it did not format as it found it"
-+        );
 +    }
 +
      #[test]
