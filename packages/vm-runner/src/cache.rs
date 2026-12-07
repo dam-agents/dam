@@ -213,7 +213,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a tree is weighed by the blocks its inodes take, not by the lengths its files claim: a filesystem allocates a whole block for a file smaller than one, so the blocks a tree takes exceed the bytes it holds and the cache's budget, ceiling and disk reserve all count the disk. The tree's own directory counts, since an empty one is not free, and a hardlinked file counts once however many names reach it while a symlink costs only itself, so the link points at a file outside the tree that the walk would otherwise add. The hardlinked file holds a block's worth of bytes, since a filesystem may keep a smaller one inside its inode and allocate nothing for it.
+    // TEST_SCENARIO: a tree is weighed by the blocks its inodes take, not by the lengths its files claim: a filesystem allocates a whole block for a file smaller than one, so the blocks a tree takes exceed the bytes it holds and the cache's budget, ceiling and disk reserve all count the disk. The tree's own directory counts, since an empty one is not free, and a hardlinked file counts once however many names reach it while a symlink costs only itself, so the link points at a file outside the tree that the walk would otherwise add. The hardlinked file holds more than a block's worth of bytes, so a filesystem that keeps small files inside their inodes still allocates for it, and a weight that counted lengths instead of blocks could not match it.
     #[test]
     fn a_tree_weighs_its_blocks_with_its_own_directory_and_a_hardlink_once() {
         let dir = TempDir::new("weigh");
@@ -223,7 +223,7 @@ mod tests {
         let subdir = tree.join("sub");
         fs::create_dir_all(&subdir).unwrap();
         let file = subdir.join("file");
-        fs::write(&file, vec![0u8; 8192]).unwrap();
+        fs::write(&file, vec![0u8; 8193]).unwrap();
         fs::hard_link(&file, subdir.join("link")).unwrap();
         let symlink = tree.join("symlink");
         std::os::unix::fs::symlink(&outside, &symlink).unwrap();

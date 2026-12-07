@@ -403,7 +403,7 @@ pub struct Space {
     pub inodes: Option<(u64, u64)>,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the snapshots a test has the filesystem report for one directory, in place of the kernel's answers: the first is answered until the test seeds a next one, so a test can change what a second read sees, and `reads` is how many were asked for. A directory nothing is seeded for is read from the kernel, so tests that seed share nothing. Nothing seeds one in production.
+// UNIT_BOUNDARY_DESCRIPTION: the snapshots a test has the filesystem report for one directory, in place of the kernel's answers: each read takes the next one and repeats the last, so a test can change what a later read sees, and `reads` is how many were asked for. A directory nothing is seeded for is read from the kernel, so tests that seed share nothing. Nothing seeds one in production.
 #[cfg(test)]
 static SEEDED: std::sync::Mutex<Option<Vec<Seeded>>> = std::sync::Mutex::new(None);
 

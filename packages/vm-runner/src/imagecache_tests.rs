@@ -935,8 +935,13 @@ fn a_scan_that_cannot_weigh_a_tree_refuses_admission_until_it_can() {
 
     let refused = cache.admit(UNPACK_MIN).map(drop).unwrap_err();
     assert!(
-        format!("{refused:#}").contains("weighing the trees"),
+        format!("{refused:#}").contains("could not weigh the trees"),
         "a tree the scan could not weigh was not what refused the fetch: {refused:#}"
+    );
+    assert_eq!(
+        failure_reason(&refused),
+        crate::api::REASON_CACHE_FULL,
+        "a node that could not weigh its trees was reported as a bad image: {refused:#}"
     );
     assert!(
         !locked(&cache.memory).measured,
@@ -1212,15 +1217,15 @@ fn a_fetch_short_of_inodes_is_refused_at_admission_too() {
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes waits for it rather than failing at once: it is refused only once nothing is being deleted, and it starts no eviction of its own. Nothing here waits on a clock: the deletion is still under way when the fetch is admitted, and the snapshot it is admitted on is the one seeded second, so a fetch that did not wait fails rather than passes slowly.
+// TEST_SCENARIO: a deletion already under way gives its inodes back, so a fetch refused for inodes asks the filesystem again instead of refusing at once, and starts no eviction of its own. The deletion is counted rather than weighed: a tree of directories and empty files weighs no blocks at all, so a pending-bytes figure of zero still has a deletion to wait for. Nothing here waits on a clock: the deletion is still under way when the fetch is admitted, and the second read, which the test seeded with the inodes the deletion gives back, is what admits it.
 #[test]
-fn an_inode_refusal_waits_out_a_deletion_in_progress() {
+fn an_inode_refusal_waits_out_a_deletion_that_frees_no_bytes() {
     let f = Fixture::new("inodes-wait", PUBLIC_CRANE);
     let cache = f.cache(|c| c.min_free_percent = 20);
     let short = statvfs_of(1 << 40, 1 << 40, Some((10, 1024)));
     let ample = statvfs_of(1 << 40, 1 << 40, Some((900, 1024)));
     fetch::seed_statvfs(cache.dir(), vec![short, ample]);
-    cache.reclaiming.store(1, Ordering::Relaxed);
+    cache.deletions.store(1, Ordering::Relaxed);
 
     let deadline = Instant::now() + RESOLVE_DEADLINE;
     let mut trim = Trim::default();
@@ -1242,7 +1247,7 @@ fn an_inode_refusal_waits_out_a_deletion_in_progress() {
     assert_eq!(locked(&cache.memory).in_flight, 0);
 }
 
-// TEST_SCENARIO: a fetch must leave a share of the filesystem's inodes free, and a filesystem that cannot be asked about its room cannot show the share is there: with `minFreePercent` set, the fetch is refused as out of capacity rather than admitted unchecked, and no reservation is taken. With no share to keep there is nothing to ask about, and the same cache admits the fetch, as it always did with the bytes unchecked.
+// TEST_SCENARIO: a fetch is admitted only while `minFreePercent` of the filesystem's inodes are free, and a filesystem that cannot be asked about its room cannot show that share is there at admission: the fetch is refused as out of capacity rather than admitted unchecked, and no reservation is taken. With no share to keep there is nothing to verify, and the same cache admits the fetch, as it always did with the bytes unchecked.
 #[test]
 fn a_fetch_is_refused_when_the_filesystem_cannot_be_asked() {
     let f = Fixture::new("unaskable", PUBLIC_CRANE);
@@ -1499,11 +1504,17 @@ fn make_room_takes_no_target_from_a_scan_that_did_not_finish() {
     );
 
     let refused = cache.make_room(UNPACK_MIN).unwrap_err();
+    let reads = fetch::statvfs_reads(cache.dir());
 
     fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(
-        format!("{refused:#}").contains("weighing the trees"),
-        "a fetch planned an eviction on a scan that could not weigh a tree: {refused:#}"
+    assert_eq!(
+        failure_reason(&refused),
+        crate::api::REASON_CACHE_FULL,
+        "a node that could not weigh its trees was reported as a bad image: {refused:#}"
+    );
+    assert_eq!(
+        reads, 0,
+        "the filesystem was read for its room before the trees were weighed"
     );
 }
 

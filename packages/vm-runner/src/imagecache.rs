@@ -28,7 +28,10 @@ pub struct ImageCache {
     memory: Mutex<Memory>,
     measuring: Mutex<()>,
     fetching: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the bytes of the trees an eviction has renamed away and not yet deleted, for planning room: a fetch is admitted on what the filesystem reports free plus what these will give back.
     reclaiming: Arc<AtomicU64>,
+    // UNIT_BOUNDARY_DESCRIPTION: how many trees an eviction has renamed away and not yet deleted, for the retry decision: a deletion under way gives back inodes whether or not its blocks weigh anything, and a tree of directories and empty files can weigh nothing on tmpfs.
+    deletions: Arc<AtomicU64>,
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands in the window an eviction holds between its held check and the rename that takes the tree away, so it can prove a hold arriving there is not acknowledged for a tree that goes. Nothing installs one in production.
     #[cfg(test)]
     retiring: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -214,6 +217,7 @@ impl ImageCache {
             measuring: Mutex::new(()),
             fetching: Mutex::new(HashMap::new()),
             reclaiming: Arc::default(),
+            deletions: Arc::default(),
             #[cfg(test)]
             retiring: Mutex::new(None),
             #[cfg(test)]
@@ -600,7 +604,7 @@ impl ImageCache {
                 "image cache: refusing to fetch, the filesystem could not be asked about its room"
             );
             return Err(cache_full(format!(
-                "the filesystem holding the image cache could not be asked how much room it has, and a fetch must leave {}% of its inodes free there, so nothing is admitted until it answers",
+                "the filesystem holding the image cache could not be asked how much room it has, so the {}% of its inodes a fetch is admitted only above could not be verified, and nothing is admitted until it answers",
                 self.config.min_free_percent
             )));
         };
@@ -613,7 +617,7 @@ impl ImageCache {
         )))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is inside what its budget and the ceiling leave, and until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. Those targets are worked out from one snapshot of the filesystem taken before anything is deleted, so a figure the eviction frees is not counted twice or left out, and one pass takes what all of them need rather than one target and then another. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate. A filesystem short of inodes refuses the fetch before anything is deleted for room that fetch may not get.
+    // UNIT_BOUNDARY_DESCRIPTION: evicts before a fetch, so the tree it unpacks fits the budget, the ceiling and the filesystem: unheld entries go, oldest first, until the cache is inside what its budget and the ceiling leave, and until the filesystem has `need` to spare past its reserve and the fetches under way, counting trees still being deleted as gone; a disk already under its reserve is short of the gap too. Those targets are worked out once, before anything is deleted: the trees are weighed first, so what the cache holds is the figure the target moves from, and only then are the bytes a deletion has not yet given back and the filesystem's own snapshot read, so needing room is planned against the node as it is now and one pass takes what all of the targets need rather than one and then another. A fetch that still does not fit is refused by admit. A cache with no budget evicts nothing, here as everywhere. The entry being fetched is never taken, since the resolve holds its gate. A filesystem short of inodes refuses the fetch before anything is deleted for room that fetch may not get.
     fn make_room(&self, need: u64) -> anyhow::Result<Trim> {
         if self.config.budget <= 0 {
             return Ok(Trim::default());
@@ -624,6 +628,8 @@ impl ImageCache {
             let under = ceiling.saturating_sub(need).saturating_sub(in_flight);
             budget = budget.min(i64::try_from(under).unwrap_or(i64::MAX));
         }
+        self.measure()?;
+        let used = self.used();
         let deleting = self.reclaiming.load(Ordering::Relaxed);
         let space = self.disk()?;
         if let Some((space, _)) = space {
@@ -636,8 +642,6 @@ impl ImageCache {
                 .checked_sub(space.free.saturating_add(deleting))
         });
         if let Some(short) = short {
-            self.measure()?;
-            let used = self.used();
             budget = budget.min(used.saturating_sub(short).max(1) as i64);
         }
         Ok(self.evict_to(None, budget.max(1)))
@@ -664,7 +668,7 @@ impl ImageCache {
         )))
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the half of the budget it may take, and is refused as an image this cache cannot serve, before anything is evicted, when that half is under the least an unpack is taken to stream: no eviction could make such an image fit. It is refused only once nothing more can be evicted and nothing is still being deleted, and a refusal read before any eviction, such as a filesystem short of inodes, waits that deletion out the same way rather than starting one.
+    // UNIT_BOUNDARY_DESCRIPTION: makes room for a fetch and admits it, and does both again while the last pass evicted something or an evicted tree was being deleted at any point of it, until the resolve's deadline: another fetch admitted between this one's eviction and its admission can leave it short of room that evicting more would give, and an evicted tree counts as free only once its delete is done. A fetch of unknown size (`need` 0) makes room for the half of the budget it may take, and is refused as an image this cache cannot serve, before anything is evicted, when that half is under the least an unpack is taken to stream: no eviction could make such an image fit. It is refused only once nothing more can be evicted and no deletion is pending, and a refusal read before any eviction, such as a filesystem short of inodes, waits a pending deletion out the same way rather than starting one. A pending deletion is counted, not measured in bytes, because a tree of directories and empty files gives back inodes and no blocks at all.
     fn reserve(
         &self,
         need: u64,
@@ -689,7 +693,7 @@ impl ImageCache {
             need => need,
         };
         loop {
-            let deleting = self.reclaiming.load(Ordering::Relaxed) > 0;
+            let deleting = self.deletions.load(Ordering::Relaxed) > 0;
             let mut evicted = false;
             let refused = match self.make_room(room_for) {
                 Ok(more) => {
@@ -703,7 +707,7 @@ impl ImageCache {
                 }
                 Err(refused) => refused,
             };
-            let deleting = deleting || self.reclaiming.load(Ordering::Relaxed) > 0;
+            let deleting = deleting || self.deletions.load(Ordering::Relaxed) > 0;
             if !(evicted || deleting) || Instant::now() >= deadline {
                 return Err(refused);
             }
@@ -833,8 +837,11 @@ impl ImageCache {
         if boot.is_none() {
             sync_filesystem(scratch.path()).map_err(|e| written(e, "the unpacked tree"))?;
         }
-        let size = cache::dir_size(scratch.path())
-            .map_err(|e| anyhow::anyhow!("weighing the blocks of the unpacked tree: {e}"))?;
+        let size = cache::dir_size(scratch.path()).map_err(|e| {
+            cache_full(format!(
+                "the node's image cache could not weigh the tree it unpacked: {e}"
+            ))
+        })?;
         tracing::info!(
             image = reference,
             duration_ms = elapsed_ms(started),
@@ -1063,7 +1070,11 @@ impl ImageCache {
         }
         let found = cache::entries(&self.config.dir)
             .or_else(|_| cache::entries(&self.config.dir))
-            .map_err(|e| anyhow::anyhow!("weighing the trees the image cache holds: {e}"))?;
+            .map_err(|e| {
+                cache_full(format!(
+                    "the node's image cache could not weigh the trees it holds: {e}"
+                ))
+            })?;
         let mut memory = locked(&self.memory);
         for entry in found {
             memory.entries.entry(entry.path.clone()).or_insert(entry);
@@ -1153,6 +1164,7 @@ impl ImageCache {
             memory.granted.retain(|(granted, _), _| *granted != digest);
             if aside.is_some() {
                 self.reclaiming.fetch_add(victim.size, Ordering::Relaxed);
+                self.deletions.fetch_add(1, Ordering::Relaxed);
             }
             aside
         };
@@ -1164,10 +1176,12 @@ impl ImageCache {
         }
         if let Some(aside) = aside {
             let reclaiming = self.reclaiming.clone();
+            let deletions = self.deletions.clone();
             let size = victim.size;
             std::thread::spawn(move || {
                 drop(aside);
                 reclaiming.fetch_sub(size, Ordering::Relaxed);
+                deletions.fetch_sub(1, Ordering::Relaxed);
             });
         }
         true
