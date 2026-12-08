@@ -120,6 +120,11 @@ export interface FakeSlackGateway extends SlackGateway {
      * stands for a client that omits it. */
     channel?: string | null;
   }): Promise<void>;
+  fireHomeAction(input: {
+    actionId: string;
+    userId: string;
+    teamId?: string;
+  }): Promise<void>;
   readHomeViews(): { teamId: string; userId: string; view: SlackBlock }[];
   refuseHome(code: string | null): void;
   readDirectMessageOpens(): string[];
@@ -610,6 +615,14 @@ export function createFakeSlackGateway(): FakeSlackGateway {
         ...(channel === null ? {} : { channel }),
       };
       await requireHandlers().onHomeOpened(event);
+    },
+
+    async fireHomeAction(input) {
+      await requireHandlers().onHomeAction({
+        actionId: input.actionId,
+        userId: input.userId,
+        teamId: input.teamId ?? FAKE_WORKSPACE,
+      });
     },
 
     readHomeViews() {
