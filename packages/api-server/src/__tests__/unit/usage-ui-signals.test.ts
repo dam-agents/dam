@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 
+import { signedIn, userKeyCaller } from "../helpers/caller-context.js";
 import type { ApiVariables } from "../../core/http-context.js";
 import {
   buildUiSignalsReport,
@@ -33,13 +34,10 @@ function appFor(
   const app = new Hono<{ Variables: ApiVariables }>();
   app.use("*", async (c, next) => {
     c.set("roles", caller.roles);
-    c.set("user", {
-      sub: caller.sub,
-      preferredUsername: caller.sub,
-      scopes: [],
-      agentIds: "*",
-      ...(caller.keyId ? { keyId: caller.keyId } : {}),
-    });
+    c.set(
+      "caller",
+      caller.keyId ? userKeyCaller([], caller.sub) : signedIn(caller.sub),
+    );
     await next();
   });
   app.route(

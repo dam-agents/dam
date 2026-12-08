@@ -289,6 +289,8 @@
   "terms.current": "query preferences:read on account",
   "terms.latestAcceptance": "query preferences:read on account",
   "usage.entryPointChosen": "mutation preferences:manage on account",
+  "usage.uiEvents": "mutation preferences:manage on account",
+  "usage.uiTelemetry": "query preferences:read on account",
   "webSearch.setRule": "mutation egressRules:manage on agent",
   "webSearch.state": "query egressRules:read on agent"
 }

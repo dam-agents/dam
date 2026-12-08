@@ -120,7 +120,7 @@ It leaves out the core team, and every row that fewer than three people stand be
 - Every user id is pseudonymized at the repository boundary, before it reaches Postgres.
 - Readers see views, never the raw tables, and no endpoint takes ad-hoc SQL.
 - Only a user with the inspector role reads the usage endpoints.
-- An API key reads only the UI signals endpoint, and only while its owner holds the inspector role.
+- A user's API key reads only the UI signals endpoint, and only while its owner holds the inspector role; an Agent's key never does.
 - The analytics group role reads only the passthrough views, and only an operator adds a member.
 - The one write the subsystem owns, a user's choice of how to start, names its actor from the session, never from the input.
 - Machine-sent prompts and ambient turns never count as a person using an Agent.

@@ -49,11 +49,11 @@ export function createUsageRoutes(deps: UsageRoutesDeps) {
 
   const isInspector = async (c: Context<AppEnv>) => {
     if ((c.get("roles") ?? []).includes(deps.inspectorRole)) return true;
-    const user = c.get("user");
+    const caller = c.get("caller");
     return (
-      user?.keyId !== undefined &&
+      caller?.credential.kind === "userKey" &&
       c.req.path === UI_SIGNALS_PATH &&
-      (await deps.keyOwnerIsInspector(user.sub))
+      (await deps.keyOwnerIsInspector(caller.principal.id))
     );
   };
 
