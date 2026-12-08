@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -1167,6 +1168,18 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	r.orphans.clear(orphanOwnerlessPrefix + owner)
 	r.usageSecrets.Delete(owner)
 	r.runnerWakes.Delete(owner)
+	for _, kept := range []*sync.Map{&r.vmPools, &r.waitRaises, &r.grantProbes, &r.noNodeResize, &r.resizeRefused, &r.steppedSince, &r.claimNotices,
+		&r.runnerCapacity, &r.runnerUnavailable, &r.nodeLostNotices, &r.ownerGatewayRefused, &r.ownerGatewayOffers, &r.ownerGatewayGone} {
+		kept.Delete(owner)
+	}
+	for _, kept := range []*sync.Map{&r.poolLevels, &r.resizeNotices} {
+		kept.Range(func(key, _ any) bool {
+			if strings.HasPrefix(key.(string), owner+"/") {
+				kept.Delete(key)
+			}
+			return true
+		})
+	}
 	slog.Info("removed the VM runner of an owner with no vm agents left", "owner", owner)
 	return true
 }

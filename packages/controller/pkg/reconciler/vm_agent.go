@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -236,16 +237,16 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 			// UNIT_BOUNDARY_DESCRIPTION: a failed read is no evidence either way, and acting on it is how a restart in flight becomes a stop: the answer returns without parking, so the Agent keeps its gateway and the restart the runner already performs, and the reconcile is retried.
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the state of %s to admit it against a node that has not reported its grant: %w", name, statusErr)
 		case holdsMemory(live.State):
-			admitMiB = r.holdInFlight(owner, name)
-			r.grantHolds.Delete(name)
+			admitMiB = r.holdInFlight()
+			forgetKept(&r.grantHolds, name, agent.UID)
 		case live.State == vmrunner.StateUnknown:
 			// UNIT_BOUNDARY_DESCRIPTION: the runner says it cannot read the machine's own record, which is a machine that may still hold its memory: absence of an active state is not proof of a stop, so this is retried rather than held, parked or admitted.
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("the runner cannot read the record of %s, so whether it holds memory is unknown and it may not be admitted against a node that has not reported its grant", name)
 		default:
-			return r.holdUnreadableGrant(ctx, owner, name, demand, live.State), false, secretRefused, nil
+			return r.holdUnreadableGrant(ctx, owner, name, agent.UID, demand, live.State), false, secretRefused, nil
 		}
 	}
-	r.grantHolds.Delete(name)
+	forgetKept(&r.grantHolds, name, agent.UID)
 
 	var leafCA []byte
 	if leaf != nil {
@@ -783,10 +784,17 @@ func (r *AgentReconciler) HaltMachine(ctx context.Context, owner, name string) e
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the ceiling a machine the runner is already bringing up is re-sent with, while the node reports no grant. It authorizes no footprint at all — admission needs strictly more than this — so a runner that finds the machine stopped refuses the start instead of booting it, while an operation already admitted is let through by the same runner, and a runner from before that exemption keeps such an operation because this controller no longer parks a boot in flight. Zero would be the whole pool in exactly that stopped case, so the figure is one MiB: the tightest ceiling the wire can carry, and one no boot of a machine that holds memory can be confused with.
-func (r *AgentReconciler) holdInFlight(owner, name string) int {
-	r.holdHeld.Store(name, true)
+func (r *AgentReconciler) holdInFlight() int {
 	return grantHeldMiB
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: since when a start of this Agent incarnation has been held on an unreadable grant.
+type grantHold struct {
+	uid   types.UID
+	since time.Time
+}
+
+func (h grantHold) incarnation() types.UID { return h.uid }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a start held on an unreadable grant reads as once the wait outlasts grantUnreadableBound: the problem named, and the cadence it is retried at, since nothing the owner does frees memory the node has not reported.
 const vmAllocationUnreadableMessage = "The node has not reported how much memory it granted this owner's VM runner, so this start can't be admitted yet. The platform keeps retrying every 30 seconds; if this lasts, an admin should check that the cluster can resize pods in place."
@@ -801,16 +809,17 @@ func holdsMemory(state string) bool {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a start the runner's own limit has room for and the node has granted nothing it can be admitted against waits for the node to report. That wait is short when the node is merely late, so the Agent is retried at the machine watch's cadence under the reason a waiting start carries, and the resize the start needs is asked for in this same reconcile, even when it asks for nothing new, so a node that cannot report is told apart from one that has not answered yet. A wait that outlasts the bound ends in a state that names the problem and is retried at the parked tick: the promise of an automatic start has to have a way out, while the start keeps holding.
-func (r *AgentReconciler) holdUnreadableGrant(ctx context.Context, owner, name string, demand runnerDemand, state string) vmrunner.MachineStatus {
-	since, held := r.grantHolds.Load(name)
-	if !held {
-		since = time.Now()
-		r.grantHolds.Store(name, since)
+func (r *AgentReconciler) holdUnreadableGrant(ctx context.Context, owner, name string, uid types.UID, demand runnerDemand, state string) vmrunner.MachineStatus {
+	stored, held := r.grantHolds.Load(name)
+	hold, _ := stored.(grantHold)
+	if !held || hold.uid != uid {
+		hold = grantHold{uid: uid, since: time.Now()}
+		r.grantHolds.Store(name, hold)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
 		r.probeRunnerResize(ctx, owner, demand)
 	}
-	if time.Since(since.(time.Time)) >= grantUnreadableBound {
+	if time.Since(hold.since) >= grantUnreadableBound {
 		return vmrunner.MachineStatus{State: state, Reason: apiv1.ReasonAllocationUnreadable, Message: vmAllocationUnreadableMessage}
 	}
 	return vmrunner.MachineStatus{State: state, Reason: vmrunner.ReasonAwaitingAllocation, Message: vmAwaitingAllocationMessage}

@@ -25,7 +25,7 @@ func TestAChangingAskStillReclaimsWithinOneGrace(t *testing.T) {
 	firstAsk := theRecordedAsk(t, r)
 
 	// TEST_SCENARIO: the idle machine's use moves, so the next pass sizes a different ask, which starts its own grace.
-	r.noteMachineUse("idle-peer", measured(2816))
+	r.noteMachineUse("idle-peer", "", measured(2816))
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NotEqual(t, firstAsk, theRecordedAsk(t, r), "precondition: the ask changed")
 	require.True(t, r.reclaimWaitsForTheReducedAsk(testOwner), "precondition: the changed ask's own grace is fresh")
@@ -33,7 +33,7 @@ func TestAChangingAskStillReclaimsWithinOneGrace(t *testing.T) {
 
 	// TEST_SCENARIO: the start has now waited a whole grace, and the ask changes once more.
 	backdateTheAllocationWait(t, r, agent.Name)
-	r.noteMachineUse("idle-peer", measured(3328))
+	r.noteMachineUse("idle-peer", "", measured(3328))
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.True(t, r.reclaimWaitsForTheReducedAsk(testOwner), "precondition: the newest ask's grace is fresh")
 	assert.NotEmpty(t, getAgent(t, r, "idle-peer").Annotations[annReclaimedAt],
@@ -46,7 +46,7 @@ func TestAChangingAskStillReclaimsWithinOneGrace(t *testing.T) {
 // TEST_SCENARIO: the runner refuses the start against its own count of what its machines commit, and that count can be above the controller's: a machine that warms counts at the warm-up floor there. The controller's count says the grant holds one more machine, so the ask is taken from the runner's count and stepped for the start; a node that does not grant it still ends the wait within one grace, the room taken from the runner's own count, so the idle machine is reclaimed.
 func TestAWaitTheControllerUndercountsStillReclaimsAfterOneGrace(t *testing.T) {
 	ctx, r, node, agent := deferredResizeOnNode(t, true)
-	r.noteMachineUse("idle-peer", measured(500))
+	r.noteMachineUse("idle-peer", "", measured(500))
 	clearDeferredCondition(t, r)
 	node.usage.Memory.CommittedMiB = 1700
 

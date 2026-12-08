@@ -394,6 +394,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 					return
 				}
 				if u := unstructuredFrom(newObj); u != nil {
+					if old := unstructuredFrom(oldObj); old != nil {
+						agentReconciler.ForgetReplacedIncarnation(old, u)
+					}
 					agentQueue.add(!specOrAnnotationsChanged(unstructuredFrom(oldObj), u), u.GetName())
 				}
 			},

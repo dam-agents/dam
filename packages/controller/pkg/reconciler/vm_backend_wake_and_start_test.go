@@ -93,7 +93,7 @@ func TestACachedRunningMachineThatStoppedIsHeldLikeAColdStart(t *testing.T) {
 	clusterResizesPods(r, true)
 	runnerPod(t, r, "1Gi", "16Gi")
 	runnerPodForgetsItsGrant(t, r)
-	r.noteMachineUse("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
+	r.noteMachineUse("my-agent", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 
 	require.NoError(t, r.Reconcile(ctx, agent))
