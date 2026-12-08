@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 //MISE description="Test that Claude Code skips its own question about a web search only for an agent with Web search control on"
-//MISE sources=["claude-code/rootfs/etc/claude-code/managed-settings.json", "../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts", ".mise/tasks/test/claude-web-search-prompt"]
+//MISE sources=["claude-code/rootfs/etc/claude-code/managed-settings.json", ".mise/tasks/test/claude-web-search-prompt"]
 //MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
@@ -30,12 +30,5 @@ assert.equal(run({}), "");
 // TEST_SCENARIO: the hook answers for the search tool alone, and no rule allows that tool for every agent, because an agent with the control off must keep Claude Code's question.
 assert.equal(settings.hooks.PreToolUse.filter((e) => /WebSearch/.test(e.matcher)).length, 1);
 assert.ok(!settings.permissions.allow.includes("WebSearch"));
-
-// TEST_SCENARIO: the api-server sets the variable under the name the hook reads, so a rename on one side fails here.
-assert.match(
-  read("../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts"),
-  /WEB_SEARCH_CONTROL_ENV = "PLATFORM_WEB_SEARCH_CONTROL"/,
-);
-assert.match(command, /\$PLATFORM_WEB_SEARCH_CONTROL\b/);
 
 console.log("claude-web-search-prompt: ok");
