@@ -85,7 +85,6 @@ function slackConnectRefusal(
       "NoSlackWorkspace",
       "AgentNotFound",
       "ChannelAlreadyBound",
-      "BindingGone",
       () => `the Slack channel ${slackChannelId} could not be connected`,
     )
     .exhaustive();

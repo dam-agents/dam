@@ -1285,15 +1285,12 @@ export interface SlackDmBridgePort {
    * than one that would close nothing. */
   homeDisconnect?: {
     connected(teamId: SlackWorkspace, dmChannelId: string): Promise<boolean>;
-    /* UNIT_BOUNDARY_DESCRIPTION: how the press ended — `closed` when this call
-     * closed the DM, `was-closed` when the person had already closed it, which a
-     * retried press answers so it can finish what an earlier one could not. */
     disconnect(input: {
       teamId: SlackWorkspace;
       slackUserId: string;
       dmChannelId: string;
       ownerSub: string;
-    }): Promise<"closed" | "was-closed">;
+    }): Promise<void>;
   };
 }
 
@@ -6460,11 +6457,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     let verified: string | undefined;
     let opened = false;
     try {
-      /* UNIT_BOUNDARY_DESCRIPTION: no link is not decided here: the click is the
-       * person's by the DM Slack opens for them, and the transaction below is what
-       * says whether that person still holds this workspace — or had already
-       * closed this DM, which a retried press answers to finish what an earlier
-       * one could not. */
       const ownerSub = await slackOwnerIn(event.teamId, event.userId);
       opened = true;
       const dmChannelId = await gw.openDirectMessage(
@@ -6478,22 +6470,21 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       )
         throw new Error("not the 1:1 DM with that person");
       verified = dmChannelId;
-      const closed = await disconnect.disconnect({
+      if (ownerSub === null) throw new Error("no link in this workspace");
+      await disconnect.disconnect({
         teamId: event.teamId,
         slackUserId: event.userId,
         dmChannelId,
-        ownerSub: ownerSub ?? "",
+        ownerSub,
       });
       getLogger().info(
-        { teamId: event.teamId, dmChannelId, closed },
+        { teamId: event.teamId, dmChannelId },
         "slack.home.disconnected",
       );
       /* UNIT_BOUNDARY_DESCRIPTION: every drawing that was left in the DM this
        * press closed is retired where it stands, because its line would otherwise
        * be updated with new approval details in a conversation its person closed.
-       * The requests behind them still wait in the app. A press of a DM that was
-       * already closed does this too, so a retried press finishes what an earlier
-       * one could not. */
+       * The requests behind them still wait in the app. */
       if (ownerRequestCards)
         await ownerRequestCards
           .disconnected({ teamId: event.teamId, dmChannelId })

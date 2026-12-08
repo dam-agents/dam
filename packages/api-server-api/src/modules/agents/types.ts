@@ -322,11 +322,6 @@ export type WakeAgentResult =
 export type ConnectSlackError =
   | { type: "AgentNotFound" }
   | { type: "ChannelAlreadyBound" }
-  /* UNIT_BOUNDARY_DESCRIPTION: the binding this write was for is gone, or the
-   * flow that named it could no longer prove the person: a change of settings
-   * never recreates a connection someone disconnected, and the person starts the
-   * connection again instead. */
-  | { type: "BindingGone" }
   | { type: "WorkspaceUnresolved" }
   | { type: "WorkspaceUnreachable" }
   | { type: "NoSlackWorkspace" }

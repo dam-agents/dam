@@ -321,9 +321,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           return defaultSettingsProblem(catalog.harnesses, catalog, pair);
         },
       });
-    const slackDmBridges = createSlackDmBridgesRepository(db);
     const { agents, isOwnedAgent } = composeAgentsModule({
-      dmBound: slackDmBridges.dmBound,
+      clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>

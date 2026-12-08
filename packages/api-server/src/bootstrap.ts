@@ -1748,11 +1748,11 @@ export async function bootstrap() {
    * releases what the record settled — the threads its Sessions owned there and,
    * when nothing else is bound, that person's email pairing. A proven link and
    * every unrelated binding stay, which is why nothing here deletes by
-   * conversation alone. It is also what the bind transaction needs, so it comes
-   * before the Agents module is composed. */
+   * conversation alone. It also answers the one write a completed Get started
+   * makes, so it comes before the Agents module is composed. */
   const slackDmBridges = createSlackDmBridgesRepository(db);
   const { agents: systemAgents } = composeAgentsModule({
-    dmBound: slackDmBridges.dmBound,
+    clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
     install: agentsInstallSettings(config),
@@ -2492,7 +2492,7 @@ export async function bootstrap() {
       if (row?.state !== "ready") return null;
       return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
     },
-    bridges: slackDmBridges,
+    bridges: { ...slackDmBridges, optedOut: slackDmBridges.optOut },
     announceEmailLink: (slackUserId, sub) =>
       identityLinkService.announceLink("slack", slackUserId, sub),
     postHello: (agentId, slackChannelId, text) =>
@@ -3107,7 +3107,7 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
-      dmBound: slackDmBridges.dmBound,
+      clearDmOptOut: slackDmBridges.clearOptOut,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
       storageGate: composeStorageGate({ k8s: k8sClient, owner }),

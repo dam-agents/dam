@@ -577,9 +577,8 @@ function disconnectWorld(
       dmChannelId: string;
       slackUserId: string;
       ownerSub: string;
-    }): "closed" | "was-closed" {
+    }): void {
       const mark = `${input.teamId}|${input.slackUserId}`;
-      if (world.marks.has(mark)) return "was-closed";
       if (!world.proven(input.teamId, input.slackUserId, input.ownerSub))
         throw new Error("the link this write was resolved for is gone");
       /* UNIT_BOUNDARY_DESCRIPTION: the app's DM with a person is one conversation,
@@ -598,7 +597,6 @@ function disconnectWorld(
       );
       world.links.delete(input.slackUserId);
       world.marks.add(mark);
-      return "closed";
     },
   };
   return world;
@@ -679,7 +677,7 @@ function disconnectHarness(
         },
         disconnect: async (input) => {
           world.calls.push(input);
-          return world.disconnect(input);
+          world.disconnect(input);
         },
       },
     },
@@ -1069,14 +1067,40 @@ describe("Disconnect on the Home tab", () => {
     });
     expect(world.stateOf("agent-1", TEAM, DM)).toBeUndefined();
     expect(world.stateOf("agent-2", TEAM, DM)).toBe("revoked");
+  });
 
-    const again = await h.world.disconnect({
+  /* TEST_SCENARIO: AC-47/D435 — a connect that was already running when the press
+   * landed may still write its binding; the person presses again and it goes. */
+  it("removes a rebind when the person presses again", async () => {
+    const world = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+    ]);
+    const h = disconnectHarness(world);
+    await h.worker.connect();
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
       teamId: TEAM,
-      dmChannelId: DM,
-      slackUserId: VIEWER_A,
-      ownerSub: OWNER_A,
     });
-    expect(again).toBe("was-closed");
+    expect(world.bindings).toEqual([]);
+
+    /* UNIT_BOUNDARY_DESCRIPTION: the race this limit accepts — a connect that had
+     * already passed its checks writes its row, and the person's sign-in puts the
+     * link back, so a second press finds something to close. */
+    world.bindings.push({
+      teamId: TEAM,
+      agentId: "agent-1",
+      owner: OWNER_A,
+      slackChannelId: DM,
+    });
+    world.links.set(VIEWER_A, { keycloakSub: OWNER_A, teamId: TEAM });
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(world.bindings).toEqual([]);
+    expect(world.marks.has(`${TEAM}|${VIEWER_A}`)).toBe(true);
   });
 
   /* TEST_SCENARIO: AC-47/cards — every drawing left in that IM is retired, whose
@@ -1109,18 +1133,6 @@ describe("Disconnect on the Home tab", () => {
       [DM, "9.1"],
       [DM, "9.3"],
     ]);
-
-    /* UNIT_BOUNDARY_DESCRIPTION: a press Slack could not draw for leaves the
-     * drawing where it was, and the next press of that button retires it, which is
-     * why a press of an already closed DM still answers. */
-    const second = await h.world.disconnect({
-      teamId: TEAM,
-      dmChannelId: DM,
-      slackUserId: VIEWER_A,
-      ownerSub: "",
-    });
-    expect(second).toBe("was-closed");
-    expect(h.retiredCards).toEqual(["card-dm", "card-other-owner"]);
   });
 
   /* TEST_SCENARIO: yellow — a conversation the click could not verify is never

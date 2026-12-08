@@ -67,6 +67,9 @@ async function harness(opts?: {
       : { ok: true, value: { id: "agent-1" } as never };
   });
 
+  const clearDmOptOut = vi.fn(
+    async (_input: { teamId: string; slackUserId: string }) => {},
+  );
   const run = executeSlackBind({
     owner: opts?.owner === undefined ? OWNER : opts.owner,
     getAgent: async (id) =>
@@ -78,9 +81,18 @@ async function harness(opts?: {
         : { isDefault: true },
     connectShared,
     binding,
+    clearDmOptOut,
   });
 
-  return { run, store, flowId, binding, findChannelBindings, connectShared };
+  return {
+    run,
+    store,
+    flowId,
+    binding,
+    findChannelBindings,
+    connectShared,
+    clearDmOptOut,
+  };
 }
 
 describe("slack bind flow", () => {
@@ -96,7 +108,6 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
-      undefined,
     );
     expect(await h.store.peek(h.flowId)).toBe(null);
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
@@ -114,7 +125,6 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       true,
-      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("can now post here");
@@ -163,7 +173,6 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
-      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("Send `@DAM my-agent` to talk to it.");
@@ -256,7 +265,6 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
-      { slackUserId: "U-7", authorizedAt: 1_000, reachable: true },
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
@@ -289,14 +297,11 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
-      { slackUserId: "U-7", authorizedAt: 1_000, reachable: true },
     );
   });
 
-  /* TEST_SCENARIO: AC-49/off-path — a post-only bind of the assistant's own DM is
-   * not a way back, because it cannot answer the DM; it still greets and still
-   * posts exactly as it did before this feature. */
-  it("marks a post-only bind as no way back and keeps main's welcome", async () => {
+  // TEST_SCENARIO: main's answer, unchanged — an assistant's post-only DM bind still greets and posts nothing else.
+  it("keeps main's welcome for a post-only bind of the DM", async () => {
     const h = await harness({ onboardDm: true });
     expect(await h.run("agent-1", h.flowId, { postOnly: true })).toMatchObject({
       ok: true,
@@ -306,26 +311,34 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       true,
-      { slackUserId: "U-7", authorizedAt: 1_000, reachable: false },
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
   });
 
-  /* TEST_SCENARIO: AC-49 — the mark is cleared by the bind's own transaction, so
-   * a bind that fails for want of a current link leaves it exactly where the
-   * person left it and writes nothing: the person starts again with Get started. */
-  it("clears no mark when the bind's transaction refuses the authorization", async () => {
-    const h = await harness({
-      onboardDm: true,
-      connectError: { ok: false, error: { type: "BindingGone" } },
+  /* TEST_SCENARIO: AC-49 — a completed Get started bind of the assistant deletes
+   * the mark the press left, in the same call that greets; a bind that is not
+   * that one deletes nothing. */
+  it("clears the mark for the assistant's own DM bind only", async () => {
+    const h = await harness({ onboardDm: true });
+    expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
+    expect(h.clearDmOptOut).toHaveBeenCalledWith({
+      teamId: "T-HERE",
+      slackUserId: "U-7",
     });
-    expect(await h.run("agent-1", h.flowId)).toEqual({
-      ok: false,
-      error: { type: "FlowInvalid" },
+
+    const picked = await harness({ onboardDm: true });
+    picked.binding.isAssistant = async () => false;
+    expect(await picked.run("agent-1", picked.flowId)).toMatchObject({
+      ok: true,
     });
-    expect(h.binding.welcome).not.toHaveBeenCalled();
-    expect(await h.store.peek(h.flowId)).not.toBe(null);
+    expect(picked.clearDmOptOut).not.toHaveBeenCalled();
+
+    const channel = await harness();
+    expect(await channel.run("agent-1", channel.flowId)).toMatchObject({
+      ok: true,
+    });
+    expect(channel.clearDmOptOut).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: an onboarding flow is still bound to the Slack person's own sign-in: another signed-in account cannot use it.

@@ -179,7 +179,7 @@ async function productionBindChecks(): Promise<
         },
         findSlackBindings: findSlackBindingsByChannelId(db),
         resolveSlackWorkspace: async () => ({ kind: "unknown" }),
-        dmBound: bridges.dmBound,
+        clearDmOptOut: bridges.clearOptOut,
         slackBinding: binding,
         agentEnvRepo: unused(),
         registrySecretPort: unused(),
@@ -208,11 +208,11 @@ async function productionBindChecks(): Promise<
     return { agents, greeted, binding };
   };
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a marked person's Get started, minted after the
-   * press, binds their assistant and consumes the mark in the same transaction. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the real bind of the assistant into a person's DM
+   * clears the mark a press left, in the call that greets them. */
   await identity.insert("slack", user, owner, team);
   await db.execute(
-    sql`insert into slack_dm_opt_outs (team_id, slack_user_id, created_at) values (${team}, ${user}, now() - interval '60 seconds')`,
+    sql`insert into slack_dm_opt_outs (team_id, slack_user_id) values (${team}, ${user})`,
   );
   const fresh = bindService({
     slackChannelId: dm,
@@ -228,41 +228,36 @@ async function productionBindChecks(): Promise<
       (row) => row.agentId === agent,
     ).length === 1;
   push(
-    "a Get started bind through production consumes the mark once its binding stands",
+    "a Get started bind through production clears the mark and greets",
     bound.ok &&
       boundRow &&
-      (await bridges.optedOut(team, user)) === false &&
+      (await bridges.optOut(team, user)) === false &&
       fresh.greeted.includes(dm),
     JSON.stringify({ bound, boundRow }),
   );
 
-  /* UNIT_BOUNDARY_DESCRIPTION: and a flow minted before the press is an old
-   * authorization: nothing is written and the mark stays. */
+  /* UNIT_BOUNDARY_DESCRIPTION: and a bind that is not that one leaves the mark
+   * alone, exactly as main's channel binds do. */
   await db.execute(
-    sql`insert into slack_dm_opt_outs (team_id, slack_user_id, created_at) values (${team}, ${user}, now())`,
+    sql`insert into slack_dm_opt_outs (team_id, slack_user_id) values (${team}, ${user})`,
   );
   await db.execute(sql`delete from channels where agent_id = ${agent}`);
-  await db.execute(sql`delete from slack_dm_bridges where agent_id = ${agent}`);
-  const stale = bindService({
-    slackChannelId: dm,
+  const channel = bindService({
+    slackChannelId: "C0BINDCHECK",
     teamId: team,
     slackUserId: user,
     keycloakSub: owner,
-    onboard: true,
-    createdAt: Date.now() - 120_000,
+    onboard: false,
+    createdAt: Date.now(),
   });
-  const refused = await stale.agents.bindSlackChannel(agent, "flow-stale");
-  const staleRow =
-    (await findSlackBindingsByChannelId(db)(dm)).filter(
-      (row) => row.agentId === agent,
-    ).length === 0;
+  const channelBound = await channel.agents.bindSlackChannel(
+    agent,
+    "flow-channel",
+  );
   push(
-    "a flow older than the press writes no binding and clears no mark",
-    !refused.ok &&
-      refused.error.type === "FlowInvalid" &&
-      staleRow &&
-      (await bridges.optedOut(team, user)) === true,
-    JSON.stringify({ refused, staleRow }),
+    "an ordinary bind leaves the mark alone",
+    channelBound.ok && (await bridges.optOut(team, user)) === true,
+    JSON.stringify(channelBound),
   );
 
   await db.execute(sql`delete from slack_dm_opt_outs where slack_user_id = ${user}`);
@@ -651,12 +646,12 @@ async function main(): Promise<void> {
   await reassign.sql.end({ timeout: 5 });
 
   /* TEST_SCENARIO: AC-47/AC-48/whispers — Disconnect on the Home tab, as one
-   * transaction: the app's DM with that person is one conversation, so every
-   * Agent's binding to it goes whatever workspace recorded it, together with the
-   * threads they opened there and the DM's *active* Bridge records — a record
-   * another command released is that Agent's own veto and stays. Only the
-   * clicker's link in the clicked workspace goes; a colleague's link there, a
-   * legacy link and every channel binding stay. */
+   * transaction at its own edge: this workspace's bindings of that DM go, whatever
+   * owner's Agent made them, with the threads they opened there and this
+   * workspace's *active* Bridge records for it — a record another command
+   * released is that Agent's own veto and stays. Only the clicker's link in the
+   * clicked workspace goes; a colleague's link there, a legacy link and every
+   * channel binding stay. */
   await identity.insert("slack", OPT_OUT_USER, OWNER, TEAM);
   await identity.insert("slack", COLLEAGUE_USER, COLLEAGUE_OWNER, TEAM);
   await identity.insert("slack", LEGACY_USER, OTHER_OWNER, undefined);
@@ -674,10 +669,11 @@ async function main(): Promise<void> {
   await db.execute(
     sql`insert into channels (agent_id, owner, type, config) values (${AGENT}, ${OWNER}, 'slack', ${sql`jsonb_build_object('teamId', cast(${TEAM} as text), 'slackChannelId', cast(${OPT_OUT_CHANNEL} as text))`})`,
   );
-  /* UNIT_BOUNDARY_DESCRIPTION: the same IM id bound in another workspace, and a
-   * second Agent there released by another command: the press takes the binding
-   * with the conversation, and leaves the release where it is. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the same IM id bound in another workspace, with a
+   * record another command released: the press is made in one workspace, so that
+   * workspace's rows go and this one keeps its binding, its record and its veto. */
   await identity.insert("slack", OTHER_USER, OTHER_OWNER, OTHER_TEAM);
+  await identity.insert("slack", RELEASED_USER, COLLEAGUE_OWNER, OTHER_TEAM);
   await db.execute(
     sql`insert into channels (agent_id, owner, type, config) values (${OTHER_AGENT}, ${OTHER_OWNER}, 'slack', ${sql`jsonb_build_object('teamId', cast(${OTHER_TEAM} as text), 'slackChannelId', cast(${OPT_OUT_DM} as text))`})`,
   );
@@ -689,43 +685,42 @@ async function main(): Promise<void> {
     slackUserId: OTHER_USER,
     insertEmailLink: false,
   });
-  await identity.insert("slack", RELEASED_USER, COLLEAGUE_OWNER, OTHER_TEAM);
   await bridges.settleConnect({
     ownerSub: COLLEAGUE_OWNER,
     agentId: COLLEAGUE_AGENT,
     teamId: OTHER_TEAM,
-    dmChannelId: OPT_OUT_DM,
+    dmChannelId: OPT_OUT_CHANNEL,
     slackUserId: RELEASED_USER,
     insertEmailLink: false,
   });
   await bridges.revokeBridge({
     agentId: COLLEAGUE_AGENT,
     teamId: OTHER_TEAM,
-    dmChannelId: OPT_OUT_DM,
+    dmChannelId: OPT_OUT_CHANNEL,
     slackUserId: RELEASED_USER,
     ownerSub: COLLEAGUE_OWNER,
-    generation: (await bridges.find(COLLEAGUE_AGENT, OTHER_TEAM, OPT_OUT_DM))!
-      .generation,
-    createdAt: (await bridges.find(COLLEAGUE_AGENT, OTHER_TEAM, OPT_OUT_DM))!
-      .createdAt,
+    generation: (await bridges.find(
+      COLLEAGUE_AGENT,
+      OTHER_TEAM,
+      OPT_OUT_CHANNEL,
+    ))!.generation,
   });
   await db.execute(
     sql`insert into slack_owned_threads (channel_id, thread_ts, team_id, agent_id, session_id, first_line, delivered_up_to) values (${OPT_OUT_DM}, '1.1', ${TEAM}, ${AGENT}, 's-1', 'hi', '1.1')`,
   );
 
-  check(
-    "a first press closes the DM",
-    (await bridges.disconnectDm({
-      teamId: TEAM,
-      dmChannelId: OPT_OUT_DM,
-      slackUserId: OPT_OUT_USER,
-      ownerSub: OWNER,
-    })) === "closed",
-  );
+  await bridges.disconnectDm({
+    teamId: TEAM,
+    dmChannelId: OPT_OUT_DM,
+    slackUserId: OPT_OUT_USER,
+    ownerSub: OWNER,
+  });
 
-  const leftInDm = await findSlackBindingsByChannelId(db)(OPT_OUT_DM);
+  const leftInDm = (await findSlackBindingsByChannelId(db)(OPT_OUT_DM)).filter(
+    (binding) => binding.teamId === TEAM,
+  );
   check(
-    "every binding of that IM goes, whatever workspace recorded it",
+    "a press releases this workspace's Agents from the DM",
     leftInDm.length === 0,
     JSON.stringify(leftInDm),
   );
@@ -742,21 +737,24 @@ async function main(): Promise<void> {
     "and a legacy link that recorded no workspace survives too",
     (await identity.find("slack", LEGACY_USER))?.keycloakSub === OTHER_OWNER,
   );
-  check("the mark is written", await bridges.optedOut(TEAM, OPT_OUT_USER));
+  check("the mark is written", await bridges.optOut(TEAM, OPT_OUT_USER));
   check(
-    "the DM's active Bridge record is gone, so nothing vetoes that Agent elsewhere",
+    "the DM's active record here is gone, so nothing vetoes that Agent elsewhere",
     (await bridges.find(AGENT, TEAM, OPT_OUT_DM)) === null &&
-      (await bridges.blocked(AGENT, TEAM, OPT_OUT_DM)) === false &&
-      (await bridges.find(OTHER_AGENT, OTHER_TEAM, OPT_OUT_DM)) === null,
+      (await bridges.blocked(AGENT, TEAM, OPT_OUT_DM)) === false,
   );
   check(
-    "a record another command released stays released and keeps blocking",
-    (await bridges.find(COLLEAGUE_AGENT, OTHER_TEAM, OPT_OUT_DM))?.state ===
-      "revoked" &&
-      (await bridges.blocked(COLLEAGUE_AGENT, OTHER_TEAM, OPT_OUT_DM)) === true,
+    "a record another command released here stays released and keeps blocking",
+    (await bridges.find(COLLEAGUE_AGENT, OTHER_TEAM, OPT_OUT_CHANNEL))
+      ?.state === "revoked" &&
+      (await bridges.blocked(
+        COLLEAGUE_AGENT,
+        OTHER_TEAM,
+        OPT_OUT_CHANNEL,
+      )) === true,
   );
   const threadsLeft = await db.execute(
-    sql`select 1 from slack_owned_threads where channel_id = ${OPT_OUT_DM}`,
+    sql`select 1 from slack_owned_threads where channel_id = ${OPT_OUT_DM} and team_id = ${TEAM}`,
   );
   check(
     "the threads those Agents owned there are gone",
@@ -764,21 +762,42 @@ async function main(): Promise<void> {
   );
   check(
     "a channel binding of the same workspace is untouched",
-    (await findSlackBindingsByChannelId(db)(OPT_OUT_CHANNEL)).length === 1,
+    (await findSlackBindingsByChannelId(db)(OPT_OUT_CHANNEL)).filter(
+      (binding) => binding.teamId === TEAM,
+    ).length === 1,
   );
   check(
-    "and pressing the same button again answers that the DM is closed",
-    (await bridges.disconnectDm({
-      teamId: TEAM,
-      dmChannelId: OPT_OUT_DM,
-      slackUserId: OPT_OUT_USER,
-      ownerSub: "",
-    })) === "was-closed",
+    "the same DM bound in another workspace keeps that binding and its record",
+    (await findSlackBindingsByChannelId(db)(OPT_OUT_DM)).filter(
+      (binding) => binding.teamId === OTHER_TEAM,
+    ).length === 1 &&
+      (await bridges.find(OTHER_AGENT, OTHER_TEAM, OPT_OUT_DM))?.state ===
+        "active",
+  );
+
+  /* TEST_SCENARIO: D435 — a connect that was already running may still write its
+   * binding, so the press always repeats its work: a second press after that
+   * rebind closes it again. */
+  await db.execute(
+    sql`insert into channels (agent_id, owner, type, config) values (${AGENT}, ${OWNER}, 'slack', ${sql`jsonb_build_object('teamId', cast(${TEAM} as text), 'slackChannelId', cast(${OPT_OUT_DM} as text))`})`,
+  );
+  await identity.upsert("slack", OPT_OUT_USER, OWNER, TEAM);
+  await bridges.disconnectDm({
+    teamId: TEAM,
+    dmChannelId: OPT_OUT_DM,
+    slackUserId: OPT_OUT_USER,
+    ownerSub: OWNER,
+  });
+  check(
+    "a second press after a rebind closes it again",
+    (await findSlackBindingsByChannelId(db)(OPT_OUT_DM)).filter(
+      (binding) => binding.teamId === TEAM,
+    ).length === 0 &&
+      (await bridges.optOut(TEAM, OPT_OUT_USER)) === true,
   );
 
   /* TEST_SCENARIO: the write proves the workspace inside its own transaction —
-   * a sign-in that moved the same Slack person and the same subject to another
-   * workspace between the page and the write changes nothing here. */
+   * a link that names another workspace closes nothing here. */
   await identity.upsert("slack", LEGACY_USER, OTHER_OWNER, OTHER_TEAM);
   const movedAway = await bridges
     .disconnectDm({
@@ -793,12 +812,12 @@ async function main(): Promise<void> {
     "a link that names another workspace closes nothing",
     movedAway === "refused" &&
       (await identity.find("slack", LEGACY_USER))?.teamId === OTHER_TEAM &&
-      (await findSlackBindingsByChannelId(db)(OPT_OUT_CHANNEL)).length === 1,
+      (await findSlackBindingsByChannelId(db)(OPT_OUT_CHANNEL)).length > 0,
   );
 
-  /* TEST_SCENARIO: AC-49 — the mark refuses a pairing while it stands, and only a
-   * bind that was minted after the press and still proves the person consumes it,
-   * once its own binding stands. */
+  /* TEST_SCENARIO: AC-49 — the mark refuses a pairing while it stands, and the
+   * Get started sign-in writes the link and nothing else: the mark is cleared by
+   * the completed bind, and the next pairing settles as it did before. */
   const refusedSettle = await bridges.settleConnect({
     ownerSub: OWNER,
     agentId: AGENT,
@@ -813,56 +832,15 @@ async function main(): Promise<void> {
       refusedSettle.code === "opted-out" &&
       (await bridges.bindingsInConversation(TEAM, OPT_OUT_DM)).length === 0,
   );
-
-  /* UNIT_BOUNDARY_DESCRIPTION: the Get started sign-in writes the link and
-   * nothing else, so the press outlives it; the flow that predates the press is an
-   * old authorization and undoes nothing. */
   await identity.upsert("slack", OPT_OUT_USER, OWNER, TEAM);
   check(
     "a Get started sign-in alone clears no mark",
-    (await bridges.optedOut(TEAM, OPT_OUT_USER)) === true,
+    (await bridges.optOut(TEAM, OPT_OUT_USER)) === true,
   );
-  const latePress = Date.now() + 60_000;
-  await db.execute(
-    sql`update slack_dm_opt_outs set created_at = to_timestamp(${latePress / 1000}) where team_id = ${TEAM} and slack_user_id = ${OPT_OUT_USER}`,
-  );
-  const stale = await db.transaction((tx) =>
-    bridges.dmBound.eligible(tx, {
-      teamId: TEAM,
-      dmChannelId: OPT_OUT_DM,
-      slackUserId: OPT_OUT_USER,
-      ownerSub: OWNER,
-      authorizedAt: Date.now(),
-    }),
-  );
+  await bridges.clearOptOut({ teamId: TEAM, slackUserId: OPT_OUT_USER });
   check(
-    "a flow older than the press undoes nothing",
-    stale === "refuse" && (await bridges.optedOut(TEAM, OPT_OUT_USER)) === true,
-  );
-
-  /* UNIT_BOUNDARY_DESCRIPTION: and a flow minted after the press, by a person the
-   * link still names there, is the way back: the read answers `reopen` and the
-   * write that follows the standing binding consumes the mark. */
-  await db.execute(
-    sql`update slack_dm_opt_outs set created_at = to_timestamp(${(Date.now() - 60_000) / 1000}) where team_id = ${TEAM} and slack_user_id = ${OPT_OUT_USER}`,
-  );
-  const fresh = await db.transaction(async (tx) => {
-    const verdict = await bridges.dmBound.eligible(tx, {
-      teamId: TEAM,
-      dmChannelId: OPT_OUT_DM,
-      slackUserId: OPT_OUT_USER,
-      ownerSub: OWNER,
-      authorizedAt: Date.now(),
-    });
-    await bridges.dmBound.consume(tx, {
-      teamId: TEAM,
-      slackUserId: OPT_OUT_USER,
-    });
-    return verdict;
-  });
-  check(
-    "a flow minted after the press clears the mark",
-    fresh === "reopen" && (await bridges.optedOut(TEAM, OPT_OUT_USER)) === false,
+    "a completed Get started bind clears the mark",
+    (await bridges.optOut(TEAM, OPT_OUT_USER)) === false,
   );
   const afterReconnect = await bridges.settleConnect({
     ownerSub: OWNER,
@@ -877,39 +855,11 @@ async function main(): Promise<void> {
     afterReconnect.ok && afterReconnect.bridge.created,
   );
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a revoke computed from a row that has since been
-   * recreated deletes nothing: the new row has its own birthday, so a stale
-   * revoke cannot match it even though a fresh row starts at its own generation. */
-  const beforeRecreate = (await bridges.find(AGENT, TEAM, OPT_OUT_DM))!;
-  await db.execute(
-    sql`delete from slack_dm_bridges where agent_id = ${AGENT} and team_id = ${TEAM} and dm_channel_id = ${OPT_OUT_DM}`,
-  );
-  await bridges.settleConnect({
-    ownerSub: OWNER,
-    agentId: AGENT,
-    teamId: TEAM,
-    dmChannelId: OPT_OUT_DM,
-    slackUserId: OPT_OUT_USER,
-    insertEmailLink: false,
-  });
-  check(
-    "a revoke read from a replaced row deletes nothing of its successor",
-    (await bridges.revokeBridge({
-      agentId: AGENT,
-      teamId: TEAM,
-      dmChannelId: OPT_OUT_DM,
-      slackUserId: OPT_OUT_USER,
-      ownerSub: OWNER,
-      generation: beforeRecreate.generation,
-      createdAt: beforeRecreate.createdAt,
-    })).outcome === "superseded",
-  );
-
-  /* TEST_SCENARIO: AC-49 through the production write — the bind transaction
-   * itself, not the repository in isolation: a marked person's Get started
-   * consumes the mark once its binding stands, and a flow older than the press
-   * leaves the mark and writes no binding. */
-  for (const step of await productionBindChecks()) check(step.name, step.ok, step.detail ?? "");
+  /* TEST_SCENARIO: AC-49 through the production bind — the real Agents service
+   * with the real channel write: a completed Get started of the assistant clears
+   * the mark, and an ordinary channel bind leaves it alone. */
+  for (const step of await productionBindChecks())
+    check(step.name, step.ok, step.detail ?? "");
 }
 
 await main()

@@ -39,11 +39,11 @@ It must be the 1:1 with them before anything is deleted.
 Slack asks for confirmation first, in its own dialog.
 
 One transaction then closes it, under the locks every writer of that person's identity and that conversation takes.
-The app's DM with a person is one conversation, so every Agent's binding to it is deleted, whatever workspace or owner recorded it.
-So are the threads those Agents opened there.
-Only the clicker's link in the clicked workspace goes.
-The DM's active records go with it, while a record another command released stays: that is an Agent's own veto, not the person's to undo here.
+Every Agent's binding to that DM in this workspace is deleted, whatever owner made it.
+So are the threads those Agents opened there, and this workspace's *active* records of that DM.
+A record another command released stays, because that is an Agent's own veto and not the person's to undo here.
 So the press closes this DM without refusing that Agent's whispers or its other conversations.
+Only the clicker's link in this workspace goes, and in Enterprise Grid a DM the person also has in another workspace keeps that workspace's binding.
 A small mark records that the person closed it, and no channel binding is touched.
 
 The page is drawn again, as the welcome, and the next message in the DM gets the **Get started** reply a conversation nothing answers always gets.
@@ -52,7 +52,7 @@ The card stays open, so the request behind it still waits in the app and no late
 An approval card or a `/dam` action from before lands nowhere, because the link it needs is gone.
 Three paths could pair the person back by their mailbox: the silent pairing, the one-click proof and an explicit connect.
 Each reads the mark, and each refuses while it stands.
-Only a **Get started** bind minted after the press removes the mark, once its own binding stands and while the link still proves the person in that workspace.
+A completed **Get started** bind of the assistant into that DM removes the mark.
 The mark is the one thing the press leaves behind: an explicit, authorized connect of an Agent to that DM afterwards is a new decision, and it is allowed.
 
 ### Links into the web app
@@ -73,13 +73,15 @@ The DM's hello links the same way: the Agent's own chat page, where its owner ch
 - The agents a linked person sees are the ones their own link in that workspace names.
 - An app without a Home tab is refused, that refusal is logged once per workspace, and nothing is drawn there, so the Slack app's setting decides whether this page exists.
 - A Slack answer is supplied the web app's own addresses, built by the server, so it never has to invent one.
-- Disconnect deletes every Agent's binding to that person's DM, that DM's active records and the threads opened there, and the clicker's link in the clicked workspace.
-  Every channel binding, every other DM and every record another command released stays, and a whisper thread keeps working.
+- Disconnect deletes this workspace's bindings to that person's DM, its active records of that DM, the threads opened there, and the clicker's link in this workspace.
+  Every channel binding, every other DM, another workspace's binding of the same DM and every record another command released stays, and a whisper thread keeps working.
 - A drawing it redacts is best effort in Slack; the platform's own answer is the card row, which it keeps open and without a destination.
 
 ## Limits
 
 - A turn already running when Disconnect is pressed may still post its answer once.
+- A connect or a settings edit already running when Disconnect is pressed may still write its binding; pressing Disconnect again removes it.
+- In Enterprise Grid, a DM that is also bound in another workspace keeps that binding, because the press clears only the workspace it was made in.
 - An Agent bound to a channel the person is in may still send them a direct message, as a member of that channel.
   That does not reconnect their DM, and no message there reaches the DM's agents any more.
 - A whisper belongs to the channel binding, so a whisper thread an Agent already opened keeps working.
