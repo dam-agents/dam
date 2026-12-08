@@ -2036,13 +2036,7 @@ export interface EnvironmentCapabilities {
   environments: OwningAgentEnvironments | null;
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: resolves the owner's Environments feature flag
- * once per verified MCP request for both kept sub-agents and Environment tools.
- * A failed flag read withholds both flag-dependent surfaces; a failed agent
- * lookup after a successful flag read preserves the known keptSubAgents value
- * and withholds only Environments.
- */
+// UNIT_BOUNDARY_DESCRIPTION: reads the owner's Environments flag once per verified MCP request for keptSubAgents and Environments; a flag failure withholds both while an agent-lookup failure keeps keptSubAgents.
 export function createEnvironmentCapabilitiesLoader(deps: {
   environmentsFlagFor: (owner: string) => Promise<boolean>;
   servesEnvironments: boolean;
@@ -2055,33 +2049,29 @@ export function createEnvironmentCapabilitiesLoader(deps: {
     agentId: string,
     opts: { manage: boolean },
   ) => OwningAgentEnvironments;
-}): (owner: string, agentId: string) => Promise<EnvironmentCapabilities> {
-  return async (owner, agentId) => {
+}) {
+  return async (
+    owner: string,
+    agentId: string,
+  ): Promise<EnvironmentCapabilities> => {
     let manage: boolean;
     try {
       manage = await deps.environmentsFlagFor(owner);
     } catch (err) {
-      console.error(
-        `[environments] could not read whether ${owner} has Environments; serving ${agentId} without Environments or kept sub-agents`,
-        err,
-      );
+      console.error(`[environments] failed to read flag for ${owner}`, err);
       return { keptSubAgents: false, environments: null };
     }
     if (!manage && !deps.servesEnvironments)
       return { keptSubAgents: false, environments: null };
     try {
       const agent = await deps.readAgent(agentId, owner);
-      if (!agent || agent.spec.environmentOf)
-        return { keptSubAgents: manage, environments: null };
-      return {
-        keptSubAgents: manage,
-        environments: deps.forOwningAgent(owner, agentId, { manage }),
-      };
+      const environments =
+        agent && !agent.spec.environmentOf
+          ? deps.forOwningAgent(owner, agentId, { manage })
+          : null;
+      return { keptSubAgents: manage, environments };
     } catch (err) {
-      console.error(
-        `[environments] could not tell whether ${agentId} may own Environments; serving the session without them`,
-        err,
-      );
+      console.error(`[environments] failed agent lookup for ${agentId}`, err);
       return { keptSubAgents: manage, environments: null };
     }
   };

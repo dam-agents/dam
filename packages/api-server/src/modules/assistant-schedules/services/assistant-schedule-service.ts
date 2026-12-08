@@ -13,12 +13,7 @@ import { emit, EventType } from "../../../events.js";
 import {
   composeSecurityCheckTask,
   SECURITY_CHECK_DEFAULT_LEVEL,
-  SECURITY_CHECK_FORMER_NAMES,
   SECURITY_CHECK_KIND,
-  SECURITY_CHECK_NAME,
-  SECURITY_CHECK_SESSION_TITLE,
-  SECURITY_CHECK_SUBJECT,
-  SECURITY_CHECK_TIMEZONE,
   securityCheckRunLevel,
   weeklyRuleFor,
 } from "../domain/security-check.js";
@@ -85,15 +80,15 @@ export function createSecurityChecks(deps: SecurityChecksDeps): SecurityChecks {
     row?.level ?? SECURITY_CHECK_DEFAULT_LEVEL;
 
   const former = (name: string | undefined): boolean =>
-    name !== undefined && SECURITY_CHECK_FORMER_NAMES.includes(name);
+    name === "Security check";
 
   /* UNIT_BOUNDARY_DESCRIPTION: the name and the Session title a rewrite sends back. Each stays as the Schedule holds it, since the owner may have changed it, unless it is still a name an earlier release gave, which becomes the current one. An omitted Session title is kept by the update. */
   const namesOf = (
     schedule: Schedule,
   ): { name: string; sessionTitle?: string } => ({
-    name: former(schedule.name) ? SECURITY_CHECK_NAME : schedule.name,
+    name: former(schedule.name) ? "Security advisory" : schedule.name,
     ...(former(schedule.spec.sessionTitle)
-      ? { sessionTitle: SECURITY_CHECK_SESSION_TITLE }
+      ? { sessionTitle: "Security advisory" }
       : {}),
   });
 
@@ -107,13 +102,13 @@ export function createSecurityChecks(deps: SecurityChecksDeps): SecurityChecks {
 
   async function give(agentId: string, level: string): Promise<void> {
     const schedule = await deps.schedules.createRRule({
-      name: SECURITY_CHECK_NAME,
+      name: "Security advisory",
       agentId,
       rrule: weeklyRuleFor(owner),
-      timezone: SECURITY_CHECK_TIMEZONE,
+      timezone: "UTC",
       task: composeSecurityCheckTask(level),
       sessionMode: "fresh",
-      sessionTitle: SECURITY_CHECK_SESSION_TITLE,
+      sessionTitle: "Security advisory",
     });
     try {
       await deps.repo.save(owner, {
@@ -224,7 +219,7 @@ export function createSecurityChecks(deps: SecurityChecksDeps): SecurityChecks {
       if (agentId === null)
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message: `The ${SECURITY_CHECK_SUBJECT} runs on ${deps.assistantName}, and you have none. Turn ${deps.assistantName} on first.`,
+          message: `The security advisory runs on ${deps.assistantName}, and you have none. Turn ${deps.assistantName} on first.`,
         });
       const row = await deps.repo.find(owner);
       const schedule = row?.agentId === agentId ? await standing(row) : null;

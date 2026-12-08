@@ -1,13 +1,6 @@
 import type { SecurityCheckLevel } from "api-server-api";
 
 export const SECURITY_CHECK_KIND = "security-check";
-export const SECURITY_CHECK_SUBJECT = "security advisory";
-export const SECURITY_CHECK_NAME = "Security advisory";
-export const SECURITY_CHECK_FORMER_NAMES: readonly string[] = [
-  "Security check",
-];
-export const SECURITY_CHECK_SESSION_TITLE = "Security advisory";
-export const SECURITY_CHECK_TIMEZONE = "UTC";
 
 export type SecurityCheckRunLevel = Exclude<SecurityCheckLevel, "off">;
 

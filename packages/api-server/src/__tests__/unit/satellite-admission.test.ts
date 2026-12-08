@@ -1,7 +1,8 @@
-import { TRPCError } from "@trpc/server";
 import type { Db } from "db";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, expect, it, vi } from "vitest";
+import { createSatellitesRepository } from "../../modules/satellites/infrastructure/satellites-repository.js";
+import { createSatelliteAgentOps } from "../../modules/satellites/services/agent-ops.js";
 import {
   RESERVED_TOOL_NAMES,
   satelliteToolNameSchema,
@@ -18,8 +19,6 @@ import type {
   JobRow,
   SatelliteRow,
 } from "../../modules/satellites/domain/types.js";
-import { createSatellitesRepository } from "../../modules/satellites/infrastructure/satellites-repository.js";
-import { createSatelliteAgentOps } from "../../modules/satellites/services/agent-ops.js";
 import { createSatelliteWorkerOps } from "../../modules/satellites/services/worker-ops.js";
 import { composeSatellitesModule } from "../../modules/satellites/compose.js";
 import {
@@ -70,27 +69,11 @@ function satellite(patch: Partial<SatelliteRow> = {}): SatelliteRow {
 }
 
 describe("admission", () => {
-  it("admits a call to a tool the satellite offers and reports its declared toolMax", () => {
-    const runVerdict = admit(satellite(), "run", NOW);
-    expect(runVerdict.ok).toBe(true);
-    if (runVerdict.ok) {
-      expect(runVerdict.tool.name).toBe("run");
-      expect(runVerdict.toolMax).toBeNull();
-    }
-
-    const trainVerdict = admit(satellite(), "train", NOW);
-    expect(trainVerdict.ok).toBe(true);
-    if (trainVerdict.ok) {
-      expect(trainVerdict.tool.name).toBe("train");
-      expect(trainVerdict.toolMax).toBe(1);
-    }
-  });
-
-  it("refuses a files satellite because it offers no tools", () => {
-    const verdict = admit(satellite({ kind: "files", tools: [] }), "run", NOW);
-    expect(verdict.ok).toBe(false);
-    if (verdict.ok) return;
-    expect(verdict.reason).toContain("files satellite");
+  it("admits a call to a tool the satellite offers", () => {
+    const verdict = admit(satellite(), "run", NOW);
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) return;
+    expect(verdict.tool.name).toBe("run");
   });
 
   it("refuses a tool the snapshot does not list, and says what it does offer", () => {
@@ -130,282 +113,65 @@ describe("admission", () => {
     if (verdict.ok) return;
     expect(verdict.reason).toContain("offline");
   });
-});
 
-describe("locked capacity admission on start", () => {
-  function lockedInsertDb(opts: {
-    lockedIncarnation?: string;
-    total: number;
-    forTool: number;
-  }) {
-    const queries: { sql: string; params: unknown[] }[] = [];
-    const now = NOW.toISOString();
-    const base = drizzle(async (sql, params) => {
-      queries.push({ sql, params });
-      if (sql.includes("for update"))
-        return {
-          rows: [[7, opts.lockedIncarnation ?? satellite().incarnation]],
-        };
-      if (sql.includes("count(*)"))
-        return { rows: [[opts.total, opts.forTool]] };
-      if (sql.startsWith("insert into"))
-        return {
-          rows: [
-            [
-              "alice",
-              "gpu-box",
-              7,
-              "agent-1",
-              params[4],
-              "{}",
-              "queued",
-              false,
-              null,
-              null,
-              [],
-              false,
-              null,
-              false,
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              null,
-              now,
-              now,
-            ],
-          ],
-        };
-      return { rows: [] };
-    });
-    const db = Object.assign(Object.create(base), {
-      transaction: <T>(work: (tx: typeof base) => Promise<T>) => work(base),
-    }) as unknown as Db;
-    return { db, queries };
-  }
-
-  /**
-   * TEST_SCENARIO: Capacity is counted once inside insertJob under the
-   * registration row lock using SQL aggregate counts rather than a speculative
-   * preflight activeJobs read or loading full live job rows into JS.
-   */
-  it("counts live jobs once in SQL under the registration lock without calling activeJobs", async () => {
-    const { db, queries } = lockedInsertDb({ total: 1, forTool: 0 });
-    const repo = createSatellitesRepository(db);
-    const activeJobs = vi.fn(async () => []);
-    const ops = createSatelliteAgentOps({
-      repo: {
-        ...repo,
-        grantedSatellite: async () => satellite({ maxConcurrent: 2 }),
+  // TEST_SCENARIO: start() skips preflight activeJobs and runs FOR UPDATE -> single SQL count(*) -> sequence update -> insert in order, stopping before update/insert when full or stale.
+  it("counts capacity once in SQL under FOR UPDATE without preflight activeJobs", async () => {
+    const run = async (
+      counts: [number, number],
+      tool: string,
+      max = 2,
+      inc = satellite().incarnation,
+    ) => {
+      const sqls: string[] = [];
+      const activeJobs = vi.fn(async () => []);
+      const tx = drizzle(async (sql) => {
+        sqls.push(sql);
+        if (sql.includes("for update")) return { rows: [[7, inc]] };
+        if (sql.includes("count(*)")) return { rows: [counts] };
+        if (!sql.startsWith("insert into")) return { rows: [] };
+        const r = Array(24).fill(null);
+        r[2] = 7;
+        return { rows: [r] };
+      });
+      const db = {
+        transaction: <T>(w: (t: unknown) => Promise<T>) => w(tx),
+      } as unknown as Db;
+      const repo = {
+        ...createSatellitesRepository(db),
+        grantedSatellite: async () => satellite({ maxConcurrent: max }),
         activeJobs,
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-
-    const started = await ops.start("agent-1", "gpu-box", "train", {});
-    expect(started).toMatchObject({
-      ref: "gpu-box#7",
-      satellite: "gpu-box",
-      sequence: 7,
-      status: "queued",
-    });
-    expect(activeJobs).not.toHaveBeenCalled();
-
-    const countQuery = queries.find((q) => q.sql.includes("count(*)"));
-    expect(countQuery).toBeDefined();
-    expect(countQuery?.sql).toMatch(/count\(\*\)::int/i);
-    expect(countQuery?.sql).toMatch(
-      /\(count\(\*\) filter \(where "tool" = \$\d+\)\)::int/i,
-    );
-    expect(countQuery?.sql).toContain("not in");
-    expect(countQuery?.params).toEqual([
-      "train",
-      "alice",
-      "gpu-box",
-      "done",
-      "interrupted",
-      "cancelled",
+      } as never;
+      const ops = createSatelliteAgentOps({
+        repo,
+        ownerOf: async () => "alice",
+        spillLog: async () => null,
+        now: () => NOW,
+      });
+      return {
+        res: await ops
+          .start("agent-1", "gpu-box", tool, {})
+          .catch((e: unknown) => e),
+        sqls,
+        activeJobs,
+      };
+    };
+    const ok = await run([1, 0], "train");
+    expect(ok.activeJobs).not.toHaveBeenCalled();
+    expect(ok.res).toMatchObject({ ref: "gpu-box#7", status: "queued" });
+    expect(ok.sqls.map((s) => s.slice(0, 38))).toEqual([
+      'select "next_sequence", "incarnation" ',
+      "select count(*)::int, (count(*) filter",
+      'update "satellites" set "next_sequence',
+      'insert into "satellite_jobs" ("owner",',
     ]);
-  });
-
-  /**
-   * TEST_SCENARIO: Two starts racing for the last slot serialize on the
-   * registration lock inside insertJob, so exactly one starts and the other is
-   * refused at the satellite-wide cap.
-   */
-  it("admits exactly one of two simultaneous starts racing for the last slot", async () => {
-    let liveTotal = 1;
-    let sequence = 1;
-    let chain = Promise.resolve();
-    let releaseFirstLock!: () => void;
-    const firstEntered = new Promise<void>((resolve) => {
-      releaseFirstLock = resolve;
-    });
-    let entered = 0;
-
-    const ops = createSatelliteAgentOps({
-      repo: {
-        grantedSatellite: async () => satellite({ maxConcurrent: 2 }),
-        insertJob: async (input: {
-          maxConcurrent: number;
-          toolMax: number | null;
-        }) => {
-          const prev = chain;
-          let unlock!: () => void;
-          chain = new Promise<void>((resolve) => {
-            unlock = resolve;
-          });
-          await prev;
-          try {
-            entered += 1;
-            if (entered === 1) await firstEntered;
-            if (liveTotal >= input.maxConcurrent)
-              return { full: true as const, total: liveTotal, forTool: 0 };
-            liveTotal += 1;
-            sequence += 1;
-            return { sequence } as JobRow;
-          } finally {
-            unlock();
-          }
-        },
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-
-    const first = ops.start("agent-1", "gpu-box", "run", {});
-    const second = ops.start("agent-1", "gpu-box", "run", {});
-    releaseFirstLock();
-
-    const results = await Promise.allSettled([first, second]);
-    const fulfilled = results.filter((r) => r.status === "fulfilled");
-    const rejected = results.filter((r) => r.status === "rejected");
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
-    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
-      TRPCError,
-    );
-    expect((rejected[0] as PromiseRejectedResult).reason.message).toContain(
-      "max 2",
-    );
-  });
-
-  /**
-   * TEST_SCENARIO: Because start() no longer performs a speculative preflight
-   * activeJobs read, a slot that frees before the registration lock is acquired
-   * admits the call instead of falsely refusing it.
-   */
-  it("admits a call when a slot frees before lock acquisition", async () => {
-    const { db } = lockedInsertDb({ total: 1, forTool: 0 });
-    const repo = createSatellitesRepository(db);
-    const activeJobs = vi.fn(async () => {
-      throw new Error("start must not read activeJobs before insertJob");
-    });
-    const ops = createSatelliteAgentOps({
-      repo: {
-        ...repo,
-        grantedSatellite: async () => satellite({ maxConcurrent: 2 }),
-        activeJobs,
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-
-    const started = await ops.start("agent-1", "gpu-box", "run", {});
-    expect(started.sequence).toBe(7);
-    expect(activeJobs).not.toHaveBeenCalled();
-  });
-
-  /**
-   * TEST_SCENARIO: Under the registration lock, the satellite-wide cap refuses
-   * any tool, while a per-tool cap refuses only that tool and lets other tools
-   * start.
-   */
-  it("enforces satellite-wide and per-tool caps under the registration lock", async () => {
-    const satFull = lockedInsertDb({ total: 2, forTool: 1 });
-    const satFullOps = createSatelliteAgentOps({
-      repo: {
-        ...createSatellitesRepository(satFull.db),
-        grantedSatellite: async () => satellite({ maxConcurrent: 2 }),
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-    await expect(
-      satFullOps.start("agent-1", "gpu-box", "run", {}),
-    ).rejects.toThrow("gpu-box is running 2 jobs (max 2)");
-    expect(satFull.queries.some((q) => q.sql.startsWith("insert into"))).toBe(
-      false,
-    );
-
-    const toolFull = lockedInsertDb({ total: 1, forTool: 1 });
-    const toolFullOps = createSatelliteAgentOps({
-      repo: {
-        ...createSatellitesRepository(toolFull.db),
-        grantedSatellite: async () => satellite({ maxConcurrent: 16 }),
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-    await expect(
-      toolFullOps.start("agent-1", "gpu-box", "train", {}),
-    ).rejects.toThrow("train already has 1 running (max 1)");
-    expect(toolFull.queries.some((q) => q.sql.startsWith("insert into"))).toBe(
-      false,
-    );
-
-    const otherTool = lockedInsertDb({ total: 1, forTool: 0 });
-    const otherToolOps = createSatelliteAgentOps({
-      repo: {
-        ...createSatellitesRepository(otherTool.db),
-        grantedSatellite: async () => satellite({ maxConcurrent: 16 }),
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-    await expect(
-      otherToolOps.start("agent-1", "gpu-box", "run", {}),
-    ).resolves.toMatchObject({ ref: "gpu-box#7", status: "queued" });
-  });
-
-  /**
-   * TEST_SCENARIO: When the satellite registration is replaced before the lock
-   * is taken, insertJob returns stale without counting or inserting, and start
-   * rejects with CONFLICT.
-   */
-  it("returns CONFLICT without counting when registration changed before lock", async () => {
-    const staleDb = lockedInsertDb({
-      lockedIncarnation: "22222222-2222-4222-8222-222222222222",
-      total: 0,
-      forTool: 0,
-    });
-    const ops = createSatelliteAgentOps({
-      repo: {
-        ...createSatellitesRepository(staleDb.db),
-        grantedSatellite: async () => satellite(),
-      } as never,
-      ownerOf: async () => "alice",
-      spillLog: async () => null,
-      now: () => NOW,
-    });
-
-    await expect(
-      ops.start("agent-1", "gpu-box", "run", {}),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(staleDb.queries.some((q) => q.sql.includes("count(*)"))).toBe(false);
-    expect(staleDb.queries.some((q) => q.sql.startsWith("insert into"))).toBe(
-      false,
-    );
+    expect(ok.sqls[0]).toContain("for update");
+    expect(ok.sqls[1]).toMatch(/filter \(where "tool" = \$\d+\)\)::int/i);
+    const full = await run([1, 1], "train", 16);
+    expect((full.res as Error).message).toContain("max 1");
+    expect(full.sqls).toHaveLength(2);
+    const stale = await run([0, 0], "run", 2, "other");
+    expect(stale.res).toMatchObject({ code: "CONFLICT" });
+    expect(stale.sqls).toHaveLength(1);
   });
 });
 

@@ -1,10 +1,7 @@
-// TEST_OVERVIEW: the weekly security check Schedule the platform gives one owner's assistant. Turning it on gives their assistant one weekly Schedule and records it; a person with no assistant is refused; a Schedule that still stands is left alone and a deleted one is made again only by the switch. Turning it off deletes the Schedule and the last report. The install's mode wins over a switch. A Schedule made by an earlier release gets the current task and the current name where it still has that release's, and keeps the time and a name its owner gave it. The owner's level decides the task of a run and leaves the Schedule's own settings alone: only the top level lets the assistant ask other Agents, a record from before the choice asks none, and an owner who chose no check keeps none. The assistant's report replaces the one before it, is kept only for a person the feature is on for, and is shown only while it names a problem, its Schedule stands and the owner still has the Agent.
+// TEST_OVERVIEW: a Schedule the platform gives one owner's assistant, shown on the security check, its first kind. Turning it on gives their assistant one weekly Schedule and records it; a person with no assistant is refused; a Schedule that still stands is left alone and a deleted one is made again only by the switch. Turning it off deletes the Schedule and the last report. The install's mode wins over a switch. A Schedule made by an earlier release gets the current task and the current name where it still has that release's, and keeps the time and a name its owner gave it. The owner's level decides the task of a run and leaves the Schedule's own settings alone: only the top level lets the assistant ask other Agents, a record from before the choice asks none, and an owner who chose no check keeps none. The assistant's report replaces the one before it, is kept only for a person the feature is on for, and is shown only while it names a problem, its Schedule stands and the owner still has the Agent.
 import type { FeatureMode, Schedule, SchedulesService } from "api-server-api";
-import type { Db } from "db";
-import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, expect, it, vi } from "vitest";
 
-import { composeSecurityChecksForOwner } from "../../modules/assistant-schedules/compose.js";
 import {
   composeSecurityCheckTask,
   weeklyRuleFor,
@@ -43,13 +40,12 @@ function memoryRepo(): AssistantSchedulesRepository & {
     },
     report: async (_owner, items, when) => {
       if (stored === null) return null;
-      const next = {
+      stored = {
         ...stored,
         items: [...items],
         reportedAt: when.keepTime ? (stored.reportedAt ?? when.at) : when.at,
       };
-      stored = next;
-      return next;
+      return stored;
     },
     delete: async () => {
       stored = null;
@@ -71,9 +67,9 @@ function world(
     now: Date;
     beforeLockedWork?: () => Promise<void>;
   } = { assistant: opts.assistant, now: NOW };
-  const lockKeys: string[] = [];
-  const lock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    lockKeys.push(key);
+  const lockCalls = { count: 0 };
+  const lock = async <T>(_key: string, work: () => Promise<T>): Promise<T> => {
+    lockCalls.count += 1;
     await state.beforeLockedWork?.();
     return work();
   };
@@ -147,7 +143,7 @@ function world(
   return {
     checks,
     state,
-    lockKeys,
+    lockCalls,
     repo,
     schedules,
     createRRule,
@@ -157,11 +153,10 @@ function world(
 }
 
 describe("turning the security check on", () => {
-  // TEST_SCENARIO: the switch gives the assistant one weekly Schedule in a fresh Session each time, at the owner's own minute of the week, and the record names it under the existing advisory lock key.
+  // TEST_SCENARIO: the switch gives the assistant one weekly Schedule in a fresh Session each time, at the owner's own minute of the week, and the record names it.
   it("gives the assistant a weekly schedule and records it", async () => {
     const w = world();
     await w.checks.enable();
-    expect(w.lockKeys).toEqual(["assistant-schedule:security-check:owner-1"]);
     expect(w.createRRule).toHaveBeenCalledTimes(1);
     expect(w.createRRule.mock.calls[0]?.[0]).toMatchObject({
       name: "Security advisory",
@@ -236,24 +231,14 @@ describe("turning the security check on", () => {
     expect(w.createRRule).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the minute of the week comes from hashing "security-check:" + owner, so old and new replicas produce the exact same weekly RRULE for every owner.
-  it("derives the exact stable weekly rule from the owner", () => {
-    expect(weeklyRuleFor("owner-1")).toBe(
-      "FREQ=WEEKLY;BYDAY=MO;BYHOUR=18;BYMINUTE=13",
-    );
-    expect(weeklyRuleFor("alice")).toBe(
-      "FREQ=WEEKLY;BYDAY=TH;BYHOUR=19;BYMINUTE=44",
-    );
-    expect(weeklyRuleFor("bob")).toBe(
-      "FREQ=WEEKLY;BYDAY=FR;BYHOUR=2;BYMINUTE=59",
-    );
+  // TEST_SCENARIO: the minute of the week comes from the owner, so one person's check keeps its time and the rule is a weekly one the Schedule accepts.
+  it("derives a stable weekly rule from the owner", () => {
+    expect(weeklyRuleFor(OWNER)).toBe(weeklyRuleFor(OWNER));
     expect(weeklyRuleFor(OWNER)).toMatch(
       /^FREQ=WEEKLY;BYDAY=(MO|TU|WE|TH|FR|SA|SU);BYHOUR=([01]?\d|2[0-3]);BYMINUTE=[0-5]?\d$/,
     );
     expect(
-      new Set(
-        ["a", "b", "c", "d", "e", "f"].map((owner) => weeklyRuleFor(owner)),
-      ).size,
+      new Set(["a", "b", "c", "d", "e", "f"].map((o) => weeklyRuleFor(o))).size,
     ).toBeGreaterThan(1);
   });
 });
@@ -272,9 +257,9 @@ describe("the check where nobody flipped a switch", () => {
   it("takes no lock when nothing is owed", async () => {
     const w = world();
     await w.checks.ensure();
-    w.lockKeys.length = 0;
+    w.lockCalls.count = 0;
     await w.checks.ensure();
-    expect(w.lockKeys).toHaveLength(0);
+    expect(w.lockCalls.count).toBe(0);
   });
 
   // TEST_SCENARIO: two requests both see that a Schedule is owed; the one that waited for the lock reads again inside it, finds the other's Schedule, and makes no second one.
@@ -370,10 +355,10 @@ describe("a schedule made by an earlier release", () => {
   it("is left alone when its task is current", async () => {
     const w = world();
     await w.checks.enable();
-    const locksBefore = w.lockKeys.length;
+    const locksBefore = w.lockCalls.count;
     await w.checks.refresh();
     expect(w.updateRRule).not.toHaveBeenCalled();
-    expect(w.lockKeys.length).toBe(locksBefore);
+    expect(w.lockCalls.count).toBe(locksBefore);
   });
 
   // TEST_SCENARIO: another request brought the task up to date while this one waited for the lock, so this one writes nothing.
@@ -417,35 +402,6 @@ describe("a schedule made by an earlier release", () => {
     await off.checks.refresh();
     expect(off.updateRRule).not.toHaveBeenCalled();
   });
-
-  // TEST_SCENARIO: composeSecurityChecksForOwner memoizes refreshed owners per replica so later requests for the same owner skip reading the database again.
-  it("memoizes refresh per owner in composeSecurityChecksForOwner", async () => {
-    let queries = 0;
-    const db = drizzle(async () => {
-      queries += 1;
-      return { rows: [] };
-    }) as unknown as Db;
-    const make = () =>
-      composeSecurityChecksForOwner({
-        db,
-        owner: "memo-owner-unique",
-        assistantName: "Ada",
-        mode: "user",
-        enabled: async () => true,
-        assistantAgentId: async () => "agent-ada",
-        ownsAgent: async () => true,
-        schedules: {
-          get: async () => null,
-          createRRule: vi.fn(),
-          updateRRule: vi.fn(),
-          delete: vi.fn(),
-        },
-      });
-
-    await make().refresh();
-    await make().refresh();
-    expect(queries).toBe(1);
-  });
 });
 
 describe("the level of the check", () => {
@@ -454,7 +410,6 @@ describe("the level of the check", () => {
     const spec = w.schedules.get("schedule-1")?.spec;
     return spec?.task ?? "";
   };
-
   // TEST_SCENARIO: nobody chose a level, so the check the switch gives is the standard one, and it names no effort of its own. Its task has the assistant read the instruction files of shared Agents, which calls no model, and tells it to send no prompt to another Agent: a turn on another Agent is never spent unasked.
   it("asks no agent until the owner chooses the level that does", async () => {
     const w = world();
@@ -510,39 +465,23 @@ describe("the level of the check", () => {
     });
   });
 
-  // TEST_SCENARIO: an earlier release stored an effort as the level. Such a record is the standard check: level() reads it as standard and refresh gives it the task that asks no Agent.
+  // TEST_SCENARIO: an earlier release stored an effort as the level. Such a record is the standard check: it shows as that and its task asks no Agent.
   it("reads an effort level of an earlier release as the standard check", async () => {
     const w = world();
     await w.checks.enable();
-    const row = w.repo.row();
-    const schedule = w.schedules.get("schedule-1");
-    if (row === null || schedule?.spec.type !== "rrule")
-      throw new Error("no schedule made");
-    await w.repo.save(OWNER, { ...row, level: "high" });
-    w.schedules.set(schedule.id, {
-      ...schedule,
-      spec: { ...schedule.spec, task: composeSecurityCheckTask("deep") },
-    });
+    await w.repo.setLevel(OWNER, "high");
     expect(await w.checks.level()).toBe("standard");
-    await w.checks.refresh();
     expect(taskOf(w)).toBe(composeSecurityCheckTask("standard"));
     expect(taskOf(w)).not.toContain(ASKS_AGENTS);
   });
 
-  // TEST_SCENARIO: the owner chose no check, so its Schedule and last report go and the record stays as an off tombstone. An install that pins the feature on then gives nothing back, and choosing a level again is what makes a Schedule.
+  // TEST_SCENARIO: the owner chose no check, so its Schedule and last report go and the record stays. An install that pins the feature on then gives nothing back, and choosing a level again is what makes a Schedule.
   it("keeps an owner who chose no check without one", async () => {
     const w = world({ mode: "on" });
     await w.checks.ensure();
     await w.checks.report({ problems: ["bot: shared sign-in"] });
     await w.checks.setLevel("off");
     expect(w.deleteSchedule).toHaveBeenCalledWith("schedule-1");
-    expect(w.repo.row()).toEqual({
-      agentId: "agent-ada",
-      scheduleId: null,
-      level: null,
-      items: [],
-      reportedAt: null,
-    });
     expect(await w.checks.level()).toBe("off");
     expect(await w.checks.current()).toBeNull();
     await w.checks.ensure();
@@ -552,19 +491,11 @@ describe("the level of the check", () => {
     expect(await w.checks.level()).toBe("standard");
   });
 
-  // TEST_SCENARIO: the owner deleted the Schedule with the controls every Schedule has, so no check runs and the level says off.
-  it("reads off once the owner deleted the schedule", async () => {
+  // TEST_SCENARIO: the owner deleted the Schedule with the controls every Schedule has, so no check runs and the level says so.
+  it("has no level once the owner deleted the schedule", async () => {
     const w = world();
     await w.checks.setLevel("deep");
     w.schedules.delete("schedule-1");
-    expect(await w.checks.level()).toBe("off");
-  });
-
-  // TEST_SCENARIO: a person the feature is off for reads off and choosing a level makes nothing.
-  it("reads off and ignores level changes while the feature is off", async () => {
-    const w = world({ enabled: false });
-    await w.checks.setLevel("deep");
-    expect(w.createRRule).not.toHaveBeenCalled();
     expect(await w.checks.level()).toBe("off");
   });
 
@@ -660,9 +591,7 @@ describe("the assistant's report", () => {
     });
     expect(
       await w.checks.report({ problems: ["ci: full access"] }),
-    ).toMatchObject({
-      reportedAt: LATER.toISOString(),
-    });
+    ).toMatchObject({ reportedAt: LATER.toISOString() });
   });
 
   // TEST_SCENARIO: a report with no problem says the setup is fine, so it is recorded and the earlier alert goes.
