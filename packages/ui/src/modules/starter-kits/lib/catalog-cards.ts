@@ -3,7 +3,9 @@ import type {
   EgressPreset,
   StarterKitView,
 } from "api-server-api";
+import { match } from "ts-pattern";
 
+import { getBrand } from "../../../brand.js";
 import { connectionRequirements, describeAccepts } from "./setup.js";
 
 export const EGRESS_PRESET_LABEL: Record<EgressPreset, string> = {
@@ -115,12 +117,31 @@ export function kitBadges(
   return badges;
 }
 
+export const KIT_SOURCES = ["team", "community"] as const;
+
+export type KitSource = (typeof KIT_SOURCES)[number];
+
+export function kitSourceLabel(source: KitSource): string {
+  return match(source)
+    .with("team", () => `${getBrand().name} team`)
+    .with("community", () => "Community")
+    .exhaustive();
+}
+
+export function kitSource(kit: Pick<StarterKitView, "publisher">): KitSource {
+  return match(kit.publisher)
+    .with(undefined, { kind: "team" }, (): KitSource => "team")
+    .with({ kind: "user" }, (): KitSource => "community")
+    .exhaustive();
+}
+
 export function matchesSearch(kit: StarterKitView, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q.length === 0) return true;
   return (
     kit.name.toLowerCase().includes(q) ||
     kit.description.toLowerCase().includes(q) ||
+    (kit.tagline?.toLowerCase().includes(q) ?? false) ||
     kit.id.toLowerCase().includes(q)
   );
 }
@@ -129,6 +150,15 @@ export function categoriesPresent(
   kits: readonly StarterKitView[],
 ): StarterKitView["category"][] {
   return CATEGORY_ORDER.filter((c) => kits.some((k) => k.category === c));
+}
+
+export function kitsByCategory(
+  kits: readonly StarterKitView[],
+): { category: StarterKitView["category"]; kits: StarterKitView[] }[] {
+  return categoriesPresent(kits).map((category) => ({
+    category,
+    kits: sortKits(kits.filter((kit) => kit.category === category)),
+  }));
 }
 
 export function sortKits(kits: readonly StarterKitView[]): StarterKitView[] {

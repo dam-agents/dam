@@ -1,6 +1,6 @@
 # Starter Kits
 
-Last verified: 2026-12-04
+Last verified: 2026-12-08
 
 A **Starter Kit** is a proven way of working applied to a new Agent.
 It brings the connections, channels and schedules a job needs, optionally its own agent image, and an onboarding step that asks only for what the user alone can supply.
@@ -24,13 +24,13 @@ Only that job reaches the network; every other read queries the stored resolutio
 
 A catalog that cannot be read keeps its last good resolution, so the kit list never empties during an outage.
 A kit that is read and refused, such as one the schema rejects, leaves the list.
-A URL that carries a version in its path or fragment is refused, because a repository is always a URL plus an optional ref.
+A URL that carries a version is refused: a repository is a URL plus an optional ref.
 
 The built-in catalog holds the **workload kits**, whose images this repository builds.
 A **definition kit** lives in a repository of its own, beside the code it installs, so the kit and its code change in one commit.
 An operator can switch off a built-in kit or point its image elsewhere in the chart values (`starterKits.builtin.kits.<id>`).
 
-The catalog entry names the **Kit Publisher**: the platform team, or a user.
+The catalog entry names the **Kit Publisher**, the platform team or a user, and the publisher decides which tab lists the kit.
 The kit's own file cannot claim it, so a user's kit never passes as the team's.
 
 Kits are read from public GitHub anonymously, and from at most one GitHub Enterprise host with a credential the install holds.

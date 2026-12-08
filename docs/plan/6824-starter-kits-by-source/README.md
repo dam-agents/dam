@@ -99,7 +99,7 @@ These parts have no frame, so we build them from the page's parts and show them 
 | #   | Title                                                                | Scope                                                                      | Depends on | Done |
 | --- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------- | ---- |
 | 01  | [Remove the Generalist from the kit list](./01-remove-generalist.md) | UI card, e2e step and drivers, QA profile                                  | —          | ✅   |
-| 02  | [Source tabs and category headings](./02-source-tabs.md)             | Tabs with counts, headings, search per tab, empty states, tab in the store | 01         |      |
+| 02  | [Source tabs and category headings](./02-source-tabs.md)             | Tabs with counts, headings, search per tab, empty states, tab in the store | 01         | ✅   |
 | 03  | [Simple kit cards](./03-simple-cards.md)                             | Required connection tags, author on community cards, profiles, glossary    | 02         |      |
 | 04  | [Featured kits banner](./04-featured-banner.md)                      | Helm value to tRPC query, banner on both tabs and in the dialog, docs      | 02         |      |
 

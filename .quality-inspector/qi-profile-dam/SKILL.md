@@ -59,6 +59,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Choosing it opens a new chat with the assistant with the agent, the session or schedule, the time and the first line of the error already in the message box, and sends nothing.
   A crash notice carrying the link stays until it is closed, so *Tab* reaches the link and *Enter* opens the chat as a click does.
 - **Starter kit** — a ready setup an agent is created from (connections, schedules, size).
+  The Starter kits page and the *Browse starter kits* dialog list the platform team's kits and the users' kits on two tabs, *<brand> team* and *Community*, each with its kit count, under category headings; the search keeps the selected tab and the counts show each tab's matches.
   Its tile and its modal say who publishes it: "By" the brand, with a check mark, for the platform team's kits, or "By" a named user, linked from the modal.
 - **Connection** — a stored credential (model provider, GitHub, Slack…) granted to agents.
 - **Schedule** — a task on an agent, recurring or one-time (*At a time*, with a date and time); it runs on its own and starts an agent that stopped while idle.

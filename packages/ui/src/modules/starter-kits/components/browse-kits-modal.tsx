@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { DialogBody, DialogHeader, Modal } from "@/components/modal";
 import { Button } from "@/components/ui/button";
@@ -8,8 +8,14 @@ import { ListSkeleton } from "../../../components/list-skeleton.js";
 import { useStore } from "../../../store.js";
 import { useConnectionTemplates } from "../../connections/api/queries.js";
 import { useStarterKits } from "../api/queries.js";
-import { CATEGORY_LABEL } from "../lib/catalog-cards.js";
-import { KitCard, KitFilterBar, useKitFilter } from "./kit-browser.js";
+import type { KitSource } from "../lib/catalog-cards.js";
+import {
+  KitCard,
+  KitFilterBar,
+  KitSourceTabs,
+  useKitFilter,
+} from "./kit-browser.js";
+import { KitCatalogEmpty, KitCategoryGroups } from "./kit-catalog-panel.js";
 import { KitLinkButton, KitLinkDialog } from "./kit-link-import.js";
 
 export function BrowseKitsModal() {
@@ -31,8 +37,11 @@ export function BrowseKitsModal() {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The starter kit catalog: search and the
- * "Import from link" button, category tabs and one card per kit. The Starter
- * kits page and the Browse starter kits dialog both show it.
+ * "Import from link" button, a tab for the team's kits and one for the
+ * community's, and the selected tab's kits under category headings. The
+ * Starter kits page and the Browse starter kits dialog both show it, and the
+ * store keeps the selected tab, so the dialog that the kit page's Back opens
+ * shows the tab the kit was picked from.
  */
 export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
   const navigateToStarterKit = useStore((s) => s.navigateToStarterKit);
@@ -43,7 +52,16 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
     [templates.data],
   );
   const all = useMemo(() => kits.data ?? [], [kits.data]);
-  const { query, setQuery, filter, setFilter, shown, tabs } = useKitFilter(all);
+  const source = useStore((s) => s.kitSource);
+  const setSource = useStore((s) => s.setKitSource);
+  const { query, setQuery, matched } = useKitFilter(all);
+  const shown = matched[source];
+  const counts = {
+    team: matched.team.length,
+    community: matched.community.length,
+  };
+  const panelIdPrefix = useId();
+  const panelId = (kitSource: KitSource) => `${panelIdPrefix}-${kitSource}`;
 
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const importFromLink = (
@@ -79,44 +97,45 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
           <KitFilterBar
             query={query}
             onQueryChange={setQuery}
-            filter={filter}
-            onFilterChange={setFilter}
-            tabs={tabs}
             action={importFromLink}
           />
-          {shown.length === 0 ? (
-            <div className="flex flex-wrap items-center gap-2 py-8 text-sm text-muted-foreground">
-              <p>
-                No starter kits
-                {filter !== "all" && ` in ${CATEGORY_LABEL[filter]}`} match
-                &quot;{query}&quot;
-              </p>
-              {filter !== "all" && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setFilter("all")}
-                >
-                  Show all
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {shown.map((kit) => (
-                <KitCard
-                  key={`${kit.catalog}/${kit.id}`}
-                  kit={kit}
-                  templates={templates.data ?? []}
-                  templateById={templateById}
-                  onOpen={() => {
-                    onOpenKit?.();
-                    navigateToStarterKit(kit.catalog, kit.id);
-                  }}
-                />
-              ))}
-            </div>
-          )}
+          <KitSourceTabs
+            value={source}
+            onValueChange={setSource}
+            counts={counts}
+            panelId={panelId}
+          />
+          <div
+            role="tabpanel"
+            id={panelId(source)}
+            aria-labelledby={`${panelId(source)}-tab`}
+            className="pt-6"
+          >
+            {shown.length === 0 ? (
+              <KitCatalogEmpty
+                source={source}
+                query={query}
+                counts={counts}
+                onSeeOther={setSource}
+              />
+            ) : (
+              <KitCategoryGroups
+                kits={shown}
+                renderKit={(kit) => (
+                  <KitCard
+                    key={`${kit.catalog}/${kit.id}`}
+                    kit={kit}
+                    templates={templates.data ?? []}
+                    templateById={templateById}
+                    onOpen={() => {
+                      onOpenKit?.();
+                      navigateToStarterKit(kit.catalog, kit.id);
+                    }}
+                  />
+                )}
+              />
+            )}
+          </div>
         </>
       )}
       {linkDialogOpen && (
