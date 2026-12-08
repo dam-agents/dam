@@ -152,6 +152,44 @@ async fn a_machine_another_runtime_booted_is_rebooted_at_its_first_runtime_error
     assert_eq!(starts("own"), 1, "{calls:?}");
 }
 
+// TEST_SCENARIO: a foreign VM whose state cannot be read is assigned an unhealthy restart, and if its requested image also changed and the pull fails, the old VM is never stopped and no restart is counted in status or metrics.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_image_pull_on_an_unhealthy_restart_counts_no_restart() {
+    let h = Harness::with("foreign-pull-fails", |c| {
+        c.runtime = Some("runtime-b".into())
+    });
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    fs::write(h.dir.join("machines/m1").join(RUNTIME_FILE), "runtime-a").unwrap();
+    locked(&h.fake.state_fails_until_start).insert("m1".to_string());
+    h.machine("m1", |m| m.probed = Some(Instant::now() - STEADY_PROBE));
+    crate::testdir::exec_script(
+        &h.dir.join("crane"),
+        "#!/bin/sh\necho 'MANIFEST_UNKNOWN' >&2\nexit 1\n",
+    );
+
+    let mut upgraded = spec(true);
+    upgraded.image = "quay.io/x/vm:2".into();
+    h.server.put("m1", upgraded).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.reason, REASON_IMAGE_UNAVAILABLE, "{status:?}");
+    assert_eq!(
+        status.restarts, 0,
+        "a failed image pull counted as a guest restart: {status:?}"
+    );
+    assert!(
+        !h.fake.calls().contains(&"stop m1".to_string()),
+        "the old VM was stopped before the replacement image was resolved: {:?}",
+        h.fake.calls()
+    );
+    assert!(
+        h.server
+            .metrics_text()
+            .contains("platform_vm_runner_machine_unhealthy_restarts_total 0\n"),
+        "a failed image pull incremented the unhealthy restart metric"
+    );
+}
+
 // TEST_SCENARIO: the pod's grace ends in a SIGKILL whatever the runner is doing, so a guest slow to stop must not hold the close past its window: the close returns when the window ends, and the kill of the pod is what ends that guest.
 #[tokio::test(flavor = "multi_thread")]
 async fn closing_the_runner_waits_for_a_slow_stop_only_within_its_window() {

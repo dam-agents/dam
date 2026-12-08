@@ -96,6 +96,38 @@ pub fn create_unique_dir(parent: &Path, prefix: &str, mode: u32) -> io::Result<P
     ))
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: reads a regular file without blocking on a fifo, returning nothing when the path is absent and an error when it is not a regular file or cannot be read.
+pub fn read_regular(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    let mut encoded = Vec::new();
+    file.read_to_end(&mut encoded)?;
+    Ok(Some(encoded))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether two paths identify the same existing directory by device and inode, regardless of symlinks or bind mounts.
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.is_dir() && b.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

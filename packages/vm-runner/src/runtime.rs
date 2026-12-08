@@ -15,16 +15,27 @@ pub trait Runtime: Send + Sync {
     fn state(&self, id: &str) -> anyhow::Result<State>;
     fn create(&self, id: &str, machine: &Machine<'_>) -> anyhow::Result<()>;
     fn update(&self, id: &str, update: &Update<'_>) -> anyhow::Result<()>;
-    // UNIT_BOUNDARY_DESCRIPTION: boots a stopped machine with `boot_mib` of guest RAM, which may be less than its size `memory_mib`; `grow` adds the rest once the guest is up.
-    fn start(&self, id: &str, boot_mib: i32, memory_mib: i32) -> anyhow::Result<()>;
+    // UNIT_BOUNDARY_DESCRIPTION: boots a stopped machine with `boot_mib` of guest RAM, which may be less than its size `memory_mib`; `grow` adds the rest once the guest is up. `digest` is the cache entry the machine recorded, or nothing when it boots a staged tree: a tree that is the entry of that digest is the cache's, and the cache publishes a launch record beside every tree it stages, so one without it is not booted. `record_dir`, when set, names the verified cache entry directory whose launch record is read while the machine keeps its own path for the VMM and root marker.
+    fn start(
+        &self,
+        id: &str,
+        boot_mib: i32,
+        memory_mib: i32,
+        digest: Option<&str>,
+        record_dir: Option<&Path>,
+    ) -> anyhow::Result<()>;
     // UNIT_BOUNDARY_DESCRIPTION: adds guest RAM to a running machine until it has `memory_mib`, and has the guest put it to use. A runtime that cannot grow a machine fails, and the machine boots at its size from then on.
     fn grow(&self, _id: &str, _memory_mib: i32) -> anyhow::Result<()> {
         anyhow::bail!("this runtime cannot grow a running machine")
     }
     fn stop(&self, id: &str) -> anyhow::Result<()>;
     fn delete(&self, id: &str) -> anyhow::Result<()>;
-    // UNIT_BOUNDARY_DESCRIPTION: whether what the machine's record names to boot is still on the host. The record holds a path when the machine boots a cache tree or a staged tree, and the hypervisor reads that path at every start, so a tree evicted or relaid under a stopped machine fails every start until the record is rewritten. A registry reference is not a path and is always present.
-    fn image_present(&self, id: &str) -> anyhow::Result<bool>;
+    // UNIT_BOUNDARY_DESCRIPTION: the path the machine's record names to boot, as the record holds it and without looking at what is there, or nothing when it names no path — a registry reference, or an image it has no record of. A spec that pins a digest is matched against this before any record beside the tree is read, since a record that cannot be read is no reason to boot an image the other one names.
+    fn image_path(&self, _id: &str) -> anyhow::Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
+    // UNIT_BOUNDARY_DESCRIPTION: what is on disk at the tree the machine's record names to boot, or nothing when the record names no path at all — a registry reference, or an image it has no record of. `Whole` is a directory on disk, plus a readable launch record beside it when it is a cache entry. `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry: the tree is not one to boot, and a wake refuses it rather than asking the cache for it. `Gone` is no directory at all, which makes the wake resolve the image again, since a tree relaid or evicted under a stopped machine would otherwise fail every start. A tree that cannot be looked up for another reason, or a cache entry's launch record that cannot be read, is an error, never gone.
+    fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>>;
     // UNIT_BOUNDARY_DESCRIPTION: the directory the hypervisor keeps the machine's own files in — its sockets among them — or nothing for a runtime with none, which then has no Environment Link.
     fn vm_dir(&self, _id: &str) -> Option<std::path::PathBuf> {
         None
@@ -74,6 +85,16 @@ pub trait Runtime: Send + Sync {
 
     // UNIT_BOUNDARY_DESCRIPTION: drops the signal this runtime kept for a process, once a reporter has named its death: the note exists for a reader that did not reap the child, and a death already named is not a death a later tick should read again.
     fn forget_vmm_exit(&self, _pid: i32) {}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what is on disk at the tree the machine's record names to boot: `Whole` is a directory on disk, plus a readable launch record beside it when it is a cache entry; `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry; and `Gone` is no directory at all. An incomplete entry carries the digest that names it, so the caller can say which entry is not whole without looking the layout up again; it is refused, never fetched.
+pub enum ImageTree {
+    Whole(std::path::PathBuf),
+    Incomplete {
+        tree: std::path::PathBuf,
+        digest: String,
+    },
+    Gone,
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: everything a create needs beyond the spec. `image` is what the machine boots: an unpacked cache tree or a staged tree, both absolute paths, or a registry reference when neither exists. `share` is the host directory the guest mounts read-only at the share path, and `host_port` the loopback port the guest's agent port is published on.

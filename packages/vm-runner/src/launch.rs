@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use anyhow::anyhow;
@@ -21,10 +20,8 @@ pub struct ImageLaunch {
 pub const LAUNCH_FILE: &str = "launch.json";
 
 pub fn read_launch(cached: &Path) -> anyhow::Result<Option<ImageLaunch>> {
-    let encoded = match fs::read(cached.join(LAUNCH_FILE)) {
-        Ok(encoded) => encoded,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
+    let Some(encoded) = crate::files::read_regular(&cached.join(LAUNCH_FILE))? else {
+        return Ok(None);
     };
     Ok(Some(serde_json::from_slice(&encoded)?))
 }
@@ -65,6 +62,8 @@ pub fn launch_from_config(config: &[u8]) -> anyhow::Result<ImageLaunch> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::testdir::TempDir;
 

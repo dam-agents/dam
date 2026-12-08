@@ -522,7 +522,7 @@ async fn unseed(State(server): State<Arc<Server>>, Path(id): Path<String>) -> Re
 mod tests {
     use super::*;
     use crate::api::{MachineStatus, State, STATE_CREATING};
-    use crate::runtime::{Machine, Runtime, Update};
+    use crate::runtime::{ImageTree, Machine, Runtime, Update};
     use crate::server::Config;
     use axum::body::Body;
     use axum::http::Request;
@@ -542,7 +542,14 @@ mod tests {
         fn update(&self, _: &str, _: &Update<'_>) -> anyhow::Result<()> {
             Ok(())
         }
-        fn start(&self, _: &str, _: i32, _: i32) -> anyhow::Result<()> {
+        fn start(
+            &self,
+            _: &str,
+            _: i32,
+            _: i32,
+            _: Option<&str>,
+            _: Option<&std::path::Path>,
+        ) -> anyhow::Result<()> {
             Ok(())
         }
         fn stop(&self, _: &str) -> anyhow::Result<()> {
@@ -551,8 +558,8 @@ mod tests {
         fn delete(&self, _: &str) -> anyhow::Result<()> {
             Ok(())
         }
-        fn image_present(&self, _: &str) -> anyhow::Result<bool> {
-            Ok(true)
+        fn image_tree(&self, _: &str) -> anyhow::Result<Option<ImageTree>> {
+            Ok(None)
         }
     }
 
@@ -569,7 +576,14 @@ mod tests {
         fn update(&self, _: &str, _: &Update<'_>) -> anyhow::Result<()> {
             Ok(())
         }
-        fn start(&self, _: &str, _: i32, _: i32) -> anyhow::Result<()> {
+        fn start(
+            &self,
+            _: &str,
+            _: i32,
+            _: i32,
+            _: Option<&str>,
+            _: Option<&std::path::Path>,
+        ) -> anyhow::Result<()> {
             Ok(())
         }
         fn stop(&self, _: &str) -> anyhow::Result<()> {
@@ -578,8 +592,8 @@ mod tests {
         fn delete(&self, _: &str) -> anyhow::Result<()> {
             Ok(())
         }
-        fn image_present(&self, _: &str) -> anyhow::Result<bool> {
-            Ok(true)
+        fn image_tree(&self, _: &str) -> anyhow::Result<Option<ImageTree>> {
+            Ok(None)
         }
     }
 
