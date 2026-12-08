@@ -426,32 +426,39 @@ export function createSlackDmProposalsRepository(
 
     async commitApplied({ id, token, verify, write }) {
       try {
-        return await db.transaction(async (tx) => {
-          const held = (
+        /* UNIT_BOUNDARY_DESCRIPTION: serializable, because the proof reads rows a
+         * concurrent writer may add to — a grant on the new Agent — without taking
+         * a lock this transaction could hold; a conflicting write aborts the commit
+         * instead of being shared unseen. */
+        return await db.transaction(
+          async (tx) => {
+            const held = (
+              await tx
+                .select({ id: slackDmProposals.id })
+                .from(slackDmProposals)
+                .where(
+                  and(
+                    eq(slackDmProposals.id, id),
+                    eq(slackDmProposals.status, "claimed"),
+                    eq(slackDmProposals.claimToken, token),
+                  ),
+                )
+                .limit(1)
+                .for("update")
+            )[0];
+            if (!held)
+              return { ok: false as const, reason: "not-claimed" as const };
+            if (!(await verify(tx)))
+              return { ok: false as const, reason: "moved" as const };
+            await write(tx);
             await tx
-              .select({ id: slackDmProposals.id })
-              .from(slackDmProposals)
-              .where(
-                and(
-                  eq(slackDmProposals.id, id),
-                  eq(slackDmProposals.status, "claimed"),
-                  eq(slackDmProposals.claimToken, token),
-                ),
-              )
-              .limit(1)
-              .for("update")
-          )[0];
-          if (!held)
-            return { ok: false as const, reason: "not-claimed" as const };
-          if (!(await verify(tx)))
-            return { ok: false as const, reason: "moved" as const };
-          await write(tx);
-          await tx
-            .update(slackDmProposals)
-            .set({ status: "applied", updatedAt: sql`clock_timestamp()` })
-            .where(eq(slackDmProposals.id, id));
-          return { ok: true as const };
-        });
+              .update(slackDmProposals)
+              .set({ status: "applied", updatedAt: sql`clock_timestamp()` })
+              .where(eq(slackDmProposals.id, id));
+            return { ok: true as const };
+          },
+          { isolationLevel: "serializable" },
+        );
       } catch {
         return { ok: false as const, reason: "write-failed" as const };
       }
