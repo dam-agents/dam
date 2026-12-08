@@ -199,43 +199,6 @@ func TestIdleChecker_ABootThatTurnsReadyDuringTheSweepKeepsItsMachineAwake(t *te
 	assert.Equal(t, int32(1), ssReplicas(t, client, "booting-agent"), "a boot that turned ready while the sweep was checking it keeps its machine")
 }
 
-// TEST_SCENARIO: A pair reads at zero with its hibernation not yet published, so the sweep's own reading would switch the boot hold off. A wake brings the pair back up while the sweep is on other agents, the machine starts copying a disk, the guest answers no probe, and the activity stamp the wake wrote is past the idle timeout again by the time the sweep reaches it. The pair state must be read again under the lock, and a gateway that came up keeps the disk copy.
-func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsDiskCopy(t *testing.T) {
-	ctx := context.Background()
-	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
-	agent := idleAgentCR("waking-pair", staleTime, nil)
-	agent.Status.Conditions = []metav1.Condition{
-		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
-		idleSessionCondition(false, "PodsNotReady", time.Hour),
-	}
-	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-pair", 0))
-	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
-		up := int32(1)
-		ss, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-pair", metav1.GetOptions{})
-		require.NoError(t, err)
-		ss.Spec.Replicas = &up
-		_, err = client.AppsV1().StatefulSets("test-agents").Update(ctx, ss, metav1.UpdateOptions{})
-		require.NoError(t, err)
-		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
-		require.NoError(t, err)
-		woken := &apiv1.Agent{}
-		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, woken))
-		woken.Status.Conditions = []metav1.Condition{
-			idleReadyCondition(false, vmrunner.ReasonCopyingDisk, time.Minute),
-			idleSessionCondition(false, "PodsNotReady", time.Minute),
-		}
-		raw, err := agentToUnstructured(woken)
-		require.NoError(t, err)
-		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
-		require.NoError(t, err)
-		return false, false
-	}
-
-	checker.check(ctx)
-
-	assert.Equal(t, int32(1), ssReplicas(t, client, "waking-pair"), "a pair that woke while the sweep was checking it keeps its disk copy")
-}
-
 // TEST_SCENARIO: Hibernating an agent already scaled to zero leaves it there.
 func TestIdleChecker_HibernatingAZeroedAgentIsIdempotent(t *testing.T) {
 	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
@@ -588,7 +551,7 @@ func TestEffectiveIdleTimeout(t *testing.T) {
 	assert.Equal(t, time.Hour, effectiveIdleTimeout(hour, base))
 }
 
-// TEST_SCENARIO: A vm agent woken five minutes ago is idle by its activity stamp, but its idle clock runs from the moment it turned ready, and a boot in progress is not idle; a boot copying a disk is held past the cap, since the runner bounds it; a decided start failure, a refused start, a boot past the cap, a hibernation the runner has not confirmed, and a ready that aged out are hibernated as before.
+// TEST_SCENARIO: A vm agent woken five minutes ago is idle by its activity stamp, but its idle clock runs from the moment it turned ready, and a boot in progress is not idle; a decided start failure, a refused start, a boot past the cap, a hibernation the runner has not confirmed, and a ready that aged out are hibernated as before.
 func TestIdleChecker_VMBootInProgressIsNotIdle(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339) }
@@ -616,7 +579,6 @@ func TestIdleChecker_VMBootInProgressIsNotIdle(t *testing.T) {
 		{"start failed", 6 * time.Minute, []metav1.Condition{booting, notReady, cond(apiv1.ConditionStartFailed, true, apiv1.ReasonNeverReady, time.Minute)}, 1, true, false},
 		{"boot failed", 6 * time.Minute, []metav1.Condition{cond(apiv1.ConditionAgentPodReady, false, vmrunner.ReasonBootFailed, time.Hour), notReady}, 1, true, false},
 		{"boot past the cap", 21 * time.Minute, []metav1.Condition{booting, notReady}, 1, true, false},
-		{"copying a disk past the cap", 3 * time.Hour, []metav1.Condition{cond(apiv1.ConditionAgentPodReady, false, vmrunner.ReasonCopyingDisk, time.Hour), notReady}, 1, false, true},
 		{"halt unconfirmed", 6 * time.Minute, []metav1.Condition{booting, notReady}, 0, true, false},
 	}
 	for _, tt := range tests {

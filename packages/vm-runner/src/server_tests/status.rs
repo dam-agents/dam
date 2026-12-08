@@ -79,7 +79,6 @@ async fn a_probe_that_began_before_a_cut_publishes_nothing() {
         m.boot = Some(Boot {
             at: Instant::now(),
             action: Action::Start,
-            seed: None,
             note: None,
         });
         (m.boot.as_ref().map(|boot| boot.at), m.kernel_cuts)
@@ -129,40 +128,6 @@ async fn a_probe_that_began_before_a_cut_publishes_nothing() {
         crate::console::room_full(&after),
         Some(false),
         "the log the cut left still says the guest has room: {after:.160}"
-    );
-}
-
-// TEST_SCENARIO: a status read reads the machine's seeded record off its share, and a disk that stalls holds that read for as long as it stalls. It must hold up only the read of that machine: one held under the machine lock would freeze every ensure, status, probe and delete on the runner.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_stalled_share_holds_up_only_the_status_of_its_machine() {
-    let h = Harness::new("stalled-share");
-    h.server.put("m1", spec(true)).unwrap();
-    h.settle("m1").await;
-    let stalled = h
-        .dir
-        .join("machines/m1")
-        .join(SHARE_DIR)
-        .join(share::SEEDED_FILE);
-    let _ = fs::remove_file(&stalled);
-    assert!(std::process::Command::new("mkfifo")
-        .arg(&stalled)
-        .status()
-        .unwrap()
-        .success());
-    let server = h.server.clone();
-    let stuck = std::thread::spawn(move || server.status("m1"));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let server = h.server.clone();
-    let (sent, other) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sent.send(server.status("m2"));
-    });
-    let answered = other.recv_timeout(Duration::from_secs(1));
-    let _ = fs::OpenOptions::new().write(true).open(&stalled);
-    stuck.join().unwrap();
-    assert!(
-        answered.is_ok(),
-        "one machine's stalled share held up another machine's status"
     );
 }
 
