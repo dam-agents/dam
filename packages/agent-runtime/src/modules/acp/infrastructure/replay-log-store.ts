@@ -56,18 +56,18 @@ export interface ReplayReadLimits {
  * until the session's file is started again. A line written to a file that was
  * closed and not reopened counts as a failed write, never as a skipped one, so
  * the file is dropped and logged rather than silently left behind its session.
- * Whoever starts or resumes a file owns it, and a close that names an owner
- * closes it only for that owner: when a session moves from one harness lease
- * to another, both hold it for a while, and the lease it left must not close
- * the file the other one now writes.
- * A file resumed after the session
- * was read from it must still be that file, with the epoch the read saw:
- * one gone or started over meanwhile is dropped, since appending to it would
- * leave a file that holds only part of the history.
+ * One Session Transcript per agent writes every file, so a file has one writer.
+ * A line's position is planned when its write is queued, not when the write
+ * lands: the caller learns it at once, and a write that would land elsewhere
+ * fails the file. A file resumed after the session was read from it must
+ * still be that file, with the epoch the read saw and, when the caller names
+ * it, the end the read saw: one gone, started over or grown meanwhile is
+ * dropped, since appending to it would leave a file that holds only part of
+ * the history.
  */
 export interface ReplayLogs {
-  start(sessionId: string, epoch: string, owner?: object): void;
-  resume(sessionId: string, epoch?: string, owner?: object): void;
+  start(sessionId: string, epoch: string): void;
+  resume(sessionId: string, epoch?: string, end?: number): void;
   append(
     sessionId: string,
     line: string,
@@ -75,7 +75,7 @@ export interface ReplayLogs {
     replayed?: boolean,
   ): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
-  close(sessionId: string, owner?: object): Promise<void>;
+  close(sessionId: string): Promise<void>;
   closeAll(): Promise<void>;
   isWritable(sessionId: string): boolean;
   hasFile(sessionId: string): boolean;
@@ -98,9 +98,10 @@ interface FileState {
   queue: Promise<void>;
   handle: FileHandle | null;
   size: number;
+  planned: number | null;
+  unplannedBytes: number;
   queuedBytes: number;
   writable: boolean;
-  owner?: object;
   removed?: boolean;
 }
 
@@ -123,6 +124,8 @@ export function createReplayLogStore(opts: {
         queue: Promise.resolve(),
         handle: null,
         size: 0,
+        planned: null,
+        unplannedBytes: 0,
         queuedBytes: 0,
         writable: false,
       };
@@ -176,23 +179,39 @@ export function createReplayLogStore(opts: {
       return;
     }
     state.queuedBytes += bytes;
+    const length = Buffer.byteLength(data);
+    const at = state.planned;
+    if (at === null) {
+      state.unplannedBytes += length;
+    } else {
+      assignPositions(lines, at);
+      state.planned = at + length;
+    }
     void enqueue(sessionId, state, async () => {
       try {
         if (!state.writable) return;
         if (!state.handle)
           throw new Error("its file was closed while lines were still written");
-        const at = state.size;
+        if (at !== null && state.size !== at)
+          throw new Error(
+            `its lines were planned at ${String(at)} but the file ends at ${String(state.size)}`,
+          );
+        const from = state.size;
         await state.handle.write(data);
-        let position = at;
-        for (const { line, tags } of lines) {
-          for (const onWritten of tags) onWritten(position);
-          position += Buffer.byteLength(line) + 1;
-        }
-        state.size = position;
+        if (at === null) assignPositions(lines, from);
+        state.size = from + length;
       } finally {
         state.queuedBytes -= bytes;
       }
     });
+  }
+
+  function assignPositions(lines: MergedLine<OnWritten>[], from: number): void {
+    let position = from;
+    for (const { line, tags } of lines) {
+      for (const onWritten of tags) onWritten(position);
+      position += Buffer.byteLength(line) + 1;
+    }
   }
 
   async function wholeLinesEnd(handle: FileHandle): Promise<number> {
@@ -305,10 +324,9 @@ export function createReplayLogStore(opts: {
     }
   }
 
-  async function close(sessionId: string, owner?: object): Promise<void> {
+  async function close(sessionId: string): Promise<void> {
     const state = states.get(sessionId);
     if (!state) return;
-    if (owner !== undefined && state.owner !== owner) return;
     writeLines(sessionId, state, state.merger.flush());
     await enqueue(sessionId, state, async () => {
       await state.handle?.sync();
@@ -317,15 +335,16 @@ export function createReplayLogStore(opts: {
   }
 
   return {
-    start(sessionId, epoch, owner) {
+    start(sessionId, epoch) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
-      state.owner = owner;
       state.removed = false;
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
       const header = `${JSON.stringify({ v: FORMAT_VERSION, epoch, sessionId })}\n`;
+      state.planned = Buffer.byteLength(header);
+      state.unplannedBytes = 0;
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
         await mkdir(opts.dir, { recursive: true });
@@ -335,13 +354,14 @@ export function createReplayLogStore(opts: {
       });
     },
 
-    resume(sessionId, epoch, owner) {
+    resume(sessionId, epoch, end) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
-      state.owner = owner;
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
+      state.planned = end ?? null;
+      state.unplannedBytes = 0;
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
         const probe = await open(path, "r+").catch(() => null);
@@ -351,12 +371,17 @@ export function createReplayLogStore(opts: {
           const header = probe ? await readHeader(probe) : null;
           same = header !== null && (epoch ?? header.epoch) === header.epoch;
           size = probe && same ? await wholeLinesEnd(probe) : 0;
+          if (end !== undefined && size !== end) same = false;
         } finally {
           await probe?.close().catch(() => {});
         }
         if (same) {
           state.handle = await open(path, "a");
           state.size = size;
+          if (state.planned === null) {
+            state.planned = size + state.unplannedBytes;
+            state.unplannedBytes = 0;
+          }
           return;
         }
         state.writable = false;

@@ -45,10 +45,13 @@ import {
 } from "./infrastructure/session-metadata-store.js";
 import {
   createAcpRuntime,
+  DEFAULT_LOG_BYTES_CAP,
+  DEFAULT_REPLAY_TAIL_EVENTS,
   hasSessionCapability,
   sessionListAnswer,
   type ReportableTurn,
 } from "./services/acp-runtime/acp-runtime.js";
+import { createSessionTranscript } from "./services/acp-runtime/session-transcript.js";
 import {
   modeSettingOf,
   sessionSettingFrames,
@@ -309,6 +312,7 @@ function historyProviderOf(
 }
 
 const HISTORY_READ_PAGE_BYTES = 2 * 1024 * 1024;
+const IDLE_SWEEP_MS = 10 * 60 * 1000;
 
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
@@ -399,6 +403,15 @@ export function composeAcp(opts: ComposeAcpOptions): {
     dir: join(opts.agentHome, ".platform", "replay"),
     log: opts.log,
   });
+  /* UNIT_BOUNDARY_DESCRIPTION: the agent's one Session Transcript, beside its one Replay Log store: every lease runtime writes and serves each Session through it, so a Session has one log and one file writer whichever lease runs it, and it keeps in memory every Session that a lease shows, holds open or has work for. */
+  const transcript = createSessionTranscript({
+    logBytesCap: DEFAULT_LOG_BYTES_CAP,
+    replayTailEvents: DEFAULT_REPLAY_TAIL_EVENTS,
+    engagedChannelsFor: (sessionId) => runtime.engagedChannelsFor(sessionId),
+    pinned: (sessionId) => runtime.holdsSession(sessionId),
+    files: replayLogs,
+  });
+  setInterval(() => transcript.evictIdle(), IDLE_SWEEP_MS).unref();
   const servedSteers = createServedSteers();
   const runtime = createLeaseRouter({
     servedSteers,
@@ -504,6 +517,13 @@ export function composeAcp(opts: ComposeAcpOptions): {
         activeTurns,
         runResults,
         replayLogs,
+        transcript,
+        unattended: (sessionId) => {
+          const meta = sessionMetadata.get(sessionId)?.meta;
+          return (
+            UNATTENDED_TYPES.has(meta?.type ?? "") || Boolean(meta?.scheduleId)
+          );
+        },
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         sessionMcpServers: (ref) => platformMcpEntry.sessionServers(ref),

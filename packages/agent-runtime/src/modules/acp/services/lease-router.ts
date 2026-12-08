@@ -1301,6 +1301,18 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       return [...leases.values()].some((l) => l.runtime.holdsSessions());
     },
 
+    engagedChannelsFor(sessionId) {
+      return [...leases.values()].flatMap((l) =>
+        l.runtime.engagedChannelsFor(sessionId),
+      );
+    },
+
+    holdsSession(sessionId) {
+      return [...leases.values()].some((l) =>
+        l.runtime.holdsSession(sessionId),
+      );
+    },
+
     refreshEnv(opts) {
       for (const lease of leases.values()) lease.runtime.refreshEnv(opts);
     },

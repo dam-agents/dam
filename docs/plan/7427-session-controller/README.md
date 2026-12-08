@@ -105,7 +105,7 @@ The schemas live in `packages/api-server-api/src/modules/acp/types.ts`; the runt
 
 | #   | Title                        | Scope                                                                                                       | Depends on |
 | --- | ---------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------- |
-| 01  | One transcript per agent     | Session Transcript and Replay Log one per agent, single writer, positions on enqueue, memory budget         | —          |
+| 01  | One transcript per agent ✅  | Session Transcript and Replay Log one per agent, single writer, positions on enqueue, memory budget         | —          |
 | 02  | Session states               | the two state machines and the event table; only loading creates a log                                      | 01         |
 | 03  | One prompt queue per agent   | scheduler above the leases; prompts logged on acceptance; turn lines; queue rebuilt on restart              | 02         |
 | 04  | Catch-up by address, runtime | addresses on lines, `since` on `session/load`, format version 3                                             | 03         |

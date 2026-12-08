@@ -13,9 +13,11 @@ This slice moves the scheduler under the controller and writes every prompt to t
 Apply `/typescript-engineering`.
 
 1. `packages/agent-runtime/src/modules/acp/services/acp-runtime/prompt-scheduler.ts`: one per agent, owned by the controller; a lease runtime asks it for the next frame to send and reports answers, instead of owning it.
-2. On acceptance, log the user's message as a queued-prompt line with its prompt id (today's echo in `onTurnStarted` / `appendUserPromptToLog` moves to acceptance). Steered, edited, removed and undelivered become state lines for that prompt id.
+2. On acceptance, log the user's message as a queued-prompt line with its prompt id (today's echo in `onTurnStarted` / `appendUserPromptToLog` moves to acceptance).
+   Steered, edited, removed and undelivered become state lines for that prompt id.
 3. Log a turn-started line when a turn starts, beside today's turn-ended line; autonomous turns (`autonomous-turns.ts`) log both too.
-4. A move to another lease (`moveSession`) keeps the queue; queued prompts wait for the new harness to open the Session. A running turn still blocks the move.
+4. A move to another lease (`moveSession`) keeps the queue; queued prompts wait for the new harness to open the Session.
+   A running turn still blocks the move.
 5. After a restart, a Session's load rebuilds its queue from the log: queued prompts with no start and no removal run again.
 6. Remove the runtime's undelivered store (`infrastructure/undelivered-prompt-store.ts`) and the `undelivered` load meta; an undelivered prompt is its log line marked undelivered.
 7. Runtime tests for: accepted then switched away and loaded (the prompt is in the replay), moved with a queue, restart with a queue.
@@ -30,4 +32,5 @@ Apply `/typescript-engineering`.
 
 ## Smoke test
 
-`mise run //packages/agent-runtime:test`. On the cluster: send a prompt, switch away before its turn starts, come back: the prompt is there, queued.
+`mise run //packages/agent-runtime:test`.
+On the cluster: send a prompt, switch away before its turn starts, come back: the prompt is there, queued.

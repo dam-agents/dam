@@ -28,6 +28,7 @@ interface SessionLog {
   replayPositions: readonly { position: number; line: string }[];
   replayAt: number;
   spilled: boolean;
+  usedAt: number;
 }
 
 export type FillSource = "file" | "whole";
@@ -97,8 +98,9 @@ export interface SessionTranscript {
     epoch?: string,
   ): void;
   forget(sessionId: string): void;
+  release(sessionId: string): void;
+  evictIdle(): void;
   discard(sessionId: string): void;
-  sessionCount(): number;
   dropChannel(channel: ClientChannel): void;
   clear(): void;
 }
@@ -108,7 +110,14 @@ export interface SessionTranscriptDeps {
   replayTailEvents: number;
   engagedChannelsFor: (sessionId: string) => Iterable<ClientChannel>;
   files?: ReplayLogs;
+  budgetBytes?: number;
+  idleMs?: number;
+  now?: () => number;
+  pinned?: (sessionId: string) => boolean;
 }
+
+export const DEFAULT_TRANSCRIPT_BUDGET_BYTES = 128 * 1024 * 1024;
+export const DEFAULT_TRANSCRIPT_IDLE_MS = 24 * 60 * 60 * 1000;
 
 function encodePageCursor(generation: string, seq: number): string {
   return Buffer.from(`${generation}:${seq}`, "utf8").toString("base64url");
@@ -223,16 +232,25 @@ function withPlatformMeta(
  * while its harness still sent, never starts the session's file over: that
  * log keeps its lines in memory, and the next fill from the file repairs what
  * the file missed. A fill that finds such a log, never filled itself, takes
- * its place, so the session reopens from its file and writes to it again. Every harness lease has a transcript of its own over the
- * one store the runtime shares, and a transcript closes only the files it
- * opened itself: a lease that forgets a session, tears down, or lets a session
- * go to another lease leaves every file another lease opened writing.
+ * its place, so the session reopens from its file and writes to it again.
+ * There is one transcript per agent, shared by every harness lease, so a
+ * session has one log and its file one writer, whichever lease runs it. A
+ * session's log stays in memory after its harness closes it and goes only
+ * when the logs together pass the memory budget: then the least recently used
+ * session that no channel shows and no lease holds is dropped whole, and its
+ * next load reads its file again. Such a session also goes once nobody used it
+ * for a day, budget or not, and an unattended one, a schedule's or a channel's,
+ * goes as soon as its harness closes it, so the many of them never push a
+ * person's chats out.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
 ): SessionTranscript {
   const sessionLogs = new Map<string, SessionLog>();
-  const owner = {};
+  const budgetBytes = deps.budgetBytes ?? DEFAULT_TRANSCRIPT_BUDGET_BYTES;
+  const idleMs = deps.idleMs ?? DEFAULT_TRANSCRIPT_IDLE_MS;
+  const now = deps.now ?? Date.now;
+  let heldBytes = 0;
   const pendingSources = new Map<
     string,
     {
@@ -260,6 +278,7 @@ export function createSessionTranscript(
         replayPositions: [],
         replayAt: 0,
         spilled: false,
+        usedAt: now(),
       };
       sessionLogs.set(sessionId, log);
       const pending = pendingSources.get(sessionId);
@@ -272,15 +291,64 @@ export function createSessionTranscript(
       if (source === "file") {
         log.persist = "live";
         log.fileEpoch = pending!.epoch ?? null;
-        deps.files?.resume(sessionId, pending!.epoch, owner);
+        const last = pending!.positions.at(-1);
+        deps.files?.resume(
+          sessionId,
+          pending!.epoch,
+          last && last.position + Buffer.byteLength(last.line) + 1,
+        );
       } else if (source === undefined && deps.files?.hasFile(sessionId)) {
         log.persist = "none";
       } else if (deps.files) {
         log.fileEpoch = log.generation;
-        deps.files.start(sessionId, log.generation, owner);
+        deps.files.start(sessionId, log.generation);
       }
     }
     return log;
+  }
+
+  function touch(sessionId: string, log: SessionLog): void {
+    log.usedAt = now();
+    sessionLogs.delete(sessionId);
+    sessionLogs.set(sessionId, log);
+  }
+
+  function held(sessionId: string): boolean {
+    for (const channel of deps.engagedChannelsFor(sessionId))
+      if (channel.isOpen()) return true;
+    return deps.pinned?.(sessionId) ?? false;
+  }
+
+  function evictOverBudget(writing: string): void {
+    if (heldBytes <= budgetBytes) return;
+    for (const [sessionId, log] of [...sessionLogs]) {
+      if (heldBytes <= budgetBytes) return;
+      if (sessionId === writing || !log.metadata.cached || held(sessionId))
+        continue;
+      forget(sessionId);
+    }
+  }
+
+  function evictIdle(): void {
+    const unusedSince = now() - idleMs;
+    for (const [sessionId, log] of [...sessionLogs]) {
+      if (log.usedAt > unusedSince) return;
+      if (!log.metadata.cached || held(sessionId)) continue;
+      forget(sessionId);
+    }
+  }
+
+  function dropLog(sessionId: string): boolean {
+    const log = sessionLogs.get(sessionId);
+    if (log) heldBytes -= log.totalBytes;
+    sessionLogs.delete(sessionId);
+    pendingSources.delete(sessionId);
+    for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+    return log !== undefined;
+  }
+
+  function forget(sessionId: string): void {
+    if (dropLog(sessionId)) void deps.files?.close(sessionId);
   }
 
   function fileLineOf(log: SessionLog, line: string): number | undefined {
@@ -296,6 +364,8 @@ export function createSessionTranscript(
     replayed = false,
   ): number {
     const log = getOrCreateLog(sessionId);
+    touch(sessionId, log);
+    const heldBefore = log.totalBytes;
     const bytes = line.length;
     const seq = log.nextSeq++;
     const entry: LogEntry = {
@@ -351,6 +421,8 @@ export function createSessionTranscript(
         log.spilled = false;
       }
     }
+    heldBytes += log.totalBytes - heldBefore;
+    evictOverBudget(sessionId);
     return seq;
   }
 
@@ -449,11 +521,7 @@ export function createSessionTranscript(
 
     fillSource(sessionId, source, positions = [], older = false, epoch) {
       const log = sessionLogs.get(sessionId);
-      if (log?.persist === "none" && !log.metadata.cached) {
-        sessionLogs.delete(sessionId);
-        for (const cursors of channelCursors.values())
-          cursors.delete(sessionId);
-      }
+      if (log?.persist === "none" && !log.metadata.cached) dropLog(sessionId);
       if (!sessionLogs.has(sessionId))
         pendingSources.set(sessionId, { source, positions, older, epoch });
     },
@@ -461,6 +529,7 @@ export function createSessionTranscript(
     catchUp(channel, sessionId, opts) {
       const log = sessionLogs.get(sessionId);
       if (!log) return { clipped: false };
+      touch(sessionId, log);
       const current = cursorFor(channel, sessionId);
       let pending = log.entries.filter((entry) => entry.seq > current);
       const start =
@@ -496,6 +565,7 @@ export function createSessionTranscript(
       if (!log || !decoded || decoded.generation !== log.generation) {
         return { ok: false };
       }
+      touch(sessionId, log);
       const older = log.entries.filter((entry) => entry.seq < decoded.seq);
       const page = older.slice(tailStart(older, deps.replayTailEvents));
       const first = page[0];
@@ -602,17 +672,16 @@ export function createSessionTranscript(
       return written;
     },
 
-    forget(sessionId) {
-      const held = sessionLogs.delete(sessionId);
-      pendingSources.delete(sessionId);
-      for (const cursors of channelCursors.values()) cursors.delete(sessionId);
-      if (held) void deps.files?.close(sessionId, owner);
+    forget,
+
+    release(sessionId) {
+      if (!held(sessionId)) forget(sessionId);
     },
 
+    evictIdle,
+
     discard(sessionId) {
-      sessionLogs.delete(sessionId);
-      pendingSources.delete(sessionId);
-      for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+      dropLog(sessionId);
       void deps.files?.remove(sessionId);
     },
 
@@ -620,16 +689,13 @@ export function createSessionTranscript(
       channelCursors.delete(channel);
     },
 
-    sessionCount() {
-      return sessionLogs.size;
-    },
-
     clear() {
-      const held = [...sessionLogs.keys()];
+      const sessions = [...sessionLogs.keys()];
       sessionLogs.clear();
+      heldBytes = 0;
       pendingSources.clear();
       channelCursors.clear();
-      for (const sessionId of held) void deps.files?.close(sessionId, owner);
+      for (const sessionId of sessions) void deps.files?.close(sessionId);
     },
   };
 }

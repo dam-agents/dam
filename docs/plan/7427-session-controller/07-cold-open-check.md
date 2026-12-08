@@ -28,4 +28,5 @@ Apply `/typescript-engineering`.
 
 ## Smoke test
 
-`mise run //packages/agent-runtime:test`. On the cluster: start a long turn, kill the agent's machine, reopen the Session: the reply is complete and the runtime log names the repair.
+`mise run //packages/agent-runtime:test`.
+On the cluster: start a long turn, kill the agent's machine, reopen the Session: the reply is complete and the runtime log names the repair.

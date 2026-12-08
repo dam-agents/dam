@@ -28,4 +28,6 @@ Apply `/react-ui-engineering` for the UI and `/typescript-engineering` for the r
 
 ## Smoke test
 
-Rebuild on the cluster. Send while the agent sleeps, reload the page, come back: the send shows once and is confirmed. Then the person's smoke test.
+Rebuild on the cluster.
+Send while the agent sleeps, reload the page, come back: the send shows once and is confirmed.
+Then the person's smoke test.
