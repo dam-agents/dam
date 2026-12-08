@@ -22,6 +22,8 @@ import { assistantProvisioningGuard } from "../../../modules/assistants/services
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEnvironmentsRepository } from "../../../modules/environments/infrastructure/environments-repository.js";
 import { createAgentTargetResolver } from "./agent-target.js";
+import { artifactScopeFor } from "./editor-artifact-scope.js";
+import { createArtifactLibraryRepository } from "../../../modules/artifact-library/infrastructure/artifact-library-repository.js";
 import { createActOnAgent } from "./act-on-agent.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
 import { createKitUpdateMarks } from "../../../modules/agents/infrastructure/kit-update-marks.js";
@@ -49,10 +51,8 @@ import { listSlackInstalls } from "../../../modules/channels/infrastructure/slac
 import { withWorkspaceNames } from "../../../modules/channels/domain/slack-channel-choices.js";
 import {
   createDisabledMetricsService,
-  createMetricsService,
-} from "../../../modules/metrics/index.js";
-import {
   createDisabledTelemetryService,
+  createMetricsService,
   createTelemetryService,
   scopeOwnedAgentIds,
 } from "../../../modules/telemetry/index.js";
@@ -186,7 +186,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     schedulesBoot,
     listRegisteredAgentIds,
     subPseudonymizer,
-    metricsReader,
     telemetryReader,
     terms,
     isTermsAccepted,
@@ -222,6 +221,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     schedules: schedulesBoot.repo,
     egressRules: createEgressRulesRepository(db),
     environments: createEnvironmentsRepository(db),
+    artifacts: createArtifactLibraryRepository(db),
     approvals: createApprovalsRepository(db),
   });
 
@@ -676,6 +676,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const artifactLibrary = artifactLibraryFor(user.sub, surface, {
       ...(scope ? { scope } : {}),
       agentExists,
+      scope: artifactScopeFor(user),
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),
     });
@@ -700,9 +701,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         return artifact.content;
       },
     });
-    const metrics = metricsReader
+    const metrics = telemetryReader
       ? createMetricsService({
-          reader: metricsReader,
+          reader: telemetryReader,
           listOwnedAgentIds,
         })
       : createDisabledMetricsService();

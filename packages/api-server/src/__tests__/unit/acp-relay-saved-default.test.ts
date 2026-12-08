@@ -60,7 +60,11 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function world(firePair: FirePair, boundary?: RunBoundary) {
+async function world(
+  firePair: FirePair,
+  boundary?: RunBoundary,
+  ensureReady?: () => Promise<void>,
+) {
   const upstream = createServer();
   const received: Record<string, unknown>[] = [];
   const upstreamWss = new WebSocketServer({ server: upstream });
@@ -72,9 +76,12 @@ async function world(firePair: FirePair, boundary?: RunBoundary) {
   closers.push(() => upstreamWss.close());
   runtime.port = await listen(upstream);
 
+  const relayRepo = ensureReady
+    ? ({ ...repo, ensureReady } as unknown as AgentsRepository)
+    : repo;
   const relay = createAcpRelay(
     "ns",
-    repo,
+    relayRepo,
     approvals,
     presence,
     firePair,
@@ -94,12 +101,18 @@ async function world(firePair: FirePair, boundary?: RunBoundary) {
   const port = await listen(front);
   const client = new WebSocket(`ws://127.0.0.1:${String(port)}/`);
   closers.push(() => client.terminate());
+  const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+    client.once("close", (code, reason) =>
+      resolve({ code, reason: reason.toString() }),
+    );
+  });
   await new Promise<void>((res, rej) => {
     client.once("open", res);
     client.once("error", rej);
   });
   return {
     send: (frame: object) => client.send(JSON.stringify(frame)),
+    closed,
     received: async (count: number) => {
       await vi.waitFor(() => expect(received).toHaveLength(count));
       return received;
@@ -204,6 +217,25 @@ describe("ACP relay: the saved default on a new session", () => {
     expect(frames.map((f) => f.id)).toEqual([2, 3]);
     expect(frames[1]).toEqual({ ...cliNewSession, id: 3 });
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: a buffered session/new whose default lookup throws synchronously during the pending flush must close the client with 1011 rather than escaping the open listener.
+  it("closes the client with 1011 when preparing a buffered frame throws synchronously", async () => {
+    let releaseWake!: () => void;
+    const relay = await world(
+      (() => {
+        throw new Error("sync boom");
+      }) as unknown as FirePair,
+      undefined,
+      () => new Promise<void>((resolve) => (releaseWake = resolve)),
+    );
+    relay.send(cliNewSession);
+    await new Promise((r) => setTimeout(r, 20));
+    releaseWake();
+    expect(await relay.closed).toEqual({
+      code: 1011,
+      reason: "failed to connect to agent",
+    });
   });
 });
 

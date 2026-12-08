@@ -32,6 +32,7 @@ function preferredOn(
 }
 
 export function sendPreparation(input: {
+  routed?: boolean;
   session: { harness: string; model: string | null } | null;
   harness: string | null;
   pair: SessionPair | null;
@@ -39,6 +40,7 @@ export function sendPreparation(input: {
   owned: readonly ProviderConnectionRef[];
   catalog: HarnessCatalogView | undefined;
 }): SendPreparation {
+  if (input.routed === false) return { attach: null, pair: null, model: null };
   if (input.session) {
     if (input.session.model !== null)
       return { attach: null, pair: null, model: null };

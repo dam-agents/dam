@@ -8,7 +8,7 @@ import type {
   ShareSession,
   ShareSessionCookie,
 } from "../domain/share-session.js";
-import type { RelayCaller } from "../domain/relay-grant.js";
+import type { RelayCaller } from "../domain/share-grant.js";
 import {
   shareCaller,
   viewerPromptInputSchema,
@@ -18,8 +18,10 @@ import type {
   ViewerCallKind,
 } from "../services/share-bridge-service.js";
 import type { ArtifactRow } from "../infrastructure/artifact-library-repository.js";
-import type { RelayTokenService } from "../services/relay-token-service.js";
-import type { RenderTokenService } from "../services/render-token-service.js";
+import type {
+  RelayTokenService,
+  RenderTokenService,
+} from "../services/grant-token-service.js";
 import type { ShareAuthService } from "../services/share-auth-service.js";
 import type {
   SharedResolution,
@@ -242,7 +244,7 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
     if (isRestricted(artifact)) {
       contentUrl.searchParams.set(
         "t",
-        await renderTokens.mint(artifact.id, version),
+        await renderTokens.mint({ artifactId: artifact.id, version }),
       );
     }
 

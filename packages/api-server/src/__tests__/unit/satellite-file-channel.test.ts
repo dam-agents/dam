@@ -165,6 +165,7 @@ describe("relaying one operation across two replicas", () => {
       satellite: SATELLITE,
       capacity: 4,
       waitMs: 200,
+      incarnation: INCARNATION,
     })) as FileWorkItem[];
 
     expect(items).toHaveLength(1);
@@ -227,6 +228,7 @@ describe("relaying one operation across two replicas", () => {
       satellite: SATELLITE,
       capacity: 1,
       waitMs: 100,
+      incarnation: INCARNATION,
     })) as FileWorkItem[];
 
     await b.workerOps.fileResult(OWNER, {
@@ -330,6 +332,7 @@ describe("relaying one operation across two replicas", () => {
       satellite: SATELLITE,
       capacity: 1,
       waitMs: 100,
+      incarnation: INCARNATION,
     })) as FileWorkItem[];
 
     await a.workerOps.fileResult(OWNER, {
@@ -1219,7 +1222,7 @@ describe("what a session is told about its mounts", () => {
         },
         spec: {},
       }),
-      k8s: { namespace: "platform" },
+      namespace: "platform",
       composeSkills: () => ({}),
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
@@ -1235,12 +1238,18 @@ describe("what a session is told about its mounts", () => {
       environments: async () => null,
       keptSubAgents: async () => false,
       agentTelemetry: {},
+      spendStatusFor: async () => ({}),
+      satelliteOps: { granted: async () => [] },
       satelliteMounts: {
         filesFor: async () => [
           { name: SATELLITE, writable: false, online: true },
         ],
         isPresent: async () => present,
       },
+      satelliteWaitDeadlineMs: 240_000,
+      sessionMessages: {},
+      agentSecretRequestsFor: () => ({}),
+      egressProposalsFor: () => ({}),
     } as unknown as MountMcpDeps);
 
     const instructions = async () => {

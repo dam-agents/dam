@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A model provider can run a web search for the model inside a model call.
 That search leaves from the provider's network, so the agent's egress rules never see it or the query the model wrote.
@@ -55,6 +55,7 @@ With no rule, a search in a run nobody attends is refused at once, following [ow
 The refusal leaves its approval for the owner, and says how to add a rule that lets such runs search.
 Otherwise the search waits as a **web search approval**, where network approvals show: in the agent's open conversations, on Home and behind the approvals bell.
 A retry of the same search joins the waiting approval.
+A search that names a Connection the Agent no longer holds a grant of is refused, because an approve once answers only a request that still holds its Connection.
 
 The owner answers:
 

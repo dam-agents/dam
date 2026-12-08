@@ -186,12 +186,19 @@ fn image_values(image_env: &[String]) -> BTreeMap<String, String> {
         .collect()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine boots names, read from the launch record beside the tree it boots — a cache entry or a staged tree, whose `rootfs` sits next to that record.
-pub fn image_env_beside(rootfs: &Path) -> Option<Vec<String>> {
-    crate::launch::read_launch(rootfs.parent()?)
-        .ok()
-        .flatten()
-        .map(|launch| launch.env)
+// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine boots names, read from the launch record beside the tree it boots — a cache entry or a staged tree, whose `rootfs` sits next to that record. A tree with no record names none. A record that cannot be read or parsed is an error, never no env: the env names the root generation, and a wrong one clears the machine's kept root.
+pub fn image_env_beside(rootfs: &Path) -> anyhow::Result<Option<Vec<String>>> {
+    let Some(entry) = rootfs.parent() else {
+        return Ok(None);
+    };
+    Ok(crate::launch::read_launch(entry)
+        .with_context(|| {
+            format!(
+                "reading the image's launch record beside {}",
+                rootfs.display()
+            )
+        })?
+        .map(|launch| launch.env))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the size in GiB the storage disk grows to, or nothing. It is decided from the disk's own size in bytes, not from the applied spec: a spec lost, unreadable or written ahead of a grow that failed says nothing true about the disk, and a grow decided from it would be skipped. A disk can grow and cannot shrink, so a smaller request leaves it alone.
@@ -853,7 +860,7 @@ const EXT4_MAGIC_OFFSET: u64 = 1024 + 56;
 // UNIT_BOUNDARY_DESCRIPTION: where btrfs keeps its magic: the primary superblock starts 64 KiB into the disk, and its magic, `_BHRfS_M`, is 64 bytes into the superblock.
 const BTRFS_MAGIC_OFFSET: u64 = 0x10000 + 0x40;
 
-// UNIT_BOUNDARY_DESCRIPTION: marks a storage disk that holds a filesystem as formatted when its marker is missing, so smolvm never copies its template over it. smolvm copies the template over any storage disk without the marker at every start, and it writes the marker only once that copy has also been resized to the size asked for. A resize that fails — on a host without resize2fs, every disk smaller than the template — leaves a disk without the marker, and every later start then replaced it, and the agent's home on it, with the template. A disk with an ext4 or btrfs superblock was formatted whatever its marker says, so it is marked here. A disk with no filesystem never reaches a start: a create whose disk cannot be made fails.
+// UNIT_BOUNDARY_DESCRIPTION: marks a storage disk that holds a filesystem as formatted when its marker is missing. A create formats the disk and writes the marker, and no start of this runner reformats it; the marker is kept for a runner of an earlier image, which formats a storage disk that has none at its start. A disk with an ext4 or btrfs superblock was formatted whatever its marker says, so it is marked here.
 fn keep_formatted_storage(id: &str, vm_dir: &Path) -> anyhow::Result<()> {
     let disk = vm_dir.join(STORAGE_DISK_FILENAME);
     let marker = disk.with_extension("formatted");
@@ -1168,7 +1175,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            image_env_beside(&dir.path().join("rootfs")),
+            image_env_beside(&dir.path().join("rootfs")).unwrap(),
             Some(vec!["PATH=/bin".to_string()])
         );
     }

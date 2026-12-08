@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { getLogger } from "../../core/logger.js";
 import type { Db } from "db";
 import type { OAuthEngine } from "./infrastructure/oauth-engine.js";
 import type { GitHubAppEngine } from "./infrastructure/github-app-engine.js";
@@ -89,7 +90,12 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
       return c.redirect(`${deps.uiBaseUrl}${returnTo}?${params.toString()}`);
     };
 
-    if (providerError) return respondError(providerError);
+    if (providerError)
+      return respondError(
+        providerError === "access_denied"
+          ? "The sign-in was cancelled."
+          : "The sign-in did not finish.",
+      );
     if (!code || !state) return respondError("missing parameters");
     if (!peeked) return respondError("invalid state");
 
@@ -109,9 +115,9 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
     try {
       const result = await flow.completeOAuth(state, code);
       return respondSuccess(result.ticket, result.connectionId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      return respondError(msg);
+    } catch {
+      getLogger().warn({}, "oauth.callback.park_failed");
+      return respondError("The sign-in did not finish.");
     }
   });
 

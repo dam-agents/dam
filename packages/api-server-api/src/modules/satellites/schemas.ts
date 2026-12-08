@@ -111,26 +111,11 @@ export const satelliteConnectInputSchema = z
   })
   .strict();
 
-export const claimInputSchema = z
-  .object({
-    satellite: satelliteNameSchema,
-    capacity: z.number().int().min(0).max(1024),
-    waitMs: z.number().int().min(0).max(60_000).optional(),
-  })
-  .strict();
-
-export const heartbeatInputSchema = z
-  .object({
-    satellite: satelliteNameSchema,
-    running: z.array(z.number().int().positive()).max(1024),
-  })
-  .strict();
-
 /**
- * UNIT_BOUNDARY_DESCRIPTION: What a worker says when it stops serving. A CLI
- * that predates the registration fence sends the bare name, so both shapes are
- * accepted: the platform cannot tell which registration an old worker served,
- * and it says nothing rather than saying the wrong thing.
+ * UNIT_BOUNDARY_DESCRIPTION: What a worker says when it stops serving. A worker
+ * that stops before its initial connect answers has no registration id yet, so
+ * the bare name is accepted: the platform cannot tell which registration it
+ * served, and it says nothing rather than saying the wrong thing.
  */
 export const drainInputSchema = satelliteNameSchema;
 
@@ -146,13 +131,22 @@ export const connectFencedInputSchema = satelliteConnectInputSchema.extend({
   resume: z.string().uuid(),
 });
 
-export const claimFencedInputSchema = claimInputSchema.extend({
-  incarnation: z.string().uuid(),
-});
+export const claimFencedInputSchema = z
+  .object({
+    satellite: satelliteNameSchema,
+    capacity: z.number().int().min(0).max(1024),
+    waitMs: z.number().int().min(0).max(60_000).optional(),
+    incarnation: z.string().uuid(),
+  })
+  .strict();
 
-export const heartbeatFencedInputSchema = heartbeatInputSchema.extend({
-  incarnation: z.string().uuid(),
-});
+export const heartbeatFencedInputSchema = z
+  .object({
+    satellite: satelliteNameSchema,
+    running: z.array(z.number().int().positive()).max(1024),
+    incarnation: z.string().uuid(),
+  })
+  .strict();
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: What a worker that knows which registration it
@@ -284,10 +278,17 @@ export const toolArgsSchema = z
     `tool arguments must be under ${MAX_TOOL_ARGS_BYTES} bytes`,
   );
 
-export const reportInputSchema = z
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A report from a worker that knows which
+ * registration it serves, as a procedure of its own for the same reason as the
+ * fenced drain: an older server refuses it instead of reading it and ignoring
+ * the registration it names.
+ */
+export const reportFencedInputSchema = z
   .object({
     satellite: satelliteNameSchema,
     sequence: z.number().int().positive(),
+    incarnation: z.string().uuid(),
     outcome: z.discriminatedUnion("status", [
       z
         .object({
@@ -316,16 +317,6 @@ export const reportInputSchema = z
     ]),
   })
   .strict();
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: A report from a worker that knows which
- * registration it serves, as a procedure of its own for the same reason as the
- * fenced drain: an older server refuses it instead of reading it and ignoring
- * the registration it names.
- */
-export const reportFencedInputSchema = reportInputSchema.extend({
-  incarnation: z.string().uuid(),
-});
 
 export const jobRefSchema = z.object({
   satellite: satelliteNameSchema,

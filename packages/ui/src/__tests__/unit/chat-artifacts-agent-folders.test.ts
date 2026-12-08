@@ -23,7 +23,6 @@ vi.mock("../../store.js", () => ({
       dock: null,
       artifactFolderCollapse: {},
       setArtifactFolderCollapsed: () => {},
-      setSidePanelTab: () => {},
     }),
 }));
 vi.mock("../../modules/artifacts/api/queries.js", () => ({

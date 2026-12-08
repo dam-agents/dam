@@ -3,6 +3,19 @@ import { jwtVerify, type JWTVerifyGetKey } from "jose";
 import { err, ok } from "../../../core/result.js";
 import type { ShareIdentityProvider } from "../services/share-auth-service.js";
 
+const RECOGNIZED_JWT_ERROR_CODES = new Set([
+  "ERR_JWS_INVALID",
+  "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+  "ERR_JWT_EXPIRED",
+  "ERR_JWT_CLAIM_VALIDATION_FAILED",
+  "ERR_JWT_INVALID",
+  "ERR_JWKS_NO_MATCHING_KEY",
+  "ERR_JWKS_TIMEOUT",
+  "ERR_JWKS_MULTIPLE_MATCHING_KEYS",
+  "ERR_JOSE_ALG_NOT_ALLOWED",
+  "ERR_JOSE_NOT_SUPPORTED",
+]);
+
 export interface KeycloakShareIdentityConfig {
   keycloakExternalUrl: string;
   keycloakUrl: string;
@@ -45,25 +58,34 @@ export function createKeycloakShareIdentity(
     },
 
     async redeemCode({ code, codeVerifier }) {
-      const res = await deps.fetch(
-        `${internalRealm}/protocol/openid-connect/token`,
-        {
-          method: "POST",
-          redirect: "error",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            grant_type: "authorization_code",
-            code,
-            redirect_uri: cfg.callbackUrl,
-            client_id: cfg.clientId,
-            code_verifier: codeVerifier,
-          }),
-        },
-      );
-      if (!res.ok)
-        return err(`token exchange failed: ${res.status} ${await res.text()}`);
-      const tokens = (await res.json()) as { id_token?: unknown };
-      if (typeof tokens.id_token !== "string")
+      let res: Response;
+      try {
+        res = await deps.fetch(
+          `${internalRealm}/protocol/openid-connect/token`,
+          {
+            method: "POST",
+            redirect: "error",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: cfg.callbackUrl,
+              client_id: cfg.clientId,
+              code_verifier: codeVerifier,
+            }),
+          },
+        );
+      } catch {
+        return err("token exchange could not reach Keycloak");
+      }
+      if (!res.ok) {
+        await res.body?.cancel();
+        return err(`token exchange failed: ${res.status}`);
+      }
+      const tokens = (await res.json().catch(() => null)) as {
+        id_token?: unknown;
+      } | null;
+      if (!tokens || typeof tokens.id_token !== "string")
         return err("token response has no id_token");
       try {
         const { payload } = await jwtVerify(tokens.id_token, idTokenKey, {
@@ -78,9 +100,14 @@ export function createKeycloakShareIdentity(
           nonce: typeof payload.nonce === "string" ? payload.nonce : null,
         });
       } catch (e) {
-        return err(
-          `id_token verification failed: ${e instanceof Error ? e.message : String(e)}`,
-        );
+        const code =
+          e instanceof Error &&
+          "code" in e &&
+          typeof e.code === "string" &&
+          RECOGNIZED_JWT_ERROR_CODES.has(e.code)
+            ? e.code
+            : undefined;
+        return err(`id_token verification failed${code ? ` (${code})` : ""}`);
       }
     },
 

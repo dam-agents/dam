@@ -426,6 +426,43 @@ describe("slack outbound — cross-workspace reach", () => {
     expect(h.messages()).toMatchObject([{ channel: "C-ALERTS" }]);
   });
 
+  /**
+   * TEST_SCENARIO: Slack refuses the file share and names the reason in its own
+   * text beside a code the platform knows. The retry's log line names the code
+   * alone; the agent still reads Slack's text in the result it gets back.
+   */
+  it("logs a refused file share by its code, not Slack's text", async () => {
+    const lines: string[] = [];
+    configureLogger({ level: "warn", write: (line) => lines.push(line) });
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: workspace,
+    });
+    h.gw.shareFile = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "upload_error" },
+      });
+    };
+
+    const result = await h.post("report attached", {
+      conversationId: "C-ALERTS",
+      attachment: { filename: "report.md", data: Buffer.from("x") },
+    });
+    configureLogger({ level: "info" });
+
+    const logged = lines
+      .map((line) => String(JSON.parse(line).msg))
+      .filter((msg) => msg.startsWith("slack.file_post.failed"));
+    expect(logged).toHaveLength(1);
+    expect(lines.join("")).toContain('"code":"upload_error"');
+    expect(lines.join("")).not.toContain("provider-marker");
+    expect(result).toMatchObject({
+      ok: true,
+      attachmentError: expect.stringContaining("provider-marker"),
+    });
+  });
+
   it("listConversations: the bound channel with its #name, and no channel it is not bound to", async () => {
     const h = harness({ boundChannelId: BOUND, channels: workspace });
     expect(await h.list()).toEqual([{ id: BOUND, title: "#agent-home" }]);
@@ -437,6 +474,36 @@ describe("slack outbound — cross-workspace reach", () => {
       throw new Error("missing_scope");
     };
     expect(await h.list()).toEqual([{ id: BOUND, title: BOUND }]);
+  });
+
+  /**
+   * TEST_SCENARIO: channel discovery fails with Slack's own sentence beside a
+   * code the platform knows. The operator's line names the step and the code,
+   * so nothing of that sentence reaches it.
+   */
+  it("keeps Slack's text out of a failed discovery line", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    h.gw.listBotChannels = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "missing_scope" },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await h.list();
+    } finally {
+      process.stderr.write = write;
+    }
+
+    expect(written.join("")).toContain(
+      "[slack] listBotChannels failed (missing_scope)",
+    );
+    expect(written.join("")).not.toContain("provider-marker");
   });
 });
 

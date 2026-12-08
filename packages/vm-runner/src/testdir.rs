@@ -30,6 +30,18 @@ impl Drop for TempDir {
     }
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether a directory this process may not read by its mode is one it cannot read: root, and any process holding DAC_OVERRIDE, walks it anyway, so a test that proves something about an unreadable tree holds only where the mode keeps the process out and must skip rather than fail where it does not.
+#[cfg(test)]
+pub(crate) fn mode_keeps_out_the_process() -> bool {
+    let dir = TempDir::new("unreadable-probe");
+    let hidden = dir.path().join("hidden");
+    fs::create_dir(&hidden).unwrap();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = fs::read_dir(&hidden).is_err();
+    let _ = fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755));
+    refused
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a script another process execs, created by a child process so this one never holds a descriptor on the inode that is executed. Linux fails an exec with ETXTBSY while any process holds the file open for writing, and a fork on another test thread copies such a descriptor into a child that keeps it until it execs, so the body goes to a staged name nothing execs and `cp` writes the script itself.
 pub(crate) fn exec_script(path: &Path, body: &str) {
     let staged = path.with_file_name(format!(".{}", path.file_name().unwrap().to_string_lossy()));

@@ -9,6 +9,8 @@ use vm_runner::forward::LOOPBACK_OFFSET;
 use vm_runner::http;
 use vm_runner::server::{Config, Server};
 
+mod image_cache_cmd;
+
 // UNIT_BOUNDARY_DESCRIPTION: every flag the runner defines. Each is set by exactly one of two callers, and neither relies on a default: the image's ENTRYPOINT sets the paths that are the image's own layout, and the controller sets everything it has chosen — the ports it opens in the runner's NetworkPolicy, where it mounts the runner's state and credentials and the runner's budgets. The controller builds those args in Go, so a rename is not a build failure on either side: it is a runner that rejects an argument its own Deployment sets, which surfaces as a pod that will not start. contract/runner-args.json holds the args the controller renders, and both sides test against it.
 #[derive(Parser, Debug)]
 #[command(name = "vm-runner", about = "Hosts vm-backend agents as microVMs")]
@@ -33,7 +35,7 @@ struct Args {
     // UNIT_BOUNDARY_DESCRIPTION: the smolvm release's launcher. The runner drives smolvm as a library and forks no CLI, but the release is still where the libraries the VMM loads, the guest agent's root filesystem and the disk templates live — all beside this path, as the release's own launcher script finds them.
     #[arg(long, default_value = "/opt/smolvm/smolvm")]
     smolvm: PathBuf,
-    // UNIT_BOUNDARY_DESCRIPTION: retired and ignored: crane, which a runner once fetched into its own cache with. The image's ENTRYPOINT still passes it, and a hand-off starts a new release with the args the pod was created with.
+    // UNIT_BOUNDARY_DESCRIPTION: retired and ignored: crane, which a runner once fetched into its own cache with. Pods started from an earlier image still pass it, and a hand-off starts a new release with the args the pod was created with.
     #[arg(long = "crane", default_value = "", hide = true)]
     _crane: String,
     // UNIT_BOUNDARY_DESCRIPTION: platform-init is copied into every machine's share and run as its entrypoint. It is the binary that mounts the agent's home inside the guest: the platform-init package beside this one, linked statically because it runs against the agent image's libc and not this one's.
@@ -228,7 +230,16 @@ fn raise_oom_score_adj(path: &Path) {
     }
 }
 
+fn invoked_as(mut args: impl Iterator<Item = std::ffi::OsString>, name: &str) -> bool {
+    args.next()
+        .and_then(|arg| Path::new(&arg).file_name().map(|file| file == name))
+        .unwrap_or(false)
+}
+
 fn main() -> anyhow::Result<()> {
+    if invoked_as(std::env::args_os(), "vm-image-cache") {
+        return image_cache_cmd::run();
+    }
     smolvm::internal_boot::GUEST_AGENT.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some((id, command)) = exec_args(std::env::args_os()) {
         return guest_exec(&id, command);
@@ -700,7 +711,7 @@ mod tests {
         argv
     }
 
-    // TEST_SCENARIO: the pod runs this binary with the ENTRYPOINT's args followed by the controller's. A flag it does not know, a value it cannot read, or a flag both of them set is a runner pod that exits on start rather than a failed build, so the two lists must parse together, as the one argv the pod passes.
+    // TEST_SCENARIO: the pod runs this binary with the ENTRYPOINT's args followed by the controller's. A flag it does not know, a value it cannot read, or a flag both of them set is a runner pod that exits on start rather than a failed build, so the two lists must parse together, as the one argv the pod passes. Retired flags from older pods' ENTRYPOINT stay accepted during rolling hand-offs.
     #[test]
     fn the_args_the_pod_runs_with_are_accepted() {
         let argv = pod_argv();
@@ -708,6 +719,26 @@ mod tests {
             .unwrap_or_else(|e| panic!("the pod's arguments {argv:?} are rejected: {e}"));
         assert!(args.memory_mib > 0 && args.port_min <= args.port_max);
         assert!(args.nested_virtualization);
+
+        let mut legacy = argv;
+        legacy.extend(["--crane".to_string(), "/usr/local/bin/crane".to_string()]);
+        Args::try_parse_from(&legacy).unwrap_or_else(|e| {
+            panic!("legacy --crane hand-off args {legacy:?} are rejected: {e}")
+        });
+    }
+
+    // TEST_SCENARIO: vm-image-cache is a symlink to vm-runner and dispatches on argv[0]'s file name.
+    #[test]
+    fn multicall_dispatches_vm_image_cache_by_argv0() {
+        let call = |argv0: &str| {
+            invoked_as(
+                [std::ffi::OsString::from(argv0)].into_iter(),
+                "vm-image-cache",
+            )
+        };
+        assert!(call("vm-image-cache"));
+        assert!(call("/usr/local/bin/vm-image-cache"));
+        assert!(!call("/usr/local/libexec/vm-runner/vm-runner"));
     }
 
     // TEST_SCENARIO: an install that does not set `virtualization.runner.nestedVirtualization` renders the runner without the nesting args. The runner must still start from that argv, and must then not nest, whatever the node allows: nesting is the kernel's default, so a runner that nested on its own would expose every guest on a stock node to the host's nested-virtualization code.
@@ -732,6 +763,7 @@ mod tests {
         let command = Args::command();
         for flag in command
             .get_arguments()
+            .filter(|arg| !arg.is_hide_set())
             .filter_map(|arg| arg.get_long())
             .filter(|flag| !matches!(*flag, "help" | "version"))
         {

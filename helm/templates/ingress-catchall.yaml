@@ -35,7 +35,5 @@ spec:
   ingressClassName: {{ . }}
   {{- end }}
   rules:
-    - http:
-        paths:
-          {{- include "platform.ingress.appPaths" $ | nindent 10 }}
+    {{- include "platform.ingress.hostRule" (dict "service" (include "platform.apiserver.fullname" $)) | nindent 4 }}
 {{- end }}

@@ -10,8 +10,9 @@ import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
 import { EXIT_INVALID_INPUT } from "../../shared/exit-codes.js";
 import { credentialCheckWarning } from "../domain/credential-check.js";
 import { grantHint, parentLabel } from "../domain/github-parent.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { reachLines } from "../domain/github-scope.js";
-import type { ConnectionService } from "../services/connection-service.js";
 
 type AccountRef = Pick<ConnectionView, "id" | "name" | "authKind">;
 
@@ -44,7 +45,7 @@ export function validateName(name: string): void {
 
 /* UNIT_BOUNDARY_DESCRIPTION: reports a GitHub sign-in or App installation that was just connected: who it acts as, what it reaches, and how an Agent gets it. Connecting an account gives it to no Agent. `granted` is set when an Agent asked for the account: true says that Agent now holds it with the scope it asked for, false that it was saved and the Agent was given nothing. */
 export async function emitAccount(args: {
-  svc: ConnectionService;
+  trpc: TrpcClient;
   json: boolean;
   verb: "Created" | "Connected";
   account: AccountRef;
@@ -65,8 +66,16 @@ export async function emitAccount(args: {
     TransportError | AuthRequiredError
   > =
     account.authKind === "github-app"
-      ? await args.svc.probeGitHubApp(account.id)
-      : await args.svc.probeGitHubUserToken(account.id);
+      ? await trpcCall(() =>
+          args.trpc.connections.probeGitHubAppInstallationForConnection.mutate({
+            connectionId: account.id,
+          }),
+        )
+      : await trpcCall(() =>
+          args.trpc.connections.probeGitHubUserTokenForConnection.mutate({
+            connectionId: account.id,
+          }),
+        );
   const available = probed.ok ? probed.value : undefined;
   if (args.json) {
     process.stdout.write(

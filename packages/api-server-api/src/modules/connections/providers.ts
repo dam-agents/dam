@@ -451,16 +451,3 @@ export function providerAliasConflict(
     held,
   };
 }
-
-export function templateIdForProvider(
-  type: ProviderPresetType,
-  value: string,
-): string {
-  const modes: readonly ProviderPresetMode[] = PROVIDERS[type].modes;
-  const matched = modes.find(
-    (mode) =>
-      mode.tokenPrefix !== undefined && value.startsWith(mode.tokenPrefix),
-  );
-  return (matched ?? modes.find((mode) => mode.isDefault) ?? modes[0])
-    .templateId;
-}

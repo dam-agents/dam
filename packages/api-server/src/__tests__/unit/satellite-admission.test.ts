@@ -168,19 +168,29 @@ describe("draining", () => {
       deliverOutcome: async () => {},
     });
 
-    await ops.heartbeat("alice", { satellite: "gpu-box", running: [] });
+    const incarnation = satellite().incarnation;
+    await ops.heartbeat("alice", {
+      satellite: "gpu-box",
+      running: [],
+      incarnation,
+    });
     expect(
       calls,
       "a machine that is shutting down must not un-shut itself on its own beat",
     ).toEqual(["touch"]);
 
-    await ops.claim("alice", { satellite: "gpu-box", capacity: 4, waitMs: 0 });
+    await ops.claim("alice", {
+      satellite: "gpu-box",
+      capacity: 4,
+      waitMs: 0,
+      incarnation,
+    });
     expect(
       calls,
       "but a draining worker stops claiming, so a claim means it is serving again",
     ).toContain("setDraining:false");
 
-    await ops.drain("alice", "gpu-box");
+    await ops.drain("alice", "gpu-box", incarnation);
     expect(calls).toContain("setDraining:true");
   });
 });
@@ -564,7 +574,12 @@ describe("a claimed call", () => {
       maxConcurrentCeiling: 64,
       deliverOutcome: async () => {},
       agentName,
-    }).claim("alice", { satellite: "gpu-box", capacity: 4, waitMs: 0 });
+    }).claim("alice", {
+      satellite: "gpu-box",
+      capacity: 4,
+      waitMs: 0,
+      incarnation: satellite().incarnation,
+    });
   }
 
   it("names the agent that sent it, for the machine's log", async () => {

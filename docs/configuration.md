@@ -37,7 +37,7 @@ A connection that carries its upstream's own CA still validates against that CA 
 ### Agents that inject only addressed requests
 
 A gateway injects a Connection's credential only when the request names the Connection, by its token placeholder or by its `/__platform_conn/<connection id>/` path prefix.
-Every other request keeps its own credential, so tools that call the same services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
+Connection injectors add nothing to any other request, so tools that call those services with their own credentials or none — Docker containers, nested agents, the browser panel — are left alone.
 This holds for every Agent, whether it carries the setting below or not.
 
 An Agent may also **require named connections**, which is on for a new Agent and no user-facing setting changes it: the interface shows no switch, though an Agent created before that still carries the value it was given.
@@ -185,6 +185,11 @@ The Stop button also needs Slack's agent messaging (`agent_view` in the manifest
 Slack refuses a manifest that declares both, so an app created from an earlier manifest is moved in its app settings: the **Agent** tab offers the update.
 The switch is one-way, people in the workspace see it only after a hard refresh of Slack, and a distributed app may need Marketplace review again.
 Until the app is moved, the working status still shows through the older assistant API, without a Stop button.
+
+The app's Home tab needs the `app_home_opened` subscription and `home_tab_enabled` in the manifest the same way.
+The tab is the platform's page in Slack: the person's agents, and links into the web app ([the Home tab](architecture/slack-home.md)).
+An app without it answers the platform's publish with `not_enabled`, which the platform notes once per workspace and otherwise ignores, so the tab stays off until the app is updated.
+Neither the tab nor the event changes a scope, so as far as Slack documents it, an app that gets both needs no reinstall; re-run the install flow if Slack asks for one.
 
 Owner requests in Slack, where a request that needs the owner's answer reaches the owner's DM and an addressed Slack turn waits for it, are the experimental feature `slack-owner-requests`, off by default; each person turns it on with `/dam approvals on` ([owner requests in Slack](architecture/slack-owner-requests.md#rollout)).
 `features.slack-owner-requests: off` keeps it off for everyone, with the behavior from before; `on` gives it to everyone and hides the switch, so it is not the way to release it to everyone.
@@ -346,7 +351,7 @@ In the cluster, each runs inside a **VM runner** — a pod per owner that holds 
 A local install on an Apple silicon Mac has no such pod, unless it keeps the runner pods on nested virtualization: one runner outside the cluster serves every owner from the Mac's own hypervisor ([vm-host-runner](architecture/vm-host-runner.md)).
 An agent persists its home on its machine's disk, and the rest of the machine as a root overlay kept across stops while the image's root generation stays the same ([vm storage](architecture/vm-storage.md)).
 The install requires `virtualization.runner.resources.limits.memory`, the limit the runner admits machines against, `virtualization.runner.releaseHostPath`, and `virtualization.imageCache.hostPath` unless the Mac host runner is in use, or it refuses to render.
-An install may still carry `virtualization.enabled`, `controller.warmPool`, `controller.storageMigration` or `controller.requestsFromLimits`: Helm drops a value nothing reads, and those configured the agent pod and its volumes, which are gone.
+Helm drops values nothing in the chart reads.
 The blocks the controller decodes as JSON are the exception: it refuses a field its structs do not declare, so the chart refuses to render a key under `controller.agent.base`, `controller.agent.harnessTemplateDefaults` or `controller.gatewayEgress`, or anywhere in the `AGENT_VM` it assembles out of `imagePullSecrets`, `virtualization.runner` and `virtualization.gateway` — naming the key.
 It checks the `AGENT_VM` dict itself rather than a list of the values meant to reach it, so a runner field the chart starts copying is checked the day it moves.
 That reaches into the Kubernetes types those blocks hold, so `resources.claims` and `affinity.nodeAffinity` are checked field by field as well, and a free-form map the decoder takes as it comes — `limits`, `podLabels`, `nodeSelector`, `devices` — is checked for the kind of its values rather than their keys.

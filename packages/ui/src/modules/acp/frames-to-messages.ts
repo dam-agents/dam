@@ -1,9 +1,5 @@
 import type { Message } from "../../types.js";
-import {
-  frameMetaOf,
-  PLATFORM_NOTIFICATION_METHODS,
-  routeExtNotification,
-} from "./ext-notifications.js";
+import { frameMetaOf, routeExtNotification } from "./ext-notifications.js";
 import { applyUpdate, settleReplay } from "./session-projection.js";
 import type { AcpUpdate, FrameMeta } from "./types.js";
 
@@ -29,8 +25,6 @@ function parseLine(line: string): unknown {
   }
 }
 
-const PLATFORM_METHODS: readonly string[] = PLATFORM_NOTIFICATION_METHODS;
-
 function toUpdate(
   frame: unknown,
 ): { update: AcpUpdate; frame: FrameMeta } | null {
@@ -45,7 +39,6 @@ function toUpdate(
   };
   if (
     typeof method !== "string" ||
-    !PLATFORM_METHODS.includes(method) ||
     typeof params !== "object" ||
     params === null
   )

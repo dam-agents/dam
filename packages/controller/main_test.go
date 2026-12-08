@@ -58,7 +58,7 @@ func TestTheDriftSweepReachesEveryAgentWithoutFloodingTheQueue(t *testing.T) {
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 	defer queue.ShutDown()
 
-	n := spreadStoreObjects(store, queue, 200*time.Millisecond)
+	n := spreadNames(storeNames(store), queue, 200*time.Millisecond)
 
 	assert.Equal(t, 4, n)
 	assert.Equal(t, 1, queue.Len(), "the fleet was handed over at once instead of across the interval")

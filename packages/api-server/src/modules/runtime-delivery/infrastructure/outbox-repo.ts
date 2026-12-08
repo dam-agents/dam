@@ -20,11 +20,7 @@ import type {
   WorkspaceFailure,
   WorkspaceMutationKind,
 } from "api-server-api";
-import {
-  runtimeFeaturesOf,
-  workspaceMutationEventKinds,
-  type RuntimeFeatures,
-} from "agent-runtime-api";
+import { workspaceMutationEventKinds } from "agent-runtime-api";
 import { kindSetChanged } from "../domain/capability-filter.js";
 
 export interface OutboxRow {
@@ -77,9 +73,6 @@ export interface ApplyTransitions {
 export interface OutboxRepo {
   getRow(agentId: string, tx?: Db | DbTx): Promise<OutboxRow | null>;
   getRows(agentIds: string[]): Promise<OutboxRow[]>;
-  runtimeFeaturesMany(
-    agentIds: string[],
-  ): Promise<Map<string, RuntimeFeatures>>;
   bumpVersion(
     agentId: string,
     tx?: Db | DbTx,
@@ -147,22 +140,6 @@ export function createOutboxRepo(db: Db): OutboxRepo {
         .from(runtimeStateOutbox)
         .where(eq(runtimeStateOutbox.agentId, agentId))) as OutboxRow[];
       return rows[0] ?? null;
-    },
-
-    async runtimeFeaturesMany(agentIds): Promise<Map<string, RuntimeFeatures>> {
-      const result = new Map<string, RuntimeFeatures>();
-      if (agentIds.length === 0) return result;
-      const rows = await db
-        .select({
-          id: agentsTable.id,
-          caps: agentsTable.runtimeCapabilities,
-        })
-        .from(agentsTable)
-        .where(inArray(agentsTable.id, agentIds));
-      for (const row of rows) {
-        result.set(row.id, runtimeFeaturesOf(row.caps));
-      }
-      return result;
     },
 
     async getRows(agentIds): Promise<OutboxRow[]> {

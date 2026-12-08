@@ -2,32 +2,81 @@ import { Command } from "commander";
 import type { Skill } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { errorMessage } from "../../shared/error-message.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   printServiceError,
   exitOnServiceError,
 } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   EXIT_AGENT_NOT_REACHABLE,
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderFittedTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import {
+  mapWakeError,
+  type AgentNotReachableError,
+  type PrivateSourceNeedsAgentError,
+  type SourceNeedsConnectionError,
+} from "../domain/errors.js";
 import { resolveSourceRef } from "../domain/source-ref.js";
 import { type AnnotatedSkill, statusFor } from "../domain/skill-status.js";
-import type { SkillsService } from "../services/skills-service.js";
 
 const byName = (a: Skill, b: Skill): number => a.name.localeCompare(b.name);
 
-export function buildCatalogCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createSkillsService: (host: string) => SkillsService;
-}): Command {
+export function scanCatalog(
+  trpc: TrpcClient,
+  sourceId: string,
+  agentId?: string,
+) {
+  return trpcCall(
+    () => trpc.skills.list.query({ sourceId, agentId }),
+    (
+      e,
+      code,
+    ):
+      | AgentNotReachableError
+      | PrivateSourceNeedsAgentError
+      | SourceNeedsConnectionError
+      | undefined => {
+      if (agentId === undefined) {
+        return code === "PRECONDITION_FAILED"
+          ? { kind: "private-source-needs-agent" }
+          : undefined;
+      }
+      const cta = (e instanceof Error ? e.message : "").match(
+        /platform-cta:(\S+)/,
+      )?.[1];
+      if (cta !== undefined) {
+        const message = (e as Error).message
+          .replace(/\nplatform-cta:\S+/, "")
+          .trim();
+        return { kind: "source-needs-connection", message, cta };
+      }
+      if (code === "FORBIDDEN") {
+        return {
+          kind: "source-needs-connection",
+          message: errorMessage(e),
+        };
+      }
+      return mapWakeError(e, code);
+    },
+  );
+}
+
+export function buildCatalogCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("catalog")
     .description(
       "Scan a skill source's available skills; with --agent, annotate each skill's install status",
@@ -66,9 +115,11 @@ export function buildCatalogCommand(deps: {
           agentId = agent.id;
         }
 
-        const svc = deps.createSkillsService(host);
+        const trpc = deps.buildTrpc(host);
 
-        const sourcesRes = await svc.listSources(agentId);
+        const sourcesRes = await trpcCall(() =>
+          trpc.skills.sources.list.query(agentId ? { agentId } : undefined),
+        );
         exitOnServiceError(sourcesRes, host);
         const source = resolveSourceRef(sourcesRes.value, ref);
         if (!source) {
@@ -82,9 +133,12 @@ export function buildCatalogCommand(deps: {
         }
 
         const [catalogRes, installedRes] = await Promise.all([
-          svc.catalog(source.id, agentId),
+          scanCatalog(trpc, source.id, agentId),
           agentId !== undefined
-            ? svc.installed(agentId)
+            ? trpcCall(
+                async () =>
+                  (await trpc.skills.state.query({ agentId })).installed,
+              )
             : Promise.resolve(null),
         ]);
 

@@ -1,14 +1,13 @@
 import { TRPCClientError } from "@trpc/client";
 import type { Scope } from "api-server-api";
-
-import { type Api, apiFor } from "./api.js";
+import { type ApiClient, createApiClient } from "e2e-shared";
 import type { Person } from "./people.js";
 import type { World } from "./world.js";
 
 /** UNIT_BOUNDARY_DESCRIPTION: the API keys an example's persons hold, by the name the feature file gives each, and the client that acts with one. */
 export interface HeldKey {
   id: string;
-  api: Api;
+  api: ApiClient;
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: what the last call made with a key came to: its result, or the tRPC code it was refused with. */
@@ -32,7 +31,7 @@ export async function makeKey(
     scopes,
     agentIds,
   });
-  keys.set(name, { id: key.id, api: apiFor(async () => plaintext) });
+  keys.set(name, { id: key.id, api: createApiClient(plaintext) });
   world.undo.push(() => person.api.apiKeys.revoke.mutate({ id: key.id }));
   world.note({ step: "key made", name, scopes, agentIds });
 }

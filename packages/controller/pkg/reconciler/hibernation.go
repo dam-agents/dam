@@ -12,13 +12,13 @@ import (
 )
 
 const (
-	annActiveSession     = "agent-platform.ai/active-session"
-	annLastActivity      = "agent-platform.ai/last-activity"
-	annInvocationsActive = "agent-platform.ai/invocations-active"
-	annStopRequested     = "agent-platform.ai/stop-requested"
-	annReclaimedAt       = "agent-platform.ai/reclaimed-at"
-	annMemoryWaitUntil   = "agent-platform.ai/memory-wait-until"
-	annSweepable         = "agent-platform.ai/sweepable"
+	annActiveSession     = apiv1.AnnActiveSession
+	annLastActivity      = apiv1.AnnLastActivity
+	annInvocationsActive = apiv1.AnnInvocationsActive
+	annStopRequested     = apiv1.AnnStopRequested
+	annReclaimedAt       = apiv1.AnnReclaimedAt
+	annMemoryWaitUntil   = apiv1.AnnMemoryWaitUntil
+	annSweepable         = apiv1.AnnSweepable
 )
 
 func shouldRun(annotations map[string]string, idleTimeout time.Duration, now time.Time) bool {

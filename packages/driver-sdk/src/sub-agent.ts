@@ -9,9 +9,9 @@ import { ScriptFailed, ScriptOutput } from "./script.js";
 import {
   awaitInvocation,
   defaultTimeoutMs,
-  inheritanceBody,
   InvocationFailed,
   stopInvocation,
+  targetBody,
   type Inheritance,
   type Setup,
 } from "./spawn.js";
@@ -145,34 +145,13 @@ export class SubAgent {
 }
 
 export async function spawnSlate(opts: SpawnSlateOptions): Promise<SubAgent> {
-  const {
-    harness,
-    image,
-    label,
-    ttlMs,
-    seed,
-    install,
-    env,
-    resources,
-    skills,
-  } = opts;
+  const { harness, image, label } = opts;
   if (!harness && !image) {
     throw new Error(
       "spawnSlate: pass `harness` (a name from listImages(), such as claude-code), or an `image`",
     );
   }
-  const body: Omit<SpawnScriptInvocationRequest, "script"> = {
-    ...inheritanceBody(opts),
-    ...(harness ? { harness } : {}),
-    ...(image ? { image } : {}),
-    ...(label !== undefined ? { label } : {}),
-    ...(ttlMs !== undefined ? { ttlMs } : {}),
-    ...(seed ? { seed } : {}),
-    ...(install ? { install } : {}),
-    ...(env ? { env } : {}),
-    ...(resources ? { resources } : {}),
-    ...(skills ? { skills } : {}),
-  };
+  const body: Omit<SpawnScriptInvocationRequest, "script"> = targetBody(opts);
   const id = await spawnInvocation(body);
   const tag = label ?? harness ?? image ?? id;
   log(`spawned clean slate ${tag} -> ${id}`);

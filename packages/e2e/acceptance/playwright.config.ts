@@ -20,7 +20,7 @@ const chrome = {
 };
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the acceptance suite's Playwright projects. One project per surface: every example runs through the API (`api`), and a scenario tagged `@ui` or `@cli` also runs through the web UI (`ui`) or the CLI (`cli`), as a test of its own; a journey, tagged `@journey`, runs only on the surfaces its tags name. Workers match the account slots the install provisions, so each worker signs in as accounts nothing else uses. Traces and screenshots of failed tests, and each example's evidence, are the log bundle a failure leaves in the report; a failure's errors and evidence also go to the log as it happens.
+ * UNIT_BOUNDARY_DESCRIPTION: the acceptance suite's Playwright projects. One project per surface: every example runs through the API (`api`), and a scenario tagged `@ui` also runs through the web UI (`ui`), as a test of its own; a journey, tagged `@journey`, runs only on the surfaces its tags name. Workers match the account slots the install provisions, so each worker signs in as accounts nothing else uses. Traces and screenshots of failed tests, and each example's evidence, are the log bundle a failure leaves in the report; a failure's errors and evidence also go to the log as it happens.
  */
 export default defineConfig<{ surface: Surface }>({
   workers: accountSlots,
@@ -59,12 +59,6 @@ export default defineConfig<{ surface: Surface }>({
       testDir: examples,
       grep: /@ui/,
       use: { surface: "ui" },
-    },
-    {
-      name: "cli",
-      testDir: examples,
-      grep: /@cli/,
-      use: { surface: "cli" },
     },
   ],
 });

@@ -9,11 +9,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/util/retry"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
@@ -225,22 +223,12 @@ func exceptMetadata(cidr string) ([]string, bool) {
 }
 
 func applyNetworkPolicy(ctx context.Context, client kubernetes.Interface, desired *networkingv1.NetworkPolicy) error {
-	cli := client.NetworkingV1().NetworkPolicies(desired.Namespace)
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
-		if errors.IsNotFound(err) {
-			_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	_, err := applyResource(ctx, client.NetworkingV1().NetworkPolicies(desired.Namespace), desired.Name, desired, func(existing *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, bool, error) {
 		if equality.Semantic.DeepEqual(existing.Spec, desired.Spec) && objectMetaCurrent(existing.ObjectMeta, desired.ObjectMeta) {
-			return nil
+			return nil, false, nil
 		}
 		desired.ResourceVersion = existing.ResourceVersion
-		_, err = cli.Update(ctx, desired, metav1.UpdateOptions{})
-		return err
+		return desired, true, nil
 	})
 	if err != nil {
 		return fmt.Errorf("applying NetworkPolicy %s: %w", desired.Name, err)

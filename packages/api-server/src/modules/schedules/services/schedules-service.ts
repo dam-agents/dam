@@ -297,13 +297,15 @@ export function createSchedulesService(deps: {
     );
     if (subagent.refused)
       throw badRequest(`that profile cannot run: ${subagent.refused}`);
-    if (!subagent.settings) return;
+    const settings = subagent.settings
+      ? { ...resolved.pair.settings, ...subagent.settings }
+      : resolved.pair.settings;
     await ensureSessionChoices(
       agentId,
       {
         harness: resolved.pair.harness,
         ...(resolved.pair.model ? { model: resolved.pair.model } : {}),
-        settings: { ...resolved.pair.settings, ...subagent.settings },
+        ...(settings && Object.keys(settings).length > 0 ? { settings } : {}),
       },
       origin,
     );
@@ -329,6 +331,158 @@ export function createSchedulesService(deps: {
       });
   }
 
+  async function ensureProfilesRun(
+    input: {
+      profile?: string | null;
+      platformSubagentProfile?: string | null;
+    },
+    agentId: string,
+  ): Promise<void> {
+    await ensureProfileRuns(input.profile, agentId);
+    await ensureProfileRuns(input.platformSubagentProfile, agentId);
+  }
+
+  async function createSchedule(
+    input:
+      | ScheduleCreateCronInput
+      | ScheduleCreateRRuleInput
+      | ScheduleCreateOnceInput,
+    createdBy: ScheduleSpec["createdBy"],
+    spec: ScheduleSpec,
+    detail: Record<string, unknown>,
+    opts?: {
+      origin?: ScheduleOnceOrigin;
+      beforeSave?: () => Promise<void>;
+    },
+  ): Promise<Schedule> {
+    await ensureAgent(input.agentId);
+    await ensureProfilesRun(input, input.agentId);
+    if (opts?.beforeSave) await opts.beforeSave();
+    applySubagent(spec, input);
+    await ensureSpecChoices(input.agentId, spec, opts?.origin);
+    const schedule = await deps.repo.create({
+      agentId: input.agentId,
+      owner: deps.owner,
+      name: input.name,
+      spec,
+    });
+    await deps.runner.sync(schedule.id);
+    emit({
+      type: EventType.ScheduleCreated,
+      scheduleId: schedule.id,
+      agentId: input.agentId,
+      ownerSub: deps.owner,
+    });
+    securityLog("info", "schedule.create", {
+      category: "privileged",
+      actor: deps.owner,
+      actorKind: createdBy === "agent" ? "agent" : "user",
+      agentId: input.agentId,
+      target: schedule.id,
+      result: "success",
+      detail: { createdBy, ...detail },
+    });
+    return schedule;
+  }
+
+  function baseSpec(
+    input:
+      | ScheduleCreateCronInput
+      | ScheduleCreateRRuleInput
+      | ScheduleCreateOnceInput,
+    createdBy: ScheduleSpec["createdBy"],
+  ) {
+    return {
+      version: SPEC_VERSION,
+      task: input.task,
+      enabled: true,
+      createdBy,
+      ...choicesOf(input),
+      ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
+    };
+  }
+
+  function recurringFields(
+    input: ScheduleCreateCronInput | ScheduleCreateRRuleInput,
+  ) {
+    return {
+      ...(input.sessionMode ? { sessionMode: input.sessionMode } : {}),
+      ...(input.precheck ? { precheck: input.precheck } : {}),
+    };
+  }
+
+  function recurringAuditDetail(
+    input: ScheduleCreateCronInput | ScheduleCreateRRuleInput,
+  ) {
+    return {
+      precheck: Boolean(input.precheck),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.sessionMode ? { sessionMode: input.sessionMode } : {}),
+    };
+  }
+
+  async function persistUpdate(
+    current: Schedule,
+    input:
+      | ScheduleUpdateOnceInput
+      | ScheduleUpdateCronInput
+      | ScheduleUpdateRRuleInput,
+    spec: ScheduleSpec,
+    origin?: ScheduleOnceOrigin,
+  ): Promise<Schedule | null> {
+    applyProfile(spec, input);
+    applySubagent(spec, input);
+    if (choicesChanged(spec, current.spec))
+      await ensureSpecChoices(current.agentId, spec, origin);
+    await deps.repo.updateName(input.id, deps.owner, input.name);
+    const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
+    if (!updated) return null;
+    if (
+      spec.type !== "once" &&
+      current.spec.type !== "once" &&
+      spec.precheck !== current.spec.precheck
+    )
+      await deps.repo.clearPrecheckStatus(input.id);
+    await deps.runner.sync(updated.id);
+    emit({
+      type: EventType.ScheduleUpdated,
+      scheduleId: updated.id,
+      agentId: updated.agentId,
+      ownerSub: deps.owner,
+    });
+    return updated;
+  }
+
+  async function updateRecurring(
+    current: Schedule,
+    input: ScheduleUpdateCronInput | ScheduleUpdateRRuleInput,
+    spec: Extract<ScheduleSpec, { type: "cron" | "rrule" }>,
+  ): Promise<Schedule | null> {
+    await ensureProfilesRun(input, current.agentId);
+    const setOptional = <
+      K extends "precheck" | "model" | "harness" | "settings" | "sessionTitle",
+    >(
+      key: K,
+    ) => {
+      const value = input[key];
+      if (value) spec[key] = value as (typeof spec)[K];
+      else if (value !== undefined) delete spec[key];
+    };
+    if (input.sessionMode) spec.sessionMode = input.sessionMode;
+    else delete spec.sessionMode;
+    for (const key of [
+      "precheck",
+      "model",
+      "harness",
+      "settings",
+      "sessionTitle",
+    ] as const)
+      setOptional(key);
+    if (input.model !== undefined || input.harness !== undefined)
+      delete spec.migrationNote;
+    return persistUpdate(current, input, spec);
+  }
+
   return {
     list: async (agentId) =>
       (await deps.repo.list(agentId, deps.owner)).map(withStopReason),
@@ -346,53 +500,17 @@ export function createSchedulesService(deps: {
 
     async createCron(input: ScheduleCreateCronInput, createdBy = "user") {
       asBadRequest(() => validateCron(input.cron));
-      await ensureAgent(input.agentId);
-      await ensureProfileRuns(input.profile, input.agentId);
-      await ensureProfileRuns(input.platformSubagentProfile, input.agentId);
-      const spec: ScheduleSpec = {
-        version: SPEC_VERSION,
-        type: "cron",
-        cron: input.cron,
-        task: input.task,
-        enabled: true,
+      return createSchedule(
+        input,
         createdBy,
-        ...(input.sessionMode ? { sessionMode: input.sessionMode } : {}),
-        ...(input.precheck ? { precheck: input.precheck } : {}),
-        ...choicesOf(input),
-        ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
-      };
-      applySubagent(spec, input);
-      await ensureSpecChoices(input.agentId, spec, undefined);
-      const schedule = await deps.repo.create({
-        agentId: input.agentId,
-        owner: deps.owner,
-        name: input.name,
-        spec,
-      });
-      await deps.runner.sync(schedule.id);
-      emit({
-        type: EventType.ScheduleCreated,
-        scheduleId: schedule.id,
-        agentId: input.agentId,
-        ownerSub: deps.owner,
-      });
-      securityLog("info", "schedule.create", {
-        category: "privileged",
-        actor: deps.owner,
-        actorKind: createdBy === "agent" ? "agent" : "user",
-        agentId: input.agentId,
-        target: schedule.id,
-        result: "success",
-        detail: {
-          createdBy,
+        {
+          ...baseSpec(input, createdBy),
           type: "cron",
-          precheck: Boolean(input.precheck),
-          ...(input.model ? { model: input.model } : {}),
           cron: input.cron,
-          ...(input.sessionMode ? { sessionMode: input.sessionMode } : {}),
+          ...recurringFields(input),
         },
-      });
-      return schedule;
+        { type: "cron", cron: input.cron, ...recurringAuditDetail(input) },
+      );
     },
 
     async createRRule(input: ScheduleCreateRRuleInput, createdBy = "user") {
@@ -400,56 +518,21 @@ export function createSchedulesService(deps: {
       asBadRequest(() =>
         validateRRule(input.rrule, input.timezone, input.quietHours ?? []),
       );
-      await ensureAgent(input.agentId);
-      await ensureProfileRuns(input.profile, input.agentId);
-      await ensureProfileRuns(input.platformSubagentProfile, input.agentId);
-      const spec: ScheduleSpec = {
-        version: SPEC_VERSION,
-        type: "rrule",
-        rrule: input.rrule,
-        timezone: input.timezone,
-        task: input.task,
-        enabled: true,
+      return createSchedule(
+        input,
         createdBy,
-        ...(input.quietHours && input.quietHours.length > 0
-          ? { quietHours: input.quietHours }
-          : {}),
-        ...(input.sessionMode ? { sessionMode: input.sessionMode } : {}),
-        ...(input.precheck ? { precheck: input.precheck } : {}),
-        ...choicesOf(input),
-        ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
-      };
-      applySubagent(spec, input);
-      await ensureSpecChoices(input.agentId, spec, undefined);
-      const schedule = await deps.repo.create({
-        agentId: input.agentId,
-        owner: deps.owner,
-        name: input.name,
-        spec,
-      });
-      await deps.runner.sync(schedule.id);
-      emit({
-        type: EventType.ScheduleCreated,
-        scheduleId: schedule.id,
-        agentId: input.agentId,
-        ownerSub: deps.owner,
-      });
-      securityLog("info", "schedule.create", {
-        category: "privileged",
-        actor: deps.owner,
-        actorKind: createdBy === "agent" ? "agent" : "user",
-        agentId: input.agentId,
-        target: schedule.id,
-        result: "success",
-        detail: {
-          createdBy,
+        {
+          ...baseSpec(input, createdBy),
           type: "rrule",
-          precheck: Boolean(input.precheck),
-          ...(input.model ? { model: input.model } : {}),
-          ...(input.sessionMode ? { sessionMode: input.sessionMode } : {}),
+          rrule: input.rrule,
+          timezone: input.timezone,
+          ...(input.quietHours && input.quietHours.length > 0
+            ? { quietHours: input.quietHours }
+            : {}),
+          ...recurringFields(input),
         },
-      });
-      return schedule;
+        { type: "rrule", ...recurringAuditDetail(input) },
+      );
     },
 
     async createOnce(
@@ -458,56 +541,34 @@ export function createSchedulesService(deps: {
       origin?: ScheduleOnceOrigin,
     ) {
       asBadRequest(() => validateTimezone(input.timezone));
-      const at = resolveMoment(input.at, input.timezone, now());
-      await ensureAgent(input.agentId);
-      await ensureProfileRuns(input.profile, input.agentId);
-      await ensureProfileRuns(input.platformSubagentProfile, input.agentId);
-      if (input.sessionTitle && origin?.mode === "continue")
-        throw badRequest(
-          "a task that continues its session keeps that session's title; drop the session title or run it fresh",
-        );
-      if (createdBy === "agent") await ensureAgentWithinLimits(input.agentId);
-      const spec: ScheduleSpec = {
-        version: SPEC_VERSION,
-        type: "once",
-        at: at.toISOString(),
-        timezone: input.timezone,
-        task: input.task,
-        enabled: true,
+      const atIso = resolveMoment(
+        input.at,
+        input.timezone,
+        now(),
+      ).toISOString();
+      const schedule = await createSchedule(
+        input,
         createdBy,
-        ...(origin ? { origin } : {}),
-        ...choicesOf(input),
-        ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
-      };
-      applySubagent(spec, input);
-      await ensureSpecChoices(input.agentId, spec, origin);
-      const schedule = await deps.repo.create({
-        agentId: input.agentId,
-        owner: deps.owner,
-        name: input.name,
-        spec,
-      });
-      await deps.runner.sync(schedule.id);
-      emit({
-        type: EventType.ScheduleCreated,
-        scheduleId: schedule.id,
-        agentId: input.agentId,
-        ownerSub: deps.owner,
-      });
-      securityLog("info", "schedule.create", {
-        category: "privileged",
-        actor: deps.owner,
-        actorKind: createdBy === "agent" ? "agent" : "user",
-        agentId: input.agentId,
-        target: schedule.id,
-        result: "success",
-        detail: {
-          createdBy,
+        {
+          ...baseSpec(input, createdBy),
           type: "once",
-          at: spec.at,
-          inSession: origin?.mode ?? "fresh",
+          at: atIso,
+          timezone: input.timezone,
+          ...(origin ? { origin } : {}),
         },
-      });
+        { type: "once", at: atIso, inSession: origin?.mode ?? "fresh" },
+        {
+          ...(origin ? { origin } : {}),
+          beforeSave: async () => {
+            if (input.sessionTitle && origin?.mode === "continue")
+              throw badRequest(
+                "a task that continues its session keeps that session's title; drop the session title or run it fresh",
+              );
+            if (createdBy === "agent")
+              await ensureAgentWithinLimits(input.agentId);
+          },
+        },
+      );
       return (await deps.repo.get(schedule.id, deps.owner)) ?? schedule;
     },
 
@@ -519,8 +580,7 @@ export function createSchedulesService(deps: {
         throw badRequest("not a one-time schedule");
       if (current.status?.lastRun)
         throw badRequest("a one-time schedule cannot be edited once it fired");
-      await ensureProfileRuns(input.profile, current.agentId);
-      await ensureProfileRuns(input.platformSubagentProfile, current.agentId);
+      await ensureProfilesRun(input, current.agentId);
       const at = resolveMoment(input.at, input.timezone, now());
       if (input.sessionTitle && current.spec.origin?.mode === "continue")
         throw badRequest(
@@ -534,29 +594,20 @@ export function createSchedulesService(deps: {
         sessionTitle: _previousTitle,
         ...unchanged
       } = current.spec;
-      const spec: ScheduleSpec = {
-        ...unchanged,
-        at: at.toISOString(),
-        timezone: input.timezone,
-        task: input.task,
-        ...choicesOf(input),
-        ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
-      };
-      applyProfile(spec, input);
-      applySubagent(spec, input);
-      if (choicesChanged(spec, current.spec))
-        await ensureSpecChoices(current.agentId, spec, current.spec.origin);
-      await deps.repo.updateName(input.id, deps.owner, input.name);
-      const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
-      if (!updated) return null;
-      await deps.runner.sync(updated.id);
-      emit({
-        type: EventType.ScheduleUpdated,
-        scheduleId: updated.id,
-        agentId: updated.agentId,
-        ownerSub: deps.owner,
-      });
-      return deps.repo.get(updated.id, deps.owner);
+      const updated = await persistUpdate(
+        current,
+        input,
+        {
+          ...unchanged,
+          at: at.toISOString(),
+          timezone: input.timezone,
+          task: input.task,
+          ...choicesOf(input),
+          ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
+        },
+        current.spec.origin,
+      );
+      return updated ? deps.repo.get(updated.id, deps.owner) : null;
     },
 
     async updateCron(input: ScheduleUpdateCronInput) {
@@ -565,45 +616,11 @@ export function createSchedulesService(deps: {
       if (!current) return null;
       if (current.spec.type !== "cron")
         throw badRequest("only a cron schedule is edited with updateCron");
-      await ensureProfileRuns(input.profile, current.agentId);
-      await ensureProfileRuns(input.platformSubagentProfile, current.agentId);
-      const spec: ScheduleSpec = {
+      return updateRecurring(current, input, {
         ...current.spec,
         cron: input.cron,
         task: input.task,
-      };
-      if (input.sessionMode) spec.sessionMode = input.sessionMode;
-      else delete spec.sessionMode;
-      if (input.precheck) spec.precheck = input.precheck;
-      else if (input.precheck !== undefined) delete spec.precheck;
-      if (input.model) spec.model = input.model;
-      else if (input.model !== undefined) delete spec.model;
-      if (input.harness) spec.harness = input.harness;
-      else if (input.harness !== undefined) delete spec.harness;
-      if (input.settings) spec.settings = input.settings;
-      else if (input.settings !== undefined) delete spec.settings;
-      if (input.model !== undefined || input.harness !== undefined)
-        delete spec.migrationNote;
-      applyProfile(spec, input);
-      applySubagent(spec, input);
-      if (choicesChanged(spec, current.spec))
-        await ensureSpecChoices(current.agentId, spec, undefined);
-      if (input.sessionTitle) spec.sessionTitle = input.sessionTitle;
-      else if (input.sessionTitle !== undefined) delete spec.sessionTitle;
-      await deps.repo.updateName(input.id, deps.owner, input.name);
-      const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
-      if (updated && spec.precheck !== current.spec.precheck)
-        await deps.repo.clearPrecheckStatus(input.id);
-      if (updated) {
-        await deps.runner.sync(updated.id);
-        emit({
-          type: EventType.ScheduleUpdated,
-          scheduleId: updated.id,
-          agentId: updated.agentId,
-          ownerSub: deps.owner,
-        });
-      }
-      return updated;
+      });
     },
 
     async updateRRule(input: ScheduleUpdateRRuleInput) {
@@ -615,13 +632,11 @@ export function createSchedulesService(deps: {
       if (!current) return null;
       if (current.spec.type === "once")
         throw badRequest("a one-time schedule is edited with updateOnce");
-      await ensureProfileRuns(input.profile, current.agentId);
-      await ensureProfileRuns(input.platformSubagentProfile, current.agentId);
       const { cron: _cron, ...unchanged } =
         current.spec.type === "cron"
           ? current.spec
           : { ...current.spec, cron: undefined };
-      const spec: ScheduleSpec = {
+      const spec: Extract<ScheduleSpec, { type: "rrule" }> = {
         ...unchanged,
         type: "rrule",
         rrule: input.rrule,
@@ -632,38 +647,7 @@ export function createSchedulesService(deps: {
         delete spec.quietHours;
       else if (input.quietHours !== undefined)
         spec.quietHours = input.quietHours;
-      if (input.sessionMode) spec.sessionMode = input.sessionMode;
-      else delete spec.sessionMode;
-      if (input.precheck) spec.precheck = input.precheck;
-      else if (input.precheck !== undefined) delete spec.precheck;
-      if (input.model) spec.model = input.model;
-      else if (input.model !== undefined) delete spec.model;
-      if (input.harness) spec.harness = input.harness;
-      else if (input.harness !== undefined) delete spec.harness;
-      if (input.settings) spec.settings = input.settings;
-      else if (input.settings !== undefined) delete spec.settings;
-      if (input.model !== undefined || input.harness !== undefined)
-        delete spec.migrationNote;
-      applyProfile(spec, input);
-      applySubagent(spec, input);
-      if (choicesChanged(spec, current.spec))
-        await ensureSpecChoices(current.agentId, spec, undefined);
-      if (input.sessionTitle) spec.sessionTitle = input.sessionTitle;
-      else if (input.sessionTitle !== undefined) delete spec.sessionTitle;
-      await deps.repo.updateName(input.id, deps.owner, input.name);
-      const updated = await deps.repo.updateSpec(input.id, deps.owner, spec);
-      if (updated && spec.precheck !== current.spec.precheck)
-        await deps.repo.clearPrecheckStatus(input.id);
-      if (updated) {
-        await deps.runner.sync(updated.id);
-        emit({
-          type: EventType.ScheduleUpdated,
-          scheduleId: updated.id,
-          agentId: updated.agentId,
-          ownerSub: deps.owner,
-        });
-      }
-      return updated;
+      return updateRecurring(current, input, spec);
     },
 
     async delete(id) {

@@ -48,6 +48,7 @@ const TRPC_CODE: Record<ScanFailureCode, TRPCError["code"]> = {
   source_path_not_found: "BAD_REQUEST",
   source_path_empty: "BAD_REQUEST",
   source_too_large: "PAYLOAD_TOO_LARGE",
+  source_has_links: "BAD_REQUEST",
   other: "INTERNAL_SERVER_ERROR",
 };
 

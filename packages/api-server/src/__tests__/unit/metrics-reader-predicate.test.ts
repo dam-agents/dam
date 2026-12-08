@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ClickHouseClient } from "@clickhouse/client";
 import {
-  createClickhouseReader,
+  createClickhouseTelemetryReader,
   ownedAgentLogs,
   ownedAgentSpans,
   ownedApiRequests,
-} from "../../modules/metrics/infrastructure/clickhouse-reader.js";
+} from "../../modules/telemetry/index.js";
 
 const AGENT_GATE =
   "ResourceAttributes['platform.agent.id'] IN {agentIds:Array(String)}";
@@ -235,10 +235,13 @@ describe("agent-scoped record predicates", () => {
     const client = {
       query: async ({ query }: { query: string }) => {
         queries.push(query);
-        return { json: async () => [] };
+        return {
+          close: () => {},
+          stream: () => (async function* () {})(),
+        };
       },
     } as unknown as ClickHouseClient;
-    await createClickhouseReader(client).sessionResolves(["child"], {
+    await createClickhouseTelemetryReader(client).sessionResolves(["child"], {
       hours: 24,
     });
     expect(queries).toHaveLength(1);

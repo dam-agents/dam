@@ -91,13 +91,10 @@ func TestADeleteNeverRemovesWhatAnAgentCreatedSinceOwns(t *testing.T) {
 		"the Agent the cleanup is for is still there, so the cleanup waits")
 	assert.Empty(t, node.deleted)
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	recreated := vmAgentCR()
 	recreated.UID = "agent-uid-2"
-	u, err := agentToUnstructured(recreated)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, recreated)
 
 	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), "agent-uid"))
 	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
@@ -139,13 +136,10 @@ func TestAHungRunnerHoldsUpNoOtherOwnersReconcile(t *testing.T) {
 	woken := vmAgentCR()
 	woken.Name = "woken-agent"
 	woken.Labels = map[string]string{envoyOwnerLabel: "owner-b"}
-	u, err := agentToUnstructured(woken)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, woken)
 	leaf := leafSecret()
 	leaf.Name = EnvoyLeafSecretName(woken.Name)
-	_, err = r.client.CoreV1().Secrets("test-agents").Create(ctx, leaf, metav1.CreateOptions{})
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, leaf, metav1.CreateOptions{})
 	require.NoError(t, err)
 	pod := readyRunnerPod()
 	pod.Name, pod.Labels = r.runnerName("owner-b")+"-pinned", vmRunnerSelector("owner-b")
@@ -233,15 +227,13 @@ func TestOrphanSweepKeepsARunnerThatStillHoldsAMachine(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NotEmpty(t, node.specs, "the machine exists on the runner")
 
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	unstructured.RemoveNestedField(stored.Object, "spec", "backend")
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editAgent(t, r.dynamic, "my-agent", func(u *unstructured.Unstructured) {
+		unstructured.RemoveNestedField(u.Object, "spec", "backend")
+	})
 
 	r.ReconcileOrphanMachines(ctx)
 
-	_, err = r.client.CoreV1().PersistentVolumeClaims("test-agents").
+	_, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").
 		Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err, "the runner's disk survives a sweep that raced a machine")
 }
@@ -258,15 +250,12 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 	foreign := vmAgentCR()
 	foreign.Name = "someone-elses"
 	foreign.Labels = map[string]string{envoyOwnerLabel: "another-owner"}
-	u, err := agentToUnstructured(foreign)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, foreign)
 
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "a machine one sweep finds unclaimed waits the grace")
 
-	r.orphanMachines.Store(testOwner+"/someone-elses", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/someone-elses", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 
 	assert.Equal(t, []string{"someone-elses"}, node.deleted,

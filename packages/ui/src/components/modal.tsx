@@ -1,7 +1,15 @@
 import { Close } from "@carbon/icons-react";
-import type { ReactNode, RefObject } from "react";
-import { createContext, useContext, useEffect, useId, useRef } from "react";
-import { createPortal } from "react-dom";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import type { ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -16,6 +24,61 @@ const MODAL_SIZE = {
   md: "w-[560px]",
   lg: "w-[860px]",
 } as const;
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function isVisibleIn(el: HTMLElement, container: HTMLElement): boolean {
+  let node: HTMLElement | null = el;
+  while (node && node !== container) {
+    if (node.hidden || node.hasAttribute("inert")) return false;
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    node = node.parentElement;
+  }
+  if (container.getClientRects().length > 0 && el.getClientRects().length === 0)
+    return false;
+  return true;
+}
+
+function initialFocusTarget(container: HTMLElement): HTMLElement | undefined {
+  const candidates = Array.from(
+    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+  ).filter((el) => isVisibleIn(el, container));
+  return (
+    candidates.find(
+      (el) =>
+        !el.hasAttribute("data-dialog-close") &&
+        el.closest("[data-dialog-noautofocus]") === null,
+    ) ?? candidates[0]
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: tells an overlay's Radix capture-phase Escape listener to stand down when focus is inside an open in-dialog picker or combobox that consumes Escape in React's bubble phase. */
+export function isInsideEscapeLayer(event: Event): boolean {
+  return (
+    event.target instanceof Element &&
+    event.target.closest("[data-escape-layer]") !== null
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: returns focus to the element active before an overlay mounted without a Radix DialogTrigger, because Radix Modal Dialog otherwise tries to focus an absent triggerRef. */
+export function useReturnFocus() {
+  const previouslyFocused = useRef<HTMLElement | null>(null);
+  const captured = useRef(false);
+  if (!captured.current && typeof document !== "undefined") {
+    previouslyFocused.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    captured.current = true;
+  }
+  return useCallback((event: Event) => {
+    event.preventDefault();
+    const back = previouslyFocused.current;
+    if (back?.isConnected) back.focus();
+  }, []);
+}
 
 interface ModalProps {
   size?: keyof typeof MODAL_SIZE;
@@ -33,41 +96,64 @@ export function Modal({
   children,
 }: ModalProps) {
   const labelId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(panelRef);
-  useBodyScrollLock();
-  useEscapeWhenTopmost(labelId, onClose);
-  const pressStartedOnBackdrop = useRef(false);
-  return createPortal(
-    <ModalContext.Provider value={{ labelId }}>
-      <div
-        className={cn(MODAL_BACKDROP, "z-overlay")}
-        onMouseDown={(e) => {
-          pressStartedOnBackdrop.current = e.target === e.currentTarget;
-        }}
-        onClick={(e) => {
-          if (pressStartedOnBackdrop.current && e.target === e.currentTarget)
-            onClose?.();
-        }}
-      >
-        <div
-          ref={panelRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={labelId}
-          className={cn(
-            widthClass ?? MODAL_SIZE[size],
-            "max-w-full",
-            heightClass,
-            MODAL_PANEL,
-            "max-h-[95dvh] md:max-h-[85vh] overflow-hidden flex flex-col",
-          )}
-        >
-          {children}
-        </div>
-      </div>
-    </ModalContext.Provider>,
-    document.body,
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const returnFocus = useReturnFocus();
+
+  useEffect(() => {
+    const active = document.activeElement;
+    if (panel && active && panel.contains(active)) {
+      active.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    }
+  }, [panel]);
+
+  const blockWhenLocked = (event: Event) => {
+    if (!onClose) event.preventDefault();
+  };
+
+  return (
+    <DialogPrimitive.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose?.();
+      }}
+    >
+      <DialogPrimitive.Portal>
+        <ModalContext.Provider value={{ labelId }}>
+          <DialogPrimitive.Overlay className={cn(MODAL_BACKDROP, "z-overlay")}>
+            <DialogPrimitive.Content
+              ref={setPanel}
+              aria-modal="true"
+              aria-labelledby={labelId}
+              aria-describedby={undefined}
+              onOpenAutoFocus={(event) => {
+                const target = initialFocusTarget(
+                  event.currentTarget as HTMLElement,
+                );
+                if (!target) return;
+                target.focus();
+                if (document.activeElement === target) event.preventDefault();
+              }}
+              onCloseAutoFocus={returnFocus}
+              onEscapeKeyDown={(event) => {
+                if (!onClose || isInsideEscapeLayer(event))
+                  event.preventDefault();
+              }}
+              onPointerDownOutside={blockWhenLocked}
+              onInteractOutside={blockWhenLocked}
+              className={cn(
+                widthClass ?? MODAL_SIZE[size],
+                "max-w-full",
+                heightClass,
+                MODAL_PANEL,
+                "max-h-[95dvh] md:max-h-[85vh] overflow-hidden flex flex-col focus:outline-none",
+              )}
+            >
+              {children}
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Overlay>
+        </ModalContext.Provider>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }
 
@@ -265,125 +351,4 @@ export function DialogActions({
       </Button>
     </DialogFooter>
   );
-}
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function focusablesIn(container: HTMLElement): HTMLElement[] {
-  return Array.from(
-    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-  ).filter((el) => el.getClientRects().length > 0);
-}
-
-export function useFocusTrap(
-  containerRef: RefObject<HTMLElement | null>,
-  active = true,
-  fallback?: () => HTMLElement | null,
-) {
-  // UNIT_BOUNDARY_DESCRIPTION: the element to hand the keyboard back to is the one focused as the trap closes over the page, read on the render that closes it because the trap's own first effect moves focus inside itself.
-  const previouslyFocused = useRef<HTMLElement | null>(null);
-  const wasActive = useRef(false);
-  if (active && !wasActive.current)
-    previouslyFocused.current = document.activeElement as HTMLElement | null;
-  wasActive.current = active;
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!active || !container) return;
-
-    let grabRaf = 0;
-    const reassertUntil = performance.now() + 500;
-    const grab = () => {
-      if (!container.contains(document.activeElement)) {
-        const focusables = focusablesIn(container);
-        const target =
-          focusables.find(
-            (el) =>
-              !el.hasAttribute("data-dialog-close") &&
-              el.closest("[data-dialog-noautofocus]") === null,
-          ) ?? focusables[0];
-        target?.focus();
-      }
-      if (performance.now() < reassertUntil)
-        grabRaf = requestAnimationFrame(grab);
-    };
-    grab();
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
-      const focusables = focusablesIn(container);
-      if (focusables.length === 0) {
-        e.preventDefault();
-        return;
-      }
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
-      const focused = document.activeElement as HTMLElement | null;
-      if (e.shiftKey) {
-        if (focused === first || !container.contains(focused)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else if (focused === last || !container.contains(focused)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    container.addEventListener("keydown", onKey);
-    return () => {
-      cancelAnimationFrame(grabRaf);
-      container.removeEventListener("keydown", onKey);
-      const back = previouslyFocused.current;
-      // UNIT_BOUNDARY_DESCRIPTION: the opener may be gone by the time the trap closes, as the rail's Expand tile is when the pane it opened replaces the rail, so the caller names what takes the keyboard then.
-      (back?.isConnected ? back : fallback?.())?.focus?.();
-    };
-  }, [containerRef, active, fallback]);
-}
-
-const openModalIds: string[] = [];
-
-function useEscapeWhenTopmost(id: string, onClose: (() => void) | undefined) {
-  const close = useRef(onClose);
-  useEffect(() => {
-    close.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    openModalIds.push(id);
-    return () => {
-      const at = openModalIds.indexOf(id);
-      if (at !== -1) openModalIds.splice(at, 1);
-    };
-  }, [id]);
-
-  useEffect(() => {
-    const closeIfTopmost = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (openModalIds[openModalIds.length - 1] !== id) return;
-      close.current?.();
-    };
-    window.addEventListener("keydown", closeIfTopmost);
-    return () => window.removeEventListener("keydown", closeIfTopmost);
-  }, [id]);
-}
-
-let bodyLockCount = 0;
-let previousBodyOverflow = "";
-
-export function useBodyScrollLock() {
-  useEffect(() => {
-    if (bodyLockCount === 0) {
-      previousBodyOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-    }
-    bodyLockCount++;
-    return () => {
-      bodyLockCount--;
-      if (bodyLockCount === 0) {
-        document.body.style.overflow = previousBodyOverflow;
-      }
-    };
-  }, []);
 }

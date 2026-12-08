@@ -1,6 +1,6 @@
 # Browser panel
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 The **Browser Panel** lets a user see and use a web app their Agent runs, from a panel beside the chat.
 It may be a dev server or a whole nested platform, with no SSH port-forwarding.
@@ -84,7 +84,7 @@ The panel uses two connections, as the picture shows.
 
 Both halves refuse an Agent that does not require named connections.
 The user may open any web address, so the panel is offered only where the Agent's guest names its Connections ([connections](connections.md#addressing-a-connection)).
-Browser traffic that names no connection carries none of the Agent's credentials, on every Agent.
+No Connection credential is added to browser traffic that names no Connection, on every Agent.
 
 ### The Agent opens a page
 

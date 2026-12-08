@@ -136,7 +136,11 @@ func (r *AgentReconciler) vmPool(ctx context.Context) (telemetry.VMPool, map[str
 		}
 		r.unavailableLast.Store(pool.Unavailable)
 	}
-	agents := r.vmAgentsByOwner(ctx)
+	agents, err := r.agentsByOwner()
+	if err != nil {
+		slog.WarnContext(ctx, "vm pool: listing agents", "error", err)
+		agents = map[string][]*apiv1.Agent{}
+	}
 	r.poolLevels.Range(func(key, _ any) bool {
 		if owner, _, _ := strings.Cut(key.(string), "/"); !owners[owner] {
 			r.poolLevels.Delete(key)
@@ -267,15 +271,14 @@ func (r *AgentReconciler) poolCriticalAnnounced(ctx context.Context, agents []*a
 	}
 	return false
 }
-func (r *AgentReconciler) vmAgentsByOwner(ctx context.Context) map[string][]*apiv1.Agent {
+func (r *AgentReconciler) agentsByOwner() (map[string][]*apiv1.Agent, error) {
 	byOwner := map[string][]*apiv1.Agent{}
 	if r.agentCache == nil {
-		return byOwner
+		return byOwner, nil
 	}
 	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.Everything())
 	if err != nil {
-		slog.WarnContext(ctx, "vm pool: listing agents", "error", err)
-		return byOwner
+		return nil, err
 	}
 	for _, obj := range items {
 		a, err := FromCacheObject[apiv1.Agent](obj)
@@ -284,7 +287,7 @@ func (r *AgentReconciler) vmAgentsByOwner(ctx context.Context) map[string][]*api
 		}
 		byOwner[a.Labels[envoyOwnerLabel]] = append(byOwner[a.Labels[envoyOwnerLabel]], a)
 	}
-	return byOwner
+	return byOwner, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: keeps each user's resize state for their agents' next reconcile, writes one Warning Event on each of their vm Agents when the state appears or changes reason, and returns those agents so their condition follows at once.

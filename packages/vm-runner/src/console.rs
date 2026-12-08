@@ -77,27 +77,15 @@ fn uptime(line: &str) -> Option<f64> {
 
 // UNIT_BOUNDARY_DESCRIPTION: what a machine's kernel log gained since `from` bytes, and the offset to read from next time: the whole lines written after it, and one that is still being written left for the next read. A log shorter than `from` was emptied by a new boot, so it is read whole. The log holds a line for every connection the VMM relays, so the marks a minute old are not at its end, which is why the runner keeps an offset per machine rather than reading the tail.
 pub fn kernel_since(path: &Path, from: u64) -> (u64, String) {
-    let Ok(mut file) = fs::File::open(path) else {
+    let Some((start, mut bytes)) = read_window(path, |len| {
+        let from = if len < from { 0 } else { from };
+        // UNIT_BOUNDARY_DESCRIPTION: a read that would take more than the window begins at the window's start instead, at the first whole line in it, so the newest marks are read and the middle of a flood is not. The offset it reports is still the end it reached, so the next read goes on from there.
+        let skipped = len - from > KERNEL_READ_MAX;
+        let start = if skipped { len - KERNEL_READ_MAX } else { from };
+        (start, len, skipped)
+    }) else {
         return (from, String::new());
     };
-    let len = file.metadata().map_or(0, |info| info.len());
-    let from = if len < from { 0 } else { from };
-    // UNIT_BOUNDARY_DESCRIPTION: a read that would take more than the window begins at the window's start instead, at the first whole line in it, so the newest marks are read and the middle of a flood is not. The offset it reports is still the end it reached, so the next read goes on from there.
-    let skipped = len - from > KERNEL_READ_MAX;
-    let mut start = if skipped { len - KERNEL_READ_MAX } else { from };
-    // UNIT_BOUNDARY_DESCRIPTION: the window begins at a whole line, and a byte before it that ends a line means it already does. The read takes the length the window was measured on, so what the VMM appended while it ran is left to the next read rather than carried into this one.
-    if skipped && !follows_newline(&file, start) {
-        if let Some(cut) = skip_to_line(&mut file, start) {
-            start += cut;
-        }
-    }
-    let mut bytes = Vec::new();
-    let take = len.saturating_sub(start);
-    if file.seek(SeekFrom::Start(start)).is_err()
-        || file.take(take).read_to_end(&mut bytes).is_err()
-    {
-        return (from, String::new());
-    }
     bytes.truncate(
         bytes
             .iter()
@@ -135,29 +123,9 @@ fn kernel_tail(path: &Path, limit: u64) -> String {
 }
 
 fn kernel_tail_within(path: &Path, limit: u64, scan: u64) -> String {
-    let Ok(mut file) = fs::File::open(path) else {
+    let Some((_, body)) = read_window(path, |size| (size.saturating_sub(scan), size, true)) else {
         return String::new();
     };
-    let Ok(size) = file.metadata().map(|m| m.len()) else {
-        return String::new();
-    };
-    let start = size.saturating_sub(scan);
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        return String::new();
-    }
-    let whole_first_line = start == 0 || follows_newline(&file, start);
-    let mut body = Vec::new();
-    if file.take(size - start).read_to_end(&mut body).is_err() {
-        return String::new();
-    }
-    if !whole_first_line {
-        match body.iter().position(|b| *b == b'\n') {
-            Some(cut) => {
-                body.drain(..=cut);
-            }
-            None => return String::new(),
-        }
-    }
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut kept = Vec::new();
     for line in body.split(|b| *b == b'\n') {
@@ -174,6 +142,32 @@ fn kernel_tail_within(path: &Path, limit: u64, scan: u64) -> String {
     cut_to(&kept, limit)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: reads the byte range `window` chooses from `path`, taking only the length measured on open so bytes appended meanwhile are left for the next read. When `align_first_line` is set and the range begins mid-line, drops the partial line and advances the returned offset past its newline.
+fn read_window(
+    path: &Path,
+    window: impl FnOnce(u64) -> (u64, u64, bool),
+) -> Option<(u64, Vec<u8>)> {
+    let mut file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let (mut start, end, align_first_line) = window(size);
+    let whole_first_line = !align_first_line || start == 0 || follows_newline(&file, start);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut body = Vec::new();
+    file.take(end.saturating_sub(start))
+        .read_to_end(&mut body)
+        .ok()?;
+    if !whole_first_line {
+        match body.iter().position(|b| *b == b'\n') {
+            Some(cut) => {
+                body.drain(..=cut);
+                start += cut as u64 + 1;
+            }
+            None => body.clear(),
+        }
+    }
+    Some((start, body))
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: whether the byte before `at` ends a line, so a window beginning there already begins at a whole one: a window of a fixed size falls where it falls, and the line it lands in is complete whenever the byte before it is a newline.
 fn follows_newline(file: &fs::File, at: u64) -> bool {
     if at == 0 {
@@ -188,58 +182,21 @@ fn follows_newline(file: &fs::File, at: u64) -> bool {
         && before[0] == b'\n'
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how far from `at` the line it lands in ends, so a window can begin after it, or None when this much of it holds no end of line.
-fn skip_to_line(file: &mut fs::File, at: u64) -> Option<u64> {
-    let mut rest = Vec::new();
-    file.seek(SeekFrom::Start(at)).ok()?;
-    Read::by_ref(file)
-        .take(1 << 16)
-        .read_to_end(&mut rest)
-        .ok()?;
-    rest.iter()
-        .position(|b| *b == b'\n')
-        .map(|cut| cut as u64 + 1)
-}
-
 fn find(line: &[u8], needle: &[u8]) -> Option<usize> {
     line.windows(needle.len()).position(|w| w == needle)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of the console, from the first whole line in them, as printable text. smolvm's agent logs every connection it accepts, one for each command the runner runs in the guest, and enough of them are all the tail would hold; they say nothing about the guest and are dropped, from a window sixteen times the limit, so the guest's own last lines stay in view.
+// UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of the console, from the first whole line in them when one fits, as printable text.
 pub fn tail_of(path: &Path, limit: u64) -> String {
-    let Ok(mut file) = fs::File::open(path) else {
+    let Some((_, mut body)) = read_window(path, |size| {
+        (size.saturating_sub(limit.saturating_mul(2)), size, false)
+    }) else {
         return String::new();
     };
-    let Ok(size) = file.metadata().map(|m| m.len()) else {
-        return String::new();
-    };
-    let window = limit.saturating_mul(16);
-    let offset = size.saturating_sub(window);
-    let mut body = Vec::new();
-    if file.seek(SeekFrom::Start(offset)).is_err()
-        || file.take(window).read_to_end(&mut body).is_err()
-    {
-        return String::new();
-    }
-    if offset > 0 {
-        if let Some(cut) = body.iter().position(|b| *b == b'\n') {
-            body.drain(..=cut);
-        }
-    }
     if body.last() == Some(&b'\n') {
         body.pop();
     }
-    let kept: Vec<&[u8]> = body
-        .split(|b| *b == b'\n')
-        .filter(|line| {
-            !(find(line, b"\"target\":\"smolvm_agent\"").is_some()
-                && find(line, b"\"message\":\"accepted connection\"").is_some())
-        })
-        .collect();
-    cut_to(
-        &kept.join(&b'\n'),
-        usize::try_from(limit).unwrap_or(usize::MAX),
-    )
+    cut_to(&body, usize::try_from(limit).unwrap_or(usize::MAX))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of `tail`, from its first whole line in them when one fits, as printable text.
@@ -613,21 +570,6 @@ mod tests {
         assert_eq!(tail_of(&log, 14), "last line");
         assert_eq!(tail_of(&log, 1000), "first line\nsecond line\nlast line");
         assert_eq!(tail_of(&dir.path().join("missing"), 1000), "");
-    }
-
-    // TEST_SCENARIO: smolvm's agent logs each accepted connection to the console, and enough of those lines are all a 4 KiB tail would hold. They say nothing about the guest, so the tail drops them and shows what the guest itself printed before them; the agent's other lines, which do say what it is doing, stay.
-    #[test]
-    fn accepted_connection_lines_do_not_crowd_the_guest_out_of_the_tail() {
-        let dir = TempDir::new("console-accepted");
-        let log = dir.path().join(CONSOLE_LOG);
-        let accepted = "{\"timestamp\":\"t\",\"level\":\"INFO\",\"fields\":{\"message\":\"accepted connection\"},\"target\":\"smolvm_agent\"}\n";
-        let flatten = "{\"timestamp\":\"t\",\"level\":\"INFO\",\"fields\":{\"message\":\"flattening local image archive\"},\"target\":\"smolvm_agent::storage\"}";
-        let mut text = format!("kernel panic\n{flatten}\n");
-        for _ in 0..200 {
-            text.push_str(accepted);
-        }
-        fs::write(&log, &text).unwrap();
-        assert_eq!(tail_of(&log, 4096), format!("kernel panic\n{flatten}"));
     }
 
     // TEST_SCENARIO: platform-init refused the boot, and said why as a kernel line. The guest kernel's console is not the console file, so its lines reach only the VMM's log, among the VMM's own lines. The tail finds the refusal there after hours of them, shows it first and without the VMM's own prefix, and then the guest agent's lines from the console file.

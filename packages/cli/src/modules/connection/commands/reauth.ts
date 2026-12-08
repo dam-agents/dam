@@ -1,30 +1,27 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { BrowserOpener } from "../../auth/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
+import { parseTimeout } from "../../shared/parse-timeout.js";
 import {
-  EXIT_INVALID_INPUT,
-  EXIT_RUNTIME_FAILURE,
-  EXIT_SUCCESS,
-} from "../../shared/exit-codes.js";
-import { pollUntil } from "../../shared/poll.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import {
   resolveConnectionRef,
   unresolvedConnectionRef,
 } from "../domain/connection-ref.js";
 import { parentLabel, parentOf } from "../domain/github-parent.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { authorizeConnectionOAuth } from "./secret-page.js";
 
-const POLL_INTERVAL_MS = 2000;
 const DEFAULT_TIMEOUT_SECONDS = 300;
 
-export function buildReauthCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createConnectionService: (host: string) => ConnectionService;
-  browserOpener: BrowserOpener;
-}): Command {
+export function buildReauthCommand(
+  deps: TrpcCommandDeps & {
+    browserOpener: BrowserOpener;
+  },
+): Command {
   return new Command("reauth")
     .description("Re-run login and consent for an existing OAuth connection")
     .argument(
@@ -66,16 +63,20 @@ export function buildReauthCommand(deps: {
         },
       ) => {
         const json = opts.json ?? false;
-        const timeoutSeconds = parseTimeout(opts.timeout);
+        const timeoutSeconds = parseTimeout(
+          opts.timeout,
+          DEFAULT_TIMEOUT_SECONDS,
+          { integer: true },
+        );
         if (timeoutSeconds === null) {
           process.stderr.write("error: --timeout must be a positive integer\n");
           process.exit(EXIT_INVALID_INPUT);
         }
 
         const host = await resolveActiveHost(deps, opts.server);
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
-        const listed = await svc.list();
+        const listed = await trpcCall(() => trpc.connections.list.query());
         exitOnServiceError(listed, host);
         const match = resolveConnectionRef(listed.value, ref);
         if (!match) {
@@ -104,38 +105,16 @@ export function buildReauthCommand(deps: {
 
         const connectedAtBefore = target.connectedAt;
 
-        const started = await svc.startOAuth(target.id);
-        exitOnServiceError(started, host);
-        const { authUrl } = started.value;
-
-        const noBrowser = opts.browser === false;
-        if (noBrowser) {
-          process.stderr.write(`Open this URL to authorize:\n  ${authUrl}\n`);
-        } else {
-          const opened = await deps.browserOpener.open(authUrl);
-          if (!opened.ok) {
-            process.stderr.write(
-              `Couldn't open a browser. Open this URL to authorize:\n  ${authUrl}\n`,
-            );
-          }
-        }
-        process.stderr.write("Waiting for authorization…\n");
-
-        const landed = await pollUntil(() => svc.getConnection(target.id), {
+        await authorizeConnectionOAuth({
+          trpc,
+          host,
+          connectionId: target.id,
+          browserOpener: deps.browserOpener,
+          noBrowser: opts.browser === false,
           timeoutSeconds,
-          intervalMs: POLL_INTERVAL_MS,
-          until: (res) =>
-            res.ok && res.value
-              ? res.value.connectedAt !== connectedAtBefore
-              : false,
+          until: (c) => c.connectedAt !== connectedAtBefore,
+          actionLabel: "re-authentication",
         });
-        if (!landed) {
-          process.stderr.write(
-            `error: couldn't confirm the re-authentication finished within ${timeoutSeconds}s; ` +
-              "it may still complete — check `dam connection list`\n",
-          );
-          process.exit(EXIT_RUNTIME_FAILURE);
-        }
 
         if (json) {
           process.stdout.write(
@@ -149,10 +128,4 @@ export function buildReauthCommand(deps: {
         process.exit(EXIT_SUCCESS);
       },
     );
-}
-
-function parseTimeout(raw: string | undefined): number | null {
-  if (raw === undefined) return DEFAULT_TIMEOUT_SECONDS;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : null;
 }

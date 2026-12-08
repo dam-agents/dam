@@ -1,21 +1,21 @@
 import type { SkillSource } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { resolveSourceRef } from "../domain/source-ref.js";
-import type { SkillsService } from "../services/skills-service.js";
 
-export type SkillCommandDeps = {
-  compatService: CompatService;
-  configService: ConfigService;
+export type SkillCommandDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
-  createSkillsService: (host: string) => SkillsService;
 };
 
-/** UNIT_BOUNDARY_DESCRIPTION: what a skill command that names an Agent and one of its registered sources needs before it can act — the host, the Agent's id, the skills service and the resolved source — resolving each one the same way and exiting on the same messages and codes, so install, uninstall and publish differ only in what they do once they have them. */
+/** UNIT_BOUNDARY_DESCRIPTION: what a skill command that names an Agent and one of its registered sources needs before it can act — the host, the Agent's id, the tRPC client and the resolved source — resolving each one the same way and exiting on the same messages and codes, so install, uninstall and publish differ only in what they do once they have them. */
 export async function resolveSkillTarget(
   deps: SkillCommandDeps,
   agentRef: string,
@@ -24,7 +24,7 @@ export async function resolveSkillTarget(
 ): Promise<{
   host: string;
   agentId: string;
-  svc: SkillsService;
+  trpc: TrpcClient;
   source: SkillSource;
 }> {
   const host = await resolveActiveHost(deps, server);
@@ -34,8 +34,10 @@ export async function resolveSkillTarget(
     host,
   );
   const agentId = agent.id;
-  const svc = deps.createSkillsService(host);
-  const sourcesRes = await svc.listSources(agentId);
+  const trpc = deps.buildTrpc(host);
+  const sourcesRes = await trpcCall(() =>
+    trpc.skills.sources.list.query({ agentId }),
+  );
   exitOnServiceError(sourcesRes, host);
   const source = resolveSourceRef(sourcesRes.value, sourceRef);
   if (!source) {
@@ -47,5 +49,5 @@ export async function resolveSkillTarget(
     );
     process.exit(EXIT_INVALID_INPUT);
   }
-  return { host, agentId, svc, source };
+  return { host, agentId, trpc, source };
 }

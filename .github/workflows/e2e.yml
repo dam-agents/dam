@@ -8,11 +8,8 @@ name: E2E
 # cd.yml calls it on every run but a tag push; the github context is the
 # calling run's. Its jobs report as `e2e / <name>`.
 #
-# Local actions are `./` and cache keys YAML anchors, for the reasons cd.yml
-# gives. An anchor cannot reach another file, so the keys of the caches
-# build.yml saves are anchored again here under the same names, and must
-# spell the same: a key that differs restores nothing, and nothing says so.
-# check:workflow-anchors compares them.
+# Local actions are `./`, and the build caches shared with build.yml live in
+# `.github/actions/build-cache` so restore and save always spell keys identically.
 
 on:
   workflow_call:
@@ -226,36 +223,6 @@ jobs:
           sudo udevadm settle
           python3 -c 'import os; os.close(os.open("/dev/kvm", os.O_RDWR))'
           ls -l /dev/kvm /dev/net/tun
-      # See build.yml's build-images. Before setup-mise, like check-test's.
-      - &e2e-keycloak-theme-cache
-        if: steps.scope.outputs.skip != 'true' && inputs.verify
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &task-artifacts ~/.cache/mise/task-artifacts
-          key: &keycloak-theme-key mise-task-artifacts-${{ runner.os }}-keycloak-theme-${{ github.sha }}
-          restore-keys: mise-task-artifacts-${{ runner.os }}-keycloak-theme-
-      # build.yml's check-test saves it, and the Go cache below.
-      - &e2e-pnpm-cache
-        if: steps.scope.outputs.skip != 'true' && inputs.verify
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-store ~/.local/share/pnpm/store
-          key: &pnpm-key pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: &pnpm-restore-keys pnpm-store-${{ runner.os }}-
-      - &e2e-pnpm-verified-cache
-        if: steps.scope.outputs.skip != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-verified ~/.cache/pnpm/lockfile-verified.jsonl
-          key: &pnpm-verified-key pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-      # build.yml's check-test saves it, for the keycloak image's Maven build.
-      - &e2e-maven-repo-cache
-        if: steps.scope.outputs.skip != 'true' && inputs.verify
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &maven-repo ~/.m2/repository
-          key: &maven-repo-key maven-repo-${{ runner.os }}-${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
-          restore-keys: &maven-repo-restore-keys maven-repo-${{ runner.os }}-
       # Only a PR that changes the controller builds it here; one that does not
       # pulls main's image.
       - &e2e-controller-changed
@@ -268,18 +235,16 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - &e2e-go-cache
-        if: steps.scope.outputs.skip != 'true' && steps.controller-changed.outputs.changed == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Shared caches saved by build.yml; restored before setup-mise, like check-test's.
+      - &e2e-pre-mise-caches
+        if: steps.scope.outputs.skip != 'true'
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &go-paths |
-            ~/.cache/go-build
-            ~/.cache/staticcheck
-            ~/go/pkg/mod
-          key: &go-key go-${{ runner.os }}-check-test-${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
-          restore-keys: &go-restore-keys |
-            go-${{ runner.os }}-check-test-
-            go-${{ runner.os }}-
+          keycloak-theme: ${{ inputs.verify }}
+          pnpm: ${{ inputs.verify }}
+          pnpm-verified: "true"
+          maven: ${{ inputs.verify && env.E2E_SUITES != 'acceptance' }}
+          go: ${{ steps.controller-changed.outputs.changed == 'true' }}
       - &e2e-setup-mise
         if: steps.scope.outputs.skip != 'true'
         uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
@@ -304,32 +269,13 @@ jobs:
         run: |
           decision="$(.mise/tasks/image/resolve resolve vm-runner)" || decision=BUILD
           [ "$decision" != BUILD ] || echo "build=true" >> "$GITHUB_OUTPUT"
-      - &e2e-rust-release
-        id: rust-release-key
+      - &e2e-rust-caches
         if: steps.scope.outputs.skip != 'true' && steps.vm-runner-build.outputs.build == 'true'
-        run: &rust-release-version |
-          set -euo pipefail
-          rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
-          [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-      - &e2e-rust-cache
-        if: steps.scope.outputs.skip != 'true' && steps.vm-runner-build.outputs.build == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &rust-release-paths |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/vm-runner/target
-          key: &rust-release-key rust-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-release-key.outputs.rust }}-${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-          restore-keys: rust-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-release-key.outputs.rust }}-
-      - &e2e-vm-runner-deps-cache
-        if: steps.scope.outputs.skip != 'true' && steps.vm-runner-build.outputs.build == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &vm-runner-deps-paths ~/.cache/platform-vm-runner
-          key: &vm-runner-deps-key vm-runner-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-          restore-keys: vm-runner-deps-${{ runner.os }}-${{ runner.arch }}-
+          rust-release: "true"
+          vm-runner-deps: "true"
+          fallback: "true"
       # The keycloak image bakes in the theme JAR. Built here, before the
       # background build starts, so it does not race e2e:install's own run of
       # the same task, which is then a cache hit.
@@ -467,10 +413,10 @@ jobs:
       - &e2e-suite
         name: Run the e2e suite
         if: steps.scope.outputs.skip != 'true'
-        run: &e2e-run |
+        run: |
           mise run e2e
         timeout-minutes: ${{ env.E2E_FULL && 130 || 70 }}
-        env: &e2e-run-env
+        env:
           SKIP_IMAGE_BUILD: "1"
           CI_IMAGES_STATUS: ${{ runner.temp }}/ci-images.status
       - &e2e-playwright-save
@@ -571,7 +517,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
-          path: &e2e-report-paths |
+          path: |
             packages/e2e/integration/playwright-report/
             packages/e2e/integration/test-results/
           retention-days: 7
@@ -618,17 +564,11 @@ jobs:
       - *e2e-provision
       - *e2e-free-disk
       - *e2e-kvm
-      - *e2e-keycloak-theme-cache
-      - *e2e-pnpm-cache
-      - *e2e-pnpm-verified-cache
-      - *e2e-maven-repo-cache
       - *e2e-controller-changed
-      - *e2e-go-cache
+      - *e2e-pre-mise-caches
       - *e2e-setup-mise
       - *e2e-vm-runner-build
-      - *e2e-rust-release
-      - *e2e-rust-cache
-      - *e2e-vm-runner-deps-cache
+      - *e2e-rust-caches
       - *e2e-keycloak-theme
       - *e2e-pnpm-install
       - *e2e-ci-images-platform
@@ -684,16 +624,11 @@ jobs:
       - *e2e-provision
       - *e2e-free-disk
       - *e2e-kvm
-      - *e2e-keycloak-theme-cache
-      - *e2e-pnpm-cache
-      - *e2e-pnpm-verified-cache
       - *e2e-controller-changed
-      - *e2e-go-cache
+      - *e2e-pre-mise-caches
       - *e2e-setup-mise
       - *e2e-vm-runner-build
-      - *e2e-rust-release
-      - *e2e-rust-cache
-      - *e2e-vm-runner-deps-cache
+      - *e2e-rust-caches
       - *e2e-keycloak-theme
       - *e2e-pnpm-install
       - *e2e-ci-images-platform

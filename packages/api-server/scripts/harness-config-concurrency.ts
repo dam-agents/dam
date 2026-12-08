@@ -13,7 +13,7 @@ import {
   createAgentsRuntimeRepo,
   createOutboxRepo,
 } from "../src/modules/runtime-delivery/infrastructure/outbox-repo.js";
-import { createHarnessConfigEventQueue } from "../src/modules/harness-config/infrastructure/config-event-queue.js";
+import { createHarnessConfigEventWriter } from "../src/modules/harness-config/infrastructure/config-event-queue.js";
 import { createHarnessConfigSnapshotRepo } from "../src/modules/harness-config/infrastructure/snapshot-repo.js";
 import { createHarnessConfigService } from "../src/modules/harness-config/services/harness-config-service.js";
 
@@ -31,7 +31,7 @@ const { db, sql: client } = createDb(url);
 const outboxRepo = createOutboxRepo(db);
 const agentsRuntimeRepo = createAgentsRuntimeRepo(db);
 const snapshotRepo = createHarnessConfigSnapshotRepo(db);
-const eventQueue = createHarnessConfigEventQueue({ db, outboxRepo });
+const queueConfigEvent = createHarnessConfigEventWriter({ outboxRepo });
 
 const failures: string[] = [];
 let checked = 0;
@@ -120,7 +120,7 @@ async function declaration(agentId: string): Promise<string | null> {
 
 const service = createHarnessConfigService({
   surface: "check",
-  eventQueue,
+  queueConfigEvent,
   runtimeMutator: { enqueueAfterCommit: async () => {} } as never,
   snapshotRepo,
   pairRepo: {} as never,

@@ -9,8 +9,7 @@ import { buildRunCommand, trackStdout } from "./commands/run.js";
 import { buildSessionListCommand } from "./commands/session-list.js";
 import { buildSessionShowCommand } from "./commands/session-show.js";
 import { createAcpSessionClient } from "./infrastructure/acp-session-client.js";
-import { createBootstrap } from "./services/bootstrap.js";
-import { createChatService } from "./services/chat-service.js";
+import { bootstrapAgent, createChatService } from "./services/chat-service.js";
 import { createRunService } from "./services/run-service.js";
 import { createSessionShowService } from "./services/session-show-service.js";
 import { createSessionsPort } from "./services/sessions-service.js";
@@ -86,12 +85,12 @@ export function composeChatModule({
     isTty: Boolean(process.stdin.isTTY),
   });
 
-  const bootstrap = createBootstrap({
-    compatService,
-    configService,
-    tokenProvider,
-    createAgentService,
-  });
+  const bootstrap = (agentRef: string, serverFlag?: string) =>
+    bootstrapAgent(
+      { compatService, configService, tokenProvider, createAgentService },
+      agentRef,
+      serverFlag,
+    );
 
   const runService = createRunService({
     bootstrap,

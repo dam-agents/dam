@@ -17,11 +17,10 @@ import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { renderAvatar } from "../domain/agent-avatar.js";
 import { resolveAgentOrExit } from "./errors.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import {
-  describeKitUpdate,
-  parseAgentKitRef,
-  type KitService,
-} from "../../kit/index.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
+import { parseAgentKitRef } from "../../kit/domain/kit-ref.js";
+import { describeKitUpdate } from "../../kit/domain/kit-update.js";
 import type { KitUpdateStatus } from "api-server-api";
 
 const RESTART_REASON: Record<string, string> = {
@@ -33,7 +32,6 @@ const RESTART_REASON: Record<string, string> = {
 export function buildGetCommand(
   deps: TrpcCommandDeps & {
     createAgentService: (host: string) => AgentService;
-    createKitService: (host: string) => KitService;
   },
 ): Command {
   return new Command("get")
@@ -58,7 +56,7 @@ export function buildGetCommand(
       const agent = await resolveAgentOrExit(svc, ref, host);
       const [models, kitUpdate] = await Promise.all([
         readAgentModels(deps.buildTrpc(host), agent.id),
-        readKitUpdate(deps.createKitService(host), agent),
+        readKitUpdate(deps.buildTrpc(host), agent),
       ]);
 
       if (opts.json) {
@@ -76,11 +74,11 @@ export function buildGetCommand(
 }
 
 async function readKitUpdate(
-  svc: KitService,
+  trpc: TrpcClient,
   agent: AgentView,
 ): Promise<KitUpdateStatus | null> {
   if (!agent.starterKit) return null;
-  const updates = await svc.updates();
+  const updates = await trpcCall(() => trpc.starterKits.updates.query());
   if (!updates.ok) return null;
   return updates.value.find((u) => u.agentId === agent.id) ?? null;
 }

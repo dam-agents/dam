@@ -27,6 +27,7 @@ export type OidcDiscoveryErrorCode =
   | "network"
   | "non-ok-status"
   | "malformed-response"
+  | "issuer-mismatch"
   | "missing-device-endpoint";
 
 export interface OidcDiscoveryError {

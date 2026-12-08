@@ -1,5 +1,4 @@
 // TEST_OVERVIEW: the kit stamps on an Agent — which kit it came from, when its onboarding finished, and the model the kit needs it to run on — have to survive the trip from the Agent resource to the agent view. The onboarded stamp is what clears the Onboarding tag and the session badge; a view that drops it shows an agent as still onboarding forever, however many times the agent marks itself done. The default model is what the default conversion reads before it saves the Agent's chat default.
-import type { RuntimeFeatures } from "agent-runtime-api";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -20,17 +19,7 @@ function agentView(annotations: Record<string, string>) {
     metadata: { name: "agent-1", annotations },
     spec: { name: "kit agent" },
   } as Parameters<typeof parseInfraAgent>[0]);
-  return assembleAgent(
-    infra,
-    [],
-    [],
-    5,
-    false,
-    undefined,
-    {} as RuntimeFeatures,
-    [],
-    [],
-  );
+  return assembleAgent(infra, [], [], 5, false, undefined, [], []);
 }
 
 describe("kit stamps on the agent view", () => {

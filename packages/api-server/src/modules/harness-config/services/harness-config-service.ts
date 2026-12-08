@@ -9,7 +9,7 @@ import {
   type HarnessCapability,
   type HarnessConfigCatalog,
 } from "agent-runtime-api";
-import { aliasForProviderType } from "api-server-api";
+import { aliasForProviderType, resolveDefaultProvider } from "api-server-api";
 import type {
   DefaultKind,
   HarnessCatalog,
@@ -40,14 +40,14 @@ import { NoDefaultModelError } from "../domain/no-default-model.js";
 import type { RuntimeMutator } from "../../runtime-delivery/index.js";
 import type { HarnessConfigSnapshotRepo } from "../infrastructure/snapshot-repo.js";
 import type { DbTx } from "db";
-import type { HarnessConfigEventQueue } from "../infrastructure/config-event-queue.js";
+import type { QueueHarnessConfigEvent } from "../infrastructure/config-event-queue.js";
 import { getLogger } from "../../../core/logger.js";
 import type { PublishSessionDefaults } from "./session-defaults-publisher.js";
 import type { ProfileResolver } from "../../profiles/index.js";
 
 export function createHarnessConfigService(deps: {
   surface: string;
-  eventQueue: HarnessConfigEventQueue;
+  queueConfigEvent: QueueHarnessConfigEvent;
   runtimeMutator: RuntimeMutator;
   snapshotRepo: HarnessConfigSnapshotRepo;
   pairRepo: SessionPairRepo;
@@ -98,8 +98,18 @@ export function createHarnessConfigService(deps: {
 
     async apply(agentId, change: HarnessConfigChange) {
       await requireOwned(agentId);
+      const capabilities = await deps.getCapabilities(agentId);
+      if (
+        (change.model !== undefined || change.unset?.includes("model")) &&
+        capabilities != null &&
+        !routesByModelName(capabilities)
+      )
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "update this agent's image to change models",
+        });
       if (change.harness !== undefined) {
-        const carried = harnessesOf(await deps.getCapabilities(agentId));
+        const carried = harnessesOf(capabilities);
         if (!carried?.some((h) => h.name === change.harness))
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -110,7 +120,7 @@ export function createHarnessConfigService(deps: {
        * declaration the panel shows commit together under the snapshot lock, so
        * a second change cannot reorder one against the other. */
       await deps.snapshotRepo.locked(agentId, async (tx) => {
-        await deps.eventQueue.queue(agentId, change, tx);
+        await deps.queueConfigEvent(tx, agentId, change);
         await deps.snapshotRepo.merge(
           agentId,
           await declaredBy(agentId, change, tx),
@@ -310,7 +320,13 @@ export function createHarnessConfigService(deps: {
     agentId: string,
     pair: SessionPair,
   ): Promise<SessionPair> {
-    const carried = harnessesOf(await deps.getCapabilities(agentId));
+    const capabilities = await deps.getCapabilities(agentId);
+    if (capabilities != null && !routesByModelName(capabilities))
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "update this agent's image to change models",
+      });
+    const carried = harnessesOf(capabilities);
     if (
       !carried?.some((h) => h.name === pair.harness) ||
       !deps.catalog.harnesses.some((h) => h.name === pair.harness)
@@ -320,13 +336,12 @@ export function createHarnessConfigService(deps: {
         message: `this agent does not carry the ${pair.harness} harness`,
       });
     const granted = await deps.pairRepo.grantedProviders(agentId);
-    const routed = routesByModelName(await deps.getCapabilities(agentId));
-    if (routed && pair.model === null)
+    if (pair.model === null)
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "pick a model for the default; it cannot be left unset",
       });
-    if (routed) pair = await routedPair(agentId, pair, granted);
+    pair = await routedPair(agentId, pair, granted);
     const provider = granted.find((p) => p.id === pair.provider);
     if (
       pair.provider !== null &&
@@ -454,17 +469,6 @@ export function sessionModelSupported(capabilities: unknown): boolean {
   return (capabilities as { sessionModel?: unknown }).sessionModel === true;
 }
 
-export function sessionModelChoices(
-  capabilities: unknown,
-  discovered: readonly { value: string }[] | null,
-): string[] | null {
-  if (!sessionModelSupported(capabilities)) return null;
-  if (discovered?.length) return discovered.map((m) => m.value);
-  const catalog = harnessConfigCatalogOf(capabilities);
-  const models = catalog?.options.find((o) => o.category === "model");
-  return models?.choices.map((c) => c.value) ?? [];
-}
-
 function harnessConfigCatalogOf(
   capabilities: unknown,
 ): HarnessConfigCatalog | null {
@@ -565,29 +569,63 @@ export async function resolveFirePair(
     preferred.harness ?? runPair?.harness ?? agentHarness;
   const savedForHarness =
     runPair?.harness === requestedHarness ? runPair : null;
-  const remembered: SessionPair | null = routed
-    ? {
+  if (!routed) {
+    const fits = (harness: string, p: (typeof granted)[number]) =>
+      harnessFits(deps.catalog, harness, p.type, p.templateId);
+    const bare = (model: string | null | undefined): string | null =>
+      model && qualifiedPairModel(model) === null ? model : null;
+    const savedProvider =
+      preferred.provider ?? savedForHarness?.provider ?? null;
+    const provider =
+      (savedProvider !== null
+        ? granted.find(
+            (p) => p.id === savedProvider && fits(requestedHarness, p),
+          )
+        : resolveDefaultProvider({
+            harness: requestedHarness,
+            saved: null,
+            granted,
+            accepts: (p) => fits(requestedHarness, p),
+          })) ?? null;
+    if (provider)
+      return {
         harness: requestedHarness,
-        provider: preferred.provider ?? savedForHarness?.provider ?? null,
-        model: preferred.model ?? savedForHarness?.model ?? null,
+        provider: provider.id,
+        model: bare(preferred.model ?? savedForHarness?.model),
         ...(savedForHarness?.settings && {
           settings: savedForHarness.settings,
         }),
-      }
-    : preferred.harness !== undefined
-      ? {
-          harness: preferred.harness,
-          provider: preferred.provider ?? null,
-          model: preferred.model ?? null,
-        }
-      : preferred.model !== undefined
-        ? {
-            harness: agentHarness,
-            provider:
-              runPair?.harness === agentHarness ? runPair.provider : null,
-            model: preferred.model,
-          }
-        : runPair;
+      };
+    if (granted.length === 0)
+      return {
+        harness: requestedHarness,
+        provider: null,
+        model:
+          savedProvider === null
+            ? bare(preferred.model ?? savedForHarness?.model)
+            : null,
+        ...(savedForHarness?.settings && {
+          settings: savedForHarness.settings,
+        }),
+      };
+    const fallback = resolveDefaultProvider({
+      harness: deps.catalog.default,
+      saved: null,
+      granted,
+      accepts: (p) => fits(deps.catalog.default, p),
+    });
+    return fallback
+      ? { harness: deps.catalog.default, provider: fallback.id, model: null }
+      : null;
+  }
+  const remembered: SessionPair = {
+    harness: requestedHarness,
+    provider: preferred.provider ?? savedForHarness?.provider ?? null,
+    model: preferred.model ?? savedForHarness?.model ?? null,
+    ...(savedForHarness?.settings && {
+      settings: savedForHarness.settings,
+    }),
+  };
   const pair = resolveSessionPair({
     remembered,
     agentHarness,
@@ -595,9 +633,8 @@ export async function resolveFirePair(
     granted,
     fits: (harness, type, templateId) =>
       harnessFits(deps.catalog, harness, type, templateId),
-    routed,
   });
-  if (routed && pair?.model === null) {
+  if (pair?.model === null) {
     const automatic = automaticModel(
       (await deps.ownerCatalog(agentId)).providers,
       pair,

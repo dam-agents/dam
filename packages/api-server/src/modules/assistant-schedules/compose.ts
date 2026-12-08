@@ -95,14 +95,3 @@ export function composeSecurityChecksForOwner(deps: {
     current: async () => toReport(await schedule.current()),
   };
 }
-
-export function createAssistantSchedulesCleanup(db: Db): {
-  listAgentIds(): Promise<string[]>;
-  cleanup(agentId: string): Promise<void>;
-} {
-  const repo = createAssistantSchedulesRepository(db);
-  return {
-    listAgentIds: () => repo.listAgentIds(),
-    cleanup: (agentId) => repo.deleteForAgent(agentId),
-  };
-}

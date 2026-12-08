@@ -1,9 +1,9 @@
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { useUnlockedAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
-import { useTemplates } from "../../templates/api/queries.js";
 import { useCreateAgent } from "../api/mutations.js";
 import { useAgents } from "../api/queries.js";
+import { useTemplates } from "../api/templates.js";
 import { defaultAvatar } from "../lib/default-avatar.js";
 import { nextAgentName } from "../lib/sandbox-name.js";
 

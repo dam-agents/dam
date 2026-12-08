@@ -1716,7 +1716,8 @@ impl Server {
             self.config.init.as_deref(),
             self.config.runc.as_deref(),
         )?;
-        let applied = read_spec(&self.config.state_dir, id);
+        let applied = state::read_applied_spec(&self.config.state_dir, id)
+            .map_err(|e| anyhow::anyhow!("reading the machine's applied spec: {e}"))?;
         if spec.running {
             self.hold_images();
         }

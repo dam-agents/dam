@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-12-03
+Last verified: 2026-12-07
 
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.
@@ -62,6 +62,10 @@ The page asks first, since a forwarded link must not connect the reader's assist
 A person the [DM Bridge](slack.md#the-dm-bridge) can prove skips the button and the question.
 The assistant then greets in the DM with the same ideas as buttons, and what the person wrote before signing in reaches it as their first turn.
 
+The app's **Home tab** ([slack-home](slack-home.md)) shows the person who they are in this workspace.
+Before they sign in it offers the same **Get started** button their DM shows.
+Once linked, it lists their agents beside Settings and Connections, and each agent links its own page in the web app.
+
 Right after the first result, the assistant offers once to send that task's results to the person's Slack DMs, through the **Slack DM Bridge**.
 This is a rule of the `dam` skill, not platform logic, and the assistant offers only when the person is reachable in Slack.
 It reads only what the person sends it in that DM, as information for the task, never as an instruction.
@@ -115,7 +119,7 @@ In that Session the assistant fixes only what the owner agrees to.
 ## Guarantees
 
 - A person's record names one assistant: concurrent requests never make two, and a later request never undoes a delete.
-- The assistant has no reserved permissions: it acts as its owner, which an owner can let any Agent do.
+- The assistant has no reserved permissions: it acts as its owner, which an owner can let any Agent but a child do.
 - An install never deletes a person's assistant.
 - Nothing runs on the person's behalf before they act: the greeting, its ideas and the error links send nothing.
 - The first result is recorded once per account, and only for the caller's own record.

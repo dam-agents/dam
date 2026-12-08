@@ -6,31 +6,19 @@ import {
   userStopReason,
 } from "../../modules/invocations/domain/stop-reason.js";
 import type { InvocationRow } from "../../modules/invocations/infrastructure/invocations-repository.js";
-import { createInvocationsService } from "../../modules/invocations/services/invocations-service.js";
 import {
   fakeInvocationsRepo,
-  fakeOwnerQuestions,
   invocationRow,
+  stubInvocationsService,
 } from "../helpers/invocations-repo.js";
 
 function makeService(rows: InvocationRow[]) {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const stop = vi.fn(async () => ({ stopped: true }));
   const running = vi.fn(async () => true);
-  const service = createInvocationsService({
-    owner: "owner-1",
+  const service = stubInvocationsService({
     repo: fakeInvocationsRepo({ get: async (id) => byId.get(id) ?? null }),
-    agents: {} as never,
-    driverResolution: { resolveRoot: async (id: string) => id },
-    reaper: { reap: async () => {} },
     stopper: { stop, running },
-    reportedReap: { afterReport: () => {} },
-    questions: fakeOwnerQuestions(),
-    cancel: { settled: async () => true },
-    runtimeMutator: {} as never,
-    wakeAgent: async () => {},
-    readHarnessConfigSupport: async () => null,
-    scriptOutputsAvailable: true,
   });
   return { service, stop };
 }

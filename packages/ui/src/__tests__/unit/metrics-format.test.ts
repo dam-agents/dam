@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { formatDurationMs } from "../../lib/format-time.js";
-import { formatTokens, formatUsd } from "../../modules/metrics/lib/format.js";
+import { formatTokens, formatUsd } from "../../modules/spend/lib/format.js";
 
 describe("formatTokens", () => {
   test("compacts large counts", () => {

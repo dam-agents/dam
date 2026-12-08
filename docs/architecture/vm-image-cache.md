@@ -2,9 +2,9 @@
 
 Last verified: 2026-12-07
 
-A machine can reach only its gateway, so it cannot fetch its own image.
+A machine reaches only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
-It is a host directory the install's runners on the node share, so the same few harness images are fetched once per node.
+The install's runners on a node share this host directory, reusing the same tree while it remains cached.
 
 ## How it works
 
@@ -13,22 +13,24 @@ It is a host directory the install's runners on the node share, so the same few 
 The cache has exactly one writer, a per-node **image cache service**.
 Runners mount it read-only and ask the service, over a socket inside it, for each image a machine boots.
 On a miss it fetches and unpacks the image with the pull secrets the runner forwards.
-The pull Secret an Agent names is used only when it carries the Agent's owner label, or none, which marks the install's own.
+An Agent's pull Secret is used only if it carries that owner's label or none, marking the install's own.
 A runner that could write the directory would let an escaped guest rewrite a tree another owner's machines boot.
 
 The service is in the boot path: it exits when it stops serving, so the kubelet restarts it, and its pod reads Ready once the socket exists.
-With it down, a runner boots only an image its machines already hold, and refuses any other.
+When the service is unreachable, the runner can use a digest recorded by one of its running or stopped machines.
+That boot succeeds only if the selected tree and its launch record are still on disk.
+An explicit cache refusal never uses this fallback, and every other non-staged image fails.
 A refusal because no service answers carries its own reason, so the api-server holds an image update instead of blaming an image that starts fine elsewhere.
 
 The install names the root with `imageCache.hostPath`, and the chart keeps this install's cache at `<hostPath>/<release namespace>/<release name>`.
 Nodes are shared, and two installs writing one directory would undo each other.
-On OpenShift the service labels the directory so that confined runners can read it; [`etc/openshift-node-config/`](../../etc/openshift-node-config/) has the nodes create its parent.
+On OpenShift the service labels the directory for confined runners; [`etc/openshift-node-config/`](../../etc/openshift-node-config/) has nodes create its parent.
 
 ### Entries are named by digest
 
 A create resolves its reference to a digest and boots the tree under it.
 Two tags of one image share a tree, and a mutable tag is never frozen at its first name.
-A pinned digest is never resolved, and a registry that cannot answer boots what the tag last resolved to.
+A pinned digest is never resolved, and a failed tag lookup falls back to the last known digest, if any.
 A machine records the digest it booted, so its runner knows which tree it holds after a tag moves.
 Every read names the node's platform, so a tag resolves to its image, not a multi-arch index.
 
@@ -55,16 +57,17 @@ A cache whose half is under the least an unpack streams refuses it before evicti
 An image that unpacks past that half is an image problem.
 One that unpacks past a cap the room left cut down is a lack of room on the node.
 
-Held trees can keep the cache over its budget, but never past its **ceiling**, half again the budget.
-A fetch is admitted only when the trees it holds, the fetches under way and the new tree fit under it.
-It must also leave `imageCache.minFreePercent` of the node's filesystem free, counting the fetches under way.
-The kubelet evicts pods once the filesystem falls under its free-space threshold, so the share sits above it: evicting them frees nothing the cache wrote.
-A tree still being deleted is not free space yet.
-A fetch that needs it waits for the delete, and admission counts only what the filesystem reports free.
-Both checks and the reservation happen at once, so two fetches never count the same room.
-The bounds count streamed bytes, not the blocks a tree takes.
-The services of other installs on the node do not see each other's fetches, and the share's margin absorbs both.
-A fetch failing either check, once nothing more can be evicted, is refused as out of capacity before it downloads anything.
+Held trees can keep the cache over its budget, and its **ceiling** is half again that.
+Admission counts the trees, fetches under way and a fetch's estimated bytes, not its blocks.
+A finished tree's blocks are charged unrechecked at install, so small files can finish above it.
+It must also leave `imageCache.minFreePercent` of the filesystem free for the fetches under way, as their reserved bytes.
+Free inodes need only meet that percentage at admission: checked, not reserved, an unpack can spend them, and a shortage evicts nothing.
+Keep `imageCache.minFreePercent` above the kubelet's free-space and inode thresholds.
+Evicting pods frees nothing the cache wrote.
+A tree still being deleted is not free space: a fetch that needs it waits, and admission counts what is free.
+Checks and the reservation happen at once: two fetches never share room.
+The bounds weigh blocks: a tree's own directory counts, a hardlink once, nothing followed.
+A fetch failing a check, with nothing to evict, is refused out of capacity before download.
 
 A runner exists only once its owner's agents need one.
 The service therefore preloads the harness images the install ships, resolves their tags on every pass, and pins them against eviction.
@@ -82,7 +85,7 @@ The check gates a boot, not a read.
 
 An image an anonymous read reaches is **public**, and every machine boots it without a credential.
 The service keeps that proof for a day, then asks the entry's registry again.
-A registry that cannot answer reads the same as one that refuses, so the old proof lasts one more day.
+An unreachable registry reads like a refusal, so the old proof lasts one more day.
 Past both, the boot is judged as one of an unknown image.
 
 A tree a runner boots with the service unreachable stays in one owner.
@@ -108,7 +111,7 @@ A reference that would turn into an entry's name is refused, since it would bypa
 - The service is the install's only pod that fetches.
   Its egress policy admits the public internet without the cluster's private ranges, the cluster DNS pods, and the in-cluster registry an install names in `imageCache.peers`.
   A mirror outside the cluster on an address the policy excludes needs its range in `imageCache.egressCidrs`.
-- The service unpacks with every capability dropped but those that restore an image's owners and modes, skips the image's `/dev`, and refuses an entry that would land outside the tree.
+- The service retains only the capabilities needed to unpack the image, including writing into read-only directories, skips `/dev`, and refuses entries outside the tree.
 - A tree keeps its setuid binaries, because a guest boots it as root on its own kernel, but the node directory is closed to every host uid but root.
 - Nothing gates what a runner reads on the node.
   Any runner of the install, and any guest that escapes into one, reads every tree in the cache it mounts, other owners' private images included.

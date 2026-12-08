@@ -358,6 +358,7 @@ export function createSchedulerRunner(
         sched.agentId,
         choices,
         pair ?? undefined,
+        { firing: true },
       );
       if (refusal)
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: refusal });

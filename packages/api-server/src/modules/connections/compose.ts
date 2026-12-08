@@ -1,6 +1,7 @@
 import type { Db } from "db";
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+  createModelDiscovery,
   damKeyName,
   type ApiKeysService,
   type Connection,
@@ -22,6 +23,7 @@ import {
   listOwnersWithChildConnections,
 } from "./infrastructure/connections-repository.js";
 import { readConnectionTemplateIds } from "./infrastructure/connection-template-ids.js";
+import { outboundFetch } from "./infrastructure/outbound-fetch.js";
 import { createProviderBalanceSource } from "./infrastructure/provider-balance-source.js";
 import {
   createOAuthEngine,
@@ -182,6 +184,10 @@ export function composeConnectionsAtBoot(
     accountLabelBackfill,
     providerModelCatalog: createProviderModelCatalog({
       secretStore: opts.secretStore,
+      discover: createModelDiscovery({
+        log: (m) => getLogger().info(m),
+        fetchImpl: outboundFetch,
+      }),
       shipped: loadShippedHarnessFacts({
         log: (m) => getLogger().warn(m),
       }),

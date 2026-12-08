@@ -2,14 +2,7 @@ import type { ProfileWithUsage } from "api-server-api";
 import { PROFILE_NAME_MAX_LENGTH } from "api-server-api";
 import { useState } from "react";
 
-import { FormField } from "@/components/form-field";
-import {
-  DialogActions,
-  DialogBody,
-  DialogHeader,
-  Modal,
-} from "@/components/modal";
-import { Input } from "@/components/ui/input";
+import { RenameDialog } from "@/components/rename-dialog";
 
 import { useUpdateProfile } from "../api/mutations.js";
 
@@ -30,39 +23,26 @@ export function RenameProfileDialog({
     update.mutate({ id: profile.id, name: trimmed }, { onSuccess: onClose });
   };
   return (
-    <Modal size="sm" onClose={() => !update.isPending && onClose()}>
-      <DialogHeader
-        onClose={onClose}
-        closeDisabled={update.isPending}
-        title="Rename profile"
-      />
-      <DialogBody>
-        <FormField label="Name" error={update.error?.message}>
-          <Input
-            autoFocus
-            aria-label="Profile name"
-            value={name}
-            maxLength={PROFILE_NAME_MAX_LENGTH}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (update.isError) update.reset();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) save();
-            }}
-          />
-        </FormField>
-      </DialogBody>
-      <DialogActions
-        onCancel={onClose}
-        cancelDisabled={update.isPending}
-        label="Save"
-        pendingLabel="Saving…"
-        pending={update.isPending}
-        disabled={unchanged}
-        onSubmit={save}
-      />
-    </Modal>
+    <RenameDialog
+      size="sm"
+      title="Rename profile"
+      fieldLabel="Name"
+      value={name}
+      onChange={(nextValue) => {
+        setName(nextValue);
+        if (update.isError) update.reset();
+      }}
+      onSubmit={save}
+      onClose={onClose}
+      pending={update.isPending}
+      disabled={unchanged}
+      error={update.error?.message}
+      inputProps={{
+        "aria-label": "Profile name",
+        maxLength: PROFILE_NAME_MAX_LENGTH,
+        autoFocus: true,
+        onFocus: (e) => e.currentTarget.select(),
+      }}
+    />
   );
 }

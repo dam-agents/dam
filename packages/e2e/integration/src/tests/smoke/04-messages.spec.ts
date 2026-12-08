@@ -4,7 +4,6 @@ import {
   openAgentChat,
   sendMessageToAgent,
   setMockAgentReply,
-  setMockReplyWithMidTurnUserPrompt,
   waitForAgentRunning,
 } from "../../lib/agents.js";
 import { createApiClient } from "../../lib/api-client.js";
@@ -26,10 +25,34 @@ test("background prompt mid-turn keeps the reply paired with the user message (#
   const api = createApiClient(token);
 
   const agentId = await waitForAgentRunning(api, agentName);
-  await setMockReplyWithMidTurnUserPrompt(api, agentId, {
-    head: offsetReplyHead,
-    midTurnUserPrompt: offsetBackgroundPrompt,
-    tail: offsetReplyTail,
+  await api.e2e.setScript.mutate({
+    agentId,
+    script: {
+      entries: [
+        {
+          sessionUpdate: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: offsetReplyHead },
+          },
+        },
+        {
+          delayMs: 200,
+          sessionUpdate: {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: offsetBackgroundPrompt },
+            _meta: { queued: true },
+          },
+        },
+        {
+          delayMs: 200,
+          sessionUpdate: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: offsetReplyTail },
+          },
+        },
+      ],
+      stopReason: "end_turn",
+    },
   });
 
   try {

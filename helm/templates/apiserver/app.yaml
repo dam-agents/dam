@@ -165,7 +165,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "platform.apiserver.db.password.secretName" . }}
+                  name: {{ include "platform.db.passwordSecretName" (dict "root" . "password" .Values.apiServer.db.password "secretName" (include "platform.apiserver.secrets.fullname" .)) }}
                   key: POSTGRES_APISERVER_PASSWORD
             - name: DATABASE_URL
               value: {{ include "platform.apiserver.postgres.dsn" . | quote }}
@@ -282,37 +282,33 @@ spec:
             - name: MIN_CLIENT_CLI_VERSION
               value: {{ .Values.apiServer.minClientCliVersion | quote }}
             {{- end }}
-            {{- if .Values.apiServer.slackBotToken }}
-            - name: SLACK_BOT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: SLACK_BOT_TOKEN
+            {{- $secretEnv := include "platform.apiserver.secretEnvMap" . | fromJson }}
+            {{- $ghe := dig "enterprise" dict (.Values.github | default dict) }}
+            {{- $gheHost := ($ghe.host | default "" | trim) | default (dig "oauthAppDefaults" "githubEnterprise" "host" "" .Values.apiServer | trim) }}
+            {{- $hasGhe := and $gheHost ($ghe.token | default "") }}
+            {{- if not $hasGhe }}
+            {{- $_ := unset $secretEnv "GITHUB_ENTERPRISE_TOKEN" }}
             {{- end }}
-            {{- if .Values.apiServer.slackAppToken }}
-            - name: SLACK_APP_TOKEN
+            {{- with dig "curveBenderDeployment" "apiKeySecret" dict .Values.apiServer }}
+            {{- if .name }}
+            {{- $_ := unset $secretEnv "CURVE_BENDER_DEPLOYMENT_API_KEY" }}
+            - name: CURVE_BENDER_DEPLOYMENT_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: SLACK_APP_TOKEN
+                  name: {{ .name }}
+                  key: {{ .key | default "api-key" }}
             {{- end }}
-            {{- if .Values.apiServer.slackAppRefreshToken }}
-            - name: SLACK_APP_REFRESH_TOKEN
+            {{- end }}
+            {{- range $key := keys $secretEnv | sortAlpha }}
+            - name: {{ $key }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: SLACK_APP_REFRESH_TOKEN
+                  name: {{ include "platform.apiserver.secrets.fullname" $ }}
+                  key: {{ $key }}
             {{- end }}
             {{- if .Values.apiServer.slackClientId }}
             - name: SLACK_CLIENT_ID
               value: {{ .Values.apiServer.slackClientId | quote }}
-            {{- end }}
-            {{- if .Values.apiServer.slackClientSecret }}
-            - name: SLACK_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: SLACK_CLIENT_SECRET
             {{- end }}
             {{- if .Values.apiServer.slackTokenRotation }}
             - name: SLACK_TOKEN_ROTATION
@@ -334,20 +330,6 @@ spec:
             - name: SLACK_COMPANION_APP_IDS
               value: {{ toJson . | quote }}
             {{- end }}
-            {{- if .Values.apiServer.telegramBotToken }}
-            - name: TELEGRAM_BOT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: TELEGRAM_BOT_TOKEN
-            {{- end }}
-            {{- if dig "webSearch" "apiKey" "" .Values.apiServer }}
-            - name: WEB_SEARCH_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: WEB_SEARCH_API_KEY
-            {{- end }}
             {{- if .Values.apiServer.telegramBotName }}
             - name: TELEGRAM_BOT_USERNAME
               value: {{ .Values.apiServer.telegramBotName | quote }}
@@ -360,20 +342,6 @@ spec:
               value: {{ include "platform.featureModes" . | quote }}
             - name: FEATURE_DEFAULT_MODE
               value: {{ include "platform.featureDefault" . | quote }}
-            {{- with dig "curveBenderDeployment" dict .Values.apiServer }}
-            {{- if or (dig "apiKeySecret" "name" "" .) .apiKey }}
-            - name: CURVE_BENDER_DEPLOYMENT_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  {{- if dig "apiKeySecret" "name" "" . }}
-                  name: {{ .apiKeySecret.name }}
-                  key: {{ .apiKeySecret.key | default "api-key" }}
-                  {{- else }}
-                  name: {{ include "platform.apiserver.secrets.fullname" $ }}
-                  key: CURVE_BENDER_DEPLOYMENT_API_KEY
-                  {{- end }}
-            {{- end }}
-            {{- end }}
             - name: HARNESSES
               value: {{ include "platform.harnesses" . | quote }}
             - name: VM_POOL_STORAGE
@@ -476,8 +444,6 @@ spec:
             # paths the controller and agent runtime use.
             - name: AGENT_HOME
               value: "/home/agent"
-            - name: AGENT_WORK_DIR
-              value: "/home/agent/work"
             - name: AGENT_IDLE_TIMEOUT
               value: {{ .Values.controller.agent.base.vmIdleTimeout | quote }}
             # Same Helm value the controller's AGENT_HARNESS_TEMPLATE_DEFAULTS carries,
@@ -516,28 +482,14 @@ spec:
             - name: STARTER_KITS_CATALOGS
               value: {{ $catalogs | toJson | quote }}
             {{- end }}
-            {{- $ghe := dig "enterprise" dict (.Values.github | default dict) }}
-            {{- $gheHost := $ghe.host | default (dig "oauthAppDefaults" "githubEnterprise" "host" "" .Values.apiServer) }}
-            {{- if and $gheHost $ghe.token }}
+            {{- if $hasGhe }}
             - name: GITHUB_ENTERPRISE_HOST
               value: {{ $gheHost | quote }}
-            - name: GITHUB_ENTERPRISE_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" . }}
-                  key: GITHUB_ENTERPRISE_TOKEN
             {{- end }}
             {{- with .Values.apiServer.oauthAppDefaults.github }}
             {{- if .clientId }}
             - name: PLATFORM_DEFAULT_GITHUB_CLIENT_ID
               value: {{ .clientId | quote }}
-            {{- end }}
-            {{- if .clientSecret }}
-            - name: PLATFORM_DEFAULT_GITHUB_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" $ }}
-                  key: PLATFORM_DEFAULT_GITHUB_CLIENT_SECRET
             {{- end }}
             {{- if .appSlug }}
             - name: PLATFORM_DEFAULT_GITHUB_APP_SLUG
@@ -553,23 +505,9 @@ spec:
             - name: PLATFORM_DEFAULT_GHE_CLIENT_ID
               value: {{ .clientId | quote }}
             {{- end }}
-            {{- if .clientSecret }}
-            - name: PLATFORM_DEFAULT_GHE_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" $ }}
-                  key: PLATFORM_DEFAULT_GHE_CLIENT_SECRET
-            {{- end }}
             {{- if .appSlug }}
             - name: PLATFORM_DEFAULT_GHE_APP_SLUG
               value: {{ .appSlug | quote }}
-            {{- end }}
-            {{- if include "platform.apiserver.gheHosts" $ }}
-            - name: PLATFORM_DEFAULT_GHE_HOSTS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" $ }}
-                  key: PLATFORM_DEFAULT_GHE_HOSTS
             {{- end }}
             {{- with include "platform.apiserver.gheRetiredHosts" $ }}
             - name: PLATFORM_DEFAULT_GHE_RETIRED_HOSTS
@@ -580,13 +518,6 @@ spec:
             {{- if .clientId }}
             - name: PLATFORM_DEFAULT_SLACK_CLIENT_ID
               value: {{ .clientId | quote }}
-            {{- end }}
-            {{- if .clientSecret }}
-            - name: PLATFORM_DEFAULT_SLACK_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "platform.apiserver.secrets.fullname" $ }}
-                  key: PLATFORM_DEFAULT_SLACK_CLIENT_SECRET
             {{- end }}
             {{- end }}
             - name: REDIS_URL

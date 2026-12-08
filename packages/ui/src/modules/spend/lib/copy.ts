@@ -4,10 +4,9 @@ import { match } from "ts-pattern";
 import { formatDateTime } from "@/lib/format-time";
 
 import { getBrand } from "../../../brand.js";
-import { formatTokens } from "../../metrics/lib/format.js";
 import { joinNames } from "./coverage.js";
 import type { SpendBucket } from "./day-buckets.js";
-import { bareSpend, formatSpend } from "./format.js";
+import { bareSpend, formatSpend, formatTokens } from "./format.js";
 import { formatDay, formatRange, formatSoFar } from "./range-label.js";
 import type { PresetPeriod } from "./spend-period.js";
 import type { DayRange } from "./utc-day.js";

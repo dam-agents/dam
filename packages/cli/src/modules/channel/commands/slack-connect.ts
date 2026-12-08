@@ -2,16 +2,19 @@ import { Command } from "commander";
 import { ChannelType, sharedChannels } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { errorMessage } from "../../shared/error-message.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { describeChannelError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ChannelService } from "../services/channel-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import {
   audienceOf,
   NO_GRANTS,
@@ -20,13 +23,12 @@ import {
   sharingWarning,
 } from "../../sharing/index.js";
 
-export function buildSlackConnectCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createChannelService: (host: string) => ChannelService;
-  createSharingService: (host: string) => SharingService;
-}): Command {
+export function buildSlackConnectCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+    createSharingService: (host: string) => SharingService;
+  },
+): Command {
   return new Command("connect")
     .description("Bind a Slack channel to an Agent")
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
@@ -110,19 +112,42 @@ export function buildSlackConnectCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const svc = deps.createChannelService(host);
-        const available = await svc.available();
+        const trpc = deps.buildTrpc(host);
+        const available = await trpcCall(() => trpc.channels.available.query());
         exitOnServiceError(available, host);
         if (!available.value[ChannelType.Slack]) {
           process.stderr.write("error: Slack app token not configured\n");
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const res = await svc.connectSlack(agent.id, channelId, {
-          ambient: opts.ambient,
-          history: opts.history,
-          postOnly: opts.postOnly,
-        });
+        const res = await trpcCall(
+          async () =>
+            (
+              await trpc.agents.connectSlack.mutate({
+                id: agent.id,
+                slackChannelId: channelId,
+                ...(opts.ambient !== undefined
+                  ? { ambient: opts.ambient }
+                  : {}),
+                ...(opts.history !== undefined
+                  ? { history: opts.history }
+                  : {}),
+                ...(opts.postOnly !== undefined
+                  ? { postOnly: opts.postOnly }
+                  : {}),
+              })
+            ).channels,
+          (e, code) => {
+            const message = errorMessage(e);
+            if (code === "CONFLICT")
+              return { kind: "channel-conflict", message };
+            if (code === "PRECONDITION_FAILED")
+              return { kind: "channel-precondition", message };
+            if (code === "BAD_REQUEST")
+              return { kind: "invalid-input", message };
+            return undefined;
+          },
+        );
         exitOnServiceError(res, host, describeChannelError);
 
         const slackCh = res.value.find(

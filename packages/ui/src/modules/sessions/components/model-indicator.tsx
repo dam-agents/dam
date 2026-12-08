@@ -1,3 +1,4 @@
+import { WarningAltFilled } from "@carbon/icons-react";
 import type { HarnessCapability } from "agent-runtime-api";
 import {
   effectiveSubagentSettings,
@@ -5,7 +6,6 @@ import {
 } from "agent-runtime-api";
 import {
   aliasForProviderType,
-  internalModel,
   parseQualifiedModel,
   type ProviderPresetType,
   type SessionPair,
@@ -13,13 +13,11 @@ import {
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { labelVariants } from "@/components/ui/label";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
 import { useProfiles } from "../../profiles/api/queries.js";
@@ -34,19 +32,12 @@ import {
   useHarnessCatalogModels,
   useHarnessConfigured,
   useProviderConnections,
-  useProviderModels,
   useSessionDefaults,
 } from "../api/session-pair.js";
 import { keepOpenWhileDialog } from "../hooks/use-connect-on-pick.js";
-import {
-  findModel,
-  modelGroups,
-  sameModel,
-  sameSideGroups,
-} from "../lib/catalog-groups.js";
+import { findModel, modelGroups, sameModel } from "../lib/catalog-groups.js";
 import {
   harnessDisplayName,
-  modelProviderLabel,
   providerOfModel,
 } from "../lib/session-pair-options.js";
 import { pairSummary, settingDefaults } from "../lib/session-settings.js";
@@ -58,7 +49,6 @@ import {
 } from "../lib/subagent-choice.js";
 import { SessionModelPicker } from "./session-model-picker.js";
 import { SessionPairTrigger } from "./session-pair-trigger.js";
-import { SessionSettingsControls } from "./session-settings-controls.js";
 import { ToolApprovalPicker } from "./tool-approval-picker.js";
 
 interface Props {
@@ -124,11 +114,6 @@ export function ModelIndicator({
       ? owned.find(byAlias)
       : owned.find((p) => p.id === provider)
     : undefined;
-  const { data, isLoading, isError, operable } = useProviderModels(
-    removed || routed ? null : agentId,
-    harness,
-    provider,
-  );
   const catalogModels = useHarnessCatalogModels(
     agentId,
     routed ? harness : null,
@@ -215,39 +200,38 @@ export function ModelIndicator({
       ),
     );
   };
+  if (!routed)
+    return (
+      <p
+        role="status"
+        className="flex items-center gap-1.5 text-sm text-muted-foreground"
+      >
+        <WarningAltFilled
+          size={14}
+          className="shrink-0 text-warning"
+          aria-hidden
+        />
+        <span>
+          {model
+            ? `${model} · Update this agent's image to change models.`
+            : "Update this agent's image to change models."}
+        </span>
+      </p>
+    );
+
   const harnessName = harnessDisplayName(harness, catalog?.harnesses);
-  const models = (
-    removed
-      ? []
-      : data?.availableModels === null
-        ? (carried
-            .find((h) => h.name === harness)
-            ?.harnessConfigCatalog?.options.find((o) => o.category === "model")
-            ?.choices ?? [])
-        : (data?.availableModels ?? [])
-  ).filter((c) => c.value === model || !internalModel(c.value));
-  const modelName = routed
-    ? pairSummary(model, {
-        settings,
-        defaults,
-        capability,
-        provider: (() => {
-          const connection = owned.find(
-            (p) =>
-              p.id ===
-              (findModel(groups, model)?.group.connectionId ?? provider),
-          );
-          return connection
-            ? shortProviderName(connection)
-            : activeProvider?.name;
-        })(),
-      })
-    : (models.find((m) => m.value === model)?.name ?? model);
-  const unlisted =
-    !routed &&
-    model !== null &&
-    !!data?.availableModels?.length &&
-    !data.availableModels.some((m) => m.value === model);
+  const modelName = pairSummary(model, {
+    settings,
+    defaults,
+    capability,
+    provider: (() => {
+      const connection = owned.find(
+        (p) =>
+          p.id === (findModel(groups, model)?.group.connectionId ?? provider),
+      );
+      return connection ? shortProviderName(connection) : activeProvider?.name;
+    })(),
+  });
 
   return (
     <div className="flex min-w-0 items-center gap-3">
@@ -259,17 +243,7 @@ export function ModelIndicator({
             harness={harness}
             label={
               harnessName &&
-              [
-                routed
-                  ? modelName
-                  : modelProviderLabel(
-                      modelName,
-                      activeProvider?.name,
-                      harnessName,
-                    ),
-                removed ? "Provider removed" : null,
-                unlisted ? "Model not offered" : null,
-              ]
+              [modelName, removed ? "Provider removed" : null]
                 .filter(Boolean)
                 .join(" · ")
             }
@@ -282,17 +256,9 @@ export function ModelIndicator({
           collisionPadding={8}
           onInteractOutside={keepOpenWhileDialog}
           tail={false}
-          className={cn(
-            "flex max-h-[var(--radix-popover-content-available-height)] w-[368px] flex-col overflow-y-auto text-sm shadow-[0_12px_32px_rgba(0,0,0,0.14)]",
-            routed && "px-1 pb-3",
-          )}
+          className="flex max-h-[var(--radix-popover-content-available-height)] w-[368px] flex-col overflow-y-auto px-1 pb-3 text-sm shadow-[0_12px_32px_rgba(0,0,0,0.14)]"
         >
-          {!routed && activeProvider && (
-            <h3 className={cn("px-1", labelVariants())}>
-              {activeProvider.name}
-            </h3>
-          )}
-          {routed && removed && (
+          {removed && (
             <section
               aria-label="Provider removed"
               className="flex flex-col gap-1 px-4 text-muted-foreground"
@@ -315,65 +281,31 @@ export function ModelIndicator({
               )}
             </section>
           )}
-          {routed ? (
-            <SessionModelPicker
-              agentId={agentId}
-              carried={carried}
-              harnesses={[harness]}
-              pair={current}
-              defaultHarness={harness}
-              locked={{ onNewSession }}
-              {...(turnRunning && {
-                note: "A model picked now applies to the next message.",
-              })}
-              profiles={profiles}
-              profileHarness={harness}
-              selectedProfileId={primary?.id ?? null}
-              onPickProfile={pickProfile}
-              onManageProfiles={() => navigateToSettings("profiles")}
-              onEditProfile={(profile) =>
-                navigateToSettings("profiles", { profileId: profile.id })
-              }
-              onLeaveProfiles={() => {
-                if (primary) setFromProfile(primary);
-              }}
-              saveAsProfile={saveAs.row}
-              onChoose={applyPair}
-              onManageProviders={onManageProviders}
-            />
-          ) : (
-            <OldRuntimeModels
-              providerName={activeProvider?.name}
-              models={models}
-              model={model}
-              removed={removed}
-              operable={operable}
-              loading={isLoading}
-              failed={isError || data?.availableModels === undefined}
-              onChoose={onChoose}
-            />
-          )}
-          {!routed && capability?.sessionSettings && (
-            <div className="border-t border-border pt-2 empty:hidden">
-              <SessionSettingsControls
-                agentId={agentId}
-                carried={carried}
-                capability={capability}
-                model={model}
-                settings={settings}
-                defaults={defaults}
-                modelChoices={sameSideGroups(groups, model).flatMap((g) =>
-                  g.models
-                    .filter((m) => !internalModel(m.upstreamId))
-                    .map((m) => ({
-                      value: m.name,
-                      name: `${m.upstreamId} · ${g.displayName}`,
-                    })),
-                )}
-                onChange={onConfigure}
-              />
-            </div>
-          )}
+          <SessionModelPicker
+            agentId={agentId}
+            carried={carried}
+            harnesses={[harness]}
+            pair={current}
+            defaultHarness={harness}
+            locked={{ onNewSession }}
+            {...(turnRunning && {
+              note: "A model picked now applies to the next message.",
+            })}
+            profiles={profiles}
+            profileHarness={harness}
+            selectedProfileId={primary?.id ?? null}
+            onPickProfile={pickProfile}
+            onManageProfiles={() => navigateToSettings("profiles")}
+            onEditProfile={(profile) =>
+              navigateToSettings("profiles", { profileId: profile.id })
+            }
+            onLeaveProfiles={() => {
+              if (primary) setFromProfile(primary);
+            }}
+            saveAsProfile={saveAs.row}
+            onChoose={applyPair}
+            onManageProviders={onManageProviders}
+          />
         </PopoverContent>
       </Popover>
       <ToolApprovalPicker
@@ -393,64 +325,4 @@ function subagentFor(
 ): { providerTemplate: string; model: string } | null {
   const model = subagentOf(pair)?.model;
   return model && providerTemplate ? { providerTemplate, model } : null;
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: Old runtime path: remove when
- * agents.runtimeFleet.outdated is empty on prod. A running session lists only
- * the active provider's models; another provider needs a new session.
- */
-function OldRuntimeModels({
-  providerName,
-  models,
-  model,
-  removed,
-  operable,
-  loading,
-  failed,
-  onChoose,
-}: {
-  providerName: string | undefined;
-  models: readonly { value: string; name: string }[];
-  model: string | null;
-  removed: boolean;
-  operable: boolean;
-  loading: boolean;
-  failed: boolean;
-  onChoose: (model: string) => void;
-}) {
-  return (
-    <section aria-label={providerName ?? "Active provider"}>
-      <ul
-        aria-label="Models for this session"
-        className="-mx-1 max-h-56 overflow-y-auto"
-      >
-        {models.map((choice) => (
-          <li key={choice.value}>
-            <button
-              type="button"
-              aria-current={choice.value === model ? "true" : undefined}
-              onClick={() => onChoose(choice.value)}
-              className="w-full truncate rounded px-1 py-1 text-left text-muted-foreground hover:bg-muted hover:text-foreground aria-[current]:font-medium aria-[current]:text-foreground"
-            >
-              {choice.name}
-            </button>
-          </li>
-        ))}
-        {models.length === 0 && (
-          <li className="px-1 py-1 text-muted-foreground">
-            {removed
-              ? "Provider removed."
-              : !operable
-                ? "Start the agent to list models."
-                : loading
-                  ? "Loading models…"
-                  : failed
-                    ? "Couldn't load this provider's models."
-                    : "No models available."}
-          </li>
-        )}
-      </ul>
-    </section>
-  );
 }

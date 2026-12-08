@@ -29,7 +29,7 @@ function service(
       }),
       defaultProviders: async () => ({ ids: [], source: "harness" as const }),
       applyAfterCreate: applied,
-      inherited: async () => ({ scopes: new Map(), asOwner: [] }),
+      inherited: async () => new Map(),
       platformConnection: async () =>
         opts.platform === undefined ? PLATFORM : opts.platform,
       accounts: async () => [],

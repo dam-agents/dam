@@ -173,23 +173,9 @@ pub fn copy_init(init: Option<&Path>, to: &Path) -> anyhow::Result<()> {
 
 fn copy_executable(from: &Path, to: &Path, what: &str) -> anyhow::Result<()> {
     let mut source = fs::File::open(from).map_err(|e| anyhow::anyhow!("reading {what}: {e}"))?;
-    let staged = staged_path(to);
-    let mut destination = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(INIT_MODE)
-        .open(&staged)?;
-    // UNIT_BOUNDARY_DESCRIPTION: reporting a write that failed late is part of the copy, not cleanup after it: renaming past it would put a truncated binary where the machine's entrypoint goes — reported as success, and found only by the guest, at its next boot. A close is where such an error surfaces, and Rust's close reports nothing, so `sync_all` stands in for it here, one leg stricter because it also waits for the bytes to reach the disk.
-    let copied = io::copy(&mut source, &mut destination)
-        .and_then(|_| destination.set_permissions(fs::Permissions::from_mode(INIT_MODE)))
-        .and_then(|()| destination.sync_all());
-    drop(destination);
-    if let Err(e) = copied {
-        let _ = fs::remove_file(&staged);
-        return Err(e.into());
-    }
-    fs::rename(&staged, to)?;
+    files::write_with(to, INIT_MODE, |destination| {
+        io::copy(&mut source, destination).map(|_| ())
+    })?;
     Ok(())
 }
 

@@ -1,23 +1,23 @@
 import { Command } from "commander";
 import type { ConnectionView } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
 import {
   resolveConnectionRef,
   unresolvedConnectionRef,
 } from "../domain/connection-ref.js";
 import { childrenOf, parentLabel, parentOf } from "../domain/github-parent.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { readAgentConnectionIds } from "./resolve-agent-connections.js";
 
-type DisconnectDeps = {
-  compatService: CompatService;
-  configService: ConfigService;
+type DisconnectDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
 };
 
 export function buildDisconnectCommand(deps: DisconnectDeps): Command {
@@ -54,9 +54,9 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
 
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
-        const listed = await svc.list();
+        const listed = await trpcCall(() => trpc.connections.list.query());
         exitOnServiceError(listed, host);
         const match = resolveConnectionRef(listed.value, ref);
         if (!match) {
@@ -86,7 +86,9 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
           if (!proceed) exitCancelled(opts);
         }
 
-        const result = await svc.disconnect(match.id);
+        const result = await trpcCall(async () => {
+          await trpc.connections.delete.mutate({ id: match.id });
+        });
         exitOnServiceError(result, host);
 
         if (opts.json) {
@@ -141,11 +143,11 @@ async function agentGrants(
 ): Promise<AgentGrants[] | undefined> {
   const agents = await deps.createAgentService(host).list();
   if (!agents.ok) return undefined;
-  const svc = deps.createConnectionService(host);
+  const trpc = deps.buildTrpc(host);
   const read = await Promise.all(
     agents.value.map(async (agent) => ({
       agent,
-      ids: await svc.agentConnectionIds(agent.id),
+      ids: await readAgentConnectionIds(trpc, agent.id),
     })),
   );
   const grants: AgentGrants[] = [];

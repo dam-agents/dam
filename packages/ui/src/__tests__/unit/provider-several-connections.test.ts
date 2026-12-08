@@ -4,7 +4,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { providerNameFor } from "../../modules/provider-status/lib/provider-name.js";
 import { ProviderSection } from "../../modules/providers/components/provider-section.js";
+import {
+  PROVIDER_ROWS,
+  providerName,
+  type ProviderRowDef,
+  providerRowName,
+} from "../../modules/providers/lib/provider-rows.js";
 
 const state = vi.hoisted(() => ({
   connections: [] as Partial<ConnectionView>[],
@@ -138,5 +145,40 @@ describe("several connections of one provider", () => {
     expect(html).toContain(">Anthropic<");
     expect(html).toContain('aria-label="Edit Anthropic"');
     expect(html).toContain('aria-label="Connect OpenAI"');
+  });
+});
+
+describe("provider row order", () => {
+  const key = (row: ProviderRowDef) => `${row.type}:${row.templateId ?? ""}`;
+
+  // TEST_SCENARIO: the rows read in the order a user expects: the deployment's CurveBender before the user's own, internal endpoints next, and the public vendors last.
+  it("lists the providers in the order the section shows them", () => {
+    expect(PROVIDER_ROWS.map(key)).toEqual([
+      "curve-bender:curve-bender-deployment",
+      "curve-bender:curve-bender",
+      "ibm-litellm:",
+      "bob:",
+      "bedrock:",
+      "anthropic:",
+      "openai:",
+    ]);
+  });
+});
+
+describe("provider names", () => {
+  // TEST_SCENARIO: the deployment CurveBender takes the preset's plain name and the user-keyed one keeps its suffix, in the provider row and everywhere else a provider is named by its template.
+  it("names each CurveBender by its template", () => {
+    const row = (templateId: string) => ({
+      type: "curve-bender" as const,
+      templateId,
+      description: "",
+    });
+    const custom = row("curve-bender");
+    const deployment = row("curve-bender-deployment");
+    expect(providerRowName(custom)).toBe("CurveBender (own key)");
+    expect(providerRowName(deployment)).toBe("CurveBender");
+    expect(providerNameFor("curve-bender-deployment")).toBe(
+      providerName("curve-bender", "curve-bender-deployment"),
+    );
   });
 });

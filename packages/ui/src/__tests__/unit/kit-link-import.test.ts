@@ -3,10 +3,14 @@
 import { LINKED_KIT_CATALOG } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "../../components/ui/tooltip.js";
 import { StarterKitCatalog } from "../../modules/starter-kits/components/browse-kits-modal.js";
+import {
+  kitLinkSlug,
+  kitLinkUrl,
+} from "../../modules/starter-kits/lib/kit-link.js";
 
 const navigateToStarterKit = vi.fn();
 const kits = vi.hoisted(() => ({
@@ -28,7 +32,7 @@ vi.mock("../../modules/agents/hooks/use-create-default-agent.js", () => ({
 }));
 
 let container: HTMLDivElement;
-let root: ReturnType<typeof createRoot>;
+let root: ReturnType<typeof createRoot> | undefined;
 let onOpenKit: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(() => {
@@ -39,16 +43,19 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => root.unmount());
+  if (!root) return;
+  act(() => root?.unmount());
+  root = undefined;
   container.remove();
 });
 
 function mount() {
   container = document.createElement("div");
   document.body.append(container);
-  root = createRoot(container);
+  const mounted = createRoot(container);
+  root = mounted;
   act(() =>
-    root.render(
+    mounted.render(
       createElement(
         TooltipProvider,
         null,
@@ -146,4 +153,37 @@ it("cancels without opening a kit", async () => {
   expect(dialog()).toBeNull();
   expect(navigateToStarterKit).not.toHaveBeenCalled();
   expect(onOpenKit).not.toHaveBeenCalled();
+});
+
+describe("kit link", () => {
+  // TEST_SCENARIO: people paste a repository address in the shapes GitHub hands out — with or without the scheme, with a trailing slash, as a clone URL — and all of them name the same kit.
+  it.each([
+    "https://github.com/acme/shared-kit",
+    "https://github.com/acme/shared-kit/",
+    "https://github.com/acme/shared-kit.git",
+    "github.com/acme/shared-kit",
+    "  https://www.github.com/acme/shared-kit  ",
+  ])("reads %s as acme/shared-kit", (pasted) => {
+    expect(kitLinkSlug(pasted)).toBe("acme/shared-kit");
+  });
+
+  // TEST_SCENARIO: a link into a branch or folder names a version the kit would not be read at, and other hosts are not read at all, so neither is taken as a kit.
+  it.each([
+    "https://github.com/acme/shared-kit/tree/main/kits/a",
+    "https://github.com/acme",
+    "https://gitlab.com/acme/shared-kit",
+    "https://github.ibm.com/acme/shared-kit",
+    "http://github.com/acme/shared-kit",
+    "git@github.com:acme/shared-kit.git",
+    "https://github.com/acme/..",
+    "",
+  ])("refuses %s", (pasted) => {
+    expect(kitLinkSlug(pasted)).toBeNull();
+  });
+
+  it("turns a slug back into the repository URL", () => {
+    expect(kitLinkUrl("acme/shared-kit")).toBe(
+      "https://github.com/acme/shared-kit",
+    );
+  });
 });

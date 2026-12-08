@@ -179,7 +179,7 @@ func buildEnvoyBootstrap(p bootstrapParams) ev {
 		},
 		"static_resources": ev{
 			"listeners": listeners,
-			"clusters":  buildClusters(p),
+			"clusters":  gatewayClusters(p, true),
 		},
 	}
 	addStatsSink(doc, p)
@@ -1072,27 +1072,34 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 	}
 }
 
-func buildClusters(p bootstrapParams) []any {
-	clusters := []any{
-		internalListenerCluster("tls_inspect_internal"),
+func gatewayClusters(p bootstrapParams, perAgent bool) []any {
+	var clusters []any
+	if perAgent {
+		clusters = append(clusters, internalListenerCluster("tls_inspect_internal"))
+	}
+	clusters = append(clusters,
 		dynamicForwardProxyCluster("dynamic_forward_proxy_https", true, p.UpstreamTrustedCA),
 		dynamicForwardProxyCluster("dynamic_forward_proxy_tcp", false, ""),
 		dynamicForwardProxyCluster("dynamic_forward_proxy_http", false, ""),
 		pinnedTCPCluster("harness_passthrough", p.HarnessHost, p.HarnessPort),
-	}
+	)
 	if p.ObjectStoreAuthority != "" {
 		clusters = append(clusters, pinnedTCPCluster("objectstore_passthrough", p.ObjectStoreHost, p.ObjectStorePort))
 	}
-	for _, c := range p.Chains {
-		if c.Credentialed() {
-			clusters = append(clusters, buildUpstreamCluster(c, p.UpstreamTrustedCA, p.APIServerHost, p.APIServerPort))
+	if perAgent {
+		for _, c := range p.Chains {
+			if c.Credentialed() {
+				clusters = append(clusters, buildUpstreamCluster(c, p.UpstreamTrustedCA, p.APIServerHost, p.APIServerPort))
+			}
 		}
 	}
 	if p.Telemetry {
 		clusters = append(clusters, pinnedTCPCluster("otel_collector", p.TelemetryCollectorHost, p.TelemetryCollectorPort))
 	}
-	clusters = append(clusters, agentKeyClusters(p)...)
-	clusters = append(clusters, extAuthzCluster(p))
+	if perAgent {
+		clusters = append(clusters, agentKeyClusters(p)...)
+		clusters = append(clusters, extAuthzCluster(p))
+	}
 	if p.OTel.Collector {
 		clusters = append(clusters, buildOTelExportCluster(p))
 	}
@@ -1474,51 +1481,62 @@ func otelAccessLogLogger(tc ev, filter ev) ev {
 	return logger
 }
 
-func hcmAccessLog(p bootstrapParams, host, fileChain, otlpChain, statPrefix string) []any {
+func dualAccessLog(p bootstrapParams, serviceName, agentID, fileChain, otlpChain, statPrefix, body string, fields [][2]string, filter ev, http bool) []any {
 	fileJSON := ev{
-		"service_name":   gatewayOTelServiceName,
-		"agent_id":       p.InstanceID,
-		"start_time":     "%START_TIME%",
-		"method":         "%REQ(:METHOD)%",
-		"authority":      "%REQ(:AUTHORITY)%",
-		"path":           "%REQ_WITHOUT_QUERY(:PATH)%",
-		"response_code":  "%RESPONSE_CODE%",
-		"response_flags": "%RESPONSE_FLAGS%",
-		"duration_ms":    "%DURATION%",
-		"upstream_host":  "%UPSTREAM_HOST%",
-		"bytes_received": "%BYTES_RECEIVED%",
-		"bytes_sent":     "%BYTES_SENT%",
+		"service_name": serviceName,
+		"agent_id":     agentID,
+		"start_time":   "%START_TIME%",
 	}
 	if fileChain != "" {
 		fileJSON["chain"] = fileChain
 	}
-	if !p.OTel.AccessLogs {
-		delete(fileJSON, "authority")
-		if host != "" {
-			fileJSON["host"] = host
-		}
-		fileJSON["response_duration_ms"] = "%RESPONSE_DURATION%"
-		fileJSON["upstream_local_address"] = "%UPSTREAM_LOCAL_ADDRESS%"
-		return []any{fileAccessLog(fileJSON, nil, true)}
-	}
-	fileJSON["x_request_id"] = "%REQ(X-REQUEST-ID)%"
-	attrs := []any{
-		alAttr("chain", otlpChain),
-		alAttr("method", "%REQ(:METHOD)%"),
-		alAttr("authority", "%REQ(:AUTHORITY)%"),
-		alAttr("path", "%REQ_WITHOUT_QUERY(:PATH)%"),
-		alAttr("response_code", "%RESPONSE_CODE%"),
-		alAttr("response_flags", "%RESPONSE_FLAGS%"),
-		alAttr("duration_ms", "%DURATION%"),
-		alAttr("upstream_host", "%UPSTREAM_HOST%"),
-		alAttr("bytes_received", "%BYTES_RECEIVED%"),
-		alAttr("bytes_sent", "%BYTES_SENT%"),
-		alAttr("x_request_id", "%REQ(X-REQUEST-ID)%"),
+	attrs := make([]any, 0, len(fields)+1)
+	attrs = append(attrs, alAttr("chain", otlpChain))
+	for _, f := range fields {
+		fileJSON[f[0]] = f[1]
+		attrs = append(attrs, alAttr(f[0], f[1]))
 	}
 	return []any{
-		fileAccessLog(fileJSON, nil, true),
-		otelAccessLogLogger(otelAccessLog(p, statPrefix, "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE%", attrs, true), nil),
+		fileAccessLog(fileJSON, filter, http),
+		otelAccessLogLogger(otelAccessLog(p, statPrefix, body, attrs, http), filter),
 	}
+}
+
+func hcmAccessLog(p bootstrapParams, host, fileChain, otlpChain, statPrefix string) []any {
+	fields := [][2]string{
+		{"method", "%REQ(:METHOD)%"},
+		{"authority", "%REQ(:AUTHORITY)%"},
+		{"path", "%REQ_WITHOUT_QUERY(:PATH)%"},
+		{"response_code", "%RESPONSE_CODE%"},
+		{"response_flags", "%RESPONSE_FLAGS%"},
+		{"duration_ms", "%DURATION%"},
+		{"upstream_host", "%UPSTREAM_HOST%"},
+		{"bytes_received", "%BYTES_RECEIVED%"},
+		{"bytes_sent", "%BYTES_SENT%"},
+	}
+	if p.OTel.AccessLogs {
+		fields = append(fields, [2]string{"x_request_id", "%REQ(X-REQUEST-ID)%"})
+		return dualAccessLog(p, gatewayOTelServiceName, p.InstanceID, fileChain, otlpChain, statPrefix, "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE%", fields, nil, true)
+	}
+	fileJSON := ev{
+		"service_name":           gatewayOTelServiceName,
+		"agent_id":               p.InstanceID,
+		"start_time":             "%START_TIME%",
+		"response_duration_ms":   "%RESPONSE_DURATION%",
+		"upstream_local_address": "%UPSTREAM_LOCAL_ADDRESS%",
+	}
+	if fileChain != "" {
+		fileJSON["chain"] = fileChain
+	}
+	if host != "" {
+		fileJSON["host"] = host
+	}
+	for _, f := range fields {
+		if f[0] != "authority" {
+			fileJSON[f[0]] = f[1]
+		}
+	}
+	return []any{fileAccessLog(fileJSON, nil, true)}
 }
 
 func collectorAccessLog(p bootstrapParams) []any {
@@ -1533,60 +1551,27 @@ func collectorAccessLog(p bootstrapParams) []any {
 			},
 		},
 	}
-	fileJSON := ev{
-		"service_name":   p.OTel.ServiceName,
-		"agent_id":       p.OTel.AgentID,
-		"chain":          "terminate_otel_collector",
-		"start_time":     "%START_TIME%",
-		"method":         "%REQ(:METHOD)%",
-		"path":           "%REQ_WITHOUT_QUERY(:PATH)%",
-		"response_code":  "%RESPONSE_CODE%",
-		"response_flags": "%RESPONSE_FLAGS%",
-		"duration_ms":    "%DURATION%",
-		"upstream_host":  "%UPSTREAM_HOST%",
+	fields := [][2]string{
+		{"method", "%REQ(:METHOD)%"},
+		{"path", "%REQ_WITHOUT_QUERY(:PATH)%"},
+		{"response_code", "%RESPONSE_CODE%"},
+		{"response_flags", "%RESPONSE_FLAGS%"},
+		{"duration_ms", "%DURATION%"},
+		{"upstream_host", "%UPSTREAM_HOST%"},
 	}
-	attrs := []any{
-		alAttr("chain", "terminate_otel_collector"),
-		alAttr("method", "%REQ(:METHOD)%"),
-		alAttr("path", "%REQ_WITHOUT_QUERY(:PATH)%"),
-		alAttr("response_code", "%RESPONSE_CODE%"),
-		alAttr("response_flags", "%RESPONSE_FLAGS%"),
-		alAttr("duration_ms", "%DURATION%"),
-		alAttr("upstream_host", "%UPSTREAM_HOST%"),
-	}
-	otel := otelAccessLog(p, "otel_transit", "telemetry delivery failure %REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE% %RESPONSE_FLAGS%", attrs, true)
-	return []any{
-		fileAccessLog(fileJSON, errFilter, true),
-		otelAccessLogLogger(otel, errFilter),
-	}
+	return dualAccessLog(p, p.OTel.ServiceName, p.OTel.AgentID, "terminate_otel_collector", "terminate_otel_collector", "otel_transit", "telemetry delivery failure %REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE% %RESPONSE_FLAGS%", fields, errFilter, true)
 }
 
 func l4AccessLog(p bootstrapParams) []any {
-	fileJSON := ev{
-		"service_name":          p.OTel.ServiceName,
-		"agent_id":              p.OTel.AgentID,
-		"chain":                 "l4_authz_passthrough",
-		"start_time":            "%START_TIME%",
-		"requested_server_name": "%REQUESTED_SERVER_NAME%",
-		"upstream_host":         "%UPSTREAM_HOST%",
-		"response_flags":        "%RESPONSE_FLAGS%",
-		"duration_ms":           "%DURATION%",
-		"bytes_received":        "%BYTES_RECEIVED%",
-		"bytes_sent":            "%BYTES_SENT%",
+	fields := [][2]string{
+		{"requested_server_name", "%REQUESTED_SERVER_NAME%"},
+		{"upstream_host", "%UPSTREAM_HOST%"},
+		{"response_flags", "%RESPONSE_FLAGS%"},
+		{"duration_ms", "%DURATION%"},
+		{"bytes_received", "%BYTES_RECEIVED%"},
+		{"bytes_sent", "%BYTES_SENT%"},
 	}
-	attrs := []any{
-		alAttr("chain", "l4_authz_passthrough"),
-		alAttr("requested_server_name", "%REQUESTED_SERVER_NAME%"),
-		alAttr("upstream_host", "%UPSTREAM_HOST%"),
-		alAttr("response_flags", "%RESPONSE_FLAGS%"),
-		alAttr("duration_ms", "%DURATION%"),
-		alAttr("bytes_received", "%BYTES_RECEIVED%"),
-		alAttr("bytes_sent", "%BYTES_SENT%"),
-	}
-	return []any{
-		fileAccessLog(fileJSON, nil, false),
-		otelAccessLogLogger(otelAccessLog(p, "l4", "SNI %REQUESTED_SERVER_NAME%", attrs, false), nil),
-	}
+	return dualAccessLog(p, p.OTel.ServiceName, p.OTel.AgentID, "l4_authz_passthrough", "l4_authz_passthrough", "l4", "SNI %REQUESTED_SERVER_NAME%", fields, nil, false)
 }
 
 func luaQueryParamScript(header, param string) string {

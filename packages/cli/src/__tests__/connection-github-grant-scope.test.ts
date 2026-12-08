@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
 import type { AgentGrant } from "../modules/connection/domain/default-account.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   captureOutput,
+  type ConnectionStubs,
   deps,
   ok,
   output,
@@ -64,7 +64,7 @@ const grant = (connectionId: string, scope?: GrantScope): AgentGrant => ({
 });
 
 const service = (...reads: (readonly AgentGrant[])[]) => {
-  const agentGrants = vi.fn<ConnectionService["agentGrants"]>();
+  const agentGrants = vi.fn<NonNullable<ConnectionStubs["agentGrants"]>>();
   for (const read of reads) agentGrants.mockResolvedValueOnce(ok(read));
   return {
     list: async () => ok([signIn, installation]),
@@ -90,8 +90,7 @@ const service = (...reads: (readonly AgentGrant[])[]) => {
   };
 };
 
-const scope = (svc: Partial<ConnectionService>) =>
-  buildScopeCommand(deps(svc, agents));
+const scope = (svc: ConnectionStubs) => buildScopeCommand(deps(svc, agents));
 
 describe("dam connection scope --agent on a GitHub account", () => {
   // TEST_SCENARIO: an owner reads what one Agent reaches through the sign-in before changing anything: the account, repositories and permissions of that Agent's grant.

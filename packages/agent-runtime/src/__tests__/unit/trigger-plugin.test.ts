@@ -22,7 +22,7 @@ function fakeDriver() {
     cancel: async () => true,
     async start(opts) {
       calls.push(opts);
-      return { sessionId: "new-session", openedOn: null };
+      return { sessionId: "new-session" };
     },
   };
   return { driver, calls };

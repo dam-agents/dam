@@ -6,11 +6,12 @@ vi.mock("../../core/security-log.js", () => ({ securityLog }));
 
 const { AGENT_SWEEP_ACTOR, createAgentSweep } =
   await import("../../modules/agents/services/agent-sweep.js");
-const { createAgentsService } =
-  await import("../../modules/agents/services/agents-service.js");
+const { stubAgentsService, unused } =
+  await import("../helpers/agents-service-stub.js");
 const { parseInfraAgent } =
   await import("../../modules/agents/infrastructure/agent-mappers.js");
 import type { InfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
+import type { AgentsDeps } from "../helpers/agents-service-stub.js";
 import {
   ANN_SWEEPABLE,
   INVOCATIONS_ACTIVE_KEY,
@@ -18,8 +19,6 @@ import {
   LAST_ACTIVITY_KEY,
   READY_REASON_HIBERNATED,
 } from "../../modules/agents/infrastructure/labels.js";
-
-type AgentsDeps = Parameters<typeof createAgentsService>[0];
 
 const MINUTE = 60_000;
 const IDLE_MS = 15 * MINUTE;
@@ -85,17 +84,16 @@ function agentsServiceFor(
   as: { actor: string; actorKind: "user" | "system" },
   deleted: string[],
 ) {
-  return createAgentsService({
+  return stubAgentsService(undefined, {
     owner,
     ...as,
-    repo: {
+    repo: unused<AgentsDeps["repo"]>({
       delete: async (id: string) => {
         deleted.push(id);
         return true;
       },
-    } as unknown as AgentsDeps["repo"],
-    cleanupHooks: [],
-  } as unknown as AgentsDeps);
+    }),
+  }).agents;
 }
 
 describe("the Agent Sweep", () => {
@@ -215,14 +213,9 @@ describe("the Agent Sweep", () => {
   // TEST_SCENARIO: a person's delete through the same service still reads as theirs.
   test("a delete by the owner still logs the owner as a user", async () => {
     securityLog.mockClear();
-    const agents = createAgentsService({
-      owner: "owner-1",
-      actor: "owner-1",
-      repo: {
-        delete: async () => true,
-      } as unknown as AgentsDeps["repo"],
-      cleanupHooks: [],
-    } as unknown as AgentsDeps);
+    const { agents } = stubAgentsService(undefined, {
+      repo: unused<AgentsDeps["repo"]>({ delete: async () => true }),
+    });
 
     await agents.delete("agent-1");
 

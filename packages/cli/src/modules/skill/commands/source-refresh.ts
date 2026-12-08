@@ -1,23 +1,21 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   printServiceError,
   exitOnServiceError,
 } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { resolveSourceRef } from "../domain/source-ref.js";
-import type { SkillsService } from "../services/skills-service.js";
 
-export function buildSourceRefreshCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createSkillsService: (host: string) => SkillsService;
-}): Command {
+export function buildSourceRefreshCommand(deps: TrpcCommandDeps): Command {
   return new Command("refresh")
     .description(
       "Drop a source's scan cache so the next catalog re-scans upstream",
@@ -40,8 +38,8 @@ export function buildSourceRefreshCommand(deps: {
     .action(async (ref: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
 
-      const svc = deps.createSkillsService(host);
-      const sources = await svc.listSources();
+      const trpc = deps.buildTrpc(host);
+      const sources = await trpcCall(() => trpc.skills.sources.list.query());
       exitOnServiceError(sources, host);
       const source = resolveSourceRef(sources.value, ref);
       if (!source) {
@@ -54,7 +52,13 @@ export function buildSourceRefreshCommand(deps: {
         process.exit(EXIT_INVALID_INPUT);
       }
 
-      const result = await svc.refreshSource(source.id);
+      const result = await trpcCall(
+        async () => {
+          await trpc.skills.sources.refresh.mutate({ id: source.id });
+        },
+        (_e, code) =>
+          code === "NOT_FOUND" ? { kind: "source-not-found" } : undefined,
+      );
       if (!result.ok) {
         if (result.error.kind === "source-not-found") {
           process.stderr.write(

@@ -12,6 +12,7 @@ import { configureLogger } from "../../core/logger.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  unused,
 } from "../helpers/connections-service.js";
 
 /**
@@ -22,43 +23,39 @@ import {
 
 configureLogger({ level: "error", write: () => {} });
 
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
+function makeService() {
+  return createConnectionsService({
+    parentOf: noConnectionsParent,
+    mcpToolLister: fakeMcpToolLister(),
+    harnesses: { default: "claude-code", harnesses: [] },
+    ownerId: "owner",
+    templates: createConnectionTemplateRegistry(buildCatalog()),
+    repo: unused(),
+    secretStore: unused<SecretStore>({
+      storeId: "test",
+      mintRef: (meta) => ({ storeId: "test", path: meta.purpose, field: "" }),
+    }),
+    fanOut: unused(),
+    oauthFlow: unused(),
+    oauthEngine: unused(),
+    githubAppEngine: unused(),
+    s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
+    providerBalance: unused(),
+    credentialProbe: unused(),
+    providerKeyProbe: unused(),
+    oauthCallbackUrl: "https://example.com/callback",
+    brandName: "Test",
+    connectionLock: (_key, fn) => fn(),
+    isOwnedAgent: async () => true,
+    resolveKbShare: unused(),
+  });
 }
 
 describe("connection create with an invalid input", () => {
   // TEST_SCENARIO: an S3 bucket name with a space and an underscore is refused as BAD_REQUEST with the bucket message.
   it("refuses a bad bucket name as BAD_REQUEST", async () => {
-    const svc = createConnectionsService({
-      parentOf: noConnectionsParent,
-      mcpToolLister: fakeMcpToolLister(),
-      harnesses: { default: "claude-code", harnesses: [] },
-      ownerId: "owner",
-      templates: createConnectionTemplateRegistry(buildCatalog()),
-      repo: unused(),
-      secretStore: unused<SecretStore>({
-        storeId: "test",
-        mintRef: (meta) => ({ storeId: "test", path: meta.purpose, field: "" }),
-      }),
-      fanOut: unused(),
-      oauthFlow: unused(),
-      oauthEngine: unused(),
-      githubAppEngine: unused(),
-      s3CredentialProbe: unused(),
-      providerBalance: unused(),
-      credentialProbe: unused(),
-      providerKeyProbe: unused(),
-      oauthCallbackUrl: "https://example.com/callback",
-      brandName: "Test",
-      connectionLock: (_key, fn) => fn(),
-      isOwnedAgent: async () => true,
-      resolveKbShare: unused(),
-    });
+    const svc = makeService();
     const err = await svc
       .createFromTemplate({
         templateId: "s3-compatible",
@@ -75,6 +72,26 @@ describe("connection create with an invalid input", () => {
       code: "BAD_REQUEST",
       message: expect.stringMatching(/is not a bucket name/),
     });
+  });
+
+  // TEST_SCENARIO: a malformed S3 endpoint string is refused as BAD_REQUEST without quoting the raw input back in the error message.
+  it("refuses a malformed S3 endpoint without echoing the raw input", async () => {
+    const svc = makeService();
+    const marker = "S3_RAW_SECRET_MARKER_441";
+    const err = await svc
+      .createFromTemplate({
+        templateId: "s3-compatible",
+        name: "bad-s3",
+        authKind: "sigv4",
+        endpoint: `not a url ${marker}`,
+        accessKeyId: "AKIA",
+        secretAccessKey: "secret",
+      })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TRPCError);
+    expect((err as TRPCError).code).toBe("BAD_REQUEST");
+    expect((err as TRPCError).message).toContain("https://");
+    expect((err as TRPCError).message).not.toContain(marker);
   });
 });
 

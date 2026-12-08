@@ -11,16 +11,13 @@ import {
 } from "../../auth-procedures.js";
 import {
   claimFencedInputSchema,
-  claimInputSchema,
   connectFencedInputSchema,
   drainFencedInputSchema,
   drainInputSchema,
   fileResultInputSchema,
   heartbeatFencedInputSchema,
-  heartbeatInputSchema,
   jobRefSchema,
   reportFencedInputSchema,
-  reportInputSchema,
   satelliteConnectInputSchema,
   satelliteGrantInputSchema,
   satelliteNameSchema,
@@ -64,24 +61,6 @@ export const satellitesRouter = t.router({
     .input(satelliteConnectInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.connect(ctx.user.sub, input.manifest, input.host),
-    ),
-
-  claim: serveSatellitesProcedure
-    .input(claimInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.claim(ctx.user.sub, input),
-    ),
-
-  heartbeat: serveSatellitesProcedure
-    .input(heartbeatInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.heartbeat(ctx.user.sub, input),
-    ),
-
-  report: serveSatellitesProcedure
-    .input(reportInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.report(ctx.user.sub, input),
     ),
 
   connectFenced: serveSatellitesProcedure

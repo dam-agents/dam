@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { configureLogger } from "../../core/logger.js";
 import * as securityLogModule from "../../core/security-log.js";
-import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
 import { createEgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 /**
  * TEST_OVERVIEW: an Agent proposes an egress rule to its owner ahead of need. The proposal waits as an approval; the same rule proposed again joins it, only the owner's verdict writes a rule, and the Agent reads back the verdict.
@@ -15,32 +17,13 @@ import { createEgressProposals } from "../../modules/approvals/services/egress-p
 configureLogger({ level: "error", write: () => {} });
 
 function world(opts: { allowed?: boolean } = {}) {
-  const rows: PendingApprovalRow[] = [];
+  const repo = allowMethods(makeFakeApprovalsRepo().repo, [
+    "insertPending",
+    "getPending",
+    "listPendingForInstance",
+    "resolvePending",
+  ]);
   const written: { host: string; method: string; pathPattern: string }[] = [];
-  const repo = {
-    insertPending: async (row) => {
-      if (rows.some((r) => r.id === row.id)) return false;
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
-      });
-      return true;
-    },
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    listPendingForInstance: async (agentId) =>
-      rows.filter((r) => r.agentId === agentId && r.status === "pending"),
-    resolvePending: async (id, verdict, decidedBy) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      Object.assign(row, { status: "resolved", verdict, decidedBy });
-      return true;
-    },
-  } as Partial<ApprovalsRepository> as ApprovalsRepository;
   const proposals = createEgressProposals({
     repo,
     ruleMatcher: {
@@ -55,9 +38,8 @@ function world(opts: { allowed?: boolean } = {}) {
     agentId: "agent-1",
     ownerSub: "owner-1",
   });
-  const approvals = createApprovalsService({
+  const approvals = makeTestApprovalsService({
     repo,
-    webSearchRuleWriter: { write: async () => {} },
     egressRuleWriter: {
       insert: async (input) => {
         written.push(input);
@@ -67,12 +49,6 @@ function world(opts: { allowed?: boolean } = {}) {
         };
       },
     },
-    wrapperFrameSender: { send: async () => {} },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
   return { proposals, approvals, written };
 }

@@ -726,7 +726,9 @@ virtualization:
     # /var and imagefs evicts at 15%). The five points over that cover what
     # else grows while a fetch runs: pod logs, image pulls, and the blocks a
     # tree takes beyond the bytes it streamed. A fetch that would end inside
-    # it is refused as out of capacity.
+    # it is refused as out of capacity, and so is one made while fewer than
+    # this share of the filesystem's inodes are free, so keep it above the
+    # kubelet's `nodefs.inodesFree` too.
     minFreePercent: 20
     preloadInterval: 5m
     # How the service resolves the registries it fetches from. `ClusterFirst`
@@ -2210,8 +2212,11 @@ controller:
   # cannot carry the agent into the cluster, the node, or the cloud metadata
   # endpoint. A gateway reaches the public internet minus 10/8, 172.16/12,
   # 192.168/16, 100.64/10, 127/8, 169.254/16, 0/8 (and ::1, fc00::/7,
-  # fe80::/10), plus the platform's own pods it dials (api-server, harness
-  # waypoint, object store, telemetry collector) and the cluster DNS pods.
+  # fe80::/10, plus those IPv4 ranges under the well-known NAT64 prefix
+  # 64:ff9b::/96; an install with a network-specific NAT64 prefix must enforce
+  # private and metadata exclusions at its translator), plus the platform's own
+  # pods it dials (api-server, harness waypoint, object store, telemetry
+  # collector) and the cluster DNS pods.
   gatewayEgress:
     # Private ranges a gateway may also reach — enterprise services agents
     # call through their gateway: an internal Git host, an in-house API, a
@@ -2251,7 +2256,6 @@ controller:
   # Requires cert-manager to be installed in the cluster (platform's cluster:install
   # task does this).
   envoyMitm:
-    enabled: true
     # -- Name of the bootstrap cluster issuer. Cluster-scoped, so consider
     # collisions with other charts. The CA issuer is named by `caIssuerName`,
     # which the controller reads as ENVOY_MITM_CA_ISSUER.

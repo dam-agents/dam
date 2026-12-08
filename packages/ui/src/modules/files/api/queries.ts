@@ -9,12 +9,8 @@ import type { DirListResult, HomeVolume } from "agent-runtime-api";
 
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
-import { agentTrpc, agentTrpcHttp } from "../../agents/agent-trpc.js";
-import {
-  agentLacksLiveUpdates,
-  useAgentLacksLiveUpdates,
-  useIsAgentOperable,
-} from "../../agents/api/queries.js";
+import { agentTrpc } from "../../agents/agent-trpc.js";
+import { useIsAgentOperable } from "../../agents/api/queries.js";
 import { MESSAGE_UPLOAD_ROOT } from "../lib/upload-path.js";
 import { DEFAULT_EXPANDED_DIRS } from "../store.js";
 import { fileKeys } from "./keys.js";
@@ -23,14 +19,6 @@ import {
   type UploadFileClient,
   type UploadFileInput,
 } from "./upload-file.js";
-
-const COMPAT_POLL_MS = 5_000;
-
-function clientFor(agentId: string) {
-  return agentLacksLiveUpdates(agentId)
-    ? agentTrpcHttp(agentId)
-    : agentTrpc(agentId);
-}
 
 export interface FileContent {
   path: string;
@@ -65,15 +53,11 @@ export function useDirSnapshot(
   const expanded = useExpandedDirs(agentId);
   const paths = paramsForExpanded(expanded);
   const operable = useIsAgentOperable(agentId);
-  const compat = useAgentLacksLiveUpdates(agentId);
   return useQuery({
     queryKey: fileKeys.treeForPaths(agentId ?? "_none", paths),
-    queryFn: async (): Promise<ListDirsResponse> => {
-      const trpc = clientFor(agentId!);
-      return trpc.files.listDirs.query({ paths });
-    },
+    queryFn: async (): Promise<ListDirsResponse> =>
+      agentTrpc(agentId!).files.listDirs.query({ paths }),
     enabled: enabled && !!agentId && operable,
-    refetchInterval: compat ? COMPAT_POLL_MS : false,
     staleTime: 2000,
     placeholderData: keepPreviousData,
     select: (data) => data.results.find((r) => r.path === path) ?? null,
@@ -88,7 +72,7 @@ export function useHomeVolume(agentId: string | null) {
   return useQuery({
     queryKey: fileKeys.volume(agentId ?? "_none"),
     queryFn: async (): Promise<HomeVolume | null> =>
-      clientFor(agentId!).files.volume.query(),
+      agentTrpc(agentId!).files.volume.query(),
     enabled: !!agentId && operable,
     refetchInterval: VOLUME_POLL_MS,
     retry: 0,
@@ -100,12 +84,10 @@ export function useFileContentQuery(
   path: string | null,
 ) {
   const operable = useIsAgentOperable(agentId);
-  const compat = useAgentLacksLiveUpdates(agentId);
   return useQuery({
     queryKey: fileKeys.content(agentId ?? "_none", path ?? "_none"),
     queryFn: async () => readFileContent(agentId!, path!),
     enabled: !!agentId && !!path && operable,
-    refetchInterval: compat ? COMPAT_POLL_MS : false,
     staleTime: 2000,
     retry: 0,
   });
@@ -115,7 +97,7 @@ async function readFileContent(
   agentId: string,
   path: string,
 ): Promise<FileContent> {
-  const trpc = clientFor(agentId);
+  const trpc = agentTrpc(agentId);
   try {
     const result = await trpc.files.read.query({ path });
     return {
@@ -161,8 +143,7 @@ export function useFileWriteMutation(agentId: string | null) {
       content: string;
       expectedMtimeMs?: number;
     }) => {
-      const trpc = clientFor(agentId!);
-      return trpc.files.write.mutate(input);
+      return agentTrpc(agentId!).files.write.mutate(input);
     },
     onSuccess: (_data, vars) => {
       if (agentId) invalidateFiles(qc, agentId, vars.path);
@@ -175,8 +156,7 @@ export function useFileCreateMutation(agentId: string | null) {
   return useMutation({
     meta: { suppressErrorToast: true },
     mutationFn: async (input: { path: string; content?: string }) => {
-      const trpc = clientFor(agentId!);
-      return trpc.files.create.mutate({
+      return agentTrpc(agentId!).files.create.mutate({
         path: input.path,
         content: input.content ?? "",
       });
@@ -192,8 +172,7 @@ export function useFolderCreateMutation(agentId: string | null) {
   return useMutation({
     meta: { suppressErrorToast: true },
     mutationFn: async (input: { path: string }) => {
-      const trpc = clientFor(agentId!);
-      return trpc.files.mkdir.mutate(input);
+      return agentTrpc(agentId!).files.mkdir.mutate(input);
     },
     onSuccess: () => {
       if (agentId) invalidateFiles(qc, agentId);
@@ -210,8 +189,7 @@ export function useFileRenameMutation(agentId: string | null) {
       to: string;
       overwrite?: boolean;
     }) => {
-      const trpc = clientFor(agentId!);
-      return trpc.files.rename.mutate(input);
+      return agentTrpc(agentId!).files.rename.mutate(input);
     },
     onSuccess: (_data, vars) => {
       if (agentId) {
@@ -229,8 +207,7 @@ export function useFileDeleteMutation(agentId: string | null) {
   return useMutation({
     meta: { suppressErrorToast: true },
     mutationFn: async (input: { path: string }) => {
-      const trpc = clientFor(agentId!);
-      return trpc.files.remove.mutate(input);
+      return agentTrpc(agentId!).files.remove.mutate(input);
     },
     onSuccess: (_data, vars) => {
       if (agentId) invalidateFiles(qc, agentId, vars.path);
@@ -243,8 +220,8 @@ export { MAX_UPLOAD_BYTES } from "./upload-file.js";
 function uploadClient(agentId: string): UploadFileClient {
   return {
     freeBytes: async () =>
-      (await clientFor(agentId).files.volume.query())?.freeBytes ?? null,
-    relayUpload: (input) => clientFor(agentId).files.upload.mutate(input),
+      (await agentTrpc(agentId).files.volume.query())?.freeBytes ?? null,
+    relayUpload: (input) => agentTrpc(agentId).files.upload.mutate(input),
   };
 }
 
@@ -276,7 +253,7 @@ export async function workspaceFileExists(
   const slash = path.lastIndexOf("/");
   const dir = slash >= 0 ? path.slice(0, slash) : "";
   const name = path.slice(slash + 1);
-  const { results } = await clientFor(agentId).files.listDirs.query({
+  const { results } = await agentTrpc(agentId).files.listDirs.query({
     paths: [dir],
   });
   const listing = results[0];

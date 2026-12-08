@@ -104,6 +104,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
       modelRouter: true,
     },
   }),
+  useResolvedHarnessConfig: () => ({ hasRun: true }),
 }));
 
 vi.mock("../../modules/agents/api/queries.js", () => ({

@@ -26,7 +26,7 @@ function replica() {
       },
       spec: {},
     }),
-    k8s: { namespace: "platform" },
+    namespace: "platform",
     composeSkills: () => ({}),
     schedulesServiceFor: () => ({}),
     artifactLibraryFor: () => ({}),
@@ -42,6 +42,16 @@ function replica() {
     environments: async () => null,
     keptSubAgents: async () => false,
     agentTelemetry: {},
+    spendStatusFor: async () => ({}),
+    satelliteOps: { granted: async () => [] },
+    satelliteMounts: {
+      filesFor: async () => [],
+      isPresent: async () => false,
+    },
+    satelliteWaitDeadlineMs: 240_000,
+    sessionMessages: {},
+    agentSecretRequestsFor: () => ({}),
+    egressProposalsFor: () => ({}),
   } as unknown as MountMcpDeps);
   return app;
 }

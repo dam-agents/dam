@@ -6,6 +6,7 @@ import {
   EXIT_AGENT_NOT_RESOLVED,
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
+import type { AuthRejectionOptions } from "../../shared/auth-message.js";
 import {
   exitOnServiceError,
   printTrpcError,
@@ -20,7 +21,8 @@ import { disabledAgentReason, startFailure } from "./wait-or-exit.js";
 
 export function describeResolveError(
   error: ResolveError,
-  host: string,
+  host?: string,
+  authOptions?: AuthRejectionOptions,
 ): ErrorDescription {
   switch (error.kind) {
     case "not-found":
@@ -41,7 +43,7 @@ export function describeResolveError(
       };
     case "auth-required":
     case "transport":
-      return serviceErrorDescription(error, host);
+      return serviceErrorDescription(error, host, authOptions);
   }
 }
 

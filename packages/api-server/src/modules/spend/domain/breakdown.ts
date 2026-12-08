@@ -5,7 +5,13 @@ import type {
   SpendBreakdown,
   SpendCounts,
 } from "api-server-api";
-import { UNIT_RANK } from "./units.js";
+import {
+  UNIT_RANK,
+  addSpendCounts,
+  byUnitThenCost,
+  groupByUnit,
+  zeroSpendCounts,
+} from "./units.js";
 
 export interface BreakdownRow extends SpendAmount, SpendCounts, SpendAwaiting {
   readonly day: string;
@@ -31,34 +37,13 @@ const callerOf = (row: BreakdownRow) => row.callingAgentId || row.payer;
 
 type Counts = SpendCounts & SpendAwaiting;
 
-const COUNT_FIELDS = [
-  "calls",
-  "estimatedCalls",
-  "awaitingCalls",
-  "uncachedInputTokens",
-  "outputTokens",
-  "cacheReadTokens",
-  "cacheWrite5mTokens",
-  "cacheWrite1hTokens",
-  "webSearches",
-] as const satisfies readonly (keyof Counts)[];
-
 function zeroCounts(): Counts {
-  return {
-    calls: 0,
-    estimatedCalls: 0,
-    awaitingCalls: 0,
-    uncachedInputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWrite5mTokens: 0,
-    cacheWrite1hTokens: 0,
-    webSearches: 0,
-  };
+  return { ...zeroSpendCounts(), awaitingCalls: 0 };
 }
 
 function addCounts(into: Counts, row: Counts): void {
-  for (const field of COUNT_FIELDS) into[field] += row[field];
+  addSpendCounts(into, row);
+  into.awaitingCalls += row.awaitingCalls;
 }
 
 function addCalls(
@@ -69,35 +54,6 @@ function addCalls(
   into.awaitingCalls += row.awaitingCalls;
 }
 
-function group<T extends SpendAmount>(
-  rows: readonly BreakdownRow[],
-  keyOf: (row: BreakdownRow) => string,
-  start: (row: BreakdownRow) => T,
-  add: (into: T, row: BreakdownRow) => void,
-): T[] {
-  const groups = new Map<string, T>();
-  for (const row of rows) {
-    const key = `${keyOf(row)}\u0000${row.unit}`;
-    let entry = groups.get(key);
-    if (!entry) {
-      entry = start(row);
-      groups.set(key, entry);
-    }
-    entry.costMicros += row.costMicros;
-    add(entry, row);
-  }
-  return [...groups.values()];
-}
-
-function byUnitThenCost<T extends SpendAmount>(
-  label: (entry: T) => string,
-): (a: T, b: T) => number {
-  return (a, b) =>
-    UNIT_RANK.indexOf(a.unit) - UNIT_RANK.indexOf(b.unit) ||
-    b.costMicros - a.costMicros ||
-    label(a).localeCompare(label(b));
-}
-
 export interface AgentLabels {
   names: ReadonlyMap<string, string>;
   tasks: ReadonlyMap<string, string>;
@@ -106,7 +62,7 @@ export interface AgentLabels {
 function callingAgentEntries(
   rows: readonly BreakdownRow[],
 ): CallingAgentEntry[] {
-  return group<CallingAgentEntry>(
+  return groupByUnit<BreakdownRow, CallingAgentEntry>(
     rows,
     callerOf,
     (row) => ({
@@ -190,7 +146,10 @@ function capSubAgents(rows: readonly BreakdownRow[]): {
     ),
     otherSubAgents: {
       count: left.size,
-      amounts: group<SpendBreakdown["otherSubAgents"]["amounts"][number]>(
+      amounts: groupByUnit<
+        BreakdownRow,
+        SpendBreakdown["otherSubAgents"]["amounts"][number]
+      >(
         rows.filter((row) => left.has(callerOf(row))),
         () => "",
         (row) => ({
@@ -272,14 +231,14 @@ export function foldBreakdown(input: {
       ? "subagents"
       : (input.sessionCategories.get(row.sessionId) ?? "none");
 
-  const totals = group<Entry<"totals">>(
+  const totals = groupByUnit<BreakdownRow, Entry<"totals">>(
     rows,
     () => "",
     (row) => ({ unit: row.unit, costMicros: 0, ...zeroCounts() }),
     addCounts,
   ).sort(byUnitThenCost(() => ""));
 
-  const byDay = group<Entry<"byDay">>(
+  const byDay = groupByUnit<BreakdownRow, Entry<"byDay">>(
     rows,
     (row) => row.day,
     (row) => ({ day: row.day, unit: row.unit, costMicros: 0 }),
@@ -290,7 +249,7 @@ export function foldBreakdown(input: {
       UNIT_RANK.indexOf(a.unit) - UNIT_RANK.indexOf(b.unit),
   );
 
-  const byAgent = group<Entry<"byAgent">>(
+  const byAgent = groupByUnit<BreakdownRow, Entry<"byAgent">>(
     rows,
     (row) => row.payer,
     (row) => ({
@@ -304,7 +263,7 @@ export function foldBreakdown(input: {
     addCalls,
   ).sort(byUnitThenCost((entry) => entry.agentId));
 
-  const byModel = group<Entry<"byModel">>(
+  const byModel = groupByUnit<BreakdownRow, Entry<"byModel">>(
     rows,
     (row) => row.model,
     (row) => ({
@@ -316,7 +275,7 @@ export function foldBreakdown(input: {
     addCounts,
   ).sort(byUnitThenCost((entry) => entry.model));
 
-  const byConnection = group<Entry<"byConnection">>(
+  const byConnection = groupByUnit<BreakdownRow, Entry<"byConnection">>(
     rows,
     (row) => `${row.connectionId}\u0000${row.providerTemplate}`,
     (row) => ({
@@ -339,7 +298,7 @@ export function foldBreakdown(input: {
     byModel,
     byConnection,
     modelTimeMs: rows.reduce((sum, row) => sum + row.durationMs, 0),
-    bySessionType: group<Entry<"bySessionType">>(
+    bySessionType: groupByUnit<BreakdownRow, Entry<"bySessionType">>(
       rows,
       sessionTypeOf,
       (row) => ({

@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-12-04
+Last verified: 2026-12-07
 
 The `dam` CLI is the command-line client of a DAM install.
 Users install it from npm on their own machine and point it at an install, and every Agent's image carries the same client for the install it runs on.
@@ -37,19 +37,21 @@ A flag wins over an environment variable, which wins over the file, and there is
 ### Authentication
 
 `dam auth login` signs the user in to the install's Keycloak realm with the OAuth device flow.
-The CLI prints a verification address, the user approves the sign-in in a browser, and the CLI saves the credential.
-Credentials are kept per host, so switching between installs never overwrites one, and a lapsed access token is refreshed on its own.
-Logging out revokes the refresh token and removes the local entry, but leaves the web UI's sign-in session alone.
+The CLI prints a verification address, the user approves it in a browser, and it saves the credential.
+Credentials are kept per host, so switching installs never overwrites one.
+A lapsed access token is refreshed, and a logout revokes the refresh token, against the issuer saved at sign-in.
+An authenticated call is never replayed to a moved install; an upload is refused too, and only `dam auth login` follows the move.
+Logging out removes the local entry, leaving the web UI's session alone.
 
-For CI and other headless use, a bearer in the `DAM_TOKEN` environment variable is used as it is and bypasses the credential store.
+For CI and other headless use, a `DAM_TOKEN` bearer is used as it is and bypasses the credential store.
 It may be a Keycloak access token or a Platform **API key**, and the server tells them apart.
-There is no flag for a token, which keeps tokens out of shell history and process lists.
+No flag takes a token, which keeps it out of shell history and process lists.
 
-API keys are long-lived keys scoped to a set of capabilities, and optionally bound to specific Agents.
+API keys are long-lived, scoped to capabilities, and optionally bound to Agents.
 A new key's plaintext is shown once.
-A principal signed in with an API key cannot mint further keys, and the server enforces that.
+A principal signed in with an API key cannot mint further keys; the server enforces that.
 
-The CLI tells a refused request apart from a lost connection, and an expired session apart from a missing permission.
+The CLI tells a refused request from a lost connection, and an expired session from a missing permission.
 
 ### Naming an Agent
 

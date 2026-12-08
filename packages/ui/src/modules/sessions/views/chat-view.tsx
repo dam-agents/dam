@@ -41,6 +41,7 @@ import {
 import {
   useHarnessConfigCurrent,
   useHarnessConfigStatus,
+  useResolvedHarnessConfig,
 } from "../../agents/api/harness-config.js";
 import {
   useAgent,
@@ -69,7 +70,6 @@ import {
 import { ContributionGapNotice } from "../../agents/components/contribution-gap-notice.js";
 import { DefaultModelNotice } from "../../agents/components/default-model-notice.js";
 import { GatewayFailureBadge } from "../../agents/components/gateway-failure-badge.js";
-import { RuntimeOutdatedNotice } from "../../agents/components/runtime-outdated-notice.js";
 import { UnsupportedContributionsBadge } from "../../agents/components/unsupported-contributions-badge.js";
 import { WorkspaceFailureNotice } from "../../agents/components/workspace-failure-notice.js";
 import { useAgentReachability } from "../../agents/hooks/use-agent-reachability.js";
@@ -135,6 +135,7 @@ import {
   useProviderConnections,
 } from "../api/session-pair.js";
 import { AgentConnectingBadge } from "../components/agent-channel-badge.js";
+import { ApprovalsBellButton } from "../components/approvals-bell-button.js";
 import { BackgroundWorkIndicator } from "../components/background-work-indicator.js";
 import { ChatColumn } from "../components/chat-column.js";
 import { ChatInputArea } from "../components/chat-input-area.js";
@@ -159,15 +160,10 @@ import {
 import { SessionPairOutdatedNotice } from "../components/session-pair-outdated-notice.js";
 import { SessionPairPicker } from "../components/session-pair-picker.js";
 import { SetupInstructionsCard } from "../components/setup-instructions-card.js";
-import {
-  appSidePanelTabs,
-  SidePanelTabButtons,
-} from "../components/side-panel-bar.js";
 import { Terminal } from "../components/terminal.js";
 import { ThreadDivider } from "../components/thread-divider.js";
 import { useAcpSession } from "../hooks/use-acp-session.js";
 import { useAgentSettingsModal } from "../hooks/use-agent-settings-modal.js";
-import { useAppSidePanelTabs } from "../hooks/use-app-side-panel-tabs.js";
 import { useChatArtifactPrompt } from "../hooks/use-chat-artifact-prompt.js";
 import { useChatFormPrompt } from "../hooks/use-chat-form-prompt.js";
 import { useChatScroll } from "../hooks/use-chat-scroll.js";
@@ -194,26 +190,17 @@ import {
   sessionOpenWaitLabel,
 } from "../lib/agent-hold.js";
 import { rememberedDock } from "../lib/agent-panels.js";
-import {
-  classicAppTab,
-  classicDockToggle,
-  classicPanel,
-} from "../lib/classic-chat-layout.js";
+import { classicDockToggle } from "../lib/classic-chat-layout.js";
 import { composerBlock } from "../lib/composer-block.js";
 import { curveBenderNotice, sharedCurveBender } from "../lib/curve-bender.js";
 import { defaultKindOf } from "../lib/default-kind.js";
-import { dockKey } from "../lib/dock.js";
+import { dockKey, maximizableView } from "../lib/dock.js";
 import { draftKey } from "../lib/draft-key.js";
 import { EXAMPLE_PROMPTS } from "../lib/example-prompts.js";
 import { newLiveArrivals, noteArrivals } from "../lib/live-arrivals.js";
+import { repliesWithoutAnswer } from "../lib/replies-without-answer.js";
 import { sendPreparation } from "../lib/send-preparation.js";
 import { applySettingChanges } from "../lib/session-settings.js";
-import {
-  type DockedItems,
-  dockedItemTab,
-  hiddenSidePanelTabs,
-  maximizableView,
-} from "../lib/side-panel.js";
 import { primaryProfileOf, subagentProfileOf } from "../lib/subagent-choice.js";
 import {
   dividerLabel,
@@ -257,7 +244,6 @@ export function ChatView() {
   const agentView = useAgent(selectedAgent);
   /* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent's machine is stopped and nothing starts it, so its chat offers nothing that reads from or connects to the machine — the file tree, the browser, the processes, Git Changes, a docked file or process output, and the ways to open a session elsewhere — while what the platform holds, its artifacts and settings, stays. A section or dock left open shows again once it is enabled. */
   const agentDisabled = agentView?.disabled === true;
-  const runtimeOutdated = agentView?.features.liveUpdates === false;
   const agentDisplay = agentView
     ? resolveAgentDisplay(agentView, restartingIds, slowStartIds)
     : null;
@@ -286,6 +272,7 @@ export function ChatView() {
       ),
     [messages, attribution.verdicts],
   );
+  const unanswered = useMemo(() => repliesWithoutAnswer(shown), [shown]);
   const now = useNow(60_000);
   const { data: currentSession } = useAgentSession(selectedAgent, sessionId);
   const storedRunStarts = useStore((s) => s.runStarts);
@@ -318,8 +305,9 @@ export function ChatView() {
   const processesEnabled = useProcessesEnabled() && !agentDisabled;
   useProcessesLiveUpdates(selectedAgent, processesEnabled);
   const goBack = useStore((s) => s.goBack);
-  const sidePanelTab = useStore((s) => s.sidePanelTab);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const approvalsOpen = useStore((s) => s.approvalsOpen);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
+  const setSidePanelMaximized = useStore((s) => s.setSidePanelMaximized);
   const rememberAgentDock = useStore((s) => s.rememberAgentDock);
   const hasPendingPermission = useHasPendingPermission();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
@@ -384,6 +372,7 @@ export function ChatView() {
   const { data: harnessCurrent } = useHarnessConfigCurrent(selectedAgent);
   const harnessStatusQuery = useHarnessConfigStatus(selectedAgent);
   const harnessStatus = harnessStatusQuery.data;
+  const { hasRun } = useResolvedHarnessConfig(selectedAgent);
   const sessionTemplateId = useSessionTemplateId(selectedAgent, sessionId);
   const {
     choice,
@@ -399,6 +388,7 @@ export function ChatView() {
     status: harnessStatus,
     statusPending: harnessStatusQuery.isPending,
     operable: agentOperable,
+    hasRun,
     session: currentSession,
   });
   const providers = useProviderConnections(selectedAgent);
@@ -605,6 +595,7 @@ export function ChatView() {
       const agentId = selectedAgent;
       if (!agentId) return;
       const plan = sendPreparation({
+        routed: routed === true,
         session: sessionId
           ? {
               harness: sendHarness ?? "",
@@ -634,6 +625,7 @@ export function ChatView() {
     },
     [
       selectedAgent,
+      routed,
       sessionId,
       currentSession,
       sendHarness,
@@ -802,6 +794,7 @@ export function ChatView() {
           dock.kind === "changes" ||
           dock.kind === "processes"
         ? dock.agentId === selectedAgent &&
+          (dock.kind !== "browser" || canOpenBrowser) &&
           (dock.kind !== "processes" || processesEnabled) &&
           (dock.kind !== "changes" || changesAvailable)
           ? dock
@@ -810,31 +803,12 @@ export function ChatView() {
           ? dock.driverAgentId === selectedAgent
             ? dock
             : null
-          : dock.kind === "process-output" && !processesEnabled
+          : dock.kind === "process-output" &&
+              (!processesEnabled || selectedAgent === null)
             ? null
             : dock;
-  const docked: DockedItems = {
-    file: shownDock?.kind === "file",
-    artifact: shownDock?.kind === "artifact",
-    processOutput:
-      shownDock?.kind === "process-output" && selectedAgent !== null,
-    changes: shownDock?.kind === "changes",
-    processes: shownDock?.kind === "processes",
-    browser: shownDock?.kind === "browser" && canOpenBrowser,
-    delegation: shownDock?.kind === "delegation",
-  };
-  const appTabs = useAppSidePanelTabs();
-  const hiddenTabs = hiddenSidePanelTabs({
-    agent: true,
-    artifacts: true,
-    canOpenBrowser,
-    changes: changesAvailable,
-    processesEnabled,
-  });
-  const dockedTab = dockedItemTab(docked);
-  const classicTab = classicAppTab(sidePanelTab, hiddenTabs);
-  const shownClassicPanel = classicPanel(dockedTab !== null);
-  const dockedItem = dockedTab && dockKey(shownDock);
+  const shownClassicPanel = shownDock !== null ? ("dock" as const) : null;
+  const dockedItem = dockKey(shownDock);
   const [phoneHiddenDock, setPhoneHiddenDock] = useState<string | null>(null);
   const dockHiddenOnPhone =
     phoneHiddenDock !== null && phoneHiddenDock === dockedItem;
@@ -842,12 +816,12 @@ export function ChatView() {
     setPhoneHiddenDock(null);
     if (selectedAgent)
       rememberAgentDock(selectedAgent, rememberedDock(shownDock));
-    if (classicTab !== null) setSidePanelTab(null);
+    if (approvalsOpen) setApprovalsOpen(false);
   };
   const classicToggle = (item: "browser" | "changes" | "processes") =>
     classicDockToggle({
-      docked: docked[item],
-      front: dockedTab === item,
+      docked: shownDock?.kind === item,
+      front: shownDock?.kind === item,
       panel: shownClassicPanel,
       hiddenOnPhone: dockHiddenOnPhone,
     });
@@ -930,7 +904,6 @@ export function ChatView() {
 
   const notices = (
     <>
-      {runtimeOutdated && <RuntimeOutdatedNotice agentId={selectedAgent} />}
       <ContributionGapNotice agentId={selectedAgent} />
       <WorkspaceFailureNotice agentId={selectedAgent} />
     </>
@@ -1108,6 +1081,7 @@ export function ChatView() {
                                 k === members.length - 1 ? actions : undefined
                               }
                               isLast={item.index + k === shown.length - 1}
+                              endedWithoutAnswer={unanswered.has(m.id)}
                               workingFor={workingFor}
                               showModel={runStarts.length > 0}
                               {...timeProps(m.at, now)}
@@ -1152,26 +1126,25 @@ export function ChatView() {
                         rewriting?.mode === "rewind" &&
                         rewriteIndex !== -1 &&
                         item.index > rewriteIndex;
-                      const content =
-                        canRewrite && rewritePoints.has(item.message.id) ? (
-                          <RewritableMessage
-                            message={runMessage}
-                            enabled={queueEmpty && !busy}
-                            onRewrite={(mode, text) =>
-                              rewriteFrom({
-                                messageId: item.message.id,
-                                upToMessageId: upTo,
-                                mode,
-                                text,
-                                title: sessionView?.title ?? null,
-                              })
-                            }
-                          >
-                            {chatMessage}
-                          </RewritableMessage>
-                        ) : (
-                          chatMessage()
-                        );
+                      const content = rewritePoints.has(item.message.id) ? (
+                        <RewritableMessage
+                          message={runMessage}
+                          enabled={canRewrite && queueEmpty && !busy}
+                          onRewrite={(mode, text) =>
+                            rewriteFrom({
+                              messageId: item.message.id,
+                              upToMessageId: upTo,
+                              mode,
+                              text,
+                              title: sessionView?.title ?? null,
+                            })
+                          }
+                        >
+                          {chatMessage}
+                        </RewritableMessage>
+                      ) : (
+                        chatMessage()
+                      );
                       return (
                         <Fragment key={item.message.id}>
                           {doomed ? (
@@ -1535,14 +1508,7 @@ export function ChatView() {
             </Button>
           ) : null
         }
-        activity={
-          <SidePanelTabButtons
-            tabs={appSidePanelTabs(hiddenTabs)}
-            active={classicTab}
-            onSelect={(tab) => setSidePanelTab(tab === classicTab ? null : tab)}
-            {...appTabs}
-          />
-        }
+        activity={<ApprovalsBellButton showActive />}
         notices={notices}
         agentId={selectedAgent}
         agentName={selectedAgentName}
@@ -1552,20 +1518,12 @@ export function ChatView() {
         panel={shownClassicPanel}
         dockHiddenOnPhone={dockHiddenOnPhone}
         dock={dockPanel}
-        maximizable={
-          shownClassicPanel === "dock"
-            ? maximizableView(
-                dockedTab,
-                true,
-                shownDock?.kind === "file" ? shownDock.path : null,
-                shownDock?.kind === "artifact" ? shownDock.id : null,
-              )
-            : null
-        }
+        maximizable={maximizableView(shownDock)}
         onClosePanel={() => {
           setPhoneHiddenDock(dockedItem);
           if (selectedAgent) rememberAgentDock(selectedAgent, undefined);
-          setSidePanelTab(null);
+          setApprovalsOpen(false);
+          setSidePanelMaximized(null);
           setMobileScreen("chat");
         }}
       >

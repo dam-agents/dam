@@ -2,13 +2,16 @@ package reconciler
 
 import (
 	"context"
-	stderrors "errors"
 	"fmt"
 	"net"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -33,7 +36,7 @@ const (
 )
 
 const (
-	annRollRev             = "agent-platform.ai/roll-rev"
+	annRollRev             = apiv1.AnnRollRev
 	annStatefulSetTemplate = "agent-platform.ai/statefulset-template"
 )
 
@@ -74,19 +77,74 @@ type secretRefRefused string
 
 func (e secretRefRefused) Error() string { return string(e) }
 
-// UNIT_BOUNDARY_DESCRIPTION: the agent's spec as its workload is rendered: the stored spec, less a secretRef the check refused, and the refusal to report once the rest of the reconcile is done.
-func (r *AgentReconciler) renderedSpec(ctx context.Context, agent *apiv1.Agent) (*apiv1.AgentSpec, string, error) {
-	_, err := r.ownedSecretRef(ctx, agent)
-	var refused secretRefRefused
-	switch {
-	case stderrors.As(err, &refused):
-		spec := agent.Spec
-		spec.SecretRef = ""
-		return &spec, refused.Error(), nil
-	case err != nil:
-		return nil, "", err
-	}
-	return &agent.Spec, "", nil
+type resourceClient[T any] interface {
+	Get(ctx context.Context, name string, opts metav1.GetOptions) (T, error)
+	Create(ctx context.Context, obj T, opts metav1.CreateOptions) (T, error)
+	Update(ctx context.Context, obj T, opts metav1.UpdateOptions) (T, error)
+}
+
+type resourceChange int
+
+const (
+	resourceUnchanged resourceChange = iota
+	resourceCreated
+	resourceUpdated
+)
+
+func applyResource[T any](
+	ctx context.Context,
+	cli resourceClient[T],
+	name string,
+	desired T,
+	sync func(existing T) (T, bool, error),
+) (resourceChange, error) {
+	var change resourceChange
+	createRaced := false
+	err := retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return k8serrors.IsConflict(err) || (createRaced && k8serrors.IsAlreadyExists(err))
+	}, func() error {
+		change = resourceUnchanged
+		createRaced = false
+		existing, err := cli.Get(ctx, name, metav1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
+			if _, err = cli.Create(ctx, desired, metav1.CreateOptions{}); err != nil {
+				createRaced = k8serrors.IsAlreadyExists(err)
+				return err
+			}
+			change = resourceCreated
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if sync == nil {
+			return nil
+		}
+		next, changed, err := sync(existing)
+		if err != nil || !changed {
+			return err
+		}
+		if _, err = cli.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
+			return err
+		}
+		change = resourceUpdated
+		return nil
+	})
+	return change, err
+}
+
+type unstructuredClient struct{ dynamic.ResourceInterface }
+
+func (c unstructuredClient) Get(ctx context.Context, name string, opts metav1.GetOptions) (*unstructured.Unstructured, error) {
+	return c.ResourceInterface.Get(ctx, name, opts)
+}
+
+func (c unstructuredClient) Create(ctx context.Context, obj *unstructured.Unstructured, opts metav1.CreateOptions) (*unstructured.Unstructured, error) {
+	return c.ResourceInterface.Create(ctx, obj, opts)
+}
+
+func (c unstructuredClient) Update(ctx context.Context, obj *unstructured.Unstructured, opts metav1.UpdateOptions) (*unstructured.Unstructured, error) {
+	return c.ResourceInterface.Update(ctx, obj, opts)
 }
 
 func agentProxyAddr(cfg *config.Config, gatewayClusterIP string) string {

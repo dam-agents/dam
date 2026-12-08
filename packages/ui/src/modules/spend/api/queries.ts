@@ -19,7 +19,7 @@ import {
 import { useMemo } from "react";
 
 import { trpc } from "../../../trpc.js";
-import { sessionCostPages } from "../../metrics/lib/session-cost-pages.js";
+import { sessionCostPages } from "../lib/session-cost-pages.js";
 import { utcDayOf } from "../lib/utc-day.js";
 
 const SPEND_REFRESH_MS = 15_000;

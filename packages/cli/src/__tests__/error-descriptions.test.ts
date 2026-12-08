@@ -1,14 +1,20 @@
 // TEST_OVERVIEW: Each CLI module turns its own service failures into one sentence on stderr and one named exit code, so a wrapper script keeps branching on the same numbers and a user keeps reading the same text. The describes here are the whole mapping: a module's failure kind, or a transport/auth failure, becomes exactly the sentence and code the module's commands print and exit with.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   EXIT_AGENT_NOT_RESOLVED,
+  EXIT_BELOW_FLOOR,
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SCHEDULE_NOT_FOUND,
 } from "../modules/shared/exit-codes.js";
 import { describeResolveError } from "../modules/agent/commands/errors.js";
+import { describeChatError } from "../modules/chat/commands/chat.js";
 import { describeScheduleError } from "../modules/schedule/domain/errors.js";
 import { describeChannelError } from "../modules/channel/domain/errors.js";
+import {
+  checkActiveHost,
+  describePreflightError,
+} from "../modules/shared/preflight.js";
 import { serviceErrorDescription } from "../modules/shared/trpc/print.js";
 
 const HOST = "http://dam.localhost:4444";
@@ -117,6 +123,87 @@ describe("service error descriptions", () => {
       stderr:
         "error: not authenticated: expired\nhint: run `dam auth login` first\n",
       exitCode: EXIT_RUNTIME_FAILURE,
+    });
+  });
+
+  // TEST_SCENARIO: chat, run, and session commands share the same preflight and agent-resolution error descriptions, including moved-server guidance with --server override.
+  it("maps preflight and chat errors through the shared error descriptions", () => {
+    expect(
+      describePreflightError({
+        kind: "below-floor",
+        localCli: "0.2.0",
+        serverMinClient: "0.3.0",
+      }),
+    ).toEqual({
+      stderr:
+        "error: CLI 0.2.0 is below the server's minimum required version 0.3.0; upgrade and retry\n",
+      exitCode: EXIT_BELOW_FLOOR,
+    });
+    expect(
+      describeChatError(
+        {
+          kind: "auth-required",
+          reason: "http://old.example moved to https://new.example/",
+          moved: true,
+        },
+        { serverOverride: true },
+      ),
+    ).toEqual({
+      stderr:
+        "error: not authenticated: http://old.example moved to https://new.example/; repeat `--server` with that address to sign in there\n",
+      exitCode: EXIT_RUNTIME_FAILURE,
+    });
+    expect(
+      describeChatError({
+        kind: "transport",
+        reason: "redirect refused (HTTP 302)",
+        serverCode: "HTTP_302",
+      }),
+    ).toEqual({
+      stderr: "error: cannot reach server: redirect refused (HTTP 302)\n",
+      exitCode: EXIT_RUNTIME_FAILURE,
+    });
+    expect(describeChatError({ kind: "mode-switch-declined" })).toEqual({
+      stderr: "",
+      exitCode: EXIT_INVALID_INPUT,
+    });
+  });
+
+  // TEST_SCENARIO: the active host is resolved once before the compatibility probe and reused as the probed host so a concurrent config change cannot redirect authenticated requests to another server.
+  it("probes and returns the single host resolved before preflight", async () => {
+    const getResolved = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        value: { server: "https://first.example" },
+      })
+      .mockResolvedValue({
+        ok: true,
+        value: { server: "https://second.example" },
+      });
+    const check = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        kind: "ok" as const,
+        localCli: "1.0.0",
+        serverVersion: "1.0.0",
+        serverMinClient: undefined,
+        serverRecommendedClient: undefined,
+      },
+    }));
+
+    const result = await checkActiveHost(
+      {
+        configService: { getResolved, set: vi.fn() },
+        compatService: { check },
+      },
+      undefined,
+    );
+
+    expect(result).toEqual({ ok: true, value: "https://first.example" });
+    expect(getResolved).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledWith({
+      flag: { server: "https://first.example" },
     });
   });
 });

@@ -7,12 +7,12 @@
 // TEST_OVERVIEW: the problems.
 import { describe, expect, it } from "vitest";
 
-import { securityCheckFeatureRow } from "../../modules/features/lib/security-check-feature-row.js";
-import { securityCheckHeadline } from "../../modules/security-checks/lib/security-check-copy.js";
 import {
   securityCheckLevelIntro,
   securityCheckLevelOptions,
-} from "../../modules/security-checks/lib/security-check-levels.js";
+} from "../../modules/assistants/lib/security-check-levels.js";
+import { securityCheckFeatureRow } from "../../modules/features/lib/security-check-feature-row.js";
+import { securityCheckHeadline } from "../../modules/home/lib/security-check-copy.js";
 
 const brand = {
   name: "DAM",
