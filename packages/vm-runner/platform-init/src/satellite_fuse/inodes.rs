@@ -1,7 +1,7 @@
 // UNIT_BOUNDARY_DESCRIPTION: the numbers the kernel knows the mount by. The kernel names a file only by inode number, and the platform only by a Satellite and a path relative to its root, so this table is the one place the two meet: it hands out numbers that are never used twice within one mount, keeps one number for one path for as long as that path is known, and remembers the device and inode identity the platform gave each entry, which is what makes a read, a write or a truncate through a handle refuse as stale once the path names another file. Ceiling: the kernel's forget is ignored, so an entry lives until its grant is withdrawn and is freed only then, which is what lets a process keep a directory as its working directory across a machine going quiet and coming back. An entry costs about 200 bytes plus twice its Satellite's name and its path, once by number and once by path, each with its own string: measured at a walk of 27-byte paths with a three-letter Satellite, 100k entries held 35 MB and 1M held 423 MB of resident memory, and both are held until the grant goes away. The upgrade is a lookup count per inode and freeing it on forget.
 use std::collections::HashMap;
 
-use super::wire::Failure;
+use fuser::Errno;
 
 pub const ROOT: u64 = 1;
 
@@ -177,10 +177,10 @@ impl Table {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a rename never crosses a Satellite, because each is a directory tree on a machine of its own. The platform answers EXDEV for one that would, and the mount decides it here as well, so `mv` between two Satellites copies and then deletes from the first operation on, as it does between two devices.
-pub fn rename_stays_put(parent: &Node, newparent: &Node) -> Result<(), Failure> {
+pub fn rename_stays_put(parent: &Node, newparent: &Node) -> Result<(), Errno> {
     if parent.satellite == newparent.satellite {
         Ok(())
     } else {
-        Err(Failure::CrossDevice)
+        Err(Errno::EXDEV)
     }
 }
