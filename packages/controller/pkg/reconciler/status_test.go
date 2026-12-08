@@ -74,7 +74,7 @@ func TestSetBackoffExceeded_StampsTerminalCondition(t *testing.T) {
 	})
 	require.NoError(t, err)
 	dyn := newFakeDynamic(u)
-	r := NewAgentReconciler(nil, dyn, &config.Config{Namespace: "test-agents"})
+	r := NewAgentReconciler(nil, dyn, newFakeMetadata(nil, dyn), &config.Config{Namespace: "test-agents"})
 
 	r.SetBackoffExceeded(context.Background(), "my-agent",
 		fmt.Errorf("gateway Service ClusterIP not yet assigned"))
@@ -100,7 +100,7 @@ func TestSetError_DoesNotDowngradeBackoffExceeded(t *testing.T) {
 	})
 	require.NoError(t, err)
 	dyn := newFakeDynamic(u)
-	r := NewAgentReconciler(nil, dyn, &config.Config{Namespace: "test-agents"})
+	r := NewAgentReconciler(nil, dyn, newFakeMetadata(nil, dyn), &config.Config{Namespace: "test-agents"})
 
 	r.SetBackoffExceeded(context.Background(), "my-agent", fmt.Errorf("boom"))
 	_ = r.setError(context.Background(), "my-agent", "still failing")
