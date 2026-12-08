@@ -1516,8 +1516,10 @@ mod tests {
     #[ignore = "needs root and mkfs.btrfs"]
     fn seeds_a_home_subvolume() {
         use std::os::unix::fs::PermissionsExt;
-        let owned = tempfile::tempdir().unwrap();
-        let dir = owned.path();
+        let dir =
+            std::env::temp_dir().join(format!("platform-init-seed-subvol-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        mkdir_all(&dir).unwrap();
         let run = |program: &str, args: &[&std::ffi::OsStr]| {
             let out = std::process::Command::new(program)
                 .args(args)
@@ -1567,6 +1569,7 @@ mod tests {
         };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(checks));
         run("umount", &[top.as_os_str()]);
+        let _ = fs::remove_dir_all(&dir);
         result.unwrap();
     }
 }

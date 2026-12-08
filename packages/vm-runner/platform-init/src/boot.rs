@@ -4148,8 +4148,10 @@ mod tests {
     #[test]
     #[ignore = "needs root and mkfs.btrfs"]
     fn a_btrfs_guard_move_returns_the_room() {
-        let owned = tempfile::tempdir().unwrap();
-        let root = owned.path();
+        let root =
+            std::env::temp_dir().join(format!("platform-init-guard-btrfs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
         let run = |program: &str, args: &[&std::ffi::OsStr]| {
             let out = std::process::Command::new(program)
                 .args(args)
@@ -4347,6 +4349,7 @@ mod tests {
         drop(guard);
         drop(dir);
         run("umount", &[top.as_os_str()]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     // TEST_SCENARIO: the trim asks for every free range, not just the large ones: a filter applies to each contiguous range, and a home of many small files frees its room in ranges below any minimum, so a minimum would leave the room that users are told to clean up on the owner's claim.
