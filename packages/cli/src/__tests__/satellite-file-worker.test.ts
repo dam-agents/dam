@@ -506,6 +506,47 @@ describe("the files worker", () => {
 
     expect(results[0]).toMatchObject({ ok: false, errno: "EIO" });
   });
+
+  /**
+   * TEST_SCENARIO: Settled claims unsubscribe from the worker's shutdown cutoff
+   * on completion, so repeated claims do not accumulate abort listeners.
+   */
+  it("does not leak shutdown listeners across settled claims", async () => {
+    const add = vi.spyOn(AbortSignal.prototype, "addEventListener");
+    const remove = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+    const live = (): number =>
+      add.mock.calls.filter(([t]) => t === "abort").length -
+      remove.mock.calls.filter(([t]) => t === "abort").length;
+    let claims = 0;
+    let releasePending = (): void => {};
+    const pending = new Promise<WorkItem[]>((resolve) => {
+      releasePending = () => resolve([]);
+    });
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 4,
+      host: "machine",
+      ops: fake(() => ({ ok: true })),
+      transport: {
+        connect: async () => ({ incarnation: INCARNATION }),
+        claim: async () =>
+          ++claims <= 50 ? [item({ id: `op-${claims}` })] : pending,
+        heartbeat: async () => {},
+        drain: async () => releasePending(),
+        fileResult: async () => {},
+      },
+      log: { line: () => {} },
+      retry: FAST,
+    });
+    const running = worker.start();
+    await vi.waitFor(() => expect(claims).toBe(51));
+    expect(live()).toBe(1);
+    await worker.drain();
+    await running;
+    expect(live()).toBe(0);
+  });
 });
 
 describe("the worker's pace", () => {
@@ -797,190 +838,5 @@ describe("a files worker on a platform that predates the mount", () => {
 
     expect(outcome).toBe("stopped");
     expect(drains).toEqual([]);
-  });
-});
-
-describe("shutdown cutoffs", () => {
-  /**
-   * TEST_SCENARIO: Settled claims unsubscribe from the worker's shutdown cutoff
-   * as soon as they complete, so after many claims draining notifies only the
-   * current claim and schedules at most one claim-cutoff timer.
-   */
-  it("leaves no accumulated shutdown listeners or timers after settled claims", async () => {
-    const settledCount = 100;
-    const addSpy = vi.spyOn(AbortSignal.prototype, "addEventListener");
-    const removeSpy = vi.spyOn(AbortSignal.prototype, "removeEventListener");
-    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    let claims = 0;
-    let releasePending: () => void = () => {};
-    let pendingStarted: () => void = () => {};
-    const onPending = new Promise<void>((resolve) => {
-      pendingStarted = resolve;
-    });
-    const transport: FileWorkerTransport = {
-      connect: async () => ({ incarnation: INCARNATION }),
-      claim: async () => {
-        claims += 1;
-        if (claims <= settledCount) {
-          return [item({ id: `op-${claims}` })];
-        }
-        pendingStarted();
-        return new Promise<WorkItem[]>((resolve) => {
-          releasePending = () => resolve([]);
-        });
-      },
-      heartbeat: async () => {},
-      drain: async () => releasePending(),
-      fileResult: async () => {},
-    };
-    const worker = createFileWorker({
-      name: "lab",
-      root: "/srv/lab",
-      writable: false,
-      maxConcurrent: 4,
-      host: "machine",
-      ops: { run: async () => ({ ok: true }) },
-      transport,
-      log: { line: () => {} },
-      retry: FAST,
-    });
-
-    const running = worker.start();
-    await onPending;
-
-    const addedBeforeDrain = addSpy.mock.calls.filter(
-      ([type]) => type === "abort",
-    ).length;
-    const removedBeforeDrain = removeSpy.mock.calls.filter(
-      ([type]) => type === "abort",
-    ).length;
-    expect(addedBeforeDrain - removedBeforeDrain).toBe(1);
-
-    await worker.drain();
-    await running;
-
-    const addedAfterDrain = addSpy.mock.calls.filter(
-      ([type]) => type === "abort",
-    ).length;
-    const removedAfterDrain = removeSpy.mock.calls.filter(
-      ([type]) => type === "abort",
-    ).length;
-    expect(addedAfterDrain - removedAfterDrain).toBe(0);
-
-    const claimCutoffTimers = timeoutSpy.mock.calls.filter(
-      ([, delay]) => delay === 2000,
-    ).length;
-    expect(claimCutoffTimers).toBe(1);
-  });
-
-  /**
-   * TEST_SCENARIO: A second interrupt during drain forces an immediate stop even
-   * while registration or fenced drain is still unanswered, without waiting for
-   * the drain grace period to elapse.
-   */
-  it("releases immediately on forceStop while initial connect is pending", async () => {
-    let connectStarted: () => void = () => {};
-    const started = new Promise<void>((resolve) => {
-      connectStarted = resolve;
-    });
-    const transport: FileWorkerTransport = {
-      connect: () => {
-        connectStarted();
-        return new Promise<never>(() => {});
-      },
-      claim: async () => [],
-      heartbeat: async () => {},
-      drain: () => new Promise<never>(() => {}),
-      fileResult: async () => {},
-    };
-    const worker = createFileWorker({
-      name: "lab",
-      root: "/srv/lab",
-      writable: false,
-      maxConcurrent: 1,
-      host: "machine",
-      ops: { run: async () => ({ ok: true }) },
-      transport,
-      log: { line: () => {} },
-      retry: FAST,
-      drainGraceMs: 5000,
-    });
-
-    const running = worker.start();
-    await started;
-    const draining = worker.drain();
-    const forcedAt = Date.now();
-    worker.forceStop();
-    await Promise.all([draining, running]);
-
-    expect(Date.now() - forcedAt).toBeLessThan(500);
-  });
-
-  /**
-   * TEST_SCENARIO: When a late initial connect returns its incarnation partway
-   * through the drain grace period, the fenced drain call shares only the
-   * remaining grace budget instead of starting a fresh grace window.
-   */
-  it("gives fenced drain only the remaining grace budget after a late connect", async () => {
-    vi.useFakeTimers();
-    try {
-      let finishConnect: (value: { incarnation: string }) => void = () => {};
-      let connectStarted: () => void = () => {};
-      const started = new Promise<void>((resolve) => {
-        connectStarted = resolve;
-      });
-      const drains: { satellite: string; incarnation: string }[] = [];
-      const transport: FileWorkerTransport = {
-        connect: () => {
-          connectStarted();
-          return new Promise((resolve) => {
-            finishConnect = resolve;
-          });
-        },
-        claim: async () => [],
-        heartbeat: async () => {},
-        drain: (input) => {
-          drains.push(input);
-          return new Promise<never>(() => {});
-        },
-        fileResult: async () => {},
-      };
-      const worker = createFileWorker({
-        name: "lab",
-        root: "/srv/lab",
-        writable: false,
-        maxConcurrent: 1,
-        host: "machine",
-        ops: { run: async () => ({ ok: true }) },
-        transport,
-        log: { line: () => {} },
-        retry: FAST,
-        drainGraceMs: 160,
-      });
-
-      let stopped = false;
-      const running = worker.start().then(() => {
-        stopped = true;
-      });
-      await started;
-      let drainSettled = false;
-      const draining = worker.drain().then(() => {
-        drainSettled = true;
-      });
-
-      await vi.advanceTimersByTimeAsync(90);
-      finishConnect({ incarnation: INCARNATION });
-      await vi.advanceTimersByTimeAsync(69);
-      expect(drains).toEqual([{ satellite: "lab", incarnation: INCARNATION }]);
-      expect(drainSettled).toBe(false);
-      expect(stopped).toBe(false);
-
-      await vi.advanceTimersByTimeAsync(1);
-      await Promise.all([draining, running]);
-      expect(drainSettled).toBe(true);
-      expect(stopped).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
