@@ -1,8 +1,8 @@
-import { Locked } from "@carbon/icons-react";
+import { Information, Locked } from "@carbon/icons-react";
 import type { ToolRule } from "api-server-api";
 import { match } from "ts-pattern";
 
-import { HintTooltip } from "@/components/ui/tooltip";
+import { HintTooltip, Tooltip } from "@/components/ui/tooltip";
 
 /* UNIT_BOUNDARY_DESCRIPTION: a policy rule as one tool access row shows it: the policy's sentence, the roles it names, whether it grants the row to people who hold one of them or restricts it to them (a restrict where no kind is given), and the policy it comes from, the company's unless it is the Agent's own. */
 export interface ShownCompanyRule {
@@ -112,10 +112,10 @@ export type RuleSource =
   | { readonly kind: "default"; readonly group: string }
   | { readonly kind: "tool"; readonly tool: string };
 
-function sourceText(source: RuleSource, rule: ToolRule): string {
+function sourceText(source: RuleSource): string {
   return match(source)
     .with({ kind: "description" }, ({ reason }) =>
-      rule === "block" && reason
+      reason
         ? `this agent's description: “${reason}”`
         : "this agent's description",
     )
@@ -203,20 +203,22 @@ function openedLine(
     : "In effect: blocked";
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the row's own rule taken together, the strictest winning, and what decides the row's own rule (`source`). Where a grant opens the row, see `openedLine`. Otherwise: "In effect: blocked by this agent's description: “<its words>”", "In effect: a developer or tester, allowed by your setting", "… asked every time by <email>'s setting", "… asked the first time by the default for tools that post or change", "… by issue_write's rule". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The row's rule never loosens a restrict, so a person the restrict names gets the row's rule and anyone else is refused; `ownRule` says whether the row's mode is its own rule or the own rule of the tool it follows, which a grant never loosens. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the row's own rule taken together, the strictest winning, and what decides the row's own rule (`source`). Where a grant opens the row, see `openedLine`. Otherwise: "In effect: blocked by this agent's description: “<its words>”" (its words quoted on any mode), "In effect: a developer or tester, allowed by your setting", with no person where no company rule is given, "In effect: asked the first time by your setting", "… asked every time by <email>'s setting", "… asked the first time by the default for tools that post or change", "… by issue_write's rule". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The row's rule never loosens a restrict, so a person the restrict names gets the row's rule and anyone else is refused; `ownRule` says whether the row's mode is its own rule or the own rule of the tool it follows, which a grant never loosens. */
 export function inEffectLine(
   rules: readonly Pick<ShownCompanyRule, "roles" | "kind" | "policy">[],
   rule: ToolRule,
   source: RuleSource,
   ownRule = false,
 ): string {
-  const by = sourceText(source, rule);
+  const by = sourceText(source);
   if (opens(rules, rule, ownRule)) return openedLine(rules, rule, by);
   if (rule === "block") return `In effect: blocked by ${by}`;
   const who = distinctRoleSets(rules.filter((r) => !isGrant(r)))
     .map(personOf)
     .join(" and ");
-  return `In effect: ${who}, ${thenOf(rule)} by ${by}`;
+  return who
+    ? `In effect: ${who}, ${thenOf(rule)} by ${by}`
+    : `In effect: ${thenOf(rule)} by ${by}`;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the accessible name of a lock that shows policy rules: "Set by the company security policy", "Set by this agent's policy", or both where rules of both show. */
@@ -301,5 +303,35 @@ export function CompanyRuleIcon({
     >
       <Locked size={12} aria-hidden />
     </HintTooltip>
+  );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation with a rule of its own and no company rule that matters, a small info button named "Why this rule", whose tooltip, on hover and on focus, is what is in effect and what decides it, such as "In effect: blocked by this agent's description: “<its words>”" or "In effect: asked the first time by your setting". `testId` is the button's; the tooltip's text takes `<testId>-tooltip`.
+export function WhyRuleIcon({
+  rule,
+  source,
+  testId,
+}: {
+  rule: ToolRule;
+  source: RuleSource;
+  testId: string;
+}) {
+  return (
+    <Tooltip
+      content={
+        <span data-testid={`${testId}-tooltip`}>
+          {inEffectLine([], rule, source)}
+        </span>
+      }
+    >
+      <button
+        type="button"
+        aria-label="Why this rule"
+        className="inline-flex cursor-help items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        data-testid={testId}
+      >
+        <Information size={12} aria-hidden />
+      </button>
+    </Tooltip>
   );
 }

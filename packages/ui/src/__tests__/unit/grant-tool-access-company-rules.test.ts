@@ -19,7 +19,13 @@ const world = vi.hoisted(() => ({
 }));
 
 vi.mock("@/components/ui/tooltip", () => ({
-  Tooltip: ({ children }: { children: ReactNode }) => children,
+  Tooltip: ({
+    children,
+    content,
+  }: {
+    children: ReactNode;
+    content: ReactNode;
+  }) => createElement("span", null, children, content),
   HintTooltip: ({
     children,
     content,
@@ -606,7 +612,7 @@ describe("what the In effect line names", () => {
     roles: ["tester"],
   });
 
-  // TEST_SCENARIO: qa-signoff. The company policy lets developers and testers relabel issues, and only testers close them, and the whole Agent is for testers; the Agent's description blocks the label operation. Nobody gets through label anyway, so its row shows no lock, no tooltip and no company line, and its control is plainly "issue_write label"; the allowed close operation keeps its lock, quoting only the rules that cover it, each sentence once.
+  // TEST_SCENARIO: qa-signoff. The company policy lets developers and testers relabel issues, and only testers close them, and the whole Agent is for testers; the Agent's description blocks the label operation. Nobody gets through label anyway, so its row shows no lock and no company line, and its control is plainly "issue_write label"; its info button "Why this rule" says it is blocked by the description, quoting its words, which the row itself never shows. The allowed close operation keeps only its lock, quoting only the rules that cover it, each sentence once.
   it("mentions no company rule on a blocked row", () => {
     world.rules = {
       version: 4,
@@ -656,10 +662,24 @@ describe("what the In effect line names", () => {
       `${label}-rule`,
     );
     expect(byTestId(label)!.textContent).not.toContain("Company policy");
-    expect(byTestId(label)!.textContent).not.toContain("relabels");
+    expect(
+      byTestId(label)!
+        .textContent!.replace(
+          byTestId(`${label}-why-tooltip`)!.textContent!,
+          "",
+        )
+        .includes("relabels"),
+    ).toBe(false);
     expect(document.body.textContent).not.toContain(
       "Developers and testers may relabel issues.",
     );
+    expect(byTestId(`${label}-why`)!.getAttribute("aria-label")).toBe(
+      "Why this rule",
+    );
+    expect(byTestId(`${label}-why-tooltip`)!.textContent).toBe(
+      `In effect: blocked by this agent's description: “${NEVER_RELABELS}”`,
+    );
+    expect(byTestId("tool-operation-issue_write-close-why")).toBeNull();
     expect(
       [
         ...byTestId("tool-operation-issue_write-close-company-tooltip")!
@@ -696,7 +716,7 @@ describe("what the In effect line names", () => {
     expect(radiogroupNamed("Your rule for issue_write label")).not.toBeNull();
   });
 
-  // TEST_SCENARIO: the description allows add_issue_comment, which the company leaves to developers and testers: "a developer or tester, allowed by this agent's description", with no quote.
+  // TEST_SCENARIO: the description allows add_issue_comment, which the company leaves to developers and testers: "a developer or tester, allowed by this agent's description", with its words quoted; the lock is its only icon.
   it("names the description that allows a row", () => {
     world.rules = forRows([
       {
@@ -717,11 +737,9 @@ describe("what the In effect line names", () => {
       },
     ]);
     expect(tooltipOf("tool-rule-add_issue_comment-company")).toContain(
-      "In effect: a developer or tester, allowed by this agent's description",
+      "In effect: a developer or tester, allowed by this agent's description: “Comments on the issues it checks.”",
     );
-    expect(tooltipOf("tool-rule-add_issue_comment-company")).not.toContain(
-      "Comments on the issues it checks.",
-    );
+    expect(byTestId("tool-rule-add_issue_comment-why")).toBeNull();
   });
 
   // TEST_SCENARIO: the close operation asks always by an editor's setting, and by the viewer's own: the line names whose setting it is.
@@ -766,5 +784,30 @@ describe("what the In effect line names", () => {
     expect(tooltipOf("tool-operation-issue_write-reopen-company")).toContain(
       "In effect: a tester, allowed by the default for tools that post or change",
     );
+  });
+});
+
+describe("why a row has its rule", () => {
+  // TEST_SCENARIO: no company rule covers the Agent. add_issue_comment has the viewer's own Ask once: its info button says "In effect: asked the first time by your setting". issue_write follows the Default, so it has no info button and no lock.
+  it("explains a person's rule, and not a Default row", () => {
+    world.rules = { version: 4, agentWide: [], tools: [] };
+    open({ ...ACCESS, overrides: { add_issue_comment: "ask_once" } }, [
+      {
+        rule: { tool: "add_issue_comment" },
+        origin: "user",
+        setBy: "owner-sub",
+        setAt: "2026-12-07T10:00:00.000Z",
+      },
+    ]);
+    expect(
+      byTestId("tool-rule-add_issue_comment-why-tooltip")!.textContent,
+    ).toBe("In effect: asked the first time by your setting");
+    expect(byTestId("tool-rule-add_issue_comment-company")).toBeNull();
+    for (const id of [
+      "tool-rule-issue_write-why",
+      "tool-rule-issue_write-company",
+      "tool-operation-issue_write-reopen-why",
+    ])
+      expect(byTestId(id)).toBeNull();
   });
 });

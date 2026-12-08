@@ -86,7 +86,8 @@ Those of the whole Agent show at the top, with a lock.
 Each says who a restrict leaves the call to ("Company policy · only testers"), or whom a grant opens it to ("Company policy · developers or testers may").
 It quotes the sentence, and says it can't be changed there.
 A tool or an operation a company rule covers, one of the whole Agent included, shows only a lock beside its control; its tooltip quotes each distinct sentence of the covering rules once and says what is in effect, the two taken together, with what decides the row's own rule: the description, a person's setting, the group's Default, or, for an operation, its tool's rule.
-The description's words show only there, never on the row.
+The description's words, quoted on any mode, show only there, never on the row.
+A row with a rule of its own, from the description or set by a person, and no company rule that matters shows a small info button, "Why this rule", whose tooltip is the same "In effect" line; a row shows the lock or the info button, never both, and a row that follows its Default shows neither.
 
 A company rule is mentioned on a row only where it matters, judged on the row's own mode: its rule, its Default or its tool's rule, the draft's included.
 A restrict matters where a call could get through, by that mode or by a grant that opens the row.

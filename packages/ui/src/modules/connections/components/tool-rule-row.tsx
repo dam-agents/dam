@@ -9,6 +9,7 @@ import {
   type RuleSource,
   rulesThatMatter,
   type ShownCompanyRule,
+  WhyRuleIcon,
 } from "../../company-policy/components/company-rule-note.js";
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
 import type { ToolOperation } from "../lib/grant-tool-access.js";
@@ -99,6 +100,13 @@ export function ToolRuleRow({
           <UnaskedMark
             label={UNASKED_ROW}
             testId={`tool-rule-${name}-unasked`}
+          />
+        )}
+        {own && !covered && (
+          <WhyRuleIcon
+            rule={rule}
+            source={source}
+            testId={`tool-rule-${name}-why`}
           />
         )}
         {covered && (
