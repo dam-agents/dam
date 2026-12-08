@@ -95,19 +95,20 @@ CI owns the `vulnerability` issues: `security.yml` keeps "Security vulnerabiliti
 The vulnerability summary is rewritten by a run where every scanner finished — the nightly run or a dispatch, which also scan the images — and closed by the first clean one.
 Never close or edit them by hand.
 
-Don't read the scan issue's table: it has one row per finding *per image* (a CVE repeats for every agent image on `claude-code`) and is truncated at GitHub's size limit.
-Read the findings artifacts of the run it links instead (kept one day):
+The scan issue shows counts per scanner and severity, and only the Critical and High rows.
+Read the full list, the `security-findings` artifact of the run it links (kept 30 days), instead:
 
 ```sh
 gh issue list --label vulnerability --state open --json number,title,url
 run=$(gh issue view <scan issue> --json body -q .body | grep -oE 'actions/runs/[0-9]+' | head -1 | cut -d/ -f3)
-gh run download "$run" -p 'findings-*' -D <scratch dir>
-jq -s 'add | group_by([.id, .pkg]) | map(.[0] + {scope: (map(.scope) | unique | join(", "))})' <scratch dir>/*/findings.json
+gh run download "$run" -n security-findings -D <scratch dir>
+jq 'group_by([.id, .pkg]) | map(.[0] + {scope: (map(.scope) | unique | join(", "))})' <scratch dir>/findings.json
 ```
 
 One row per finding; `scope` lists every image or scanner it appears in.
 Trivy reports nothing for an HI image, base or runtime: run `mise run image:bump-bases -- --check` too, and treat each stale pin as a finding.
-Artifacts expired → run each ecosystem's "Find vulnerable" command, and the [Trivy command](#trivy-findings-in-images) on each image the issue names.
+Artifact expired → dispatch a fresh scan (`gh workflow run cd.yml --ref main`), and read the `security-findings` artifact of that run once it finishes.
+A run with no such artifact found nothing only when its "File security issues" job logs `0 finding(s)`; otherwise its warning names the scanner that did not report, and the scan is incomplete.
 
 In parallel, fetch the open Dependabot alerts:
 
