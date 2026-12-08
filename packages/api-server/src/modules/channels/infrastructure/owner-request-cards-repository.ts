@@ -30,8 +30,6 @@ export interface OwnerCard {
   kind: OwnerCardKind;
   dmChannel: string | null;
   messageTs: string | null;
-  recipientUserId: string | null;
-  closedAt: Date | null;
   postedAt: Date | null;
   threads: OwnerCardThread[];
   agentName: string | null;
@@ -75,15 +73,8 @@ export interface OwnerRequestCardsRepository {
   items(cardId: string): Promise<OwnerCardItem[]>;
   setPosted(
     cardId: string,
-    posted: {
-      dmChannel: string;
-      messageTs: string;
-      postedAt: Date;
-      recipientUserId: string | null;
-    },
+    posted: { dmChannel: string; messageTs: string; postedAt: Date },
   ): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: forgets the card's post once Slack confirmed it redacted or removed it, and only while the post is still the one that was retired, so a coordinate another task wrote in the meantime stays. */
-  clearPost(cardId: string, messageTs: string): Promise<void>;
   setThreads(cardId: string, threads: OwnerCardThread[]): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the card before it goes to Slack: the request ids of each answer button by its key, which replace those of the drawing before, and the agent's name as drawn. */
   setDrawn(
@@ -126,7 +117,6 @@ export interface OwnerRequestCardsRepository {
   openCards(limit: number): Promise<OwnerCard[]>;
   openCardsInTeam(ownerSub: string, teamId: string): Promise<OwnerCard[]>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
-  cardById(cardId: string): Promise<OwnerCard | null>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
     ownerSub: string;
@@ -135,7 +125,7 @@ export interface OwnerRequestCardsRepository {
   }): Promise<number>;
   listAgentIds(): Promise<string[]>;
   deleteForAgent(agentId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: owner requests in Slack on for the owner, and a link that answers approvals in a workspace whose install is active, which is a link a sign-in made, or one with no workspace while exactly one install is active, or an email pairing in a workspace the operator trusts. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
+  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: owner requests in Slack on for the owner, and a Slack link that a sign-in made in a workspace whose install is active, or such a link with no workspace while exactly one install is active. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
   ownersWhoGetCards(): Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the requests that joined an open card since a time, so the sweep does not read them again as requests that still need a card. */
   placedSince(since: Date): Promise<string[]>;
@@ -210,8 +200,6 @@ function toCard(row: CardRow): OwnerCard {
     kind: row.kind as OwnerCardKind,
     dmChannel: row.dmChannel,
     messageTs: row.messageTs,
-    recipientUserId: row.recipientUserId,
-    closedAt: row.closedAt,
     postedAt: row.postedAt,
     threads: (row.threads as OwnerCardThread[] | null) ?? [],
     agentName: row.agentName,
@@ -347,23 +335,6 @@ export function createOwnerRequestCardsRepository(
         .update(ownerRequestCards)
         .set(posted)
         .where(eq(ownerRequestCards.id, cardId));
-    },
-
-    async clearPost(cardId, messageTs) {
-      await db
-        .update(ownerRequestCards)
-        .set({
-          dmChannel: null,
-          messageTs: null,
-          postedAt: null,
-          recipientUserId: null,
-        })
-        .where(
-          and(
-            eq(ownerRequestCards.id, cardId),
-            eq(ownerRequestCards.messageTs, messageTs),
-          ),
-        );
     },
 
     async setThreads(cardId, threads) {
@@ -536,15 +507,6 @@ export function createOwnerRequestCardsRepository(
           ),
         );
       return rows.map(toCard);
-    },
-
-    async cardById(cardId) {
-      const rows = await db
-        .select()
-        .from(ownerRequestCards)
-        .where(eq(ownerRequestCards.id, cardId))
-        .limit(1);
-      return rows[0] ? toCard(rows[0]) : null;
     },
 
     async openCardsOf(ownerSub) {

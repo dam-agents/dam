@@ -254,11 +254,6 @@ export const ownerRequestCards = pgTable(
     kind: text("kind").notNull(),
     dmChannel: text("dm_channel"),
     messageTs: text("message_ts"),
-    /* UNIT_BOUNDARY_DESCRIPTION: the Slack user whose DM holds the card's
-     * current post, so a write checks the post still belongs to the person a
-     * link selects now, instead of showing new request details to an owner's
-     * old DM after their links changed. */
-    recipientUserId: text("recipient_user_id"),
     postedAt: timestamp("posted_at", { withTimezone: true }),
     threads: jsonb("threads").notNull().default([]),
     /* UNIT_BOUNDARY_DESCRIPTION: the request ids of each answer button of the

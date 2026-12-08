@@ -38,8 +38,10 @@ A refused request still files its approval for the owner, and later retries join
 The gate cannot tell which session sent a network request, so while an addressed turn runs, the agent's scheduled requests get the `turn` route too.
 
 **The owner can get cards** when they have the feature on and a Slack identity link that answers approvals, in a workspace with an active install.
-A sign-in link always answers; an email link only in the workspace it names while that workspace is trusted, because Slack proved nothing about it ([slack](slack.md#the-dm-bridge)).
-An email link that names no workspace answers nothing, and a workspace an operator drops stops it answering once the api-server has the new config.
+A sign-in link always answers; an email link only in the trusted workspace it names, because Slack proved nothing about it ([slack](slack.md#the-dm-bridge)).
+An email link that names no workspace answers nothing.
+An operator who drops a workspace restarts the api-server: new cards and clicks stop once it has the new config.
+At boot the leader redacts that workspace's posted cards to one line and closes them; their approvals stay pending.
 The route on the approval only ever rises, from `background` to `turn`, and a rise restarts its hold window.
 
 ### How long a request waits
@@ -94,7 +96,6 @@ A button answers exactly the requests the card showed when it was drawn.
 The verdict records the owner as the decider, and its audit line names the Slack user and workspace that clicked.
 
 A card stays a true view of its requests to the end, whoever answers and wherever.
-An email pairing's card is redacted to one line once that link stops answering, and is not posted anywhere else.
 A settled row shows its outcome instead of its details, so arguments and query strings leave Slack.
 When a request is allowed after the agent went on without it, the app replies in each thread that holds it, because Slack sends no notice for an edit.
 The reply mentions the people who asked there, except the owner, and asks them to mention the agent again; with nobody to mention, there is none.
