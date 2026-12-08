@@ -23,13 +23,14 @@
     {{- $knownGroups = append $knownGroups .group }}
   {{- end }}
   {{- if $role }}
-    {{- $realmRoles = append $realmRoles (dict "name" $role "description" .description) }}
+    {{- $roleName := toString $role }}
+    {{- $realmRoles = append $realmRoles (dict "name" $roleName "description" .description) }}
     {{- if .group }}
-      {{- $realmGroups = append $realmGroups (dict "name" .group "realmRoles" (list $role)) }}
+      {{- $realmGroups = append $realmGroups (dict "name" .group "realmRoles" (list $roleName)) }}
       {{- $devGroups = append $devGroups (printf "/%s" .group) }}
       {{- $enabledGroups = append $enabledGroups .group }}
     {{- else }}
-      {{- $userRealmRoles = append $userRealmRoles $role }}
+      {{- $userRealmRoles = append $userRealmRoles $roleName }}
     {{- end }}
   {{- end }}
 {{- end }}
@@ -258,11 +259,11 @@ data:
       {{- end }}
       {{- if $realmRoles }}
       "roles": {
-        "realm": {{ toJson $realmRoles }}
+        "realm": {{ toRawJson $realmRoles }}
       },
       {{- end }}
       {{- if $realmGroups }}
-      "groups": {{ toJson $realmGroups }},
+      "groups": {{ toRawJson $realmGroups }},
       {{- end }}
       "users": [
         {{- if .Values.keycloak.testUser.enabled }}
@@ -281,10 +282,10 @@ data:
             }
           ]
           {{- if $userRealmRoles }}
-          ,"realmRoles": {{ toJson $userRealmRoles }}
+          ,"realmRoles": {{ toRawJson $userRealmRoles }}
           {{- end }}
           {{- if $devGroups }}
-          ,"groups": {{ toJson $devGroups }}
+          ,"groups": {{ toRawJson $devGroups }}
           {{- end }}
         },
         {{- end }}
@@ -294,7 +295,9 @@ data:
         {{- end }}
         {{- $groups := list }}
         {{- range (.groups | default list) }}
-        {{- if not (has . $knownGroups) }}
+        {{- if not (kindIs "string" .) }}
+        {{- fail (printf "keycloak.extraTestUsers: group must be a string, got %v (%T)" . .) }}
+        {{- else if not (has . $knownGroups) }}
         {{- fail (printf "keycloak.extraTestUsers: unknown group %q (%s)" . (join ", " $knownGroups)) }}
         {{- else if has . $enabledGroups }}
         {{- $groups = append $groups (printf "/%s" .) }}
@@ -315,10 +318,10 @@ data:
             }
           ]
           {{- if $userRealmRoles }}
-          ,"realmRoles": {{ toJson $userRealmRoles }}
+          ,"realmRoles": {{ toRawJson $userRealmRoles }}
           {{- end }}
           {{- if $groups }}
-          ,"groups": {{ toJson $groups }}
+          ,"groups": {{ toRawJson $groups }}
           {{- end }}
         },
         {{- end }}
