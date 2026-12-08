@@ -85,16 +85,16 @@ An Agent's tool access dialog shows the company rules that cover it, read-only, 
 Those of the whole Agent show at the top, with a lock.
 Each says who a restrict leaves the call to ("Company policy · only testers"), or whom a grant opens it to ("Company policy · developers or testers may").
 It quotes the sentence, and says it can't be changed there.
-A tool or an operation a company rule covers, one of the whole Agent included, shows only a lock beside its control; its tooltip quotes each distinct sentence of the covering rules once and says what is in effect, the two taken together, with what decides the row's own rule: the description, a person's setting, the group's Default, or, for an operation, its tool's rule.
-The description's words, quoted on any mode, show only there, never on the row.
-A row with a rule of its own, from the description or set by a person, and no company rule that matters shows a small info button, "Why this rule", whose tooltip is the same "In effect" line; a row shows the lock or the info button, never both, and a row that follows its Default shows neither.
+A tool or an operation a company rule covers, one of the whole Agent included, shows only a lock beside its control; its tooltip quotes each distinct sentence of the covering rules once, then where the row's own rule comes from ("Agent description · “<its words>”", "Your setting · last changed <date and time>"), and says in bold what is in effect, the two taken together, with what decides the row's own rule: the description, a person's setting, the group's Default, or, for an operation, its tool's rule.
+The description's words show only on that source line, never on the row.
+A row with a rule of its own, from the description or set by a person, and no company rule that matters shows a small info button, "Why this rule", whose tooltip is the same source line and "In effect" line; a row shows the lock or the info button, never both, and a row that follows its Default shows neither.
 
 A company rule is mentioned on a row only where it matters, judged on the row's own mode: its rule, its Default or its tool's rule, the draft's included.
 A restrict matters where a call could get through, by that mode or by a grant that opens the row.
 A grant matters where it opens the row: that mode does not allow, and it is not the row's own rule nor its tool's (the row follows a Default).
 A row no rule matters on shows no lock, and its control keeps its plain name.
 On a row one matters on, the owner's control is named "Your rule for" the tool or operation, so a screen reader tells it from the company's.
-The tooltip's "In effect" line takes the two together, such as "In effect: a developer or tester, asked every time by your setting" or "In effect: blocked by this agent's description: “<its words>”".
+The tooltip's "In effect" line takes the two together, such as "In effect: a developer or tester, asked every time by your setting" or "In effect: blocked by this agent's description".
 Where a grant opens the row, the line names the people it opens the row to first, then what anyone else gets.
 Those people are narrowed to the ones every restrict leaves the call to.
 For example, "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked by the default for tools that post or change".

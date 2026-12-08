@@ -181,6 +181,13 @@ const RULE_ONLY: CompanyRulesForAgent = { ...RULES, agentWide: [] };
 
 const tooltipOf = (id: string) => byTestId(`${id}-tooltip`)!.textContent;
 
+const AT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 describe("company rules in the Tool access dialog", () => {
   // TEST_SCENARIO: the close operation, reserved for testers, which the owner allows: the row shows a lock named "Set by the company security policy" and no text of its own; its tooltip quotes the rule and says a tester is allowed. The owner's control is named "Your rule for issue_write close"; the owner goes Ask always, Ask once, Block and back to Allow, each step taken, and the tooltip follows; on Block nobody gets through anyway, so the row shows no lock and its control keeps its plain name.
   it("shows a company rule of an operation as a lock beside the owner's rule", () => {
@@ -205,7 +212,7 @@ describe("company rules in the Tool access dialog", () => {
     expect(document.body.textContent).not.toContain("Your rule");
     expect(document.body.textContent).not.toContain("can't be changed here");
     expect(tooltipOf(`${base}-company`)).toBe(
-      "Company policy · only testers · “Only testers may close issues.”In effect: a tester, allowed by your setting",
+      "Company policy · only testers · “Only testers may close issues.”Your settingIn effect: a tester, allowed by your setting",
     );
     for (const [rule, want] of [
       ["ask", "In effect: a tester, asked every time by your setting"],
@@ -330,8 +337,10 @@ describe("company rules in the Tool access dialog", () => {
     )!;
     expect([...tooltip.children].map((line) => line.textContent)).toEqual([
       `Company policy · only testers · “${text}”`,
+      "Your setting",
       "In effect: a tester, allowed by your setting",
     ]);
+    expect(tooltip.lastElementChild!.tagName).toBe("STRONG");
     const top = byTestId("grant-tool-access-company-rules")!;
     expect(top.querySelectorAll("li")).toHaveLength(1);
   });
@@ -392,7 +401,7 @@ describe("a company rule only where it matters", () => {
     );
     act(() => byTestId(`${base}-rule-ask`)!.click());
     expect(tooltipOf(`${base}-company`)).toBe(
-      "Company policy · only developers or testers · “Developers and testers may relabel issues.”In effect: a developer or tester, asked every time by your setting",
+      "Company policy · only developers or testers · “Developers and testers may relabel issues.”Your settingIn effect: a developer or tester, asked every time by your setting",
     );
     expect(radiogroupNamed("Your rule for issue_write label")).not.toBeNull();
   });
@@ -555,7 +564,7 @@ describe("agent policy rules in the Tool access dialog", () => {
       "Set by this agent's policy",
     );
     expect(tooltipOf(`${close}-company`)).toBe(
-      "Agent policy · only testers · “Only testers close an issue from this agent.”In effect: a tester, allowed by your setting",
+      "Agent policy · only testers · “Only testers close an issue from this agent.”Your settingIn effect: a tester, allowed by your setting",
     );
     expect(byTestId("tool-operation-issue_write-label-company")).toBeNull();
     expect(byTestId("grant-tool-access-company")).toBeNull();
@@ -676,9 +685,13 @@ describe("what the In effect line names", () => {
     expect(byTestId(`${label}-why`)!.getAttribute("aria-label")).toBe(
       "Why this rule",
     );
-    expect(byTestId(`${label}-why-tooltip`)!.textContent).toBe(
-      `In effect: blocked by this agent's description: “${NEVER_RELABELS}”`,
-    );
+    const why = byTestId(`${label}-why-tooltip`)!;
+    expect([...why.children].map((line) => line.textContent)).toEqual([
+      `Agent description · “${NEVER_RELABELS}”`,
+      "In effect: blocked by this agent's description",
+    ]);
+    expect(why.lastElementChild!.tagName).toBe("STRONG");
+    expect(why.firstElementChild!.tagName).toBe("SPAN");
     expect(byTestId("tool-operation-issue_write-close-why")).toBeNull();
     expect(
       [
@@ -688,6 +701,7 @@ describe("what the In effect line names", () => {
     ).toEqual([
       "Company policy · only testers · “The QA sign-off agent is used by testers only.”",
       "Company policy · only testers · “Only testers may close issues.”",
+      "Your setting",
       "In effect: a tester, allowed by your setting",
     ]);
     expect(byTestId("grant-tool-access-company")!.textContent).toContain(
@@ -711,7 +725,7 @@ describe("what the In effect line names", () => {
     expect(byTestId(`${label}-company`)).toBeNull();
     act(() => byTestId(`${label}-rule-ask`)!.click());
     expect(tooltipOf(`${label}-company`)).toBe(
-      "Company policy · only developers or testers · “Developers and testers may relabel issues.”In effect: a developer or tester, asked every time by your setting",
+      "Company policy · only developers or testers · “Developers and testers may relabel issues.”Your settingIn effect: a developer or tester, asked every time by your setting",
     );
     expect(radiogroupNamed("Your rule for issue_write label")).not.toBeNull();
   });
@@ -737,7 +751,13 @@ describe("what the In effect line names", () => {
       },
     ]);
     expect(tooltipOf("tool-rule-add_issue_comment-company")).toContain(
-      "In effect: a developer or tester, allowed by this agent's description: “Comments on the issues it checks.”",
+      "Agent description · “Comments on the issues it checks.”In effect: a developer or tester, allowed by this agent's description",
+    );
+    expect(
+      byTestId("tool-rule-add_issue_comment-company-tooltip")!.lastElementChild!
+        .textContent,
+    ).toBe(
+      "In effect: a developer or tester, allowed by this agent's description",
     );
     expect(byTestId("tool-rule-add_issue_comment-why")).toBeNull();
   });
@@ -758,6 +778,9 @@ describe("what the In effect line names", () => {
     ]);
     expect(tooltipOf("tool-operation-issue_write-close-company")).toContain(
       "In effect: a tester, asked every time by editor@example.com's setting",
+    );
+    expect(tooltipOf("tool-operation-issue_write-close-company")).toContain(
+      `editor@example.com's setting · last changed ${AT.format(new Date("2026-12-07T10:00:00.000Z"))}`,
     );
     open(asking as GrantToolAccess, [setBy("owner-sub")]);
     expect(tooltipOf("tool-operation-issue_write-close-company")).toContain(
@@ -801,6 +824,13 @@ describe("why a row has its rule", () => {
     ]);
     expect(
       byTestId("tool-rule-add_issue_comment-why-tooltip")!.textContent,
+    ).toBe(
+      `Your setting · last changed ${AT.format(new Date("2026-12-07T10:00:00.000Z"))}In effect: asked the first time by your setting`,
+    );
+    expect(
+      byTestId("tool-rule-add_issue_comment-why-tooltip")!.querySelector(
+        "strong",
+      )!.textContent,
     ).toBe("In effect: asked the first time by your setting");
     expect(byTestId("tool-rule-add_issue_comment-company")).toBeNull();
     for (const id of [

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask always / Ask once / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group has its own rule; a tool or an operation with none has its fifth choice, "Default (<the rule it follows>)", selected, and choosing it removes its own rule, and a group counts how many of its tools have their own rule. A group's control is the default for its tools without their own rule: captioned "Default", "for tools without their own rule, such as tools the server adds later", and named "Default for tools that read" or "Default for tools that post or change". One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control, whose Default takes the rule away, because the gateway applies its rule. A tool that does not only read and is allowed shows "Can change things without asking"; the dialog has no summary. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
+// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask always / Ask once / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group has its own rule; a tool or an operation with none has its fifth choice, "Default (<the rule it follows>)", selected, and choosing it removes its own rule, and a group counts how many of its tools have their own rule. A group's control is the default for its tools without their own rule: captioned "Default", "for tools without their own rule, such as tools the server adds later", and named "Default for tools that read" or "Default for tools that post or change". One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control, whose Default takes the rule away, because the gateway applies its rule. No row warns that it runs without asking, and the dialog has no summary. A tool that does several things through its arguments expands into its operations, each with the same control and its own rule as an exception.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -171,11 +171,7 @@ describe("the Tool access dialog", () => {
       ),
     ).toBe("false");
     expect(byTestId("tool-rule-slack_add_reaction-reset")).toBeNull();
-    expect(
-      byTestId("tool-rule-slack_add_reaction-unasked")!.getAttribute(
-        "aria-label",
-      ),
-    ).toBe("Can change things without asking");
+    expect(byTestId("tool-rule-slack_add_reaction-unasked")).toBeNull();
 
     act(() => byTestId("tool-group-write-toggle")!.click());
     expect(byTestId("tool-rule-slack_add_reaction")).toBeNull();
@@ -230,7 +226,7 @@ describe("the Tool access dialog", () => {
     expect(server.refreshed).toEqual([{ id: "conn-slack" }]);
   });
 
-  // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message from the CLI; the dialog shows that tool under "Tools that post or change" as not in the tool list, warned as changing things without asking, and choosing Default takes the rule away.
+  // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message from the CLI; the dialog shows that tool under "Tools that post or change" as not in the tool list, and choosing Default takes the rule away.
   it("shows a tool rule the tool list does not name", async () => {
     const unread = {
       ...SLACK,
@@ -251,7 +247,7 @@ describe("the Tool access dialog", () => {
       ),
     ).toBe("true");
 
-    expect(byTestId("tool-rule-slack_send_message-unasked")).not.toBeNull();
+    expect(byTestId("tool-rule-slack_send_message-unasked")).toBeNull();
     pick("tool-rule-slack_send_message-rule", "default");
     expect(byTestId("tool-rule-slack_send_message")).toBeNull();
     await save();

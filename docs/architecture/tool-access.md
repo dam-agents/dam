@@ -63,8 +63,7 @@ The dialog shows the Agent's description once, at the top, read-only, under "Thi
 Each tool and operation row has a fifth choice beside the four modes, "Default", which names what the row follows now, such as "Default (Ask once)": the group's Default for a tool, the tool's rule for an operation.
 A row with no rule of its own has Default selected, such as a tool the server added after the rules were set; choosing it removes the row's own rule, and Save stores none.
 A group's control has only the four modes.
-A tool or an operation that does not only read and runs without asking, by its own Allow or a Default that follows Allow, shows a warning, "Can change things without asking"; the Default of the tools that post or change set to Allow shows "Tools without their own rule can change things without asking".
-The dialog has no summary of the access in its footer, and an Agent's Connections list shows none on the Connection's row: the warnings on the rows say which tools run without asking.
+The dialog has no summary of the access in its footer, an Agent's Connections list shows none on the Connection's row, and no row warns that it runs without asking: each row's control says what it does.
 A rule a person set shows "Changed by you", or the email of who changed it, and when it last changed, in the viewer's locale, such as "Changed by you · last changed Dec 7, 3:27 PM"; a group's shows beside its Default, and a rule from the description or copied from the release before shows none.
 
 The onboarding writes through an API of the api-server's own, `/internal/sentry`, served on a port the api-server's Service publishes and no ingress routes to, so it is reachable in the cluster only.
