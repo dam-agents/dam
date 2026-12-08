@@ -24,7 +24,7 @@ export function canUseArtifactAgentApi(
  * UNIT_BOUNDARY_DESCRIPTION: sending a prompt into the open chat needs that
  * chat to be the publishing Agent's.
  */
-export function canUseArtifactBridge(
+export function canSendArtifactChatPrompt(
   artifact: LibraryArtifact | null | undefined,
   agentId: string | null,
   version: number | undefined,

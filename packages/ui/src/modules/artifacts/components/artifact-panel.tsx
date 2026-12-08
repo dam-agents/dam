@@ -19,7 +19,7 @@ import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js"
 import {
   canStartArtifactSession,
   canUseArtifactAgentApi,
-  canUseArtifactBridge,
+  canSendArtifactChatPrompt,
 } from "../lib/artifact-bridge.js";
 import { isEditableArtifact } from "../lib/editable.js";
 import { isRenderedKind } from "../lib/kinds.js";
@@ -113,7 +113,7 @@ export function ArtifactPanel({
   const startSession = useStartArtifactSession(artifact);
   const confirmDelete = useConfirmDeleteArtifact();
 
-  const chatPromptOpen = canUseArtifactBridge(artifact, agentId, shownVersion);
+  const chatPromptOpen = canSendArtifactChatPrompt(artifact, agentId, shownVersion);
   const agentApiOpen = canUseArtifactAgentApi(artifact, shownVersion);
   const sessionPrompt = useArtifactSessionPrompt(
     canStartArtifactSession(artifact, shownVersion) ? artifact?.id : undefined,

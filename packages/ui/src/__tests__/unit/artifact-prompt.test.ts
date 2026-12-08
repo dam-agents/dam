@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   canStartArtifactSession,
   canUseArtifactAgentApi,
-  canUseArtifactBridge,
+  canSendArtifactChatPrompt,
 } from "../../modules/artifacts/lib/artifact-bridge.js";
 import { readArtifactPrompt } from "../../modules/artifacts/lib/artifact-prompt.js";
 
@@ -37,12 +37,12 @@ const artifact: LibraryArtifact = {
 
 describe("artifact callback eligibility", () => {
   it("allows the latest private interactive HTML in its agent's chat", () => {
-    expect(canUseArtifactBridge(artifact, "agent", 2)).toBe(true);
+    expect(canSendArtifactChatPrompt(artifact, "agent", 2)).toBe(true);
   });
 
   it("keeps the owner's callbacks after the page is shared with named people", () => {
     expect(
-      canUseArtifactBridge(
+      canSendArtifactChatPrompt(
         { ...artifact, visibility: "restricted" },
         "agent",
         2,
@@ -57,15 +57,15 @@ describe("artifact callback eligibility", () => {
     { agentId: null },
     { agentId: "another-agent" },
   ])("refuses an ineligible artifact: %j", (patch) => {
-    expect(canUseArtifactBridge({ ...artifact, ...patch }, "agent", 2)).toBe(
+    expect(canSendArtifactChatPrompt({ ...artifact, ...patch }, "agent", 2)).toBe(
       false,
     );
   });
 
   it("does not send from historical versions or missing contexts", () => {
-    expect(canUseArtifactBridge(artifact, "agent", 1)).toBe(false);
-    expect(canUseArtifactBridge(artifact, null, 2)).toBe(false);
-    expect(canUseArtifactBridge(null, "agent", 2)).toBe(false);
+    expect(canSendArtifactChatPrompt(artifact, "agent", 1)).toBe(false);
+    expect(canSendArtifactChatPrompt(artifact, null, 2)).toBe(false);
+    expect(canSendArtifactChatPrompt(null, "agent", 2)).toBe(false);
   });
 });
 
@@ -79,7 +79,7 @@ describe("calling the publishing agent's API", () => {
 
   it("still keeps send-prompt-to-chat off with no chat open", () => {
     expect(canUseArtifactAgentApi(artifact, 2)).toBe(true);
-    expect(canUseArtifactBridge(artifact, null, 2)).toBe(false);
+    expect(canSendArtifactChatPrompt(artifact, null, 2)).toBe(false);
   });
 
   it.each<Partial<LibraryArtifact>>([
