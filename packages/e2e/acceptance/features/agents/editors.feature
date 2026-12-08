@@ -1,6 +1,7 @@
 Feature: An agent's editors
   An owner names editors who help with an agent.
-  On that one agent an editor sees it and manages its schedules, as the agent's own key does, and does nothing else.
+  On that one agent an editor works with it as its owner does: talks to it, gives it files, starts and stops it, and manages its schedules.
+  What the agent holds and who reaches it stay with its owner.
   The agent keeps its one owner, and runs on the owner's budget and connections.
 
   Rule: An agent an owner shares is listed for each of its editors, naming its owner
@@ -11,7 +12,7 @@ Feature: An agent's editors
       When Ben looks at the agents
       Then Ben sees "triage", owned by Ada
 
-  Rule: An editor sees an agent and manages its schedules, as the agent's own key does
+  Rule: An editor works with an agent as its owner does
 
     Example: Ben makes a schedule on triage
       Given Ada has an agent called "triage"
@@ -19,19 +20,19 @@ Feature: An agent's editors
       When Ben makes a schedule called "nightly" on "triage"
       Then "triage" has a schedule called "nightly"
 
+    Example: Ben restarts triage
+      Given Ada has a running agent called "triage"
+      And Ada has named Ben an editor of "triage"
+      When Ben restarts "triage"
+      Then Ben is not refused
+
   @wip
-  Rule: Everything else on an agent is its owner's alone
+  Rule: The agent's name, what it holds and who reaches it are its owner's alone
 
     Example: Ben cannot describe triage
       Given Ada has an agent called "triage"
       And Ada has named Ben an editor of "triage"
       When Ben describes "triage" as "nightly builds"
-      Then Ben is refused as not allowed
-
-    Example: Ben cannot restart triage
-      Given Ada has a running agent called "triage"
-      And Ada has named Ben an editor of "triage"
-      When Ben restarts "triage"
       Then Ben is refused as not allowed
 
   Rule: An editor reaches a shared agent only in the web app, never with the CLI or an API key

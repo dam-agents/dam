@@ -47,7 +47,8 @@ The words are those of Google Cloud IAM.
 - A role held on an account reaches everything in it; a role held on an Agent covers that Agent alone.
   An Agent holds no role on its account, so nothing of the account is reachable as an Agent.
 - **One table** says which permissions each role includes; a permission no role includes is denied to everyone.
-  `editor` includes reading the Agent and managing its schedules.
+  `editor` includes working with the Agent as its owner does: talking to it, its files, starting and stopping it, its schedules, skills, artifacts and Environments.
+  It leaves to the owner what changes what the Agent holds or who reaches it: its Connections, network, channels, editors, settings, environment variables, terminal, spend limits, and deleting it.
   A test holds the ladder: `owner` includes everything `editor` does, and `editor` everything an Agent's own platform-issued key may do.
 - **Layers**, each with one job:
   - authentication turns a credential into a principal;
@@ -65,6 +66,7 @@ The words are those of Google Cloud IAM.
 - **Easier:** the decision for each of the 294 API calls on main, for each role and credential, can be printed as one table and held by a test.
 - **Easier:** the audit trail names who acted, an editor or an Agent, where today it records the owner and a side note.
 - **Harder:** every API call, socket and proxy moves to the enforcement point and names its resource, and every service that reads "the caller" has to choose between the actor and the account.
+- **Harder:** an editor who talks to an Agent makes it act with everything its owner gave it, Connections included, so naming an editor trusts them with all of that.
 - **Harder:** an editor who should reach an Agent's sub-agents, or a role that is not a stored relationship, needs a change to the model, not a setting.
 - **Committed-to:** roles come from stored relationships alone: the account's user, the Editor List, the parent link and the operator role.
 - **Committed-to:** sub-agents are one level deep; Agents that the older sub-agent tools start can nest today, and the step that builds sub-agents with an Agent's key decides what becomes of them.

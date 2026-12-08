@@ -274,6 +274,10 @@ When(
     tryKey(world, await person(persona), scope, "*"),
 );
 
+Then("{word} is not refused", async ({ world }, _persona: Persona) => {
+  expect(world.outcome?.refused, world.outcome?.message).toBeUndefined();
+});
+
 Then(
   "{word} is refused as not allowed",
   async ({ world }, _persona: Persona) => {
