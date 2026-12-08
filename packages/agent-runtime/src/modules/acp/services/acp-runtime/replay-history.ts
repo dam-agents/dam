@@ -6,51 +6,8 @@ import type {
   ReplayLogs,
   ReplayRead,
 } from "../../infrastructure/replay-log-store.js";
+import { framesNotIn } from "../../domain/replay-dedupe.js";
 import { FILE_CURSOR, type FillSource } from "./session-transcript.js";
-
-function idsOf(line: string): {
-  message?: string;
-  tool?: string;
-  kind?: string;
-} {
-  try {
-    const update = (
-      JSON.parse(line) as {
-        params?: {
-          update?: {
-            sessionUpdate?: string;
-            messageId?: string;
-            toolCallId?: string;
-          };
-        };
-      }
-    ).params?.update;
-    return {
-      kind: update?.sessionUpdate,
-      message: update?.messageId,
-      tool: update?.toolCallId,
-    };
-  } catch {
-    return {};
-  }
-}
-
-function notIn(known: readonly string[], lines: readonly string[]): string[] {
-  const messages = new Set<string>();
-  const tools = new Set<string>();
-  for (const line of known) {
-    const ids = idsOf(line);
-    if (ids.message) messages.add(ids.message);
-    if (ids.kind === "tool_call" && ids.tool) tools.add(ids.tool);
-  }
-  return lines.filter((line) => {
-    const ids = idsOf(line);
-    if (ids.message && messages.has(ids.message)) return false;
-    if (ids.kind === "tool_call" && ids.tool && tools.has(ids.tool))
-      return false;
-    return true;
-  });
-}
 
 function windowOf(read: ReplayRead): HistoryWindow {
   return {
@@ -108,7 +65,7 @@ export function withReplayLog(opts: {
     if (after === null) return [];
     const found = await inner.missingAfter(sessionId, after).catch(() => null);
     if (found === null || found.length === 0) return [];
-    const missing = notIn(
+    const missing = framesNotIn(
       read.lines.map((l) => l.line),
       found,
     );

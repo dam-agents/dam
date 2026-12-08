@@ -222,7 +222,8 @@ function withPlatformMeta(
  * line for a session with no log, which arrives when a session was closed
  * while its harness still sent, never starts the session's file over: that
  * log keeps its lines in memory, and the next fill from the file repairs what
- * the file missed. Every harness lease has a transcript of its own over the
+ * the file missed. A fill that finds such a log, never filled itself, takes
+ * its place, so the session reopens from its file and writes to it again. Every harness lease has a transcript of its own over the
  * one store the runtime shares, and a transcript closes only the files it
  * opened itself: a lease that forgets a session, tears down, or lets a session
  * go to another lease leaves every file another lease opened writing.
@@ -447,6 +448,12 @@ export function createSessionTranscript(
     },
 
     fillSource(sessionId, source, positions = [], older = false, epoch) {
+      const log = sessionLogs.get(sessionId);
+      if (log?.persist === "none" && !log.metadata.cached) {
+        sessionLogs.delete(sessionId);
+        for (const cursors of channelCursors.values())
+          cursors.delete(sessionId);
+      }
       if (!sessionLogs.has(sessionId))
         pendingSources.set(sessionId, { source, positions, older, epoch });
     },

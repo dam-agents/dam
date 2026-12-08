@@ -158,6 +158,85 @@ try {
     "a log in sync gets nothing",
   );
 
+  // TEST_SCENARIO: a tool call started before the log's last write and finished after it; the answer carries its completion, so the chat does not show the tool as still running.
+  const toolSession = randomUUID();
+  const toolLines = [];
+  parent = null;
+  at = start;
+  const toolEntry = (type, fields, extra = {}) => {
+    const uuid = randomUUID();
+    toolLines.push(
+      JSON.stringify({
+        parentUuid: parent,
+        isSidechain: false,
+        type,
+        uuid,
+        timestamp: stamp(),
+        sessionId: toolSession,
+        cwd,
+        ...fields,
+        ...extra,
+      }),
+    );
+    parent = uuid;
+  };
+  toolEntry(
+    "user",
+    { message: { role: "user", content: "run it" } },
+    { promptId: randomUUID() },
+  );
+  toolEntry("assistant", {
+    message: {
+      id: "msg_tool",
+      role: "assistant",
+      model: "claude-test",
+      content: [
+        {
+          type: "tool_use",
+          id: "toolu_1",
+          name: "Bash",
+          input: { command: "sleep 100" },
+        },
+      ],
+    },
+  });
+  const cut = new Date(at + 30_000).toISOString();
+  toolEntry(
+    "user",
+    {
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_1", content: "done" },
+        ],
+      },
+    },
+    { promptId: randomUUID() },
+  );
+  toolEntry("assistant", {
+    message: {
+      id: "msg_done",
+      role: "assistant",
+      model: "claude-test",
+      content: [{ type: "text", text: "finished" }],
+    },
+  });
+  const toolTranscript = join(project, `${toolSession}.jsonl`);
+  writeFileSync(toolTranscript, toolLines.join("\n") + "\n");
+  utimesSync(toolTranscript, new Date(at), new Date(at));
+  const updates = (
+    await loadHistory({ sessionId: toolSession, after: cut })
+  ).map((line) => JSON.parse(line).params.update);
+  assert.ok(
+    updates.some(
+      (u) =>
+        u.sessionUpdate === "tool_call_update" &&
+        u.toolCallId === "toolu_1" &&
+        u.status === "completed",
+    ),
+    "the completion of a tool call that started before the cutoff comes back",
+  );
+
   console.log("claude-history-after: ok");
 } finally {
   rmSync(work, { recursive: true, force: true });

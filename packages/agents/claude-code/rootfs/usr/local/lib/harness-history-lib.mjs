@@ -258,7 +258,9 @@ async function messagesOfEntries(sdk, sessionId, entries) {
  * Log's last write, so a log that missed lines is filled in without a whole
  * read: a transcript no newer than that, give or take a minute, answers
  * nothing at the cost of one stat, and a newer one is read backwards only
- * as far as a few minutes before `after`.
+ * as far as a few minutes before `after`. Those few minutes are converted too,
+ * so a tool result finds the tool call it answers, and only the frames newer
+ * than `after` are returned.
  */
 export async function loadHistory(input) {
   if (typeof input === "object" && input !== null)
@@ -328,8 +330,9 @@ async function historyAfter(sessionId, after) {
   if ((await stat(path)).mtimeMs <= afterMs + NEWER_BY_MS) return [];
   const { agent, sdk } = await modulesPromise;
   const entries = await entriesSince(path, afterMs - CONTEXT_MS);
-  const messages = (await messagesOfEntries(sdk, sessionId, entries)).filter(
-    (m) => Date.parse(m.timestamp ?? "") > afterMs,
-  );
-  return framesOf(agent, sessionId, messages);
+  const messages = await messagesOfEntries(sdk, sessionId, entries);
+  return framesOf(agent, sessionId, messages).filter((line) => {
+    const at = JSON.parse(line).params?._meta?.platform?.at;
+    return typeof at === "string" && Date.parse(at) > afterMs;
+  });
 }

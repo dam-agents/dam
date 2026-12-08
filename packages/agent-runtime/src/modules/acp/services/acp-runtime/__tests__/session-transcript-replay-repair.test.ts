@@ -144,6 +144,19 @@ describe("a Replay Log behind its harness", () => {
     expect(onDisk()).toEqual(["a", "b", "live", "later"]);
   });
 
+  // TEST_SCENARIO: a line arrives for a session with no log, and the session is then opened from its file without being closed in between; the open takes the place of that log, so the file is repaired and written again.
+  it("reopens from the file after a line with no log", async () => {
+    await written(["a", "b"]);
+
+    transcript.append(SID, tool("stray"));
+    missing = [tool("stray")];
+    await reopen();
+    transcript.append(SID, tool("later"));
+    await files.flush(SID, { sync: true });
+
+    expect(onDisk()).toEqual(["a", "b", "stray", "later"]);
+  });
+
   // TEST_SCENARIO: a session was closed while its harness still sent, so a line arrives for a session with no log; the file keeps its lines, and the next reopen serves them and repairs the rest.
   it("never starts a file over for a line with no log", async () => {
     await written(["a", "b"]);
