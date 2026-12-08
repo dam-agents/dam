@@ -82,10 +82,11 @@ export interface OwnerRequestCardsRepository {
     drawn: { buttons: Record<string, string[]>; agentName: string },
   ): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the request ids that a button of the card's last drawing names by its key, also on a closed card; null when the card or the key is gone, such as after the card was drawn again without that button. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the request ids of a keyed button by its key, read only in the card's own workspace when an email click asks, because such a link answers only where its card was posted. */
   buttonRequests(input: {
     cardId: string;
     key: string;
-    teamId: string;
+    teamId?: string;
   }): Promise<string[] | null>;
   openCardsOfAgent(agentId: string): Promise<OwnerCard[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the owner's approvals list: the request ids of each answer button by its key, kept for a day from the last drawing that showed them, so an older list on the owner's screen still answers what it showed. Keys of an earlier day go. */
@@ -358,7 +359,9 @@ export function createOwnerRequestCardsRepository(
         .where(
           and(
             eq(ownerRequestCards.id, input.cardId),
-            eq(ownerRequestCards.teamId, input.teamId),
+            input.teamId === undefined
+              ? undefined
+              : eq(ownerRequestCards.teamId, input.teamId),
           ),
         )
         .limit(1);

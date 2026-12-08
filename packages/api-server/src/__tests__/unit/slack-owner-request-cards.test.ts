@@ -154,7 +154,8 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
     },
     async buttonRequests(input) {
       const card = rows.get(input.cardId);
-      if (!card || card.teamId !== input.teamId) return null;
+      if (!card || (input.teamId !== undefined && card.teamId !== input.teamId))
+        return null;
       const buttons = (
         card as OwnerCard & { buttons?: Record<string, string[]> }
       ).buttons;
@@ -605,12 +606,16 @@ describe("a card and the click that answers it", () => {
   });
 
   /**
-   * TEST_SCENARIO: A question card outside the owner's list answers only from the
-   * workspace it was drawn in: its button carries the question's id alone, so a
-   * press from another workspace is refused privately and answers nothing.
+   * TEST_SCENARIO: An email pairing's question card answers only from the
+   * workspace its link names: a press in another trusted workspace is refused
+   * privately and answers nothing, while the same press in its own answers.
    */
-  it("answers a question only in the workspace its card was drawn in", async () => {
-    const h = harness({ links: [SIGNED], trusted: [], questions: true });
+  it("answers an email question only in its own workspace", async () => {
+    const h = harness({
+      links: [EMAIL],
+      trusted: [TEAM, OTHER],
+      questions: true,
+    });
     expect(await h.requests.placeQuestion(QUESTION)).toEqual({ placed: 1 });
     const fields = {
       [OWNER_QUESTION_TEXT_BLOCK]: {
@@ -621,7 +626,7 @@ describe("a card and the click that answers it", () => {
       h.requests.answerQuestion({
         runId: QUESTION,
         fields,
-        slackUserId: SIGNED.externalUserId,
+        slackUserId: EMAIL.externalUserId,
         teamId,
         inList: false,
         reply: async (text) => {
@@ -631,7 +636,7 @@ describe("a card and the click that answers it", () => {
     await answerFrom(OTHER);
     expect(h.answered).toEqual([]);
     expect(h.notes).toEqual([
-      "That question was not asked in this workspace, so answer it in the DM it came in, or in the app.",
+      `Run /${BRAND} login once: your Slack account here was linked by email, and that link does not verify this account in this workspace, so your answers here do not count until you do.`,
     ]);
     await answerFrom(TEAM);
     expect(h.answered).toEqual(["Yes"]);

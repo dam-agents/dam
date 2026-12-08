@@ -301,11 +301,12 @@ export function createSlackOwnerRequests(deps: {
     return answering;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the link a placement chose still answers
-   * approvals in its workspace, read again inside the owner's lock right before
-   * the Slack write, because an unlink, a turned-off feature or a workspace an
-   * operator stopped trusting may have happened while the placement waited. */
-  async function answersHere(
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the email link a placement chose still
+   * answers approvals in its workspace, read again inside the owner's lock right
+   * before the Slack write, because an unlink, a turned-off feature or a
+   * workspace an operator stopped trusting may have happened while the placement
+   * waited. A sign-in link is placed as before email pairings counted. */
+  async function pairsHere(
     ownerSub: string,
     link: OwnerDestination,
   ): Promise<boolean> {
@@ -518,12 +519,12 @@ export function createSlackOwnerRequests(deps: {
    * pairings counted, and an email pairing that may not answer here is told to
    * sign in once and why. */
   async function clickRefusal(input: {
-    slackUserId: string;
+    clicker: { sub: string; link: SlackLink } | null;
     ownerSub: string;
     agentId: string;
     teamId: SlackWorkspace;
   }): Promise<string | null> {
-    const clicker = await deps.clickerOf(input.slackUserId).catch(() => null);
+    const { clicker } = input;
     if (clicker?.sub !== input.ownerSub) {
       const owner = await deps.ownerName(input.agentId, input.teamId);
       return `Only ${owner ?? "the agent's owner"} can answer this.`;
@@ -546,12 +547,13 @@ export function createSlackOwnerRequests(deps: {
     workspace: SlackWorkspace,
   ): Promise<{ ids: string[] } | { note: string }> {
     if (target.kind === "requests") return { ids: target.ids };
+    const clicker = await deps.clickerOf(slackUserId).catch(() => null);
     if (target.kind === "card") {
       const ids = await cards
         .buttonRequests({
           cardId: target.cardId,
           key: target.key,
-          teamId: workspace,
+          ...(clicker?.link.source === "email" ? { teamId: workspace } : {}),
         })
         .catch(() => null);
       return ids
@@ -560,7 +562,6 @@ export function createSlackOwnerRequests(deps: {
             note: "This card changed after it was drawn, so this button no longer knows its requests. Use the card as it is now, or answer in the app.",
           };
     }
-    const clicker = await deps.clickerOf(slackUserId).catch(() => null);
     const ids = clicker
       ? await cards
           .listButtonRequests(clicker.sub, target.key)
@@ -1214,7 +1215,8 @@ export function createSlackOwnerRequests(deps: {
     q: QuestionData,
     link: OwnerDestination,
   ): Promise<boolean> {
-    if (!(await answersHere(q.ownerSub, link))) return false;
+    if (link.source === "email" && !(await pairsHere(q.ownerSub, link)))
+      return false;
     const card =
       (await cards.cardsOfRequest(q.runId)).find(
         (held) => held.kind === "question" && held.teamId === link.teamId,
@@ -1262,7 +1264,7 @@ export function createSlackOwnerRequests(deps: {
     const view = await deps.ports.view(id);
     if (!view || view.status !== "pending")
       return { card: null, shown: "skipped" };
-    if (!(await answersHere(view.ownerSub, link)))
+    if (link.source === "email" && !(await pairsHere(view.ownerSub, link)))
       return { card: null, shown: "skipped" };
     if (
       kind !== "turn" &&
@@ -1500,17 +1502,34 @@ export function createSlackOwnerRequests(deps: {
       if (!first) return;
       const ownerSub = first.ownerSub;
       const mine = views.filter((view) => view.ownerSub === ownerSub);
-      const outcome = await withOwnerLock(ownerSub, async () => {
-        /* UNIT_BOUNDARY_DESCRIPTION: the click is authorized inside the owner's
-         * lock, right before it decides, so a link unlinked, a workspace untrusted
-         * or a feature turned off while the click waited makes it decide nothing. */
-        const refused = await clickRefusal({
-          slackUserId: input.slackUserId,
-          ownerSub,
-          agentId: first.agentId,
-          teamId: input.teamId,
-        });
-        if (refused) return { kind: "refused" as const, note: refused };
+      const clicker = await deps.clickerOf(input.slackUserId).catch(() => null);
+      const refusal = await clickRefusal({
+        clicker,
+        ownerSub,
+        agentId: first.agentId,
+        teamId: input.teamId,
+      });
+      /* UNIT_BOUNDARY_DESCRIPTION: an email pairing is authorized inside the
+       * owner's lock, right before it decides, because the workspace it answers in
+       * can leave the trust list while the click waits; a sign-in link is
+       * authorized as before email pairings counted, once, when the click
+       * arrives. */
+      const paired = clicker?.link.source === "email";
+      if (refusal && !paired) {
+        await note(refusal);
+        return;
+      }
+      let refusedInLock: string | null = null;
+      const results = await withOwnerLock(ownerSub, async () => {
+        if (paired) {
+          refusedInLock = await clickRefusal({
+            clicker: await deps.clickerOf(input.slackUserId).catch(() => null),
+            ownerSub,
+            agentId: first.agentId,
+            teamId: input.teamId,
+          });
+          if (refusedInLock) return [];
+        }
         const decided: {
           view: typeof first;
           result: DecideResult | "failed";
@@ -1573,16 +1592,12 @@ export function createSlackOwnerRequests(deps: {
               await show(card, link, false);
           }
         }
-        return {
-          kind: "decided" as const,
-          results: decided.map((d) => d.result),
-        };
+        return decided.map((d) => d.result);
       });
-      if (outcome.kind === "refused") {
-        await note(outcome.note);
+      if (refusedInLock) {
+        await note(refusedInLock);
         return;
       }
-      const { results } = outcome;
       if (results.includes("conflict"))
         await note(
           "A rule for this host already says the opposite. Change it in the agent's network settings in the app.",
@@ -1844,37 +1859,34 @@ export function createSlackOwnerRequests(deps: {
       const answered = input.inList
         ? null
         : { teamId: input.teamId, text: "Already answered." };
-      /* UNIT_BOUNDARY_DESCRIPTION: a question card outside the owner's list
-       * answers only from the workspace it was drawn in, because its button
-       * carries the question's id alone and nothing else says where it was
-       * shown; the list stays owner-wide, as every request of theirs is. */
-      const drawnHere =
-        input.inList ||
-        (await cards
-          .cardsOfRequest(input.runId)
-          .then((held) =>
-            held.some(
-              (card) =>
-                card.kind === "question" && card.teamId === input.teamId,
-            ),
-          )
-          .catch(() => false));
-      /* UNIT_BOUNDARY_DESCRIPTION: the answer is authorized inside the owner's
-       * lock, right before it decides, so a link unlinked, a workspace untrusted
-       * or a feature turned off while the click waited makes it decide nothing. */
+      const clicker = await deps.clickerOf(input.slackUserId).catch(() => null);
+      const refusal = await clickRefusal({
+        clicker,
+        ownerSub: q.ownerSub,
+        agentId: q.driverAgentId,
+        teamId: input.teamId,
+      });
+      /* UNIT_BOUNDARY_DESCRIPTION: an email pairing is authorized inside the
+       * owner's lock, right before it decides, because the workspace it answers in
+       * can leave the trust list while the click waits; a sign-in link is
+       * authorized as before email pairings counted, once, when the click
+       * arrives. */
+      const paired = clicker?.link.source === "email";
+      const early = paired ? null : refusal;
+      if (early) {
+        await note(early);
+        return;
+      }
       const outcome = await withOwnerLock(q.ownerSub, async () => {
-        const refused = await clickRefusal({
-          slackUserId: input.slackUserId,
-          ownerSub: q.ownerSub,
-          agentId: q.driverAgentId,
-          teamId: input.teamId,
-        });
-        if (refused) return { kind: "refused" as const, note: refused };
-        if (!drawnHere)
-          return {
-            kind: "refused" as const,
-            note: "That question was not asked in this workspace, so answer it in the DM it came in, or in the app.",
-          };
+        if (paired) {
+          const again = await clickRefusal({
+            clicker: await deps.clickerOf(input.slackUserId).catch(() => null),
+            ownerSub: q.ownerSub,
+            agentId: q.driverAgentId,
+            teamId: input.teamId,
+          });
+          if (again) return { kind: "refused" as const, note: again };
+        }
         if (q.status !== "asking")
           return {
             kind: "settled" as const,
