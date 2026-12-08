@@ -206,7 +206,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 90
+    # A full scan took 17 min on a 12-core Mac; a 4-core runner is slower.
+    timeout-minutes: 120
     env:
       MEND_URL: https://ibmets.whitesourcesoftware.com
       MEND_EMAIL: eal_apm0047897service_user@ibm.com
@@ -238,7 +239,9 @@ jobs:
           mend_scan() {
             local rc=0 message
             results=$(mise x --no-deps http:mend -- mend "$@" --non-interactive) || rc=$?
-            if [ "$rc" -eq 0 ]; then return; fi
+            # `mend code` exits 9 when a finding trips one of the tenant's
+            # workflows (e.g. Crypto_Fix, Quantum_Track): a finished scan.
+            if [ "$rc" -eq 0 ] || { [ "$1" = code ] && [ "$rc" -eq 9 ]; }; then return; fi
             message=$(printf '%s' "$results" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' ' ')
             # The tenant refuses the scan user's login since 2026-11-14 (#6654),
             # and says so. Tolerated for that message alone, and only while
@@ -270,26 +273,24 @@ jobs:
           # --report writes mend-sast.sarif once the tenant has the results.
           mend_scan code --dir . --report --formats sarif --filename mend-sast \
             --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
-          # A SARIF index of -1 means none; jq would read it as the last entry.
+          # Mend's SARIF names each result's rule by ruleId, its file by uri and
+          # line, and its severity in properties; a rule's CWE is one of its tags.
           if ! sast=$(jq -e '
             if (.runs | type) != "array" or (.runs | length) == 0
               or any(.runs[]; (.results | type) != "array" or any(.invocations[]?; .executionSuccessful == false))
             then error("not a complete scan") else . end
             | [ .runs[]
                 | (.tool.driver.rules // []) as $rules
-                | (.artifacts // []) as $files
                 | .results[]
                 | .ruleId as $id
-                | ((if (.ruleIndex // -1) >= 0 then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
-                | (.locations[0].physicalLocation // {}) as $at
-                | ($at.artifactLocation // {}) as $file
-                | ($id // $rule.id // "unknown") as $id
-                | { id: (if $rule.name and $rule.name != $id then "\($rule.name) (\($id))" else $id end),
-                    url: ($rule.helpUri // ""),
-                    severity: ((.properties.severity // $rule.properties.severity // .level // "unknown") | tostring),
+                | (first($rules[] | select(.id == $id)) // {}) as $rule
+                | ($rule.properties.tags // [] | map(select(startswith("external/cwe/cwe-")) | ltrimstr("external/cwe/cwe-")) | first) as $cwe
+                | .locations[0].physicalLocation as $at
+                | { id: ((if $cwe then "CWE-\($cwe): " else "" end) + ($rule.shortDescription.text // $id)),
+                    url: ($rule.helpUri // (if $cwe then "https://cwe.mitre.org/data/definitions/\($cwe).html" else "" end)),
+                    severity: (.properties.severity // .level // "unknown" | tostring),
                     scope: "Mend SAST",
-                    pkg: ("\($file.uri // (if ($file.index // -1) >= 0 then $files[$file.index].location.uri else null end) // .locations[0].logicalLocations[0].fullyQualifiedName // "?"):\($at.region.startLine // "?")"
-                      + ((.fingerprints // {}) + (.partialFingerprints // {}) | to_entries | sort_by(.key) | map(.value | tostring) | if length > 0 then " #" + join(",") else "" end)),
+                    pkg: "\($at.artifactLocation.uri):\($at.region.startLine)",
                     fixed: "" } ]
             | unique_by(.id + "|" + .pkg)
           ' mend-sast.sarif); then
