@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -63,7 +63,7 @@ Tenancy is soft: one namespace, and an owner label carrying the user's subject o
 The api-server writes every Agent's definition and stamps the label on the Secrets and objects it creates, and every read filters by it.
 
 Roles and permissions decide who may do what ([access](access.md)).
-An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its owner does, and use its sessions.
+An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its owner does.
 Its connections, network rules, Channel Bindings, settings, environment variables, terminals and SSH stay the owner's alone.
 
 The controller mounts on a gateway only Secrets that carry its owner's label and the api-server's management label, and only those the Agent is granted.
