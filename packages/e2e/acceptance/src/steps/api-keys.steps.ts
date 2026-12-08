@@ -1,11 +1,11 @@
 import { expect } from "@playwright/test";
-import type { Scope } from "api-server-api";
 import { createBdd } from "playwright-bdd";
 
 import { mockTemplateId } from "../config.js";
 import { test } from "../fixtures.js";
-import { attempt, makeKey } from "../keys.js";
-import type { Persona } from "../people.js";
+import { attempt, keyRefusal, makeKey, permission } from "../keys.js";
+import type { Person, Persona } from "../people.js";
+import { nightly } from "../schedules.js";
 import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
@@ -17,54 +17,52 @@ function key(world: World, name: string) {
   return held.api;
 }
 
-const agentScope = (verb: string): Scope => {
-  if (verb !== "read" && verb !== "operate" && verb !== "manage")
-    throw new Error(`"${verb}" is no agent scope: read, operate or manage`);
-  return `agents:${verb}`;
-};
+async function tryKey(
+  world: World,
+  owner: Person,
+  scope: string,
+  agentId?: string,
+) {
+  world.outcome = await attempt(async () => {
+    const made = await owner.api.apiKeys.create.mutate({
+      name: world.unique("refused"),
+      scopes: [permission(scope)],
+      ...(agentId === undefined ? {} : { agentId }),
+    });
+    world.undo.push(() => owner.api.apiKeys.revoke.mutate({ id: made.key.id }));
+    return made;
+  });
+}
+
+function expectTold(world: World, text: string) {
+  expect(world.outcome?.refused, "the key was made").toBe("BAD_REQUEST");
+  expect(world.outcome?.message).toContain(text);
+}
 
 Given(
-  "{word} has an API key called {string} that may {word} agents",
-  async ({ person, world }, persona: Persona, name: string, verb: string) =>
-    makeKey(
-      world,
-      world.keys,
-      await person(persona),
-      name,
-      [agentScope(verb)],
-      "*",
-    ),
+  "{word} has an API key called {string} that may {string}",
+  async ({ person, world }, persona: Persona, name: string, scope: string) =>
+    makeKey(world, world.keys, await person(persona), name, [
+      permission(scope),
+    ]),
 );
 
 Given(
-  "{word} has an API key called {string} that may {word} agents, bound to {string}",
+  "{word} has an API key called {string} for {string} that may {string} there",
   async (
     { person, world },
     persona: Persona,
     name: string,
-    verb: string,
     agent: string,
+    scope: string,
   ) =>
     makeKey(
       world,
       world.keys,
       await person(persona),
       name,
-      [agentScope(verb)],
-      [world.agent(agent).id],
-    ),
-);
-
-Given(
-  "{word} has an API key called {string} that may read connections",
-  async ({ person, world }, persona: Persona, name: string) =>
-    makeKey(
-      world,
-      world.keys,
-      await person(persona),
-      name,
-      ["credentials:read"],
-      "*",
+      [permission(scope)],
+      world.agent(agent).id,
     ),
 );
 
@@ -128,6 +126,33 @@ When(
 );
 
 When(
+  "{word} puts the tool approval of {string} back to its default with the key {string}",
+  async ({ world }, _persona: Persona, agent: string, name: string) => {
+    world.outcome = await attempt(() =>
+      key(world, name).harnessConfig.setToolApproval.mutate({
+        agentId: world.agent(agent).id,
+        toolApproval: null,
+      }),
+    );
+  },
+);
+
+When(
+  "{word} makes a schedule called {string} on {string} with the key {string}",
+  async (
+    { world },
+    _persona: Persona,
+    schedule: string,
+    agent: string,
+    name: string,
+  ) => {
+    world.outcome = await attempt(() =>
+      nightly.make(world, key(world, name), world.agent(agent).id, schedule),
+    );
+  },
+);
+
+When(
   "{word} puts a file in {string} with the key {string}",
   async ({ world }, _persona: Persona, agent: string, name: string) => {
     world.outcome = await attempt(() =>
@@ -156,29 +181,26 @@ When(
       key(world, name).apiKeys.create.mutate({
         name: world.unique("another"),
         scopes: ["agents:read"],
-        agentIds: "*",
       }),
     );
   },
 );
 
 When(
-  "{word} makes an API key that may manage agents, bound to {string}",
-  async ({ person, world }, persona: Persona, agent: string) => {
-    const owner = await person(persona);
-    world.outcome = await attempt(async () => {
-      const made = await owner.api.apiKeys.create.mutate({
-        name: world.unique("bound-manage"),
-        scopes: ["agents:manage"],
-        agentIds: [world.agent(agent).id],
-      });
-      world.undo.push(() =>
-        owner.api.apiKeys.revoke.mutate({ id: made.key.id }),
-      );
-      return made;
-    });
-  },
+  "{word} makes an API key for {string} that may {string} there",
+  async ({ person, world }, persona: Persona, agent: string, scope: string) =>
+    tryKey(world, await person(persona), scope, world.agent(agent).id),
 );
+
+When(
+  "{word} makes an API key that may {string}",
+  async ({ person, world }, persona: Persona, scope: string) =>
+    tryKey(world, await person(persona), scope),
+);
+
+Then("{word} is not refused", async ({ world }, _persona: Persona) => {
+  expect(world.outcome?.refused, world.outcome?.message).toBeUndefined();
+});
 
 Then(
   "{word} is refused as not allowed",
@@ -199,9 +221,31 @@ Then(
 );
 
 Then(
-  "{word} is told a key that may manage agents covers every agent",
-  async ({ world }, _persona: Persona) => {
-    expect(world.outcome?.refused, "the key was made").toBe("BAD_REQUEST");
+  "{word} is told an agent may never hold {string}",
+  async ({ world }, _persona: Persona, scope: string) =>
+    expectTold(world, keyRefusal.agentMayNeverHold(scope)),
+);
+
+Then(
+  "{word} is told only a person signed in may use {string}",
+  async ({ world }, _persona: Persona, scope: string) =>
+    expectTold(world, keyRefusal.onlyPersonSignedIn(scope)),
+);
+
+Then(
+  "{string} is described as {string}",
+  async ({ person, world }, agent: string, description: string) => {
+    expect(world.outcome?.refused, "the change was refused").toBeUndefined();
+    const { owner, id } = world.agent(agent);
+    const described = await (await person(owner)).api.agents.get.query({ id });
+    expect(described.description).toBe(world.unique(description));
+  },
+);
+
+Then(
+  "{word} is told there is no agent called {string}",
+  async ({ world }, _persona: Persona, _agent: string) => {
+    expect(world.outcome?.refused, "the agent was found").toBe("NOT_FOUND");
   },
 );
 
@@ -229,20 +273,14 @@ Then("the file is in {string}", async ({ world }, _agent: string) => {
 });
 
 Then(
-  "the API key {string} of {word} no longer names {string}",
-  async ({ person, world }, name: string, persona: Persona, agent: string) => {
+  "the API key {string} of {word} is revoked",
+  async ({ person, world }, name: string, persona: Persona) => {
     const owner = await person(persona);
     const id = world.keys.get(name)!.id;
-    const agentId = world.agent(agent).id;
     await expect
-      .poll(async () => {
-        const held = (await owner.api.apiKeys.list.query()).find(
-          (k) => k.id === id,
-        );
-        return held?.agentIds === "*"
-          ? true
-          : !held?.agentIds.includes(agentId);
-      })
-      .toBe(true);
+      .poll(async () =>
+        (await owner.api.apiKeys.list.query()).some((k) => k.id === id),
+      )
+      .toBe(false);
   },
 );

@@ -90,7 +90,6 @@ Network and MCP requests carry no session, so a press also ends the waits of the
 ### Answering in Slack
 
 Only the owner answers in Slack: a click counts only when the clicking Slack user's link resolves to the owner and was made by signing in.
-Editors answer in the web, and their answer shows on the card.
 A click goes through the same approvals service as the web, so the first answer counts wherever it comes from.
 A button answers exactly the requests the card showed when it was drawn.
 The verdict records the owner as the decider, and its audit line names the Slack user and workspace that clicked.

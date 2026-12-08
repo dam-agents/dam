@@ -145,7 +145,8 @@ interface Setup {
       answer?: string;
       publishes?: string;
       calls?: { name: string; arguments: Record<string, unknown> };
-      shell?: string;
+      /** UNIT_BOUNDARY_DESCRIPTION: the command the agent runs on every turn; a function of the agent's own id when the command names the agent itself, since which warm agent a Given takes is known only once it takes one. */
+      shell?: string | ((self: string) => string);
       requiresNaming?: boolean;
     },
   ): Promise<void>;
@@ -814,7 +815,10 @@ export const test = base.extend<
                 }),
           ],
         ]);
-        wanted.set(mockShellEnv, shell ?? null);
+        wanted.set(
+          mockShellEnv,
+          (typeof shell === "function" ? shell(id) : shell) ?? null,
+        );
         await setAndVerifyEnv(world, owner, id, wanted);
         world.agents.set(name, { owner: persona, name: unique, id });
         world.undo.unshift(async () => {

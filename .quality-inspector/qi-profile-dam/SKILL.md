@@ -70,6 +70,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
   *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
+- **Left nav tree** — the internal feature `nav-tree`, off by default, labelled *Left nav tree* on the Internal features page.
+  On, the sidebar's Agents, Shared with me and Sessions sections give way to one tree: a group for each agent with its pinned sessions, the last sessions the person wrote in, and an "N more" line; the collapsed rail has one *Agents* flyout instead of two.
+  The journeys and helpers test the default nav, so a test leaves the switch off unless the tree is what it checks.
+  The browser keeps the last value it read for each user and uses it until the flags load, so the first page load after a change can show the old nav for a moment.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
@@ -87,9 +91,6 @@ Builds published before these accounts were added have only `qa-owner`; there an
   <agent> went on without it.*, *No answer came.
   <agent> went on without the step.* or *<owner> answered some steps.
   <agent> went on without the rest.*; after Stop it reads *The wait ended.*
-  When an editor answered in the web instead of the owner, the line names nobody: *The step was allowed.*, *The step was denied.
-  <agent> went on without it.* or *Some steps were answered.
-  <agent> went on without the rest.*
   A row of the turn card says who waits (*@person waits in the thread for your answer.*, or *A person waits in a thread for your answer.* when the card names several threads), and once nobody waits *<agent> went on without it.
   You can answer until …* or, after *Don't wait*, *@person chose not to wait.
   You can answer until …*.
@@ -100,7 +101,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Try again.*, a rule that says the opposite, *Pick an option or write an answer.*) shows as a line in the card until the card is drawn again; in the `/dam approvals` list it stays private.
   A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts one reply in each thread that held the request: *@person <owner> allowed the step that <agent> asked for.
   To try again, mention @DAM <agent> in this thread before <time>.
-  After that time, the step needs a new approval.* (no time after a rule, and no owner name when an editor allowed it); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
+  After that time, the step needs a new approval.* (no time after a rule); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
   A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
   A sub-agent's `ask_owner` question reaches the owner the same way, as a card with the options as a radio list, *Other*, a text field and *Send answer*; a Driver's network rule for a one-off sub-agent's launch is a row of the Driver's background card.
   A harness's permission prompt in a run nobody watches (Bob asks before a write into `~/.bob`, also on Auto) is a row of the agent's background card after a minute, with the call's input, *Answer by …* and a button for each option the harness offered (*Allow once*, *Always allow*, *Deny*, *Always deny*).

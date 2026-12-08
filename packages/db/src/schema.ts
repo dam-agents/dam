@@ -1297,16 +1297,23 @@ export const apiKeys = pgTable(
     name: text("name").notNull(),
     hash: text("hash").notNull(),
     scopes: text("scopes").array().notNull(),
-    agentIds: text("agent_ids").array(),
     agentId: text("agent_id"),
+    subAgentScopes: text("sub_agent_scopes").array(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedReason: text("revoked_reason"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the key the platform issues to an Agent, which holds everything its `agent` and `parentAgent` roles give, read from the role table on every call, and stores no list of its own. Only the platform's issuer sets it; a key on no Agent, or one that stores a list, never has it. */
+    holdsRoles: boolean("holds_roles").notNull().default(false),
   },
   (table) => [
+    check(
+      "api_keys_holds_roles_stores_no_list",
+      sql`NOT ${table.holdsRoles} OR (${table.agentId} IS NOT NULL AND cardinality(${table.scopes}) = 0 AND coalesce(cardinality(${table.subAgentScopes}), 0) = 0)`,
+    ),
     uniqueIndex("api_keys_hash_idx").on(table.hash),
     index("api_keys_owner_idx")
       .on(table.ownerSub)
@@ -1424,6 +1431,7 @@ export const sessionPins = pgTable(
     pinnedAt: timestamp("pinned_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    position: integer("position"),
   },
   (table) => [
     primaryKey({ columns: [table.owner, table.agentId, table.sessionId] }),
@@ -1767,6 +1775,8 @@ export const attentionRecords = pgTable(
     activityAt: timestamp("activity_at", { withTimezone: true }),
     seenAt: timestamp("seen_at", { withTimezone: true }),
     working: boolean("working").notNull().default(false),
+    failed: boolean("failed").notNull().default(false),
+    promptedAt: timestamp("prompted_at", { withTimezone: true }),
     startedBySub: text("started_by_sub"),
     startedByEmail: text("started_by_email"),
     capturedAt: timestamp("captured_at", { withTimezone: true })
@@ -1786,6 +1796,11 @@ export const attentionRecords = pgTable(
       table.sessionId,
     ),
     index("attention_records_activity_idx").on(table.activityAt),
+    index("attention_records_owner_agent_prompted_idx").on(
+      table.ownerSub,
+      table.agentId,
+      table.promptedAt,
+    ),
   ],
 );
 

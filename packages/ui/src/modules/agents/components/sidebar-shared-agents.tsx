@@ -48,7 +48,7 @@ export function SidebarSharedAgents({
   };
 
   const openFor = (agent: AgentView) => {
-    if (!holds(agent.access, "sessions"))
+    if (!holds(agent.access, "sessions:manage"))
       return () => openAgentSettings(agent.id);
     if (agent.disabled) return () => selectAgent(agent.id);
     return () => {
@@ -57,7 +57,7 @@ export function SidebarSharedAgents({
     };
   };
   const row = (agent: AgentView) => {
-    const narrows = holds(agent.access, "sessions") && !agent.disabled;
+    const narrows = holds(agent.access, "sessions:manage") && !agent.disabled;
     return (
       <SharedAgentRow
         key={agent.id}

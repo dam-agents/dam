@@ -1,6 +1,5 @@
 // TEST_OVERVIEW: the operator's list of users' own compute budgets: one page at a time, sorted by the last change or by a size where a missing field counts as the default, found by part of an email or an account id, with emails looked up for the shown page alone and each user's current reservation beside their budget. Setting a budget names a new user by email and an existing one by id, so a typo never makes a budget for nobody; each change is logged with the operator who made it. Only an operator reaches any of it.
 import { describe, expect, it, vi } from "vitest";
-import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import type {
@@ -11,6 +10,7 @@ import {
   createUserBudgetsAdmin,
   type UserBudgetStore,
 } from "../../modules/budgets/services/user-budgets-admin.js";
+import { callerContext, signedIn } from "../helpers/caller-context.js";
 
 const DEFAULTS = { cpu: "8", memory: "16Gi", storage: "100Gi" };
 
@@ -210,7 +210,7 @@ describe("operator changes to compute budgets", () => {
 });
 
 describe("compute budgets router", () => {
-  function caller(isOperator: boolean, keyId?: string) {
+  function caller(isOperator: boolean) {
     const userBudgets = {
       list: vi.fn(async () => ({
         defaults: DEFAULTS,
@@ -222,17 +222,10 @@ describe("compute budgets router", () => {
       set: vi.fn(async () => null),
       remove: vi.fn(async () => ({ removed: false })),
     };
-    const ctx = {
-      userBudgets,
-      user: {
-        sub: "u",
-        preferredUsername: "u",
-        scopes: [],
-        agentIds: "*",
-        isOperator,
-        ...(keyId ? { keyId } : {}),
-      },
-    } as unknown as ApiContext;
+    const ctx = callerContext(
+      { userBudgets },
+      signedIn("u", { operator: isOperator }),
+    );
     markTermsProven(ctx);
     return { call: appRouter.createCaller(ctx), userBudgets };
   }

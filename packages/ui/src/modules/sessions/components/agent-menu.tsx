@@ -72,12 +72,12 @@ export function AgentMenu({
   onOpenSettings: (section: SandboxSection) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const mayRename = holds(agent.access, "settings");
-  const mayAddEditors = holds(agent.access, "editors");
-  const mayDisable = holds(agent.access, "lifecycle");
-  const mayDelete = holds(agent.access, "delete");
+  const mayRename = holds(agent.access, "agents:manage");
+  const mayAddEditors = holds(agent.access, "editors:manage");
+  const mayDisable = holds(agent.access, "lifecycle:manage");
+  const mayDelete = holds(agent.access, "agents:manage");
   const management = useAgentManagement();
-  const mayBind = holds(agent.access, "channels");
+  const mayBind = holds(agent.access, "channels:manage");
   const available = useAgents().data?.availableChannels ?? {};
   const [binding, setBinding] = useState<BindMessenger | null>(null);
   const quick =

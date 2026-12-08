@@ -65,11 +65,11 @@ export function AgentUsageActions({
   const slackInstallUrl = useSlackInstallRequestUrl();
   const cliReferenceUrl = useDocsUrl("cliReference");
   const brand = getBrand();
-  const terminal = holds(agent.access, "terminal");
-  const channels = holds(agent.access, "channels");
+  const terminal = holds(agent.access, "terminal:manage");
+  const channels = holds(agent.access, "channels:manage");
 
   const chatActions: Action[] =
-    showChat && holds(agent.access, "sessions")
+    showChat && holds(agent.access, "sessions:manage")
       ? [
           {
             icon: <Chat />,

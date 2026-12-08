@@ -14,6 +14,7 @@ import type {
   SlackInstallService,
 } from "../../modules/channels/services/slack-install-service.js";
 import { configureLogger } from "../../core/logger.js";
+import { signedIn } from "../helpers/caller-context.js";
 
 /**
  * TEST_OVERVIEW: The install handshake, which is the one part of connecting a
@@ -58,12 +59,7 @@ function harness(opts?: { roles?: string[]; enterpriseId?: string }) {
   const routes = new Hono<{ Variables: ApiVariables }>()
     .use("*", async (c, next) => {
       c.set("roles", opts?.roles ?? [INSTALLER_ROLE]);
-      c.set("user", {
-        sub: OPERATOR,
-        preferredUsername: "operator",
-        scopes: [],
-        agentIds: "*",
-      });
+      c.set("caller", signedIn(OPERATOR));
       await next();
     })
     .route(

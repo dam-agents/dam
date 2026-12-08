@@ -1,13 +1,11 @@
 import { z } from "zod";
 import { t } from "../../trpc.js";
 import {
-  agentPermission,
-  agentTarget,
-  manageAgentsProcedure,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+  onAgents,
+  onAgent,
+  agentRef,
+  onAccount,
+} from "../../access-procedures.js";
 import {
   sessionChoiceReferencesSchema,
   sessionPairSchema,
@@ -35,40 +33,45 @@ export const slackDmAgentInputSchema = z.object({
 });
 
 export const channelsRouter = t.router({
-  available: readBoundAgentProcedure.query(({ ctx }) => ctx.channels.available),
+  available: onAgents({ permission: "platform:read" }).query(
+    ({ ctx }) => ctx.channels.available,
+  ),
 
-  setChoice: manageAgentsProcedure
-    .input(channelChoiceInputSchema)
-    .use(agentPermission("settings", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => ctx.channels.setChoice(input)),
+  setChoice: onAgent({
+    permission: "harnessConfig:manage",
+    input: channelChoiceInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) => ctx.channels.setChoice(input)),
 
-  telegramBot: readBoundAgentProcedure.query(({ ctx }) => {
+  telegramBot: onAgents({ permission: "platform:read" }).query(({ ctx }) => {
     const username = ctx.channels.telegramBotUsername();
     return username ? { username } : null;
   }),
 
-  slackChannelChoices: readOwnerProcedure
-    .use(requireWildcardBinding)
-    .query(({ ctx }) => ctx.channels.slackChannelChoices()),
-
-  slackDmStatus: readOwnerProcedure.query(({ ctx }) =>
-    ctx.channels.slackDm.status(),
+  slackChannelChoices: onAccount({ permission: "channelLinks:read" }).query(
+    ({ ctx }) => ctx.channels.slackChannelChoices(),
   ),
 
-  slackDmConnect: manageAgentsProcedure
-    .input(slackDmAgentInputSchema)
-    .use(agentPermission("channels", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.channels.slackDm.connect({
-        agentId: input.agentId,
-        ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
-      }),
-    ),
+  slackDmStatus: onAccount({ permission: "channelLinks:read" }).query(
+    ({ ctx }) => ctx.channels.slackDm.status(),
+  ),
 
-  slackDmDisconnect: manageAgentsProcedure
-    .input(slackDmAgentInputSchema)
-    .use(agentPermission("channels", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.channels.slackDm.disconnect({ agentId: input.agentId }),
-    ),
+  slackDmConnect: onAgent({
+    permission: "channels:manage",
+    input: slackDmAgentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.channels.slackDm.connect({
+      agentId: input.agentId,
+      ...(input.purpose === undefined ? {} : { purpose: input.purpose }),
+    }),
+  ),
+
+  slackDmDisconnect: onAgent({
+    permission: "channels:manage",
+    input: slackDmAgentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.channels.slackDm.disconnect({ agentId: input.agentId }),
+  ),
 });

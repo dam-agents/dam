@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: An agent's Channels page offers what it can act on. With no channel, it shows no Whispers card and no model for channel turns, since runs follow the agent's own model; one Slack channel brings both, the switch under the channel list. A Telegram-only agent gets the model picker and no Slack whisper switch.
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import type { AgentView } from "../../types.js";
 
 vi.stubGlobal("window", new EventTarget());
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 const state = vi.hoisted(() => ({
   channels: [] as { type: string; slackChannelId: string }[],

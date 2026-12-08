@@ -109,6 +109,14 @@ export function notifyingSessionMetadataStore(
       store.finishRun(sessionId);
       changes.notify();
     },
+    markFailed(sessionId) {
+      store.markFailed(sessionId);
+      changes.notify();
+    },
+    clearFailed(sessionId) {
+      store.clearFailed(sessionId);
+      changes.notify();
+    },
     recordSender(sessionId, entry) {
       store.recordSender(sessionId, entry);
       changes.notify();

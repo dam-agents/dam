@@ -21,6 +21,7 @@ import {
 } from "../../modules/environments/gate/bearer.js";
 import { createEnvironmentGate } from "../../modules/environments/gate/environment-gate.js";
 import { createEnvironmentSignIn } from "../../modules/environments/services/environment-signin.js";
+import { roleOpensFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
 const ISSUER = "http://keycloak.test/realms/platform";
@@ -114,7 +115,7 @@ async function world(
     repo: { getByHost: async (h) => (h === record.host ? record : null) },
     agentMembers: async () => [],
     environmentMembers: async () => lists.members,
-    editorsOf: async () => [],
+    roleOpens: roleOpensFor(OWNER),
     memberAgents: async () => [],
     agentOfKey: async () => null,
     recordAgentVisit: async () => {},

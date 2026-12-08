@@ -1,9 +1,5 @@
 // TEST_OVERVIEW: The command palette lists, for what the app holds now, the pages, settings tabs, approvals and each agent's sessions, configuration sections and management tasks, each named "agent <name>: …" and allowed by the person's permissions on that agent; it leaves out a command that would go where the person already is.
-import {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
-  SessionMode,
-} from "api-server-api";
+import { type Permission, ROLES, SessionMode } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildCommands } from "../../modules/command-palette/lib/commands.js";
@@ -22,11 +18,11 @@ const owned = (id: string, name: string, over: Partial<AgentView> = {}) =>
     overBudget: false,
     requireConnectionAddress: true,
     webSearchControl: false,
-    access: { role: "owner", editors: [], permissions: [...AGENT_PERMISSIONS] },
+    access: { role: "owner", editors: [], permissions: [...ROLES.owner] },
     ...over,
   }) as unknown as AgentView;
 
-const shared = (id: string, name: string, permissions: AgentPermission[]) =>
+const shared = (id: string, name: string, permissions: Permission[]) =>
   owned(id, name, {
     access: { role: "editor", ownerEmail: "o@x", editors: [], permissions },
   });
@@ -156,7 +152,10 @@ describe("agent commands", () => {
 
   // TEST_SCENARIO: an editor who may not delete, restart or open sessions sees none of those, sees no locked section, and may leave the agent.
   it("follows the person's permissions on a shared agent", () => {
-    const carol = shared("carol", "Carol", ["view", "connections"]);
+    const carol = shared("carol", "Carol", [
+      "agents:read",
+      "connections:manage",
+    ]);
     const names = titles(input({ agents: [carol], ownAgents: [] }));
     const carols = names.filter((n) => n.startsWith("agent Carol: "));
     expect(carols).toEqual([

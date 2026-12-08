@@ -3,11 +3,17 @@ import type { SessionPinKey } from "api-server-api";
 
 export interface StoredSessionPin extends SessionPinKey {
   pinnedAt: Date;
+  position: number | null;
 }
 
 export interface SessionPinsRepository {
   listForOwner(owner: string): Promise<StoredSessionPin[]>;
-  insert(owner: string, key: SessionPinKey): Promise<void>;
+  insert(owner: string, key: SessionPinKey, position: number): Promise<void>;
+  setPositions(
+    owner: string,
+    agentId: string,
+    sessionIds: readonly string[],
+  ): Promise<void>;
   countForOwner(owner: string): Promise<number>;
   delete(owner: string, key: SessionPinKey): Promise<void>;
   listPinnedSessionKeys(): Promise<Set<string>>;
@@ -22,17 +28,40 @@ export function createSessionPinsRepository(db: Db): SessionPinsRepository {
           agentId: sessionPins.agentId,
           sessionId: sessionPins.sessionId,
           pinnedAt: sessionPins.pinnedAt,
+          position: sessionPins.position,
         })
         .from(sessionPins)
         .where(eq(sessionPins.owner, owner))
         .orderBy(desc(sessionPins.pinnedAt));
     },
 
-    async insert(owner, key) {
+    async insert(owner, key, position) {
       await db
         .insert(sessionPins)
-        .values({ owner, agentId: key.agentId, sessionId: key.sessionId })
+        .values({
+          owner,
+          agentId: key.agentId,
+          sessionId: key.sessionId,
+          position,
+        })
         .onConflictDoNothing();
+    },
+
+    async setPositions(owner, agentId, sessionIds) {
+      await db.transaction(async (tx) => {
+        for (const [position, sessionId] of sessionIds.entries()) {
+          await tx
+            .update(sessionPins)
+            .set({ position })
+            .where(
+              and(
+                eq(sessionPins.owner, owner),
+                eq(sessionPins.agentId, agentId),
+                eq(sessionPins.sessionId, sessionId),
+              ),
+            );
+        }
+      });
     },
 
     async countForOwner(owner) {

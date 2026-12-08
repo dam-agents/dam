@@ -3,8 +3,6 @@ import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
 
-export const AGENT_KEY_SCOPES = ["agents:read"] as const;
-
 export type AgentKeyRefusal = "not-owned";
 
 export interface IssuedAgentKey {
@@ -16,9 +14,9 @@ export interface IssuedAgentKey {
  * UNIT_BOUNDARY_DESCRIPTION: Issues and revokes the API keys that belong to an
  * Agent. Only the platform calls it, when a scoped grant of the platform
  * Connection needs its derived credential; nothing a person or a key can call
- * reaches it, so no key is ever made on an Agent's behalf by hand. A key is
- * bound to its Agent alone, and the admission of every request refuses a key
- * that belongs to an Agent, so the scope it carries opens nothing.
+ * reaches it. The key proves its Agent and stores no list: it is marked as
+ * holding everything its `agent` and `parentAgent` roles give, read from the
+ * role table on every call. This is the only place a key is so marked.
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;
@@ -43,10 +41,11 @@ export function createAgentKeyIssuer(deps: {
         ownerSub,
         name,
         hash,
-        scopes: [...AGENT_KEY_SCOPES],
-        agentIds: [agentId],
+        scopes: [],
         agentId,
+        subAgentScopes: [],
         expiresAt: null,
+        holdsRoles: true,
       });
       emit({
         type: EventType.ApiKeyChanged,

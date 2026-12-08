@@ -90,6 +90,10 @@ function toRow(
     activityAt: toDate(session.updatedAt),
     seenAt: toDate(session.seenAt),
     working: session.running,
+    failed: session.failed ?? false,
+    promptedAt: toDate(
+      session.lastPrompts?.find((prompt) => prompt.sub === ownerSub)?.at,
+    ),
     startedBySub: session.startedBy?.sub ?? null,
     startedByEmail: session.startedBy?.email ?? null,
   };

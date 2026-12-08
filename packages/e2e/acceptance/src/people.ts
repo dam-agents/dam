@@ -26,6 +26,20 @@ export interface Person {
   acceptedTerms: boolean;
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: the email in a person's access token, by which an owner names them an Agent Editor. An Editor List matches only a verified email, so a token whose email is missing or not verified fails here and says so, instead of later as an agent that was never shared. */
+export async function emailOf(person: Person): Promise<string> {
+  const claims = JSON.parse(
+    Buffer.from((await person.token()).split(".")[1], "base64url").toString(
+      "utf8",
+    ),
+  ) as { email?: unknown; email_verified?: unknown };
+  if (typeof claims.email !== "string" || claims.email_verified !== true)
+    throw new Error(
+      `${person.account.username} signs in with no verified email (email ${String(claims.email)}, email_verified ${String(claims.email_verified)}): an Agent Editor matches only a verified one`,
+    );
+  return claims.email.trim().toLowerCase();
+}
+
 function accountOf(persona: Persona, slot: number): Account {
   if (slot >= accountSlots)
     throw new Error(
@@ -37,6 +51,16 @@ function accountOf(persona: Persona, slot: number): Account {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: deletes one of the persona's Agents, or finds it gone already: one the previous worker's cleanup was still removing is not found by the time its turn comes, and that is what the cleanup wants. Any other failure still fails. */
+async function deleteUnlessGone(api: ApiClient, id: string): Promise<void> {
+  try {
+    await api.agents.delete.mutate({ id });
+  } catch (error) {
+    const code = (error as { data?: { code?: string } }).data?.code;
+    if (code !== "NOT_FOUND") throw error;
+  }
+}
+
 async function leaveNoAssistant(api: ApiClient): Promise<void> {
   const deadline = Date.now() + 60_000;
   let state = await api.assistants.state.query();
@@ -44,7 +68,7 @@ async function leaveNoAssistant(api: ApiClient): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     state = await api.assistants.state.query();
   }
-  if (state !== null) await api.agents.delete.mutate({ id: state.agentId });
+  if (state !== null) await deleteUnlessGone(api, state.agentId);
 }
 
 function warmPrefix(persona: Persona): string {
@@ -83,8 +107,7 @@ export async function preparePerson(
   const isWarm = (description: string | undefined) =>
     description?.startsWith(warmPrefix(persona)) ?? false;
   for (const agent of await api.agents.list.query())
-    if (!isWarm(agent.description))
-      await api.agents.delete.mutate({ id: agent.id });
+    if (!isWarm(agent.description)) await deleteUnlessGone(api, agent.id);
   await expect
     .poll(
       async () =>

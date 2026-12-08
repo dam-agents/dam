@@ -38,7 +38,7 @@ Deny once or the end of the window drops the message, and the text leaves the Ap
 The Agent cannot edit, react to or reply under such a post.
 
 Only plain text can wait; a post with a file or blocks is refused.
-An Agent holds at most ten such Approvals, and answering one needs the `channels` Agent Permission.
+An Agent holds at most ten such Approvals, and answering one needs `approvals:manage` on the Agent ([access](access.md)).
 A conversation the bot is not in is refused outright.
 
 ### A failed post never lands somewhere else

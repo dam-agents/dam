@@ -1,6 +1,8 @@
 import { t } from "../../trpc.js";
-import { browserOnlyProcedure } from "../../auth-procedures.js";
+import { onAccount } from "../../access-procedures.js";
 
 export const ownerActivityRouter = t.router({
-  touch: browserOnlyProcedure.mutation(({ ctx }) => ctx.ownerActivity.touch()),
+  touch: onAccount({ permission: "preferences:manage" }).mutation(({ ctx }) =>
+    ctx.ownerActivity.touch(),
+  ),
 });
