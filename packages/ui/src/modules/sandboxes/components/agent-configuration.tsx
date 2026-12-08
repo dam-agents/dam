@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 
 import type { AgentView } from "../../../types.js";
 import { ChatFormSettings } from "../../a2ui/components/chat-form-settings.js";
+import { AgentPolicySection } from "../../agent-policy/components/agent-policy-section.js";
 import { EnvTab } from "../../agents/components/configure-agent/env-tab.js";
 import { SubAgentParentNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { holds, isLockedSection } from "../../agents/lib/agent-permissions.js";
@@ -176,6 +177,7 @@ function SectionBody({
     .with("setup", () => (
       <>
         <AgentDescriptionSection agent={agent} />
+        <AgentPolicySection agent={agent} />
         <SentryCard agent={agent} />
         {holds(agent.access, "sessions:manage") && (
           <AgentUsageActions agent={agent} />

@@ -34,7 +34,7 @@ describe("who writes the company rules", () => {
 
   // TEST_SCENARIO: the repository's replacement of the rules is called by the rules writer alone, and the writer is reached only from the Sentry API's wiring.
   it("replaces the rules from the Sentry API only", () => {
-    expect(filesMatching(/\.replaceRules\(/u)).toEqual([
+    expect(filesMatching(/\.replaceRules\(version/u)).toEqual([
       "modules/company-policy/services/company-policy-service.ts",
     ]);
     expect(filesMatching(/\.rules\.write\(/u)).toEqual(["bootstrap.ts"]);

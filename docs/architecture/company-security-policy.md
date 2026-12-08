@@ -81,11 +81,32 @@ The check is against the company rule, not against the rule before.
 No owner rule loosens a company rule, because a company rule is a condition on the person's realm roles, not a mode.
 The strictest verdict wins across sources.
 
+## The agent policy
+
+Each Agent has a **policy** of its own, which its owner writes in plain language in the Agent's General settings, under its description, on an install with Sentry.
+Only the owner changes it; an editor sees the text and its rules read-only.
+Each save replaces the text and counts up the Agent's version, from 1 at the first save.
+Each save goes to the security log with the Agent, the version and the text's length, never the text.
+Deleting the Agent deletes its policy and its rules.
+
+Sentry reads each new version through the Sentry API and splits it into **agent policy rules**, scoped to that Agent, as it splits the company policy.
+`GET /internal/sentry/agents/{agentId}/policy` answers `{ agentId, text, version, rulesVersion, rules }`, text "" and version 0 before the owner saves one.
+An Agent the install does not hold is 404, and one with Sentry off is 409 `sentry-off`.
+`PUT /internal/sentry/agents/{agentId}/policy-rules` takes `{ version, rules: [{ text, kind, operations, roles }] }` and replaces that Agent's rules, and no other Agent's.
+It answers 200 `{ version, written }`, 409 `stale-version` when the Agent's policy is at another version, 404 for an Agent the install does not hold, and 400 for anything else it cannot take.
+A rule is the policy's clause, verbatim, its kind, `grant` or `restrict`, the operations it covers and the realm roles it names, at least one.
+Each operation is an MCP host, a tool, and one of its operations or null for every one; none covers every call of the Agent.
+An agent policy names no other Agent, so a rule has no Agents of its own.
+A data rule, a rule without a kind or a role, and an operation none of the Agent's MCP Connections reads are refused.
+Until Sentry writes a new version's rules, the earlier version's still decide, and the Agent's settings say so.
+The rules are stored beside the company rules and are read-only everywhere: only the policy's text changes them.
+
 ## Guarantees
 
 - The Sentry API refuses every request without the install's service token, and no ingress routes to its port.
 - Company rules are written by Sentry alone, through the Sentry API, for the policy version an Operator saved, and nobody edits one in the app.
 - No owner rule loosens a company rule.
+- An Agent's policy is changed by its owner alone, every save is written to the security log, and its rules are written by Sentry alone, through the Sentry API, for the version the owner saved.
 
 ## Related
 

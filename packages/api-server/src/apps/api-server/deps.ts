@@ -2,6 +2,7 @@ import type { CompanyRulesReader, FeaturedKitAddress } from "api-server-api";
 import type { RestrictedEgress } from "../../modules/egress-rules/compose.js";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type { CompanyPolicyForOperator } from "../../modules/company-policy/index.js";
+import type { AgentPolicyForUser } from "../../modules/agent-policy/index.js";
 import type { ActingFor } from "../../modules/tool-policy/domain/acting-for.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
@@ -135,6 +136,9 @@ export interface ApiServerDeps {
   companyPolicy: {
     forOperator: CompanyPolicyForOperator;
     forAgent: CompanyRulesReader;
+  };
+  agentPolicy: {
+    forUser: AgentPolicyForUser;
   };
   /* UNIT_BOUNDARY_DESCRIPTION: tells the tool-access policy's sync that something its data holds changed outside the Connections module, such as an Agent's Sentry switch. */
   toolPolicyChanged: () => void;

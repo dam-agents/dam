@@ -23,6 +23,14 @@ function world() {
         throw new Error("not written here");
       },
     },
+    agentPolicy: {
+      read: async () => {
+        throw new Error("not read here");
+      },
+      write: async () => {
+        throw new Error("not written here");
+      },
+    },
   });
   const get = (agentId: string, token: string | null = TOKEN) =>
     app.request(`/internal/sentry/agents/${agentId}/tool-rules`, {

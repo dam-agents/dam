@@ -5,6 +5,7 @@ import { apiKeysRouter } from "./modules/api-keys/router.js";
 import { artifactLibraryRouter } from "./modules/artifact-library/router.js";
 import { budgetsRouter } from "./modules/budgets/router.js";
 import { loginTestimonialsRouter } from "./modules/login-testimonials/router.js";
+import { agentPolicyRouter } from "./modules/agent-policy/router.js";
 import { companyPolicyRouter } from "./modules/company-policy/router.js";
 import { attentionRouter } from "./modules/attention/router.js";
 import { costReviewsRouter } from "./modules/cost-reviews/router.js";
@@ -84,6 +85,7 @@ export const appRouter = t.router({
   operator: operatorRouter,
   loginTestimonials: loginTestimonialsRouter,
   companyPolicy: companyPolicyRouter,
+  agentPolicy: agentPolicyRouter,
   spend: spendRouter,
   providerStatus: providerStatusRouter,
   events: eventsRouter,

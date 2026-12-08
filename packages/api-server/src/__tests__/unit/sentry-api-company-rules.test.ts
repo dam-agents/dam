@@ -41,6 +41,10 @@ function world() {
       read: () => companyPolicyOf({ repo, agentNames }),
       write: (version, written) => rules.write(version, written),
     },
+    agentPolicy: {
+      read: () => Promise.reject(new Error("not in this test")),
+      write: () => Promise.reject(new Error("not in this test")),
+    },
   });
   const headers = (token: string | null) => ({
     "content-type": "application/json",

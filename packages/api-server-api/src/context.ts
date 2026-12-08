@@ -11,6 +11,7 @@ import type {
   CompanyPolicyService,
   CompanyRulesReader,
 } from "./modules/company-policy/types.js";
+import type { AgentPolicyService } from "./modules/agent-policy/types.js";
 import type { ArtifactLibraryService } from "./modules/artifact-library/types.js";
 import type {
   BudgetsService,
@@ -128,6 +129,7 @@ export interface ApiContext {
   loginTestimonials: LoginTestimonialsService;
   companyPolicy: CompanyPolicyService;
   companyRules: CompanyRulesReader;
+  agentPolicy: AgentPolicyService;
   spend: SpendService;
   spendCeilings: SpendCeilingsService;
   providerStatus: ProviderStatusService;

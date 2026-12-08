@@ -176,6 +176,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     userBudgetsForOperator,
     loginTestimonials,
     companyPolicy,
+    agentPolicy,
     toolPolicyChanged,
     providerStatus,
     outageAlerts,
@@ -925,6 +926,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         email: signedInEmailOf(caller),
       }),
       companyRules: companyPolicy.forAgent,
+      agentPolicy: agentPolicy.forUser({
+        sub: actor,
+        email: signedInEmailOf(caller),
+      }),
       providerStatus,
       caller,
       access,

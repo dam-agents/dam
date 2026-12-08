@@ -222,6 +222,22 @@ export type {
   CompanyRulesForAgent,
   CompanyRulesReader,
 } from "./modules/company-policy/types.js";
+export {
+  AGENT_POLICY_MAX_CHARS,
+  agentPolicyRuleInputSchema,
+  agentPolicyRulesWriteSchema,
+  agentPolicySaveInputSchema,
+  agentPolicySchema,
+  policyRuleKindSchema,
+} from "./modules/agent-policy/schemas.js";
+export type {
+  AgentPolicy,
+  AgentPolicyRule,
+  AgentPolicyRuleInput,
+  AgentPolicySaveInput,
+  AgentPolicyService,
+  PolicyRuleKind,
+} from "./modules/agent-policy/types.js";
 export type {
   ProviderOutage,
   ProviderOutageReason,

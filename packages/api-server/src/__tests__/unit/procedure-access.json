@@ -111,6 +111,8 @@
   "channels.telegramBot": "query platform:read on agents",
   "chatForms.preferences": "query chatForms:read on agent",
   "chatForms.setPreferences": "mutation chatForms:manage on agent",
+  "agentPolicy.get": "query agents:read on agent",
+  "agentPolicy.save": "mutation credentials:manage on agent",
   "companyPolicy.forAgent": "query agents:read on agent",
   "companyPolicy.get": "query install:manage on install",
   "companyPolicy.save": "mutation install:manage on install",
