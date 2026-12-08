@@ -1,4 +1,4 @@
-import { Information, Locked } from "@carbon/icons-react";
+import { Locked } from "@carbon/icons-react";
 import type { ToolRule } from "api-server-api";
 import { match } from "ts-pattern";
 
@@ -344,7 +344,7 @@ function SourceAndEffect({
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation with a rule of its own and no company rule that matters, a small info button named "Why this rule", whose tooltip, on hover and on focus, is where the rule comes from ("Agent description · “<its words>”", "Your setting · last changed …") and, in bold, what is in effect ("In effect: blocked by this agent's description", "In effect: asked the first time by your setting"). `testId` is the button's; the tooltip's text takes `<testId>-tooltip`.
+// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation with a rule of its own and no company rule that matters, a small lock, as on a row a company rule covers, named "Why this rule" so a screen reader tells it from the company's,, whose tooltip, on hover and on focus, is where the rule comes from ("Agent description · “<its words>”", "Your setting · last changed …") and, in bold, what is in effect ("In effect: blocked by this agent's description", "In effect: asked the first time by your setting"). `testId` is the button's; the tooltip's text takes `<testId>-tooltip`.
 export function WhyRuleIcon({
   rule,
   source,
@@ -368,7 +368,7 @@ export function WhyRuleIcon({
         className="inline-flex cursor-help items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         data-testid={testId}
       >
-        <Information size={12} aria-hidden />
+        <Locked size={12} aria-hidden />
       </button>
     </Tooltip>
   );

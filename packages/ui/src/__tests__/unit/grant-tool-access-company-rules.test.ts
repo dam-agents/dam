@@ -621,7 +621,7 @@ describe("what the In effect line names", () => {
     roles: ["tester"],
   });
 
-  // TEST_SCENARIO: qa-signoff. The company policy lets developers and testers relabel issues, and only testers close them, and the whole Agent is for testers; the Agent's description blocks the label operation. Nobody gets through label anyway, so its row shows no lock and no company line, and its control is plainly "issue_write label"; its info button "Why this rule" says it is blocked by the description, quoting its words, which the row itself never shows. The allowed close operation keeps only its lock, quoting only the rules that cover it, each sentence once.
+  // TEST_SCENARIO: qa-signoff. The company policy lets developers and testers relabel issues, and only testers close them, and the whole Agent is for testers; the Agent's description blocks the label operation. Nobody gets through label anyway, so its row shows no lock and no company line, and its control is plainly "issue_write label"; its lock, the same as the company's but named "Why this rule", says it is blocked by the description, quoting its words, which the row itself never shows. The allowed close operation keeps only its lock, quoting only the rules that cover it, each sentence once.
   it("mentions no company rule on a blocked row", () => {
     world.rules = {
       version: 4,
@@ -684,6 +684,11 @@ describe("what the In effect line names", () => {
     );
     expect(byTestId(`${label}-why`)!.getAttribute("aria-label")).toBe(
       "Why this rule",
+    );
+    expect(byTestId(`${label}-why`)!.querySelector("svg")!.innerHTML).toBe(
+      byTestId("tool-operation-issue_write-close-company")!.querySelector(
+        "svg",
+      )!.innerHTML,
     );
     const why = byTestId(`${label}-why-tooltip`)!;
     expect([...why.children].map((line) => line.textContent)).toEqual([
@@ -811,7 +816,7 @@ describe("what the In effect line names", () => {
 });
 
 describe("why a row has its rule", () => {
-  // TEST_SCENARIO: no company rule covers the Agent. add_issue_comment has the viewer's own Ask once: its info button says "In effect: asked the first time by your setting". issue_write follows the Default, so it has no info button and no lock.
+  // TEST_SCENARIO: no company rule covers the Agent. add_issue_comment has the viewer's own Ask once: its lock, named "Why this rule", says "In effect: asked the first time by your setting". issue_write follows the Default, so it has no info button and no lock.
   it("explains a person's rule, and not a Default row", () => {
     world.rules = { version: 4, agentWide: [], tools: [] };
     open({ ...ACCESS, overrides: { add_issue_comment: "ask_once" } }, [
