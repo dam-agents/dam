@@ -223,6 +223,7 @@ export {
 export { listedAgents, toAgentView } from "./modules/agents/view.js";
 export { editorEmailOf } from "./modules/agents/editor-email.js";
 export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
+export * from "./modules/access/index.js";
 export {
   AGENT_PERMISSIONS,
   type AgentPermission,
