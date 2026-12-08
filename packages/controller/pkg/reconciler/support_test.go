@@ -3,9 +3,8 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -178,85 +177,59 @@ func newFakeMetadata(client *fake.Clientset, dyn *dynfake.FakeDynamicClient) *me
 	metav1.AddMetaToScheme(scheme)
 	mc := metadatafake.NewSimpleMetadataClient(scheme)
 
-	lookup := func(gvr schema.GroupVersionResource) (k8stesting.ObjectTracker, schema.GroupVersionKind, bool) {
+	lookup := func(gvr schema.GroupVersionResource) (k8stesting.ObjectTracker, schema.GroupVersionKind, error) {
 		switch gvr {
 		case secretsGVR:
-			if client == nil {
-				return nil, schema.GroupVersionKind{}, false
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Secret"), nil
 			}
-			return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Secret"), true
 		case servicesGVR:
-			if client == nil {
-				return nil, schema.GroupVersionKind{}, false
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Service"), nil
 			}
-			return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Service"), true
 		case pvcsGVR:
-			if client == nil {
-				return nil, schema.GroupVersionKind{}, false
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"), nil
 			}
-			return client.Tracker(), corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"), true
 		case networkPoliciesGVR:
-			if client == nil {
-				return nil, schema.GroupVersionKind{}, false
+			if client != nil {
+				return client.Tracker(), networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"), nil
 			}
-			return client.Tracker(), networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"), true
 		case certificateGVR:
-			if dyn == nil {
-				return nil, schema.GroupVersionKind{}, false
+			if dyn != nil {
+				return dyn.Tracker(), certificateGVR.GroupVersion().WithKind("Certificate"), nil
 			}
-			return dyn.Tracker(), certificateGVR.GroupVersion().WithKind("Certificate"), true
 		}
-		return nil, schema.GroupVersionKind{}, false
+		return nil, schema.GroupVersionKind{}, fmt.Errorf("fake metadata: unsupported resource %v", gvr)
 	}
 
-	toPartial := func(obj runtime.Object, gvk schema.GroupVersionKind) (*metav1.PartialObjectMetadata, error) {
+	toPartial := func(obj runtime.Object) (*metav1.PartialObjectMetadata, error) {
 		acc, err := apimeta.Accessor(obj)
 		if err != nil {
 			return nil, err
 		}
-		var deletionTimestamp *metav1.Time
-		if ts := acc.GetDeletionTimestamp(); ts != nil {
-			cp := *ts
-			deletionTimestamp = &cp
-		}
-		return &metav1.PartialObjectMetadata{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: gvk.GroupVersion().String(),
-				Kind:       gvk.Kind,
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              acc.GetName(),
-				Namespace:         acc.GetNamespace(),
-				UID:               acc.GetUID(),
-				ResourceVersion:   acc.GetResourceVersion(),
-				Labels:            maps.Clone(acc.GetLabels()),
-				Annotations:       maps.Clone(acc.GetAnnotations()),
-				DeletionTimestamp: deletionTimestamp,
-				Finalizers:        slices.Clone(acc.GetFinalizers()),
-				OwnerReferences:   slices.Clone(acc.GetOwnerReferences()),
-			},
-		}, nil
+		return apimeta.AsPartialObjectMetadata(acc).DeepCopy(), nil
 	}
 
 	mc.PrependReactor("get", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		get := action.(k8stesting.GetAction)
-		tracker, gvk, ok := lookup(get.GetResource())
-		if !ok {
-			return false, nil, nil
+		tracker, _, err := lookup(get.GetResource())
+		if err != nil {
+			return true, nil, err
 		}
 		obj, err := tracker.Get(get.GetResource(), get.GetNamespace(), get.GetName())
 		if err != nil {
 			return true, nil, err
 		}
-		meta, err := toPartial(obj, gvk)
+		meta, err := toPartial(obj)
 		return true, meta, err
 	})
 
 	mc.PrependReactor("list", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		listAction := action.(k8stesting.ListAction)
-		tracker, gvk, ok := lookup(listAction.GetResource())
-		if !ok {
-			return false, nil, nil
+		tracker, gvk, err := lookup(listAction.GetResource())
+		if err != nil {
+			return true, nil, err
 		}
 		raw, err := tracker.List(listAction.GetResource(), gvk, listAction.GetNamespace())
 		if err != nil {
@@ -270,7 +243,7 @@ func newFakeMetadata(client *fake.Clientset, dyn *dynfake.FakeDynamicClient) *me
 					return nil
 				}
 			}
-			m, err := toPartial(item, gvk)
+			m, err := toPartial(item)
 			if err != nil {
 				return err
 			}
