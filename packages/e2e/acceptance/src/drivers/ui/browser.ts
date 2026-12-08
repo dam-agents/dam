@@ -79,6 +79,14 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
       await expect(
         page.getByLabel("Address in the agent's browser"),
       ).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByTestId("command-palette-input").fill("toggle browser");
+      await expect(
+        page
+          .getByTestId("command-palette-item")
+          .filter({ hasText: "toggle browser" }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
     },
     async expectTabs(person, agentName, count) {
       const page = await panelOf(person, agentName);
@@ -116,12 +124,11 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
     async close(person, agentName, title) {
       const page = await panelOf(person, agentName);
       if (title === undefined) {
-        const front = tabs(page).and(page.locator('[aria-selected="true"]'));
+        const front = page
+          .getByTestId("browser-tabs")
+          .locator("[data-tab-id][data-active]");
         await front.hover();
-        await page
-          .getByRole("button", { name: /^Close tab / })
-          .first()
-          .click();
+        await front.getByRole("button", { name: /^Close tab / }).click();
         return;
       }
       await page

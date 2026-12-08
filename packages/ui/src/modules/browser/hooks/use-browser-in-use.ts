@@ -16,7 +16,8 @@ const codeOf = (error: unknown) =>
  * while its runtime reports a page open in it, from any chat. Until the first
  * answer it is not listed, so the item never shows and then goes; the last
  * answer for the same Agent stands while the report reconnects, so it does not
- * blink. A runtime too old to report it answers NOT_FOUND and keeps the item
+ * blink. While the Agent cannot be reached, as when it sleeps and its
+ * browser with it, nothing is listed. A runtime too old to report it answers NOT_FOUND and keeps the item
  * listed, as before the report existed; one that refuses the browser leaves it
  * out. Neither is asked again.
  */
@@ -47,5 +48,5 @@ export function useBrowserInUse(agentId: string | null, enabled: boolean) {
     );
   }, [agentId, enabled, live]);
 
-  return answer?.agentId === agentId && answer.listed;
+  return live && enabled && answer?.agentId === agentId && answer.listed;
 }

@@ -1,4 +1,4 @@
-import { Add, ChevronDown } from "@carbon/icons-react";
+import { Add } from "@carbon/icons-react";
 import type { TabState } from "agent-runtime-api";
 import {
   type KeyboardEvent,
@@ -9,16 +9,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Tooltip } from "@/components/ui/tooltip";
 
-import { tabLabel } from "../lib/tabs.js";
 import { BrowserTab } from "./browser-tab.js";
 
 interface Props {
@@ -35,8 +26,7 @@ interface Props {
  * on screen marked, each selected and closed by its target id, with the
  * new-tab button right after the last one. A tab is as wide as its title, up
  * to a readable width; tabs that do not fit scroll, keeping the active one in
- * view, and the list button at the bar's end reaches every tab once there are
- * two. Arrow keys, Home and End move
+ * view. Arrow keys, Home and End move
  * between tabs from the focused tab, as in any tab list; Delete closes the
  * focused tab and moves focus to its neighbour, and a middle click closes one
  * too.
@@ -138,32 +128,6 @@ export function BrowserTabBar({
       >
         <Add size={16} />
       </Button>
-      <div className="flex-1" />
-      {tabs.length > 1 && (
-        <DropdownMenu>
-          <Tooltip content="All tabs">
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label="All tabs">
-                <ChevronDown size={16} />
-              </Button>
-            </DropdownMenuTrigger>
-          </Tooltip>
-          <DropdownMenuContent className="max-w-80">
-            <DropdownMenuRadioGroup value={activeTab ?? ""}>
-              {tabs.map((tab) => (
-                <DropdownMenuRadioItem
-                  key={tab.id}
-                  value={tab.id}
-                  onSelect={() => onSelect(tab.id)}
-                  aria-current={tab.id === activeTab || undefined}
-                >
-                  <span className="truncate">{tabLabel(tab)}</span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
     </div>
   );
 }
