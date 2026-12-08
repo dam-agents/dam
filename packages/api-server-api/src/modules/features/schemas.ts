@@ -9,6 +9,7 @@ export const featureIdSchema = z.enum([
   "chat-network-approvals",
   "one-time-tasks",
   "security-check",
+  "nav-tree",
   "slack-owner-requests",
 ]);
 

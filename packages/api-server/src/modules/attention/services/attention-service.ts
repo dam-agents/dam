@@ -6,6 +6,7 @@ import {
   type AttentionList,
   type AttentionService,
   type AttentionSessionPage,
+  type AttentionTreeAgent,
   type CostReviewOffer,
   type DefaultModelNotice,
   type OutageAlertNotice,
@@ -21,6 +22,7 @@ import type {
   AttentionRecordRow,
   DismissalRow,
 } from "../domain/types.js";
+import { attentionTree } from "../domain/tree.js";
 import type { AttentionRepository } from "../infrastructure/attention-repository.js";
 
 const AGENT_SESSIONS_LIMIT = 50;
@@ -39,6 +41,8 @@ export function toItem(row: AttentionRecordRow): AttentionItem {
     activityAt: row.activityAt?.toISOString() ?? null,
     seenAt: row.seenAt?.toISOString() ?? null,
     working: row.working,
+    failed: row.failed,
+    promptedAt: row.promptedAt?.toISOString() ?? null,
     ...(row.startedBySub && {
       startedBy: {
         sub: row.startedBySub,
@@ -96,6 +100,8 @@ export function createAttentionService(deps: {
   ownerSub: string;
   ownsApproval: (approvalId: string) => Promise<boolean>;
   ownsAgent: (agentId: string) => Promise<boolean>;
+  ownedAgentIds: () => Promise<string[]>;
+  pinnedKeys: () => Promise<ReadonlySet<string>>;
   defaultModelNotices: () => Promise<DefaultModelNotice[]>;
   outageAlerts: () => Promise<OutageAlertNotice[]>;
   costReviews: () => Promise<CostReviewOffer[]>;
@@ -220,6 +226,19 @@ export function createAttentionService(deps: {
         AGENT_SESSIONS_LIMIT,
       );
       return records.map(toItem);
+    },
+
+    async treeForOwner(): Promise<AttentionTreeAgent[]> {
+      const [agentIds, rows, pinnedKeys] = await Promise.all([
+        deps.ownedAgentIds(),
+        deps.repo.listForOwnerTree(deps.ownerSub),
+        deps.pinnedKeys(),
+      ]);
+      return attentionTree(agentIds, rows, pinnedKeys).map((agent) => ({
+        agentId: agent.agentId,
+        recent: agent.recent.map(toItem),
+        more: agent.more,
+      }));
     },
 
     async dismiss({ items }) {

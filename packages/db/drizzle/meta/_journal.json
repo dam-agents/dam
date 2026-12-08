@@ -68,15 +68,29 @@
     {
       "idx": 9,
       "version": "7",
-      "when": 1796733324101,
-      "tag": "0009_ui_events",
+      "when": 1796734122649,
+      "tag": "0009_session_pin_position",
       "breakpoints": true
     },
     {
       "idx": 10,
       "version": "7",
-      "when": 1796733325723,
-      "tag": "0010_ui_events_views",
+      "when": 1796734123649,
+      "tag": "0010_attention_failed_prompted",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796737767571,
+      "tag": "0011_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796737768946,
+      "tag": "0012_ui_events_views",
       "breakpoints": true
     }
   ]

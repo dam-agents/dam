@@ -14,6 +14,7 @@ export interface SessionPinsModule {
     mayPin: (agentId: string) => Promise<boolean>,
   ): SessionPinsService;
   pinnedSessionKeys(): Promise<Set<string>>;
+  pinnedKeysOf(owner: string): Promise<Set<string>>;
   deleteSessions(agentId: string, sessionIds: readonly string[]): Promise<void>;
 }
 
@@ -34,6 +35,12 @@ export function composeSessionPinsModule(deps: {
         attentionItemsOf: deps.attentionItemsOf,
       }),
     pinnedSessionKeys: () => repo.listPinnedSessionKeys(),
+    pinnedKeysOf: async (owner) =>
+      new Set(
+        (await repo.listForOwner(owner)).map(
+          (pin) => `${pin.agentId}:${pin.sessionId}`,
+        ),
+      ),
     deleteSessions: (agentId, sessionIds) =>
       repo.deleteSessions(agentId, sessionIds),
   };

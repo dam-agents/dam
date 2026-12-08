@@ -47,6 +47,7 @@ const sessionMetaEntrySchema = z.object({
   runTotalMs: z.number().optional(),
   runCount: z.number().optional(),
   runStarts: z.array(z.string()).optional(),
+  failed: z.boolean().optional().catch(undefined),
   unstored: z.boolean().optional(),
   senders: z.array(platformSenderEntrySchema).optional().catch(undefined),
   starter: senderSchema.optional().catch(undefined),
@@ -77,6 +78,8 @@ export interface SessionMetadataStore {
   recordSeen(sessionId: string): void;
   startRun(sessionId: string): string | null;
   finishRun(sessionId: string): void;
+  markFailed(sessionId: string): void;
+  clearFailed(sessionId: string): void;
   runStartsOf(sessionId: string): string[];
   recordSender(sessionId: string, entry: PlatformSenderEntry): void;
   sendersOf(sessionId: string): PlatformSenderEntry[];
@@ -231,6 +234,16 @@ export function createSessionMetadataStore(
           runTotalMs: (e.runTotalMs ?? 0) + Math.max(0, elapsed),
           runCount: (e.runCount ?? 0) + 1,
         };
+      });
+    },
+    markFailed(sessionId) {
+      update(sessionId, (e) => (e.failed ? null : { ...e, failed: true }));
+    },
+    clearFailed(sessionId) {
+      update(sessionId, (e) => {
+        if (e.failed === undefined) return null;
+        const { failed: _cleared, ...rest } = e;
+        return rest;
       });
     },
     runStartsOf(sessionId) {
