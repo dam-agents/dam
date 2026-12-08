@@ -83,6 +83,26 @@ export function refusedToolCalls(
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a grant that its owner limited to some Slack channels. A tool call that is not a read of one of those channels, and any resources or prompts request, is refused under the limit: the text says the platform's gateway refused it, names the Connection, says that only the channels its owner picked are readable, names each refused tool or method, and says who can change the channels and where.
+export function channelLimitRefusal(
+  limit: ToolAccessLimit,
+  input: {
+    refused: readonly string[];
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const refused =
+    input.refused.length === 1
+      ? `"${shown(input.refused[0]!)}" is`
+      : `${toolList(input.refused)} are`;
+  const unsent = input.batch
+    ? " No request of this batch was sent."
+    : " So it was not sent.";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the Connection "${limit.connectionName}" lets this agent read only the Slack channels its owner picked, and ${refused} not a read of one of those channels.${unsent} Only the owner can change the channels, signed in, in this agent's Connections.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a batch that holds a call of a tool that needs approval for this agent. The gateway holds one call at a time, as one approval, so it sends no part of the batch and asks the agent to send each call in a request of its own. It answers every request of the batch, in the same shape as a refusal of a blocked tool.
 export function batchedToolCalls(
   limit: ToolAccessLimit,

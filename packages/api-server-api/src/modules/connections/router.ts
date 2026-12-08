@@ -5,11 +5,13 @@ import { hiddenHarnessesFor } from "../features/modes.js";
 import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
 import {
   connectionCreateInputSchema,
+  connectionListSlackChannelsInputSchema,
   connectionDiscoverMcpInputSchema,
   connectionProbeClusterCaInputSchema,
   connectionProbeGitHubAppInputSchema,
   connectionProbeGitHubAppForConnectionInputSchema,
   connectionProbeGitHubUserTokenInputSchema,
+  connectionSetGrantChannelsInputSchema,
   connectionSetGrantScopeInputSchema,
   connectionSetGrantToolAccessInputSchema,
   connectionSetToolModeInputSchema,
@@ -161,6 +163,14 @@ export const connectionsRouter = t.router({
   setGrantScope: onAccount({ permission: "grantScopes:manage" })
     .input(connectionSetGrantScopeInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setGrantScope(input)),
+
+  setGrantChannels: onAccount({ permission: "grantScopes:manage" })
+    .input(connectionSetGrantChannelsInputSchema)
+    .mutation(({ ctx, input }) => ctx.connections.setGrantChannels(input)),
+
+  listSlackChannels: onAccount({ permission: "grantScopes:manage" })
+    .input(connectionListSlackChannelsInputSchema)
+    .query(({ ctx, input }) => ctx.connections.listSlackChannels(input)),
 
   refreshTools: onAccount({ permission: "credentials:manage" })
     .input(connectionIdInputSchema)

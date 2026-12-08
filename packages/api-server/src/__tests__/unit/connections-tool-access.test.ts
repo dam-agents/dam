@@ -345,15 +345,17 @@ describe("the tool list of an MCP Connection", () => {
     });
     const created = await connectCustomMcp(h);
     await h.svc.setToolMode({ id: created.id, mode: "read-only" });
-    const granted = [{ connection: h.rows.get(created.id)!, toolAccess: null }];
+    const granted = [
+      { connection: h.rows.get(created.id)!, toolAccess: null, channels: null },
+    ];
     const limit = toolAccessFor(granted, (id) => templates.get(id), {
       host: "mcp.example.com",
       connectionId: null,
     });
     expect(limit).toMatchObject({ connectionId: created.id });
-    expect(limit?.ruleOf("notes_search").rule).toBe("allow");
-    expect(limit?.ruleOf("notes_write").rule).toBe("block");
-    expect(limit?.ruleOf("notes_new_tool").rule).toBe("block");
+    expect(limit?.ruleOf("notes_search", {}).rule).toBe("allow");
+    expect(limit?.ruleOf("notes_write", {}).rule).toBe("block");
+    expect(limit?.ruleOf("notes_new_tool", {}).rule).toBe("block");
     expect(
       toolAccessFor(granted, (id) => templates.get(id), {
         host: "api.example.com",

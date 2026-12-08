@@ -40,6 +40,7 @@ import { createAcceptingS3CredentialProbe } from "./infrastructure/accepting-s3-
 import type { S3CredentialProbe } from "./domain/s3-credential-probe.js";
 import { createProviderKeyProbe } from "./infrastructure/provider-key-probe.js";
 import { createMcpToolLister } from "./infrastructure/mcp-tool-lister.js";
+import { createSlackChannelLister } from "./infrastructure/slack-channel-lister.js";
 import { createAcceptingProviderKeyProbe } from "./infrastructure/accepting-provider-key-probe.js";
 import type { ProviderKeyProbe } from "./domain/provider-key-probe.js";
 import { createCredentialProbe } from "./infrastructure/credential-probe.js";
@@ -474,6 +475,7 @@ export function composeConnectionsForOwner(opts: {
     brandName: opts.brandName,
     damKey: opts.damKey,
     mcpToolLister: opts.mcpToolLister,
+    slackChannelLister: createSlackChannelLister(),
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
     resolveKbShare: createKbShareResolver(opts.db),

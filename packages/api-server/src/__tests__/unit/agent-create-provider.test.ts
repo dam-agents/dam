@@ -94,6 +94,7 @@ function setup(
   const connections = createConnectionsService({
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: "owner-1",

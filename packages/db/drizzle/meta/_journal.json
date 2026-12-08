@@ -78,6 +78,13 @@
       "when": 1796734123649,
       "tag": "0010_attention_failed_prompted",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796737766472,
+      "tag": "0011_grant_channel_limit",
+      "breakpoints": true
     }
   ]
 }

@@ -78,7 +78,7 @@ function grantOf(
         }
       : {}),
   } as unknown as Connection;
-  return { connection, toolAccess: opts.access ?? null };
+  return { connection, toolAccess: opts.access ?? null, channels: null };
 }
 
 function bodyOf(value: unknown): ModelCallBody {

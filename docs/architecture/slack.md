@@ -1,6 +1,6 @@
 # Slack
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 This page says how an Agent behaves in Slack beyond a single turn.
 Its Guarantees say what the platform guarantees, what is the agent's judgement, and what depends on setup.
@@ -33,6 +33,12 @@ Every read is checked against the switch, so turning it off stops reading at onc
 A web chat or scheduled session may read any conversation where the switch is on, since that is the conversation's consent.
 A turn in a messenger conversation reads only that conversation, because its people may not be in another.
 Telegram has no such mode, because its bot cannot read history.
+
+### Reading a limited set of channels
+
+An owner may limit a grant of the Slack Account to some channels, by their ids ([connections](connections.md#channel-limit)).
+A call that names another channel is refused, and so is every other tool, search included.
+The template alone names those tools and the argument that carries the channel, and the picker reads the channels with the Connection's own user token.
 
 ### Edits
 
@@ -77,16 +83,7 @@ The Bridge also pairs a person who writes first to an unbound DM, with the same 
 A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.
 
-The app also has a **Home tab**, the platform's own page in Slack, showing a linked person their agents and the web app's pages ([slack-home](slack-home.md)).
-
-### Companion apps
-
-Two installs of the platform can share one workspace, each with its own Slack app.
-An operator lists the other install's Slack app id as `apiServer.slackCompanionAppIds`.
-A footer on a companion app's post marks the post as an agent's words from another install.
-That Agent id is never looked up here, so the post is never matched to a local Agent.
-Every other app's footer is ignored, so an integration cannot pass for an Agent.
-A companion post may do no more than any app's post: the ignore command, the rate limit and the DM rules all apply.
+The app also has a **Home tab** ([slack-home](slack-home.md)).
 
 ### Token rotation
 

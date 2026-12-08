@@ -265,7 +265,7 @@ function makeRepo(
         for (const g of grants) if (g.startsWith(`${r}|`)) grants.delete(g);
       }
     },
-    grant: async (c, a, _access, held) => {
+    grant: async (c, a, _access, _channels, held) => {
       if (grants.has(`${c}|${a}`)) return;
       grants.add(`${c}|${a}`);
       if (held) own.set(`${c}|${a}`, held);
@@ -299,6 +299,7 @@ function makeRepo(
                 grantedAt: new Date(0),
                 preferred: false,
                 toolAccess: null,
+                channels: null,
                 scope: own.get(g)?.scope ?? null,
                 derivedKey: own.get(g)?.derivedKey ?? null,
               },
@@ -343,6 +344,7 @@ function makeService(
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,

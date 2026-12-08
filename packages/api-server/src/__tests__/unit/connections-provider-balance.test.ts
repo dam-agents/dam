@@ -150,6 +150,7 @@ describe("provider balance source", () => {
     const svc = createConnectionsService({
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
+      slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner-1",
       templates: createConnectionTemplateRegistry(buildCatalog()),

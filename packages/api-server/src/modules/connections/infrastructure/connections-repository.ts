@@ -11,6 +11,7 @@ import {
   connectionGrants as connectionGrantsTable,
   connections as connectionsTable,
 } from "db";
+import { z } from "zod";
 import { DAM_KEY_INPUT } from "../domain/dam-connection.js";
 import type { GrantedConnection } from "../domain/tool-access.js";
 import {
@@ -19,6 +20,7 @@ import {
   contribution as contributionSchema,
   grantToolAccessSchema,
   grantScopeSchema,
+  SLACK_CHANNEL_ID_RE,
   type Connection,
   type ConnectionAuthConfig,
   type ConnectionToolAccessRecord,
@@ -72,11 +74,12 @@ export interface ConnectionsRepository {
 
   delete(id: string, ownerId: string): Promise<void>;
 
-  /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access and scope. */
+  /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, with the channel limit it inherits or null for none, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access, channels and scope. */
   grant(
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess | null,
+    channels: readonly string[] | null,
     own?: { scope: GrantScope | null; derivedKey: string },
   ): Promise<void>;
   grantSet(
@@ -85,6 +88,7 @@ export interface ConnectionsRepository {
       grants: {
         connectionId: string;
         toolAccess: GrantToolAccess | null;
+        channels: readonly string[] | null;
         own?: { scope: GrantScope | null; derivedKey: string };
       }[];
       rescopes: {
@@ -101,6 +105,7 @@ export interface ConnectionsRepository {
       grantedAt: Date;
       preferred: boolean;
       toolAccess: GrantToolAccess | null;
+      channels: readonly string[] | null;
       scope: GrantScope | null;
       derivedKey: string | null;
     }[]
@@ -112,15 +117,21 @@ export interface ConnectionsRepository {
     scope: GrantScope | null,
     derivedKey: string | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. */
   setGrantToolAccess(
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels one grant may read through it, or clears the limit with null, and answers false when the Agent does not hold the Connection. */
+  setGrantChannels(
+    connectionId: string,
+    agentId: string,
+    channels: readonly string[] | null,
+  ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. It leaves each grant's channel limit as it is. */
   clearGrantToolAccess(connectionId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores, in one read. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores and the Slack channels it is limited to, in one read. */
   listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
   setPreferred(
     agentId: string,
@@ -187,6 +198,20 @@ function grantToolAccessOf(raw: unknown): GrantToolAccess | null {
   if (raw === null || raw === undefined) return null;
   const parsed = grantToolAccessSchema.safeParse(raw);
   return parsed.success ? parsed.data : BLOCK_ALL;
+}
+
+const channelLimitSchema = z.array(z.string().regex(SLACK_CHANNEL_ID_RE));
+
+function channelsOf(raw: unknown): readonly string[] | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = channelLimitSchema.safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+
+function channelLimitValue(
+  channels: readonly string[] | null,
+): string[] | null {
+  return channels === null ? null : [...channels];
 }
 
 function grantScopeOf(raw: unknown): GrantScope | null {
@@ -367,13 +392,20 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
-    async grant(connectionId, agentId, toolAccess, own): Promise<void> {
+    async grant(
+      connectionId,
+      agentId,
+      toolAccess,
+      channels,
+      own,
+    ): Promise<void> {
       await db
         .insert(connectionGrantsTable)
         .values({
           connectionId,
           agentId,
           toolAccess,
+          channelLimit: channelLimitValue(channels),
           ...(own ? { scope: own.scope, derivedKey: own.derivedKey } : {}),
         })
         .onConflictDoNothing();
@@ -387,6 +419,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
               connectionId: row.connectionId,
               agentId,
               toolAccess: row.toolAccess,
+              channelLimit: channelLimitValue(row.channels),
               ...(row.own
                 ? { scope: row.own.scope, derivedKey: row.own.derivedKey }
                 : {}),
@@ -432,6 +465,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         grantedAt: Date;
         preferred: boolean;
         toolAccess: unknown;
+        channelLimit: unknown;
         scope: unknown;
         derivedKey: string | null;
       }[];
@@ -440,6 +474,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         grantedAt: row.grantedAt,
         preferred: row.preferred,
         toolAccess: grantToolAccessOf(row.toolAccess),
+        channels: channelsOf(row.channelLimit),
         scope: grantScopeOf(row.scope),
         derivedKey: row.derivedKey,
       }));
@@ -477,6 +512,20 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       return updated.length > 0;
     },
 
+    async setGrantChannels(connectionId, agentId, channels): Promise<boolean> {
+      const updated = await db
+        .update(connectionGrantsTable)
+        .set({ channelLimit: channelLimitValue(channels) })
+        .where(
+          and(
+            eq(connectionGrantsTable.connectionId, connectionId),
+            eq(connectionGrantsTable.agentId, agentId),
+          ),
+        )
+        .returning({ agentId: connectionGrantsTable.agentId });
+      return updated.length > 0;
+    },
+
     async clearGrantToolAccess(connectionId): Promise<void> {
       await db
         .update(connectionGrantsTable)
@@ -489,6 +538,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .select({
           connection: connectionsTable,
           toolAccess: connectionGrantsTable.toolAccess,
+          channelLimit: connectionGrantsTable.channelLimit,
         })
         .from(connectionGrantsTable)
         .innerJoin(
@@ -498,11 +548,18 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .where(eq(connectionGrantsTable.agentId, agentId))) as {
         connection: ConnectionRow;
         toolAccess: unknown;
+        channelLimit: unknown;
       }[];
       return rows.flatMap((row) => {
         const connection = toConnection(row.connection);
         return connection
-          ? [{ connection, toolAccess: grantToolAccessOf(row.toolAccess) }]
+          ? [
+              {
+                connection,
+                toolAccess: grantToolAccessOf(row.toolAccess),
+                channels: channelsOf(row.channelLimit),
+              },
+            ]
           : [];
       });
     },

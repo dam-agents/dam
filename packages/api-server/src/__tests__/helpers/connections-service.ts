@@ -17,6 +17,10 @@ import type {
   McpToolLister,
   McpToolListOutcome,
 } from "../../modules/connections/domain/tool-access.js";
+import type {
+  SlackChannelLister,
+  SlackChannelListOutcome,
+} from "../../modules/connections/domain/slack-channels.js";
 
 /**
  * TEST_OVERVIEW: the in-memory Connections store and service wiring the
@@ -66,6 +70,12 @@ export function fakeMcpToolLister(
   return lister;
 }
 
+export function fakeSlackChannelLister(
+  answer: SlackChannelListOutcome = { ok: true, channels: [] },
+): SlackChannelLister {
+  return { list: async () => answer };
+}
+
 export interface StoredSecret {
   fields: Record<string, string>;
   annotations: Record<string, string>;
@@ -77,6 +87,7 @@ export interface ConnectionsStore {
   rows: Map<string, Connection>;
   grants: Set<string>;
   grantAccess: Map<string, GrantToolAccess | null>;
+  grantChannels: Map<string, readonly string[] | null>;
   grantScopes: Map<string, { scope: GrantScope | null; derivedKey: string }>;
   secrets: Map<string, StoredSecret>;
 }
@@ -85,6 +96,7 @@ export const newConnectionsStore = (): ConnectionsStore => ({
   rows: new Map(),
   grants: new Set(),
   grantAccess: new Map(),
+  grantChannels: new Map(),
   grantScopes: new Map(),
   secrets: new Map(),
 });
@@ -143,6 +155,7 @@ export function serviceHarness(opts: {
   curveBenderDeploymentKey?: string | null;
   damKey?: DamKeyPort;
   mcpToolLister?: McpToolLister;
+  slackChannelLister?: SlackChannelLister;
   insert?: (row: Connection) => Promise<void>;
   grantSetFails?: (connectionId: string) => boolean;
   fanOutApply?: (
@@ -160,7 +173,8 @@ export function serviceHarness(opts: {
   githubAppEngine?: Partial<GitHubAppEngine>;
 }) {
   const store = opts.store ?? newConnectionsStore();
-  const { rows, grants, grantAccess, grantScopes, secrets } = store;
+  const { rows, grants, grantAccess, grantChannels, grantScopes, secrets } =
+    store;
   const secretReads: SecretReads = { get: 0, getField: 0 };
   const fannedOut: string[] = [];
   const grantKey = (connectionId: string, agentId: string) =>
@@ -169,11 +183,13 @@ export function serviceHarness(opts: {
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess | null,
+    channels: readonly string[] | null,
     own?: { scope: GrantScope | null; derivedKey: string },
   ) => {
     if (grants.has(grantKey(connectionId, agentId))) return;
     grants.add(grantKey(connectionId, agentId));
     grantAccess.set(grantKey(connectionId, agentId), toolAccess);
+    grantChannels.set(grantKey(connectionId, agentId), channels);
     if (own) grantScopes.set(grantKey(connectionId, agentId), own);
   };
   const agentsOf = (connectionId: string) =>
@@ -228,15 +244,21 @@ export function serviceHarness(opts: {
         rows.delete(id);
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
       },
-      grant: async (c, a, toolAccess, own) => {
+      grant: async (c, a, toolAccess, channels, own) => {
         if (opts.grantSetFails?.(c)) throw new Error("grant failed");
-        grantOne(c, a, toolAccess, own);
+        grantOne(c, a, toolAccess, channels, own);
       },
       grantSet: async (agentId, { grants: wanted, rescopes }) => {
         if (wanted.some((row) => opts.grantSetFails?.(row.connectionId)))
           throw new Error("grant failed");
         for (const row of wanted)
-          grantOne(row.connectionId, agentId, row.toolAccess, row.own);
+          grantOne(
+            row.connectionId,
+            agentId,
+            row.toolAccess,
+            row.channels,
+            row.own,
+          );
         for (const rescope of rescopes)
           if (grants.has(grantKey(rescope.connectionId, agentId)))
             grantScopes.set(grantKey(rescope.connectionId, agentId), {
@@ -247,11 +269,17 @@ export function serviceHarness(opts: {
       revoke: async (c, a) => {
         grants.delete(grantKey(c, a));
         grantAccess.delete(grantKey(c, a));
+        grantChannels.delete(grantKey(c, a));
         grantScopes.delete(grantKey(c, a));
       },
       setGrantToolAccess: async (c, a, toolAccess) => {
         if (!grants.has(grantKey(c, a))) return false;
         grantAccess.set(grantKey(c, a), toolAccess);
+        return true;
+      },
+      setGrantChannels: async (c, a, channels) => {
+        if (!grants.has(grantKey(c, a))) return false;
+        grantChannels.set(grantKey(c, a), channels);
         return true;
       },
       setGrantScope: async (c, a, scope, derivedKey) => {
@@ -271,6 +299,8 @@ export function serviceHarness(opts: {
             connection,
             toolAccess:
               grantAccess.get(grantKey(connection.id, agentId)) ?? null,
+            channels:
+              grantChannels.get(grantKey(connection.id, agentId)) ?? null,
           })),
       listAgentGrants: async (agentId) =>
         [...rows.keys()]
@@ -281,6 +311,8 @@ export function serviceHarness(opts: {
             preferred: false,
             toolAccess:
               grantAccess.get(grantKey(connectionId, agentId)) ?? null,
+            channels:
+              grantChannels.get(grantKey(connectionId, agentId)) ?? null,
             scope:
               grantScopes.get(grantKey(connectionId, agentId))?.scope ?? null,
             derivedKey:
@@ -341,6 +373,7 @@ export function serviceHarness(opts: {
       ? { connectionChildren: opts.connectionChildren }
       : {}),
     mcpToolLister: opts.mcpToolLister ?? fakeMcpToolLister(),
+    slackChannelLister: opts.slackChannelLister ?? fakeSlackChannelLister(),
   });
   return {
     svc,
@@ -348,6 +381,7 @@ export function serviceHarness(opts: {
     rows,
     grants,
     grantAccess,
+    grantChannels,
     secrets,
     fannedOut,
     secretReads,

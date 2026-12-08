@@ -117,6 +117,7 @@ describe("MCP URL credential rejection and redaction", () => {
       const svc = createConnectionsService({
         parentOf: noConnectionsParent,
         mcpToolLister: fakeMcpToolLister(),
+        slackChannelLister: unused(),
         harnesses: { default: "claude-code", harnesses: [] },
         ownerId: "owner",
         templates: createConnectionTemplateRegistry(buildCatalog()),
@@ -276,6 +277,7 @@ describe("MCP URL credential rejection and redaction", () => {
     const svc = createConnectionsService({
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
+      slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
       templates: createConnectionTemplateRegistry(buildCatalog()),

@@ -123,6 +123,7 @@ describe("createS3CredentialProbe", () => {
     const svc = createConnectionsService({
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
+      slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
       templates: createConnectionTemplateRegistry(buildCatalog()),

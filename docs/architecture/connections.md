@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -16,42 +16,39 @@ The grant produces **Contributions**, which the platform delivers to the agent's
 ### Templates
 
 A premade template, such as GitHub, Anthropic or Figma MCP, ships full defaults: the sign-in flow, hosts, scopes and Contributions.
-A custom template (Custom MCP, Custom OAuth, Custom Header) ships the shape, and the user fills in the service.
+A custom template ships the shape, and the user fills in the service.
 A template may group into a **Connection Family**, such as `github`, which the catalog shows as one page with several methods.
 A [starter kit](starter-kits.md) names a family when it accepts any method of a provider.
 A template may also ask for config inputs at connect time, which become extra env Contributions.
 
 ### Connections and their credentials
 
-Every Connection has the same shape: an owner, its template, a name, the inputs, the credential state and the Contributions.
+Every Connection has an owner, a template, a name, its inputs, a credential and Contributions.
 A Connection made in an Agent's settings is granted to that Agent as it is made.
 The credential takes one of six modes: OAuth, client credentials, GitHub App, header, SigV4 key pair, or none.
-The secret sits in a Kubernetes Secret per Connection, mounted on the gateway pod and never in the machine.
-
-Credentials are checked by use before storage where the service allows it.
-Minting modes and storage key pairs fail at once when the secret does not work.
-GitHub, Kubernetes and model provider tokens are tried against their service, and the result names the account the service reports.
+Credentials are checked by use before storage where the service allows it; minting modes and storage key pairs fail at once.
+GitHub, Kubernetes and model provider tokens are tried against their service, which names the account.
 A token that fails its check warns the user, who may save it.
 The result and its time stay on the Connection, so a broken credential does not read as healthy.
 
 A stored credential can be **rotated in place**.
 Identity, Contributions and every grant stay, and the gateway reads the new value without a restart.
-An OAuth credential is renewed by signing in again on the same Connection.
+Signing in again on the same Connection renews an OAuth credential.
 A permanent credential rejection marks the Connection **expired** until a new credential arrives; a retryable or unrecognized refusal backs off.
-A Connection that acts as a person records **whose account** it uses, asked from the provider with the Connection's own credential.
+A Connection that acts as a person records **whose account** it uses, asked from the provider.
 
-A secret can also be typed on a **secret-entry page** instead of the requesting client.
+A secret can also be typed on a **secret-entry page**.
 The client receives a short-lived single-use link, and the page runs as that user.
-The page shows every host the secret will go to before the user types it.
+The page shows every host the secret goes to before the user types it.
 An agent can ask for this page through its platform MCP server, as its owner.
-Its request targets only hosts its template presets, and grants the Connection to that agent.
+Its request reaches only hosts its template presets, and grants the Connection to that agent.
 An agent never starts an OAuth sign-in.
 
 ### Provider Connections
 
 A **provider Connection** gives an agent its models.
 An Agent holds at most one per **provider alias**, the name that prefixes every model the provider serves.
-Each session picks its model per turn, and the provider follows from the model's name.
+Each session picks its model per turn; the provider follows from its name.
 A create grants the provider it names, else one the owner holds that the harness runs on ([agent-lifecycle](agent-lifecycle.md#create), [profiles](profiles.md)).
 
 ### Contributions and rails
@@ -80,30 +77,27 @@ Agents holding shared knowledge bases get one MCP entry covering them ([knowledg
 An owner may hold several Connections to one service, such as two GitHub accounts or two Slack workspaces.
 The host alone does not say which one a request means, so each Connection has an **address**.
 The address is either a path prefix on the real host or the Connection's **token placeholder**, `platform:conn:<id>`.
-Every placeholder the platform hands an agent is that value, so a client that sends it has named the Connection.
+Every placeholder the platform hands an agent is that value, so a client that sends it names the Connection.
 The gateway strips the address or replaces the placeholder with the real credential, so the upstream sees an ordinary request.
 Adding a second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
-Every gateway adds a Connection credential only to a request that names its Connection, whatever that setting says.
-Connection injectors leave every other request alone.
-This suits an agent whose tools, containers or browser call those hosts with their own credentials.
+Every gateway adds a credential only to a request that names its Connection, whatever the setting says; injectors leave every other request alone.
+This suits an agent whose own tools call those hosts with their own credentials.
 
 When an Agent holds several Connections in one group, one is the **default account**.
-It is the grant the owner marked **preferred**, else the earliest grant.
+It is the grant the owner marked **preferred**, else the earliest.
 How two GitHub accounts share one host is on [github-connections](github-connections.md#several-github-accounts).
 A grant that collides with another Connection without an address is refused.
 
 ### MCP servers
 
 A custom MCP server becomes an MCP entry when an Agent holds it.
-Setup rejects MCP URLs, host inputs and discovered OAuth endpoints with embedded credentials.
 For OAuth, setup picks a client ID in spec order: user input, then Client ID Metadata Document, else Dynamic Client Registration.
 Sign-in takes scopes and the resource identifier from Protected Resource Metadata and keeps them for refresh.
 
 The api-server reads the server's **tool list** itself, as an MCP client with the Connection's credential.
 It refreshes the list on first use, credential change, and owner request, marking read-only tools.
-Setup and tool-listing requests refuse redirects, so a configured MCP URL must be canonical, with no `/mcp` to `/mcp/` hop.
 A read that fails keeps the old list and says why.
 
 ### Tool access
@@ -119,11 +113,19 @@ The safe start allows the read tools and asks for the rest.
 Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
-It refuses a blocked tool with an error the agent can read.
+A blocked tool is refused with an error the agent can read.
 A tool that asks creates a **tool-call approval**, shown beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner approves or denies once; nothing is remembered.
 No answer within the hold window refuses the call.
-A custom MCP server with no auth has no Secret, so every tool is allowed.
+A custom MCP server with no auth has no Secret, so every tool passes.
+
+### Channel limit
+
+An owner may limit a grant of a Slack Account to some **Slack channels**, by their ids.
+The limit is a column of the grant of its own, so a tool mode or tool access change never lifts it.
+The gateway gives a channel-read tool the grant's rule only for one of those ids, and refuses every other tool call and every `resources/` or `prompts/` request there.
+A child that mirrors its parent's grants takes the parent's channels.
+Only the owner, signed in, sets or clears a limit.
 
 ## Guarantees
 
@@ -134,13 +136,14 @@ A custom MCP server with no auth has no Secret, so every tool is allowed.
 - An agent's own secret request reaches only hosts its template presets.
 - An unaddressed request where two Connections compete never gets a guessed credential: no Connection credential is added.
 - A new grant never starts looser than its Connection's tool mode.
-- Only the Connection's owner sets a grant's tool access, and every change is written to the security log.
+- Only the Connection's owner sets a grant's tool access or its channels, and every change is written to the security log.
+- A channel limit holds through any change of a grant's tool mode or tool access.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
 - Approve once sends at most one call, and only while the Agent still holds the Connection.
 - Setup and tool-listing requests refuse redirects.
 - Connection setup rejects embedded credentials in MCP URLs, host inputs and discovered OAuth endpoints.
 - Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
-  Catalog refreshes, price refreshes, and balance reads for existing Connections follow the same switch.
+  Catalog, price and balance refreshes follow the same switch.
 - A provider key check whose host resolves to a refused range reports unverified and still allows saving.
 - A failed OAuth callback says fixed text and a recognized code, never the provider's words.
 

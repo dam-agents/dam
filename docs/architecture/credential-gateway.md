@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-04
+Last verified: 2026-12-08
 
 The **credential gateway** is the Envoy proxy in each Agent's gateway pod.
 Every request the agent makes leaves through it.
@@ -43,7 +43,6 @@ Each host must be a DNS name, so a rule cannot inject configuration into the gat
 
 - **Several credentials on one host**, in headers or in the URL.
 - **Two Connections on one header.** When two Connections claim one header on overlapping paths, the request's [Connection address](connections.md#addressing-a-connection) picks one.
-  A request that names none on such a path carries neither, and the upstream answers without it.
 - **Path scopes.** A credential scoped to a path matches whole path segments.
   Its chain resolves dot segments and doubled slashes before routing and refuses an escaped slash, so a request cannot step out of its scope.
 - **Other upstreams.** A chain can dial another port, use HTTP/2 for gRPC, or tunnel upgrades, as `kubectl exec` needs.
@@ -51,6 +50,7 @@ Each host must be a DNS name, so a rule cannot inject configuration into the gat
 - **The spend meter.** A chain whose credential is a model provider's records each call for [spend-limits](spend-limits.md), under an id the agent cannot set.
 - **The request body.** An MCP Connection's chain sends each whole request body with its egress check, so the [tool access step](connections.md#tool-access) sees every tool call.
   It refuses a body too long to send whole, since a part could hide a tool call.
+- **A channel limit.** A chain of a grant limited to some Slack channels refuses any other tool call, and every `resources/` or `prompts/` request.
 
 ### When a Secret is bad
 
@@ -66,8 +66,7 @@ A failed gateway leaves the machine running, so the web app shows the failure as
 A credential rewritten in place, such as a refreshed OAuth token, needs no restart.
 Envoy watches its mounted files and swaps the new value in.
 When the api-server rewrites a credential Secret, the controller stamps the gateway pod so the kubelet syncs it at once.
-The new value is in use within seconds.
-The stamp restarts nothing.
+The new value is in use within seconds, and the stamp restarts nothing.
 
 ## The Agent Key chain
 
@@ -93,7 +92,7 @@ The mesh encrypts the hop inside the cluster.
 S3-compatible storage authenticates with SigV4: the client signs each request with its secret key, and the key never travels.
 So for a Connection holding an S3 key pair, the gateway re-signs the request instead of injecting a value.
 The agent holds a placeholder pair, whose key id names the Connection ([connections](connections.md#addressing-a-connection)).
-The real pair exists only in the Connection's Secret, mounted on the gateway pod.
+The real pair exists only in the Connection's Secret.
 
 A signing step on the host's chain runs only for a request that names its Connection.
 It reads the pair from the mounted file alone.
@@ -115,7 +114,7 @@ A slot belongs to its Service until the Service is deleted, so a machine never r
 The owner gateway runs one Envoy with one listener per agent.
 Each listener carries exactly that agent's chains, credentials, egress checks and spend meter.
 A listener accepts only connections from outside the pod, so no agent can enter a sibling's listener through the pod's own addresses.
-A change to one agent replaces only its listener.
+A change to one agent replaces its listener alone.
 An owner whose set grows too large is refused, and its agents go back to gateways of their own.
 
 The mesh sees one identity for all the owner's agents.
@@ -127,7 +126,7 @@ A Secret not granted, or another owner's, never enters it.
 The gateway's files and credentials reach the pod as one volume, so a listener and the credential it names arrive together.
 Envoy can still miss a credential new to the pod that arrives in the same update as its listener.
 The controller then rebuilds that agent's listener, and the agent reads as not ready until it has.
-Only a template change, such as a new image, restarts the owner gateway, paced across owners like runner rolls.
+Only a template change, such as a new image, restarts the owner gateway, paced like runner rolls.
 
 ## Guarantees
 
