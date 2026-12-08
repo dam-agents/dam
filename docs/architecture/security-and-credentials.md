@@ -104,7 +104,8 @@ The rules work like this:
 - Host names match in any letter case, as DNS does.
 - A path with `.` or `..` segments is denied before any rule, because an upstream may resolve them past an allowed prefix.
 - A rule without a port speaks only for the default port, so a host-wide allow never opens the host's other services.
-- A request with nobody attached to decide is refused at once, not held, except an addressed Slack turn of an owner who gets cards ([slack-owner-requests](slack-owner-requests.md)).
+- A request no rule decides is held.
+  It is refused at once only in the cases [slack-owner-requests](slack-owner-requests.md#the-shared-decision) lists, such as a scheduled web search.
 
 The same check passes a granted model provider's own hosts, enforces [spend limits](spend-limits.md) and [web search control](web-search-control.md), and holds MCP tool calls set to ask.
 
