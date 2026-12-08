@@ -15,11 +15,11 @@ The grant produces **Contributions**, which the platform delivers to the agent's
 
 ### Templates
 
-A premade template, such as GitHub, Anthropic or Figma MCP, ships full defaults: the sign-in flow, hosts, scopes and Contributions.
+A premade template, such as GitHub or Figma MCP, ships full defaults: the sign-in flow, hosts, scopes and Contributions.
 A custom template ships the shape, and the user fills it in.
 A template may group into a **Connection Family**, such as `github`, which the catalog shows as one page with several methods.
 A [starter kit](starter-kits.md) names a family when it accepts any method of a provider.
-A template may ask for config inputs at connect time, which become extra env Contributions.
+A template may ask for config inputs at connect time, which become env Contributions.
 
 ### Connections and their credentials
 
@@ -83,7 +83,7 @@ A second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
 Every gateway adds a credential only to a request that names its Connection; injectors leave every other request alone.
-This suits an agent whose own tools call those hosts with their own credentials.
+This suits an agent whose tools call those hosts with their own credentials.
 
 When an Agent holds several Connections in one group, one is the **default account**.
 It is the grant the owner marked **preferred**, else the earliest.
@@ -93,7 +93,7 @@ A grant that collides with another Connection without an address is refused.
 ### MCP servers
 
 A custom MCP server becomes an MCP entry when an Agent holds it.
-For OAuth, setup picks a client ID in spec order: user input, then Client ID Metadata Document, else Dynamic Client Registration.
+For OAuth, setup picks a client ID in spec order: user input, then Client ID Metadata Document, else dynamic registration.
 Sign-in takes scopes and the resource identifier from Protected Resource Metadata and keeps them for refresh.
 
 The api-server reads the server's **tool list** itself, as an MCP client with the Connection's credential.
@@ -127,6 +127,7 @@ Every request to that host is held to it: a channel read gets the grant's rule o
 It sends only `initialize`, `ping`, `tools/list`, `tools/call` and notifications, and refuses every other method.
 A credential on a limited host with no MCP entry reads nothing there: the gateway sends no bodies, so the gate refuses its calls.
 The gateway holds a child to its launch chain's limits; only a person signed in sets or clears one.
+While a grant of it is limited, a key hands it only down the launch chain.
 
 ## Guarantees
 
@@ -135,17 +136,17 @@ The gateway holds a child to its launch chain's limits; only a person signed in 
 - A rotation keeps the Connection's identity, Contributions and grants.
 - A secret-entry link works only for the user who asked for it, and no reader gets the secret back.
 - An agent's own secret request reaches only hosts its template presets.
-- An unaddressed request where two Connections compete never gets a guessed credential: no Connection credential is added.
+- An unaddressed request where two Connections compete never gets a guessed credential.
 - A new grant never starts looser than its Connection's tool mode.
-- Only the owner sets a grant's tool access or its channels, and every change is written to the security log.
+- Only the owner sets a grant's tool access or channels, and every change is written to the security log.
 - A channel limit holds through any change of a grant's tool mode or tool access.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
 - Approve once sends at most one call, and only while the Agent still holds the Connection.
 - Setup and tool-listing requests refuse redirects.
 - Connection setup rejects embedded credentials in MCP URLs, host inputs and discovered OAuth endpoints.
-- Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
+- Connection setup reaches private or cluster addresses, private S3 and GitHub hosts included, only when `connections.outbound.allowPrivateTargets` is on.
   Catalog, price and balance refreshes follow it too.
-- A provider key check whose host resolves to a refused range reports unverified and still allows saving.
+- A provider key check whose host resolves to a refused range reports unverified and allows saving.
 - A failed OAuth callback says fixed text and a recognized code, never the provider's words.
 
 ## Related

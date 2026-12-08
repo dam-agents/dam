@@ -590,6 +590,7 @@ describe("discoverMcp", () => {
   function service(callbackUrl = CALLBACK) {
     return createConnectionsService({
       signedIn: true,
+      launchParentOf: async () => null,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
       slackChannelLister: unused(),

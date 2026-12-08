@@ -116,6 +116,7 @@ describe("MCP URL credential rejection and redaction", () => {
       const secrets = new Map<string, Record<string, string>>();
       const svc = createConnectionsService({
         signedIn: true,
+        launchParentOf: async () => null,
         parentOf: noConnectionsParent,
         mcpToolLister: fakeMcpToolLister(),
         slackChannelLister: unused(),
@@ -277,6 +278,7 @@ describe("MCP URL credential rejection and redaction", () => {
     const secrets = new Map<string, Record<string, string>>();
     const svc = createConnectionsService({
       signedIn: true,
+      launchParentOf: async () => null,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
       slackChannelLister: unused(),

@@ -378,8 +378,10 @@ export function createConnectionsService(deps: {
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, kept in step or given a list; a change of the Agent's scope on a Connection reaches each one's grant of it. */
   connectionChildren?: (agentId: string) => Promise<string[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access and the channel limit of this parent's grant of the same Connection. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, for the rule that a key may pass a channel-limited Connection down its launch chain: the gate already holds the child to its ancestors' limits. */
+  launchParentOf: (agentId: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
   const maxSharedKbConnections =
     deps.maxSharedKbConnections ?? MAX_SHARED_KB_CONNECTIONS_PER_OWNER;
@@ -1678,6 +1680,21 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: every Agent up a target's launch chain, read from the launch parent alone with a seen-set so a cycle ends. A child that took no connections from its parent is on the chain too, since the gate holds it to the ancestors' channel limits. */
+  async function launchAncestors(agentId: string): Promise<Set<string>> {
+    const seen = new Set([agentId]);
+    const ancestors = new Set<string>();
+    let current = agentId;
+    for (;;) {
+      const parent = await deps.launchParentOf(current);
+      if (parent === null || seen.has(parent)) break;
+      seen.add(parent);
+      ancestors.add(parent);
+      current = parent;
+    }
+    return ancestors;
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: writes one set of an Agent's grants under the caller's `agent:connections:<agentId>` lock, and answers the Connections it granted. It is the part of `applyGrants` that must not take a lock of its own, so a caller that already holds that lock, such as `setGrantChannels`, writes through it rather than nesting. */
   async function writeGrantSet(input: {
     agentId: string;
@@ -1736,6 +1753,41 @@ export function createConnectionsService(deps: {
           "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
       });
     const toGrant = deduped.filter((id) => !currentIds.has(id));
+    if (!deps.signedIn && toGrant.length > 0) {
+      /*
+       * UNIT_BOUNDARY_DESCRIPTION: while any grant of a Slack Account carries a channel limit, giving that Connection to an Agent needs a person signed in, since a key could otherwise hand a limited Account to an Agent nobody limited. A sub-agent is the exception: a launch ancestor of it holds the Connection with a limit, and the gate already holds the child to that ancestor's limit on every request, so a key may pass it down the launch chain. Only the Connections being granted are asked about, so nothing else costs a read.
+       */
+      const limited = await deps.repo.limitedGrantHolders(toGrant);
+      if (limited.size > 0) {
+        const ancestors = await launchAncestors(input.agentId);
+        const refused = toGrant.filter((connectionId) => {
+          const holders = limited.get(connectionId);
+          return (
+            holders !== undefined &&
+            ![...holders].some((holder) => ancestors.has(holder))
+          );
+        });
+        if (refused.length > 0) {
+          securityLog("warn", "connection.grant_channels_refused", {
+            category: "authz-list",
+            actor: deps.ownerId,
+            actorKind: "user",
+            agentId: input.agentId,
+            decision: "deny",
+            result: "failure",
+            detail: {
+              surface: "connection.grants_set",
+              connections: refused,
+            },
+          });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Only a person signed in can grant a Slack Account whose grant limits the channels an agent reads.",
+          });
+        }
+      }
+    }
     for (const id of toGrant) {
       assertGrantable(ownerById.get(id)!);
       if (input.starting.has(id)) continue;

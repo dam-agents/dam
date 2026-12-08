@@ -151,6 +151,7 @@ export function serviceHarness(opts: {
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
+  launchParentOf?: (agentId: string) => Promise<string | null>;
   store?: ConnectionsStore;
   lock?: XactLock;
   brandName: string;
@@ -203,6 +204,7 @@ export function serviceHarness(opts: {
   const svc = createConnectionsService({
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
+    launchParentOf: opts.launchParentOf ?? noConnectionsParent,
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
     ownerId: opts.ownerId ?? "owner",
@@ -335,6 +337,19 @@ export function serviceHarness(opts: {
               grantScopes.get(grantKey(connectionId, agentId))?.derivedKey ??
               null,
           })),
+      limitedGrantHolders: async (connectionIds) => {
+        const holders = new Map<string, Set<string>>();
+        for (const key of grants) {
+          const [connectionId, agentId] = key.split("|");
+          if (!connectionId || !agentId) continue;
+          if (!connectionIds.includes(connectionId)) continue;
+          if ((grantChannels.get(key) ?? null) === null) continue;
+          const set = holders.get(connectionId) ?? new Set<string>();
+          set.add(agentId);
+          holders.set(connectionId, set);
+        }
+        return holders;
+      },
       listGrantKeys: async (c) => [
         ...new Set(
           [...grantScopes]

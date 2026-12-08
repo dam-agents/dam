@@ -44,6 +44,7 @@ function setup(
   };
   const service = createConnectionsService({
     signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

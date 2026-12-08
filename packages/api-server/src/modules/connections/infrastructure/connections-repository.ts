@@ -132,6 +132,10 @@ export interface ConnectionsRepository {
   ): Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. It leaves each grant's channel limit as it is. */
   clearGrantToolAccess(connectionId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: which Agents hold a channel-limited grant of each of these Connections, by Connection, in one read. A caller asks it only for the Connections it is about to grant, so a Connection nobody limits costs no walk. */
+  limitedGrantHolders(
+    connectionIds: readonly string[],
+  ): Promise<Map<string, Set<string>>>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores and the Slack channels it is limited to, in one read. */
   listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
   setPreferred(
@@ -584,6 +588,31 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .update(connectionGrantsTable)
         .set({ toolAccess: null })
         .where(eq(connectionGrantsTable.connectionId, connectionId));
+    },
+
+    async limitedGrantHolders(
+      connectionIds,
+    ): Promise<Map<string, Set<string>>> {
+      const holders = new Map<string, Set<string>>();
+      if (connectionIds.length === 0) return holders;
+      const rows = await db
+        .select({
+          connectionId: connectionGrantsTable.connectionId,
+          agentId: connectionGrantsTable.agentId,
+        })
+        .from(connectionGrantsTable)
+        .where(
+          and(
+            inArray(connectionGrantsTable.connectionId, [...connectionIds]),
+            isNotNull(connectionGrantsTable.channelLimit),
+          ),
+        );
+      for (const row of rows) {
+        const set = holders.get(row.connectionId) ?? new Set<string>();
+        set.add(row.agentId);
+        holders.set(row.connectionId, set);
+      }
+      return holders;
     },
 
     async listGrantedConnections(agentId): Promise<GrantedConnection[]> {

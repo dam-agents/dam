@@ -90,6 +90,7 @@ function setup(
   const fanOut = vi.fn(async () => {});
   const service = createConnectionsService({
     signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),
