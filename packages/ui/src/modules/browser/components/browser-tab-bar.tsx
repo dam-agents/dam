@@ -1,13 +1,6 @@
 import { ChevronDown } from "@carbon/icons-react";
 import type { TabState } from "agent-runtime-api";
-import {
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type WheelEvent,
-} from "react";
+import { type KeyboardEvent, useEffect, useRef, type WheelEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 
-import { tabLabel, tabWidths } from "../lib/tabs.js";
+import { tabLabel } from "../lib/tabs.js";
 import { BrowserTab } from "./browser-tab.js";
 
 interface Props {
@@ -43,38 +36,16 @@ interface Props {
  */
 export function BrowserTabBar({ tabs, activeTab, onSelect, onClose }: Props) {
   const triggers = useRef(new Map<string, HTMLButtonElement>());
-  const [list, setList] = useState<HTMLDivElement | null>(null);
-  const [listWidth, setListWidth] = useState<number | null>(null);
   const tabStop = tabs.some((t) => t.id === activeTab)
     ? activeTab
     : tabs[0]?.id;
 
-  const revealActive = useCallback(() => {
+  useEffect(() => {
     if (!activeTab) return;
     triggers.current
       .get(activeTab)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeTab]);
-
-  useEffect(revealActive, [revealActive, tabs.length]);
-
-  useEffect(() => {
-    if (!list) return;
-    const ro = new ResizeObserver(([entry]) =>
-      setListWidth(entry.contentRect.width),
-    );
-    ro.observe(list);
-    return () => ro.disconnect();
-  }, [list]);
-
-  const widths =
-    listWidth === null
-      ? undefined
-      : tabWidths(
-          listWidth,
-          tabs.length,
-          tabs.findIndex((t) => t.id === activeTab),
-        );
+  }, [activeTab, tabs.length]);
 
   function handleKeyDown(event: KeyboardEvent, focused: string) {
     const at = tabs.findIndex((t) => t.id === focused);
@@ -111,18 +82,15 @@ export function BrowserTabBar({ tabs, activeTab, onSelect, onClose }: Props) {
       className="flex h-9 shrink-0 items-center gap-1 border-b border-border bg-muted/40 px-2"
     >
       <div
-        ref={setList}
         role="tablist"
         aria-label="Tabs in the agent's browser"
         onWheel={handleWheel}
-        onTransitionEnd={(e) => e.propertyName === "width" && revealActive()}
         className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
       >
-        {tabs.map((tab, i) => (
+        {tabs.map((tab) => (
           <BrowserTab
             key={tab.id}
             tab={tab}
-            width={widths?.[i]}
             active={tab.id === activeTab}
             focusable={tab.id === tabStop}
             triggerRef={(node) => {

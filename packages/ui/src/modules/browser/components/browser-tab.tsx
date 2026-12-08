@@ -1,6 +1,6 @@
 import { Close } from "@carbon/icons-react";
 import type { TabState } from "agent-runtime-api";
-import type { CSSProperties, KeyboardEvent, Ref } from "react";
+import type { KeyboardEvent, Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -13,7 +13,6 @@ interface Props {
   tab: TabState;
   active: boolean;
   focusable: boolean;
-  width: number | undefined;
   triggerRef: Ref<HTMLButtonElement>;
   onSelect: () => void;
   onClose: () => void;
@@ -24,7 +23,6 @@ export function BrowserTab({
   tab,
   active,
   focusable,
-  width,
   triggerRef,
   onSelect,
   onClose,
@@ -35,17 +33,11 @@ export function BrowserTab({
     <div
       data-tab-id={tab.id}
       data-active={active || undefined}
-      style={
-        width === undefined
-          ? undefined
-          : ({ "--tab-width": `${width}px` } as CSSProperties)
-      }
       className={cn(
-        "group relative flex h-7 min-w-0 shrink-0 items-center rounded-md border text-xs transition-[width,background-color,color] duration-200 ease-out motion-reduce:transition-none",
-        width === undefined ? "flex-1 basis-0" : "w-(--tab-width)",
+        "group relative flex h-7 flex-1 basis-0 items-center rounded-md border text-xs transition-[background-color,color] duration-200 ease-out motion-reduce:transition-none",
         active
-          ? "border-border bg-background font-medium text-foreground shadow-xs"
-          : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+          ? "min-w-[min(176px,100%)] border-border bg-background font-medium text-foreground shadow-xs"
+          : "min-w-[64px] border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <Tooltip

@@ -1,23 +1,33 @@
-// TEST_OVERVIEW: the browser panel's tab bar shows the agent's browser's tabs as the runtime reports them, sized as in Safari; a select or close shows at once, the way the runtime will apply it, so the active tab, the address and the title never lag the click.
-import type { BrowserSnapshot } from "agent-runtime-api";
-import { describe, expect, test } from "vitest";
+// @vitest-environment happy-dom
+// TEST_OVERVIEW: the browser panel's tab bar renders the agent's browser's tabs as native CSS flex items with a readable active tab and shrunk inactive tabs, reveals the active tab on change, handles keyboard navigation and closing, and applies local select/close transitions without waiting on the runtime.
+import type { BrowserSnapshot, TabState } from "agent-runtime-api";
+import { act, createElement, Fragment, type PropsWithChildren } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { BrowserTabBar } from "../../modules/browser/components/browser-tab-bar.js";
 import {
   closeTabLocally,
-  READABLE_TAB_WIDTH,
   selectTabLocally,
   showsTabBar,
-  SHRUNK_TAB_WIDTH,
-  TAB_GAP,
   tabLabel,
-  tabWidths,
 } from "../../modules/browser/lib/tabs.js";
 
-const tab = (id: string, url = `http://${id}/`, title = id.toUpperCase()) => ({
+vi.mock("@/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: PropsWithChildren) =>
+    createElement(Fragment, null, children),
+}));
+
+const tab = (
+  id: string,
+  url = `http://${id}/`,
+  title = id.toUpperCase(),
+  loading = false,
+): TabState => ({
   id,
   url,
   title,
-  loading: false,
+  loading,
 });
 
 const snapshot = (activeTab: string, ids: string[]): BrowserSnapshot => ({
@@ -40,53 +50,6 @@ test("shows the tab bar from two tabs on", () => {
   expect(showsTabBar([])).toBe(false);
   expect(showsTabBar([tab("a")])).toBe(false);
   expect(showsTabBar([tab("a"), tab("b")])).toBe(true);
-});
-
-describe("tabWidths", () => {
-  const bar = (tabs: number, each: number) =>
-    tabs * each + (tabs - 1) * TAB_GAP;
-
-  // TEST_SCENARIO: as in Safari, tabs whose titles are readable at an even share split the bar's width evenly, whichever tab is active, and fill it.
-  test("splits the bar evenly while every title is readable", () => {
-    expect(tabWidths(bar(2, 300), 2, 0)).toEqual([300, 300]);
-    expect(tabWidths(bar(3, 200), 3, 2)).toEqual([200, 200, 200]);
-    expect(tabWidths(bar(4, READABLE_TAB_WIDTH), 4, 1)).toEqual(
-      Array(4).fill(READABLE_TAB_WIDTH),
-    );
-  });
-
-  // TEST_SCENARIO: with too many tabs for an even share to be readable, the active tab keeps a readable width and the inactive tabs share the rest of the bar evenly; the bar is still filled, never more.
-  test("reserves a readable width for the active tab when titles do not fit", () => {
-    const width = bar(6, 100);
-    const widths = tabWidths(width, 6, 2);
-    expect(widths[2]).toBe(READABLE_TAB_WIDTH);
-    const inactive = widths.filter((_, i) => i !== 2);
-    expect(new Set(inactive).size).toBe(1);
-    expect(inactive[0]).toBeLessThan(100);
-    const total = widths.reduce((a, b) => a + b, 0) + 5 * TAB_GAP;
-    expect(total).toBeLessThanOrEqual(width);
-    expect(total).toBeGreaterThan(width - 6);
-  });
-
-  // TEST_SCENARIO: selecting another tab moves the reserved width with it: the newly active tab grows and the one before shrinks, so the panel animates between the two.
-  test("moves the reserved width with the selection", () => {
-    const before = tabWidths(bar(6, 100), 6, 2);
-    const after = tabWidths(bar(6, 100), 6, 4);
-    expect(after[4]).toBe(READABLE_TAB_WIDTH);
-    expect(after[2]).toBe(before[4]);
-  });
-
-  // TEST_SCENARIO: inactive tabs never shrink below a minimum; past it the tabs overflow the bar, which scrolls and offers the list of all tabs instead.
-  test("keeps inactive tabs at a minimum width, then overflows", () => {
-    const widths = tabWidths(400, 20, 0);
-    expect(widths[0]).toBe(READABLE_TAB_WIDTH);
-    expect(widths.slice(1)).toEqual(Array(19).fill(SHRUNK_TAB_WIDTH));
-  });
-
-  // TEST_SCENARIO: while the active tab is not in the list yet, no tab gets the reserved width, and the tabs share the bar evenly, down to the minimum.
-  test("shares the bar evenly without an active tab", () => {
-    expect(tabWidths(bar(6, 100), 6, -1)).toEqual(Array(6).fill(100));
-  });
 });
 
 describe("tabLabel", () => {
@@ -142,5 +105,200 @@ describe("closeTabLocally", () => {
   test("keeps the last tab until the runtime replaces it", () => {
     const before = snapshot("a", ["a"]);
     expect(closeTabLocally(before, "a")).toBe(before);
+  });
+});
+
+describe("BrowserTabBar", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  const renderBar = ({
+    tabs,
+    activeTab,
+    onSelect = vi.fn(),
+    onClose = vi.fn(),
+  }: {
+    tabs: TabState[];
+    activeTab: string | null;
+    onSelect?: (id: string) => void;
+    onClose?: (id: string) => void;
+  }) => {
+    act(() =>
+      root.render(
+        createElement(BrowserTabBar, { tabs, activeTab, onSelect, onClose }),
+      ),
+    );
+    return { onSelect, onClose };
+  };
+
+  // TEST_SCENARIO: tabs are sized purely by CSS flex classes — the active tab gets a 176px floor clamped to the strip width, inactive tabs get a 64px floor, and no inline width style is emitted.
+  test("renders active and inactive tabs with pure CSS flex sizing and no inline width style", () => {
+    renderBar({
+      tabs: [tab("a"), tab("b", "http://b/", "B", true), tab("c")],
+      activeTab: "b",
+    });
+
+    const items = [...container.querySelectorAll<HTMLElement>("[data-tab-id]")];
+    expect(items.map((el) => el.dataset.tabId)).toEqual(["a", "b", "c"]);
+    expect(items.map((el) => el.dataset.active)).toEqual([
+      undefined,
+      "true",
+      undefined,
+    ]);
+
+    for (const item of items) {
+      expect(item.getAttribute("style")).toBeNull();
+      expect(item.className).toContain("flex-1");
+      expect(item.className).toContain("basis-0");
+    }
+    expect(items[1]!.className).toContain("min-w-[min(176px,100%)]");
+    expect(items[0]!.className).toContain("min-w-[64px]");
+    expect(items[2]!.className).toContain("min-w-[64px]");
+
+    const buttons = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ];
+    expect(buttons.map((b) => b.getAttribute("aria-selected"))).toEqual([
+      "false",
+      "true",
+      "false",
+    ]);
+    expect(buttons.map((b) => b.tabIndex)).toEqual([-1, 0, -1]);
+    expect(container.querySelector('[aria-label="All tabs"]')).not.toBeNull();
+  });
+
+  // TEST_SCENARIO: ArrowRight, ArrowLeft, Home and End move selection and focus across the tab list with wrap-around, and Delete closes the focused tab while focusing its neighbour.
+  test("supports arrow, Home, End, and Delete keyboard navigation", () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    renderBar({
+      tabs: [tab("a"), tab("b"), tab("c")],
+      activeTab: "a",
+      onSelect,
+      onClose,
+    });
+
+    const buttons = () => [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ];
+
+    act(() => {
+      buttons()[0]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+    });
+    expect(onSelect).toHaveBeenLastCalledWith("b");
+    expect(document.activeElement).toBe(buttons()[1]);
+
+    act(() => {
+      buttons()[0]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+      );
+    });
+    expect(onSelect).toHaveBeenLastCalledWith("c");
+    expect(document.activeElement).toBe(buttons()[2]);
+
+    act(() => {
+      buttons()[2]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+      );
+    });
+    expect(onSelect).toHaveBeenLastCalledWith("a");
+    expect(document.activeElement).toBe(buttons()[0]);
+
+    act(() => {
+      buttons()[0]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+      );
+    });
+    expect(onSelect).toHaveBeenLastCalledWith("c");
+    expect(document.activeElement).toBe(buttons()[2]);
+
+    act(() => {
+      buttons()[1]!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Delete", bubbles: true }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledWith("b");
+    expect(document.activeElement).toBe(buttons()[2]);
+  });
+
+  // TEST_SCENARIO: clicking a tab selects it, clicking its close button or middle-clicking the tab closes it, and non-middle auxiliary clicks do nothing.
+  test("handles select, close button, and middle-click close", () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    renderBar({
+      tabs: [tab("a"), tab("b")],
+      activeTab: "a",
+      onSelect,
+      onClose,
+    });
+
+    const tabButtons = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ];
+    act(() => tabButtons[1]!.click());
+    expect(onSelect).toHaveBeenCalledWith("b");
+
+    act(() => {
+      tabButtons[0]!.dispatchEvent(
+        new MouseEvent("auxclick", { button: 2, bubbles: true }),
+      );
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    act(() => {
+      tabButtons[0]!.dispatchEvent(
+        new MouseEvent("auxclick", { button: 1, bubbles: true }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledWith("a");
+
+    const closeB = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close tab B"]',
+    )!;
+    act(() => closeB.click());
+    expect(onClose).toHaveBeenCalledWith("b");
+  });
+
+  // TEST_SCENARIO: mounting, switching active tab, or changing the tab count scrolls the active tab into view with nearest alignment.
+  test("scrolls the active tab into view on mount, selection change, and tab count change", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    renderBar({
+      tabs: [tab("a"), tab("b")],
+      activeTab: "a",
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+
+    renderBar({
+      tabs: [tab("a"), tab("b")],
+      activeTab: "b",
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+    renderBar({
+      tabs: [tab("a"), tab("b"), tab("c")],
+      activeTab: "b",
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
   });
 });
