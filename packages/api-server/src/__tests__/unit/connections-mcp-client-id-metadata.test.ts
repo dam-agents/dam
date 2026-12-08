@@ -589,8 +589,11 @@ describe("custom MCP OAuth client", () => {
 describe("discoverMcp", () => {
   function service(callbackUrl = CALLBACK) {
     return createConnectionsService({
+      signedIn: true,
+      launchParentOf: async () => null,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
+      slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
       templates: createConnectionTemplateRegistry(buildCatalog()),

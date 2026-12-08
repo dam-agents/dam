@@ -5,6 +5,9 @@ import type {
   GitHubUserTokenScope,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
+import type { XactLock } from "../../../core/xact-lock.js";
+import type { SecretStore } from "../../secret-store/index.js";
+import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
 import type {
   OAuthEngine,
   OAuthProvider,
@@ -18,15 +21,66 @@ import {
 import { discoverMcpAuth } from "../infrastructure/mcp-discovery.js";
 import { buildConnectionSdsFields } from "../domain/connection-sds.js";
 import { earliestExpiry } from "../domain/github-user-token-scope.js";
-import type { SecretStore } from "../../secret-store/index.js";
 import { scopeGitHubUserToken, type OAuthClient } from "./github-user-token.js";
 import {
   rederiveGitHubChildren,
   rederiveGitHubGrantTokens,
   type ChildTokenDeps,
 } from "./github-children.js";
+import { mintUnderLock, renewedAuth } from "./credential-writer.js";
+import { withoutParentScope } from "../domain/github-parent.js";
 
 export type OAuthAuth = Extract<ConnectionAuthConfig, { kind: "oauth" }>;
+
+const EXPIRY_SKEW_SECONDS = 60;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the access token of a Connection's OAuth credential, refreshed under the Connection's refresh lock first when it is about to expire, so a request the platform sends as the owner does not fail on an expired token. `lockKey` is the Connection's refresh lock, which the caller knows without this module reaching the refresh loop. Null when its Secret holds no token. */
+export async function oauthAccessToken(opts: {
+  conn: Connection;
+  auth: OAuthAuth;
+  repo: Pick<ConnectionsRepository, "getById" | "updateAuth">;
+  secretStore: SecretStore;
+  connectionLock: XactLock;
+  lockKey: string;
+  engine: OAuthEngine;
+  githubAppEngine: GitHubAppEngine;
+  templates: ConnectionTemplateRegistry;
+  children: ChildTokenDeps["repo"];
+  now?: () => number;
+}): Promise<string | null> {
+  const { conn, auth, secretStore } = opts;
+  const expiring =
+    auth.expiresAt !== undefined &&
+    auth.expiresAt <= (opts.now?.() ?? Date.now()) / 1000 + EXPIRY_SKEW_SECONDS;
+  if (expiring && auth.refreshTokenRef) {
+    await mintUnderLock(
+      conn,
+      auth,
+      {
+        repo: opts.repo,
+        secretStore,
+        connectionLock: opts.connectionLock,
+        lockKey: opts.lockKey,
+      },
+      async (fresh, freshAuth) => {
+        const next = await refreshOAuthAccessToken({
+          conn: fresh,
+          auth: freshAuth,
+          engine: opts.engine,
+          githubAppEngine: opts.githubAppEngine,
+          templates: opts.templates,
+          secretStore,
+          children: opts.children,
+        });
+        return renewedAuth(
+          withoutParentScope(fresh, freshAuth),
+          next.expiresAt,
+        );
+      },
+    );
+  }
+  return secretStore.getField(auth.accessTokenRef);
+}
 
 export async function resolveOAuthClientSecret(opts: {
   conn: Connection;

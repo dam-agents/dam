@@ -25,9 +25,10 @@ export interface ConnectionFamily {
   title: string;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a Template's own read list for its MCP server, which wins over the hints the server sets. `readTools` are the only tools a read-only Connection may call there. A tool the server adds later is not in the list, so a read-only Connection cannot call it.
+// UNIT_BOUNDARY_DESCRIPTION: a Template's own read list for its MCP server, which wins over the hints the server sets. `readTools` are the only tools a read-only Connection may call there. A tool the server adds later is not in the list, so a read-only Connection cannot call it. `channelReads` names, for each tool that reads one Slack channel, the argument that names the channel, so a grant can be limited to some channels; a Template without it accepts no channel limit.
 export interface TemplateToolAccess {
   readTools: readonly string[];
+  channelReads?: Readonly<Record<string, string>>;
 }
 
 interface TemplateCommon {

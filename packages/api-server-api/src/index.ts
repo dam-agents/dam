@@ -758,6 +758,8 @@ export type {
   SecretRequestTicket,
   SecretRequestView,
   SecretRequestsService,
+  SlackChannelChoice,
+  SlackChannelChoices,
 } from "./modules/connections/types.js";
 export { credentialExpiresSoon } from "./modules/connections/credential-expiry.js";
 export {
@@ -773,6 +775,7 @@ export {
 export {
   CONNECTION_ENV_NAME_HINT,
   CONNECTION_ENV_NAME_RE,
+  SLACK_CHANNEL_ID_RE,
   connectionCreateInputSchema,
   connectionDiscoverMcpInputSchema,
   connectionHeaderNameSchema,

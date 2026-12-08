@@ -1142,6 +1142,8 @@ export const connectionGrants = pgTable(
     scope: jsonb("scope"),
     /* UNIT_BOUNDARY_DESCRIPTION: which derived credential of the Connection matches `scope`, so its gateway sends that one and never the Connection's own. Written with `scope`; null with it. */
     derivedKey: text("derived_key"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Slack channel ids the Agent may read through this grant, when its owner limited the grant to some channels. Null: no limit. It is its own column and not part of `tool_access`, so a tool mode or tool access written afterwards never lifts it. */
+    channelLimit: jsonb("channel_limit"),
   },
   (table) => [
     primaryKey({ columns: [table.connectionId, table.agentId] }),

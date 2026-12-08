@@ -7,41 +7,21 @@ name: Cache prune
 # pushed the total past the limit. A lane that has to build the vm-runner then
 # runs 15-20 minutes longer (see .github/actions/agent-tools and setup-mise,
 # which stopped the two writers that grew this budget).
-# A main push that compiles Rust writes a new mr boxington objects entry for
-# the debug and for the release build, 1.3-1.4 GB each and keyed by the
-# commit. Each writer deletes its family's entry before its save replaces it
-# (see build.yml's check-test and build-images), so a family holds one entry
-# and the repository's other caches are not evicted to make room. This keeps
-# the newest entry of each as the backstop for what a failed run or an older
-# workflow left, and prunes the families a key change rewrites a few times a
-# week: the pnpm store and the apt base a lockfile change or a new week
-# replaces, whose superseded entry is 0.3-0.6 GB until this runs.
-# rust-release is pruned whole in its v1 shape: it carried
-# packages/vm-runner/target, which the release objects entry now serves, and
-# nothing reads or writes a v1 entry any more.
+# Daily is enough: an entry is superseded only when a key changes, and the keys
+# change a few times a week.
 # A workflow of its own, not a job of cd.yml: there it would hold main's
 # concurrency group through the whole CI/CD run while it waited for a runner
 # slot, which is how a queued scan kept main waiting on 2026-12-04. Nothing in
 # build or publish waits for this.
-# Ceiling: it runs once the run that wrote the entries has finished, so a save
-# within that run can still evict a rarely read entry before the prune removes
-# what it replaced. Pruning from the saving workflow would need its own runner
-# slot; fewer cached gigabytes would fix it, not a shorter cron.
+# Ceiling: a dependency update rewrites the tool trees' keys all at once, and
+# the old entries stay until this runs, so a save in between can still evict a
+# rarely read entry. Fewer cached gigabytes would fix that, not a shorter cron.
 
 on:
   schedule:
     # Half an hour after the nightly run, which saves the entries this reads.
     - cron: "30 7 * * *"
   workflow_dispatch:
-  # jactionlint ignore=dangerous-triggers
-  # Suppressed because the job checks nothing out and runs nothing the
-  # triggering run produced: it lists the cache and deletes entries by id.
-  workflow_run: # zizmor: ignore[dangerous-triggers]
-    # The writers rotate their own family before saving; this removes what a
-    # run that failed or an older workflow left, once the run finishes.
-    workflows: [CI/CD]
-    types: [completed]
-    branches: [main]
 
 permissions: {}
 
@@ -52,10 +32,6 @@ concurrency:
 jobs:
   prune:
     name: prune superseded caches
-    # A workflow_run fires for every completed CI/CD run that names main, a
-    # scheduled one included, and carries a token with actions: write; only a
-    # push to this repository writes the entries above.
-    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -67,16 +43,10 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" > "$RUNNER_TEMP/caches.json"
-          # Ten families, each written on main alone. Keep the newest
-          # created entry of a family on main: created, not accessed, because a
+          # Two families, each written on main alone. Keep the newest created
+          # entry of a family on main: created, not accessed, because a
           # restore touches an older entry last and would save it from a newer
-          # key. The two objects families are keyed by the commit, so a main
-          # push that compiles Rust adds one of each; keeping the newest lets a
-          # lane restore main's newest without the superseded ones taking the
-          # budget from rust-release and vm-runner-deps. The pnpm store is
-          # keyed by the lockfile and the apt base by the week, so a change
-          # leaves one superseded entry of each until this runs. rust-release
-          # v1 is pruned whole, and so are the two that nothing writes on any
+          # key. Two go whole, because nothing writes on their ref or arch any
           # more: a tag's ref (the API spells it refs/heads/refs/tags/...) and
           # the arm64 agent-tools entry. Any other ref keeps its entries.
           # CodeQL's trap files are out of scope: they are keyed by the commit
@@ -88,13 +58,6 @@ jobs:
                 if (.key | startswith("mise-v1-")) then "mise-v1"
                 elif (.key | startswith("agent-tools-v2-Linux-X64-")) then "agent-tools-v2"
                 elif (.key | startswith("agent-tools-v2-Linux-ARM64-")) then "agent-tools-v2-arm64"
-                elif (.key | startswith("linux-x64-mbx-v1-")) then "mbx-debug"
-                elif (.key | startswith("linux-x64-mbx-release-v1-")) then "mbx-release"
-                elif (.key | startswith("pnpm-store-")) then "pnpm-store"
-                elif (.key | startswith("agent-apt-base-v1-Linux-X64-")) then "agent-apt-x64"
-                elif (.key | startswith("agent-apt-base-v1-Linux-ARM64-")) then "agent-apt-arm64"
-                elif (.key | startswith("rust-release-v2-")) then "rust-release"
-                elif (.key | startswith("rust-release-")) then "rust-release-v1"
                 else null end)})
             | map(select(.family != null))
             | . as $all
@@ -106,7 +69,6 @@ jobs:
             | group_by([.family, .ref])
             | map(if (.[0].ref | test("(^|/)refs/tags/")) then .[]
                   elif .[0].family == "agent-tools-v2-arm64" then .[]
-                  elif .[0].family == "rust-release-v1" then .[]
                   elif .[0].ref == "refs/heads/main" then (sort_by(.created_at) | .[:-1] | .[])
                   else empty end)
             | .[]
@@ -116,15 +78,6 @@ jobs:
           echo "$(wc -l < "$RUNNER_TEMP/superseded.txt") entries to delete"
           while read -r id; do
             [ -n "$id" ] || continue
-            # --include puts the response status on the first line: 204
-            # deleted, 404 already gone (a writer rotated it or LRU evicted it
-            # after the list above, which is the outcome this run wants). A
-            # transport error has no status line, and any other status fails.
-            output="$(gh api --include --silent --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1)" || true
-            status="$(printf '%s\n' "$output" | awk 'NR == 1 {print $2}')"
-            case "$status" in
-              204) echo "deleted $id" ;;
-              404) echo "entry $id already gone" ;;
-              *) printf '%s\n' "$output" >&2; exit 1 ;;
-            esac
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            echo "deleted $id"
           done < "$RUNNER_TEMP/superseded.txt"

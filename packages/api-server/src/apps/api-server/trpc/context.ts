@@ -13,6 +13,7 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  launchParentOf,
   composeAgentResources,
   composeAgentsModule,
   connectionGrantProvisioner,
@@ -268,9 +269,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     };
     const connections = composeConnectionsForOwner({
       ownerId: owner,
+      signedIn: caller.credential.kind === "session",
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
+      launchParentOf: launchParentOf(db),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,

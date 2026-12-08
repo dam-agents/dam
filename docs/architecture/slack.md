@@ -34,6 +34,12 @@ A web chat or scheduled session may read any conversation where the switch is on
 A turn in a messenger conversation reads only that conversation, because its people may not be in another.
 Telegram has no such mode, because its bot cannot read history.
 
+### Reading a limited set of channels
+
+An owner may limit a grant of the Slack Account to some channels, by their ids ([connections](connections.md#channel-limit)).
+A call that names another channel is refused, and so is every other tool, search included, and only a person signed in can take the limit away.
+The template alone names those tools and the argument that carries the channel, and the picker reads the channels with the Connection's own user token.
+
 ### Edits
 
 Slack reports many changes that are not edits, so the platform passes on a change only when the text now reads differently.
@@ -77,16 +83,8 @@ The Bridge also pairs a person who writes first to an unbound DM, with the same 
 A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.
 
-**Disconnect** on the **Home tab** closes the person's DM ([slack-home](slack-home.md)): it stops the mailbox from pairing them back, and their own later **Get started** makes that possible again.
-
-### Companion apps
-
-Two installs of the platform can share one workspace, each with its own Slack app.
-An operator lists the other install's Slack app id as `apiServer.slackCompanionAppIds`.
-A footer on a companion app's post marks the post as an agent's words from another install.
-That Agent id is never looked up here, so the post is never matched to a local Agent.
-Every other app's footer is ignored, so an integration cannot pass for an Agent.
-A companion post may do no more than any app's post: the ignore command, the rate limit and the DM rules all apply.
+The app also has a **Home tab** ([slack-home](slack-home.md)).
+**Disconnect** there closes the person's DM: it stops the mailbox from pairing them back, and their own later **Get started** makes that possible again.
 
 ### Token rotation
 

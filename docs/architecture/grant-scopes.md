@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -19,6 +19,12 @@ The owner sets the scope, and never sees, names or grants a derived credential.
 
 Tool access is the scope of an MCP grant.
 The gateway enforces it itself, so it needs no derived credential ([connections](connections.md#tool-access)).
+
+A **channel limit** narrows a grant in the same way, on a column of its own, so neither a scope change nor a tool access change lifts it.
+It names the Slack channels the Agent may read through a grant of a Slack Account ([connections](connections.md#channel-limit)).
+The gateway holds a child to the limits of every Agent it was launched from, and only a person signed in sets a limit or takes one away.
+While any grant of a Slack Account carries a limit, a key may grant it only down its launch chain.
+A person signed in grants it anywhere.
 
 ### At the gateway
 
