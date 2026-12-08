@@ -35,13 +35,15 @@ runs:
           ' |
           while read -r id; do
             [ -n "$id" ] || continue
-            # 404: the prune or LRU removed it after the list above, which is
-            # the outcome this step wants; any other failure is not.
-            if ! report="$(gh api --method DELETE "repos/$REPO/actions/caches/$id" 2>&1)"; then
-              case "$report" in
-                *"(HTTP 404)") echo "cache entry $id already gone"; continue ;;
-                *) printf '%s\n' "$report" >&2; exit 1 ;;
-              esac
-            fi
-            echo "rotated cache entry $id"
+            # --include puts the response status on the first line: 204 saved,
+            # 404 already gone (the prune or LRU removed it after the list
+            # above, which is what this step wants). A transport error has no
+            # status line, and any other status fails.
+            output="$(gh api --include --silent --method DELETE "repos/$REPO/actions/caches/$id" 2>&1)" || true
+            status="$(printf '%s\n' "$output" | awk 'NR == 1 {print $2}')"
+            case "$status" in
+              204) echo "rotated cache entry $id" ;;
+              404) echo "cache entry $id already gone" ;;
+              *) printf '%s\n' "$output" >&2; exit 1 ;;
+            esac
           done

@@ -400,8 +400,10 @@ jobs:
       # cache-generation rather than cache-key-suffix keeps the entry apart from
       # check-test's debug one: a suffix does not change the generated restore
       # prefix, so each job would restore the other's newest entry.
+      # A manual dispatch on a v* tag is fresh but not a release, and ci-merge
+      # still publishes its tags: every tag build keeps MBX_DISABLE=1.
       - id: release-objects
-        if: ${{ (inputs.main-push || (inputs.fresh && !inputs.release)) && matrix.arch == 'amd64' && contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
+        if: ${{ (inputs.main-push || (inputs.fresh && !inputs.release)) && github.ref_type == 'branch' && matrix.arch == 'amd64' && contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
         uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
         with:
           github-cache-mode: objects

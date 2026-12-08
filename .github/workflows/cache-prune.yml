@@ -116,14 +116,15 @@ jobs:
           echo "$(wc -l < "$RUNNER_TEMP/superseded.txt") entries to delete"
           while read -r id; do
             [ -n "$id" ] || continue
-            # 404: a writer rotated it or LRU evicted it after the list above,
-            # which is the outcome this run wants; any other failure is not.
-            if ! report="$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1)"; then
-              case "$report" in
-                *"(HTTP 404)") echo "entry $id already gone" ;;
-                *) printf '%s\n' "$report" >&2; exit 1 ;;
-              esac
-            else
-              echo "deleted $id"
-            fi
+            # --include puts the response status on the first line: 204
+            # deleted, 404 already gone (a writer rotated it or LRU evicted it
+            # after the list above, which is the outcome this run wants). A
+            # transport error has no status line, and any other status fails.
+            output="$(gh api --include --silent --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1)" || true
+            status="$(printf '%s\n' "$output" | awk 'NR == 1 {print $2}')"
+            case "$status" in
+              204) echo "deleted $id" ;;
+              404) echo "entry $id already gone" ;;
+              *) printf '%s\n' "$output" >&2; exit 1 ;;
+            esac
           done < "$RUNNER_TEMP/superseded.txt"
