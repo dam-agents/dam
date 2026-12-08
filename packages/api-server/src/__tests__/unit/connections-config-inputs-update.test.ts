@@ -28,6 +28,7 @@ function makeService() {
   const probed: string[] = [];
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

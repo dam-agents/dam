@@ -43,6 +43,7 @@ function makeService(initial: CredentialProbeOutcome) {
   const probed: (CredentialProbeTarget & { value: string })[] = [];
   const answer = { outcome: initial };
   const svc = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

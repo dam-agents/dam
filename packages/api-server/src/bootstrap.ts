@@ -1386,6 +1386,7 @@ export async function bootstrap() {
   const connectionsServiceFor = (ownerId: string) =>
     composeConnectionsForOwner({
       ownerId,
+      signedIn: false,
       db,
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
@@ -2614,6 +2615,7 @@ export async function bootstrap() {
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
+      connectionsParentOf(db),
     ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,

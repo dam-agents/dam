@@ -81,6 +81,7 @@ function makeService(
   } | null>,
 ) {
   return createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

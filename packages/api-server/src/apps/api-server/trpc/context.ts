@@ -266,6 +266,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     };
     const connections = composeConnectionsForOwner({
       ownerId: owner,
+      signedIn: caller.credential.kind === "session",
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),

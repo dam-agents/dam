@@ -265,7 +265,7 @@ function makeRepo(
         for (const g of grants) if (g.startsWith(`${r}|`)) grants.delete(g);
       }
     },
-    grant: async (c, a, _access, _channels, held) => {
+    grant: async (c, a, _access, held) => {
       if (grants.has(`${c}|${a}`)) return;
       grants.add(`${c}|${a}`);
       if (held) own.set(`${c}|${a}`, held);
@@ -342,6 +342,7 @@ function makeService(
   const github = makeGitHub();
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

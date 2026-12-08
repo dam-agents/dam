@@ -193,6 +193,7 @@ function makeService(
   });
   const { engine, calls } = makeEngine(respond);
   const svc = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

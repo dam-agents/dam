@@ -25,6 +25,7 @@ configureLogger({ level: "error", write: () => {} });
 
 function makeService() {
   return createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

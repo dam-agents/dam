@@ -49,6 +49,7 @@ import {
   type ConnectionTemplateRegistry,
 } from "./domain/connection-template.js";
 import {
+  ancestorLimitedGrants,
   heldToolAccess,
   toolAccessFor,
   type LimitingConnection,
@@ -334,10 +335,11 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. It also reads the channel limits of the Agents this one was made from, marked inherited: those limit it on a host where it holds a grant of its own, and never count as its grants. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
 export function createToolAccessConnections(
   db: Db,
   templates: Pick<ConnectionTemplateRegistry, "get">,
+  parentOf: (agentId: string) => Promise<string | null>,
 ): {
   forAgent(agentId: string): Promise<{
     limiting(request: {
@@ -352,12 +354,18 @@ export function createToolAccessConnections(
   const templateOf = (templateId: string) => templates.get(templateId);
   return {
     async forAgent(agentId) {
-      const granted = await repo.listGrantedConnections(agentId);
+      const own = await repo.listGrantedConnections(agentId);
+      const inherited = await ancestorLimitedGrants(
+        agentId,
+        (id) => repo.listGrantedConnections(id),
+        parentOf,
+      );
+      const granted = [...own, ...inherited];
       return {
         limiting: (request) => toolAccessFor(granted, templateOf, request),
         held: () => heldToolAccess(granted, templateOf),
         granted: (connectionId) =>
-          granted.some((grant) => grant.connection.id === connectionId),
+          own.some((grant) => grant.connection.id === connectionId),
       };
     },
   };
@@ -388,6 +396,8 @@ export function createConnectionNames(db: Db): {
 
 export function composeConnectionsForOwner(opts: {
   ownerId: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they may take away a grant or a Connection that limits the Slack channels an agent reads, so an API key cannot lift a limit by another route. */
+  signedIn: boolean;
   db: Db;
   templates: ReturnType<typeof createConnectionTemplateRegistry>;
   oauthEngine: OAuthEngine;
@@ -453,6 +463,7 @@ export function composeConnectionsForOwner(opts: {
 
   return createConnectionsService({
     ownerId: opts.ownerId,
+    signedIn: opts.signedIn,
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),

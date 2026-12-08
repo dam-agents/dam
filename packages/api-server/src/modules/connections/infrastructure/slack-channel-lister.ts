@@ -11,6 +11,9 @@ const PAGE_SIZE = 200;
 const TIMEOUT_MS = 15_000;
 const MAX_PAGES = 20;
 
+// UNIT_BOUNDARY_DESCRIPTION: the shape of a Slack error code, so no other text Slack sends reaches the owner.
+const SLACK_ERROR_CODE = /^[a-z_]{1,64}$/;
+
 const pageSchema = z.object({
   ok: z.boolean(),
   error: z.string().optional(),
@@ -70,7 +73,14 @@ export function createSlackChannelLister(): SlackChannelLister {
           };
         }
         if (body === null) return { ok: false, reason: "invalid_response" };
-        if (!body.ok) return { ok: false, reason: body.error ?? "unknown" };
+        if (!body.ok)
+          return {
+            ok: false,
+            reason:
+              body.error !== undefined && SLACK_ERROR_CODE.test(body.error)
+                ? body.error
+                : "unknown_error",
+          };
         for (const channel of body.channels ?? []) {
           if (
             !SLACK_CHANNEL_ID_RE.test(channel.id) ||

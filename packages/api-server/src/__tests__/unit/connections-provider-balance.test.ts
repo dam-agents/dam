@@ -148,6 +148,7 @@ describe("provider balance source", () => {
       contributions: [],
     };
     const svc = createConnectionsService({
+      signedIn: true,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
       slackChannelLister: unused(),

@@ -43,6 +43,7 @@ function setup(
     return set;
   };
   const service = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

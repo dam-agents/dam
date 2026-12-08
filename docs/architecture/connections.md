@@ -122,10 +122,10 @@ A custom MCP server with no auth has no Secret, so every tool passes.
 ### Channel limit
 
 An owner may limit a grant of a Slack Account to some **Slack channels**, by their ids.
-The limit is a column of the grant of its own, so a tool mode or tool access change never lifts it.
-The gateway gives a channel-read tool the grant's rule only for one of those ids, and refuses every other tool call and every `resources/` or `prompts/` request there.
-A child that mirrors its parent's grants takes the parent's channels.
-Only the owner, signed in, sets or clears a limit.
+The limit is its own column, so a tool mode or tool access change never lifts it.
+The gateway gives a channel read the grant's rule only for one of those ids, and refuses every other tool call.
+It sends only `initialize`, `ping`, `tools/list`, `tools/call` and notifications, and refuses every other method.
+The gateway holds a child to its ancestors' limits, and only a person signed in sets or clears one.
 
 ## Guarantees
 

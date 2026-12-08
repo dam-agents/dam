@@ -82,6 +82,7 @@ function makeService(
     }) as typeof fetch,
   });
   const svc = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

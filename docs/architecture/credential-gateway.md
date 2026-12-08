@@ -50,7 +50,7 @@ Each host must be a DNS name, so a rule cannot inject configuration into the gat
 - **The spend meter.** A chain whose credential is a model provider's records each call for [spend-limits](spend-limits.md), under an id the agent cannot set.
 - **The request body.** An MCP Connection's chain sends each whole request body with its egress check, so the [tool access step](connections.md#tool-access) sees every tool call.
   It refuses a body too long to send whole, since a part could hide a tool call.
-- **A channel limit.** A chain of a grant limited to some Slack channels refuses any other tool call, and every `resources/` or `prompts/` request.
+- **A channel limit.** A chain of a grant limited to some Slack channels refuses any other tool call, and every other method.
 
 ### When a Secret is bad
 

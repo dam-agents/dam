@@ -40,6 +40,7 @@ function makeService(
   const probed: string[] = [];
   const regions: (string | undefined)[] = [];
   const svc = createConnectionsService({
+    signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

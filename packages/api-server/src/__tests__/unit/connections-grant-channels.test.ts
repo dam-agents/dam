@@ -1,37 +1,55 @@
-// TEST_OVERVIEW: the Slack channels one Agent may read through its grant. Only the Connection's owner sets them, only on a Connection that names the tools reading one channel, and only for an Agent that holds it. A set keeps what it wrote: a later tool mode or tool access changes the rules but never lifts the limit. A grant reads its channels back with the Agent's Connections, a duplicate id is written once, and null clears the limit. A child that mirrors its parent's grants takes the parent's channels, at create and on every later change. The owner reads the channels to pick from with the Connection's own user token.
+// TEST_OVERVIEW: the Slack channels one Agent may read through its grant. Only the Connection's owner sets them, only on a Connection whose requests the gateway reads and whose Template names the tools reading one channel, and a set checks every id against the channels the account can read. A set keeps what it wrote: a later tool mode or tool access changes the rules but never lifts the limit. A grant reads its channels back with the Agent's Connections, a duplicate id is written once, private channels are picked like public ones, and null clears the limit. Setting a limit on an Agent that does not hold the Connection grants it with the limit in one write, while clearing one it does not hold is refused. Only a person signed in can take a limit away, by revoking the grant or deleting the Connection. The owner reads the channels to pick from with the Connection's own user token.
 import { describe, expect, it } from "vitest";
 import type { Connection } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
-import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
+import {
+  createConnectionTemplateRegistry,
+  type ConnectionTemplate,
+} from "../../modules/connections/domain/connection-template.js";
+import type { SlackChannelLister } from "../../modules/connections/domain/slack-channels.js";
 import {
   fakeSlackChannelLister,
   serviceHarness,
 } from "../helpers/connections-service.js";
 
-const templates = createConnectionTemplateRegistry(
-  buildCatalog({
-    slack: { clientId: "slack-client", clientSecret: "shh" },
-    github: { clientId: "Iv1.client", clientSecret: "shh" },
-  }),
-);
+const credentials = {
+  slack: { clientId: "slack-client", clientSecret: "shh" },
+  github: { clientId: "Iv1.client", clientSecret: "shh" },
+};
+
+const templates = createConnectionTemplateRegistry(buildCatalog(credentials));
 
 const GENERAL = "C0123456789";
 const RANDOM = "C9876543210";
+const PRIVATE = "G0123456789";
+const GROUP_DM = "D0123456789";
 
-function harness(opts: { children?: Record<string, string[]> } = {}) {
+const LISTED = [
+  { id: GENERAL, name: "general", isPrivate: false },
+  { id: PRIVATE, name: "secret-plans", isPrivate: true },
+  { id: RANDOM, name: "random", isPrivate: false },
+];
+
+function harness(
+  opts: {
+    signedIn?: boolean;
+    lister?: SlackChannelLister;
+    truncated?: boolean;
+    templates?: ReturnType<typeof createConnectionTemplateRegistry>;
+  } = {},
+) {
   return serviceHarness({
-    parentOf: async (agentId) =>
-      Object.entries(opts.children ?? {}).find(([, kids]) =>
-        kids.includes(agentId),
-      )?.[0] ?? null,
-    templates,
+    parentOf: async () => null,
+    signedIn: opts.signedIn,
+    templates: opts.templates ?? templates,
     brandName: "Platform",
-    ...(opts.children
-      ? {
-          mirroredChildren: async (agentId: string) =>
-            opts.children?.[agentId] ?? [],
-        }
-      : {}),
+    slackChannelLister:
+      opts.lister ??
+      fakeSlackChannelLister({
+        ok: true,
+        channels: LISTED,
+        ...(opts.truncated ? { truncated: true } : {}),
+      }),
   });
 }
 
@@ -81,45 +99,56 @@ function giveToken(h: Harness, conn: Connection): void {
   });
 }
 
+async function limitTo(
+  h: Harness,
+  agentId: string,
+  conn: Connection,
+  channels: string[],
+): Promise<void> {
+  giveToken(h, conn);
+  await h.svc.setAgentConnections(agentId, [conn.id]);
+  await h.svc.setGrantChannels({
+    agentId,
+    connectionId: conn.id,
+    channels,
+  });
+}
+
 describe("the channel reads of a Connection Template", () => {
-  // TEST_SCENARIO: a channel limit names a tool and the argument that carries the channel, so every tool it names must also be a read tool: one the read list does not name would be blocked by the grant's own rule anyway, and a limit that names it would never allow a read.
-  it("names only tools of the Template's read list", () => {
+  // TEST_SCENARIO: a channel limit names a tool and the argument that carries the channel, so every tool it names must also be a read tool, and the set of names is exactly the two Slack reads the Template holds: nothing else may be limited, and no read may be added to the limit by another template.
+  it("names exactly the two Slack channel reads", () => {
     const slack = templates.get("slack")!;
     const reads = slack.toolAccess?.channelReads ?? {};
-    expect(Object.keys(reads).length).toBeGreaterThan(0);
+    expect(Object.keys(reads)).toEqual([
+      "slack_read_channel",
+      "slack_read_thread",
+    ]);
     for (const tool of Object.keys(reads))
       expect(slack.toolAccess?.readTools).toContain(tool);
   });
 });
 
 describe("setting the channels of one grant", () => {
-  // TEST_SCENARIO: the owner picks two channels for an Agent's Slack Account. The grant stores them once each, and the Agent's Connections say which ones they are so the app can show the pick.
+  // TEST_SCENARIO: the owner picks two channels for an Agent's Slack Account, one of them private, and names one twice. The grant stores each once, and the Agent's Connections say which ones they are so the app can show the pick.
   it("stores the picked channels on the grant", async () => {
     const h = harness();
     const slack = await connectSlack(h);
-    await h.svc.setAgentConnections("agent-1", [slack.id]);
-    await h.svc.setGrantChannels({
-      agentId: "agent-1",
-      connectionId: slack.id,
-      channels: [GENERAL, RANDOM, GENERAL],
-    });
+    await limitTo(h, "agent-1", slack, [GENERAL, PRIVATE, GENERAL]);
     expect(h.grantChannels.get(`${slack.id}|agent-1`)).toEqual([
       GENERAL,
-      RANDOM,
+      PRIVATE,
     ]);
-    expect(await channelsOf(h, "agent-1", slack.id)).toEqual([GENERAL, RANDOM]);
+    expect(await channelsOf(h, "agent-1", slack.id)).toEqual([
+      GENERAL,
+      PRIVATE,
+    ]);
   });
 
   // TEST_SCENARIO: the owner changes the tool mode and the tool access after setting a limit. Both replace values of the grant, and neither may lift the limit: the channels stay until the owner clears them.
   it("keeps the channels through a new tool mode and tool access", async () => {
     const h = harness();
     const slack = await connectSlack(h);
-    await h.svc.setAgentConnections("agent-1", [slack.id]);
-    await h.svc.setGrantChannels({
-      agentId: "agent-1",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
+    await limitTo(h, "agent-1", slack, [GENERAL]);
 
     await h.svc.setToolMode({ id: slack.id, mode: "allow-all" });
     expect(await channelsOf(h, "agent-1", slack.id)).toEqual([GENERAL]);
@@ -137,12 +166,7 @@ describe("setting the channels of one grant", () => {
   it("clears the limit with null", async () => {
     const h = harness();
     const slack = await connectSlack(h);
-    await h.svc.setAgentConnections("agent-1", [slack.id]);
-    await h.svc.setGrantChannels({
-      agentId: "agent-1",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
+    await limitTo(h, "agent-1", slack, [GENERAL]);
     await h.svc.setGrantChannels({
       agentId: "agent-1",
       connectionId: slack.id,
@@ -152,8 +176,28 @@ describe("setting the channels of one grant", () => {
     expect(await channelsOf(h, "agent-1", slack.id)).toBeUndefined();
   });
 
-  // TEST_SCENARIO: the limit belongs to a Slack Account, because only its Template names the tools that read one channel. A Connection without that names nothing, and an Agent that does not hold the Connection has no grant to limit. Both are refused before anything is written.
-  it("refuses a Connection that cannot be limited and an Agent without the grant", async () => {
+  // TEST_SCENARIO: the owner limits a Slack Account the Agent does not hold yet. The grant is written with the limit in one step, starting at the safe access the Template gives a new grant, so the Agent is held to the picked channels from its first call.
+  it("grants the Connection with its limit", async () => {
+    const h = harness();
+    const slack = await connectSlack(h);
+    giveToken(h, slack);
+    await h.svc.setGrantChannels({
+      agentId: "agent-1",
+      connectionId: slack.id,
+      channels: [GENERAL],
+    });
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
+    expect(h.grantChannels.get(`${slack.id}|agent-1`)).toEqual([GENERAL]);
+    expect(h.grantAccess.get(`${slack.id}|agent-1`)).toEqual({
+      read: "allow",
+      write: "block",
+      overrides: {},
+    });
+    expect(await channelsOf(h, "agent-1", slack.id)).toEqual([GENERAL]);
+  });
+
+  // TEST_SCENARIO: a limit belongs to a Slack Account, and only one whose requests the gateway reads can be held to it: a Connection that reads no channels names nothing in its Template, and one with no Secret has no server the gateway can check. Both are refused before anything is written.
+  it("refuses a Connection that cannot be limited", async () => {
     const h = harness();
     const notes = await connectNotes(h);
     await h.svc.setAgentConnections("agent-1", [notes.id]);
@@ -164,45 +208,152 @@ describe("setting the channels of one grant", () => {
         channels: [GENERAL],
       }),
     ).rejects.toThrow(/cannot be limited/);
+    expect(h.grantChannels.get(`${notes.id}|agent-1`)).toBeNull();
 
+    const openTemplates = createConnectionTemplateRegistry([
+      ...buildCatalog(credentials),
+      {
+        id: "slack-no-secret",
+        name: "Slack Account without a Secret",
+        category: "app",
+        isCustom: false,
+        authKind: "none",
+        contributions: [
+          {
+            kind: "mcp-entry",
+            name: "slack",
+            url: "https://mcp.slack.com/mcp",
+          },
+        ],
+        toolAccess: {
+          readTools: ["slack_read_channel"],
+          channelReads: { slack_read_channel: "channel_id" },
+        },
+      } as ConnectionTemplate,
+    ]);
+    const open = harness({ templates: openTemplates });
+    const id = await open.svc.createFromTemplate({
+      templateId: "slack-no-secret",
+      authKind: "none",
+      name: "slack-without-secret",
+    });
+    await open.svc.setAgentConnections("agent-1", [id]);
+    await expect(
+      open.svc.setGrantChannels({
+        agentId: "agent-1",
+        connectionId: id,
+        channels: [GENERAL],
+      }),
+    ).rejects.toThrow(/no MCP server/);
+  });
+
+  // TEST_SCENARIO: Slack lists the channels its owner can read, and a limit may name only those. A group DM's id, or one beyond a list Slack cut off, is not a channel the Agent could read, so the whole set is refused and the message counts the ids it could not find without naming them.
+  it("refuses ids the account cannot read", async () => {
+    const h = harness();
     const slack = await connectSlack(h);
+    giveToken(h, slack);
     await expect(
       h.svc.setGrantChannels({
-        agentId: "agent-2",
+        agentId: "agent-1",
+        connectionId: slack.id,
+        channels: [GENERAL, GROUP_DM],
+      }),
+    ).rejects.toThrow(/cannot read 1 of the 2 channels picked/);
+    expect(h.grantChannels.get(`${slack.id}|agent-1`)).toBeUndefined();
+
+    const cut = harness({
+      truncated: true,
+      lister: fakeSlackChannelLister({
+        ok: true,
+        channels: LISTED.slice(0, 1),
+        truncated: true,
+      }),
+    });
+    const other = await connectSlack(cut);
+    giveToken(cut, other);
+    await expect(
+      cut.svc.setGrantChannels({
+        agentId: "agent-1",
+        connectionId: other.id,
+        channels: [GENERAL, RANDOM],
+      }),
+    ).rejects.toThrow(/cannot read 1 of the 2 channels picked/);
+  });
+
+  // TEST_SCENARIO: Slack refuses the list, because the token lost its scope or the app was removed. Nothing is written and the owner reads Slack's own error code.
+  it("answers a refused list with a fixed reason", async () => {
+    const h = harness({
+      lister: fakeSlackChannelLister({ ok: false, reason: "missing_scope" }),
+    });
+    const slack = await connectSlack(h);
+    giveToken(h, slack);
+    await expect(
+      h.svc.setGrantChannels({
+        agentId: "agent-1",
         connectionId: slack.id,
         channels: [GENERAL],
       }),
+    ).rejects.toThrow(/"missing_scope"/);
+    expect(h.grantChannels.get(`${slack.id}|agent-1`)).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: an Agent that does not hold the Connection has no limit to clear, so clearing one is refused rather than silently granting the Connection without a limit.
+  it("refuses to clear a limit on a Connection the Agent does not hold", async () => {
+    const h = harness();
+    const slack = await connectSlack(h);
+    await expect(
+      h.svc.setGrantChannels({
+        agentId: "agent-1",
+        connectionId: slack.id,
+        channels: null,
+      }),
     ).rejects.toThrow(/not granted/);
-    expect(h.grantChannels.get(`${slack.id}|agent-2`)).toBeUndefined();
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
   });
 });
 
-describe("the channels of a child that mirrors its parent", () => {
-  // TEST_SCENARIO: a sub-agent often cannot ask a person, so a grant mirrored to it copies its parent's channels: a limit the owner set before the child held the Connection, and a later change of the parent's limit. Clearing the parent's limit clears the child's too.
-  it("copies the parent's limit and follows a later change", async () => {
-    const h = harness({ children: { "agent-1": ["child-1"] } });
+describe("taking a limit away", () => {
+  // TEST_SCENARIO: an API key asks for the Agent's Connections, and the grant that limits its Slack channels is not in the set it names. A key must not lift a limit that way, so the write is refused before anything changes, and the same goes for deleting the Connection that carries it.
+  it("refuses a key that revokes the grant or deletes the Connection", async () => {
+    const h = harness({ signedIn: false });
     const slack = await connectSlack(h);
-    await h.svc.setAgentConnections("agent-1", [slack.id]);
-    await h.svc.setGrantChannels({
-      agentId: "agent-1",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
-    expect(h.grantChannels.get(`${slack.id}|child-1`)).toEqual([GENERAL]);
+    await limitTo(h, "agent-1", slack, [GENERAL]);
 
-    await h.svc.setGrantChannels({
-      agentId: "agent-1",
-      connectionId: slack.id,
-      channels: [RANDOM],
-    });
-    expect(h.grantChannels.get(`${slack.id}|child-1`)).toEqual([RANDOM]);
+    await expect(h.svc.setAgentConnections("agent-1", [])).rejects.toThrow(
+      /Only a person signed in/,
+    );
+    await expect(
+      h.svc.updateAgentConnections("agent-1", {
+        grant: [],
+        revoke: [slack.id],
+      }),
+    ).rejects.toThrow(/Only a person signed in/);
+    await expect(h.svc.deleteConnection(slack.id)).rejects.toThrow(
+      /Only a person signed in/,
+    );
 
-    await h.svc.setGrantChannels({
-      agentId: "agent-1",
-      connectionId: slack.id,
-      channels: null,
-    });
-    expect(h.grantChannels.get(`${slack.id}|child-1`)).toBeNull();
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
+    expect(h.grantChannels.get(`${slack.id}|agent-1`)).toEqual([GENERAL]);
+    expect(h.rows.has(slack.id)).toBe(true);
+  });
+
+  // TEST_SCENARIO: a person signed in revokes the grant and deletes the Connection. Both go through, and a grant with no channel limit is no obstacle to either.
+  it("lets a person signed in do both", async () => {
+    const h = harness();
+    const slack = await connectSlack(h);
+    await limitTo(h, "agent-1", slack, [GENERAL]);
+    await h.svc.setAgentConnections("agent-1", []);
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+
+    const other = await connectSlack(h, "my-other-slack");
+    await limitTo(h, "agent-1", other, [GENERAL]);
+    await h.svc.deleteConnection(other.id);
+    expect(h.rows.has(other.id)).toBe(false);
+
+    const plain = await connectSlack(h, "my-plain-slack");
+    await h.svc.setAgentConnections("agent-1", [plain.id]);
+    await h.svc.deleteConnection(plain.id);
+    expect(h.rows.has(plain.id)).toBe(false);
   });
 });
 
@@ -210,11 +361,8 @@ describe("reading the channels to pick from", () => {
   // TEST_SCENARIO: the owner opens the picker. The api-server reads the workspace's channels with the Connection's own user token, and answers them with the flag that says the list was cut off.
   it("reads the channels with the Connection's user token", async () => {
     const asked: string[] = [];
-    const h = serviceHarness({
-      parentOf: async () => null,
-      templates,
-      brandName: "Platform",
-      slackChannelLister: {
+    const h = harness({
+      lister: {
         list: async (token) => {
           asked.push(token);
           return {
@@ -242,11 +390,8 @@ describe("reading the channels to pick from", () => {
 
   // TEST_SCENARIO: Slack refuses the read, because the token lost its scope or the app was removed. The owner reads Slack's own error code, and no part of the answer or the token reaches them; a Connection that lists no channels is refused before Slack is asked.
   it("answers Slack's error code and refuses a Connection with no channels", async () => {
-    const h = serviceHarness({
-      parentOf: async () => null,
-      templates,
-      brandName: "Platform",
-      slackChannelLister: fakeSlackChannelLister({
+    const h = harness({
+      lister: fakeSlackChannelLister({
         ok: false,
         reason: "missing_scope",
       }),

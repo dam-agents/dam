@@ -121,6 +121,7 @@ describe("createS3CredentialProbe", () => {
     });
 
     const svc = createConnectionsService({
+      signedIn: true,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
       slackChannelLister: unused(),

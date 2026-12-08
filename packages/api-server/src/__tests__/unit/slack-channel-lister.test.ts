@@ -104,6 +104,24 @@ describe("the Slack channel list", () => {
     });
   });
 
+  // TEST_SCENARIO: a refusal carries a code the owner can act on, so only the shape of a Slack error code is passed on. Any other text Slack sends, which could hold a token or a page of HTML, becomes one fixed reason, and so does a refusal with no error at all.
+  it("keeps only a Slack error code", async () => {
+    stubSlack(() => ({
+      ok: false,
+      error: "<html>Invalid auth: xoxp-secret</html>",
+    }));
+    expect(await createSlackChannelLister().list("xoxp-real")).toEqual({
+      ok: false,
+      reason: "unknown_error",
+    });
+
+    stubSlack(() => ({ ok: false }));
+    expect(await createSlackChannelLister().list("xoxp-real")).toEqual({
+      ok: false,
+      reason: "unknown_error",
+    });
+  });
+
   // TEST_SCENARIO: Slack keeps answering a cursor, so the pages could go on forever. The list stops at its page ceiling and says it was cut off, so the owner still gets the channels it read.
   it("stops at its page ceiling and says the list was cut off", async () => {
     const asked = stubSlack(({ url }) => ({

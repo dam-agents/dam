@@ -15,6 +15,7 @@ export interface ToolAccessLimit {
 const REFUSAL = "connection-tool-access";
 const TOOL_ACCESS_ERROR_CODE = -32003;
 const MAX_SHOWN_NAME = 100;
+const MAX_SHOWN_TOOLS = 5;
 
 function shown(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, MAX_SHOWN_NAME);
@@ -83,7 +84,7 @@ export function refusedToolCalls(
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a grant that its owner limited to some Slack channels. A tool call that is not a read of one of those channels, and any resources or prompts request, is refused under the limit: the text says the platform's gateway refused it, names the Connection, says that only the channels its owner picked are readable, names each refused tool or method, and says who can change the channels and where.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a grant that its owner limited to some Slack channels. A tool call that is not a read of one of those channels, and any JSON-RPC method the limit does not send, is refused under the limit: the text says the platform's gateway refused it, names the Connection, says that only the channels its owner picked are readable, names at most five refused tools or methods and then how many more there are, and says who can change the channels and where.
 export function channelLimitRefusal(
   limit: ToolAccessLimit,
   input: {
@@ -92,10 +93,13 @@ export function channelLimitRefusal(
     batch: boolean;
   },
 ): ToolAccessRefusal {
+  const atMost = input.refused.slice(0, MAX_SHOWN_TOOLS);
+  const more = input.refused.length - atMost.length;
+  const named = `${toolList(atMost)}${more > 0 ? ` and ${more} more` : ""}`;
   const refused =
     input.refused.length === 1
       ? `"${shown(input.refused[0]!)}" is`
-      : `${toolList(input.refused)} are`;
+      : `${named} are`;
   const unsent = input.batch
     ? " No request of this batch was sent."
     : " So it was not sent.";

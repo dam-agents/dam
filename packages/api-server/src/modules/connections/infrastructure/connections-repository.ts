@@ -74,12 +74,11 @@ export interface ConnectionsRepository {
 
   delete(id: string, ownerId: string): Promise<void>;
 
-  /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, with the channel limit it inherits or null for none, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access, channels and scope. */
+  /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access and scope. */
   grant(
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess | null,
-    channels: readonly string[] | null,
     own?: { scope: GrantScope | null; derivedKey: string },
   ): Promise<void>;
   grantSet(
@@ -392,20 +391,13 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
-    async grant(
-      connectionId,
-      agentId,
-      toolAccess,
-      channels,
-      own,
-    ): Promise<void> {
+    async grant(connectionId, agentId, toolAccess, own): Promise<void> {
       await db
         .insert(connectionGrantsTable)
         .values({
           connectionId,
           agentId,
           toolAccess,
-          channelLimit: channelLimitValue(channels),
           ...(own ? { scope: own.scope, derivedKey: own.derivedKey } : {}),
         })
         .onConflictDoNothing();

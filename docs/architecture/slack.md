@@ -37,7 +37,7 @@ Telegram has no such mode, because its bot cannot read history.
 ### Reading a limited set of channels
 
 An owner may limit a grant of the Slack Account to some channels, by their ids ([connections](connections.md#channel-limit)).
-A call that names another channel is refused, and so is every other tool, search included.
+A call that names another channel is refused, and so is every other tool, search included, and only a person signed in can take the limit away.
 The template alone names those tools and the argument that carries the channel, and the picker reads the channels with the Connection's own user token.
 
 ### Edits

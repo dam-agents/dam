@@ -318,22 +318,25 @@ export interface ManagedProviderConnections {
   convertChildConnections(): Promise<ChildConversionResult>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a new grant of a Connection stores: the tool access it starts with, or null to follow the Connection's tool mode, and the Slack channel ids it is limited to, or null for no limit. */
-interface GrantStart {
-  readonly access: GrantToolAccess | null;
-  readonly channels: readonly string[] | null;
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: whether a grant that starts this way needs the gateway to read its requests' bodies: a rule other than allow, or a channel limit, which the gateway holds the tool calls to. */
-function needsBodyCheck(start: GrantStart): boolean {
-  return (
-    start.channels !== null ||
-    (start.access !== null && limitsToolCalls(start.access))
-  );
+/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's grant to any Agent carries a Slack channel limit, so deleting the Connection would take that limit away. */
+async function connectionLimitsChannels(
+  connectionId: string,
+  repo: ConnectionsRepository,
+): Promise<boolean> {
+  const agents = await repo.listAgentsForConnection(connectionId);
+  for (const agentId of agents) {
+    const grant = (await repo.listAgentGrants(agentId)).find(
+      (held) => held.connectionId === connectionId,
+    );
+    if (grant && grant.channels !== null) return true;
+  }
+  return false;
 }
 
 export function createConnectionsService(deps: {
   ownerId: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they may take away a grant or a Connection that limits the Slack channels an agent reads, so no key, and so no Agent, lifts a limit by another route. */
+  signedIn: boolean;
   templates: ConnectionTemplateRegistry;
   repo: ConnectionsRepository;
   secretStore: SecretStore;
@@ -1555,6 +1558,64 @@ export function createConnectionsService(deps: {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the channels of a Slack workspace the Connection's owner can pick a limit from, read with the Connection's own user token. A failure is a fixed reason, never Slack's answer or the token. */
+  async function slackChannelsOf(
+    conn: Connection,
+  ): Promise<SlackChannelChoices> {
+    const template = deps.templates.get(conn.templateId);
+    if (!template?.toolAccess?.channelReads || conn.auth.kind !== "oauth") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `The connection "${conn.name}" lists no Slack channels: only a Slack Account does, because only it reads channels as its owner.`,
+      });
+    }
+    const token = await oauthAccessToken({
+      conn,
+      auth: conn.auth,
+      repo: deps.repo,
+      secretStore: deps.secretStore,
+      connectionLock: deps.connectionLock,
+      lockKey: connectionRefreshLockKey(conn.id),
+      engine: deps.oauthEngine,
+      githubAppEngine: deps.githubAppEngine,
+      templates: deps.templates,
+      children: deps.repo,
+    });
+    if (!token) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `The connection "${conn.name}" has no token yet. Connect it to Slack first.`,
+      });
+    }
+    const outcome = await deps.slackChannelLister.list(token);
+    securityLog(
+      outcome.ok ? "info" : "warn",
+      "connection.slack_channels_list",
+      {
+        category: "credential",
+        actor: deps.ownerId,
+        actorKind: "user",
+        target: conn.id,
+        result: outcome.ok ? "success" : "failure",
+        ...(outcome.ok ? {} : { reason: outcome.reason }),
+        detail: {
+          templateId: conn.templateId,
+          ...(outcome.ok ? { channels: outcome.channels.length } : {}),
+        },
+      },
+    );
+    if (!outcome.ok) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: `Slack answered "${outcome.reason}" for the channel list.`,
+      });
+    }
+    return {
+      channels: [...outcome.channels],
+      ...(outcome.truncated ? { truncated: true as const } : {}),
+    };
+  }
+
   async function rejectIfInvalid<T>(mint: () => Promise<T>): Promise<T> {
     try {
       return await mint();
@@ -1603,34 +1664,29 @@ export function createConnectionsService(deps: {
     );
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the tool access and the channel limit each new grant of an Agent stores. A child that took its connections from a parent, mirrored or a subset, copies what the parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules and its parent's channels. A Connection the parent does not hold, and every grant of an Agent with no such parent, takes the starting access and no channel limit. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A child that took its connections from a parent, mirrored or a subset, copies what the parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules. A Connection the parent does not hold, and every grant of an Agent with no such parent, takes the starting access. A parent's channel limit is not copied: the gateway holds a child to its ancestors' limits, so a change there cannot be missed. */
   async function initialAccessFor(
     owned: readonly Connection[],
     agentId: string,
-  ): Promise<Map<string, GrantStart>> {
-    const initial = new Map<string, GrantStart>(
-      [...startingAccessFor(owned.filter(isGrantable))].map(([id, access]) => [
-        id,
-        { access, channels: null },
-      ]),
+  ): Promise<Map<string, GrantToolAccess | null>> {
+    const initial = new Map<string, GrantToolAccess | null>(
+      startingAccessFor(owned.filter(isGrantable)),
     );
     const parentAgentId = await deps.parentOf(agentId);
     if (parentAgentId === null) return initial;
     for (const grant of await deps.repo.listAgentGrants(parentAgentId))
-      initial.set(grant.connectionId, {
-        access: grant.toolAccess,
-        channels: grant.channels,
-      });
+      initial.set(grant.connectionId, grant.toolAccess);
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A grant the Agent already holds keeps what it has. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A new grant may be written with a Slack channel limit, from `channels`. A grant the Agent already holds keeps what it has. Only a person signed in may take away a grant that carries a channel limit, so a key cannot lift a limit by revoking the grant. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
     opts: {
       scopes?: ReadonlyMap<string, GrantScope>;
       asOwner?: ReadonlySet<string>;
+      channels?: ReadonlyMap<string, readonly string[]>;
     } = {},
   ): Promise<void> {
     if (!(await deps.isOwnedAgent(agentId))) {
@@ -1651,6 +1707,18 @@ export function createConnectionsService(deps: {
     const beforeGrants = await deps.repo.listAgentGrants(agentId);
     const before = new Set(beforeGrants.map((g) => g.connectionId));
     const desired = new Set(desiredFrom([...before]));
+    if (
+      !deps.signedIn &&
+      beforeGrants.some(
+        (grant) => !desired.has(grant.connectionId) && grant.channels !== null,
+      )
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
+      });
+    }
     const scopes = new Map(opts.scopes ?? []);
     const asOwner =
       opts.asOwner && (await deps.parentOf(agentId)) === null
@@ -1667,8 +1735,10 @@ export function createConnectionsService(deps: {
     const starting = await initialAccessFor(owned, agentId);
     const restamped = new Set<string>();
     for (const id of desiredFrom([...before])) {
-      const start = starting.get(id);
-      if (before.has(id) || !start || !needsBodyCheck(start)) continue;
+      const access = starting.get(id);
+      const limited = opts.channels?.has(id) === true;
+      if (before.has(id) || (!limited && (!access || !limitsToolCalls(access))))
+        continue;
       await restampBeforeLimiting(id);
       restamped.add(id);
     }
@@ -1726,10 +1796,10 @@ export function createConnectionsService(deps: {
         for (const id of toGrant) {
           assertGrantable(ownerById.get(id)!);
           if (starting.has(id)) continue;
-          starting.set(id, {
-            access: startingAccessFor([ownerById.get(id)!]).get(id) ?? null,
-            channels: null,
-          });
+          starting.set(
+            id,
+            startingAccessFor([ownerById.get(id)!]).get(id) ?? null,
+          );
         }
         const needsKey = (id: string): boolean => {
           const conn = ownerById.get(id);
@@ -1779,11 +1849,10 @@ export function createConnectionsService(deps: {
             grants: toGrant.map((id) => {
               const scope = scopes.get(id);
               const derivedKey = issued.get(id);
-              const start = starting.get(id);
               return {
                 connectionId: id,
-                toolAccess: start?.access ?? null,
-                channels: start?.channels ?? null,
+                toolAccess: starting.get(id) ?? null,
+                channels: opts.channels?.get(id) ?? null,
                 ...(derivedKey
                   ? { own: { scope: scope ?? null, derivedKey } }
                   : {}),
@@ -1849,8 +1918,12 @@ export function createConnectionsService(deps: {
       throw err;
     }
     for (const id of grantedNew) {
-      const start = starting.get(id);
-      if (!restamped.has(id) && start && needsBodyCheck(start))
+      const access = starting.get(id);
+      if (
+        !restamped.has(id) &&
+        (opts.channels?.has(id) === true ||
+          (access !== null && access !== undefined && limitsToolCalls(access)))
+      )
         await restampBeforeLimiting(id);
     }
     await releaseUnnamed(agentId, touched);
@@ -1944,23 +2017,6 @@ export function createConnectionsService(deps: {
       if (!(await deps.repo.setGrantToolAccess(connectionId, child, access)))
         continue;
       await mirrorAccessToChildren(child, connectionId, access, seen);
-    }
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new channel limit on one Connection reaches the grant of that Connection of every child that mirrors the parent's grants, and through each child its own mirroring children, so no child reads a channel its parent may not. A child that does not hold the Connection is skipped. */
-  async function mirrorChannelsToChildren(
-    agentId: string,
-    connectionId: string,
-    channels: readonly string[] | null,
-    seen: Set<string> = new Set([agentId]),
-  ): Promise<void> {
-    if (!deps.mirroredChildren) return;
-    for (const child of await deps.mirroredChildren(agentId)) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      if (!(await deps.repo.setGrantChannels(connectionId, child, channels)))
-        continue;
-      await mirrorChannelsToChildren(child, connectionId, channels, seen);
     }
   }
 
@@ -2779,7 +2835,7 @@ export function createConnectionsService(deps: {
     });
 
     for (const grant of plan.grants) {
-      await deps.repo.grant(account.id, grant.agentId, null, null, {
+      await deps.repo.grant(account.id, grant.agentId, null, {
         scope: grant.scope,
         derivedKey: keyOf(grant.scope),
       });
@@ -3211,6 +3267,16 @@ export function createConnectionsService(deps: {
     async deleteConnection(id: string): Promise<void> {
       const conn = await deps.repo.get(id, deps.ownerId);
       if (!conn) return;
+      if (
+        !deps.signedIn &&
+        (await connectionLimitsChannels(conn.id, deps.repo))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
+        });
+      }
       if (isDamConnection(conn.templateId) && deps.damKey) {
         await deps.connectionLock(`dam-key:${id}`, () =>
           deleteDamConnection(id),
@@ -4085,8 +4151,25 @@ export function createConnectionsService(deps: {
           message: `The connection "${conn.name}" cannot be limited to some Slack channels: only a Slack Account can be, because only it names the tools that read one channel and the argument that names it.`,
         });
       }
+      if (!mcpServerOf(conn)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The connection "${conn.name}" has no MCP server whose requests the platform reads, so it cannot be limited to some Slack channels.`,
+        });
+      }
       const channels =
         input.channels === null ? null : [...new Set(input.channels)];
+      if (channels !== null) {
+        const listed = await slackChannelsOf(conn);
+        const known = new Set(listed.channels.map((channel) => channel.id));
+        const missing = channels.filter((id) => !known.has(id)).length;
+        if (missing > 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `The connection "${conn.name}" cannot read ${missing} of the ${channels.length} channels picked, so nothing was changed. Pick them again from the channel list.`,
+          });
+        }
+      }
       const notGranted = () =>
         new TRPCError({
           code: "BAD_REQUEST",
@@ -4095,10 +4178,18 @@ export function createConnectionsService(deps: {
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,
       );
-      if (!held) throw notGranted();
-      if (channels !== null) await restampBeforeLimiting(conn.id);
-      if (!(await deps.repo.setGrantChannels(conn.id, input.agentId, channels)))
-        throw notGranted();
+      if (!held && channels === null) throw notGranted();
+      if (channels !== null && held) await restampBeforeLimiting(conn.id);
+      if (held) {
+        if (
+          !(await deps.repo.setGrantChannels(conn.id, input.agentId, channels))
+        )
+          throw notGranted();
+      } else {
+        await applyGrants(input.agentId, (current) => [...current, conn.id], {
+          channels: new Map([[conn.id, channels!]]),
+        });
+      }
       securityLog("info", "connection.grant_channels_update", {
         category: "authz-list",
         actor: deps.ownerId,
@@ -4108,11 +4199,10 @@ export function createConnectionsService(deps: {
         result: "success",
         detail: {
           templateId: conn.templateId,
-          from: held.channels === null ? null : held.channels.length,
+          from: held?.channels?.length ?? null,
           to: channels === null ? null : channels.length,
         },
       });
-      await mirrorChannelsToChildren(input.agentId, conn.id, channels);
     },
 
     async listSlackChannels(input): Promise<SlackChannelChoices> {
@@ -4123,58 +4213,7 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       }
-      const template = deps.templates.get(conn.templateId);
-      if (!template?.toolAccess?.channelReads || conn.auth.kind !== "oauth") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `The connection "${conn.name}" lists no Slack channels: only a Slack Account does, because only it reads channels as its owner.`,
-        });
-      }
-      const token = await oauthAccessToken({
-        conn,
-        auth: conn.auth,
-        repo: deps.repo,
-        secretStore: deps.secretStore,
-        connectionLock: deps.connectionLock,
-        lockKey: connectionRefreshLockKey(conn.id),
-        engine: deps.oauthEngine,
-        githubAppEngine: deps.githubAppEngine,
-        templates: deps.templates,
-        children: deps.repo,
-      });
-      if (!token) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `The connection "${conn.name}" has no token yet. Connect it to Slack first.`,
-        });
-      }
-      const outcome = await deps.slackChannelLister.list(token);
-      securityLog(
-        outcome.ok ? "info" : "warn",
-        "connection.slack_channels_list",
-        {
-          category: "credential",
-          actor: deps.ownerId,
-          actorKind: "user",
-          target: conn.id,
-          result: outcome.ok ? "success" : "failure",
-          ...(outcome.ok ? {} : { reason: outcome.reason }),
-          detail: {
-            templateId: conn.templateId,
-            ...(outcome.ok ? { channels: outcome.channels.length } : {}),
-          },
-        },
-      );
-      if (!outcome.ok) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `Slack answered "${outcome.reason}" for the channel list.`,
-        });
-      }
-      return {
-        channels: [...outcome.channels],
-        ...(outcome.truncated ? { truncated: true as const } : {}),
-      };
+      return slackChannelsOf(conn);
     },
 
     async setGrantScope(input) {

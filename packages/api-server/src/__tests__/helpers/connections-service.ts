@@ -146,6 +146,7 @@ export function memorySecretStore(
 export function serviceHarness(opts: {
   templates: ConnectionTemplateRegistry;
   ownerId?: string;
+  signedIn?: boolean;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
@@ -198,6 +199,7 @@ export function serviceHarness(opts: {
       .filter(([c]) => c === connectionId)
       .map(([, a]) => a!);
   const svc = createConnectionsService({
+    signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
@@ -244,9 +246,9 @@ export function serviceHarness(opts: {
         rows.delete(id);
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
       },
-      grant: async (c, a, toolAccess, channels, own) => {
+      grant: async (c, a, toolAccess, own) => {
         if (opts.grantSetFails?.(c)) throw new Error("grant failed");
-        grantOne(c, a, toolAccess, channels, own);
+        grantOne(c, a, toolAccess, null, own);
       },
       grantSet: async (agentId, { grants: wanted, rescopes }) => {
         if (wanted.some((row) => opts.grantSetFails?.(row.connectionId)))
