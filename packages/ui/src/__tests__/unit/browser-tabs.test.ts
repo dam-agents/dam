@@ -80,8 +80,8 @@ test("sizes tabs with CSS and re-reveals the active tab on resize", () => {
     expect(items.every((el) => el.getAttribute("style") === null)).toBe(true);
     expect(items.every((el) => el.className.includes("min-w-16"))).toBe(true);
     expect(items.every((el) => el.className.includes("max-w-44"))).toBe(true);
-    expect(items[0]!.className).not.toContain("bg-muted ");
-    expect(items[1]!.className).toContain("bg-muted");
+    expect(items[0]!.className.split(" ")).not.toContain("bg-muted");
+    expect(items[1]!.className.split(" ")).toContain("bg-muted");
 
     scrollIntoView.mockClear();
     onResize?.([], {} as ResizeObserver);
