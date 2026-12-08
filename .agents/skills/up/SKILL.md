@@ -108,6 +108,7 @@ jq 'group_by([.id, .pkg]) | map(.[0] + {scope: (map(.scope) | unique | join(", "
 One row per finding; `scope` lists every image or scanner it appears in.
 Trivy reports nothing for an HI image, base or runtime: run `mise run image:bump-bases -- --check` too, and treat each stale pin as a finding.
 Artifact expired → dispatch a fresh scan (`gh workflow run cd.yml --ref main`), and read the `security-findings` artifact of that run once it finishes.
+A run with no such artifact found nothing only when its "File security issues" job logs `0 finding(s)`; otherwise its warning names the scanner that did not report, and the scan is incomplete.
 
 In parallel, fetch the open Dependabot alerts:
 
