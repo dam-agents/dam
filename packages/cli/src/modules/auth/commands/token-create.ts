@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { ALL_SCOPES, scopeSchema, type Scope } from "api-server-api";
+import { isPermission, KEY_PERMISSIONS, type Permission } from "api-server-api";
 import type { ConfigService } from "../../cli/index.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { printTrpcError } from "../../shared/trpc/print.js";
@@ -13,19 +13,35 @@ export interface TokenCreateCommandDeps {
   buildTrpc: (host: string) => TrpcClient;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the permission names a flag gives, each a name of the permission table. An unknown name ends the command with the names a key may hold. Which of them this key may hold is the server's to decide: it refuses the key, naming the first permission out of place. */
+function parsePermissions(
+  flag: string,
+  given: readonly string[],
+): Permission[] {
+  for (const name of given)
+    if (!isPermission(name)) {
+      process.stderr.write(
+        `error: ${flag} "${name}" is not a permission. A key may hold: ${KEY_PERMISSIONS.join(", ")}\n`,
+      );
+      process.exit(EXIT_INVALID_INPUT);
+    }
+  return given.filter(isPermission);
+}
+
 export function buildTokenCreateCommand(deps: TokenCreateCommandDeps): Command {
   return new Command("create")
     .description(
-      "Mint a new API key. The plaintext token is printed once on stderr — copy it now, it cannot be recovered.",
+      "Mint a new API key. Without --agent it acts as you: it holds its permissions on your account and all your agents. With --agent it acts as that one agent: it holds --scope on that agent and --sub-agent-scope on its sub-agents. The plaintext token is printed once on stderr — copy it now, it cannot be recovered.",
     )
     .requiredOption("--name <name>", "human-readable label")
-    .option(
-      "--scope <scope...>",
-      `permission scope (${ALL_SCOPES.join(" | ")}); repeatable`,
+    .requiredOption(
+      "--scope <permission...>",
+      "a permission the key holds, such as agents:read; repeatable",
     )
+    .option("--agent <agent-id>", "make the key act as this one agent of yours")
     .option(
-      "--agent <agent-id...>",
-      "restrict to specific Agent IDs (repeatable); defaults to all owned agents",
+      "--sub-agent-scope <permission...>",
+      "with --agent: a permission the key holds on that agent's sub-agents; repeatable",
     )
     .option(
       "--expires <iso>",
@@ -35,23 +51,23 @@ export function buildTokenCreateCommand(deps: TokenCreateCommandDeps): Command {
     .action(
       async (opts: {
         name: string;
-        scope?: string[];
-        agent?: string[];
+        scope: string[];
+        agent?: string;
+        subAgentScope?: string[];
         expires?: string;
         json?: boolean;
       }) => {
-        const scopes = (opts.scope ?? ["agents:operate"]) as string[];
-        const parsedScopes: Scope[] = [];
-        for (const s of scopes) {
-          const r = scopeSchema.safeParse(s);
-          if (!r.success) {
-            process.stderr.write(
-              `error: unknown scope "${s}". Valid: ${ALL_SCOPES.join(", ")}\n`,
-            );
-            process.exit(EXIT_INVALID_INPUT);
-          }
-          parsedScopes.push(r.data);
+        if (opts.subAgentScope && !opts.agent) {
+          process.stderr.write(
+            "error: --sub-agent-scope needs --agent: only a key that acts as an agent holds permissions on sub-agents\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
         }
+        const scopes = parsePermissions("--scope", opts.scope);
+        const subAgentScopes = parsePermissions(
+          "--sub-agent-scope",
+          opts.subAgentScope ?? [],
+        );
 
         const resolved = await deps.configService.getResolved({});
         if (!resolved.ok) {
@@ -65,8 +81,8 @@ export function buildTokenCreateCommand(deps: TokenCreateCommandDeps): Command {
         try {
           const result = await trpc.apiKeys.create.mutate({
             name: opts.name,
-            scopes: parsedScopes,
-            agentIds: opts.agent && opts.agent.length > 0 ? opts.agent : "*",
+            scopes,
+            ...(opts.agent ? { agentId: opts.agent, subAgentScopes } : {}),
             ...(opts.expires ? { expiresAt: opts.expires } : {}),
           });
 
@@ -81,12 +97,12 @@ export function buildTokenCreateCommand(deps: TokenCreateCommandDeps): Command {
             process.stderr.write(`${result.plaintext}\n`);
             process.stderr.write(`id: ${result.key.id}\n`);
             process.stderr.write(`name: ${result.key.name}\n`);
+            process.stderr.write(`acts as: ${result.key.agentId ?? "you"}\n`);
             process.stderr.write(`scopes: ${result.key.scopes.join(", ")}\n`);
-            const binding =
-              result.key.agentIds === "*"
-                ? "all owned agents"
-                : result.key.agentIds.join(", ");
-            process.stderr.write(`agents: ${binding}\n`);
+            if (result.key.agentId !== undefined)
+              process.stderr.write(
+                `sub-agent scopes: ${(result.key.subAgentScopes ?? []).join(", ") || "(none)"}\n`,
+              );
             if (result.key.expiresAt)
               process.stderr.write(`expires: ${result.key.expiresAt}\n`);
           }

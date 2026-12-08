@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { AGENT_SCOPES } from "api-server-api";
+import { ownerOfAccount } from "api-server-api";
 
 import { securityLog } from "../../core/security-log.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
@@ -34,20 +34,9 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
   }>();
 
   routes.post("/upload", async (c) => {
-    const user = c.get("user");
-    if (!user.scopes.includes("agents:manage"))
-      return c.json(
-        { error: "forbidden", message: "Requires agents:manage" },
-        403,
-      );
-    if (user.agentIds !== "*")
-      return c.json(
-        {
-          error: "forbidden",
-          message: "Requires a key that is not bound to specific agents",
-        },
-        403,
-      );
+    const access = await c.get("enforce")("artifacts:manage", {
+      on: "account",
+    });
     const fileName = c.req.query("filename");
     if (!fileName) return c.json({ error: "filename query is required" }, 400);
 
@@ -68,7 +57,7 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
       return c.json(tooLargeBody(deps.artifacts.maxBytes), 413);
     }
 
-    const key = stagingKey(user.sub, fileName);
+    const key = stagingKey(ownerOfAccount(access.account), fileName);
     await deps.artifacts.put({
       key,
       content: body,
@@ -78,16 +67,11 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
   });
 
   routes.get("/:id/download", async (c) => {
-    const user = c.get("user");
-    if (!AGENT_SCOPES.some((scope) => user.scopes.includes(scope)))
-      return c.json(
-        {
-          error: "forbidden",
-          message: `Requires one of: ${AGENT_SCOPES.join(", ")}`,
-        },
-        403,
-      );
     const id = c.req.param("id");
+    const access = await c.get("enforce")("artifacts:read", {
+      on: "agent",
+      agent: { kind: "artifact", artifactId: id },
+    });
 
     const audit = (
       result: "success" | "failure",
@@ -99,8 +83,8 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
         "artifact_library.download",
         {
           category: "resource",
-          actor: user.sub,
-          actorKind: "user",
+          actor: access.actor.id,
+          actorKind: access.actor.kind,
           target: id,
           result,
           ...(reason ? { reason } : {}),
@@ -108,9 +92,13 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
         },
       );
 
-    const scope = artifactScopeOf(user.agentIds);
+    const scope = artifactScopeOf(access.agents);
     const ref = await deps
-      .artifactLibraryFor(user.sub, c.get("surface"), scope ? { scope } : {})
+      .artifactLibraryFor(
+        ownerOfAccount(access.account),
+        c.get("surface"),
+        scope ? { scope } : {},
+      )
       .resolveContentRef(id, parseVersion(c.req.query("v")));
     if (!ref) {
       audit("failure", {}, "artifact or version not found");

@@ -263,6 +263,23 @@ export const connectionSetGrantScopeInputSchema = z.object({
   scope: grantScope.nullable(),
 });
 
+/* UNIT_BOUNDARY_DESCRIPTION: a Slack channel id, which is what a channel limit stores and what Slack names a conversation by. */
+export const SLACK_CHANNEL_ID_RE = /^[CG][A-Z0-9]{2,30}$/;
+
+export const connectionSetGrantChannelsInputSchema = z.strictObject({
+  agentId: z.string().min(1),
+  connectionId: z.string().min(1),
+  channels: z
+    .array(z.string().regex(SLACK_CHANNEL_ID_RE))
+    .min(1)
+    .max(100)
+    .nullable(),
+});
+
+export const connectionListSlackChannelsInputSchema = z.object({
+  connectionId: z.string().min(1),
+});
+
 export const connectionSetToolModeInputSchema = z.object({
   id: z.string().min(1),
   mode: toolMode,

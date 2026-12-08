@@ -2,24 +2,16 @@ import { TRPCError } from "@trpc/server";
 import type { ApiContext } from "../../context.js";
 import { t } from "../../trpc.js";
 import { hiddenHarnessesFor } from "../features/modes.js";
-import {
-  agentPermission,
-  agentTarget,
-  checkAgentBinding,
-  manageAgentsProcedure,
-  manageCredentialsProcedure,
-  readBoundAgentProcedure,
-  readCredentialsProcedure,
-  requireWildcardBinding,
-  signedInProcedure,
-} from "../../auth-procedures.js";
+import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
 import {
   connectionCreateInputSchema,
+  connectionListSlackChannelsInputSchema,
   connectionDiscoverMcpInputSchema,
   connectionProbeClusterCaInputSchema,
   connectionProbeGitHubAppInputSchema,
   connectionProbeGitHubAppForConnectionInputSchema,
   connectionProbeGitHubUserTokenInputSchema,
+  connectionSetGrantChannelsInputSchema,
   connectionSetGrantScopeInputSchema,
   connectionSetGrantToolAccessInputSchema,
   connectionSetToolModeInputSchema,
@@ -52,68 +44,66 @@ async function refuseOnEnvironment(
 }
 
 export const connectionsRouter = t.router({
-  listTemplates: readCredentialsProcedure.query(({ ctx }) =>
-    ctx.connections.listTemplates(),
+  listTemplates: onAccount({ permission: "credentials:read" }).query(
+    ({ ctx }) => ctx.connections.listTemplates(),
   ),
 
-  list: readCredentialsProcedure.query(({ ctx }) =>
+  list: onAccount({ permission: "credentials:read" }).query(({ ctx }) =>
     ctx.connections.listAndReconcileConnections(),
   ),
 
-  catalog: readCredentialsProcedure
-    .use(requireWildcardBinding)
-    .query(async ({ ctx }) => {
+  catalog: onAccount({ permission: "credentials:read" }).query(
+    async ({ ctx }) => {
       const catalog = await ctx.connections.modelCatalog();
       const hidden = hiddenHarnessesFor(await ctx.features.flags());
       return {
         ...catalog,
         harnesses: catalog.harnesses.filter((h) => !hidden.has(h.name)),
       };
-    }),
-
-  /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only an unrestricted principal sees the unattached ones; an Agent Editor's and a bound key's context is bound to the agent, so they see its grants alone. */
-  agentCatalog: readBoundAgentProcedure
-    .input(connectionAgentCatalogInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(async ({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      if (!(await ctx.agents.isOwned(input.agentId)))
-        throw new TRPCError({ code: "NOT_FOUND" });
-      return ctx.connections.modelCatalog(
-        input.unattached && ctx.user.agentIds === "*"
-          ? undefined
-          : input.agentId,
-      );
-    }),
-
-  /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and answers with the Connection they already hold if there is one. */
-  createDam: manageCredentialsProcedure.mutation(({ ctx }) =>
-    ctx.connections.ensureDamConnection().then((id) => ({ id })),
+    },
   ),
 
-  get: readCredentialsProcedure
+  /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only a request that reaches every Agent of the account sees the unattached ones; one that reaches only named Agents, such as an Agent's own key, sees the agent's grants alone. */
+  agentCatalog: onAgent({
+    permission: "connections:read",
+    input: connectionAgentCatalogInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input }) => {
+    if (!(await ctx.agents.isOwned(input.agentId)))
+      throw new TRPCError({ code: "NOT_FOUND" });
+    return ctx.connections.modelCatalog(
+      input.unattached && ctx.access.agents === "*" ? undefined : input.agentId,
+    );
+  }),
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the person's own create of the Connection that drives this install, one per owner: the api-server mints its key, and answers with the Connection they already hold if there is one. */
+  createDam: onAccount({ permission: "credentials:manage" }).mutation(
+    ({ ctx }) => ctx.connections.ensureDamConnection().then((id) => ({ id })),
+  ),
+
+  get: onAccount({ permission: "credentials:read" })
     .input(connectionIdInputSchema)
     .query(({ ctx, input }) => ctx.connections.getConnection(input.id)),
 
-  getProviderBalance: readCredentialsProcedure
+  getProviderBalance: onAccount({ permission: "credentials:read" })
     .input(connectionIdInputSchema)
     .query(({ ctx, input }) => ctx.connections.getProviderBalance(input.id)),
 
-  recheckProviderKeys: manageCredentialsProcedure.mutation(({ ctx }) =>
-    ctx.connections.recheckProviderKeys(),
+  recheckProviderKeys: onAccount({ permission: "credentials:manage" }).mutation(
+    ({ ctx }) => ctx.connections.recheckProviderKeys(),
   ),
 
-  checkCredential: manageCredentialsProcedure
+  checkCredential: onAccount({ permission: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.checkCredential(input.id)),
 
-  create: manageCredentialsProcedure
+  create: onAccount({ permission: "credentials:manage" })
     .input(connectionCreateInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.createFromTemplate(input).then((id) => ({ id })),
     ),
 
-  startOAuth: manageCredentialsProcedure
+  startOAuth: onAccount({ permission: "credentials:manage" })
     .input(connectionStartOAuthInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.startOAuth(input.connectionId, {
@@ -122,136 +112,154 @@ export const connectionsRouter = t.router({
       }),
     ),
 
-  discoverMcp: manageCredentialsProcedure
+  discoverMcp: onAccount({ permission: "credentials:manage" })
     .input(connectionDiscoverMcpInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.discoverMcp(input)),
 
-  probeClusterCa: manageCredentialsProcedure
+  probeClusterCa: onAccount({ permission: "credentials:manage" })
     .input(connectionProbeClusterCaInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.probeClusterCa(input)),
 
-  finishOAuth: manageCredentialsProcedure
+  finishOAuth: onAccount({ permission: "credentials:manage" })
     .input(connectionFinishOAuthInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.finishOAuth(input.ticket)),
 
-  probeGitHubAppInstallation: manageCredentialsProcedure
+  probeGitHubAppInstallation: onAccount({ permission: "credentials:manage" })
     .input(connectionProbeGitHubAppInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubAppInstallation(input),
     ),
 
-  probeGitHubAppInstallationForConnection: manageCredentialsProcedure
+  probeGitHubAppInstallationForConnection: onAccount({
+    permission: "credentials:manage",
+  })
     .input(connectionProbeGitHubAppForConnectionInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubAppInstallationForConnection(input),
     ),
 
-  githubAppInstallations: readCredentialsProcedure
+  githubAppInstallations: onAccount({ permission: "credentials:read" })
     .input(connectionProbeGitHubUserTokenInputSchema)
     .query(({ ctx, input }) =>
       ctx.connections.listGitHubAppInstallations(input),
     ),
 
-  probeGitHubUserTokenForConnection: manageCredentialsProcedure
+  probeGitHubUserTokenForConnection: onAccount({
+    permission: "credentials:manage",
+  })
     .input(connectionProbeGitHubUserTokenInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.probeGitHubUserTokenForConnection(input),
     ),
 
-  setToolMode: manageCredentialsProcedure
+  setToolMode: onAccount({ permission: "credentials:manage" })
     .input(connectionSetToolModeInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setToolMode(input)),
 
-  setGrantToolAccess: manageCredentialsProcedure
+  setGrantToolAccess: onAccount({ permission: "credentials:manage" })
     .input(connectionSetGrantToolAccessInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setGrantToolAccess(input)),
 
-  setGrantScope: signedInProcedure
+  setGrantScope: onAccount({ permission: "grantScopes:manage" })
     .input(connectionSetGrantScopeInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setGrantScope(input)),
 
-  refreshTools: manageCredentialsProcedure
+  setGrantChannels: onAccount({ permission: "grantScopes:manage" })
+    .input(connectionSetGrantChannelsInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      await refuseOnEnvironment(ctx, input.agentId);
+      return ctx.connections.setGrantChannels(input);
+    }),
+
+  listSlackChannels: onAccount({ permission: "grantScopes:manage" })
+    .input(connectionListSlackChannelsInputSchema)
+    .query(({ ctx, input }) => ctx.connections.listSlackChannels(input)),
+
+  refreshTools: onAccount({ permission: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.refreshTools(input)),
 
-  moveToHost: manageCredentialsProcedure
+  moveToHost: onAccount({ permission: "credentials:manage" })
     .input(connectionMoveToHostInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.moveToHost(input)),
 
-  update: manageCredentialsProcedure
+  update: onAccount({ permission: "credentials:manage" })
     .input(connectionUpdateInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.update(input.id, input)),
 
-  delete: manageCredentialsProcedure
+  delete: onAccount({ permission: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.deleteConnection(input.id)),
 
-  rotateDam: manageCredentialsProcedure
+  rotateDam: onAccount({ permission: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.connections.rotateDamConnection(input.id),
     ),
 
-  requestSecret: manageCredentialsProcedure
+  requestSecret: onAccount({ permission: "credentials:manage" })
     .input(connectionRequestSecretInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.request(input)),
 
-  secretRequestStatus: manageCredentialsProcedure
+  secretRequestStatus: onAccount({ permission: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .query(({ ctx, input }) => ctx.secretRequests.status(input.requestId)),
 
-  getSecretRequest: manageCredentialsProcedure
+  getSecretRequest: onAccount({ permission: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .query(({ ctx, input }) => ctx.secretRequests.get(input.requestId)),
 
-  submitSecretRequest: manageCredentialsProcedure
+  submitSecretRequest: onAccount({ permission: "credentials:manage" })
     .input(secretRequestSubmitInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.submit(input)),
 
-  cancelSecretRequest: manageCredentialsProcedure
+  cancelSecretRequest: onAccount({ permission: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.cancel(input.requestId)),
 
-  getAgentConnections: readBoundAgentProcedure
-    .input(connectionGetAgentConnectionsInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .query(async ({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      /* UNIT_BOUNDARY_DESCRIPTION: an Agent the caller does not hold answers as
-       * one that does not exist, so naming another owner's Agent reads nothing
-       * of its grants. An Agent Editor reaches this with the owner's own
-       * context, so their editor standing is what was checked above. */
-      if (!(await ctx.agents.isOwned(input.agentId)))
-        throw new TRPCError({ code: "NOT_FOUND" });
-      return ctx.connections.getAgentConnections(input.agentId);
-    }),
+  getAgentConnections: onAgent({
+    permission: "connections:read",
+    input: connectionGetAgentConnectionsInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input }) => {
+    /* UNIT_BOUNDARY_DESCRIPTION: the enforcement point has decided this
+     * Agent already; the services are its account's, and an Agent outside
+     * that account still answers as one that does not exist, so no other
+     * owner's grants are ever read. */
+    if (!(await ctx.agents.isOwned(input.agentId)))
+      throw new TRPCError({ code: "NOT_FOUND" });
+    return ctx.connections.getAgentConnections(input.agentId);
+  }),
 
-  setAgentConnections: manageAgentsProcedure
-    .input(connectionSetAgentConnectionsInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      await refuseOnEnvironment(ctx, input.agentId);
-      return ctx.connections.setAgentConnections(
-        input.agentId,
-        input.connectionIds,
-      );
-    }),
+  setAgentConnections: onAgent({
+    permission: "connections:manage",
+    input: connectionSetAgentConnectionsInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    await refuseOnEnvironment(ctx, input.agentId);
+    return ctx.connections.setAgentConnections(
+      input.agentId,
+      input.connectionIds,
+    );
+  }),
 
-  updateAgentConnections: manageAgentsProcedure
-    .input(connectionUpdateAgentConnectionsInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(async ({ ctx, input }) => {
-      await refuseOnEnvironment(ctx, input.agentId);
-      return ctx.connections.updateAgentConnections(input.agentId, {
-        grant: input.grant,
-        revoke: input.revoke,
-      });
-    }),
+  updateAgentConnections: onAgent({
+    permission: "connections:manage",
+    input: connectionUpdateAgentConnectionsInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(async ({ ctx, input }) => {
+    await refuseOnEnvironment(ctx, input.agentId);
+    return ctx.connections.updateAgentConnections(input.agentId, {
+      grant: input.grant,
+      revoke: input.revoke,
+    });
+  }),
 
-  setPreferredConnection: manageAgentsProcedure
-    .input(connectionSetPreferredConnectionInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.connections.setPreferredConnection(input.agentId, input.connectionId),
-    ),
+  setPreferredConnection: onAgent({
+    permission: "connections:manage",
+    input: connectionSetPreferredConnectionInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.connections.setPreferredConnection(input.agentId, input.connectionId),
+  ),
 });

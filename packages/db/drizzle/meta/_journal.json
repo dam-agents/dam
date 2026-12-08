@@ -57,6 +57,41 @@
       "when": 1796646552460,
       "tag": "0007_assistant_welcomed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796726502787,
+      "tag": "0008_keys_hold_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796734122649,
+      "tag": "0009_session_pin_position",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796734123649,
+      "tag": "0010_attention_failed_prompted",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796738445102,
+      "tag": "0011_slack_dm_opt_outs",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796742725877,
+      "tag": "0012_grant_channel_limit",
+      "breakpoints": true
     }
   ]
 }

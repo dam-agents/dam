@@ -94,7 +94,29 @@ export interface AttentionItem {
   activityAt: string | null;
   seenAt: string | null;
   working: boolean;
+  failed: boolean;
+  promptedAt: string | null;
   startedBy?: Sender;
+}
+
+export interface AttentionTreeCounts {
+  total: number;
+  unread: number;
+  failed: number;
+  working: number;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: one owned Agent's group in the left nav tree,
+ * read from the attention record: the recent rows the owner wrote in, at most
+ * three and never a pinned one, and the counts behind the "N more" line.
+ * Unread and failed count only Sessions the owner wrote in, and failed only
+ * while the owner has not seen the Session since it failed.
+ */
+export interface AttentionTreeAgent {
+  agentId: string;
+  recent: AttentionItem[];
+  more: AttentionTreeCounts;
 }
 
 export interface DismissedEntry {
@@ -135,5 +157,6 @@ export interface AttentionService {
     limit?: number | undefined;
   }): Promise<AttentionSessionPage>;
   sessionsForAgent(agentId: string): Promise<AttentionItem[]>;
+  treeForOwner(): Promise<AttentionTreeAgent[]>;
   dismiss(input: { items: readonly AttentionDismissal[] }): Promise<void>;
 }

@@ -10,6 +10,7 @@ import {
   TESTIMONIAL_PHOTO_PATHS,
   type TestimonialPhotos,
 } from "../../modules/login-testimonials/infrastructure/testimonial-photos.js";
+import { signedIn, signedInRequest } from "../helpers/caller-context.js";
 
 function world(isOperator = true) {
   const saved = new Map<string, Buffer>();
@@ -21,14 +22,7 @@ function world(isOperator = true) {
   };
   const routes = createTestimonialPhotoRoutes(photos);
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", async (c, next) => {
-    c.set("user", {
-      sub: "u1",
-      scopes: ["agents:manage"],
-      isOperator,
-    } as never);
-    await next();
-  });
+  app.use("*", signedInRequest(signedIn("u1", { operator: isOperator })));
   for (const path of TESTIMONIAL_PHOTO_PATHS.upload)
     app.route(path, routes.upload);
   for (const path of TESTIMONIAL_PHOTO_PATHS.serve)

@@ -81,8 +81,11 @@ function makeService(
   } | null>,
 ) {
   return createConnectionsService({
+    signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     ...(newAgentProvider && { newAgentProvider }),
     harnesses: { default: defaultHarness, harnesses: CATALOG },
     isOwnedAgent: async () => true,

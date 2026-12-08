@@ -19,8 +19,8 @@ use crate::console;
 use crate::guest::SHARE_PATH;
 use crate::runtime::{
     clear_for_start, grown_storage, image_env_beside, kill_orphans, orphan_pids, timed,
-    updated_env, vmms_left, workload, Machine, Runtime, Update, VmmKilled, GUEST_AGENT_PORT,
-    VMM_EXIT_WAIT,
+    updated_env, vmms_left, workload, ImageTree, Machine, Runtime, Update, VmmKilled,
+    GUEST_AGENT_PORT, VMM_EXIT_WAIT,
 };
 
 // UNIT_BOUNDARY_DESCRIPTION: the runtime backed by smolvm's embedding API. It keeps smolvm's own state — the machine database and the machine directories — where smolvm keeps it by default, under the runner's HOME, which is the runner's claim. Each call is synchronous and may block for as long as a boot takes, so the server runs them off its async threads.
@@ -30,6 +30,7 @@ pub struct Smolvm {
     proc_root: PathBuf,
     nested: bool,
     btrfs: PathBuf,
+    image_dir: PathBuf,
 }
 
 const USER: &str = "root";
@@ -79,7 +80,7 @@ pub fn machine_sockets_fit(machine_dir: &Path) -> anyhow::Result<()> {
 }
 
 impl Smolvm {
-    pub fn open(allow_nesting: bool, btrfs: PathBuf) -> anyhow::Result<Self> {
+    pub fn open(allow_nesting: bool, btrfs: PathBuf, image_dir: PathBuf) -> anyhow::Result<Self> {
         let nested = allow_nesting && host_nests(Path::new("/sys"));
         tracing::info!(
             allow_nesting,
@@ -92,6 +93,7 @@ impl Smolvm {
             proc_root: PathBuf::from("/proc"),
             nested,
             btrfs,
+            image_dir,
         })
     }
 
@@ -230,7 +232,12 @@ impl Runtime for Smolvm {
             let allowed_cidrs = allowed_cidrs(desired)?;
             record_gateway_host_port(id, desired)?;
             let resolver = guest_resolver(desired)?;
-            let image_env = recorded_image_env(record.image.as_deref()).ok().flatten();
+            let image_env = match image {
+                Some(_) => None,
+                None => recorded_image_env(record.image.as_deref(), None, None)
+                    .ok()
+                    .flatten(),
+            };
             let relaunch = image
                 .map(|(image, launch)| {
                     anyhow::Ok((resolved_image(image)?, workload(desired, launch)?))
@@ -261,7 +268,14 @@ impl Runtime for Smolvm {
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: a start is always a fresh boot. Whatever the last VMM left is cleared first — a stop issued to a machine that died with its runner, a VMM that outlived its stop, its sockets and lock files, the guest agent's root overlay — and the image this boot runs is named in the share, so platform-init keeps the machine's root only for the image that wrote it. A record with no allowlist is never booted: smolvm reads none as no filter, and only a record edited or migrated outside the runner holds none, since every running spec the runner admits names one. A start that fails kills any VMM it left half-booted, so the next attempt does not inherit it. A VMM that survives even its kill fails the start, since booting beside it would put two VMMs on one disk. A record that names no resolver, or names the sink, gets the sink and its empty name list on every start, so a machine created by an earlier runner never boots onto smolvm's default, the runner's own resolver, nor relays to whatever answers on the runner's loopback. Nesting is the one thing a start may only take away: the record holds what the machine's spec asked for, as its create or last update wrote it, and a start keeps it only while this runner still nests, so a machine never boots with more than the runner grants. Every start keeps only the share among the recorded mounts, so a machine an earlier runner booted with the node's harness tools boots without them. Every start also puts the machine's link sockets first in its record (link::with_link_sockets), which smolvm launches from.
-    fn start(&self, id: &str, boot_mib: i32, _memory_mib: i32) -> anyhow::Result<()> {
+    fn start(
+        &self,
+        id: &str,
+        boot_mib: i32,
+        _memory_mib: i32,
+        digest: Option<&str>,
+        record_dir: Option<&Path>,
+    ) -> anyhow::Result<()> {
         let dir = vm_data_dir(id);
         if dir.is_dir() {
             let vmms = orphan_pids(&self.proc_root, &dir)
@@ -276,7 +290,7 @@ impl Runtime for Smolvm {
             anyhow::bail!("smolvm machine start: {id} records no egress allowlist, which smolvm reads as no filter");
         }
         if let Some(record) = &record {
-            write_boot_image(record)?;
+            write_boot_image(record, digest, record_dir)?;
             write_boot_unpacked_as(record)?;
             write_launch(record)?;
         }
@@ -383,21 +397,38 @@ impl Runtime for Smolvm {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. Only a directory that is not there is absent. One that cannot be looked up for another reason is an error, never absent: an absent tree makes the wake resolve the image's tag again, and a tag moved to another root generation would clear the machine's kept root.
-    fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        let Some(dir) = self
-            .existing(id)?
-            .image
-            .as_deref()
-            .and_then(packed_layers_dir_for_ref)
-        else {
-            return Ok(true);
+    // UNIT_BOUNDARY_DESCRIPTION: the tree the machine's record names, read from the record alone.
+    fn image_path(&self, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(self
+            .record(id)?
+            .and_then(|record| record.image.as_deref().and_then(packed_layers_dir_for_ref)))
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: a `local-dir:` or `local:` reference is mapped back to its host directory the way a start maps it, so this answers exactly what that start would find. A cache entry is whole only with the launch record the cache publishes beside every entry it stages; the layout says which tree is an entry's, and never a file inside one, because an eviction renames the whole entry away. An entry without that record is `Incomplete`, which a wake refuses rather than boots. A record that cannot be read or parsed is an error naming it: the disk is what fails, and that entry is neither whole nor one to replace.
+    fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
+        let Some(tree) = self.image_path(id)? else {
+            return Ok(None);
         };
-        match std::fs::metadata(&dir) {
-            Ok(found) => Ok(found.is_dir()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        match std::fs::metadata(&tree) {
+            Ok(found) if !found.is_dir() => Ok(Some(ImageTree::Gone)),
+            Ok(_) => {
+                let Some((entry, digest)) = crate::cache::entry_of(&tree, &self.image_dir)? else {
+                    return Ok(Some(ImageTree::Whole(tree)));
+                };
+                match crate::launch::read_launch(&entry) {
+                    Ok(Some(_)) => Ok(Some(ImageTree::Whole(tree))),
+                    Ok(None) => Ok(Some(ImageTree::Incomplete { tree, digest })),
+                    Err(e) => Err(e).with_context(|| {
+                        format!(
+                            "reading the launch record beside {}",
+                            entry.join(crate::launch::LAUNCH_FILE).display()
+                        )
+                    }),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
             Err(e) => {
-                Err(e).with_context(|| format!("looking up the image tree {}", dir.display()))
+                Err(e).with_context(|| format!("looking up the image tree {}", tree.display()))
             }
         }
     }
@@ -638,7 +669,11 @@ fn write_launch(record: &VmRecord) -> anyhow::Result<()> {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: writes the share's image record for the boot about to run, or removes it for a record that names no image. A record that cannot be written fails the start, after an attempt to remove it: a stale record naming the last image would have platform-init keep that image's root under a new one.
-fn write_boot_image(record: &VmRecord) -> anyhow::Result<()> {
+fn write_boot_image(
+    record: &VmRecord,
+    digest: Option<&str>,
+    record_dir: Option<&Path>,
+) -> anyhow::Result<()> {
     let Some((share, _, _)) = record
         .mounts
         .iter()
@@ -650,7 +685,12 @@ fn write_boot_image(record: &VmRecord) -> anyhow::Result<()> {
     let identity = record
         .image
         .as_deref()
-        .map(|image| image_identity(image, recorded_image_env(Some(image))?.as_deref()))
+        .map(|image| {
+            image_identity(
+                image,
+                recorded_image_env(Some(image), digest, record_dir)?.as_deref(),
+            )
+        })
         .transpose()?;
     let written = match identity {
         Some(identity) => crate::files::write(
@@ -703,7 +743,7 @@ fn write_boot_unpacked_as(record: &VmRecord) -> anyhow::Result<()> {
     written.with_context(|| format!("recording who unpacked the image in {}", path.display()))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the one line that names a machine's root to platform-init, which keeps the root while the line stays the same. An image that declares its root generation in its own env (ROOT_GENERATION_ENV) is named by that key alone, so a new image of the same key keeps what the agent wrote outside HOME, and any other key, an extending image's included, starts an empty root. The key is compared whole and never parsed. Any other image is named exactly: the record's image, and for a `local-dir:` or `local:` reference also the inode and mtime of the host directory a start maps it to. A cached tree is staged by renaming a new directory over the old one, so a tag rebuilt under the same name, such as platform-default:latest, is a new directory and so a new image. A directory the start cannot find adds nothing, and the start then fails on it anyway; one it cannot stat for another reason fails the start here, since naming it without its inode would clear the kept root. Only the image's env is read, never the spec's.
+// UNIT_BOUNDARY_DESCRIPTION: the one line that names a machine's root to platform-init, which keeps the root while the line stays the same. An image that declares its root generation in its own env (ROOT_GENERATION_ENV) is named by that key alone, so a new image of the same key keeps what the agent wrote outside HOME, and any other key, an extending image's included, starts an empty root. The key is compared whole and never parsed. Any other image is named exactly: the record's image, and for a `local-dir:` or `local:` reference also the inode and mtime of the host directory a start maps it to. A cached tree is staged by renaming a new directory over the old one, so a tag rebuilt under the same name, such as platform-default:latest, is a new directory and so a new image. A tree the start cannot find fails it here: naming it without its inode would clear the kept root, and one republished before the VMM opens the tree would then boot under that name. Only the image's env is read, never the spec's.
 fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<String> {
     use std::os::unix::fs::MetadataExt;
     let generation = image_env
@@ -718,13 +758,8 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<S
     let Some(dir) = packed_layers_dir_for_ref(image) else {
         return Ok(image.to_string());
     };
-    let dir = match std::fs::metadata(&dir) {
-        Ok(found) => found,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(image.to_string()),
-        Err(e) => {
-            return Err(e).with_context(|| format!("reading the image tree {}", dir.display()))
-        }
-    };
+    let dir = std::fs::metadata(&dir)
+        .with_context(|| format!("reading the image tree {}", dir.display()))?;
     Ok(format!(
         "{image} {} {}.{:09}",
         dir.ino(),
@@ -733,12 +768,43 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<S
     ))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside.
-fn recorded_image_env(image: Option<&str>) -> anyhow::Result<Option<Vec<String>>> {
-    match image.and_then(packed_layers_dir_for_ref) {
-        Some(rootfs) => image_env_beside(&rootfs),
-        None => Ok(None),
+// UNIT_BOUNDARY_DESCRIPTION: the env the image a machine's record boots names; see image_env_beside. The image cache publishes a launch record beside every tree it stages, and a machine that recorded a digest boots that digest's entry wherever its directory is: an entry of it without the record is not whole — the wake says so and is retried, and a directory that moved leaves it to be resolved again — so it is an error here rather than an image named by its path alone, which platform-init reads as another image and clears the kept root. The machine's own digest is what identifies that tree, never the shape of the path alone: a staged tree may stage a `rootfs` that links to a digest-shaped target, and names no digest, so it keeps the old answer and an install's tree without a record names none.
+fn recorded_image_env(
+    image: Option<&str>,
+    digest: Option<&str>,
+    record_dir: Option<&Path>,
+) -> anyhow::Result<Option<Vec<String>>> {
+    if let Some(entry_dir) = record_dir {
+        let env = crate::launch::read_launch(entry_dir)
+            .with_context(|| {
+                format!(
+                    "reading the image's launch record beside {}",
+                    entry_dir.join(crate::imagecache::ROOTFS_DIR).display()
+                )
+            })?
+            .map(|launch| launch.env);
+        if env.is_none() {
+            anyhow::bail!(
+                "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so it is not whole; the machine is not booted on it and the wake is retried",
+                entry_dir.join(crate::imagecache::ROOTFS_DIR).display()
+            );
+        }
+        return Ok(env);
     }
+    let Some(rootfs) = image.and_then(packed_layers_dir_for_ref) else {
+        return Ok(None);
+    };
+    let env = image_env_beside(&rootfs)?;
+    if env.is_none()
+        && digest
+            .is_some_and(|digest| crate::cache::entry_shaped(&rootfs).as_deref() == Some(digest))
+    {
+        anyhow::bail!(
+            "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so it is not whole; the machine is not booted on it and the wake is retried",
+            rootfs.display()
+        );
+    }
+    Ok(env)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the image env var that names which root generation an image boots, as a key its build changes on a change that breaks what an older image's root kept: a new base distribution release, or a file the image changes that an agent's writes would hide. The default image's key is one segment, such as `default-1`, and an image built on another appends its own, such as `default-1/gepa-1`, so the key names the image's lineage. Images of one key keep each other's root. It replaces PLATFORM_ROOT_COMPAT, whose roots hold the boot's writes to /etc/passwd and the trust store, so no root kept under that one is kept again.
@@ -1064,7 +1130,7 @@ mod tests {
         let tree = home.path.join("images/quay.io_x_vm_1/rootfs");
         fs::create_dir_all(&share).unwrap();
         fs::create_dir_all(&tree).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
 
@@ -1177,7 +1243,7 @@ mod tests {
                 ))
             })
             .unwrap();
-        let _ = smolvm.start("m1", 1024, 1024);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         assert_eq!(
             smolvm.record("m1").unwrap().unwrap().mem,
             1024,
@@ -1194,7 +1260,7 @@ mod tests {
                 "{}\n",
                 image_identity(
                     record.image.as_deref().unwrap(),
-                    recorded_image_env(record.image.as_deref())
+                    recorded_image_env(record.image.as_deref(), None, None)
                         .unwrap()
                         .as_deref()
                 )
@@ -1277,7 +1343,7 @@ mod tests {
         let launch_file = entry.join(crate::launch::LAUNCH_FILE);
         let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
         fs::write(&launch_file, &declared).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1291,17 +1357,23 @@ mod tests {
             )
             .unwrap();
         let named = share.join(crate::share::IMAGE_FILE);
-        let _ = smolvm.start("m1", 1024, 1024);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n"
         );
 
         fs::write(&launch_file, b"{not json").unwrap();
-        let unparsable = format!("{:#}", smolvm.start("m1", 1024, 1024).unwrap_err());
+        let unparsable = format!(
+            "{:#}",
+            smolvm.start("m1", 1024, 1024, None, None).unwrap_err()
+        );
         fs::remove_file(&launch_file).unwrap();
         fs::create_dir(&launch_file).unwrap();
-        let unreadable = format!("{:#}", smolvm.start("m1", 1024, 1024).unwrap_err());
+        let unreadable = format!(
+            "{:#}",
+            smolvm.start("m1", 1024, 1024, None, None).unwrap_err()
+        );
         for err in [unparsable, unreadable] {
             assert!(err.contains("launch record"), "{err}");
             assert_eq!(
@@ -1314,7 +1386,7 @@ mod tests {
         fs::remove_dir(&launch_file).unwrap();
         fs::write(&launch_file, &declared).unwrap();
         fs::remove_file(&named).unwrap();
-        if let Err(e) = smolvm.start("m1", 1024, 1024) {
+        if let Err(e) = smolvm.start("m1", 1024, 1024, None, None) {
             assert!(!format!("{e:#}").contains("launch record"), "{e:#}");
         }
         assert_eq!(
@@ -1324,7 +1396,7 @@ mod tests {
         );
 
         fs::remove_file(&launch_file).unwrap();
-        let _ = smolvm.start("m1", 1024, 1024);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
         let exact = fs::read_to_string(&named).unwrap();
         assert!(exact.starts_with(&format!("{image} ")), "{exact}");
@@ -1338,19 +1410,341 @@ mod tests {
         let unstatable = format!("local-dir:{}", file.join("rootfs").display());
         assert!(image_identity(&unstatable, None).is_err());
         let missing = format!("local-dir:{}", home.path.join("gone").display());
-        assert_eq!(image_identity(&missing, None).unwrap(), missing);
+        assert!(
+            image_identity(&missing, None).is_err(),
+            "a tree the start cannot find must fail it, never be named by its path alone"
+        );
 
         let aside = home.path.join("aside");
         fs::rename(&entry, &aside).unwrap();
         fs::write(&entry, b"").unwrap();
         assert!(
-            smolvm.image_present("m1").is_err(),
-            "a tree that cannot be looked up must not read as absent"
+            smolvm.image_tree("m1").is_err(),
+            "a tree that cannot be looked up must not read as gone"
         );
         fs::remove_file(&entry).unwrap();
-        assert!(!smolvm.image_present("m1").unwrap());
+        assert!(matches!(
+            smolvm.image_tree("m1").unwrap(),
+            Some(ImageTree::Gone)
+        ));
         fs::rename(&aside, &entry).unwrap();
-        assert!(smolvm.image_present("m1").unwrap());
+        assert!(matches!(
+            smolvm.image_tree("m1").unwrap(),
+            Some(ImageTree::Whole(_))
+        ));
+    }
+
+    // TEST_SCENARIO: a tree the image cache stages under a digest always has a launch record beside it, and that record is the entry's own mark of being complete. An eviction renames the whole entry away, record and all, so a start that finds the entry gone names nothing: the machine's kept root stays as it was and the wake is retried. Once the entry is back, the next start writes the generation again, and nothing is cleared.
+    #[test]
+    fn a_start_on_a_cached_entry_evicted_under_it_keeps_the_kept_root() {
+        let home = Home::new("evicted-entry");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
+        fs::write(entry.join(crate::launch::LAUNCH_FILE), &declared).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images.clone()).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), None);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n"
+        );
+
+        let aside = images.join(".unpack-evicted");
+        fs::rename(&entry, &aside).unwrap();
+        let evicted = smolvm.start("m1", 1024, 1024, Some(&digest), None);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "a start whose entry was evicted under it must not name another image"
+        );
+        let evicted = format!("{:#}", evicted.unwrap_err());
+        assert!(evicted.contains("launch record"), "{evicted}");
+
+        fs::rename(&aside, &entry).unwrap();
+        fs::remove_file(&named).unwrap();
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), None);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "the entry whose record is back writes the generation the machine kept"
+        );
+    }
+
+    // TEST_SCENARIO: the cache's directory can be moved under a sleeping machine, and the record then names a tree under the old root. A tree shaped like an entry that is not under the runner's cache root and has lost its launch record is still not named by its path, which platform-init reads as another image: the start stops and the machine keeps the generation its share names, rather than booting a tree the cache no longer holds or names.
+    #[test]
+    fn a_start_on_an_entry_the_moved_cache_left_behind_keeps_the_kept_root() {
+        let home = Home::new("moved-entry");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let old = home.path.join("images-old");
+        let entry = old.join(format!("sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&launch_file, &declared).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), None);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n"
+        );
+
+        fs::remove_file(&launch_file).unwrap();
+        let left = smolvm.start("m1", 1024, 1024, Some(&digest), None);
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "a start on an entry the moved cache left behind must not name another image"
+        );
+        let left = format!("{:#}", left.unwrap_err());
+        assert!(left.contains("launch record"), "{left}");
+    }
+
+    // TEST_SCENARIO: when only the `rootfs` of a cache entry is bind-mounted under an alias path whose parent has no `launch.json`, `start` reads the launch record from the verified cache entry directory passed to it while keeping the machine's alias path for the VMM and the path-based root marker.
+    #[test]
+    fn a_start_reads_the_verified_cache_entrys_record_while_keeping_the_machines_path() {
+        let home = Home::new("verified-record-dir");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        let alias = home
+            .path
+            .join("alias")
+            .join(format!("sha256_{}", "a".repeat(64)))
+            .join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(entry.join("rootfs")).unwrap();
+        fs::create_dir_all(&alias).unwrap();
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&launch_file, r#"{"env":[]}"#).unwrap();
+
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: alias.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), Some(&entry));
+        let marker = fs::read_to_string(&named)
+            .expect("start did not write the root marker from the verified cache entry");
+        assert!(
+            marker.starts_with(&format!(
+                "local-dir:{} ",
+                alias.canonicalize().unwrap().display()
+            )),
+            "start did not keep the machine's alias path for the root marker: {marker}"
+        );
+
+        fs::write(
+            &launch_file,
+            format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#),
+        )
+        .unwrap();
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), Some(&entry));
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "start did not read the generation from the verified cache entry's launch record"
+        );
+    }
+
+    // TEST_SCENARIO: the launch record is what makes a cache entry whole, and an entry without one is refused rather than booted. A record that cannot be read or parsed is not an entry without one: it is an error naming the record, so the wake says why instead of reporting the entry incomplete. A tree that is not shaped like an entry owes no record at all, and is whole as it always was.
+    #[test]
+    fn an_entry_without_its_record_is_incomplete_and_one_it_cannot_read_stops_the_wake() {
+        let home = Home::new("incomplete-entry");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&launch_file, r#"{"env":[]}"#).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
+        let Some(ImageTree::Whole(named)) = smolvm.image_tree("m1").unwrap() else {
+            panic!("a whole entry must read as the tree the record names");
+        };
+        assert_eq!(
+            named,
+            PathBuf::from(image.trim_start_matches("local-dir:")),
+            "the entry's tree is the one the record boots"
+        );
+
+        fs::remove_file(&launch_file).unwrap();
+        assert!(
+            matches!(
+                smolvm.image_tree("m1").unwrap(),
+                Some(ImageTree::Incomplete { .. })
+            ),
+            "an entry without its launch record must be refused"
+        );
+
+        fs::write(&launch_file, b"{not json").unwrap();
+        let unparsable = match smolvm.image_tree("m1").map_err(|e| format!("{e:#}")) {
+            Err(error) => error,
+            Ok(_) => panic!("a record that cannot be parsed did not fail"),
+        };
+        fs::remove_file(&launch_file).unwrap();
+        fs::create_dir(&launch_file).unwrap();
+        let unreadable = match smolvm.image_tree("m1").map_err(|e| format!("{e:#}")) {
+            Err(error) => error,
+            Ok(_) => panic!("a record that cannot be read did not fail"),
+        };
+        fs::remove_dir(&launch_file).unwrap();
+        for error in [unparsable, unreadable] {
+            assert!(
+                error.contains("launch record"),
+                "a record that cannot be read is a disk that failed, named with the record: {error}"
+            );
+        }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the line a staged tree that declares no root generation is named by, worked out from the filesystem here rather than from the function under test: its image, and the inode and mtime of the tree a start maps it to.
+    fn staged_marker(image: &str) -> String {
+        use std::os::unix::fs::MetadataExt;
+        let tree = Path::new(image.trim_start_matches("local-dir:"));
+        let found = fs::metadata(tree).unwrap();
+        format!(
+            "{image} {} {}.{:09}\n",
+            found.ino(),
+            found.mtime(),
+            found.mtime_nsec()
+        )
+    }
+
+    // TEST_SCENARIO: only a tree under the cache root is the cache's entry, and no file or directory name says otherwise. A machine can boot a staged tree beside a build tool's own `origin.json`, under a directory named like an entry, outside the cache root: it is whole, and it is named by its own launch record — the root generation it declares, or its path and inode when it declares none.
+    #[test]
+    fn a_staged_tree_under_a_digests_name_is_named_as_before() {
+        let home = Home::new("digest-shaped-staged");
+        let share = home.path.join("share");
+        let staged = home.path.join(format!("build/sha256_{}", "a".repeat(64)));
+        let tree = staged.join("unpacked");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(staged.join("origin.json"), r#"{"built":"here"}"#).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        assert!(
+            matches!(smolvm.image_tree("m1").unwrap(), Some(ImageTree::Whole(_))),
+            "a tree outside the cache root is whole without a launch record"
+        );
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
+        let named = share.join(crate::share::IMAGE_FILE);
+        let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            staged_marker(&image),
+            "a staged tree is named by its path and inode, whatever the directory above it is called"
+        );
+    }
+
+    // TEST_SCENARIO: a staged tree can stage a `rootfs` that links to a digest-shaped target, and smolvm records the target's canonical path. The machine recorded no digest, so that tree is not a cache entry, and the start reads the launch record beside the tree it boots — the target — not the one beside the link: the link declares a root generation the boot does not take, so the tree is named by its path and inode, and the start is not refused for a record no cache wrote beside the target.
+    #[test]
+    fn a_staged_tree_linking_to_a_digests_name_is_named_as_before() {
+        let home = Home::new("staged-link");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let target = home
+            .path
+            .join(format!("build/sha256_{}/rootfs", "a".repeat(64)));
+        let staged = images.join("quay.io_x_vm_1");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(
+            staged.join(crate::launch::LAUNCH_FILE),
+            format!(r#"{{"env":["{ROOT_GENERATION_ENV}=staged-link"]}}"#),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, staged.join(crate::imagecache::ROOTFS_DIR)).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: staged.join(crate::imagecache::ROOTFS_DIR).to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
+        let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            staged_marker(&image),
+            "a staged tree is named by the record beside the tree it boots, and the generation declared beside the link is not read"
+        );
     }
 
     // TEST_SCENARIO: a runner outside the cluster reaches the machine's gateway on its own loopback. Allowing the gateway address would open every loopback port, so the record denies every range and the VMM is told the one port it maps; an update that drops the port drops the mapping too, and the machine is back on its allowlist.
@@ -1359,7 +1753,7 @@ mod tests {
         let home = Home::new("loopback");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let looped = MachineSpec {
             allow_cidrs: Vec::new(),
             gateway_host_port: 30100,
@@ -1437,7 +1831,7 @@ mod tests {
         let home = Home::new("nested");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let mut smolvm = Smolvm::open(false, test_template()).unwrap();
+        let mut smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         smolvm.nested = true;
         let plain = MachineSpec {
             gateway_host_port: 30100,
@@ -1479,10 +1873,10 @@ mod tests {
             assert_eq!(nested(&smolvm, "m1"), Some(want));
         }
 
-        let _ = smolvm.start("m1", 2048, 2048);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
         assert_eq!(nested(&smolvm, "m1"), Some(true));
         smolvm.nested = false;
-        let _ = smolvm.start("m1", 2048, 2048);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
         assert_eq!(nested(&smolvm, "m1"), Some(false));
         assert!(!smolvm.nests());
     }
@@ -1493,7 +1887,7 @@ mod tests {
         let home = Home::new("open");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let launch = launch();
         smolvm
             .create(
@@ -1512,7 +1906,7 @@ mod tests {
             .update_vm("m1", |r| r.allowed_cidrs = None)
             .unwrap();
 
-        let err = smolvm.start("m1", 2048, 2048).unwrap_err();
+        let err = smolvm.start("m1", 2048, 2048, None, None).unwrap_err();
 
         assert!(
             format!("{err:#}").contains("no egress allowlist"),
@@ -1526,7 +1920,7 @@ mod tests {
         let home = Home::new("dns");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = MachineSpec {
             gateway_host_port: 30100,
             ..spec()
@@ -1552,7 +1946,7 @@ mod tests {
             })
             .unwrap();
 
-        let _ = smolvm.start("m1", 2048, 2048);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
 
         let record = smolvm.record("m1").unwrap().unwrap();
         assert_eq!(record.dns, Some(GUEST_DNS_SINK));
@@ -1570,7 +1964,7 @@ mod tests {
         let home = Home::new("resolver");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let named = MachineSpec {
             guest_resolver: "10.96.0.7".into(),
             ..spec()
@@ -1595,7 +1989,7 @@ mod tests {
         };
         assert_eq!(dns(&smolvm), relayed);
 
-        let _ = smolvm.start("m1", 2048, 2048);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
         assert_eq!(dns(&smolvm), relayed);
 
         let unnamed = spec();
@@ -1639,13 +2033,76 @@ mod tests {
             .is_err());
     }
 
+    // TEST_SCENARIO: an update that carries a new image reads no record of the image it replaces: the record beside the old tree belongs to another image, and a read of it that stalls would hold the new image back for nothing. The old env is read only where the image stays, and the new image's workload is what the record gets.
+    #[test]
+    fn an_update_to_a_new_image_reads_no_record_of_the_old_one() {
+        let home = Home::new("update-past-record");
+        let share = home.path.join("share");
+        let images = home.path.join("images");
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        let tree = entry.join("rootfs");
+        let next = images
+            .join(format!("sha256_{}", "b".repeat(64)))
+            .join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        fs::create_dir_all(&next).unwrap();
+        let stall = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&stall, r#"{"env":["OLD=1"]}"#).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let applied = spec();
+        let launch = launch();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &applied,
+                    image: tree.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch,
+                },
+            )
+            .unwrap();
+
+        fs::remove_file(&stall).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&stall)
+                .status()
+                .unwrap()
+                .success(),
+            "the tests need mkfifo"
+        );
+
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut desired = spec();
+            desired.cpus = 4;
+            let _ = done.send(smolvm.update(
+                "m1",
+                &Update {
+                    desired: &desired,
+                    applied: Some(&applied),
+                    image: Some((next.to_str().unwrap(), &launch)),
+                },
+            ));
+        });
+        assert!(
+            waited
+                .recv_timeout(Duration::from_secs(10))
+                .is_ok_and(|updated| updated.is_ok()),
+            "the update waited on a record of the image it replaces"
+        );
+    }
+
     // TEST_SCENARIO: a storage disk of smolvm's default size would otherwise be a qcow2 overlay over the template in the runner image, named by its path there — a runner upgrade that ships another template would change the bytes under that agent's home. The create leaves a raw disk behind instead, which smolvm then boots as it is.
     #[test]
     fn a_default_sized_disk_is_raw_and_depends_on_no_template() {
         let home = Home::new("raw");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         smolvm
@@ -1697,7 +2154,7 @@ mod tests {
             &home.path.join(".smolvm/storage-template.ext4"),
             b"TEMPLATE",
         );
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         for id in ["used", "fresh"] {
@@ -1838,7 +2295,12 @@ mod tests {
         let home = Home::new("no-template");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, PathBuf::from("/nonexistent/template.zst")).unwrap();
+        let smolvm = Smolvm::open(
+            false,
+            PathBuf::from("/nonexistent/template.zst"),
+            home.path.join("images"),
+        )
+        .unwrap();
         let spec = spec();
         let launch = launch();
         let created = smolvm.create(
@@ -1927,7 +2389,7 @@ mod tests {
         let home = Home::new("update");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let applied = spec();
         let launch = launch();
         smolvm
@@ -1983,7 +2445,7 @@ mod tests {
         let home = Home::new("grow-unknown");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let created = spec();
         let launch = launch();
         smolvm
@@ -2022,7 +2484,7 @@ mod tests {
     #[test]
     fn a_failed_create_does_not_repeat_the_agents_secrets() {
         let home = Home::new("redact");
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let mut spec = spec();
         spec.env.insert("TOKEN".into(), "hunter22".into());
         spec.cpus = 0;
@@ -2056,7 +2518,7 @@ mod tests {
         let home = Home::new("zombie");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         smolvm
@@ -2116,7 +2578,7 @@ mod tests {
         let home = Home::new("unconfirmed");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         smolvm
@@ -2174,7 +2636,7 @@ mod tests {
         let home = Home::new("delete");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         smolvm.delete("never-created").unwrap();
 
         let spec = spec();
@@ -2202,7 +2664,7 @@ mod tests {
         let home = Home::new("leftover");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         let machine = Machine {
@@ -2240,7 +2702,7 @@ mod tests {
         for dir in [&share, &old_tree, &new_tree] {
             fs::create_dir_all(dir).unwrap();
         }
-        let smolvm = Smolvm::open(false, test_template()).unwrap();
+        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
         let old = spec();
         let old_launch = launch();
         smolvm

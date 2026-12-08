@@ -72,6 +72,22 @@ When(
 );
 
 When(
+  "{word} describes {string} as {string}",
+  async (
+    { driver, person },
+    persona: Persona,
+    name: string,
+    description: string,
+  ) => driver.agents.describe(await person(persona), name, description),
+);
+
+When(
+  "{word} restarts {string}",
+  async ({ driver, person }, persona: Persona, name: string) =>
+    driver.agents.restart(await person(persona), name),
+);
+
+When(
   "{word} deletes {string}",
   async ({ driver, person }, persona: Persona, name: string) =>
     driver.agents.remove(await person(persona), name),
@@ -85,6 +101,22 @@ Then(
 
 Then(
   "{word} does not see an agent called {string}",
+  async ({ driver, person }, persona: Persona, name: string) =>
+    driver.agents.expectListed(await person(persona), name, false),
+);
+
+Then(
+  "{word} sees {string}, owned by {word}",
+  async ({ driver, person }, persona: Persona, name: string, owner: Persona) =>
+    driver.agents.expectOwnedBy(
+      await person(persona),
+      name,
+      await person(owner),
+    ),
+);
+
+Then(
+  "{word} does not see {string}",
   async ({ driver, person }, persona: Persona, name: string) =>
     driver.agents.expectListed(await person(persona), name, false),
 );

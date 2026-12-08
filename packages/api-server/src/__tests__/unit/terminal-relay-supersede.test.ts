@@ -46,9 +46,9 @@ async function replica(bus: RedisBus) {
       sub: "u",
       surface: "ui",
       attached: () => {},
-      editor: null,
       email: null,
-      opened: () => {},
+      mayCall: () => true,
+      marksSeen: true,
     });
   });
   await new Promise<void>((r) => server.listen(0, r));
@@ -152,9 +152,9 @@ describe("terminal relay during a wake", () => {
         sub: "u",
         surface: "ui",
         attached: () => {},
-        editor: null,
         email: null,
-        opened: () => {},
+        mayCall: () => true,
+        marksSeen: true,
       }),
     );
     await new Promise<void>((r) => server.listen(0, r));
@@ -215,9 +215,9 @@ describe("terminal relay wake", () => {
         sub: "u",
         surface: "ui",
         attached: () => {},
-        editor: null,
         email: null,
-        opened: () => {},
+        mayCall: () => true,
+        marksSeen: true,
       }),
     );
     await new Promise<void>((r) => server.listen(0, r));
@@ -280,9 +280,9 @@ async function firstClose(
       sub: "u",
       surface: "ui",
       attached: () => {},
-      editor: null,
       email: null,
-      opened: () => {},
+      mayCall: () => true,
+      marksSeen: true,
     }),
   );
   await new Promise<void>((r) => server.listen(0, r));

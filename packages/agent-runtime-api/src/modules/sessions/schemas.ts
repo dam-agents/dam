@@ -48,6 +48,10 @@ export const sessionSchema = z.object({
   follows: z.enum(["chat", "channel", "scheduled"]).nullable().optional(),
   repositories: z.array(sessionRepositorySchema).optional(),
   startedBy: senderSchema.optional(),
+  failed: z.boolean().optional(),
+  lastPrompts: z
+    .array(z.object({ sub: z.string().min(1), at: z.string() }))
+    .optional(),
 });
 
 export const SESSION_CATEGORIES = [
@@ -75,6 +79,8 @@ export const SESSION_LIST_STATUSES = ["running", "unread"] as const;
 
 export const SESSION_LIST_MAX_LIMIT = 200;
 
+export const SESSION_TITLE_MAX_LENGTH = 200;
+
 export const sessionListCursorSchema = z.object({
   activityAt: z.string(),
   sessionId: z.string().min(1),
@@ -87,12 +93,11 @@ export const sessionListInputSchema = z
     status: z.enum(SESSION_LIST_STATUSES).optional(),
     sessionId: z.string().min(1).optional(),
     scheduleId: z.string().min(1).optional(),
+    title: z.string().trim().min(1).max(SESSION_TITLE_MAX_LENGTH).optional(),
     after: sessionListCursorSchema.optional(),
     limit: z.number().int().min(1).max(SESSION_LIST_MAX_LIMIT).optional(),
   })
   .optional();
-
-export const SESSION_TITLE_MAX_LENGTH = 200;
 
 export const sessionTitleSchema = z
   .string()

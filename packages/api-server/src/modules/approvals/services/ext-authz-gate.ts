@@ -185,6 +185,19 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
 
       const via = identity.agentId !== agentId ? agentId : undefined;
+      /* UNIT_BOUNDARY_DESCRIPTION: the request as the tool-access check reads it, kept so that a released request is checked again whole and not only for the grants it names. */
+      const toolAccessInput = {
+        agentId,
+        identity,
+        via,
+        host,
+        tls,
+        tlsHost: tlsHost ? canonicalEgressHost(tlsHost) : null,
+        method,
+        path,
+        connectionId: connectionId ?? null,
+        body,
+      };
       const unheldConnection = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
           category: "egress",
@@ -209,6 +222,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       };
       const released = new Set<string>();
+      let toolCallApproved = false;
       const unheldAfterWait = async (verdict: ExtAuthzDecision) =>
         verdict === "allow" &&
         !(await deps.toolAccess.stillHeld({
@@ -219,6 +233,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               ...released,
             ]),
           ],
+          input: toolAccessInput,
+          toolCallApproved,
         }));
       const dotSegmentDeny = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
@@ -292,6 +308,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
                   deps.toolAccess.stillHeld({
                     agentId,
                     connectionIds: [connectionId],
+                    input: toolAccessInput,
+                    toolCallApproved,
                   }),
               }
             : {}),
@@ -306,18 +324,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           released.add(connectionId);
       }
 
-      const tools = await deps.toolAccess.check({
-        agentId,
-        identity,
-        via,
-        host,
-        tls,
-        tlsHost: tlsHost ? canonicalEgressHost(tlsHost) : null,
-        method,
-        path,
-        connectionId: connectionId ?? null,
-        body,
-      });
+      const tools = await deps.toolAccess.check(toolAccessInput);
       if (tools.kind === "refuse")
         return {
           verdict: "refuse",
@@ -326,7 +333,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       if (tools.kind === "pass")
         for (const id of tools.connectionIds) released.add(id);
-      let toolCallApproved = false;
       if (tools.kind === "hold") {
         if (hasDotSegment(path)) return dotSegmentDeny();
         const held = await toolCallHold.hold({
@@ -345,6 +351,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
                   ...(connectionId != null ? [connectionId] : []),
                 ]),
               ],
+              input: toolAccessInput,
+              toolCallApproved: true,
             }),
         });
         if (held.kind !== "allow")
@@ -363,9 +371,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         toolCallApproved = true;
       }
       const releasedConnectionGone = async () =>
+        released.size > 0 &&
         !(await deps.toolAccess.stillHeld({
           agentId,
           connectionIds: [...released],
+          input: toolAccessInput,
+          toolCallApproved,
         }));
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {

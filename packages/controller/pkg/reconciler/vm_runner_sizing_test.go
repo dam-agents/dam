@@ -329,7 +329,7 @@ func TestAHeldStartEndsInANamedStateAfterTheBound(t *testing.T) {
 	runnerPod(t, r, "1Gi", "16Gi")
 	runnerPodForgetsItsGrant(t, r)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
-	r.grantHolds.Store("my-agent", time.Now().Add(-grantUnreadableBound-time.Second))
+	r.grantHolds.Store("my-agent", grantHold{uid: agent.UID, since: time.Now().Add(-grantUnreadableBound - time.Second)})
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
@@ -706,7 +706,7 @@ func TestTheSteppedAskDoesNotDependOnWhichAgentReconciles(t *testing.T) {
 		peerVMAgent(t, r, name, "4Gi", "20Gi", true)
 	}
 	// TEST_SCENARIO: the admitted machine runs; both waits are waiting for the node.
-	r.noteMachineUse("anchor", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("anchor", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
 	for _, name := range []string{"waiter-a", "waiter-b"} {
 		r.vmAnswers.Store(name, vmrunner.ReasonAwaitingAllocation)
 	}

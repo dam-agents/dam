@@ -21,7 +21,7 @@ An open file, artifact or process output is not kept, as it may be gone by then.
 The Agent's avatar and name in the header are one button, the **agent menu**.
 It holds Rename, Artifacts, File tree, Git Changes for an Agent with a repository, Add editors and Agent settings.
 It also opens the Agent's [processes](agent-processes.md), for an Agent that has them, and its [browser](browser-panel.md) while that browser has a page open or its panel is open.
-Rename and Add editors show only to a viewer whose Agent Permissions allow them.
+Rename and Add editors show only to a viewer whose permissions on the Agent allow them ([access](access.md)).
 Delete and Leave are not here: they are in the **Agent actions** menu of the Agent's sidebar row and Home card ([home feed](home-feed.md)).
 *New chat* sits at the other end of the header, and on an empty chat it puts the cursor in the composer.
 
@@ -71,4 +71,4 @@ A message sent into a running turn closes the reply above it while the turn goes
 - [chat-forms](chat-forms.md): forms and cards an Agent puts into its reply.
 - [browser-panel](browser-panel.md): the Agent's browser beside the conversation.
 - [home-feed](home-feed.md): the sidebar and the Agent actions menu.
-- [agent-editors](agent-editors.md): Agent Permissions.
+- [access](access.md): the permissions a viewer holds on an Agent.

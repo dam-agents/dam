@@ -1,4 +1,5 @@
 import {
+  type AgentAccess,
   type ConnectionView,
   PROVIDER_TEMPLATE_IDS,
   type SharedChannel,
@@ -23,13 +24,14 @@ const MAX_NAMED = 3;
 
 export function audienceOf(
   agent: {
-    access?: { editors: readonly string[] };
+    access?: AgentAccess;
     channels: readonly Pick<SlackChannel, "slackChannelId" | "label">[];
   },
   telegramChats: readonly TelegramChatAudience[],
 ): Audience {
   return {
-    editors: agent.access?.editors ?? [],
+    editors:
+      agent.access && "editors" in agent.access ? agent.access.editors : [],
     conversations: sharedChannels(agent.channels, telegramChats),
   };
 }

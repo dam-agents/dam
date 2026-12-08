@@ -14,7 +14,7 @@ import { disabledHeadline } from "../lib/disabled-headline.js";
  */
 export function AgentDisabledNotice({ agent }: { agent: AgentView }) {
   const management = useAgentManagement();
-  const mayEnable = holds(agent.access, "lifecycle");
+  const mayEnable = holds(agent.access, "lifecycle:manage");
   return (
     <div
       className="px-2 @xs/chat:px-4 @xl/chat:px-8"

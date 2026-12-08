@@ -7,6 +7,7 @@ export interface InheritanceRepository {
   childrenMirroringConnections(parentAgentId: string): Promise<string[]>;
   childrenTakingConnections(parentAgentId: string): Promise<string[]>;
   connectionsParentOf(agentId: string): Promise<string | null>;
+  launchParentOf(agentId: string): Promise<string | null>;
   get(agentId: string): Promise<{
     parentAgentId: string;
     egressFrom: ChildInheritance["egressFrom"];
@@ -64,6 +65,15 @@ export function createInheritanceRepository(db: Db): InheritanceRepository {
             inArray(agentInheritance.connectionsFrom, ["parent", "subset"]),
           ),
         )
+        .limit(1);
+      return row?.parentAgentId ?? null;
+    },
+
+    async launchParentOf(agentId) {
+      const [row] = await db
+        .select({ parentAgentId: agentInheritance.parentAgentId })
+        .from(agentInheritance)
+        .where(eq(agentInheritance.agentId, agentId))
         .limit(1);
       return row?.parentAgentId ?? null;
     },

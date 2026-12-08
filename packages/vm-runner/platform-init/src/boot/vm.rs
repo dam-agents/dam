@@ -1,8 +1,17 @@
 use std::io::Read;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use nix::mount::{mount, MsFlags};
+use nix::sys::resource::{setrlimit, Resource};
+use nix::sys::signal::{kill, Signal};
+use nix::sys::socket::{
+    accept4, bind, connect, listen, socket, AddressFamily, Backlog, SockFlag, SockType, VsockAddr,
+};
+use nix::sys::time::{TimeSpec, TimeValLike};
+use nix::time::{clock_gettime, clock_settime, ClockId};
+use nix::unistd::{getpid, sethostname, sync, Pid};
 use smolvm_protocol::{error_codes, AgentRequest, AgentResponse, Envelope};
 
 use super::*;
@@ -112,21 +121,14 @@ pub fn mount_typed(
     flags: libc::c_ulong,
     data: &str,
 ) -> io::Result<()> {
-    let source = cstring(OsStr::new(source))?;
-    let target = cstring(target.as_os_str())?;
-    let fstype = cstring(OsStr::new(fstype))?;
-    let data = cstring(OsStr::new(data))?;
-    // SAFETY: every argument is a NUL-terminated string that outlives the call, and each filesystem here reads its data as a string.
-    let rc = unsafe {
-        libc::mount(
-            source.as_ptr(),
-            target.as_ptr(),
-            fstype.as_ptr(),
-            flags,
-            data.as_ptr().cast(),
-        )
-    };
-    succeeded(rc == 0)
+    mount(
+        Some(OsStr::new(source)),
+        target,
+        Some(OsStr::new(fstype)),
+        MsFlags::from_bits_retain(flags),
+        Some(OsStr::new(data)),
+    )
+    .map_err(io::Error::from)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: where the VM's own mounts are made before the image's root exists. The agent rootfs is read-only; init.krun leaves /run an empty directory in it, and a tmpfs there takes the mount points. All of it stays with the old root.
@@ -152,12 +154,8 @@ pub fn prepare() -> Machine {
     delegate_cgroups();
     let hostname = std::env::var(smolvm_protocol::guest_env::MACHINE_NAME).ok();
     if let Some(name) = &hostname {
-        // SAFETY: the pointer and length name the bytes of a live string.
-        if unsafe { libc::sethostname(name.as_ptr().cast(), name.len()) } != 0 {
-            logf!(
-                "WARNING: naming the guest {name}: {}",
-                io::Error::last_os_error()
-            );
+        if let Err(e) = sethostname(name).map_err(io::Error::from) {
+            logf!("WARNING: naming the guest {name}: {e}");
         }
     }
     let dns = match configure_network() {
@@ -217,16 +215,10 @@ pub fn prepare() -> Machine {
 const OPEN_FILES: libc::rlim_t = 1 << 20;
 
 fn raise_open_files() {
-    let limit = libc::rlimit {
-        rlim_cur: OPEN_FILES,
-        rlim_max: OPEN_FILES,
-    };
-    // SAFETY: setrlimit reads the struct it is given and nothing else.
-    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
-        logf!(
-            "WARNING: raising the open-file limit: {}",
-            io::Error::last_os_error()
-        );
+    if let Err(e) =
+        setrlimit(Resource::RLIMIT_NOFILE, OPEN_FILES, OPEN_FILES).map_err(io::Error::from)
+    {
+        logf!("WARNING: raising the open-file limit: {e}");
     }
 }
 
@@ -234,13 +226,8 @@ fn raise_open_files() {
 const SANE_EPOCH_SECS: i64 = 1_577_836_800;
 
 fn set_clock() {
-    let mut now = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes the struct it is given.
-    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) };
-    if now.tv_sec >= SANE_EPOCH_SECS {
+    let now = clock_gettime(ClockId::CLOCK_REALTIME).map_or(0, |now| now.num_seconds());
+    if now >= SANE_EPOCH_SECS {
         return;
     }
     let Some(host) = std::env::var(smolvm_protocol::guest_env::HOST_TIME_NS)
@@ -249,13 +236,12 @@ fn set_clock() {
     else {
         return;
     };
-    let time = libc::timespec {
+    let time = TimeSpec::from(libc::timespec {
         tv_sec: host / 1_000_000_000,
         tv_nsec: host % 1_000_000_000,
-    };
-    // SAFETY: clock_settime reads the struct it is given.
-    if unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &time) } != 0 {
-        logf!("WARNING: setting the clock: {}", io::Error::last_os_error());
+    });
+    if let Err(e) = clock_settime(ClockId::CLOCK_REALTIME, time).map_err(io::Error::from) {
+        logf!("WARNING: setting the clock: {e}");
     }
 }
 
@@ -524,22 +510,11 @@ pub fn serve(env: Vec<(String, String)>) {
         Err(e) => fatal!("listening for the host on vsock: {e}"),
     };
     std::thread::spawn(move || loop {
-        // SAFETY: accept4 writes no address, since none is asked for, and returns a new descriptor or -1.
-        let fd = unsafe {
-            libc::accept4(
-                listener.as_raw_fd(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                libc::SOCK_CLOEXEC,
-            )
-        };
-        if fd < 0 {
+        let Ok(conn) = accept4(&listener, SockFlag::SOCK_CLOEXEC) else {
             continue;
-        }
-        // SAFETY: accept4 returned a descriptor nothing else owns.
-        let conn = unsafe { File::from_raw_fd(fd) };
+        };
         let env = env.clone();
-        std::thread::spawn(move || answer(conn, &env));
+        std::thread::spawn(move || answer(File::from(conn), &env));
     });
     ring_doorbell();
 }
@@ -562,20 +537,9 @@ pub fn serve_link(launch_env: &[(String, String)]) {
     };
     let env = crate::link::session_env(launch_env, DEFAULT_PATH);
     std::thread::spawn(move || loop {
-        // SAFETY: accept4 writes no address, since none is asked for, and returns a new descriptor or -1.
-        let fd = unsafe {
-            libc::accept4(
-                listener.as_raw_fd(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                libc::SOCK_CLOEXEC,
-            )
-        };
-        if fd < 0 {
+        let Ok(conn) = accept4(&listener, SockFlag::SOCK_CLOEXEC) else {
             continue;
-        }
-        // SAFETY: accept4 returned a descriptor nothing else owns.
-        let conn = unsafe { OwnedFd::from_raw_fd(fd) };
+        };
         if let Err(e) = start_link_session(conn, &env) {
             logf!("link: starting a session: {e}");
         }
@@ -606,53 +570,34 @@ fn start_link_session(conn: OwnedFd, env: &[(String, String)]) -> io::Result<()>
 }
 
 fn vsock_listener(port: u32) -> io::Result<File> {
-    // SAFETY: socket(2) takes plain integers and returns a new descriptor or -1.
-    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-    succeeded(fd >= 0)?;
-    // SAFETY: socket returned a descriptor nothing else owns.
-    let socket = unsafe { File::from_raw_fd(fd) };
-    // SAFETY: an all-zero sockaddr_vm is valid, and every field the kernel reads is set below.
-    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-    addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
-    addr.svm_cid = libc::VMADDR_CID_ANY;
-    addr.svm_port = port;
-    // SAFETY: the address is a live sockaddr_vm of the length given.
-    succeeded(
-        unsafe {
-            libc::bind(
-                socket.as_raw_fd(),
-                (&addr as *const libc::sockaddr_vm).cast(),
-                std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
-            )
-        } == 0,
+    let socket = socket(
+        AddressFamily::Vsock,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC,
+        None,
     )?;
-    // SAFETY: listen(2) takes the descriptor and a backlog.
-    succeeded(unsafe { libc::listen(socket.as_raw_fd(), 16) } == 0)?;
-    Ok(socket)
+    bind(
+        socket.as_raw_fd(),
+        &VsockAddr::new(libc::VMADDR_CID_ANY, port),
+    )?;
+    listen(&socket, Backlog::new(16)?)?;
+    Ok(File::from(socket))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: connects to the host on its readiness port and closes again; the host's accept is the signal. A host that does not listen there finds the guest ready by its ping instead, so a failure here is not one.
 fn ring_doorbell() {
-    // SAFETY: socket(2) takes plain integers and returns a new descriptor or -1.
-    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-    if fd < 0 {
+    let Ok(socket) = socket(
+        AddressFamily::Vsock,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC,
+        None,
+    ) else {
         return;
-    }
-    // SAFETY: socket returned a descriptor nothing else owns; dropping it closes it.
-    let socket = unsafe { File::from_raw_fd(fd) };
-    // SAFETY: an all-zero sockaddr_vm is valid, and every field the kernel reads is set below.
-    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-    addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
-    addr.svm_cid = libc::VMADDR_CID_HOST;
-    addr.svm_port = smolvm_protocol::ports::AGENT_READY;
-    // SAFETY: the address is a live sockaddr_vm of the length given.
-    unsafe {
-        libc::connect(
-            socket.as_raw_fd(),
-            (&addr as *const libc::sockaddr_vm).cast(),
-            std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
-        )
     };
+    let _ = connect(
+        socket.as_raw_fd(),
+        &VsockAddr::new(libc::VMADDR_CID_HOST, smolvm_protocol::ports::AGENT_READY),
+    );
 }
 
 fn read_frame(conn: &mut File) -> Option<Vec<u8>> {
@@ -848,14 +793,11 @@ fn exec(
         if let Some(Some(status)) = execs.get(&pid) {
             break *status;
         }
-        let mut status = 0;
-        // SAFETY: waitpid writes the wait status into the one integer it is given.
-        if unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } == pid {
-            break status;
+        if let Ok(Some(status)) = child.try_wait() {
+            break status.into_raw();
         }
         if !killed && Instant::now() >= deadline {
-            // SAFETY: kill(2) reads no memory; the pid is not reaped yet, so its group still names the command and what it started, which would otherwise hold the output pipes open.
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            let _ = kill(Pid::from_raw(-pid), Signal::SIGKILL);
             killed = true;
         }
         execs = cvar
@@ -1013,11 +955,9 @@ const FIFREEZE: libc::c_ulong = 0xC004_5877;
 
 // UNIT_BOUNDARY_DESCRIPTION: the quiesced stop. The workload gets SIGTERM and `grace`, then every process but the init gets SIGKILL; once the supervisor has written the home out, the storage disk is synced and frozen, so nothing the agent wrote can be lost when the host kills the VMM, and only then is the stop confirmed. A disk that will not freeze is not confirmed: the host then powers the guest off, after the sync.
 fn quiesce(conn: &mut File, grace: Duration) -> AgentResponse {
-    // SAFETY: kill(2) on the init's own pid sends it a signal and reads no memory.
-    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    let _ = kill(getpid(), Signal::SIGTERM);
     wait_out_stop(conn, grace, SHUTDOWN_GRACE, AFTER_KILL, || {
-        // SAFETY: kill(-1, SIGKILL) from PID 1 ends every other process and reads no memory.
-        unsafe { libc::kill(-1, libc::SIGKILL) };
+        let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
     });
     let mut stopping = || {
         let progress = AgentResponse::Progress {
@@ -1033,8 +973,7 @@ fn quiesce(conn: &mut File, grace: Duration) -> AgentResponse {
         if let Some(mut guard) = guard {
             guard.release();
         }
-        // SAFETY: sync(2) takes no arguments.
-        unsafe { libc::sync() };
+        sync();
         let result = File::open(guest::AGENT_HOME).and_then(|home| {
             // SAFETY: FIFREEZE takes no pointed-to payload, and `home` keeps its descriptor open for the call.
             succeeded(unsafe { libc::ioctl(home.as_raw_fd(), FIFREEZE as _, 0) } == 0)
@@ -1406,8 +1345,7 @@ mod tests {
                             let _ = child.wait();
                         }
                         Begun::TooLate(mut child) => {
-                            // SAFETY: kill(2) reads no memory; the pid leads the group this test made, which holds nothing but the shutdown.
-                            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                            let _ = kill(Pid::from_raw(-(child.id() as i32)), Signal::SIGKILL);
                             let _ = child.wait();
                         }
                         Begun::Refused => {}
@@ -1422,8 +1360,7 @@ mod tests {
                     *crate::locked(&killed) = Some(started.elapsed());
                     let pid = child_pid.load(Ordering::SeqCst);
                     if pid != 0 {
-                        // SAFETY: kill(2) reads no memory; the pid leads the group this test made, which holds nothing but the shutdown.
-                        unsafe { libc::kill(-pid, libc::SIGKILL) };
+                        let _ = kill(Pid::from_raw(-pid), Signal::SIGKILL);
                     }
                 });
                 (started.elapsed(), deadline.load(Ordering::SeqCst))

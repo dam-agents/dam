@@ -1473,7 +1473,7 @@ export function closedCard(input: {
   kind: OwnerCardKind;
   agentName: string;
   appUrl: string;
-  why: "unlinked" | "cards-off";
+  why: "unlinked" | "cards-off" | "disconnected";
 }): { text: string; blocks: SlackBlock[] } {
   const header =
     input.kind === "turn"
@@ -1482,7 +1482,9 @@ export function closedCard(input: {
   const line =
     input.why === "unlinked"
       ? "Slack was unlinked: answer in the app"
-      : "You turned cards off: answer in the app";
+      : input.why === "disconnected"
+        ? "This DM was disconnected: answer in the app"
+        : "You turned cards off: answer in the app";
   return {
     text: line,
     blocks: [

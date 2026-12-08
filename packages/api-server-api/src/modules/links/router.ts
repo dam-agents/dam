@@ -1,6 +1,6 @@
 import { t } from "../../trpc.js";
-import { readBoundAgentProcedure } from "../../auth-procedures.js";
+import { onAgents } from "../../access-procedures.js";
 
 export const linksRouter = t.router({
-  all: readBoundAgentProcedure.query(({ ctx }) => ctx.links),
+  all: onAgents({ permission: "platform:read" }).query(({ ctx }) => ctx.links),
 });

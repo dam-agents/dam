@@ -1,23 +1,57 @@
 import { expect, test } from "@playwright/test";
 
 import { mockTemplateId } from "../../config.js";
-import type { Person } from "../../people.js";
+import { attempt } from "../../keys.js";
+import { emailOf, type Person } from "../../people.js";
 import type { World } from "../../world.js";
 import type { AgentsDriver } from "../driver.js";
 
+interface Listed {
+  name: string;
+  ownerEmail: string | null;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a person's agents over the public API: every agent the web app lists for them, the ones they own and the ones shared with them, each with the owner it names when it is shared. A change or a restart that is refused is kept as the example's outcome.
+ */
 export function apiAgents(world: World): AgentsDriver {
-  const listings = new Map<string, string[]>();
+  const listings = new Map<string, Listed[]>();
+  const listed = async (person: Person): Promise<Listed[]> =>
+    (await person.api.agents.list.query({ scope: "all" })).map((a) => ({
+      name: a.name,
+      ownerEmail: a.access.role === "editor" ? a.access.ownerEmail : null,
+    }));
   return {
     async lookAt(person) {
-      const names = (await person.api.agents.list.query()).map((a) => a.name);
-      world.note({ step: "agents listed", persona: person.persona, names });
-      listings.set(person.persona, names);
+      const agents = await listed(person);
+      world.note({ step: "agents listed", persona: person.persona, agents });
+      listings.set(person.persona, agents);
     },
-    async expectListed(person, name, listed) {
-      const names =
-        listings.get(person.persona) ??
-        (await person.api.agents.list.query()).map((a) => a.name);
-      expect(names.includes(world.nameOf(name))).toBe(listed);
+    async expectListed(person, name, shown) {
+      const names = (
+        listings.get(person.persona) ?? (await listed(person))
+      ).map((a) => a.name);
+      expect(names.includes(world.nameOf(name))).toBe(shown);
+    },
+    async expectOwnedBy(person, name, owner) {
+      const agent = (
+        listings.get(person.persona) ?? (await listed(person))
+      ).find((a) => a.name === world.nameOf(name));
+      expect(agent, `${person.persona} does not see ${name}`).toBeDefined();
+      expect(agent!.ownerEmail).toBe(await emailOf(owner));
+    },
+    async describe(person, name, description) {
+      world.outcome = await attempt(() =>
+        person.api.agents.update.mutate({
+          id: world.agent(name).id,
+          description: world.unique(description),
+        }),
+      );
+    },
+    async restart(person, name) {
+      world.outcome = await attempt(() =>
+        person.api.agents.restart.mutate({ id: world.agent(name).id }),
+      );
     },
     async makeFromGeneralist() {
       test.skip(true, "the Generalist starter kit is a card of the web UI");
@@ -62,7 +96,7 @@ export function apiAgents(world: World): AgentsDriver {
     async expectSettingsOverChat() {
       test.skip(true, "an agent's settings modal is the web UI's");
     },
-    async remove(person: Person, name: string) {
+    async remove(person, name) {
       const agent = world.agent(name);
       await person.api.agents.delete.mutate({ id: agent.id });
       await expect

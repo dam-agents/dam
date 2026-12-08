@@ -1,9 +1,4 @@
-import {
-  browserOnlyProcedure,
-  operateAgentsProcedure,
-  readOwnerProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+import { onAccount } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
 
 import {
@@ -12,10 +7,12 @@ import {
 } from "./schemas.js";
 
 export const securityChecksRouter = t.router({
-  level: readOwnerProcedure.query(({ ctx }) => ctx.securityChecks.level()),
+  level: onAccount({ permission: "preferences:read" }).query(({ ctx }) =>
+    ctx.securityChecks.level(),
+  ),
 
   /* UNIT_BOUNDARY_DESCRIPTION: a person's choice of how much their check does, made in the browser only: the top level lets the check run turns on their other Agents, so no key and no Agent may raise it for them. */
-  setLevel: browserOnlyProcedure
+  setLevel: onAccount({ permission: "preferences:manage" })
     .input(securityCheckSetLevelInputSchema)
     .mutation(async ({ ctx, input }) => {
       await ctx.securityChecks.setLevel(input.level);
@@ -23,8 +20,7 @@ export const securityChecksRouter = t.router({
     }),
 
   /* UNIT_BOUNDARY_DESCRIPTION: the assistant's own report of what its security check found, over the Connection that lets it act as its owner. The record it writes is the person's, not one Agent's, so a key bound to some agents may not reach it. */
-  report: operateAgentsProcedure
-    .use(requireWildcardBinding)
+  report: onAccount({ permission: "securityChecks:manage" })
     .input(securityCheckReportInputSchema)
     .mutation(({ ctx, input }) => ctx.securityChecks.report(input)),
 });

@@ -299,6 +299,7 @@ function makeRepo(
                 grantedAt: new Date(0),
                 preferred: false,
                 toolAccess: null,
+                channels: null,
                 scope: own.get(g)?.scope ?? null,
                 derivedKey: own.get(g)?.derivedKey ?? null,
               },
@@ -341,8 +342,11 @@ function makeService(
   const github = makeGitHub();
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
+    signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,

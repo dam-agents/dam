@@ -31,9 +31,8 @@ import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.
 import { createInheritanceRepository } from "./infrastructure/inheritance-repository.js";
 import { createChildEgressGrantsRepository } from "./infrastructure/child-egress-grants-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
-import { accessTo } from "./domain/agent-access.js";
-import { permissionsOf } from "./domain/agent-permissions.js";
-import type { AgentPermission } from "api-server-api";
+import { agentResource } from "./domain/agent-resource.js";
+import type { AgentResource, Authenticated } from "api-server-api";
 import {
   createAgentsService,
   type AgentCleanupHook,
@@ -107,6 +106,9 @@ export function composeAgentsModule(deps: {
   onboardingChecklists: OnboardingChecklistReader;
   telegramBinding?: TelegramBindingPort;
   slackBinding?: SlackBindingPort;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one Disconnect write a completed Get started
+   * bind makes, brought in by the composition root. */
+  clearDmOptOut: AgentsServiceDeps["clearDmOptOut"];
   resolveSlackConversationLabels?: AgentsServiceDeps["resolveSlackConversationLabels"];
   readSlackLoopGuardDrops: NonNullable<
     AgentsServiceDeps["readSlackLoopGuardDrops"]
@@ -115,7 +117,7 @@ export function composeAgentsModule(deps: {
   childEgress?: AgentsServiceDeps["childEgress"];
   newAgentDefault?: AgentsServiceDeps["newAgentDefault"];
   startPair?: AgentsServiceDeps["startPair"];
-  editorEmail: string | null;
+  viewer: Authenticated | null;
   actor?: string;
   actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
@@ -171,6 +173,7 @@ export function composeAgentsModule(deps: {
       forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
         .forgetAgent,
       unitOfWork: createUnitOfWork(deps.db),
+      clearDmOptOut: deps.clearDmOptOut,
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>
           upsertChannelTx(tx, owner, agentId, channel),
@@ -187,7 +190,7 @@ export function composeAgentsModule(deps: {
       resolveSlackConversationLabels: deps.resolveSlackConversationLabels,
       readSlackLoopGuardDrops: deps.readSlackLoopGuardDrops,
       editors: createAgentEditorsRepository(deps.db),
-      editorEmail: deps.editorEmail,
+      viewer: deps.viewer,
       resolveUserEmail: deps.resolveUserEmail,
     }),
     isOwnedAgent: (agentId) =>
@@ -447,26 +450,16 @@ export function composeAgentEditors(db: Db): {
   };
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: How a signed-in person stands as an Agent Editor
- * of one Agent: whose Agent it is and which Agent Permissions they hold on
- * it. Null when they are not its editor: they own it, it does not exist, or
- * their verified email is not on its Editor List.
- */
-export function composeEditorStanding(deps: {
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent as the access decision reads it, by its id alone, whoever's it is: null when it does not exist. The enforcement point decides on it before any service of the request is made. */
+export function composeAgentResources(deps: {
   db: Db;
   repo: AgentsRepository;
-}): (
-  agentId: string,
-  caller: { sub: string; editorEmail: string },
-) => Promise<{ ownerSub: string; permissions: AgentPermission[] } | null> {
+}): (agentId: string) => Promise<AgentResource | null> {
   const editors = createAgentEditorsRepository(deps.db);
-  return async (agentId, caller) => {
+  return async (agentId) => {
     const infra = await deps.repo.get(agentId);
-    if (!infra?.owner || infra.owner === caller.sub) return null;
-    const list = await editors.list(agentId);
-    if (accessTo(infra.owner, list, caller) !== "editor") return null;
-    return { ownerSub: infra.owner, permissions: permissionsOf("editor") };
+    if (!infra) return null;
+    return agentResource(infra, await editors.list(agentId));
   };
 }
 
@@ -492,6 +485,14 @@ export function connectionsParentOf(
 ): (agentId: string) => Promise<string | null> {
   const repo = createInheritanceRepository(db);
   return (agentId) => repo.connectionsParentOf(agentId);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, or null for a root Agent, for the egress gate to hold the child to its ancestors' channel limits.
+export function launchParentOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const repo = createInheritanceRepository(db);
+  return (agentId) => repo.launchParentOf(agentId);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.

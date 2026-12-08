@@ -34,6 +34,10 @@ const OTHER_HOST = "api.example.com";
 const template = {
   toolAccess: { readTools: ["notes_search", "notes_read"] },
   defaultToolMode: "read-only" as const,
+  authKind: "oauth" as const,
+  contributions: [
+    { kind: "mcp-entry" as const, name: "notes", url: `https://${HOST}/mcp` },
+  ],
 };
 
 function grantOf(
@@ -78,7 +82,7 @@ function grantOf(
         }
       : {}),
   } as unknown as Connection;
-  return { connection, toolAccess: opts.access ?? null };
+  return { connection, toolAccess: opts.access ?? null, channels: null };
 }
 
 function bodyOf(value: unknown): ModelCallBody {
@@ -416,7 +420,7 @@ describe("a grant that follows a read-only Connection at the gate", () => {
     expect(JSON.parse(response.body).error.message).toContain(`not by ${HOST}`);
   });
 
-  // TEST_SCENARIO: one check looks up the limit for the server name and for the Host header, and for a gateway that sent no server name it also asks whether the Agent holds a limit on any host. The Agent's granted Connections are read from the database once for the whole check, not once for each of these questions.
+  // TEST_SCENARIO: one check looks up the limit for the server name and for the Host header, and for a gateway that sent no server name it also asks whether the Agent holds a limit on any host. The Agent's granted Connections are read from the database once for the whole check, not once for each of these questions; a request that waited for nothing is not checked again.
   it("reads the Agent's Connections once for each request", async () => {
     const { send, reads } = world([grantOf("conn-a")]);
     const write = bodyOf(toolCall("notes_write"));

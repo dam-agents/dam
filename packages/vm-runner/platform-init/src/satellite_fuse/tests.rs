@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fuser::Errno;
+use nix::unistd::geteuid;
 use serde_json::json;
 
 use super::fs::cookie;
@@ -664,7 +665,7 @@ fn the_mount_serves_the_granted_satellites_over_a_real_fuse_session() {
         eprintln!("skipping the satellite mount test: this host has no /dev/fuse");
         return;
     }
-    if unsafe { libc::geteuid() } != 0 {
+    if !geteuid().is_root() {
         eprintln!("skipping the satellite mount test: it mounts, so it runs as root");
         return;
     }

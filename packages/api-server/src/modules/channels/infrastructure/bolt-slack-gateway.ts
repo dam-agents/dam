@@ -289,6 +289,26 @@ async function postFileBytes(
   }
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a click is the Home tab's only when it is a button
+ * of a `home` view that Slack handed over as a view: a modal's control and a
+ * message's button arrive the same way and belong to their own surface, so they
+ * are never judged as this page. */
+export function homeActionOf(
+  body: {
+    type?: string;
+    view?: { type?: string } | null;
+    container?: { type?: string } | null;
+  },
+  action: { type: string; action_id?: unknown },
+): { actionId: string } | null {
+  if (body.type !== "block_actions") return null;
+  if (body.view?.type !== "home" || body.container?.type !== "view")
+    return null;
+  if (action.type !== "button" || typeof action.action_id !== "string")
+    return null;
+  return { actionId: action.action_id };
+}
+
 export function createBoltSlackGateway(
   deps: BoltSlackGatewayDeps,
 ): SlackGateway {
@@ -576,6 +596,22 @@ export function createBoltSlackGateway(
 
       bolt.action(/.+/, async ({ ack, body, action, context, respond }) => {
         await ack();
+        const clicker = {
+          userId: body.user.id,
+          teamId: context.teamId ?? body.team?.id ?? NO_WORKSPACE,
+        };
+        const homeAction = homeActionOf(body, action);
+        /* UNIT_BOUNDARY_DESCRIPTION: a Home click must name the workspace and the
+         * person it was made in; one Slack gave no team for is not a click this
+         * page acts on, since the write it starts is keyed by both. */
+        if (
+          homeAction !== null &&
+          clicker.teamId !== NO_WORKSPACE &&
+          clicker.userId !== ""
+        ) {
+          await handlers.onHomeAction({ ...homeAction, ...clicker });
+          return;
+        }
         if (body.type !== "block_actions" || !body.channel) return;
         const channel = body.channel;
         if (!("action_id" in action)) return;

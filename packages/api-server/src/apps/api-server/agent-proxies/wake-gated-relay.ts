@@ -194,7 +194,6 @@ export function createWakeGatedRelay(
         } catch {}
       });
       keepAlive(client);
-      actor.opened(client);
       onClient?.(client, agentId, req);
       const gate = clientFrameGate?.(agentId, actor) ?? null;
 

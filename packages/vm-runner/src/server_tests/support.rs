@@ -13,6 +13,8 @@ pub(super) struct Updated {
 #[derive(Default)]
 pub(super) struct Fake {
     pub(super) states: Mutex<HashMap<String, State>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the cache root the server reads entries under, which is what says whether the record's path is the cache's.
+    pub(super) image_dir: PathBuf,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) created: Mutex<HashMap<String, (String, ImageLaunch)>>,
     pub(super) images: Mutex<HashMap<String, String>>,
@@ -35,6 +37,8 @@ pub(super) struct Fake {
     // UNIT_BOUNDARY_DESCRIPTION: the start time this runtime persists for a machine's VMM, which is what a loader record is judged against after that VMM is gone.
     pub(super) vmm_start_times: Mutex<HashMap<String, u64>>,
     pub(super) booted_mib: Mutex<Vec<i32>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the digest each start was given, which is the one its launch-record check verifies against the tree the record names.
+    pub(super) started_digest: Mutex<Vec<Option<String>>>,
     pub(super) start_sizes: Mutex<Vec<i32>>,
     pub(super) console: Mutex<String>,
     // UNIT_BOUNDARY_DESCRIPTION: the file this fake writes a machine's kernel log to, which a test fills with platform-init's marks; None for a runtime that keeps no log.
@@ -56,6 +60,14 @@ pub(super) struct Fake {
 }
 
 impl Fake {
+    // UNIT_BOUNDARY_DESCRIPTION: the path a machine's record names, or nothing for a machine of a registry reference.
+    fn image_path_of(&self, id: &str) -> Option<PathBuf> {
+        locked(&self.images)
+            .get(id)
+            .map(PathBuf::from)
+            .filter(|image| image.is_absolute())
+    }
+
     pub(super) fn calls(&self) -> Vec<String> {
         locked(&self.calls).clone()
     }
@@ -179,9 +191,17 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn start(&self, id: &str, boot_mib: i32, memory_mib: i32) -> anyhow::Result<()> {
+    fn start(
+        &self,
+        id: &str,
+        boot_mib: i32,
+        memory_mib: i32,
+        digest: Option<&str>,
+        _record_dir: Option<&Path>,
+    ) -> anyhow::Result<()> {
         self.record(format!("start {id}"));
         locked(&self.booted_mib).push(boot_mib);
+        locked(&self.started_digest).push(digest.map(str::to_string));
         locked(&self.start_sizes).push(memory_mib);
         std::thread::sleep(*locked(&self.start_delay));
         if let Some(held) = locked(&self.start_held).take() {
@@ -263,16 +283,32 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        let Some(image) = locked(&self.images).get(id).map(PathBuf::from) else {
-            return Ok(true);
+    // UNIT_BOUNDARY_DESCRIPTION: the path the record names, as the real runtime reads it from its own record.
+    fn image_path(&self, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(self.image_path_of(id))
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: what the real runtime answers from the record's path and the cache's layout: a path that is not there is gone, and a cache entry without its launch record is incomplete.
+    fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
+        let Some(image) = self.image_path_of(id) else {
+            return Ok(None);
         };
-        if !image.is_absolute() {
-            return Ok(true);
-        }
         match fs::metadata(&image) {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(found) if !found.is_dir() => Ok(Some(ImageTree::Gone)),
+            Ok(_) => {
+                let Some((entry, digest)) = crate::cache::entry_of(&image, &self.image_dir)? else {
+                    return Ok(Some(ImageTree::Whole(image)));
+                };
+                match crate::launch::read_launch(&entry) {
+                    Ok(Some(_)) => Ok(Some(ImageTree::Whole(image))),
+                    Ok(None) => Ok(Some(ImageTree::Incomplete {
+                        tree: image,
+                        digest,
+                    })),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
             Err(e) => Err(anyhow::Error::from(e)
                 .context(format!("looking up the image tree {}", image.display()))),
         }
@@ -386,7 +422,10 @@ impl Harness {
         };
         tune(&mut config);
         in_process_cache(&mut config, &dir);
-        let fake = Arc::new(Fake::default());
+        let fake = Arc::new(Fake {
+            image_dir: dir.join("images"),
+            ..Fake::default()
+        });
         let server = Server::start(config, fake.clone()).unwrap();
         Self {
             dir,
