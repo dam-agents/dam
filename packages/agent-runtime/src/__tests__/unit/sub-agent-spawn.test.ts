@@ -79,7 +79,7 @@ describe("toolCallOutcomeIn sub-agent spawn", () => {
 
   it("ignores updates that are not tool call updates", () => {
     expect(
-      spawnOf(
+      toolCallOutcomeIn(
         frame({
           sessionUpdate: "agent_message_chunk",
           rawOutput: "[invoke] spawned six -> agent-aaaa1111",

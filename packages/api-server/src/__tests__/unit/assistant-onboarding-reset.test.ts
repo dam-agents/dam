@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toProgress } from "../../modules/getting-started/domain/unlocks.js";
 import type { Checklist } from "../../modules/getting-started/domain/unlocks.js";
 import type { GettingStartedRepository } from "../../modules/getting-started/infrastructure/getting-started-repository.js";
-import { createEnrollment } from "../../modules/getting-started/services/enrollment.js";
+import { createReadOrEnroll } from "../../modules/getting-started/services/getting-started-service.js";
 import { recordProvisionedAgent } from "../../modules/getting-started/services/first-agent.js";
 import { createUnlockRecorder } from "../../modules/getting-started/services/unlock-recorder.js";
 import {
@@ -137,6 +137,7 @@ const readyRow = (agentId: string, used = true) => ({
   epoch: 0,
   used,
   resetAt: null,
+  welcomed: false,
 });
 
 async function until(reached: () => boolean): Promise<void> {
@@ -275,6 +276,7 @@ describe("resetting a person's onboarding", () => {
       state: "creating",
       used: false,
       resetAt: null,
+      welcomed: false,
       firstResult: null,
       epoch: 0,
     });
@@ -308,6 +310,7 @@ describe("resetting a person's onboarding", () => {
       state: "ready",
       used: true,
       resetAt: null,
+      welcomed: false,
       firstResult: null,
       epoch: 0,
     });
@@ -330,7 +333,7 @@ describe("resetting a person's onboarding", () => {
     const repo = checklistRepo();
     const recorder = createUnlockRecorder({
       repo,
-      enrollment: createEnrollment({
+      readOrEnroll: createReadOrEnroll({
         repo,
         ownedAgentIds: async () => [],
       }),

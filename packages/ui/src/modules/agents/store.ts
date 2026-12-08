@@ -28,6 +28,10 @@ export interface AgentsSlice {
   spendAssistantLanding: () => void;
   /* UNIT_BOUNDARY_DESCRIPTION: starts the one-time landing over, so the reset of a person's onboarding goes through the same first-open path a new person does. */
   releaseAssistantLanding: () => void;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the welcome is open over the assistant's chat in this page load. Only the landing opens it; the assistant's record decides whether a later landing opens it again. */
+  assistantWelcomeOpen: boolean;
+  openAssistantWelcome: () => void;
+  closeAssistantWelcome: () => void;
   departedAgents: ReadonlyMap<string, string>;
   markAgentDeparted: (id: string, notice: string) => void;
   selectAgent: (id: string) => void;
@@ -89,6 +93,9 @@ export const createAgentsSlice: StateCreator<
     set({ assistantLandingSpent: true, assistantLandingAfterReset: false }),
   releaseAssistantLanding: () =>
     set({ assistantLandingSpent: false, assistantLandingAfterReset: true }),
+  assistantWelcomeOpen: false,
+  openAssistantWelcome: () => set({ assistantWelcomeOpen: true }),
+  closeAssistantWelcome: () => set({ assistantWelcomeOpen: false }),
   markAgentDeparted: (id, notice) =>
     set((s) => {
       if (s.departedAgents.has(id)) return {};

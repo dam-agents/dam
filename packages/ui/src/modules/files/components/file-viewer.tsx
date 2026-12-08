@@ -6,6 +6,7 @@ import { RenderToggle } from "@/components/render-toggle";
 import { Button } from "@/components/ui/button";
 
 import { TruncateStart } from "../../../components/truncate-start.js";
+import { useToggleSet } from "../../../hooks/use-toggle-set.js";
 import { useUnsavedGuard } from "../../../hooks/use-unsaved-guard.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
@@ -25,13 +26,21 @@ interface Props {
 }
 
 const TOOLBAR_LABEL = "hidden @xl/file-toolbar:inline";
+const RENDERABLE_MIMES = new Set([
+  "text/markdown",
+  "image/svg+xml",
+  "text/html",
+]);
+
+interface EditDraft {
+  text: string;
+  baseMtimeMs: number | undefined;
+}
 
 export function FileViewer({ file, onClose, onOpenFile }: Props) {
   const { path, content, binary, mimeType: mime, tooLarge } = file;
-  const isMarkdown = mime === "text/markdown";
-  const isSvg = mime === "image/svg+xml";
-  const isHtml = mime === "text/html";
   const isPdf = mime === "application/pdf";
+  const renderable = mime !== undefined && RENDERABLE_MIMES.has(mime);
   const platformInstructions = path === PLATFORM_INSTRUCTIONS_PATH;
   const editable = !binary && !tooLarge && !platformInstructions;
 
@@ -42,46 +51,45 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
   const dockEdit = useStore((s) => s.dockEdit);
   const setDockEdit = useStore((s) => s.setDockEdit);
 
-  const [renderMd, setRenderMd] = useState(true);
-  const [renderSvg, setRenderSvg] = useState(true);
-  const [renderHtml, setRenderHtml] = useState(true);
-  const [editMode, setEditMode] = useState(editable && dockEdit);
-  const [draft, setDraft] = useState(content);
-  const [baseMtimeMs, setBaseMtimeMs] = useState<number | undefined>(
-    file.mtimeMs,
+  const { selected: sourceMimes, toggle: toggleSourceMime } =
+    useToggleSet<string>();
+  const rendered = !renderable || !sourceMimes.has(mime);
+  const [edit, setEdit] = useState<EditDraft | null>(() =>
+    editable && dockEdit ? { text: content, baseMtimeMs: file.mtimeMs } : null,
   );
 
   useEffect(() => {
     if (dockEdit) {
-      if (editable) setEditMode(true);
+      if (editable) {
+        setEdit((prev) => prev ?? { text: content, baseMtimeMs: file.mtimeMs });
+      }
       setDockEdit(false);
     }
-  }, [dockEdit, editable, setDockEdit]);
+  }, [dockEdit, editable, content, file.mtimeMs, setDockEdit]);
 
-  const dirty = editMode && draft !== content;
+  const editMode = edit !== null;
+  const dirty = edit !== null && edit.text !== content;
   const changedOnDisk =
-    editMode &&
+    edit !== null &&
     file.mtimeMs != null &&
-    baseMtimeMs != null &&
-    file.mtimeMs !== baseMtimeMs;
+    edit.baseMtimeMs != null &&
+    file.mtimeMs !== edit.baseMtimeMs;
   useUnsavedGuard(dirty);
   useEffect(() => {
     setDockDirty(dirty);
     return () => setDockDirty(false);
   }, [dirty, setDockDirty]);
 
-  useEffect(() => {
-    if (!editMode) {
-      setDraft(content);
-      setBaseMtimeMs(file.mtimeMs);
-    }
-  }, [content, file.mtimeMs, editMode, path]);
+  const setDraftText = useCallback(
+    (text: string) => setEdit((prev) => (prev ? { ...prev, text } : prev)),
+    [],
+  );
 
   const writeMutation = useFileWriteMutation(selectedAgent);
 
   const save = useCallback(async () => {
-    if (!selectedAgent || !editable) return;
-    const outcome = await saveFileDraft(draft, baseMtimeMs, {
+    if (!selectedAgent || !editable || !edit) return;
+    const outcome = await saveFileDraft(edit.text, edit.baseMtimeMs, {
       write: (input) => writeMutation.mutateAsync({ path, ...input }),
       confirmOverwrite: () =>
         showConfirm(
@@ -90,21 +98,12 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
         ),
     });
     if (outcome.kind === "saved") {
-      setBaseMtimeMs(outcome.mtimeMs);
-      setEditMode(false);
+      setEdit(null);
       emitToast({ kind: "success", message: `Saved ${path}` });
     } else if (outcome.kind === "failed") {
       emitToast({ kind: "error", message: outcome.message });
     }
-  }, [
-    selectedAgent,
-    editable,
-    writeMutation,
-    path,
-    draft,
-    baseMtimeMs,
-    showConfirm,
-  ]);
+  }, [selectedAgent, editable, edit, writeMutation, path, showConfirm]);
 
   const cancelEdit = async () => {
     if (dirty) {
@@ -119,8 +118,7 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
       );
       if (!ok) return;
     }
-    setDraft(content);
-    setEditMode(false);
+    setEdit(null);
   };
 
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
@@ -202,7 +200,9 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
                 variant="ghost"
                 size="xs"
                 className="text-sm font-normal"
-                onClick={() => setEditMode(true)}
+                onClick={() =>
+                  setEdit({ text: content, baseMtimeMs: file.mtimeMs })
+                }
                 aria-label="Edit"
                 tooltip="Edit"
               >
@@ -223,28 +223,10 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
                 <span className={TOOLBAR_LABEL}>Download</span>
               </Button>
             )}
-            {isSvg && (
+            {renderable && (
               <RenderToggle
-                rendered={renderSvg}
-                onToggle={() => setRenderSvg((p) => !p)}
-                variant="ghost"
-                className="text-sm"
-                labelClassName={TOOLBAR_LABEL}
-              />
-            )}
-            {isMarkdown && (
-              <RenderToggle
-                rendered={renderMd}
-                onToggle={() => setRenderMd((p) => !p)}
-                variant="ghost"
-                className="text-sm"
-                labelClassName={TOOLBAR_LABEL}
-              />
-            )}
-            {isHtml && (
-              <RenderToggle
-                rendered={renderHtml}
-                onToggle={() => setRenderHtml((p) => !p)}
+                rendered={rendered}
+                onToggle={() => toggleSourceMime(mime)}
                 variant="ghost"
                 className="text-sm"
                 labelClassName={TOOLBAR_LABEL}
@@ -267,13 +249,10 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
       >
         <FilePreviewBody
           file={file}
-          editMode={editMode}
-          draft={draft}
-          onDraftChange={setDraft}
+          draft={edit?.text ?? null}
+          onDraftChange={setDraftText}
           onSave={save}
-          renderSvg={renderSvg}
-          renderMd={renderMd}
-          renderHtml={renderHtml}
+          rendered={rendered}
           pdfBlobUrl={pdfBlobUrl}
           onOpenFile={onOpenFile}
         />

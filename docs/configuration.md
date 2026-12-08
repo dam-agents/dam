@@ -186,6 +186,11 @@ Slack refuses a manifest that declares both, so an app created from an earlier m
 The switch is one-way, people in the workspace see it only after a hard refresh of Slack, and a distributed app may need Marketplace review again.
 Until the app is moved, the working status still shows through the older assistant API, without a Stop button.
 
+The app's Home tab needs the `app_home_opened` subscription and `home_tab_enabled` in the manifest the same way.
+The tab is the platform's page in Slack: the person's agents, and links into the web app ([the Home tab](architecture/slack-home.md)).
+An app without it answers the platform's publish with `not_enabled`, which the platform notes once per workspace and otherwise ignores, so the tab stays off until the app is updated.
+Neither the tab nor the event changes a scope, so as far as Slack documents it, an app that gets both needs no reinstall; re-run the install flow if Slack asks for one.
+
 Owner requests in Slack, where a request that needs the owner's answer reaches the owner's DM and an addressed Slack turn waits for it, are the experimental feature `slack-owner-requests`, off by default; each person turns it on with `/dam approvals on` ([owner requests in Slack](architecture/slack-owner-requests.md#rollout)).
 `features.slack-owner-requests: off` keeps it off for everyone, with the behavior from before; `on` gives it to everyone and hides the switch, so it is not the way to release it to everyone.
 

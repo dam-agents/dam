@@ -55,8 +55,8 @@ export function isAssistantChat(input: {
  * UNIT_BOUNDARY_DESCRIPTION: the greeting's words. The opening names the person
  * and the assistant, and the ideas are the assistant's five kinds of first task,
  * each labelled so the person sees what it would be learning. It names no model
- * provider: on an install with the shared CurveBender the notice above the
- * composer is what says which one the assistant runs on.
+ * provider: the model chip under the composer says which one the assistant runs
+ * on, and the welcome says that the shared CurveBender is free.
  */
 export function greetingCopy(input: {
   firstName: string | null;

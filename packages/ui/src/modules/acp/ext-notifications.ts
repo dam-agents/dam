@@ -40,30 +40,83 @@ export function frameMetaOf(meta: unknown): FrameMeta {
   };
 }
 
-function parseExtParams<T>(
-  method: string,
-  schema: z.ZodType<T>,
-  params: Record<string, unknown>,
-): T | null {
-  const parsed = schema.safeParse(params);
-  if (!parsed.success) {
-    console.warn(`[acp] ${method} schema mismatch:`, parsed.error.issues);
-    return null;
-  }
-  return parsed.data;
-}
+type PlatformExtUpdate = Extract<
+  AcpUpdate,
+  { sessionUpdate: `platform_${string}`; sessionId: string }
+>;
 
-export const PLATFORM_NOTIFICATION_METHODS = [
-  "platform/turnEnded",
-  "platform/promptAccepted",
-  "platform/promptStarted",
-  "platform/runStarted",
-  "platform/queueChanged",
-  "platform/sessionReset",
-  "platform/senderRecorded",
-  "platform/turnStarted",
-  "platform/verdictRecorded",
-] as const;
+const EXT_NOTIFICATION_SCHEMAS: ReadonlyMap<
+  string,
+  z.ZodType<PlatformExtUpdate>
+> = new Map<string, z.ZodType<PlatformExtUpdate>>([
+  [
+    "platform/turnEnded",
+    platformTurnEndedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_turn_ended" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/promptAccepted",
+    platformPromptAcceptedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_prompt_accepted" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/promptStarted",
+    platformPromptStartedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_prompt_started" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/runStarted",
+    platformRunStartedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_run_started" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/queueChanged",
+    platformQueueChangedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_queue_changed" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/sessionReset",
+    platformSessionResetParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_session_reset" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/senderRecorded",
+    platformSenderRecordedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_sender_recorded" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/turnStarted",
+    platformTurnStartedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_turn_started" as const,
+      ...p,
+    })),
+  ],
+  [
+    "platform/verdictRecorded",
+    platformVerdictRecordedParamsSchema.transform((p) => ({
+      sessionUpdate: "platform_verdict_recorded" as const,
+      ...p,
+    })),
+  ],
+]);
+
+export const PLATFORM_NOTIFICATION_METHODS: readonly string[] = [
+  ...EXT_NOTIFICATION_SCHEMAS.keys(),
+];
 
 interface RoutedExtUpdate {
   update: AcpUpdate;
@@ -75,114 +128,16 @@ export function routeExtNotification(
   method: string,
   params: Record<string, unknown>,
 ): RoutedExtUpdate | null {
-  const frame = frameMetaOf(params._meta);
-  switch (method) {
-    case "platform/turnEnded": {
-      const p = parseExtParams(method, platformTurnEndedParamsSchema, params);
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_turn_ended", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/promptAccepted": {
-      const p = parseExtParams(
-        method,
-        platformPromptAcceptedParamsSchema,
-        params,
-      );
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_prompt_accepted", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/promptStarted": {
-      const p = parseExtParams(
-        method,
-        platformPromptStartedParamsSchema,
-        params,
-      );
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_prompt_started", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/runStarted": {
-      const p = parseExtParams(method, platformRunStartedParamsSchema, params);
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_run_started", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/senderRecorded": {
-      const p = parseExtParams(
-        method,
-        platformSenderRecordedParamsSchema,
-        params,
-      );
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_sender_recorded", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/turnStarted": {
-      const p = parseExtParams(method, platformTurnStartedParamsSchema, params);
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_turn_started", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/verdictRecorded": {
-      const p = parseExtParams(
-        method,
-        platformVerdictRecordedParamsSchema,
-        params,
-      );
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_verdict_recorded", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/queueChanged": {
-      const p = parseExtParams(
-        method,
-        platformQueueChangedParamsSchema,
-        params,
-      );
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_queue_changed", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    case "platform/sessionReset": {
-      const p = parseExtParams(
-        method,
-        platformSessionResetParamsSchema,
-        params,
-      );
-      if (!p) return null;
-      return {
-        update: { sessionUpdate: "platform_session_reset", ...p },
-        sessionId: p.sessionId,
-        frame,
-      };
-    }
-    default:
-      return null;
+  const schema = EXT_NOTIFICATION_SCHEMAS.get(method);
+  if (!schema) return null;
+  const parsed = schema.safeParse(params);
+  if (!parsed.success) {
+    console.warn(`[acp] ${method} schema mismatch:`, parsed.error.issues);
+    return null;
   }
+  return {
+    update: parsed.data,
+    sessionId: parsed.data.sessionId,
+    frame: frameMetaOf(params._meta),
+  };
 }

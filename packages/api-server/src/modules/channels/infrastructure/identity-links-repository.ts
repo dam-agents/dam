@@ -10,6 +10,7 @@ export interface IdentityLink {
   externalUserId: string;
   keycloakSub: string;
   source: IdentityLinkSource;
+  teamId: string | null;
 }
 
 export function findIdentityByExternalUser(db: Db) {
@@ -33,6 +34,7 @@ export function findIdentityByExternalUser(db: Db) {
       externalUserId: rows[0].externalUserId,
       keycloakSub: rows[0].keycloakSub,
       source: toSource(rows[0].source),
+      teamId: rows[0].teamId,
     };
   };
 }

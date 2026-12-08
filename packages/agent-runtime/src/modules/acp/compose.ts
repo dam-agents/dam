@@ -139,6 +139,7 @@ export interface ComposeAcpOptions {
   nativeEnv?: (connectionId: string) => Record<string, string>;
   leaseIdleMs?: number;
   beforeSpawn?: () => Promise<void>;
+  spawnWorkTimeoutMs?: number;
   log: (msg: string) => void;
 }
 
@@ -502,6 +503,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
         replayLogs,
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
+        ...(opts.spawnWorkTimeoutMs !== undefined && {
+          spawnWorkTimeoutMs: opts.spawnWorkTimeoutMs,
+        }),
         sessionMcpServers: (ref) => platformMcpEntry.sessionServers(ref),
         onReportableTurnEnded: (report) => reportTurn(report),
         onChatFormFix: (sessionId, prompt) => fixChatForm(sessionId, prompt),

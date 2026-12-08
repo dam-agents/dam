@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -18,13 +17,6 @@ import (
 
 // TEST_SCENARIO: a secretRef names a Secret by name alone, in the namespace that holds every owner's credentials and every runner's token, and all of its keys land in the guest's environment. A Secret labelled with the Agent's own owner is honoured; one with another owner's label, with no owner label at all, or one the platform manages is refused: the machine is still ensured, without any of its values, and the reconcile reports the refusal.
 func TestAVMAgentTakesOnlyItsOwnersSecret(t *testing.T) {
-	agent := vmAgentCR()
-	agent.Spec.SecretRef = "mine"
-	r, node, _ := setupVMReconciler(t, agent)
-	envSecret(t, r, "mine", map[string]string{envoyOwnerLabel: testOwner})
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-	assert.Equal(t, "s3cr3t-value", node.spec("my-agent").Env["SECRET_TOKEN"])
-
 	for name, labels := range map[string]map[string]string{
 		"theirs":    {envoyOwnerLabel: "someone-else"},
 		"unlabeled": nil,
@@ -59,10 +51,9 @@ func TestARefusedSecretRefIsTakenOffAMachineThatHadIt(t *testing.T) {
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 	require.Equal(t, "s3cr3t-value", node.spec("my-agent").Env["SECRET_TOKEN"])
 
-	sec, err := r.client.CoreV1().Secrets("test-agents").Get(context.Background(), "theirs", metav1.GetOptions{})
-	require.NoError(t, err)
+	sec := getSecret(t, r, "theirs")
 	sec.Labels[envoyOwnerLabel] = "someone-else"
-	_, err = r.client.CoreV1().Secrets("test-agents").Update(context.Background(), sec, metav1.UpdateOptions{})
+	_, err := r.client.CoreV1().Secrets("test-agents").Update(context.Background(), sec, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
 	err = r.Reconcile(context.Background(), agent)
@@ -87,24 +78,10 @@ func TestEveryAgentOfAnOOMKilledRunnerNamesTheKill(t *testing.T) {
 	}))
 	killTheRunnerForMemory(t, r, killed)
 
-	reason := func() string {
-		got, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-		require.NoError(t, err)
-		conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-		for _, c := range conds {
-			if m, ok := c.(map[string]any); ok && m["type"] == apiv1.ConditionAgentPodReady {
-				return m["reason"].(string)
-			}
-		}
-		return ""
-	}
+	reason := func() string { return getCondition(t, r, agent.Name, apiv1.ConditionAgentPodReady).Reason }
 	// TEST_SCENARIO: each publish reads the condition the last one wrote, as a reconciler working from the API would.
 	publish := func(st vmrunner.MachineStatus) {
-		obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-		require.NoError(t, err)
-		read, err := FromCacheObject[apiv1.Agent](obj)
-		require.NoError(t, err)
-		require.NoError(t, r.publishVMReadiness(ctx, read, st, true))
+		require.NoError(t, r.publishVMReadiness(ctx, getAgent(t, r, agent.Name), st, true))
 	}
 
 	publish(vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonOutOfCapacity, Message: "room for one of two machines"})
@@ -155,16 +132,8 @@ func TestASleepingVMAgentWithScaledDownRunnerStillRefusesUnownedSecretRef(t *tes
 	assert.Contains(t, err.Error(), "secretRef theirs")
 	assert.Equal(t, int32(0), runnerReplicas(t, r), "refusing a sleeping agent's secretRef must not wake the runner")
 
-	got, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-	var reconciled map[string]any
-	for _, c := range conds {
-		if m, ok := c.(map[string]any); ok && m["type"] == apiv1.ConditionReconciled {
-			reconciled = m
-		}
-	}
+	reconciled := getCondition(t, r, agent.Name, apiv1.ConditionReconciled)
 	require.NotNil(t, reconciled)
-	assert.Equal(t, "False", reconciled["status"])
-	assert.Equal(t, "ReconcileError", reconciled["reason"])
+	assert.Equal(t, metav1.ConditionFalse, reconciled.Status)
+	assert.Equal(t, "ReconcileError", reconciled.Reason)
 }

@@ -15,7 +15,7 @@ function fakeRedis(keys = new Map<string, string>()) {
       keys.delete(key);
       return 1;
     },
-    async scan(_cursor: string, _m: string, pattern: string) {
+    scanStream({ match: pattern }: { match: string }) {
       const re = new RegExp(
         "^" +
           pattern
@@ -23,10 +23,9 @@ function fakeRedis(keys = new Map<string, string>()) {
             .replace(/\\\*/g, ".*") +
           "$",
       );
-      return ["0", [...keys.keys()].filter((k) => re.test(k))] as [
-        string,
-        string[],
-      ];
+      return (async function* () {
+        yield [...keys.keys()].filter((k) => re.test(k));
+      })();
     },
   };
   return redis as unknown as Redis & { keys: Map<string, string> };

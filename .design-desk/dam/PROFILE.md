@@ -62,7 +62,7 @@ The imports from `packages/ui/src/app.tsx` are the map; these paths are hints th
   Off, the default, it shows the lists above.
   On, the tree takes their place: one group for each agent, with its pinned sessions, its recent sessions and an "N more" line; its code is `modules/nav-tree/`.
 - The page column: its padding and the maximum width of the view you change.
-- The right side: `modules/sessions/components/side-panel-bar.tsx`, and which tabs a view hides (`hiddenSidePanelTabs()` in `modules/sessions/lib/side-panel.ts`).
+- The right side: the Approvals bell (`modules/sessions/components/approvals-bell-button.tsx`) and docked panel host (`modules/sessions/components/app-side-panel.tsx`).
 - An agent's settings: `modules/sandboxes/components/agent-configuration.tsx`, which the settings modal (`components/configure-agent-modal.tsx`, mounted by `components/agent-settings-host.tsx`) shows, its sections in `components/sandbox-section-nav.tsx`, and their derived counts in `hooks/use-section-summaries.ts`.
   Read the function behind a count ("4 enabled") and make sample data agree with it.
 - The chat: `modules/sessions/views/chat-view.tsx`, whose only layout is `modules/sessions/components/classic-chat-layout.tsx`.

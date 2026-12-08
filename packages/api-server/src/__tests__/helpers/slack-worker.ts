@@ -34,6 +34,7 @@ export function slackWorkerHarness(
   opts: {
     boundChannelId?: string;
     agentNames?: Record<string, string>;
+    ownedAgents?: { id: string; name: string }[];
     channels?: FakeSlackChannel[];
     ambient?: boolean;
     history?: boolean;
@@ -47,6 +48,13 @@ export function slackWorkerHarness(
     channelPair?: ChannelPair;
     dmBridges?: SlackDmBridgePort;
     dmPairing?: SlackDmPairingPort;
+    slackOwnerIn?: (
+      teamId: string,
+      slackUserId: string,
+    ) => Promise<string | null>;
+    ownedAgentNames?: (
+      ownerSub: string,
+    ) => Promise<{ id: string; name: string }[]>;
     pendingOAuthFlows?: TtlStore<SlackOAuthPending>;
     ownedThreads?: SlackOwnedThreads;
     untaggedReplyNotes?: SlackUntaggedReplyNotes;
@@ -169,6 +177,9 @@ export function slackWorkerHarness(
     unbindSlackChannel: opts.unbindSlackChannel ?? (async () => {}),
     ...(opts.dmBridges ? { dmBridges: opts.dmBridges } : {}),
     ...(opts.dmPairing ? { dmPairing: opts.dmPairing } : {}),
+    slackOwnerIn: opts.slackOwnerIn ?? (async () => opts.linkedSub ?? null),
+    ownedAgentNames:
+      opts.ownedAgentNames ?? (async () => opts.ownedAgents ?? []),
     setSlackChannelAmbient: async () => {},
     setSlackChannelHistory: async (agentId, channelId, on) => {
       historyCalls.push({ agentId, channelId, history: on });

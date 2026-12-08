@@ -52,10 +52,7 @@ func TestARetryAfterARefusedStartKeepsTheGatewayDown(t *testing.T) {
 
 	gatewayAtRetry := int32(-1)
 	node.onPut = func(vmrunner.MachineSpec) { gatewayAtRetry = agentSSReplicas(t, r, GatewayName("my-agent")) }
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	cached, err := FromCacheObject[apiv1.Agent](u)
-	require.NoError(t, err)
+	cached := getAgent(t, r, "my-agent")
 	unparked := *cached
 	unparked.Status.Conditions = nil
 	require.True(t, r.refusedWithoutMachine(&unparked), "a refusal counts from the runner's answer, with nothing on the status to read it from")
@@ -273,10 +270,7 @@ func TestARetryOfAStartWaitingForTheNodeKeepsTheGatewayDown(t *testing.T) {
 	node.onPut = func(vmrunner.MachineSpec) {
 		gatewayAtRetry = agentSSReplicas(t, r, GatewayName("my-agent"))
 	}
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	cached, err := FromCacheObject[apiv1.Agent](u)
-	require.NoError(t, err)
+	cached := getAgent(t, r, "my-agent")
 	require.NoError(t, r.Reconcile(ctx, cached))
 	assert.Equal(t, int32(0), gatewayAtRetry, "no gateway pod starts for a machine that waits for the node")
 	assert.Equal(t, vmReadinessPoll, requeued.last(), "and the retry keeps the machine watch's cadence")
@@ -290,21 +284,20 @@ func TestAGatewayTurningReadyIsPublishedBeforeTheRunnerCall(t *testing.T) {
 	ctx := context.Background()
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
 	require.NoError(t, r.Reconcile(ctx, agent))
-	agentSide, _ := agentCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
-	require.Equal(t, "True", agentSide, "the machine is ready")
+	require.Equal(t, metav1.ConditionTrue, getCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Status, "the machine is ready")
 	require.Equal(t, metav1.ConditionFalse, readyCondition(t, r, "my-agent").Status, "and the gateway pod is not there yet")
 
 	markGatewayReady(t, r)
-	readyAtRunnerCall := ""
+	var readyAtRunnerCall metav1.ConditionStatus
 	node.onPut = func(vmrunner.MachineSpec) {
-		readyAtRunnerCall, _ = agentCondition(t, r, "my-agent", apiv1.ConditionReady)
+		if c := readyCondition(t, r, "my-agent"); c != nil {
+			readyAtRunnerCall = c.Status
+		} else {
+			readyAtRunnerCall = ""
+		}
 	}
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	cached, err := FromCacheObject[apiv1.Agent](u)
-	require.NoError(t, err)
-	require.NoError(t, r.Reconcile(ctx, cached))
-	assert.Equal(t, "True", readyAtRunnerCall, "Ready is published before the runner call")
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	assert.Equal(t, metav1.ConditionTrue, readyAtRunnerCall, "Ready is published before the runner call")
 	assert.Equal(t, metav1.ConditionTrue, readyCondition(t, r, "my-agent").Status, "and the full publish keeps it")
 }
 
@@ -317,17 +310,18 @@ func TestAGatewayTurningReadyAfterASpecChangeWaitsForTheRunner(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	markGatewayReady(t, r)
 
-	readyAtRunnerCall := ""
+	var readyAtRunnerCall metav1.ConditionStatus
 	node.onPut = func(vmrunner.MachineSpec) {
-		readyAtRunnerCall, _ = agentCondition(t, r, "my-agent", apiv1.ConditionReady)
+		if c := readyCondition(t, r, "my-agent"); c != nil {
+			readyAtRunnerCall = c.Status
+		} else {
+			readyAtRunnerCall = ""
+		}
 	}
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	cached, err := FromCacheObject[apiv1.Agent](u)
-	require.NoError(t, err)
+	cached := getAgent(t, r, "my-agent")
 	cached.Generation++
 	require.NoError(t, r.Reconcile(ctx, cached))
-	assert.Equal(t, "False", readyAtRunnerCall, "a status from another generation is not trusted")
+	assert.Equal(t, metav1.ConditionFalse, readyAtRunnerCall, "a status from another generation is not trusted")
 }
 
 // TEST_SCENARIO: an agent the runner refused is parked and retried every 30s, so the gateway must not be brought up and taken down on that cadence — a scheduled and killed pod each cycle, for an agent that cannot run.
@@ -369,10 +363,7 @@ func TestAWakeWaitingForTheNodeKeepsTheGatewayItStarted(t *testing.T) {
 	require.NoError(t, scaleAgentPairToZero(ctx, r.client, r.HaltMachine, testOwner, "test-agents", "my-agent"))
 	require.NoError(t, publishHibernated(ctx, r.backend, "my-agent"))
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	asleep, err := FromCacheObject[apiv1.Agent](u)
-	require.NoError(t, err)
+	asleep := getAgent(t, r, "my-agent")
 
 	require.NoError(t, r.Reconcile(ctx, asleep))
 	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
@@ -389,12 +380,8 @@ func TestAStartWaitingForTheNodeAfterItsWakeLapsedTakesTheGatewayDown(t *testing
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")), "precondition: the gateway is up")
 
-	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	stored.SetAnnotations(agent.Annotations)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	agent.Annotations[annLastActivity] = rfc3339Ago(2 * time.Hour)
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
 }
@@ -410,14 +397,9 @@ func TestALapsedWakeWhoseGatewayWasKeptStartsNoMachine(t *testing.T) {
 	require.Equal(t, int32(1), agentSSReplicas(t, r, GatewayName("my-agent")), "precondition: the gateway is kept for the wait")
 	require.Equal(t, apiv1.ReasonAwaitingAllocation, readyCondition(t, r, "my-agent").Reason)
 
-	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	u.SetAnnotations(agent.Annotations)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, u, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	lapsed, err := FromCacheObject[apiv1.Agent](u)
-	require.NoError(t, err)
+	agent.Annotations[annLastActivity] = rfc3339Ago(2 * time.Hour)
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
+	lapsed := getAgent(t, r, "my-agent")
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 
 	require.NoError(t, r.Reconcile(ctx, lapsed))

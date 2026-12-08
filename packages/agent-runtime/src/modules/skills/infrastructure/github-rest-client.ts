@@ -36,19 +36,13 @@ export interface CommitObject {
   sha: string;
 }
 
-export interface BlobRef {
-  sha: string;
-}
-
-export interface TreeEntry {
-  path: string;
-  mode: "100644";
-  type: "blob";
-  sha: string;
-}
-
-export interface PullRequest {
-  htmlUrl: string;
+export interface PublishFilesInput {
+  files: { path: string; content: string; base64?: boolean }[];
+  message: string;
+  author: { name: string; email: string };
+  branch: () => string;
+  title: string;
+  body: string;
 }
 
 export interface PullRequestState {
@@ -134,31 +128,10 @@ export interface GitHubRestClient {
     opts?: GithubFetchOpts,
     placeAt?: string,
   ) => Promise<Result<SubtreeFile[], SkillsDomainError>>;
-  createBlob: (
+  publishFiles: (
     host: DetectedOwnerRepo,
-    body: { content: string; encoding: "utf-8" | "base64" },
-  ) => Promise<Result<BlobRef, SkillsDomainError>>;
-  createTree: (
-    host: DetectedOwnerRepo,
-    body: { base_tree: string; tree: TreeEntry[] },
-  ) => Promise<Result<{ sha: string }, SkillsDomainError>>;
-  createCommit: (
-    host: DetectedOwnerRepo,
-    body: {
-      message: string;
-      tree: string;
-      parents: string[];
-      author: { name: string; email: string };
-    },
-  ) => Promise<Result<{ sha: string }, SkillsDomainError>>;
-  createRef: (
-    host: DetectedOwnerRepo,
-    body: { ref: string; sha: string },
-  ) => Promise<Result<unknown, SkillsDomainError>>;
-  createPullRequest: (
-    host: DetectedOwnerRepo,
-    body: { title: string; body: string; head: string; base: string },
-  ) => Promise<Result<PullRequest, SkillsDomainError>>;
+    input: PublishFilesInput,
+  ) => Promise<Result<{ prUrl: string; branch: string }, SkillsDomainError>>;
 }
 
 type GithubFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -387,44 +360,73 @@ export function createGitHubRestClient(clientOpts: {
       }
       return ok(files);
     },
-    async createBlob(host, body) {
-      const r = await json<{ sha: string }>(
-        "POST",
-        `${repoPath(host)}/git/blobs`,
-        body,
+    async publishFiles(host, input) {
+      const base = repoPath(host);
+      const repoInfo = await json<{ default_branch: string }>("GET", base);
+      if (!repoInfo.ok) return repoInfo;
+      const defaultBranch = repoInfo.value.default_branch;
+
+      const headRef = await json<{ object: { sha: string } }>(
+        "GET",
+        `${base}/git/refs/heads/${encodeURIComponent(defaultBranch)}`,
       );
-      if (!r.ok) return r;
-      return ok({ sha: r.value.sha });
-    },
-    async createTree(host, body) {
-      const r = await json<{ sha: string }>(
+      if (!headRef.ok) return headRef;
+      const headSha = headRef.value.object.sha;
+
+      const treeEntries: {
+        path: string;
+        mode: "100644";
+        type: "blob";
+        sha: string;
+      }[] = [];
+      for (const f of input.files) {
+        const blob = await json<{ sha: string }>("POST", `${base}/git/blobs`, {
+          content: f.content,
+          encoding: f.base64 ? "base64" : "utf-8",
+        });
+        if (!blob.ok) return blob;
+        treeEntries.push({
+          path: f.path,
+          mode: "100644",
+          type: "blob",
+          sha: blob.value.sha,
+        });
+      }
+
+      const tree = await json<{ sha: string }>("POST", `${base}/git/trees`, {
+        base_tree: headSha,
+        tree: treeEntries,
+      });
+      if (!tree.ok) return tree;
+
+      const commit = await json<{ sha: string }>(
         "POST",
-        `${repoPath(host)}/git/trees`,
-        body,
+        `${base}/git/commits`,
+        {
+          message: input.message,
+          tree: tree.value.sha,
+          parents: [headSha],
+          author: input.author,
+        },
       );
-      if (!r.ok) return r;
-      return ok({ sha: r.value.sha });
-    },
-    async createCommit(host, body) {
-      const r = await json<{ sha: string }>(
-        "POST",
-        `${repoPath(host)}/git/commits`,
-        body,
-      );
-      if (!r.ok) return r;
-      return ok({ sha: r.value.sha });
-    },
-    async createRef(host, body) {
-      return await json<unknown>("POST", `${repoPath(host)}/git/refs`, body);
-    },
-    async createPullRequest(host, body) {
-      const r = await json<{ html_url: string }>(
-        "POST",
-        `${repoPath(host)}/pulls`,
-        body,
-      );
-      if (!r.ok) return r;
-      return ok({ htmlUrl: r.value.html_url });
+      if (!commit.ok) return commit;
+
+      const branch = input.branch();
+      const refRes = await json<unknown>("POST", `${base}/git/refs`, {
+        ref: `refs/heads/${branch}`,
+        sha: commit.value.sha,
+      });
+      if (!refRes.ok) return refRes;
+
+      const pr = await json<{ html_url: string }>("POST", `${base}/pulls`, {
+        title: input.title,
+        body: input.body,
+        head: branch,
+        base: defaultBranch,
+      });
+      if (!pr.ok) return pr;
+
+      return ok({ prUrl: pr.value.html_url, branch });
     },
   };
 }

@@ -104,34 +104,16 @@ export function createTurnAttendance(redis: Redis): TurnAttendance {
 
   async function keysMatching(pattern: string): Promise<string[]> {
     const found: string[] = [];
-    let cursor = "0";
-    do {
-      const [next, keys] = await redis.scan(
-        cursor,
-        "MATCH",
-        pattern,
-        "COUNT",
-        500,
-      );
-      found.push(...keys);
-      cursor = next;
-    } while (cursor !== "0");
+    for await (const keys of redis.scanStream({ match: pattern, count: 500 })) {
+      found.push(...(keys as string[]));
+    }
     return found;
   }
 
   async function anyKeyMatching(pattern: string): Promise<boolean> {
-    let cursor = "0";
-    do {
-      const [next, keys] = await redis.scan(
-        cursor,
-        "MATCH",
-        pattern,
-        "COUNT",
-        500,
-      );
-      if (keys.length > 0) return true;
-      cursor = next;
-    } while (cursor !== "0");
+    for await (const keys of redis.scanStream({ match: pattern, count: 500 })) {
+      if ((keys as string[]).length > 0) return true;
+    }
     return false;
   }
 

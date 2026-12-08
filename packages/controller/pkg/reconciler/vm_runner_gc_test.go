@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
@@ -53,24 +54,10 @@ func runnerDeploymentExists(t *testing.T, r *AgentReconciler, owner string) bool
 // UNIT_BOUNDARY_DESCRIPTION: a runner is unused when its owner has no Agent left and the runner holds no machine, since every Agent of that owner lives on it.
 func leaveRunnerUnused(t *testing.T, r *AgentReconciler, node *fakeNode) {
 	t.Helper()
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(context.Background(), "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	node.mu.Lock()
 	node.specs = map[string]vmrunner.MachineSpec{}
 	node.mu.Unlock()
-}
-
-func agentPodReadyMessage(t *testing.T, r *AgentReconciler, name string) (string, string) {
-	t.Helper()
-	obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), name, metav1.GetOptions{})
-	require.NoError(t, err)
-	a, err := FromCacheObject[apiv1.Agent](obj)
-	require.NoError(t, err)
-	for _, c := range a.Status.Conditions {
-		if c.Type == apiv1.ConditionAgentPodReady {
-			return c.Reason, c.Message
-		}
-	}
-	return "", ""
 }
 
 // TEST_SCENARIO: the sweep is about to collect an unused runner while an agent's reconcile is mid-way through building it, holding the owner's lock. The sweep waits for the lock; by then the reconcile has made the owner a vm agent with a machine, and the sweep's reads — all taken under the lock — keep the runner and its claim.
@@ -93,10 +80,7 @@ func TestTheSweepWaitsForAReconcileHoldingTheOwnersLock(t *testing.T) {
 		t.Fatal("the sweep went ahead while a reconcile held the owner's lock")
 	case <-time.After(50 * time.Millisecond):
 	}
-	u, err := agentToUnstructured(agent)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, agent)
 	node.mu.Lock()
 	node.specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	node.mu.Unlock()
@@ -218,7 +202,7 @@ func TestWhatADeletedRunnerLeftBehindIsCollected(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 
 	r.ReconcileOrphanMachines(ctx)
@@ -242,7 +226,7 @@ func TestAClaimLeftBehindIsReportedAndStays(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(ctx, r.runnerName(testOwner), metav1.DeleteOptions{}))
 	removeRunnerPodObjects(t, r, testOwner)
 	claim, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
@@ -313,18 +297,18 @@ func TestAListThatFailsSkipsOnlyItsKind(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 
-	r.dynamic.(interface {
-		PrependReactor(verb, resource string, reaction k8stesting.ReactionFunc)
-	}).PrependReactor("list", "certificates", func(k8stesting.Action) (bool, runtime.Object, error) {
+	r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("list", "certificates", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewTimeoutError("the certificates cannot be listed", 0)
 	})
 
 	r.ReconcileOrphanMachines(ctx)
 
-	_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	_, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
+	assert.NoError(t, err, "the kind whose list failed is skipped")
+	_, err = r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the kinds that could be read are still collected")
 	assert.True(t, runnerClaimExists(t, r, testOwner))
 }
@@ -355,7 +339,7 @@ func TestLeftoversWaitForTheRunnersPodAndReplicaSetToGo(t *testing.T) {
 			agent := vmAgentCR()
 			r, _, _ := setupVMReconciler(t, agent)
 			require.NoError(t, r.Reconcile(ctx, agent))
-			require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+			deleteAgent(t, r, "my-agent")
 			leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 			tc.arrange(t, r)
 
@@ -376,7 +360,7 @@ func TestCollectingTheUsageSecretForgetsWhatItHeld(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 	r.usageSecrets.Store(testOwner, "what the usage Secret held")
 
@@ -479,9 +463,19 @@ func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
 			return false, nil, nil
 		})
 
-		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		deleteAgent(t, r, "my-agent")
 		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		cs := r.client.(*fake.Clientset)
+		mc := r.meta.(*metadatafake.FakeMetadataClient)
+		cs.ClearActions()
+		mc.ClearActions()
 		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		for _, resource := range []string{"secrets", "services", "networkpolicies", "persistentvolumeclaims"} {
+			assert.Zero(t, countActions(cs.Actions(), "list", resource), "leftover sweep must not fetch full %s", resource)
+			assert.Equal(t, 1, countActions(mc.Actions(), "list", resource), "leftover sweep must list %s via metadata", resource)
+		}
+		assert.Equal(t, 1, countActions(mc.Actions(), "list", "certificates"), "leftover sweep must list certificates via metadata")
 
 		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
 		assert.True(t, k8serrors.IsNotFound(err))
@@ -522,7 +516,7 @@ func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
 			return true, nil, k8serrors.NewConflict(corev1.Resource("secrets"), usageName, stderrors.New("precondition failed"))
 		})
 
-		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		deleteAgent(t, r, "my-agent")
 		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 		r.ReconcileOrphanRunnerLeftovers(ctx)
 
@@ -600,7 +594,7 @@ func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
 			return false, nil, nil
 		})
 
-		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		deleteAgent(t, r, "my-agent")
 		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 		r.ReconcileOrphanRunnerLeftovers(ctx)
 
@@ -645,7 +639,7 @@ func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
 			return true, nil, k8serrors.NewTimeoutError("delete timed out", 0)
 		})
 
-		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		deleteAgent(t, r, "my-agent")
 		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 		r.ReconcileOrphanRunnerLeftovers(ctx)
 
@@ -696,7 +690,7 @@ func TestAClaimOnItsWayOutIsNotAnnounced(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 	now := metav1.Now()
 	claim, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
@@ -729,7 +723,7 @@ func TestAFailedStepWhoseObjectCannotBeReadWritesNoEvent(t *testing.T) {
 	cs.PrependReactor("delete", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewInternalError(stderrors.New("the Service cannot be removed"))
 	})
-	cs.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+	r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if readable {
 			return false, nil, nil
 		}
@@ -775,7 +769,7 @@ func TestALeftoverPassLeavesARunnerThatIsThere(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 
 	r.ReconcileOrphanRunnerLeftovers(ctx)
 
@@ -836,7 +830,7 @@ func TestAReconcileWaitsForARunnerStillBeingRemoved(t *testing.T) {
 
 	assert.False(t, runnerDeploymentExists(t, r, testOwner), "no runner is built on a claim that is going away")
 	assert.Empty(t, node.puts, "no machine is ensured")
-	_, msg := agentPodReadyMessage(t, r, "my-agent")
+	msg := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Message
 	assert.Contains(t, msg, "still being removed")
 	assert.Equal(t, vmReadinessPoll, requeued.last())
 }
@@ -856,9 +850,7 @@ func TestTheRolloutSweepDoesNotBringBackARemovedRunner(t *testing.T) {
 
 	r.ReconcileRunnerRollout(ctx)
 
-	for _, action := range cs.Actions() {
-		assert.False(t, action.GetVerb() == "create" && action.GetResource().Resource == "deployments", "the rollout sweep created a runner")
-	}
+	assert.Zero(t, countActions(cs.Actions(), "create", "deployments"), "the rollout sweep created a runner")
 }
 
 // TEST_SCENARIO: a runner nobody can reach — its TLS Secret is gone — whose owner has no Agent of any kind. It is kept through the grace, since only an agent's reconcile creates a runner and one may be on its way, and removed after it, but its claim is kept and marked: nobody could ask the runner what it holds.
@@ -873,7 +865,7 @@ func TestAnUnreachableRunnerOfNoAgentIsRemovedAfterTheGrace(t *testing.T) {
 	r.ReconcileOrphanMachines(ctx)
 	assert.True(t, runnerClaimExists(t, r, testOwner), "an owner with an Agent keeps an unreachable runner")
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	r.ReconcileOrphanMachines(ctx)
 	assert.True(t, runnerClaimExists(t, r, testOwner), "the runner is kept through the grace")
 
@@ -995,19 +987,16 @@ func TestAMachineClaimedAgainWaitsTheGraceAgain(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 
 	r.ReconcileOrphanMachines(ctx)
 	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 
-	u, err := agentToUnstructured(agent)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, agent)
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "a machine a sweep finds claimed is kept, however long it was unclaimed before")
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "and the grace runs from the claim, so the next unclaimed sweep keeps it")
 
@@ -1022,7 +1011,7 @@ func TestTheSweepForgetsTheMachinesTheRunnerNoLongerHolds(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/gone", time.Now().Add(-orphanGrace-time.Minute))
 
 	r.ReconcileOrphanMachines(ctx)
@@ -1054,7 +1043,7 @@ func TestASweepThatCannotReadTheCacheCollectsNoMachine(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	r.WithAgentCache(unreadableAgentCache{})
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 
 	r.ReconcileOrphanMachines(ctx)

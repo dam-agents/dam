@@ -95,9 +95,9 @@ A stopped machine keeps a zero grant, written once; its start looks again before
 
 ### Refusals
 
-Past 90% used, the runner creates and grows no machine.
-Past 95%, where guests' writes start to fail, it starts and restarts no machine either.
-Between the two, an owner whose agents all sleep can still wake one to clean it up.
+Past 90% used, the runner creates and grows no machine and restores no seed.
+Past 95%, where guests' writes fail, it boots a machine only while no other is up, since more could drain the reserve.
+So an owner whose agents sleep can wake one to clean up.
 Each refusal says how full the storage is and how to free it.
 A refused start parks the Agent until space frees, while a running machine is never stopped for storage, since that would free nothing.
 The api-server refuses a new Agent once the claim is 90% used, and shows the owner which machine's disk fills it ([budgets](budgets.md)).

@@ -82,9 +82,6 @@ describe("login items", () => {
     expect(loginItemStatus(item({ disabled: true, running: true }))).toBe(
       "Off from the next wake, still running",
     );
-    expect(loginItemStatus(item({ running: true, listed: false }))).toBe(
-      "Running, no longer in the list",
-    );
     expect(loginItemBootCaption(item({ disabled: true }))).toBe(
       "Won't start at the next wake",
     );

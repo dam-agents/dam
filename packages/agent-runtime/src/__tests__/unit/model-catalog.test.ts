@@ -131,7 +131,7 @@ function catalogWith(
   listing: Listing,
   providers: RuntimeEnvState["providers"],
   ready = true,
-  retryMs?: { initial: number; max: number },
+  spawnWaitMs = 10_000,
 ) {
   let state: RuntimeEnvState = { env: {}, providers, harnesses: [] };
   const discover = discoveryFor(listing);
@@ -142,7 +142,7 @@ function catalogWith(
     harnesses: HARNESSES,
     table: VENDORED_PRICE_TABLE,
     log: () => {},
-    ...(retryMs && { retryMs }),
+    spawnWaitMs,
   });
   return {
     catalog,
@@ -628,26 +628,28 @@ describe("the model catalog", () => {
   });
 
   /** TEST_SCENARIO: A grant restarts the agent's egress gateway, so the
-   * listings right after it fail. Failures retry on a doubling delay, and a
-   * refresh from an env change starts the delay over, so a provider lists
-   * soon after the gateway is back rather than after a long backoff. */
-  it("retries a failed listing from the shortest delay after every env change", async () => {
+   * listings right after it fail. While the next spawn waits for the list, a
+   * failure retries every second, so the harness starts on the list soon
+   * after the gateway is back. After the wait, failures retry on a doubling
+   * delay, and a refresh from an env change starts the fast retries over. */
+  it("retries a failed listing every second during the spawn wait, then on a doubling delay", async () => {
     vi.useFakeTimers();
     try {
       const { catalog, discover } = catalogWith(
         { "https://ibm.example": "down" },
         [ibmLayer],
         true,
-        { initial: 1_000, max: 60_000 },
+        2_500,
       );
       catalog.start();
       await catalog.refresh();
-      await vi.advanceTimersByTimeAsync(1_000);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(discover.calls).toHaveLength(3);
-      await catalog.refresh();
-      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(discover.calls).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(4_000);
       expect(discover.calls).toHaveLength(5);
+      await catalog.refreshForEnvChange();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(discover.calls).toHaveLength(7);
       catalog.stop();
     } finally {
       vi.useRealTimers();

@@ -2,7 +2,7 @@
 
 ## AC-1 — the owner creates an agent
 
-Given a fresh platform and the owner signed in through its sign-in page
+Given a fresh platform and the owner signed in through its sign-in page, with the welcome that opens over the assistant's chat at the first sign-in closed by its ✕
 When they create an agent from a Claude Code template with a model connection, named with this run's id
 Then the agent is listed among the owner's agents under that name
 

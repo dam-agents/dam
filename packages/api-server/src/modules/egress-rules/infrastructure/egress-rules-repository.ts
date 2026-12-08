@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql, type Db } from "db";
+import { and, desc, eq, sql, type Db } from "db";
 import { egressRules } from "db";
 import {
   canonicalEgressHost,
@@ -23,7 +23,7 @@ export interface EgressRulesRepository {
     method: string,
     path: string,
   ): Promise<EgressRuleRow | null>;
-  hasUserOwnedRuleForHost(agentId: string, host: string): Promise<boolean>;
+  listUserRulesForHost(agentId: string, host: string): Promise<EgressRuleRow[]>;
   listConnectionDerivedForAgent(agentId: string): Promise<EgressRuleRow[]>;
   revokePresetRowsForAgent(agentId: string): Promise<void>;
   markPresetUnderConnections(
@@ -52,11 +52,6 @@ export interface EgressRulesRepository {
   platformRule(
     agentId: string,
   ): Promise<{ active: EgressRuleRow | null; everHeld: boolean }>;
-  reassignActiveSource(
-    agentId: string,
-    fromSources: string[],
-    toSource: EgressRuleSource,
-  ): Promise<void>;
   restorePresetSource(id: string): Promise<void>;
   revoke(id: string): Promise<void>;
   deleteForAgent(agentId: string): Promise<void>;
@@ -190,17 +185,17 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
       return match ?? null;
     },
 
-    async hasUserOwnedRuleForHost(agentId, host) {
-      const rows = await db.execute<{ exists: boolean }>(sql`
-        SELECT 1 AS exists
+    async listUserRulesForHost(agentId, host) {
+      const rows = await db.execute<RawRule>(sql`
+        SELECT id, agent_id AS "agentId", host, port, method, path_pattern AS "pathPattern",
+               verdict, decided_by AS "decidedBy", decided_at AS "decidedAt", status, source
         FROM ${egressRules}
         WHERE agent_id = ${agentId}
           AND host = ${host}
           AND status = 'active'
           AND source IN ('manual', 'inbox')
-        LIMIT 1
       `);
-      return (rows as unknown as Array<unknown>).length > 0;
+      return (rows as unknown as RawRule[]).map(toRow);
     },
 
     async listConnectionDerivedForAgent(agentId) {
@@ -467,20 +462,6 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
         source: r.source,
         ...(r.port != null ? { port: r.port } : {}),
       }));
-    },
-
-    async reassignActiveSource(agentId, fromSources, toSource) {
-      if (fromSources.length === 0) return;
-      await db
-        .update(egressRules)
-        .set({ source: toSource })
-        .where(
-          and(
-            eq(egressRules.agentId, agentId),
-            eq(egressRules.status, "active"),
-            inArray(egressRules.source, fromSources),
-          ),
-        );
     },
 
     async restorePresetSource(id) {

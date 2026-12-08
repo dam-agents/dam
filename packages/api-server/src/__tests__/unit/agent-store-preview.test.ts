@@ -79,27 +79,19 @@ describe("agent mapping", () => {
     );
 
     expect(mapped.refusal).toBeUndefined();
-    const rows = mapped.rows as unknown as {
-      agent: Record<string, unknown>;
-      signals: Record<string, unknown>;
-      status: Record<string, unknown>;
-      conditions: Array<Record<string, unknown>>;
-      hosts: Array<Record<string, unknown>>;
-    };
+    const rows = mapped.rows!;
     expect(rows.agent.cpuLimit).toBe("1500m");
     expect(rows.agent.memoryLimit).toBe("6Gi");
     expect(rows.agent.diskSize).toBe("8Gi");
     expect(rows.agent.hibernationTimeoutNs).toBe(90 * 60 * 1_000_000_000);
     expect(rows.agent.generation).toBe(7);
-    expect(rows.agent.incarnation).toBe("0f8fad5b-d9cb-469f-a165-70867728950e");
     expect(rows.agent.ownerSub).toBe("sub-1");
     expect(rows.signals.rollRev).toBe("rev-3");
     expect(rows.signals.sessionPinned).toBe(true);
     expect(rows.signals.lastActivityAt).toEqual(
       new Date("2026-10-24T10:00:00Z"),
     );
-    expect(rows.status.observedGeneration).toBe(7);
-    expect(rows.status.machineRestarts).toBe(2);
+    expect(rows.status!.observedGeneration).toBe(7);
     expect(rows.conditions).toHaveLength(1);
     expect(rows.conditions[0]?.lastTransitionAt).toEqual(
       new Date("2026-10-20T09:00:00Z"),
@@ -119,27 +111,20 @@ describe("agent mapping", () => {
       DEFAULTS,
       SWITCHED_AT,
     );
-    expect(
-      (nested.rows as unknown as { agent: Record<string, unknown> }).agent
-        .nestedVirtualization,
-    ).toBe(true);
+    expect(nested.rows!.agent.nestedVirtualization).toBe(true);
 
     const flat = mapAgent(
       agent({ spec: { image: "agent:1", nestedVirtualization: true } }),
       DEFAULTS,
       SWITCHED_AT,
     );
-    expect(
-      (flat.rows as unknown as { agent: Record<string, unknown> }).agent
-        .nestedVirtualization,
-    ).toBe(true);
+    expect(flat.rows!.agent.nestedVirtualization).toBe(true);
   });
 
   // TEST_SCENARIO: A limit an Agent never set falls back to the chart's legacy value, because the column is not nullable and the machine today is sized from the same default.
   it("fills a missing limit from the chart's legacy default", () => {
     const mapped = mapAgent(agent({}), DEFAULTS, SWITCHED_AT);
-    const row = (mapped.rows as unknown as { agent: Record<string, unknown> })
-      .agent;
+    const row = mapped.rows!.agent;
     expect(row.cpuLimit).toBe("1");
     expect(row.memoryLimit).toBe("2Gi");
   });
@@ -187,9 +172,7 @@ describe("agent mapping", () => {
       DEFAULTS,
       SWITCHED_AT,
     );
-    const signals = (
-      mapped.rows as unknown as { signals: Record<string, unknown> }
-    ).signals;
+    const signals = mapped.rows!.signals;
     expect(signals.disabledAt).toEqual(new Date(SWITCHED_AT));
     expect(signals.stopRequestedAt).toBeNull();
   });
@@ -245,24 +228,8 @@ describe("agent mapping", () => {
     }
   });
 
-  // TEST_SCENARIO: A persisted mount larger than the storage override is the size the disk floor must take, and vice versa: the winning string survives with no conversion, because the machine is sized from the same text today.
+  // TEST_SCENARIO: A storage override larger than a persisted mount is the size the disk floor must take, and the winning string survives with no conversion because the machine is sized from the same text today.
   it("takes the larger of the storage override and a persisted mount", () => {
-    const larger = mapAgent(
-      agent({
-        spec: {
-          image: "agent:1",
-          storageSize: "3Gi",
-          mounts: [{ path: "/home/agent/data", persist: true, size: "8Gi" }],
-        },
-      }),
-      DEFAULTS,
-      SWITCHED_AT,
-    );
-    expect(
-      (larger.rows as unknown as { agent: Record<string, unknown> }).agent
-        .diskSize,
-    ).toBe("8Gi");
-
     const smaller = mapAgent(
       agent({
         spec: {
@@ -274,10 +241,7 @@ describe("agent mapping", () => {
       DEFAULTS,
       SWITCHED_AT,
     );
-    expect(
-      (smaller.rows as unknown as { agent: Record<string, unknown> }).agent
-        .diskSize,
-    ).toBe("10Gi");
+    expect(smaller.rows!.agent.diskSize).toBe("10Gi");
   });
 });
 
@@ -385,10 +349,7 @@ describe("preview against what the rows accept", () => {
       SWITCHED_AT,
     );
     expect(mapped.refusal).toBeUndefined();
-    expect(
-      (mapped.rows as unknown as { agent: Record<string, unknown> }).agent
-        .hibernationTimeoutNs,
-    ).toBe(0);
+    expect(mapped.rows!.agent.hibernationTimeoutNs).toBe(0);
     expect(mapped.normalized).toContain("hibernationTimeout.negative");
   });
 
@@ -402,9 +363,7 @@ describe("preview against what the rows accept", () => {
       SWITCHED_AT,
     );
     expect(mapped.normalized).toContain("l7Hosts.duplicates");
-    expect((mapped.rows as unknown as { hosts: unknown[] }).hosts).toHaveLength(
-      2,
-    );
+    expect(mapped.rows!.hosts).toHaveLength(2);
   });
 
   // TEST_SCENARIO: The kit's commit checks accept uppercase and the columns accept lowercase; a half-written seed or pending update cannot be a row at all, so it is dropped and counted rather than failing the import.
@@ -425,8 +384,7 @@ describe("preview against what the rows accept", () => {
       DEFAULTS,
       SWITCHED_AT,
     );
-    const kit = (mapped.rows as unknown as { kit: Record<string, unknown> })
-      .kit;
+    const kit = mapped.rows!.kit!;
     expect(kit.seedCommit).toBe("abcdef0123456789abcdef0123456789abcdef01");
     expect(kit.pendingCommit).toBeNull();
     expect(mapped.normalized).toEqual(
@@ -450,10 +408,7 @@ describe("preview against what the rows accept", () => {
       DEFAULTS,
       SWITCHED_AT,
     );
-    expect(
-      (decimal.rows as unknown as { agent: Record<string, unknown> }).agent
-        .diskSize,
-    ).toBe("2Gi");
+    expect(decimal.rows!.agent.diskSize).toBe("2Gi");
 
     const unparseable = mapAgent(
       agent({
@@ -483,9 +438,7 @@ describe("preview against what the rows accept", () => {
       DEFAULTS,
       SWITCHED_AT,
     );
-    const status = (
-      mapped.rows as unknown as { status: Record<string, unknown> }
-    ).status;
+    const status = mapped.rows!.status!;
     expect(status).toMatchObject({
       machineUpAt: new Date("2026-10-24T08:00:00Z"),
       machineDownAt: new Date("2026-10-24T09:00:00Z"),

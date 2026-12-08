@@ -137,11 +137,11 @@ describe("the /artifacts path", () => {
   it("opens the Artifacts page", () => {
     env.location.pathname = "/artifacts";
     env.location.search = "";
-    useStore.setState({ sidePanelTab: null });
+    useStore.setState({ approvalsOpen: false });
     const uninstall = installBrowserHistory();
     expect(env.location.pathname).toBe("/artifacts");
     expect(useStore.getState().view).toBe("artifacts");
-    expect(useStore.getState().sidePanelTab).toBeNull();
+    expect(useStore.getState().approvalsOpen).toBe(false);
     uninstall();
   });
 });

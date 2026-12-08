@@ -97,10 +97,7 @@ import {
   registerAgentTelemetryTools,
   type AgentTelemetryService,
 } from "../../modules/telemetry/index.js";
-import {
-  DEFAULT_SATELLITE_WAIT_MS,
-  registerSatelliteTools,
-} from "../../modules/satellites/index.js";
+import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
 import { registerChatFormTools } from "../../modules/chat-forms/index.js";
 import { registerConnectionSecretTool } from "../../modules/connections/mcp-tools.js";
@@ -248,9 +245,9 @@ export interface McpSessionDeps {
   keptSubAgents?: boolean;
   subAgent?: boolean;
   agentTelemetry: AgentTelemetryService;
-  spendStatus?: () => Promise<SpendStatus>;
+  spendStatus: () => Promise<SpendStatus>;
   sessionRef?: string;
-  sessionMessages?: SessionMessages;
+  sessionMessages: SessionMessages;
   chatForms?: ChatFormPreferences | null;
   readsChannelHistory?: boolean;
   satellites?: {
@@ -259,8 +256,8 @@ export interface McpSessionDeps {
     waitDeadlineMs: number;
   } | null;
   mountInstructions?: string | null;
-  secretRequests?: AgentSecretRequests;
-  egressProposals?: EgressProposals;
+  secretRequests: AgentSecretRequests;
+  egressProposals: EgressProposals;
   outsidePostRequests?: OutsidePostRequests;
   webSearch?: AgentWebSearch | null;
 }
@@ -1826,21 +1823,19 @@ export function createMcpSession(
       ),
   });
 
-  const sessionMessages = deps.sessionMessages;
-  if (sessionMessages)
-    registerSessionMessageTools(server, {
-      listSessions: async (query) =>
-        (
-          await runtimeClient.sessions.list.query(query, {
-            signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
-          })
-        ).sessions,
-      callerSessionId,
-      acceptsSessionMessages: () => sessionMessages.accepts(agentId),
-      send: async (payload) => {
-        await sessionMessages.send(agentId, payload);
-      },
-    });
+  registerSessionMessageTools(server, {
+    listSessions: async (query) =>
+      (
+        await runtimeClient.sessions.list.query(query, {
+          signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
+        })
+      ).sessions,
+    callerSessionId,
+    acceptsSessionMessages: () => deps.sessionMessages.accepts(agentId),
+    send: async (payload) => {
+      await deps.sessionMessages.send(agentId, payload);
+    },
+  });
 
   // UNIT_BOUNDARY_DESCRIPTION: the run the reporting session is working on, so the result lands on that run of a sub-agent that may run several, and the session, which a later run may continue; null when the session or its runtime cannot say, and the result is then taken for the sub-agent's latest run.
   const reportingRun = async (): Promise<{
@@ -1919,8 +1914,7 @@ export function createMcpSession(
       },
     );
 
-  if (deps.spendStatus)
-    registerSpendLimitsTool(server, { status: deps.spendStatus });
+  registerSpendLimitsTool(server, { status: deps.spendStatus });
 
   registerSubAgentTools(server, {
     kept: deps.keptSubAgents ?? false,
@@ -1981,11 +1975,9 @@ export function createMcpSession(
 
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
 
-  if (deps.secretRequests)
-    registerConnectionSecretTool(server, { requests: deps.secretRequests });
+  registerConnectionSecretTool(server, { requests: deps.secretRequests });
 
-  if (deps.egressProposals)
-    registerEgressProposalTool(server, { proposals: deps.egressProposals });
+  registerEgressProposalTool(server, { proposals: deps.egressProposals });
 
   if (deps.webSearch)
     registerWebSearchTool(server, {
@@ -2039,6 +2031,52 @@ function localTime(iso: string, timeZone: string): string {
   return `${f.year}-${f.month}-${f.day}T${f.hour}:${f.minute}`;
 }
 
+export interface EnvironmentCapabilities {
+  keptSubAgents: boolean;
+  environments: OwningAgentEnvironments | null;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: reads the owner's Environments flag once per verified MCP request for keptSubAgents and Environments; a flag failure withholds both while an agent-lookup failure keeps keptSubAgents.
+export function createEnvironmentCapabilitiesLoader(deps: {
+  environmentsFlagFor: (owner: string) => Promise<boolean>;
+  servesEnvironments: boolean;
+  readAgent: (
+    agentId: string,
+    owner: string,
+  ) => Promise<{ spec: { environmentOf?: unknown } } | null>;
+  forOwningAgent: (
+    owner: string,
+    agentId: string,
+    opts: { manage: boolean },
+  ) => OwningAgentEnvironments;
+}) {
+  return async (
+    owner: string,
+    agentId: string,
+  ): Promise<EnvironmentCapabilities> => {
+    let manage: boolean;
+    try {
+      manage = await deps.environmentsFlagFor(owner);
+    } catch (err) {
+      console.error(`[environments] failed to read flag for ${owner}`, err);
+      return { keptSubAgents: false, environments: null };
+    }
+    if (!manage && !deps.servesEnvironments)
+      return { keptSubAgents: false, environments: null };
+    try {
+      const agent = await deps.readAgent(agentId, owner);
+      const environments =
+        agent && !agent.spec.environmentOf
+          ? deps.forOwningAgent(owner, agentId, { manage })
+          : null;
+      return { keptSubAgents: manage, environments };
+    } catch (err) {
+      console.error(`[environments] failed agent lookup for ${agentId}`, err);
+      return { keptSubAgents: manage, environments: null };
+    }
+  };
+}
+
 export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
@@ -2063,29 +2101,28 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  environments: (
+  // UNIT_BOUNDARY_DESCRIPTION: resolves the owner's Environments feature flag once per request for both kept sub-agents and Environment tools.
+  environmentCapabilities: (
     owner: string,
     agentId: string,
-  ) => Promise<OwningAgentEnvironments | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: whether the owner's agents see the kept sub-agent tools and options, which come with the Environments feature.
-  keptSubAgents: (owner: string) => Promise<boolean>;
+  ) => Promise<EnvironmentCapabilities>;
   agentTelemetry: AgentTelemetryService;
-  spendStatusFor?: (agentId: string, owner: string) => Promise<SpendStatus>;
-  satelliteOps?: SatelliteAgentOpsImpl;
-  satelliteMounts?: {
+  spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
+  satelliteOps: SatelliteAgentOpsImpl;
+  satelliteMounts: {
     filesFor: (
       agentId: string,
       owner: string,
     ) => Promise<{ name: string; writable: boolean; online: boolean }[]>;
     isPresent: (agentId: string) => Promise<boolean>;
   };
-  satelliteWaitDeadlineMs?: number;
-  sessionMessages?: SessionMessages;
-  agentSecretRequestsFor?: (
+  satelliteWaitDeadlineMs: number;
+  sessionMessages: SessionMessages;
+  agentSecretRequestsFor: (
     owner: string,
     agentId: string,
   ) => AgentSecretRequests;
-  egressProposalsFor?: (owner: string, agentId: string) => EgressProposals;
+  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
   outsidePostRequestsFor?: (
     owner: string,
     agentId: string,
@@ -2099,7 +2136,6 @@ async function mountInstructionsFor(
   owner: string,
   deps: MountMcpDeps,
 ): Promise<string | null> {
-  if (deps.satelliteMounts === undefined) return null;
   try {
     const files = await deps.satelliteMounts.filesFor(agentId, owner);
     if (files.length === 0) return null;
@@ -2142,8 +2178,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       readsChannelHistory,
       chatForms,
       grantedSatellites,
-      environments,
-      keptSubAgents,
+      { environments, keptSubAgents },
       webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
@@ -2161,29 +2196,22 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return null;
       }),
-      Promise.resolve(deps.satelliteOps?.granted(agentId) ?? []).catch(
-        (err: unknown) => {
+      deps.satelliteOps.granted(agentId).catch((err: unknown) => {
+        console.error(
+          `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
+          err,
+        );
+        return [];
+      }),
+      deps
+        .environmentCapabilities(verified.owner, agentId)
+        .catch((err: unknown) => {
           console.error(
-            `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
+            `[environments] could not read ${agentId}'s Environment capabilities; serving the session without them`,
             err,
           );
-          return [];
-        },
-      ),
-      deps.environments(verified.owner, agentId).catch((err: unknown) => {
-        console.error(
-          `[environments] could not tell whether ${agentId} may own Environments; serving the session without them`,
-          err,
-        );
-        return null;
-      }),
-      deps.keptSubAgents(verified.owner).catch((err: unknown) => {
-        console.error(
-          `[invocations] could not read whether ${verified.owner} has kept sub-agents; serving the session without them`,
-          err,
-        );
-        return false;
-      }),
+          return { keptSubAgents: false, environments: null };
+        }),
       Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
         (err: unknown) => {
           console.error(
@@ -2196,11 +2224,10 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
     ]);
     const sessionRef = c.req.header(SESSION_REF_HEADER);
     const mounts = await mountInstructionsFor(agentId, verified.owner, deps);
-    const { spendStatusFor } = deps;
     const session = createMcpSession(agentId, {
       owner: verified.owner,
       ...(sessionRef ? { sessionRef } : {}),
-      ...(deps.sessionMessages && { sessionMessages: deps.sessionMessages }),
+      sessionMessages: deps.sessionMessages,
       chatForms,
       readsChannelHistory,
       channelManager: deps.channelManager,
@@ -2241,15 +2268,9 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       environments,
       keptSubAgents,
       agentTelemetry: deps.agentTelemetry,
-      ...(spendStatusFor
-        ? { spendStatus: () => spendStatusFor(agentId, verified.owner) }
-        : {}),
-      ...(deps.agentSecretRequestsFor && {
-        secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
-      }),
-      ...(deps.egressProposalsFor && {
-        egressProposals: deps.egressProposalsFor(verified.owner, agentId),
-      }),
+      spendStatus: () => deps.spendStatusFor(agentId, verified.owner),
+      secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
+      egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       ...(deps.outsidePostRequestsFor && {
         outsidePostRequests: deps.outsidePostRequestsFor(
           verified.owner,
@@ -2259,12 +2280,11 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       mountInstructions: mounts,
       webSearch,
       satellites:
-        deps.satelliteOps && grantedSatellites.length > 0
+        grantedSatellites.length > 0
           ? {
               ops: deps.satelliteOps,
               granted: grantedSatellites,
-              waitDeadlineMs:
-                deps.satelliteWaitDeadlineMs ?? DEFAULT_SATELLITE_WAIT_MS,
+              waitDeadlineMs: deps.satelliteWaitDeadlineMs,
             }
           : null,
     });

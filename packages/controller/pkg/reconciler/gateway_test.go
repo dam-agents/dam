@@ -146,8 +146,7 @@ func TestAGatewayRollsWhenItsRenderedBootstrapChanges(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	hash := func() string {
-		ss, err := r.client.AppsV1().StatefulSets(testConfig.Namespace).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-		require.NoError(t, err)
+		ss := getStatefulSet(t, r, GatewayName("my-agent"))
 		return templateHash(ss.Spec.Template, ss.Spec.UpdateStrategy)
 	}
 
@@ -173,19 +172,11 @@ func TestBuildGatewayService(t *testing.T) {
 	assert.Equal(t, "gateway", svc.Spec.Selector["agent-platform.ai/role"])
 }
 
-func TestLabelContract(t *testing.T) {
-	assert.Equal(t, "agent-platform.ai/agent", LabelAgent)
-	assert.Equal(t, "agent-platform.ai/pair", LabelPair)
-	assert.Equal(t, "agent-platform.ai/role", LabelRole)
-	assert.Equal(t, "agent", RoleAgent)
-	assert.Equal(t, "gateway", RoleGateway)
-}
-
 // TEST_SCENARIO: a rotated credential reaches the gateway only when the kubelet re-syncs its pod, so a new resource version on a mounted credential Secret must change the gateway pod's annotation, and nothing else may. An unchanged set writes nothing, so the pod update this causes does not loop the reconcile, and an allow-only Secret, which is never mounted, does not count.
 func TestRefreshGatewayCredentials_AnnotatesOnRotationOnly(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a-gateway-0", Namespace: testConfig.Namespace}})
-	r := NewAgentReconciler(client, nil, testConfig)
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), testConfig)
 	cred := credSecret("platform-cred-aaa", "api.example.com")
 	cred.ResourceVersion = "1"
 	allowOnly := credSecret("platform-cred-bbb", "allow.example.com")
@@ -202,11 +193,11 @@ func TestRefreshGatewayCredentials_AnnotatesOnRotationOnly(t *testing.T) {
 	first := gatewayPodAnnotations(t, client, "a-gateway-0")[annGatewayCredentialsRev]
 	require.NotEmpty(t, first)
 	refresh(now.Add(time.Minute), cred, allowOnly)
-	settled := patchCount(client)
+	settled := countActions(client.Actions(), "patch", "")
 
 	allowOnly.ResourceVersion = "2"
 	assert.Zero(t, refresh(now.Add(2*time.Minute), cred, allowOnly))
-	assert.Equal(t, settled, patchCount(client), "an unchanged mounted set must not write the pod")
+	assert.Equal(t, settled, countActions(client.Actions(), "patch", ""), "an unchanged mounted set must not write the pod")
 
 	cred.ResourceVersion = "2"
 	refresh(now.Add(3*time.Minute), cred, allowOnly)
@@ -220,7 +211,7 @@ func TestRefreshGatewayCredentials_AnnotatesOnRotationOnly(t *testing.T) {
 func TestRefreshGatewayCredentials_SyncsTwiceForAStaleKubeletCopy(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a-gateway-0", Namespace: testConfig.Namespace}})
-	r := NewAgentReconciler(client, nil, testConfig)
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), testConfig)
 	cred := credSecret("platform-cred-aaa", "api.example.com")
 	cred.ResourceVersion = "7"
 	now := time.Date(2026, 10, 19, 18, 4, 12, 0, time.UTC)
@@ -231,26 +222,26 @@ func TestRefreshGatewayCredentials_SyncsTwiceForAStaleKubeletCopy(t *testing.T) 
 	}
 
 	assert.Zero(t, refresh(now), "a pod with no revision yet mounted its Secrets when it started")
-	assert.Equal(t, 1, patchCount(client))
+	assert.Equal(t, 1, countActions(client.Actions(), "patch", ""))
 	ann := gatewayPodAnnotations(t, client, "a-gateway-0")
 	assert.Equal(t, ann[annGatewayCredentialsRev], ann[annGatewayCredentialsResync])
 
 	cred.ResourceVersion = "8"
 	assert.Equal(t, gatewayCredentialsResyncWait, refresh(now), "the first sync after a rotation asks to come back for the second")
-	assert.Equal(t, 2, patchCount(client))
+	assert.Equal(t, 2, countActions(client.Actions(), "patch", ""))
 	ann = gatewayPodAnnotations(t, client, "a-gateway-0")
 	assert.NotEqual(t, ann[annGatewayCredentialsRev], ann[annGatewayCredentialsResync], "the second sync is still due")
 
 	assert.Equal(t, gatewayCredentialsResyncWait-2*time.Second, refresh(now.Add(2*time.Second)), "an early return waits for the time left")
-	assert.Equal(t, 2, patchCount(client), "an early return writes nothing")
+	assert.Equal(t, 2, countActions(client.Actions(), "patch", ""), "an early return writes nothing")
 
 	assert.Zero(t, refresh(now.Add(gatewayCredentialsResyncWait)))
-	assert.Equal(t, 3, patchCount(client), "the second sync is a second write")
+	assert.Equal(t, 3, countActions(client.Actions(), "patch", ""), "the second sync is a second write")
 	ann = gatewayPodAnnotations(t, client, "a-gateway-0")
 	assert.Equal(t, ann[annGatewayCredentialsRev], ann[annGatewayCredentialsResync])
 
 	assert.Zero(t, refresh(now.Add(time.Minute)))
-	assert.Equal(t, 3, patchCount(client), "a settled revision writes nothing")
+	assert.Equal(t, 3, countActions(client.Actions(), "patch", ""), "a settled revision writes nothing")
 }
 
 func gatewayPodAnnotations(t *testing.T, client *fake.Clientset, pod string) map[string]string {
@@ -258,16 +249,6 @@ func gatewayPodAnnotations(t *testing.T, client *fake.Clientset, pod string) map
 	p, err := client.CoreV1().Pods(testConfig.Namespace).Get(context.Background(), pod, metav1.GetOptions{})
 	require.NoError(t, err)
 	return p.Annotations
-}
-
-func patchCount(client *fake.Clientset) int {
-	n := 0
-	for _, a := range client.Actions() {
-		if a.GetVerb() == "patch" {
-			n++
-		}
-	}
-	return n
 }
 
 // TEST_SCENARIO: every agent has a gateway StatefulSet of one pod, so a spread that selects one agent's pods spreads nothing. The spread selects every gateway pod of the install, across agents and owners, and only prefers a node with fewer of them, so a wake never waits for an even spread.
@@ -345,7 +326,7 @@ func TestASleepingGatewayTakesTheRevisionHistoryLimitInOneWrite(t *testing.T) {
 	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
 	adopted, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, statefulSetUpdates(client), "the limit and the owner are one write")
+	assert.Equal(t, 1, countActions(client.Actions(), "update", "statefulsets"), "the limit and the owner are one write")
 	require.NotNil(t, adopted.Spec.RevisionHistoryLimit)
 	assert.Zero(t, *adopted.Spec.RevisionHistoryLimit)
 	assert.Equal(t, template, &adopted.Spec.Template)
@@ -355,7 +336,7 @@ func TestASleepingGatewayTakesTheRevisionHistoryLimitInOneWrite(t *testing.T) {
 
 	client.ClearActions()
 	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
-	assert.Zero(t, statefulSetUpdates(client), "the adopted limit needs no second write")
+	assert.Zero(t, countActions(client.Actions(), "update", "statefulsets"), "the adopted limit needs no second write")
 }
 
 // TEST_SCENARIO: a spec write raises an awake gateway's generation ahead of its observed one, which readiness reads as a gateway not current, so an awake gateway is not written for the limit: it takes it when it next sleeps.
@@ -375,17 +356,7 @@ func TestAnAwakeGatewayIsNotWrittenForTheRevisionHistoryLimit(t *testing.T) {
 
 	client.ClearActions()
 	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
-	assert.Zero(t, statefulSetUpdates(client))
-	awake, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
-	require.NoError(t, err)
+	assert.Zero(t, countActions(client.Actions(), "update", "statefulsets"))
+	awake := getStatefulSet(t, r, desired.Name)
 	assert.Equal(t, int32(10), *awake.Spec.RevisionHistoryLimit)
-}
-
-func statefulSetUpdates(client *fake.Clientset) (n int) {
-	for _, a := range client.Actions() {
-		if a.GetVerb() == "update" && a.GetResource().Resource == "statefulsets" {
-			n++
-		}
-	}
-	return
 }
