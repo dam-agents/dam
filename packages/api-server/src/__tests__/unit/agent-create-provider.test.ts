@@ -25,6 +25,7 @@ import {
   attachProviderToBareAgents,
   connectionGrantProvisioner,
 } from "../../modules/agents/compose.js";
+import { callerContext, keyCaller } from "../helpers/caller-context.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
@@ -189,6 +190,7 @@ function setup(
     }) => ({ ...pair, provider: "conn-checked" }),
   );
   const save = vi.fn(async (_agentId: string, _pair: unknown) => {});
+  const caller = keyCaller(["agents:manage"]);
   const agents = createAgentsService({
     defaultHarness: "claude-code",
     owner: "owner-1",
@@ -237,20 +239,13 @@ function setup(
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
-    editorEmail: null,
+    viewer: caller,
     resolveUserEmail: async () => null,
   });
-  const ctx = unused<ApiContext>({
-    agents,
-    connections,
-    user: {
-      sub: "owner-1",
-      preferredUsername: "test",
-      scopes: ["agents:manage"],
-      agentIds: "*",
-      keyId: "key-1",
-    },
-  });
+  const ctx = callerContext(
+    unused<Partial<ApiContext>>({ agents, connections }),
+    caller,
+  );
   markTermsProven(ctx);
   return {
     caller: appRouter.createCaller(ctx),

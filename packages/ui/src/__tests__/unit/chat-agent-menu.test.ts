@@ -64,7 +64,11 @@ const ALPHA = {
   id: "agent-a",
   name: "Alpha",
   avatar: null,
-  access: { role: "owner", editors: [], permissions: ["settings", "editors"] },
+  access: {
+    role: "owner",
+    editors: [],
+    permissions: ["agents:manage", "editors:manage"],
+  },
 } as unknown as AgentView;
 
 let host: HTMLDivElement;
@@ -158,7 +162,7 @@ describe("the agent menu's button", () => {
 });
 
 describe("the agent menu", () => {
-  // TEST_SCENARIO: the menu lists the design's groups in order — quick settings, the chat's own items with Browser, Processes and Git Changes for an Agent that has them, then settings.
+  // TEST_SCENARIO: the menu lists the design's groups in order — quick settings, the chat's own items with Browser, Processes and Git Changes for an Agent that has them, then settings, and Delete for a viewer who manages the Agent.
   it("lists the design's items", async () => {
     menu();
     await openMenu();
@@ -171,6 +175,7 @@ describe("the agent menu", () => {
       "Processes",
       "Git Changes",
       "Agent settings",
+      "Delete",
     ]);
   });
 
@@ -182,7 +187,7 @@ describe("the agent menu", () => {
       access: {
         role: "owner",
         editors: [],
-        permissions: ["settings", "editors", "channels"],
+        permissions: ["agents:manage", "editors:manage", "channels:manage"],
       },
     } as unknown as AgentView;
     menu({ extras: false, agent: owner });
@@ -206,6 +211,7 @@ describe("the agent menu", () => {
       "Artifacts",
       "File tree",
       "Agent settings",
+      "Delete",
     ]);
   });
 
@@ -216,7 +222,7 @@ describe("the agent menu", () => {
       access: {
         role: "owner",
         editors: [],
-        permissions: ["settings", "editors", "lifecycle", "delete"],
+        permissions: ["agents:manage", "editors:manage", "lifecycle:manage"],
       },
     } as unknown as AgentView;
     menu({ extras: false, agent: owner });
@@ -247,6 +253,7 @@ describe("the agent menu", () => {
       "Add editors",
       "Artifacts",
       "Agent settings",
+      "Delete",
     ]);
   });
 

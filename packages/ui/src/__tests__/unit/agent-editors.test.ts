@@ -1,12 +1,12 @@
 // TEST_OVERVIEW: An owner always sees which of their agents are Shared Agents and with whom: the sidebar row of a shared agent carries a people mark whose tooltip names the Agent Editors, the first five and a count of the rest. The agent's People section sums up who works on it, from the owner's side and from an editor's, an editor's page names the owner, and the owner is warned what an editor can do before adding one.
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AgentView } from "../../types.js";
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 vi.stubGlobal("window", new EventTarget());
 
@@ -121,14 +121,15 @@ describe("who works on an agent", () => {
 });
 
 describe("the owner's warning in People", () => {
-  // TEST_SCENARIO: editors now work in sessions, so the warning says they can use and delete every session, the owner's too, read and change files and environment variables, approve actions with the owner's connections, and that their use counts toward the owner's own spend limits.
+  // TEST_SCENARIO: editors work in sessions, so the warning says they can use and delete every session, the owner's too, read and change files, start and stop the agent, approve actions with the owner's connections, and that their use counts toward the owner's own spend limits. It no longer says they change environment variables, set-up or spend limits, which stay with the owner.
   it("says what an editor can do", () => {
     expect(EDITORS_WARNING).toMatch(
       /use and delete every session with this agent, yours included/,
     );
     expect(EDITORS_WARNING).toMatch(
-      /read and change its files and environment variables/,
+      /read and change its files, start and stop it/,
     );
+    expect(EDITORS_WARNING).not.toMatch(/environment variables|set-up/);
     expect(EDITORS_WARNING).toMatch(
       /approve actions it takes with your connections/,
     );

@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-03
+Last verified: 2026-12-07
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -40,7 +40,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-The platform refuses every call made with such a key, at the one place that admits a request.
+It reads the Agent and manages the Agent's own schedules, inside the `agent` role ([access](access.md#api-keys)).
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
@@ -77,7 +77,7 @@ Widening never does.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues an Agent's key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
-- The platform refuses every call made with an Agent's own key.
+- An Agent's own key acts only inside the `agent` role.
 - A child never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 - Narrowing reaches children, and widening never does.
 

@@ -1,7 +1,7 @@
 import type { RuntimeFeatures } from "agent-runtime-api";
 import type { z } from "zod";
 import { ChannelType } from "../shared.js";
-import type { AgentPermission } from "./permissions.js";
+import type { Permission } from "../access/permissions.js";
 import type { SessionChoiceSlots } from "../harness-config/types.js";
 import type { AgentSpecCR } from "../../crd-types.gen.js";
 import type {
@@ -386,14 +386,16 @@ export interface RuntimeFleet {
   outdated: RuntimeFleetAgent[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: how the viewer stands to an Agent, for the web app: their role there, the Editor List or the owner's email, and every permission the access decision allows them on it, so a control is shown exactly when the server would answer it. An Agent reading itself or its sub-agent reads no one's email. */
 export type AgentAccess =
-  | { role: "owner"; editors: string[]; permissions: AgentPermission[] }
+  | { role: "owner"; editors: string[]; permissions: Permission[] }
   | {
       role: "editor";
       ownerEmail: string | null;
       editors: string[];
-      permissions: AgentPermission[];
-    };
+      permissions: Permission[];
+    }
+  | { role: "agent" | "parentAgent"; permissions: Permission[] };
 
 export interface AgentWithAccess {
   agent: Agent;
@@ -418,6 +420,8 @@ export interface AgentsService {
   list: () => Promise<Agent[]>;
   listWithAccess: (scope: AgentListScope) => Promise<AgentWithAccess[]>;
   getWithAccess: (id: string) => Promise<AgentWithAccess | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: how the caller stands to an Agent it has just made in its own account: its owner, with no editors yet. */
+  accessToNewAgent: (id: string) => Promise<AgentAccess>;
   setEditors: (id: string, editors: string[]) => Promise<SetAgentEditorsResult>;
   leave: (id: string) => Promise<LeaveAgentResult>;
   runtimeFleet: (agentIds?: readonly string[]) => Promise<RuntimeFleet>;

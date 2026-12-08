@@ -1,3 +1,4 @@
+import type { GateVisitor } from "./domain/gate.js";
 import type { Redis } from "ioredis";
 import type { Hono } from "hono";
 import { createRedisTtlStore } from "../../core/ttl-store.js";
@@ -236,7 +237,8 @@ export interface ComposeEnvironmentGateDeps {
   stampActivity: (agentId: string) => Promise<void>;
   namespace: string;
   brandName: string;
-  editorsOf: (owningAgentId: string) => Promise<string[]>;
+  // UNIT_BOUNDARY_DESCRIPTION: see EnvironmentGateDeps.roleOpens.
+  roleOpens: (owningAgentId: string, visitor: GateVisitor) => Promise<boolean>;
   agentOfKey: (key: string) => Promise<{ agentId: string } | null>;
 }
 
@@ -311,7 +313,7 @@ export function composeEnvironmentGate(
     repo,
     agentMembers,
     environmentMembers,
-    editorsOf: deps.editorsOf,
+    roleOpens: deps.roleOpens,
     memberAgents,
     agentOfKey: deps.agentOfKey,
     recordAgentVisit: (environmentId, agentId) =>
@@ -334,7 +336,7 @@ export function composeEnvironmentGate(
     repo,
     agentMembers,
     environmentMembers,
-    editorsOf: deps.editorsOf,
+    roleOpens: deps.roleOpens,
     signIn,
     share: deps.share,
     brandName: deps.brandName,

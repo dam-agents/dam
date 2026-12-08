@@ -1,6 +1,6 @@
 export {
   composeAgentEditors,
-  composeEditorStanding,
+  composeAgentResources,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,

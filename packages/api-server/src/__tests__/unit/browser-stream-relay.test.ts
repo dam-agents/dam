@@ -13,6 +13,14 @@ import {
 } from "../../apps/api-server/agent-proxies/upgrade.js";
 import type { AgentsRepository } from "../../modules/agents/infrastructure/agents-repository.js";
 import type { SessionPresence } from "../../apps/api-server/agent-proxies/session-presence.js";
+import type { Authenticated } from "api-server-api";
+import {
+  keyCaller,
+  signedIn,
+  verified,
+  noAccessChanges,
+  worldEnforcement,
+} from "../helpers/caller-context.js";
 
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
@@ -110,33 +118,26 @@ describe("requiresConnectionAddress", () => {
 });
 
 const owned = "agent-mine";
-const users: Record<string, { sub: string; agentIds: string[] | "*" }> = {
-  alice: { sub: "alice", agentIds: "*" },
-  "alice-key-for-other": { sub: "alice", agentIds: ["agent-other"] },
+const users: Record<string, Authenticated> = {
+  alice: signedIn("alice"),
+  "alice-key-for-other": keyCaller(
+    ["agents:operate"],
+    ["agent-other"],
+    "alice",
+  ),
 };
 
 function aliceAdmission() {
   return createRelayAdmission({
     authenticate: async (token) => {
-      const u = token ? users[token] : undefined;
-      if (!u) return { ok: false, kind: "unauthorized" };
-      return {
-        ok: true,
-        principal: {
-          user: {
-            sub: u.sub,
-            preferredUsername: u.sub,
-            scopes: ["agents:operate"],
-            agentIds: u.agentIds,
-          },
-          azp: "platform-ui",
-          roles: [],
-        },
-      } as never;
+      const caller = token ? users[token] : undefined;
+      if (!caller) return { ok: false, kind: "unauthorized" };
+      return { ok: true, principal: verified(caller) };
     },
-    standingOf: async (agentId, user) =>
-      user.sub === "alice" && agentId === owned ? { role: "owner" } : null,
-    editorSockets: { track: () => {}, close: () => {} },
+    ...worldEnforcement("alice", {
+      ownerOf: (agentId) => (agentId === owned ? "alice" : "bob"),
+    }),
+    accessChanges: noAccessChanges,
     isTermsAccepted: async () => true,
     surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
   });
@@ -156,7 +157,7 @@ describe("who reaches an agent's browser stream", () => {
           },
         },
         "browser",
-        "sessions",
+        "sessions:manage",
         async () => true,
       ),
     });
@@ -187,12 +188,12 @@ describe("who reaches an agent's browser stream", () => {
     expect(relayed).toEqual([owned]);
   });
 
-  // TEST_SCENARIO: no token, a token the platform does not accept, or an API key bound to a different agent than the one the path names: none reaches the relay.
+  // TEST_SCENARIO: no token, a token the platform does not accept, or an API key bound to a different agent than the one the path names: none reaches the relay. The bound key proves that other agent, which holds no role on this one, so it gets the same 404 as an agent that does not exist.
   it("refuses a missing or foreign token and a key bound to another agent", async () => {
     const { relayed, status } = await harness();
     expect(await status(stream(owned))).toBe(401);
     expect(await status(stream(owned, "nobody"))).toBe(401);
-    expect(await status(stream(owned, "alice-key-for-other"))).toBe(403);
+    expect(await status(stream(owned, "alice-key-for-other"))).toBe(404);
     expect(relayed).toEqual([]);
   });
 });
@@ -202,13 +203,14 @@ describe("browser stream relay", () => {
   it("refuses an agent that does not require connection addresses", async () => {
     const admitted: RelayAdmission = async () => ({
       ok: true,
-      user: { sub: "u" } as never,
+      caller: signedIn("u"),
       surface: "web",
-      editor: null,
+      mayCall: () => true,
+      marksSeen: true,
       stillAllowed: async () => true,
       attached: () => {},
-      opened: () => {},
       watchKey: () => () => {},
+      watchAccess: () => () => {},
     });
     let relayed = false;
     const route = relayRoute(
@@ -219,7 +221,7 @@ describe("browser stream relay", () => {
         },
       },
       "browser",
-      "sessions",
+      "sessions:manage",
       async () => false,
     );
     const server = createServer();
@@ -268,9 +270,9 @@ describe("browser stream relay", () => {
         sub: "u",
         surface: "web",
         attached: () => {},
-        editor: null,
         email: null,
-        opened: () => {},
+        mayCall: () => true,
+        marksSeen: true,
       }),
     );
     const port = await listen(server);
@@ -327,9 +329,9 @@ describe("browser stream relay", () => {
         sub: "u",
         surface: "web",
         attached: () => {},
-        editor: null,
         email: null,
-        opened: () => {},
+        mayCall: () => true,
+        marksSeen: true,
       }),
     );
     const port = await listen(server);
@@ -372,7 +374,7 @@ describe("browser stream relay", () => {
         aliceAdmission(),
         relay,
         "browser",
-        "sessions",
+        "sessions:manage",
         async () => true,
       ),
     });
@@ -425,9 +427,9 @@ describe("browser stream relay", () => {
         sub: "u",
         surface: "web",
         attached: () => {},
-        editor: null,
         email: null,
-        opened: () => {},
+        mayCall: () => true,
+        marksSeen: true,
       }),
     );
     const port = await listen(server);

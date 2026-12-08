@@ -2,12 +2,13 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ATTENTION_PAGE_LIMIT,
-  type ApiContext,
+  type Authenticated,
   type AttentionListCursor,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 
+import { callerContext, keyCaller } from "../helpers/caller-context.js";
 import type { AttentionRecordRow } from "../../modules/attention/domain/types.js";
 import type { AttentionRepository } from "../../modules/attention/infrastructure/attention-repository.js";
 import { createAttentionService } from "../../modules/attention/services/attention-service.js";
@@ -133,28 +134,20 @@ describe("attention.listForOwnerPage service", () => {
   });
 });
 
-type User = ApiContext["user"];
-
-function caller(user: User) {
+function caller(user: Authenticated) {
   const attention = {
     listForOwner: vi.fn(async () => ({})),
     listForOwnerPage: vi.fn(async () => ({ items: [], nextCursor: null })),
   };
-  const ctx = { attention, user } as unknown as ApiContext;
+  const ctx = callerContext({ attention }, user);
   markTermsProven(ctx);
   return { caller: appRouter.createCaller(ctx), attention };
 }
 
-const key = (scopes: User["scopes"], agentIds: User["agentIds"]): User => ({
-  sub: "owner-1",
-  preferredUsername: "test",
-  scopes,
-  agentIds,
-  keyId: "key-1",
-});
+const key = keyCaller;
 
 describe("attention.listForOwnerPage router", () => {
-  // TEST_SCENARIO: the record spans every agent its owner has, so a key bound to one agent may not read it; the owner's own key may.
+  // TEST_SCENARIO: the record spans every agent its owner has, so a key bound to one agent, which proves that agent, may not read it; the owner's own key may.
   it("refuses a key bound to one agent and serves a wildcard key", async () => {
     const bound = caller(key(["agents:read"], ["agent-a"]));
     await expect(

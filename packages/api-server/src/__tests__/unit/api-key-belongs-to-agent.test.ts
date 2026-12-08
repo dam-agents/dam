@@ -18,6 +18,12 @@ import { createAgentKeysCleanup } from "../../modules/api-keys/services/agent-ke
 import { createAgentKeyIssuer } from "../../modules/api-keys/services/agent-key-issuer.js";
 import type { NewApiKey } from "../../modules/api-keys/domain/types.js";
 import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-validator.js";
+import {
+  signedIn,
+  verified,
+  noAccessChanges,
+  worldEnforcement,
+} from "../helpers/caller-context.js";
 
 const OWNER = "owner-1";
 const AGENT = "agent-a";
@@ -59,34 +65,32 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
 });
 
 describe("a call made with a key that belongs to an Agent", () => {
-  // TEST_SCENARIO: the login turns the key into a caller that is the Agent. It keeps the key's id, scopes and binding, so everything that limits a key still applies, and it names the Agent as the one acting.
+  // TEST_SCENARIO: the login turns the key into a caller that is the Agent, in its owner's account, proved by the Agent's key with the key's id, so everything that limits an Agent's key still applies.
   it("makes the Agent the caller", async () => {
-    const { user } = await login(keyRow()).verify("pk_token");
-    expect(user).toEqual({
-      sub: OWNER,
-      preferredUsername: OWNER,
-      scopes: READ,
-      agentIds: [AGENT],
-      keyId: "key-1",
-      actingAgent: AGENT,
+    const { caller } = await login(keyRow()).verify("pk_token");
+    expect(caller).toMatchObject({
+      principal: { kind: "agent", id: AGENT, account: { owner: OWNER } },
+      credential: { kind: "agentKey", id: "key-1" },
     });
   });
 
-  // TEST_SCENARIO: a key that belongs to nobody is its owner's call, as before: the caller names no Agent.
+  // TEST_SCENARIO: a key that belongs to nobody and is bound to no Agent is its owner's call, as before: the caller is the person, through their key.
   it("leaves the caller of any other key as the owner", async () => {
-    const { user } = await login(
+    const { caller } = await login(
       keyRow({ agentId: null, agentIds: null }),
     ).verify("pk_token");
-    expect(user).not.toHaveProperty("actingAgent");
-    expect(user.agentIds).toBe("*");
+    expect(caller).toMatchObject({
+      principal: { kind: "user", id: OWNER },
+      credential: { kind: "userKey", id: "key-1" },
+    });
   });
 
   // TEST_SCENARIO: an attach to a live socket is a security record. For the Agent's key it names the Agent as the actor, and for any other caller the person.
-  it("names the Agent in the attach record, and the person otherwise", () => {
+  it("names the Agent in the attach record, and the person otherwise", async () => {
     const cap = capture();
     const site = { edge: "ws" as const, relay: "trpc" };
-    logWsAttach({ sub: OWNER, actingAgent: AGENT }, site);
-    logWsAttach({ sub: OWNER }, site);
+    logWsAttach((await login(keyRow()).verify("pk_token")).caller, site);
+    logWsAttach(signedIn(OWNER), site);
     const attaches = cap.records().filter((r) => r.msg === "relay.attach");
     expect(attaches.map((r) => [r.actor, r.actorKind])).toEqual([
       [AGENT, "agent"],
@@ -94,20 +98,19 @@ describe("a call made with a key that belongs to an Agent", () => {
     ]);
   });
 
-  // TEST_SCENARIO: the Agent's key tries a live socket of an Agent its owner does not own. The refusal is the Agent's, so the record names the Agent, not the owner.
+  // TEST_SCENARIO: the Agent's key tries a live socket of another Agent of the same owner, on which it holds no role. The refusal is the Agent's, so the record names the Agent, not the owner.
   it("names the Agent when a relay refuses it", async () => {
     const cap = capture();
     const admission = createRelayAdmission({
       authenticate: async () => ({
         ok: true,
-        principal: {
-          user: (await login(keyRow()).verify("pk_token")).user,
-          azp: "",
-          roles: [],
-        },
+        principal: verified(
+          (await login(keyRow()).verify("pk_token")).caller,
+          "",
+        ),
       }),
-      standingOf: async () => null,
-      editorSockets: { track: () => {}, close: () => {} },
+      ...worldEnforcement(OWNER),
+      accessChanges: noAccessChanges,
       isTermsAccepted: async () => true,
       surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
     });
@@ -115,10 +118,10 @@ describe("a call made with a key that belongs to an Agent", () => {
       { headers: {}, socket: {} } as never,
       new URL("http://x/api/agents/other/acp?token=pk_token"),
       "other",
-      { kind: "acp", permission: "sessions" },
+      { kind: "acp", permission: "sessions:manage" },
     );
     expect(admitted).toEqual({ ok: false, kind: "not-owner" });
-    const refusal = cap.records().find((r) => r.msg === "ws.owner_mismatch");
+    const refusal = cap.records().find((r) => r.msg === "access.deny");
     expect(refusal).toMatchObject({ actor: AGENT, actorKind: "agent" });
   });
 });

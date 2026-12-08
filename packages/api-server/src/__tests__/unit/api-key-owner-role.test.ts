@@ -94,7 +94,7 @@ describe("the role an API key's owner holds", () => {
     );
     expect(admitted).toMatchObject({
       ok: true,
-      principal: { user: { sub: "owner-1" } },
+      principal: { caller: { principal: { kind: "user", id: "owner-1" } } },
     });
     expect(
       asked.some((url) => url.endsWith("/role-mappings/realm/composite")),

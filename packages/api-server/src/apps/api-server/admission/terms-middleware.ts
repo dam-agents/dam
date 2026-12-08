@@ -1,9 +1,10 @@
 import type { MiddlewareHandler } from "hono";
-import { PRE_TERMS_PROCEDURES } from "api-server-api";
-import type {
-  StaleAcceptance,
-  TermsService,
-  UserIdentity,
+import {
+  accountableUser,
+  PRE_TERMS_PROCEDURES,
+  type Authenticated,
+  type StaleAcceptance,
+  type TermsService,
 } from "api-server-api";
 
 const TRPC_PREFIX = "/api/trpc/";
@@ -23,11 +24,11 @@ export function isTermsOnlyTrpcCall(rawPathname: string): boolean {
 
 export function createTermsGate(
   terms: TermsService,
-): MiddlewareHandler<{ Variables: { user: UserIdentity } }> {
+): MiddlewareHandler<{ Variables: { caller: Authenticated } }> {
   return async (c, next) => {
-    const user = c.get("user");
-    if (!user) return next();
-    const accepted = await terms.isAccepted(user.sub);
+    const caller = c.get("caller");
+    if (!caller) return next();
+    const accepted = await terms.isAccepted(accountableUser(caller.principal));
     if (accepted) return next();
     const current = terms.current();
     return c.json(

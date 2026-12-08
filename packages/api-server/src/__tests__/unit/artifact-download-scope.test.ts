@@ -1,13 +1,24 @@
-// TEST_OVERVIEW: the artifact download route reads the library as its caller: a key bound to some Agents downloads only their artifacts, since the library it asks is scoped to them, and the owner reads the whole library.
+// TEST_OVERVIEW: the artifact download route reads the library as its caller: a key bound to one Agent proves that Agent and downloads only its artifacts, since the library it asks is scoped to it, and the owner reads the whole library.
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ApiVariables } from "../../core/http-context.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
+import type { Authenticated } from "api-server-api";
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
+import {
+  keyCaller,
+  signedIn,
+  signedInRequest,
+} from "../helpers/caller-context.js";
 
-function appFor(agentIds: readonly string[] | "*") {
+const ARTIFACTS: Record<string, { owner: string; agentId: string | null }> = {
+  a1: { owner: "u1", agentId: "agent-a" },
+  b1: { owner: "u1", agentId: "agent-b" },
+};
+
+function appFor(caller: Authenticated) {
   const lib = {
     resolveContentRef: () => Promise.resolve(null),
   } as unknown as ArtifactLibraryServiceImpl;
@@ -15,16 +26,14 @@ function appFor(agentIds: readonly string[] | "*") {
     (_owner: string, _surface: string, _opts?: object) => lib,
   );
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", (c, next) => {
-    c.set("user", {
-      sub: "u1",
-      preferredUsername: "u1",
-      scopes: ["agents:read"],
-      agentIds: agentIds as string[] | "*",
-    });
-    c.set("surface", "ui");
-    return next();
-  });
+  app.use(
+    "*",
+    signedInRequest(
+      caller,
+      { records: { artifact: async (id) => ARTIFACTS[id] ?? null } },
+      "ui",
+    ),
+  );
   app.route(
     "/",
     createArtifactLibraryRoutes({
@@ -36,25 +45,29 @@ function appFor(agentIds: readonly string[] | "*") {
 }
 
 describe("the artifact download route", () => {
-  // TEST_SCENARIO: a key bound to one agent asks a library scoped to that agent, and one bound to two asks a library scoped to both, so an artifact of any other agent is not found.
-  it("asks a library scoped to the agents a key is bound to", async () => {
-    const one = appFor(["agent-a"]);
-    expect((await one.app.request("/a1/download")).status).toBe(404);
-    expect(one.artifactLibraryFor.mock.calls[0]![2]).toEqual({
+  // TEST_SCENARIO: a key bound to one agent proves that agent: its own artifact is read through a library scoped to it, and another agent's artifact is not found before any library is asked.
+  it("asks a library scoped to the agent a key is bound to", async () => {
+    const { app, artifactLibraryFor } = appFor(
+      keyCaller(["agents:read"], ["agent-a"], "u1"),
+    );
+    expect((await app.request("/a1/download")).status).toBe(404);
+    expect(artifactLibraryFor.mock.calls[0]![2]).toEqual({
       scope: { kind: "agent", agentId: "agent-a" },
     });
 
-    const two = appFor(["agent-a", "agent-b"]);
-    await two.app.request("/a1/download");
-    expect(two.artifactLibraryFor.mock.calls[0]![2]).toEqual({
-      scope: { kind: "agents", agentIds: ["agent-a", "agent-b"] },
-    });
+    expect((await app.request("/b1/download")).status).toBe(404);
+    expect(artifactLibraryFor).toHaveBeenCalledTimes(1);
   });
 
-  // TEST_SCENARIO: the owner, and a key bound to every agent, ask the whole library.
+  // TEST_SCENARIO: the owner, signed in or through a key bound to every agent, asks the whole library.
   it("asks the whole library for the owner", async () => {
-    const { app, artifactLibraryFor } = appFor("*");
-    await app.request("/a1/download");
-    expect(artifactLibraryFor.mock.calls[0]![2]).toEqual({});
+    for (const caller of [
+      signedIn("u1"),
+      keyCaller(["agents:read"], "*", "u1"),
+    ]) {
+      const { app, artifactLibraryFor } = appFor(caller);
+      await app.request("/a1/download");
+      expect(artifactLibraryFor.mock.calls[0]![2]).toEqual({});
+    }
   });
 });

@@ -1,6 +1,6 @@
 import type { AgentAccess } from "api-server-api";
 import { useState } from "react";
-import { match } from "ts-pattern";
+import { match, P } from "ts-pattern";
 
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -41,6 +41,7 @@ export function PeopleSection({ agent }: { agent: AgentView }) {
     .with({ role: "editor" }, (access) => (
       <EditorPeople agent={agent} access={access} />
     ))
+    .with({ role: P.union("agent", "parentAgent") }, () => null)
     .exhaustive();
 }
 

@@ -5,6 +5,12 @@ import {
   createRelayAdmission,
   upgradeToken,
 } from "../../apps/api-server/agent-proxies/upgrade.js";
+import {
+  keyCaller,
+  verified,
+  noAccessChanges,
+  worldEnforcement,
+} from "../helpers/caller-context.js";
 
 const PLACEHOLDER = "platform:conn:conn-dam";
 const REAL_KEY = "dam_owner_key";
@@ -18,23 +24,13 @@ function admission() {
   return createRelayAdmission({
     authenticate: async (token) =>
       token === REAL_KEY
-        ? ({
+        ? {
             ok: true,
-            principal: {
-              user: {
-                sub: "alice",
-                preferredUsername: "alice",
-                scopes: ["agents:operate"],
-                agentIds: "*",
-                keyId: "key-1",
-              },
-              azp: "platform-ui",
-              roles: [],
-            },
-          } as never)
+            principal: verified(keyCaller(["agents:operate"], "*", "alice")),
+          }
         : { ok: false, kind: "unauthorized" },
-    standingOf: async () => ({ role: "owner" }),
-    editorSockets: { track: () => {}, close: () => {} },
+    ...worldEnforcement("alice"),
+    accessChanges: noAccessChanges,
     isTermsAccepted: async () => true,
     surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
   });
@@ -47,9 +43,12 @@ describe("the credential of a relay upgrade", () => {
       request({ authorization: `Bearer ${REAL_KEY}` }),
       url(`?token=${encodeURIComponent(PLACEHOLDER)}`),
       "bot",
-      { kind: "acp", permission: "sessions" },
+      { kind: "acp", permission: "sessions:manage" },
     );
-    expect(admitted).toMatchObject({ ok: true, user: { sub: "alice" } });
+    expect(admitted).toMatchObject({
+      ok: true,
+      caller: { principal: { kind: "user", id: "alice" } },
+    });
   });
 
   // TEST_SCENARIO: A browser cannot set a header on a WebSocket, so a token in the query alone still admits.

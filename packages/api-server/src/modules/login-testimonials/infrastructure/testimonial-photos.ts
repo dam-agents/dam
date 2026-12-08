@@ -149,8 +149,7 @@ export function createTestimonialPhotoRoutes(photos: TestimonialPhotos) {
       onError: (c) => c.json({ error: "image is larger than 2 MB" }, 413),
     }),
     async (c) => {
-      if (c.get("user").isOperator !== true)
-        return c.json({ error: "forbidden" }, 403);
+      await c.get("enforce")("install:manage", { on: "install" });
       const stored = await storeTestimonialPhoto(
         photos,
         Buffer.from(await c.req.arrayBuffer()),
