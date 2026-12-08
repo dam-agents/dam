@@ -18,7 +18,10 @@ const MAX_SHOWN_NAME = 100;
 const MAX_SHOWN_TOOLS = 5;
 
 function shown(name: string): string {
-  return name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, MAX_SHOWN_NAME);
+  const cleaned = name
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .slice(0, MAX_SHOWN_NAME);
+  return cleaned === "" ? "no method" : cleaned;
 }
 
 function limits(limit: ToolAccessLimit): string {

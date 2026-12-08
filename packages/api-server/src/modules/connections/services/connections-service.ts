@@ -318,6 +318,11 @@ export interface ManagedProviderConnections {
   convertChildConnections(): Promise<ChildConversionResult>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the lock a Connection's grants are written and removed under, so a channel limit cannot be set on a grant that is being taken away, and a Connection with a limit cannot be deleted between the read that found it and the delete. */
+function grantChannelsLockKey(connectionId: string): string {
+  return `connection:grants:${connectionId}`;
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's grant to any Agent carries a Slack channel limit, so deleting the Connection would take that limit away. */
 async function connectionLimitsChannels(
   connectionId: string,
@@ -1679,7 +1684,7 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A new grant may be written with a Slack channel limit, from `channels`. A grant the Agent already holds keeps what it has. Only a person signed in may take away a grant that carries a channel limit, so a key cannot lift a limit by revoking the grant. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A new grant may be written with a Slack channel limit, from `channels`. A grant the Agent already holds keeps what it has. Only a person signed in may take away a grant that carries a channel limit, so a key cannot lift a limit by revoking the grant: that is checked under the Agent's grant lock, `agent:connections:<agentId>`, where the revoke is written. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -1707,18 +1712,6 @@ export function createConnectionsService(deps: {
     const beforeGrants = await deps.repo.listAgentGrants(agentId);
     const before = new Set(beforeGrants.map((g) => g.connectionId));
     const desired = new Set(desiredFrom([...before]));
-    if (
-      !deps.signedIn &&
-      beforeGrants.some(
-        (grant) => !desired.has(grant.connectionId) && grant.channels !== null,
-      )
-    ) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
-      });
-    }
     const scopes = new Map(opts.scopes ?? []);
     const asOwner =
       opts.asOwner && (await deps.parentOf(agentId)) === null
@@ -1792,6 +1785,18 @@ export function createConnectionsService(deps: {
         }
         const currentIds = new Set(current.map((c) => c.connectionId));
         const desiredIds = new Set(deduped);
+        if (
+          !deps.signedIn &&
+          current.some(
+            (held) =>
+              !desiredIds.has(held.connectionId) && held.channels !== null,
+          )
+        )
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
+          });
         const toGrant = deduped.filter((id) => !currentIds.has(id));
         for (const id of toGrant) {
           assertGrantable(ownerById.get(id)!);
@@ -3267,23 +3272,25 @@ export function createConnectionsService(deps: {
     async deleteConnection(id: string): Promise<void> {
       const conn = await deps.repo.get(id, deps.ownerId);
       if (!conn) return;
-      if (
-        !deps.signedIn &&
-        (await connectionLimitsChannels(conn.id, deps.repo))
-      ) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
-        });
-      }
-      if (isDamConnection(conn.templateId) && deps.damKey) {
-        await deps.connectionLock(`dam-key:${id}`, () =>
-          deleteDamConnection(id),
-        );
-        return;
-      }
-      await removeConnection(conn);
+      await deps.connectionLock(grantChannelsLockKey(conn.id), async () => {
+        if (
+          !deps.signedIn &&
+          (await connectionLimitsChannels(conn.id, deps.repo))
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
+          });
+        }
+        if (isDamConnection(conn.templateId) && deps.damKey) {
+          await deps.connectionLock(`dam-key:${id}`, () =>
+            deleteDamConnection(id),
+          );
+          return;
+        }
+        await removeConnection(conn);
+      });
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
@@ -4175,33 +4182,33 @@ export function createConnectionsService(deps: {
           code: "BAD_REQUEST",
           message: "connection is not granted to this agent",
         });
-      const held = (await deps.repo.listAgentGrants(input.agentId)).find(
-        (g) => g.connectionId === conn.id,
-      );
-      if (!held && channels === null) throw notGranted();
-      if (channels !== null && held) await restampBeforeLimiting(conn.id);
-      if (held) {
+      await deps.connectionLock(grantChannelsLockKey(conn.id), async () => {
+        const held = (await deps.repo.listAgentGrants(input.agentId)).find(
+          (g) => g.connectionId === conn.id,
+        );
+        if (!held && channels === null) throw notGranted();
+        if (channels !== null && held) await restampBeforeLimiting(conn.id);
+        if (!held)
+          await applyGrants(input.agentId, (current) => [...current, conn.id], {
+            channels: new Map([[conn.id, channels!]]),
+          });
         if (
           !(await deps.repo.setGrantChannels(conn.id, input.agentId, channels))
         )
           throw notGranted();
-      } else {
-        await applyGrants(input.agentId, (current) => [...current, conn.id], {
-          channels: new Map([[conn.id, channels!]]),
+        securityLog("info", "connection.grant_channels_update", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          result: "success",
+          detail: {
+            templateId: conn.templateId,
+            from: held?.channels?.length ?? null,
+            to: channels === null ? null : channels.length,
+          },
         });
-      }
-      securityLog("info", "connection.grant_channels_update", {
-        category: "authz-list",
-        actor: deps.ownerId,
-        actorKind: "user",
-        agentId: input.agentId,
-        target: conn.id,
-        result: "success",
-        detail: {
-          templateId: conn.templateId,
-          from: held?.channels?.length ?? null,
-          to: channels === null ? null : channels.length,
-        },
       });
     },
 

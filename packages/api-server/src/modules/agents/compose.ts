@@ -483,6 +483,14 @@ export function connectionsParentOf(
   return (agentId) => repo.connectionsParentOf(agentId);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, or null for a root Agent, for the egress gate to hold the child to its ancestors' channel limits.
+export function launchParentOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const repo = createInheritanceRepository(db);
+  return (agentId) => repo.launchParentOf(agentId);
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.
 export function nearestOwnEgress(db: Db): (agentId: string) => Promise<{
   agentId: string;

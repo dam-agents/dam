@@ -22,7 +22,7 @@ The gateway enforces it itself, so it needs no derived credential ([connections]
 
 A **channel limit** narrows a grant in the same way, on a column of its own, so neither a scope change nor a tool access change lifts it.
 It names the Slack channels the Agent may read through a grant of a Slack Account ([connections](connections.md#channel-limit)).
-The gateway holds a child to its ancestors' limits, and only a person signed in sets a limit or takes one away.
+The gateway holds a child to the limits of every Agent it was launched from, and only a person signed in sets a limit or takes one away.
 
 ### At the gateway
 

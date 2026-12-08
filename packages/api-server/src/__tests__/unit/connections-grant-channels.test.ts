@@ -36,6 +36,7 @@ function harness(
     lister?: SlackChannelLister;
     truncated?: boolean;
     templates?: ReturnType<typeof createConnectionTemplateRegistry>;
+    setGrantChannelsFails?: (connectionId: string, agentId: string) => boolean;
   } = {},
 ) {
   return serviceHarness({
@@ -43,6 +44,9 @@ function harness(
     signedIn: opts.signedIn,
     templates: opts.templates ?? templates,
     brandName: "Platform",
+    ...(opts.setGrantChannelsFails
+      ? { setGrantChannelsFails: opts.setGrantChannelsFails }
+      : {}),
     slackChannelLister:
       opts.lister ??
       fakeSlackChannelLister({
@@ -295,6 +299,26 @@ describe("setting the channels of one grant", () => {
       }),
     ).rejects.toThrow(/"missing_scope"/);
     expect(h.grantChannels.get(`${slack.id}|agent-1`)).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: the grant can be written and taken away while the limit is on its way, so the limit is written on its own after the grant and a write that lands on no grant is refused. The owner never reads a limit that was not stored.
+  it("refuses when the limit cannot be written after the grant", async () => {
+    const h = harness({
+      setGrantChannelsFails: (connectionId, agentId) => {
+        h.grants.delete(`${connectionId}|${agentId}`);
+        return true;
+      },
+    });
+    const slack = await connectSlack(h);
+    giveToken(h, slack);
+    await expect(
+      h.svc.setGrantChannels({
+        agentId: "agent-1",
+        connectionId: slack.id,
+        channels: [GENERAL],
+      }),
+    ).rejects.toThrow(/not granted/);
+    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
   });
 
   // TEST_SCENARIO: an Agent that does not hold the Connection has no limit to clear, so clearing one is refused rather than silently granting the Connection without a limit.

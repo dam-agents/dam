@@ -166,7 +166,10 @@ export const connectionsRouter = t.router({
 
   setGrantChannels: onAccount({ permission: "grantScopes:manage" })
     .input(connectionSetGrantChannelsInputSchema)
-    .mutation(({ ctx, input }) => ctx.connections.setGrantChannels(input)),
+    .mutation(async ({ ctx, input }) => {
+      await refuseOnEnvironment(ctx, input.agentId);
+      return ctx.connections.setGrantChannels(input);
+    }),
 
   listSlackChannels: onAccount({ permission: "grantScopes:manage" })
     .input(connectionListSlackChannelsInputSchema)

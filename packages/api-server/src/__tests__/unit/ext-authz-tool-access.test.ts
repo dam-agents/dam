@@ -34,6 +34,10 @@ const OTHER_HOST = "api.example.com";
 const template = {
   toolAccess: { readTools: ["notes_search", "notes_read"] },
   defaultToolMode: "read-only" as const,
+  authKind: "oauth" as const,
+  contributions: [
+    { kind: "mcp-entry" as const, name: "notes", url: `https://${HOST}/mcp` },
+  ],
 };
 
 function grantOf(

@@ -27,7 +27,14 @@ function setup(user: Authenticated) {
     setGrantChannels: vi.fn(async () => {}),
     listSlackChannels: vi.fn(async () => ({ channels: [] })),
   };
-  const ctx = callerContext({ connections }, user);
+  const agents = {
+    get: async (id: string) =>
+      ({
+        id,
+        spec: id === "agent-env" ? { environmentOf: "agent-owning" } : {},
+      }) as never,
+  };
+  const ctx = callerContext({ connections, agents }, user);
   markTermsProven(ctx);
   return { caller: appRouter.createCaller(ctx), connections };
 }
@@ -59,6 +66,15 @@ describe("setting the channels of a grant", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(connections.setGrantChannels).not.toHaveBeenCalled();
     expect(connections.listSlackChannels).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: an Environment holds no connections, so it cannot be limited either: the owner's session is refused before the service is reached, and an ordinary Agent still goes through.
+  it("refuses an Environment", async () => {
+    const { caller, connections } = setup(signedIn());
+    await expect(
+      caller.connections.setGrantChannels({ ...INPUT, agentId: "agent-env" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(connections.setGrantChannels).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: the shape is checked before the service runs: an argument that is no Slack channel id, an unknown field and an empty list are refused, so a limit that names nothing is never written.

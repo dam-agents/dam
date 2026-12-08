@@ -89,12 +89,13 @@ export type ToolAccessGateOutcome =
 export interface ToolAccessGate {
   check(input: ToolAccessGateInput): Promise<ToolAccessGateOutcome>;
   /**
-   * UNIT_BOUNDARY_DESCRIPTION: whether a request an approval released may still go: every Connection it names is still one the Agent holds a grant of, and, when the caller passes the request's own input, the whole check still passes. A channel limit the owner changed while the call waited is then refused, and the refusal of that check is the one the caller reads.
+   * UNIT_BOUNDARY_DESCRIPTION: whether a request an approval released may still go: every Connection it names is still one the Agent holds a grant of, and, when the caller passes the request's own input, the whole check still passes. A channel limit the owner changed while the call waited is then refused, and the refusal of that check is the one the caller reads. A check that now holds the request passes only when the caller says the request's tool call was approved, since no second approval may be filed for a released request.
    */
   stillHeld(input: {
     agentId: string;
     connectionIds: readonly string[];
     input?: ToolAccessGateInput;
+    toolCallApproved?: boolean;
   }): Promise<boolean>;
 }
 
@@ -272,8 +273,7 @@ export function createToolAccessGate(deps: {
           ? [message.method]
           : [],
       );
-      const [firstMethod] = refusedMethods;
-      if (firstMethod)
+      if (refusedMethods.length > 0)
         return refuse(
           input,
           limit,
@@ -351,7 +351,11 @@ export function createToolAccessGate(deps: {
       return {
         kind: "pass",
         connectionIds: [
-          ...new Set(ruled.map((call) => call.connection.connectionId)),
+          ...new Set(
+            ruled
+              .map((call) => call.connection.connectionId)
+              .filter((id) => limits.granted(id)),
+          ),
         ],
       };
     if (request.batch)
@@ -375,7 +379,12 @@ export function createToolAccessGate(deps: {
   }
 
   return {
-    async stillHeld({ agentId, connectionIds, input }) {
+    async stillHeld({
+      agentId,
+      connectionIds,
+      input,
+      toolCallApproved = false,
+    }) {
       if (connectionIds.length > 0) {
         const limits = await deps.connections.forAgent(agentId);
         if (!connectionIds.every((id) => limits.granted(id))) return false;
@@ -383,6 +392,7 @@ export function createToolAccessGate(deps: {
       if (input) {
         const outcome = await check(input);
         if (outcome.kind === "refuse") return false;
+        if (outcome.kind === "hold" && !toolCallApproved) return false;
       }
       return true;
     },

@@ -98,6 +98,7 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  launchParentOf,
   nearestOwnEgress,
   childEgressGrants,
   ownEgressAgentIds,
@@ -2615,7 +2616,7 @@ export async function bootstrap() {
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
-      connectionsParentOf(db),
+      launchParentOf(db),
     ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,

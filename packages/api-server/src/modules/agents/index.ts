@@ -8,6 +8,7 @@ export {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  launchParentOf,
   nearestOwnEgress,
   inheritanceOf,
   ownEgressAgentIds,

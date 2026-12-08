@@ -16,7 +16,7 @@ The grant produces **Contributions**, which the platform delivers to the agent's
 ### Templates
 
 A premade template, such as GitHub, Anthropic or Figma MCP, ships full defaults: the sign-in flow, hosts, scopes and Contributions.
-A custom template ships the shape, and the user fills in the service.
+A custom template ships the shape, and the user fills it in.
 A template may group into a **Connection Family**, such as `github`, which the catalog shows as one page with several methods.
 A [starter kit](starter-kits.md) names a family when it accepts any method of a provider.
 A template may also ask for config inputs at connect time, which become extra env Contributions.
@@ -24,7 +24,7 @@ A template may also ask for config inputs at connect time, which become extra en
 ### Connections and their credentials
 
 Every Connection has an owner, a template, a name, its inputs, a credential and Contributions.
-A Connection made in an Agent's settings is granted to that Agent as it is made.
+A Connection made in an Agent's settings is granted to it as it is made.
 The credential takes one of six modes: OAuth, client credentials, GitHub App, header, SigV4 key pair, or none.
 Credentials are checked by use before storage where the service allows it; minting modes and storage key pairs fail at once.
 GitHub, Kubernetes and model provider tokens are tried against their service, which names the account.
@@ -35,11 +35,11 @@ A stored credential can be **rotated in place**.
 Identity, Contributions and every grant stay, and the gateway reads the new value without a restart.
 Signing in again on the same Connection renews an OAuth credential.
 A permanent credential rejection marks the Connection **expired** until a new credential arrives; a retryable or unrecognized refusal backs off.
-A Connection that acts as a person records **whose account** it uses, asked from the provider.
+A Connection that acts as a person records **whose account** it uses.
 
 A secret can also be typed on a **secret-entry page**.
 The client receives a short-lived single-use link, and the page runs as that user.
-The page shows every host the secret goes to before the user types it.
+The page shows every host the secret goes to.
 An agent can ask for this page through its platform MCP server, as its owner.
 Its request reaches only hosts its template presets, and grants the Connection to that agent.
 An agent never starts an OAuth sign-in.
@@ -69,7 +69,7 @@ The other kinds go over the runtime channel as part of the agent's desired state
 A grant change reaches the agent without a restart.
 Removing a Connection takes it from every Agent it is granted to.
 
-Every agent gets built-in Contributions for the platform MCP entry and its display name.
+Every agent gets Contributions for the platform MCP entry and its display name.
 Agents holding shared knowledge bases get one MCP entry covering them ([knowledge-bases](knowledge-bases.md)).
 
 ### Addressing a Connection
@@ -79,7 +79,7 @@ The host alone does not say which one a request means, so each Connection has an
 The address is either a path prefix on the real host or the Connection's **token placeholder**, `platform:conn:<id>`.
 Every placeholder the platform hands an agent is that value, so a client that sends it names the Connection.
 The gateway strips the address or replaces the placeholder with the real credential, so the upstream sees an ordinary request.
-Adding a second Connection never changes the address of the first.
+A second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
 Every gateway adds a credential only to a request that names its Connection, whatever the setting says; injectors leave every other request alone.
@@ -122,10 +122,10 @@ A custom MCP server with no auth has no Secret, so every tool passes.
 ### Channel limit
 
 An owner may limit a grant of a Slack Account to some **Slack channels**, by their ids.
-The limit is its own column, so a tool mode or tool access change never lifts it.
-The gateway gives a channel read the grant's rule only for one of those ids, and refuses every other tool call.
+It is its own column, so no tool mode or tool access change lifts it.
+Every request to that host is held to it: a channel read gets the grant's rule only for one of those ids, and any other tool call is refused.
 It sends only `initialize`, `ping`, `tools/list`, `tools/call` and notifications, and refuses every other method.
-The gateway holds a child to its ancestors' limits, and only a person signed in sets or clears one.
+The gateway holds a child to its launch chain's limits, and only a person signed in sets or clears one.
 
 ## Guarantees
 
@@ -143,7 +143,7 @@ The gateway holds a child to its ancestors' limits, and only a person signed in 
 - Setup and tool-listing requests refuse redirects.
 - Connection setup rejects embedded credentials in MCP URLs, host inputs and discovered OAuth endpoints.
 - Connection setup reaches private or cluster addresses, including private S3 and GitHub Enterprise hosts, only when `connections.outbound.allowPrivateTargets` is on.
-  Catalog, price and balance refreshes follow the same switch.
+  Catalog, price and balance refreshes follow it too.
 - A provider key check whose host resolves to a refused range reports unverified and still allows saving.
 - A failed OAuth callback says fixed text and a recognized code, never the provider's words.
 

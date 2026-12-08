@@ -159,6 +159,7 @@ export function serviceHarness(opts: {
   slackChannelLister?: SlackChannelLister;
   insert?: (row: Connection) => Promise<void>;
   grantSetFails?: (connectionId: string) => boolean;
+  setGrantChannelsFails?: (connectionId: string, agentId: string) => boolean;
   fanOutApply?: (
     agentId: string,
     ownedSourceIds: ReadonlySet<string>,
@@ -280,6 +281,7 @@ export function serviceHarness(opts: {
         return true;
       },
       setGrantChannels: async (c, a, channels) => {
+        if (opts.setGrantChannelsFails?.(c, a)) return false;
         if (!grants.has(grantKey(c, a))) return false;
         grantChannels.set(grantKey(c, a), channels);
         return true;

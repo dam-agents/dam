@@ -222,6 +222,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       };
       const released = new Set<string>();
+      let toolCallApproved = false;
       const unheldAfterWait = async (verdict: ExtAuthzDecision) =>
         verdict === "allow" &&
         !(await deps.toolAccess.stillHeld({
@@ -233,6 +234,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             ]),
           ],
           input: toolAccessInput,
+          toolCallApproved,
         }));
       const dotSegmentDeny = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
@@ -307,6 +309,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
                     agentId,
                     connectionIds: [connectionId],
                     input: toolAccessInput,
+                    toolCallApproved,
                   }),
               }
             : {}),
@@ -330,7 +333,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       if (tools.kind === "pass")
         for (const id of tools.connectionIds) released.add(id);
-      let toolCallApproved = false;
       if (tools.kind === "hold") {
         if (hasDotSegment(path)) return dotSegmentDeny();
         const held = await toolCallHold.hold({
@@ -350,6 +352,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
                 ]),
               ],
               input: toolAccessInput,
+              toolCallApproved: true,
             }),
         });
         if (held.kind !== "allow")
@@ -373,6 +376,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           agentId,
           connectionIds: [...released],
           input: toolAccessInput,
+          toolCallApproved,
         }));
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {
