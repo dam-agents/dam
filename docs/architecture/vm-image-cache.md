@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 A machine reaches only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
@@ -92,10 +92,11 @@ A tree a runner boots with the service unreachable stays in one owner.
 
 ### Moving the directory
 
-An upgrade that moves the cache directory reaches each runner only when it rolls, which can wait a day for a busy owner ([vm-runner-upgrades](vm-runner-upgrades.md)).
+A runner sees a moved cache directory only when its next pod starts ([vm-runner-upgrades](vm-runner-upgrades.md)).
 So the move takes two deploys.
-The first sets `imageCache.legacyPath` to the old directory, which runs a second service over it for runners not yet rolled.
-The second, once every runner has rolled, removes the key.
+The first sets `imageCache.legacyPath`, which serves the old directory to runners not yet rolled.
+The second removes it once every runner has rolled.
+A machine whose tree the new directory lacks resolves its image again when it wakes.
 
 ### Staged images
 

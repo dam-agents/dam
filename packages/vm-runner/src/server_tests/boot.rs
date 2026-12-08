@@ -400,6 +400,10 @@ async fn a_wake_fails_clearly_when_its_entry_lost_its_record() {
         woken.message.contains("launch record"),
         "the wake did not name the record its entry lost: {woken:?}"
     );
+    assert!(
+        woken.message.contains("pinned to a different digest"),
+        "the wake did not say what to do about the entry it cannot boot: {woken:?}"
+    );
     assert_eq!(
         h.crane_log("digest") + h.crane_log("export"),
         0,

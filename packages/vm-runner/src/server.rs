@@ -1798,7 +1798,7 @@ impl Server {
                     }
                     Ok(None) => {
                         return Err(crate::fetch::unusable(format!(
-                            "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
+                            "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried; to recover, select an image pinned to a different digest. Do not remove this shared cache entry while any VM may be using it.",
                             entry_dir.join(ROOTFS_DIR).display()
                         )));
                     }
@@ -1884,7 +1884,7 @@ impl Server {
                     match self.runtime.image_tree(id)? {
                         Some(ImageTree::Incomplete { tree, .. }) => {
                             return Err(crate::fetch::unusable(format!(
-                                "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
+                                "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried; to recover, select an image pinned to a different digest. Do not remove this shared cache entry while any VM may be using it.",
                                 tree.display()
                             )));
                         }
