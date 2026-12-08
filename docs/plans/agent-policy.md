@@ -14,8 +14,8 @@ And a policy can only restrict: a company that wants testers to be able to do so
 - **Agent policy:** each Agent has a policy of its own, written by its owner in plain language in the Agent's settings.
   Sentry splits it into rules for that Agent alone, as it splits the company policy, and enforces them the same way.
 - **Policies grant and restrict:** a policy sentence either grants an operation to people with a role ("Developers and testers may label issues"), or restricts it to them ("Only testers close an issue").
-- **Precedence:** company policy, then agent policy, then the Agent's description.
-  A higher source wins where two disagree.
+- **Precedence:** both policies win over the Agent's description.
+  Between the two policies, a restriction always beats a grant: an agent policy can make the company policy stricter for its Agent, but never looser.
 - **Editing:** the owner may change any rule that came from the description, in any direction.
   Where a policy decides, the owner may only choose something at least as strict as the policy's outcome.
 
@@ -27,7 +27,8 @@ And a policy can only restrict: a company that wants testers to be able to do so
 4. As an owner, I want my Agent's policy to grant an operation to people with a role, so that testers can do something the description leaves out.
 5. As an owner, I want my Agent's policy to restrict an operation to people with a role, so that only testers can use this Agent, or close from it.
 6. As an owner, I want my Agent's policy to hold data rules for this Agent, so that I can keep personal data from leaving through it.
-7. As an Operator, I want the company policy to win over every Agent's policy where they disagree, so that the company's rules hold everywhere.
+7. As an Operator, I want no Agent's policy to loosen a restriction of the company policy, so that the company's restrictions hold everywhere.
+15. As an owner, I want my Agent's policy to restrict what the company policy grants, for my Agent only, so that I can tighten my Agent below the company's grants.
 8. As an owner, I want a policy to win over the description where they disagree, so that a policy can open or close what the description implies.
 9. As an owner, I want to make a rule a policy decides stricter, but never looser, so that I can tighten my Agent without undoing a policy.
 10. As an owner, I want the tool access screen to grey out the modes a policy doesn't let me choose, with the reason, so that I see why.
@@ -47,22 +48,26 @@ And a policy can only restrict: a company that wants testers to be able to do so
 
 - **The decision, for each operation of a call:**
   1. The base: the owner's rule, else the description's, else the group's Default.
-  2. The agent policy: its grants open, its restricts refuse.
-  3. The company policy, the same way, on top, so it wins over the agent policy.
+  2. Every grant, from the agent policy and the company policy, opens the operation for a person who holds one of its roles.
+  3. Every restrict, from either policy, refuses it for a person who holds none of its roles.
+     So a company restrict binds every Agent, and an Agent's restrict narrows even the company's grants: between the policies, restrict beats grant.
   4. The owner's own rule, where it is stricter than the result, still stands: a policy grant never loosens what the owner chose.
   5. With several people behind the call, a grant applies only if every person holds one of its roles, and a restrict refuses if anyone lacks them.
      Nobody at all gets no grant and every restrict.
-  - The strictest outcome over the call's operations decides it, as today.
-  - Ask always, Ask once and remembered answers apply where the outcome is an ask.
+
+- The strictest outcome over the call's operations decides it, as today.
+
+- Ask always, Ask once and remembered answers apply where the outcome is an ask.
 
 - **Examples (prototype of the agreed model):**
 
-  | Case | Outcome |
-  | --- | --- |
-  | qa-signoff `issue_write` label: the description blocks it, the company grants it to developers and testers | allowed for them |
-  | issue-workbench `issue_write` close: the description blocks it, the company restricts it to testers | still blocked; a restrict never grants |
-  | Agent policy grants close to developers; company restricts close to testers | a developer is refused: the company wins |
-  | The owner blocks close; the company grants testers close | blocked: the owner's stricter choice stands |
+  | Case                                                                                                       | Outcome                                                      |
+  | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+  | qa-signoff `issue_write` label: the description blocks it, the company grants it to developers and testers | allowed for them                                             |
+  | issue-workbench `issue_write` close: the description blocks it, the company restricts it to testers        | still blocked; a restrict never grants                       |
+  | Agent policy grants close to developers; company restricts close to testers                                | a developer is refused: a company restrict can't be loosened |
+  | Company grants label to developers and testers; qa-signoff's policy restricts label to testers             | a developer is refused on qa-signoff only                    |
+  | The owner blocks close; the company grants testers close                                                   | blocked: the owner's stricter choice stands                  |
 
 - **The agent policy** is stored per Agent with versions, like the company policy, and written only by the Agent's owner, in the Agent's General settings under its description.
   Saving a version replaces that Agent's policy rules once Sentry has split it.
