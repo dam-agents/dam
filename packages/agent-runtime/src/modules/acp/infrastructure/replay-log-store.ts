@@ -51,7 +51,10 @@ export interface ReplayReadLimits {
  * served, and a file reopened to append is first cut back to its last whole
  * line, so a write a crash cut off is never glued to the next one. A file whose
  * header does not parse, or whose version is unknown, reads as absent. A remove, or a failed write, stops all writes to the file
- * until the session's file is started again. A file resumed after the session
+ * until the session's file is started again. A line written to a file that was
+ * closed and not reopened counts as a failed write, never as a skipped one, so
+ * the file is dropped and logged rather than silently left behind its session.
+ * A file resumed after the session
  * was read from it must still be that file, with the epoch the read saw:
  * one gone or started over meanwhile is dropped, since appending to it would
  * leave a file that holds only part of the history.
@@ -165,7 +168,9 @@ export function createReplayLogStore(opts: {
     state.queuedBytes += bytes;
     void enqueue(sessionId, state, async () => {
       try {
-        if (!state.writable || !state.handle) return;
+        if (!state.writable) return;
+        if (!state.handle)
+          throw new Error("its file was closed while lines were still written");
         const at = state.size;
         await state.handle.write(data);
         let position = at;

@@ -214,7 +214,10 @@ function withPlatformMeta(
  * never given one here. With a files store, every logged line, its inline bytes
  * included, also goes to the session's replay log, which starts over
  * under the log's generation whenever the log is (re)built, since a fill
- * replays the whole history again.
+ * replays the whole history again. Every harness lease has a transcript of its
+ * own over the one store the runtime shares, so a transcript closes only the
+ * files of the sessions it holds: a lease that forgets a session it never held,
+ * or tears down, leaves another lease's files writing.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
@@ -575,10 +578,10 @@ export function createSessionTranscript(
     },
 
     forget(sessionId) {
-      sessionLogs.delete(sessionId);
+      const held = sessionLogs.delete(sessionId);
       pendingSources.delete(sessionId);
       for (const cursors of channelCursors.values()) cursors.delete(sessionId);
-      void deps.files?.close(sessionId);
+      if (held) void deps.files?.close(sessionId);
     },
 
     discard(sessionId) {
@@ -597,10 +600,11 @@ export function createSessionTranscript(
     },
 
     clear() {
+      const held = [...sessionLogs.keys()];
       sessionLogs.clear();
       pendingSources.clear();
       channelCursors.clear();
-      void deps.files?.closeAll();
+      for (const sessionId of held) void deps.files?.close(sessionId);
     },
   };
 }
