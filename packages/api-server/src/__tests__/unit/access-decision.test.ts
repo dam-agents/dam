@@ -73,8 +73,6 @@ const agentKey = (
   principal: { kind: "agent", id, account: ada },
   credential: { kind: "agentKey", id: `${id}-key`, scopes },
 });
-const FULL_AGENT_KEY = { itself: ROLES.agent, subAgents: ROLES.parentAgent };
-
 const SITUATIONS: Record<string, [Authenticated, Resource]> = {
   "Ada, signed in, on her Agent": [signedIn(user("ada")), builder],
   "Ada's key with every scope a key may hold, on her Agent": [
@@ -93,24 +91,20 @@ const SITUATIONS: Record<string, [Authenticated, Resource]> = {
     agentKey("builder", PLATFORM_AGENT_KEY_SCOPES),
     builder,
   ],
-  "the Agent's key with all its roles allow, on itself": [
-    agentKey("builder", FULL_AGENT_KEY),
-    builder,
-  ],
-  "the Agent's key with all its roles allow, on its sub-agent": [
-    agentKey("builder", FULL_AGENT_KEY),
+  "the Agent's platform-issued key, on its sub-agent": [
+    agentKey("builder", PLATFORM_AGENT_KEY_SCOPES),
     tester,
   ],
   "a sub-agent's key with all its roles allow, on its parent": [
-    agentKey("tester", FULL_AGENT_KEY),
+    agentKey("tester", PLATFORM_AGENT_KEY_SCOPES),
     builder,
   ],
   "the Agent's key with all its roles allow, on another Agent of the account": [
-    agentKey("builder", FULL_AGENT_KEY),
+    agentKey("builder", PLATFORM_AGENT_KEY_SCOPES),
     scratch,
   ],
   "the Agent's key with all its roles allow, on an Agent of another account with the same id and itself as parent":
-    [agentKey("builder", FULL_AGENT_KEY), kimsBuilder],
+    [agentKey("builder", PLATFORM_AGENT_KEY_SCOPES), kimsBuilder],
   "Kim, signed in, with no relation to the Agent": [
     signedIn(user("kim")),
     builder,
@@ -121,7 +115,7 @@ const SITUATIONS: Record<string, [Authenticated, Resource]> = {
     ada,
   ],
   "the Agent's key with all its roles allow, on its account": [
-    agentKey("builder", FULL_AGENT_KEY),
+    agentKey("builder", PLATFORM_AGENT_KEY_SCOPES),
     ada,
   ],
   "Kim, signed in, a platform operator, on the install": [
@@ -238,7 +232,7 @@ describe("the access decision", () => {
     });
     expect(
       authorize(
-        agentKey("builder", PLATFORM_AGENT_KEY_SCOPES),
+        agentKey("builder", { itself: ["agents:read"], subAgents: [] }),
         "artifacts:manage",
         builder,
       ),
@@ -247,13 +241,12 @@ describe("the access decision", () => {
 });
 
 describe("the roles", () => {
-  // TEST_SCENARIO: the owner includes everything an editor does, an editor everything an Agent may ever do on itself, and that everything the key the platform issues to an Agent allows; that key allows nothing on sub-agents.
+  // TEST_SCENARIO: the owner includes everything an editor does, and an editor everything an Agent may ever do on itself; the key the platform issues to an Agent holds exactly its two roles, the same lists, so a role that grows grows the key.
   it("hold the ladder owner, editor, Agent, platform-issued Agent key", () => {
     for (const p of ROLES.editor) expect(grants(ROLES.owner, p), p).toBe(true);
     for (const p of ROLES.agent) expect(grants(ROLES.editor, p), p).toBe(true);
-    for (const p of PLATFORM_AGENT_KEY_SCOPES.itself)
-      expect(grants(ROLES.agent, p), p).toBe(true);
-    expect(PLATFORM_AGENT_KEY_SCOPES.subAgents).toEqual([]);
+    expect(PLATFORM_AGENT_KEY_SCOPES.itself).toBe(ROLES.agent);
+    expect(PLATFORM_AGENT_KEY_SCOPES.subAgents).toBe(ROLES.parentAgent);
   });
 
   // TEST_SCENARIO: the changes an editor may make are exactly working with the Agent: talking to it, its files, starting and stopping it, answering and stopping its sub-agents, its work, and leaving it. Everything that changes what the Agent holds or who reaches it is the owner's: a new one fails here until a person has decided it is not.
@@ -330,14 +323,13 @@ describe("the roles", () => {
 });
 
 describe("the scopes a key is made with", () => {
-  // TEST_SCENARIO: a user's key and an Agent's key are refused a scope only a person signed in uses, and an Agent's key a scope its role there never includes, each with the sentence a person reads; the platform-issued key and a key naming the whole ceiling are accepted.
+  // TEST_SCENARIO: a user's key and an Agent's key are refused a scope only a person signed in uses, and an Agent's key a scope its role there never includes, each with the sentence a person reads; the platform-issued key, which names the whole ceiling, is accepted.
   it("are refused outside what the key's kind may hold", () => {
     expect(refuseUserKeyScopes(KEY_PERMISSIONS)).toBeNull();
     expect(
       keyScopeRefusalMessage(refuseUserKeyScopes(["apiKeys:manage"])!),
     ).toBe('Only a person signed in may use "apiKeys:manage"');
     expect(refuseAgentKeyScopes(PLATFORM_AGENT_KEY_SCOPES)).toBeNull();
-    expect(refuseAgentKeyScopes(FULL_AGENT_KEY)).toBeNull();
     expect(
       refuseAgentKeyScopes({ itself: ["artifacts:read"], subAgents: [] }),
     ).toBeNull();

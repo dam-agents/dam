@@ -104,10 +104,18 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   admin: ["install:manage"],
 };
 
-/* UNIT_BOUNDARY_DESCRIPTION: what the key the platform issues to every Agent allows: on itself, reading it and managing its schedules; nothing on its sub-agents. An Agent Editor holds all of it and more on a Shared Agent, so a person the owner lets help never holds less than the Agent does. */
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What the key the platform issues to every Agent
+ * holds until its owner narrows the Agent's grant of the platform's
+ * Connection: everything its roles give, `agent` on itself and `parentAgent`
+ * on its sub-agents. These are the roles' own lists, not a copy, so a
+ * permission added to a role reaches every such key at once. An Agent Editor
+ * holds all of `agent` and more, so a person the owner lets help never holds
+ * less than the Agent does.
+ */
 export const PLATFORM_AGENT_KEY_SCOPES = {
-  itself: ["agents:read", "schedules:manage"],
-  subAgents: [],
+  itself: ROLES.agent,
+  subAgents: ROLES.parentAgent,
 } as const satisfies {
   itself: readonly Permission[];
   subAgents: readonly Permission[];
