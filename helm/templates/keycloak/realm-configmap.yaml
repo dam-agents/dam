@@ -34,6 +34,18 @@
     {{- end }}
   {{- end }}
 {{- end }}
+{{- $realmRolesJson := ternary (toRawJson $realmRoles) "" (not (empty $realmRoles)) }}
+{{- $realmGroupsJson := ternary (toRawJson $realmGroups) "" (not (empty $realmGroups)) }}
+{{- $userRealmRolesJson := ternary (toRawJson $userRealmRoles) "" (not (empty $userRealmRoles)) }}
+{{- /* toRawJson leaves DEL (U+007F) and C1 controls (U+0080–U+009F, incl. NEL)
+       unescaped, which JSON allows but YAML forbids inside literal block scalars. */}}
+{{- range $cp := untilStep 127 160 1 }}
+  {{- $raw := printf "%c" $cp }}
+  {{- $esc := printf "\\u%04x" $cp }}
+  {{- $realmRolesJson = replace $raw $esc $realmRolesJson }}
+  {{- $realmGroupsJson = replace $raw $esc $realmGroupsJson }}
+  {{- $userRealmRolesJson = replace $raw $esc $userRealmRolesJson }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -257,13 +269,13 @@ data:
         ]
       },
       {{- end }}
-      {{- if $realmRoles }}
+      {{- if $realmRolesJson }}
       "roles": {
-        "realm": {{ toRawJson $realmRoles }}
+        "realm": {{ $realmRolesJson }}
       },
       {{- end }}
-      {{- if $realmGroups }}
-      "groups": {{ toRawJson $realmGroups }},
+      {{- if $realmGroupsJson }}
+      "groups": {{ $realmGroupsJson }},
       {{- end }}
       "users": [
         {{- if .Values.keycloak.testUser.enabled }}
@@ -281,8 +293,8 @@ data:
               "temporary": false
             }
           ]
-          {{- if $userRealmRoles }}
-          ,"realmRoles": {{ toRawJson $userRealmRoles }}
+          {{- if $userRealmRolesJson }}
+          ,"realmRoles": {{ $userRealmRolesJson }}
           {{- end }}
           {{- if $devGroups }}
           ,"groups": {{ toRawJson $devGroups }}
@@ -317,8 +329,8 @@ data:
               "temporary": false
             }
           ]
-          {{- if $userRealmRoles }}
-          ,"realmRoles": {{ toRawJson $userRealmRoles }}
+          {{- if $userRealmRolesJson }}
+          ,"realmRoles": {{ $userRealmRolesJson }}
           {{- end }}
           {{- if $groups }}
           ,"groups": {{ toRawJson $groups }}
