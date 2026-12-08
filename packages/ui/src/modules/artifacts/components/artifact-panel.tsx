@@ -17,9 +17,9 @@ import { useArtifactSessionPrompt } from "../hooks/use-artifact-session-prompt.j
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import {
+  canSendArtifactChatPrompt,
   canStartArtifactSession,
   canUseArtifactAgentApi,
-  canSendArtifactChatPrompt,
 } from "../lib/artifact-bridge.js";
 import { isEditableArtifact } from "../lib/editable.js";
 import { isRenderedKind } from "../lib/kinds.js";

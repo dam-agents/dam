@@ -6,9 +6,9 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  canSendArtifactChatPrompt,
   canStartArtifactSession,
   canUseArtifactAgentApi,
-  canSendArtifactChatPrompt,
 } from "../../modules/artifacts/lib/artifact-bridge.js";
 import { readArtifactPrompt } from "../../modules/artifacts/lib/artifact-prompt.js";
 
