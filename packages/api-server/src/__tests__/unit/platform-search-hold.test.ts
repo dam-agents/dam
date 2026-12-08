@@ -1,6 +1,7 @@
 // TEST_OVERVIEW: the decision about a call of the platform's own search tool. It is the web search decision of the gateway in a tool's shape: the agent's web search rule answers without asking, an open child with no rule is refused, a scheduled run and a channel turn nobody attends are refused at once, and anything else waits as a web search approval marked as a platform search. A tool call cannot wait as long as an approval stays open, so the wait stops at its cap with "waiting" and leaves the approval open; a call with the same query joins it, and an approve once the owner gives after the call returned lets exactly one later call through, until the approval's expiry, and a deny once given then refuses the next call without asking again. The security log names the decision and never the query.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlatformSearchHold } from "../../modules/approvals/services/platform-search-hold.js";
+import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
 import * as securityLogModule from "../../core/security-log.js";
 import {
   makeFakeApprovalsBus,
@@ -40,6 +41,7 @@ function world(options: WorldOptions = {}) {
     allowOnceOutlivesClient: async () => options.outlivesClient === true,
     rules: { verdictOf: async () => options.rule ?? null },
     sessions: { isScheduled: async () => options.scheduled === true },
+    inspector: createPatternQueryInspector(),
   });
   const identity = options.identity ?? {
     ownerSub: "user-1",

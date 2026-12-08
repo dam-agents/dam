@@ -229,6 +229,8 @@ export function useApprovalActions(
     },
   ];
 
+  const flaggedSearch =
+    row.payload.kind === "web_search" && row.payload.flagged !== undefined;
   const webSearchActions: ApprovalAction[] = [
     {
       id: "allow-once",
@@ -237,7 +239,9 @@ export function useApprovalActions(
       danger: false,
       disabled: inflight || allowOnceDisabled,
       tooltip: allowOnceDisabled
-        ? "The search already failed; pick Always allow to let later searches through"
+        ? flaggedSearch
+          ? "The search already failed; the next one asks again"
+          : "The search already failed; pick Always allow to let later searches through"
         : "Allow this search only — the next one asks again",
       resolvedLabel: "Allowed",
       run: () => direct(() => each(approveOnce.mutateAsync)),
@@ -249,7 +253,7 @@ export function useApprovalActions(
       danger: false,
       disabled: inflight,
       tooltip:
-        "Every later web search of this agent goes ahead without asking, whatever the query. Change it under Web search in Network settings.",
+        "Every later web search of this agent goes ahead without asking, except a query that looks like it holds personal data or a secret. Change it under Web search in Network settings.",
       resolvedLabel: "Always allowed",
       run: () => direct(() => each(approvePermanent.mutateAsync)),
     },
@@ -412,7 +416,13 @@ export function useApprovalActions(
     .with("egress_proposal", () =>
       childRequest ? childRequestActions : proposalActions,
     )
-    .with("web_search", () => webSearchActions)
+    .with("web_search", () =>
+      flaggedSearch
+        ? webSearchActions.filter(
+            (action) => action.id === "allow-once" || action.id === "dismiss",
+          )
+        : webSearchActions,
+    )
     .with("mcp_tool_call", () => mcpToolCallActions)
     .with("slack_post", () => slackPostActions)
     .with("ext_authz", "acp_native", () => egressActions)
@@ -432,13 +442,15 @@ export function useApprovalActions(
     expiredNote:
       row.status === "expired" && row.type === "ext_authz"
         ? "The original request already failed. Always allow writes a rule that future retries match."
-        : row.status === "expired" && row.type === "web_search"
-          ? "The search already failed. Always allow lets the agent's later searches through."
-          : row.status === "expired" && row.type === "mcp_tool_call"
-            ? "The hold ended and the call was refused. The agent's next call asks again."
-            : row.status === "expired" && row.type === "slack_post"
-              ? "Nobody answered in time, so the message was not posted."
-              : null,
+        : row.status === "expired" && flaggedSearch
+          ? "The search already failed. The agent's next search with this query asks again."
+          : row.status === "expired" && row.type === "web_search"
+            ? "The search already failed. Always allow lets the agent's later searches through."
+            : row.status === "expired" && row.type === "mcp_tool_call"
+              ? "The hold ended and the call was refused. The agent's next call asks again."
+              : row.status === "expired" && row.type === "slack_post"
+                ? "Nobody answered in time, so the message was not posted."
+                : null,
     openSettings: () => openAgentSettings(row.agentId, "network"),
   };
 }
