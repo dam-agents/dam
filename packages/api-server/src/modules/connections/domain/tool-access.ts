@@ -300,6 +300,15 @@ export async function ancestorLimitedGrants(
   return inherited;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection injects a credential on a host, so a request the gateway sends there carries that Connection's credential even when it reads no MCP server, as a header-only Connection on the Slack host does. */
+function addressesHost(connection: Connection, host: string): boolean {
+  return connection.contributions.some(
+    (contribution) =>
+      contribution.kind === "egress-inject" &&
+      contribution.host.toLowerCase().split(":")[0] === host,
+  );
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the MCP host a Template names, for a channel-limited grant whose stored Connection cannot be read for its own server. Null when the Template names none. */
 function templateMcpHost(
   template: ToolAccessTemplate | null | undefined,
@@ -390,12 +399,24 @@ export function toolAccessFor(
     ]),
   ];
   const namedAny = granted.find(
-    (grant) => !grant.inherited && grant.connection.id === request.connectionId,
+    (grant) =>
+      !grant.inherited &&
+      grant.connection.id === request.connectionId &&
+      addressesHost(grant.connection, request.host),
   );
-  const ownConnection =
+  const namedConnection =
     named?.connection ??
-    (namedAny ? limitingConnectionOf(namedAny.connection) : undefined) ??
-    ownOnHost[0]?.connection;
+    (namedAny ? limitingConnectionOf(namedAny.connection) : undefined);
+  const ownConnection = namedConnection ?? ownOnHost[0]?.connection;
+  /* UNIT_BOUNDARY_DESCRIPTION: which Connection an allowed or asked call is attributed to: the one the request addressed when the Agent holds it, since its gateway adds that Connection's credential and a hold must be filed and keyed for it; else an ancestor's rule goes to the Agent's own grant on the host, and any other rule to the grant that gave it. A block always names the grant that blocked. */
+  const attributed = (
+    rule: ToolRule,
+    grant: GrantOnHost,
+  ): LimitingConnection =>
+    rule === "block"
+      ? grant.connection
+      : (namedConnection ??
+        (grant.inherited && ownConnection ? ownConnection : grant.connection));
   const limiting = subjects.filter(limitsCalls);
   const shown = shownGrant(limiting);
   if (!shown) return null;
@@ -407,11 +428,7 @@ export function toolAccessFor(
         rule: ToolRule;
         connection: LimitingConnection;
         channelLimit?: true;
-      } = {
-        rule: "allow",
-        connection:
-          shown.inherited && ownConnection ? ownConnection : shown.connection,
-      };
+      } = { rule: "allow", connection: attributed("allow", shown) };
       for (const grant of subjects) {
         const decided =
           grant.channels !== null
@@ -420,10 +437,7 @@ export function toolAccessFor(
         if (STRICTNESS[decided.rule] > STRICTNESS[strictest.rule])
           strictest = {
             rule: decided.rule,
-            connection:
-              grant.inherited && ownConnection && decided.rule !== "block"
-                ? ownConnection
-                : grant.connection,
+            connection: attributed(decided.rule, grant),
             ...(decided.channelLimit ? { channelLimit: true as const } : {}),
           };
       }

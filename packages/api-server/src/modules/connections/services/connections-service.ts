@@ -318,26 +318,6 @@ export interface ManagedProviderConnections {
   convertChildConnections(): Promise<ChildConversionResult>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the lock a Connection's grants are written and removed under, so a channel limit cannot be set on a grant that is being taken away, and a Connection with a limit cannot be deleted between the read that found it and the delete. */
-function grantChannelsLockKey(connectionId: string): string {
-  return `connection:grants:${connectionId}`;
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's grant to any Agent carries a Slack channel limit, so deleting the Connection would take that limit away. */
-async function connectionLimitsChannels(
-  connectionId: string,
-  repo: ConnectionsRepository,
-): Promise<boolean> {
-  const agents = await repo.listAgentsForConnection(connectionId);
-  for (const agentId of agents) {
-    const grant = (await repo.listAgentGrants(agentId)).find(
-      (held) => held.connectionId === connectionId,
-    );
-    if (grant && grant.channels !== null) return true;
-  }
-  return false;
-}
-
 export function createConnectionsService(deps: {
   ownerId: string;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they may take away a grant or a Connection that limits the Slack channels an agent reads, so no key, and so no Agent, lifts a limit by another route. */
@@ -1684,6 +1664,185 @@ export function createConnectionsService(deps: {
     return initial;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: writes one set of an Agent's grants under the caller's `agent:connections:<agentId>` lock, and answers the Connections it granted. It is the part of `applyGrants` that must not take a lock of its own, so a caller that already holds that lock, such as `setGrantChannels`, writes through it rather than nesting. */
+  async function writeGrantSet(input: {
+    agentId: string;
+    desiredFrom: (current: string[]) => string[];
+    scopes: ReadonlyMap<string, GrantScope>;
+    asOwner: ReadonlySet<string> | undefined;
+    issued: ReadonlyMap<string, string>;
+    touched: Set<string>;
+    starting: Map<string, GrantToolAccess | null>;
+    channels: ReadonlyMap<string, readonly string[]> | undefined;
+  }): Promise<string[]> {
+    const staleSet = () =>
+      new TRPCError({
+        code: "CONFLICT",
+        message:
+          "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.",
+      });
+    const current = await deps.repo.listAgentGrants(input.agentId);
+    const ownerRows = await deps.repo.listByOwner(deps.ownerId);
+    const ownerById = new Map(ownerRows.map((c) => [c.id, c]));
+    const scopedGrants = new Set(
+      current.filter((g) => g.derivedKey !== null).map((g) => g.connectionId),
+    );
+    const deduped = Array.from(
+      new Set(input.desiredFrom(current.map((c) => c.connectionId))),
+    );
+    for (const id of deduped) {
+      if (!ownerById.has(id)) {
+        securityLog("warn", "authz.owner_mismatch", {
+          category: "authz",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          decision: "deny",
+          reason: "connection-not-owned",
+          target: id,
+          detail: { surface: "connection.grants_set" },
+        });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "connection not owned by caller",
+        });
+      }
+    }
+    const currentIds = new Set(current.map((c) => c.connectionId));
+    const desiredIds = new Set(deduped);
+    if (
+      !deps.signedIn &&
+      current.some(
+        (held) => !desiredIds.has(held.connectionId) && held.channels !== null,
+      )
+    )
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
+      });
+    const toGrant = deduped.filter((id) => !currentIds.has(id));
+    for (const id of toGrant) {
+      assertGrantable(ownerById.get(id)!);
+      if (input.starting.has(id)) continue;
+      input.starting.set(
+        id,
+        startingAccessFor([ownerById.get(id)!]).get(id) ?? null,
+      );
+    }
+    const needsKey = (id: string): boolean => {
+      const conn = ownerById.get(id);
+      if (conn === undefined) return false;
+      if (isGitHubParent(conn) || input.scopes.has(id)) return true;
+      return (
+        isDamConnection(conn.templateId) && input.asOwner?.has(id) !== true
+      );
+    };
+    if (toGrant.some((id) => !input.issued.has(id) && needsKey(id)))
+      throw staleSet();
+    const rescope = current.some((held) => {
+      const scope = input.scopes?.get(held.connectionId);
+      if (!scope || !desiredIds.has(held.connectionId)) return false;
+      if (sameScope(scope, held.scope)) return false;
+      return !input.issued.has(held.connectionId);
+    });
+    if (rescope) throw staleSet();
+    const toRevoke = current
+      .map((c) => c.connectionId)
+      .filter((id) => !desiredIds.has(id));
+
+    const grantedConnections = deduped
+      .map((id) => ownerById.get(id))
+      .filter((c): c is Connection => c !== undefined);
+    assertNoUnaddressableRival(
+      grantedConnections.filter((c) => !currentIds.has(c.id)),
+      grantedConnections,
+    );
+
+    const rescopes = current.flatMap((held) => {
+      const scope = input.scopes?.get(held.connectionId);
+      const derivedKey = input.issued.get(held.connectionId);
+      if (!scope || !derivedKey || !desiredIds.has(held.connectionId))
+        return [];
+      if (sameScope(scope, held.scope)) return [];
+      return [{ held, scope, derivedKey }];
+    });
+    const fanOutInput = {
+      agentId: input.agentId,
+      ownerId: deps.ownerId,
+      grantedConnections,
+      allOwnerConnectionIds: new Set(ownerRows.map((c) => c.id)),
+    };
+    let written = false;
+    try {
+      await deps.repo.grantSet(input.agentId, {
+        grants: toGrant.map((id) => {
+          const scope = input.scopes.get(id);
+          const derivedKey = input.issued.get(id);
+          return {
+            connectionId: id,
+            toolAccess: input.starting.get(id) ?? null,
+            channels: input.channels?.get(id) ?? null,
+            ...(derivedKey
+              ? { own: { scope: scope ?? null, derivedKey } }
+              : {}),
+          };
+        }),
+        rescopes: rescopes.map(({ held, scope, derivedKey }) => ({
+          connectionId: held.connectionId,
+          scope,
+          derivedKey,
+        })),
+      });
+      written = true;
+      await deps.fanOut.project(fanOutInput);
+    } catch (err) {
+      if (written) {
+        for (const { held } of rescopes)
+          await deps.repo
+            .setGrantScope(
+              held.connectionId,
+              input.agentId,
+              held.scope,
+              held.derivedKey,
+            )
+            .catch(() => {});
+        const restored = await deps.fanOut
+          .project({
+            ...fanOutInput,
+            grantedConnections: current.flatMap((grant) => {
+              const conn = ownerRows.find((c) => c.id === grant.connectionId);
+              return conn ? [conn] : [];
+            }),
+          })
+          .then(() => true)
+          .catch(() => false);
+        if (restored)
+          for (const id of toGrant) await deps.repo.revoke(id, input.agentId);
+      }
+      throw err;
+    }
+
+    for (const id of toRevoke) {
+      if (scopedGrants.has(id)) input.touched.add(id);
+      await deps.repo.revoke(id, input.agentId);
+    }
+
+    if (toGrant.length > 0 || toRevoke.length > 0) {
+      securityLog("info", "connection.grants_set", {
+        category: "authz-list",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId: input.agentId,
+        result: "success",
+        detail: { granted: toGrant, revoked: toRevoke },
+      });
+    }
+
+    await deps.fanOut.publish(input.agentId);
+    return toGrant;
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A new grant may be written with a Slack channel limit, from `channels`. A grant the Agent already holds keeps what it has. Only a person signed in may take away a grant that carries a channel limit, so a key cannot lift a limit by revoking the grant: that is checked under the Agent's grant lock, `agent:connections:<agentId>`, where the revoke is written. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
@@ -1736,12 +1895,6 @@ export function createConnectionsService(deps: {
       restamped.add(id);
     }
     let grantedNew: string[] = [];
-    const staleSet = () =>
-      new TRPCError({
-        code: "CONFLICT",
-        message:
-          "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.",
-      });
 
     try {
       await issueScopedKeys(
@@ -1753,171 +1906,20 @@ export function createConnectionsService(deps: {
         issued,
         touched,
       );
-      await deps.connectionLock(`agent:connections:${agentId}`, async () => {
-        const current = await deps.repo.listAgentGrants(agentId);
-        const ownerRows = await deps.repo.listByOwner(deps.ownerId);
-        const ownerById = new Map(ownerRows.map((c) => [c.id, c]));
-        const scopedGrants = new Set(
-          current
-            .filter((g) => g.derivedKey !== null)
-            .map((g) => g.connectionId),
-        );
-        const deduped = Array.from(
-          new Set(desiredFrom(current.map((c) => c.connectionId))),
-        );
-        for (const id of deduped) {
-          if (!ownerById.has(id)) {
-            securityLog("warn", "authz.owner_mismatch", {
-              category: "authz",
-              actor: deps.ownerId,
-              actorKind: "user",
-              agentId,
-              decision: "deny",
-              reason: "connection-not-owned",
-              target: id,
-              detail: { surface: "connection.grants_set" },
-            });
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: "connection not owned by caller",
-            });
-          }
-        }
-        const currentIds = new Set(current.map((c) => c.connectionId));
-        const desiredIds = new Set(deduped);
-        if (
-          !deps.signedIn &&
-          current.some(
-            (held) =>
-              !desiredIds.has(held.connectionId) && held.channels !== null,
-          )
-        )
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
-          });
-        const toGrant = deduped.filter((id) => !currentIds.has(id));
-        for (const id of toGrant) {
-          assertGrantable(ownerById.get(id)!);
-          if (starting.has(id)) continue;
-          starting.set(
-            id,
-            startingAccessFor([ownerById.get(id)!]).get(id) ?? null,
-          );
-        }
-        const needsKey = (id: string): boolean => {
-          const conn = ownerById.get(id);
-          if (conn === undefined) return false;
-          if (isGitHubParent(conn) || scopes.has(id)) return true;
-          return isDamConnection(conn.templateId) && asOwner?.has(id) !== true;
-        };
-        if (toGrant.some((id) => !issued.has(id) && needsKey(id)))
-          throw staleSet();
-        const rescope = current.some((held) => {
-          const scope = opts.scopes?.get(held.connectionId);
-          if (!scope || !desiredIds.has(held.connectionId)) return false;
-          if (sameScope(scope, held.scope)) return false;
-          return !issued.has(held.connectionId);
-        });
-        if (rescope) throw staleSet();
-        const toRevoke = current
-          .map((c) => c.connectionId)
-          .filter((id) => !desiredIds.has(id));
-
-        const grantedConnections = deduped
-          .map((id) => ownerById.get(id))
-          .filter((c): c is Connection => c !== undefined);
-        assertNoUnaddressableRival(
-          grantedConnections.filter((c) => !currentIds.has(c.id)),
-          grantedConnections,
-        );
-
-        grantedNew = toGrant;
-        const rescopes = current.flatMap((held) => {
-          const scope = opts.scopes?.get(held.connectionId);
-          const derivedKey = issued.get(held.connectionId);
-          if (!scope || !derivedKey || !desiredIds.has(held.connectionId))
-            return [];
-          if (sameScope(scope, held.scope)) return [];
-          return [{ held, scope, derivedKey }];
-        });
-        const fanOutInput = {
-          agentId,
-          ownerId: deps.ownerId,
-          grantedConnections,
-          allOwnerConnectionIds: new Set(ownerRows.map((c) => c.id)),
-        };
-        let written = false;
-        try {
-          await deps.repo.grantSet(agentId, {
-            grants: toGrant.map((id) => {
-              const scope = scopes.get(id);
-              const derivedKey = issued.get(id);
-              return {
-                connectionId: id,
-                toolAccess: starting.get(id) ?? null,
-                channels: opts.channels?.get(id) ?? null,
-                ...(derivedKey
-                  ? { own: { scope: scope ?? null, derivedKey } }
-                  : {}),
-              };
-            }),
-            rescopes: rescopes.map(({ held, scope, derivedKey }) => ({
-              connectionId: held.connectionId,
-              scope,
-              derivedKey,
-            })),
-          });
-          written = true;
-          await deps.fanOut.project(fanOutInput);
-        } catch (err) {
-          if (written) {
-            for (const { held } of rescopes)
-              await deps.repo
-                .setGrantScope(
-                  held.connectionId,
-                  agentId,
-                  held.scope,
-                  held.derivedKey,
-                )
-                .catch(() => {});
-            const restored = await deps.fanOut
-              .project({
-                ...fanOutInput,
-                grantedConnections: current.flatMap((grant) => {
-                  const conn = ownerRows.find(
-                    (c) => c.id === grant.connectionId,
-                  );
-                  return conn ? [conn] : [];
-                }),
-              })
-              .then(() => true)
-              .catch(() => false);
-            if (restored)
-              for (const id of toGrant) await deps.repo.revoke(id, agentId);
-          }
-          throw err;
-        }
-
-        for (const id of toRevoke) {
-          if (scopedGrants.has(id)) touched.add(id);
-          await deps.repo.revoke(id, agentId);
-        }
-
-        if (toGrant.length > 0 || toRevoke.length > 0) {
-          securityLog("info", "connection.grants_set", {
-            category: "authz-list",
-            actor: deps.ownerId,
-            actorKind: "user",
+      grantedNew = await deps.connectionLock(
+        `agent:connections:${agentId}`,
+        () =>
+          writeGrantSet({
             agentId,
-            result: "success",
-            detail: { granted: toGrant, revoked: toRevoke },
-          });
-        }
-
-        await deps.fanOut.publish(agentId);
-      });
+            desiredFrom,
+            scopes,
+            asOwner,
+            issued,
+            touched,
+            starting,
+            channels: opts.channels,
+          }),
+      );
     } catch (err) {
       await releaseUnnamed(agentId, touched);
       throw err;
@@ -2101,8 +2103,11 @@ export function createConnectionsService(deps: {
     await deps.repo.updateAuth(conn.id, next);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. */
-  async function removeConnection(conn: Connection): Promise<void> {
+  /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. `deleteRow` is the statement that removes its row, so a caller that must not remove it under a condition answers false there, before any Secret or gateway cleanup; the default deletes it as the owner. */
+  async function removeConnection(
+    conn: Connection,
+    opts: { deleteRow?: () => Promise<boolean> } = {},
+  ): Promise<boolean> {
     const children = conn.isParent ? await deps.repo.listChildren(conn.id) : [];
     const removed = [conn, ...children];
     const affectedAgents = [
@@ -2132,11 +2137,14 @@ export function createConnectionsService(deps: {
       await retireSharedToken(conn);
       secretPaths.clear();
     }
+    const deleted = opts.deleteRow
+      ? await opts.deleteRow()
+      : await deps.repo.delete(conn.id, deps.ownerId).then(() => true);
+    if (!deleted) return false;
+
     for (const path of secretPaths) {
       await deps.secretStore.delete({ path });
     }
-
-    await deps.repo.delete(conn.id, deps.ownerId);
 
     if (affectedAgents.length > 0) {
       const ownerConnsAfter = await deps.repo.listByOwner(deps.ownerId);
@@ -2177,6 +2185,7 @@ export function createConnectionsService(deps: {
         kind: template?.category === "mcp" ? "mcp" : "oauth_app",
       });
     }
+    return true;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: removes the Connection that drives this install, once every key it names and every key still queued under it is revoked — the delete and a rotation of one Connection take the same lock, so neither acts on a key the other replaced. A revocation that fails removes nothing, so no live key is left behind a row that is gone. */
@@ -3272,25 +3281,29 @@ export function createConnectionsService(deps: {
     async deleteConnection(id: string): Promise<void> {
       const conn = await deps.repo.get(id, deps.ownerId);
       if (!conn) return;
-      await deps.connectionLock(grantChannelsLockKey(conn.id), async () => {
-        if (
-          !deps.signedIn &&
-          (await connectionLimitsChannels(conn.id, deps.repo))
-        ) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
-          });
-        }
-        if (isDamConnection(conn.templateId) && deps.damKey) {
-          await deps.connectionLock(`dam-key:${id}`, () =>
-            deleteDamConnection(id),
-          );
-          return;
-        }
+      if (isDamConnection(conn.templateId) && deps.damKey) {
+        await deps.connectionLock(`dam-key:${id}`, () =>
+          deleteDamConnection(id),
+        );
+        return;
+      }
+      if (deps.signedIn) {
         await removeConnection(conn);
+        return;
+      }
+      /*
+       * UNIT_BOUNDARY_DESCRIPTION: a key may not take a channel limit away by deleting the Connection, and the check is the delete itself: one statement removes the row only when no grant of it carries a limit, so no grant can gain one in between. A refusal changes nothing, and the Secret and gateway cleanups run only once that delete has happened.
+       */
+      const removed = await removeConnection(conn, {
+        deleteRow: () =>
+          deps.repo.deleteUnlessChannelLimited(conn.id, deps.ownerId),
       });
+      if (!removed)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
+        });
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
@@ -4182,34 +4195,62 @@ export function createConnectionsService(deps: {
           code: "BAD_REQUEST",
           message: "connection is not granted to this agent",
         });
-      await deps.connectionLock(grantChannelsLockKey(conn.id), async () => {
-        const held = (await deps.repo.listAgentGrants(input.agentId)).find(
-          (g) => g.connectionId === conn.id,
-        );
-        if (!held && channels === null) throw notGranted();
-        if (channels !== null && held) await restampBeforeLimiting(conn.id);
-        if (!held)
-          await applyGrants(input.agentId, (current) => [...current, conn.id], {
-            channels: new Map([[conn.id, channels!]]),
+      /*
+       * UNIT_BOUNDARY_DESCRIPTION: the Secret asks for request bodies before the grant lock is taken, since the restamp takes the Connection's refresh lock and no two locks are held at once on this path; a restamp whose write is then refused costs nothing. The grant and the limit are then written under the Agent's grant lock, the one a revoke takes, so a revoke cannot slip between the read that finds no grant and the write that creates it.
+       */
+      if (channels !== null) await restampBeforeLimiting(conn.id);
+      const starting =
+        channels === null
+          ? new Map<string, GrantToolAccess | null>()
+          : await initialAccessFor(
+              await deps.repo.listByOwner(deps.ownerId),
+              input.agentId,
+            );
+      let created = false;
+      await deps.connectionLock(
+        `agent:connections:${input.agentId}`,
+        async () => {
+          const held = (await deps.repo.listAgentGrants(input.agentId)).find(
+            (g) => g.connectionId === conn.id,
+          );
+          if (!held && channels === null) throw notGranted();
+          if (!held) {
+            await writeGrantSet({
+              agentId: input.agentId,
+              desiredFrom: (current) => [...current, conn.id],
+              scopes: new Map(),
+              asOwner: undefined,
+              issued: new Map(),
+              touched: new Set(),
+              starting,
+              channels: new Map([[conn.id, channels!]]),
+            });
+            created = true;
+          }
+          if (
+            !(await deps.repo.setGrantChannels(
+              conn.id,
+              input.agentId,
+              channels,
+            ))
+          )
+            throw notGranted();
+          securityLog("info", "connection.grant_channels_update", {
+            category: "authz-list",
+            actor: deps.ownerId,
+            actorKind: "user",
+            agentId: input.agentId,
+            target: conn.id,
+            result: "success",
+            detail: {
+              templateId: conn.templateId,
+              from: held?.channels?.length ?? null,
+              to: channels === null ? null : channels.length,
+            },
           });
-        if (
-          !(await deps.repo.setGrantChannels(conn.id, input.agentId, channels))
-        )
-          throw notGranted();
-        securityLog("info", "connection.grant_channels_update", {
-          category: "authz-list",
-          actor: deps.ownerId,
-          actorKind: "user",
-          agentId: input.agentId,
-          target: conn.id,
-          result: "success",
-          detail: {
-            templateId: conn.templateId,
-            from: held?.channels?.length ?? null,
-            to: channels === null ? null : channels.length,
-          },
-        });
-      });
+        },
+      );
+      if (created) await mirrorToChildren(input.agentId);
     },
 
     async listSlackChannels(input): Promise<SlackChannelChoices> {

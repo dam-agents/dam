@@ -73,6 +73,8 @@ export interface ConnectionsRepository {
   updateName(id: string, name: string): Promise<void>;
 
   delete(id: string, ownerId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: deletes a Connection in one statement unless any grant of it carries a Slack channel limit, and answers whether it deleted the row. A caller that may not take a limit away asks this instead of reading the grants first, so no grant can gain a limit between the check and the delete. */
+  deleteUnlessChannelLimited(id: string, ownerId: string): Promise<boolean>;
 
   /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access and scope. */
   grant(
@@ -176,6 +178,19 @@ export function toConnection(row: ConnectionRow): Connection | null {
     ...(row.parentId ? { parentId: row.parentId } : {}),
     ...(row.isParent ? { isParent: true as const } : {}),
     ...(toolAccess.success ? { toolAccess: toolAccess.data } : {}),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a Connection whose stored row cannot be decoded, kept only to carry a channel limit: the limit alone decides where it applies, so its Template can place it, and a grant with no limit is dropped as before. Everything the row does not give it is empty or neutral. */
+function undecodedConnection(row: ConnectionRow): Connection {
+  return {
+    id: row.id,
+    ownerId: row.owner,
+    templateId: row.templateId,
+    name: row.name,
+    inputs: {},
+    auth: { kind: "none" },
+    contributions: [],
   };
 }
 
@@ -391,6 +406,20 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
+    async deleteUnlessChannelLimited(id, ownerId): Promise<boolean> {
+      const deleted = await db
+        .delete(connectionsTable)
+        .where(
+          and(
+            eq(connectionsTable.id, id),
+            eq(connectionsTable.owner, ownerId),
+            sql`NOT EXISTS (SELECT 1 FROM ${connectionGrantsTable} WHERE ${connectionGrantsTable.connectionId} = ${connectionsTable.id} AND ${connectionGrantsTable.channelLimit} IS NOT NULL)`,
+          ),
+        )
+        .returning({ id: connectionsTable.id });
+      return deleted.length > 0;
+    },
+
     async grant(connectionId, agentId, toolAccess, own): Promise<void> {
       await db
         .insert(connectionGrantsTable)
@@ -543,13 +572,16 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         channelLimit: unknown;
       }[];
       return rows.flatMap((row) => {
-        const connection = toConnection(row.connection);
+        const channels = channelsOf(row.channelLimit);
+        const connection =
+          toConnection(row.connection) ??
+          (channels === null ? null : undecodedConnection(row.connection));
         return connection
           ? [
               {
                 connection,
                 toolAccess: grantToolAccessOf(row.toolAccess),
-                channels: channelsOf(row.channelLimit),
+                channels,
               },
             ]
           : [];

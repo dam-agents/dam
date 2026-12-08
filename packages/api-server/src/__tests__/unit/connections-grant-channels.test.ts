@@ -93,6 +93,11 @@ async function channelsOf(
     ?.channels;
 }
 
+function slackSecretPath(conn: Connection): string {
+  if (conn.auth.kind !== "oauth") throw new Error("not an OAuth auth");
+  return conn.auth.accessTokenRef.path;
+}
+
 function giveToken(h: Harness, conn: Connection): void {
   if (conn.auth.kind !== "oauth") throw new Error("not an OAuth auth");
   const path = conn.auth.accessTokenRef.path;
@@ -359,6 +364,7 @@ describe("taking a limit away", () => {
     expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
     expect(h.grantChannels.get(`${slack.id}|agent-1`)).toEqual([GENERAL]);
     expect(h.rows.has(slack.id)).toBe(true);
+    expect(h.secrets.has(slackSecretPath(slack))).toBe(true);
   });
 
   // TEST_SCENARIO: a person signed in revokes the grant and deletes the Connection. Both go through, and a grant with no channel limit is no obstacle to either.

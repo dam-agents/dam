@@ -19,7 +19,7 @@ A premade template, such as GitHub, Anthropic or Figma MCP, ships full defaults:
 A custom template ships the shape, and the user fills it in.
 A template may group into a **Connection Family**, such as `github`, which the catalog shows as one page with several methods.
 A [starter kit](starter-kits.md) names a family when it accepts any method of a provider.
-A template may also ask for config inputs at connect time, which become extra env Contributions.
+A template may ask for config inputs at connect time, which become extra env Contributions.
 
 ### Connections and their credentials
 
@@ -70,19 +70,19 @@ A grant change reaches the agent without a restart.
 Removing a Connection takes it from every Agent it is granted to.
 
 Every agent gets Contributions for the platform MCP entry and its display name.
-Agents holding shared knowledge bases get one MCP entry covering them ([knowledge-bases](knowledge-bases.md)).
+Agents holding shared knowledge bases get one MCP entry ([knowledge-bases](knowledge-bases.md)).
 
 ### Addressing a Connection
 
-An owner may hold several Connections to one service, such as two GitHub accounts or two Slack workspaces.
-The host alone does not say which one a request means, so each Connection has an **address**.
+An owner may hold several Connections to one service, such as two GitHub accounts.
+The host does not say which one a request means, so each Connection has an **address**.
 The address is either a path prefix on the real host or the Connection's **token placeholder**, `platform:conn:<id>`.
-Every placeholder the platform hands an agent is that value, so a client that sends it names the Connection.
-The gateway strips the address or replaces the placeholder with the real credential, so the upstream sees an ordinary request.
+Every placeholder an agent sees is that value, so a client that sends it names the Connection.
+It strips the address or replaces the placeholder with the real credential, so the upstream sees an ordinary request.
 A second Connection never changes the address of the first.
 
 An Agent can **require naming**, and a new Agent does unless its create or kit says otherwise.
-Every gateway adds a credential only to a request that names its Connection, whatever the setting says; injectors leave every other request alone.
+Every gateway adds a credential only to a request that names its Connection; injectors leave every other request alone.
 This suits an agent whose own tools call those hosts with their own credentials.
 
 When an Agent holds several Connections in one group, one is the **default account**.
@@ -110,14 +110,14 @@ A tool the server adds later follows the rule for every other tool.
 A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
 A new grant starts at the stricter of a safe start and that mode.
 The safe start allows the read tools and asks for the rest.
-Setting the mode clears each grant's own access, so all Agents follow the mode.
+Setting the mode clears each grant's own access, so all Agents follow it.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
-A blocked tool is refused with an error the agent can read.
-A tool that asks creates a **tool-call approval**, shown beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
+A blocked tool gets an error the agent can read.
+A tool that asks creates a **tool-call approval**, beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner approves or denies once; nothing is remembered.
 No answer within the hold window refuses the call.
-A custom MCP server with no auth has no Secret, so every tool passes.
+A custom MCP server with no auth has no Secret: every tool passes.
 
 ### Channel limit
 
@@ -125,7 +125,8 @@ An owner may limit a grant of a Slack Account to some **Slack channels**, by the
 It is its own column, so no tool mode or tool access change lifts it.
 Every request to that host is held to it: a channel read gets the grant's rule only for one of those ids, and any other tool call is refused.
 It sends only `initialize`, `ping`, `tools/list`, `tools/call` and notifications, and refuses every other method.
-The gateway holds a child to its launch chain's limits, and only a person signed in sets or clears one.
+A credential on a limited host with no MCP entry reads nothing there: the gateway sends no bodies, so the gate refuses its calls.
+The gateway holds a child to its launch chain's limits; only a person signed in sets or clears one.
 
 ## Guarantees
 
@@ -136,7 +137,7 @@ The gateway holds a child to its launch chain's limits, and only a person signed
 - An agent's own secret request reaches only hosts its template presets.
 - An unaddressed request where two Connections compete never gets a guessed credential: no Connection credential is added.
 - A new grant never starts looser than its Connection's tool mode.
-- Only the Connection's owner sets a grant's tool access or its channels, and every change is written to the security log.
+- Only the owner sets a grant's tool access or its channels, and every change is written to the security log.
 - A channel limit holds through any change of a grant's tool mode or tool access.
 - The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
 - Approve once sends at most one call, and only while the Agent still holds the Connection.

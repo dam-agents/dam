@@ -352,6 +352,24 @@ describe("a grant limited to some Slack channels", () => {
     expect(message).not.toContain("slack_tool_5");
   });
 
+  // TEST_SCENARIO: the agent holds a limited Connection A whose rule for a picked-channel read is ask, and an unlimited B. The request names B, so B's credential is the one the gateway adds, and the hold is filed and keyed for B even though A's rule is the stricter one.
+  it("files a hold for the Connection the request names", async () => {
+    const { send } = gateFor([
+      grantOf("conn-a", [GENERAL], {
+        read: "ask",
+        write: "block",
+        overrides: {},
+      }),
+      grantOf("conn-b", null, ALLOW_ALL),
+    ]);
+    const outcome = await send(
+      bodyOf(toolCall("slack_read_channel", 1, { channel_id: GENERAL })),
+      { connectionId: "conn-b" },
+    );
+    if (outcome.kind !== "hold") throw new Error(`not held: ${outcome.kind}`);
+    expect(outcome.toolCall.connection.connectionId).toBe("conn-b");
+  });
+
   // TEST_SCENARIO: the agent holds a second Slack Connection on the same host, which has no channel limit and allows every tool. The limit of the first grant still holds, also for a request that names the second Connection: a second credential on the host must not lift the first one's limit.
   it("does not let a second unlimited grant on the host lift the limit", async () => {
     const { send } = gateFor([
@@ -662,6 +680,34 @@ describe("a channel limit on a host with no MCP grant of its own", () => {
         )
       ).kind,
     ).toBe("refuse");
+  });
+
+  // TEST_SCENARIO: a stored Connection row the store cannot decode still carries a channel limit, so the repository hands it over as a minimal Connection with no auth and no Contributions. The Template places the limit, so a second Connection on the host cannot lift it.
+  it("places a limit whose Connection row could not be decoded", async () => {
+    const undecoded = {
+      ...grantOf("undecoded-slack", [GENERAL]),
+      connection: {
+        id: "undecoded-slack",
+        ownerId: "user-1",
+        templateId: "slack",
+        name: "undecoded-slack",
+        inputs: {},
+        auth: { kind: "none" },
+        contributions: [],
+      } as unknown as Connection,
+    };
+    const { send } = gateFor([
+      undecoded,
+      grantOf("conn-open", null, ALLOW_ALL),
+    ]);
+    const response = refused(
+      await send(bodyOf(toolCall("slack_search_public", 1)), {
+        connectionId: "conn-open",
+      }),
+    );
+    expect(JSON.parse(response.body).error.message).toContain(
+      "undecoded-slack",
+    );
   });
 
   // TEST_SCENARIO: neither the stored Connection nor its Template names an MCP host, so the limit cannot be placed anywhere. It then limits every request, rather than none, so a request to any host is refused.
