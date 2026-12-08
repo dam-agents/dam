@@ -69,7 +69,7 @@ A sub-agent's [question](invocations.md#asking-the-owner) gets a **question card
 The answer goes through the same delegation control as an answer in the Driver's chat, so the first answer counts.
 A network rule a Driver set at a sub-agent's launch, which holds the sub-agent until the owner answers, is a row of the Driver's background card.
 
-A harness's permission prompt gets a card of its own ([slack-harness-prompts](slack-harness-prompts.md)).
+A harness's permission prompt becomes a row of a turn or background card ([slack-harness-prompts](slack-harness-prompts.md)).
 
 ### The thread line
 
@@ -94,11 +94,10 @@ A button answers exactly the requests the card showed when it was drawn.
 The verdict records the owner as the decider, and its audit line names the Slack user and workspace that clicked.
 
 A card stays a true view of its requests to the end, whoever answers and wherever.
-A card whose DM no longer belongs to a link that may answer is redacted to one line.
-It is then posted where the owner's links answer now.
+An email pairing's card is redacted to one line once that link stops answering, and is not posted anywhere else.
 A settled row shows its outcome instead of its details, so arguments and query strings leave Slack.
 When a request is allowed after the agent went on without it, the app replies in each thread that holds it, because Slack sends no notice for an edit.
-The reply mentions the people who asked there, except the owner, and asks them to mention the agent again.
+The reply mentions the people who asked there, except the owner, and asks them to mention the agent again; with nobody to mention, there is none.
 An allow once says by when, because it lasts for the hold window.
 It shows nothing of the request and promises nothing, because a new try that differs waits again.
 The app never retries automatically.

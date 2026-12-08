@@ -3,7 +3,7 @@
 Last verified: 2026-12-08
 
 This page says how an Agent behaves in Slack beyond a single turn.
-Its Guarantees say what the platform guarantees, what is the agent's judgement, and what depends on setup.
+Its Guarantees say what is guaranteed, what the agent judges, and what depends on setup.
 Bindings are on [channels](channels.md), and a message becoming a turn on [channel-turns](channel-turns.md).
 
 ## How it works
@@ -71,7 +71,7 @@ Guests, Slack Connect people, bots, deleted accounts and people of another organ
 An unknown answer from Slack never pairs.
 
 A connect proves that the DM is a 1:1 with that person before it writes anything.
-An email link only inserts: it never moves an existing link, and it answers requests only in a trusted workspace.
+An email link only inserts: it never moves an existing link, and with owner requests on, it answers only in a trusted workspace.
 The greeting says that questions about results are welcome there, and that changes to the Agent belong in the app.
 The Bridge also pairs a person who writes first to an unbound DM, with the same proof, to their [assistant](assistant.md).
 A revoke works from the Bridge's own record and runs as one transaction.

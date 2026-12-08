@@ -140,6 +140,8 @@ function startOfUtcDay(): Date {
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
   );
 }
+const MESSAGE_GONE = ["message_not_found", "not_found", "unknown_message"];
+
 const LASTING_POST_ERRORS = [
   "missing_scope",
   "not_allowed_token_type",
@@ -300,39 +302,68 @@ export function createSlackOwnerRequests(deps: {
     return answering;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: one destination per workspace, so a card is
-   * placed once there: a sign-in link's DM, which is where cards went before
-   * email pairings counted, and an email link's only when that workspace has no
-   * sign-in link that answers. */
-  function destinationsFor(
-    links: readonly OwnerDestination[],
-  ): OwnerDestination[] {
-    const byTeam = new Map<string, OwnerDestination>();
-    for (const link of links) {
-      const known = byTeam.get(link.teamId);
-      if (
-        known === undefined ||
-        (known.source === "email" && link.source !== "email")
-      )
-        byTeam.set(link.teamId, link);
-    }
-    return [...byTeam.values()];
+  /* UNIT_BOUNDARY_DESCRIPTION: the attempts one placement makes, in the order
+   * the owner's links come: every link that answers, except an email pairing in
+   * a workspace where a sign-in link answers too, because a card there goes to
+   * that sign-in DM as it did before email pairings counted. Sign-in links keep
+   * one attempt each, as before. */
+  function placements(links: readonly OwnerDestination[]): OwnerDestination[] {
+    const signedIn = new Set(
+      links
+        .filter((link) => link.source === "oauth")
+        .map((link) => link.teamId),
+    );
+    return links.filter(
+      (link) => link.source === "oauth" || !signedIn.has(link.teamId),
+    );
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the destination of one workspace for a card,
-   * keeping the DM a card already went to while the link that owns it may
-   * still answer, so an owner with two links in one workspace does not have
-   * their card move; else a sign-in link's DM, which is the one cards used
-   * before email pairings counted; else the first that answers. */
-  function destinationFor(
+  /* UNIT_BOUNDARY_DESCRIPTION: where a card's next drawing goes, read inside the
+   * owner lock from the links that answer now. A card the email pairing
+   * delivered keeps the DM of that same link, and when it no longer answers
+   * there the post is redacted instead of being moved or edited, so no new
+   * request detail reaches a DM nobody may answer in. A card a sign-in link
+   * delivered goes to a sign-in link of its workspace, as it did before email
+   * pairings counted, and is left alone when the owner has none there. */
+  async function drawingLink(
     card: OwnerCard,
     links: readonly OwnerDestination[],
-  ): OwnerDestination | undefined {
+  ): Promise<OwnerDestination | undefined> {
     const inTeam = links.filter((link) => link.teamId === card.teamId);
+    if (card.recipientUserId === null)
+      return inTeam.find((link) => link.source === "oauth");
+    const same = inTeam.find(
+      (link) => link.source === "email" && link.userId === card.recipientUserId,
+    );
+    if (same === undefined) await retire(card);
+    return same;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: where a placement draws its card: a card that has
+   * no post yet goes where this placement chose, and a card already out there
+   * goes where its own post belongs, so a waiting post is never moved. */
+  function placementDestination(
+    card: OwnerCard,
+    link: OwnerDestination,
+    links: readonly OwnerDestination[],
+  ): Promise<OwnerDestination | undefined> {
+    return card.messageTs === null && card.recipientUserId === null
+      ? Promise.resolve(link)
+      : drawingLink(card, links);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: true when a card the email pairing delivered still
+   * has a post that could not be redacted, because Slack did not confirm it yet:
+   * the card stays as it is instead of being settled or closed away, so the next
+   * sweep finds the post again and retries. */
+  function awaitsRedaction(
+    card: OwnerCard,
+    link: OwnerDestination | undefined,
+  ): boolean {
     return (
-      inTeam.find((link) => link.userId === card.recipientUserId) ??
-      inTeam.find((link) => link.source === "oauth") ??
-      inTeam[0]
+      card.recipientUserId !== null &&
+      card.messageTs !== null &&
+      link === undefined
     );
   }
 
@@ -547,7 +578,7 @@ export function createSlackOwnerRequests(deps: {
     if (answer === "answers") return null;
     if (answer === "off")
       return `Run /${deps.commandName} login once, so your answers in Slack count.`;
-    return `Run /${deps.commandName} login once: your Slack account here was linked by email, and that link does not answer in this workspace, so your answers here do not count until you do.`;
+    return `Run /${deps.commandName} login once: your Slack account here was linked by email, and that link does not verify this account in this workspace, so your answers here do not count until you do.`;
   }
 
   // UNIT_BOUNDARY_DESCRIPTION: the request ids a keyed button names: a card's button by the card's last drawing, which counts only in the workspace the card was posted to, and an approvals list's button by the clicker's own list drawings of the last day. Null, with the note the clicker gets, when the drawing that holds the key is gone.
@@ -584,37 +615,52 @@ export function createSlackOwnerRequests(deps: {
         };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: redacts a card's post that the owner can no
-   * longer answer where it stands, because the DM went to a person their links
-   * do not select any more or no link of theirs answers in that workspace, and
-   * forgets the post, so the card's next drawing goes to the destination that
-   * qualifies then instead of showing new request details in an old DM. */
-  async function retire(card: OwnerCard): Promise<void> {
+  /* UNIT_BOUNDARY_DESCRIPTION: redacts the post of a card the email pairing
+   * delivered, once that link stops answering there, so no request detail stays
+   * readable or clickable and the card is not drawn again. The post is forgotten
+   * only when Slack confirmed the redaction or says the message is gone: any
+   * other answer keeps its coordinates, so the next sweep tries again instead of
+   * leaving a post nothing points at. */
+  async function retire(card: OwnerCard): Promise<boolean> {
+    const ts = card.messageTs;
+    if (!card.dmChannel || !ts) return true;
     const gw = await deps.gateway();
-    if (gw && card.dmChannel && card.messageTs)
-      await gw
-        .updateMessage({
-          channel: card.dmChannel,
-          ts: card.messageTs,
-          ...retiredCard(),
-          metadata: cardMetadata(card.id),
-          teamId: card.teamId,
-        })
-        .catch((err: unknown) =>
-          getLogger().warn(
-            { card: card.id, code: slackErrorCode(err) },
-            "owner_request.card_retire_failed",
-          ),
-        );
-    await cards.clearPost(card.id);
-    card.messageTs = null;
-    card.dmChannel = null;
-    card.recipientUserId = null;
+    const redacted = gw
+      ? await gw
+          .updateMessage({
+            channel: card.dmChannel,
+            ts,
+            ...retiredCard(),
+            metadata: cardMetadata(card.id),
+            teamId: card.teamId,
+          })
+          .then(
+            () => true,
+            (err: unknown) => {
+              const gone = MESSAGE_GONE.some((code) =>
+                formatError(err).includes(code),
+              );
+              getLogger().warn(
+                { card: card.id, gone, code: slackErrorCode(err) },
+                "owner_request.card_retire_failed",
+              );
+              return gone;
+            },
+          )
+      : false;
+    if (!redacted) return false;
+    await cards.clearPost(card.id, ts);
+    if (card.messageTs === ts) {
+      card.messageTs = null;
+      card.dmChannel = null;
+      card.recipientUserId = null;
+    }
+    return true;
   }
 
   async function show(
     card: OwnerCard,
-    link: { userId: string; teamId: SlackWorkspace },
+    link: OwnerDestination,
     repost: boolean,
     note: string | null = null,
   ): Promise<Shown> {
@@ -633,9 +679,6 @@ export function createSlackOwnerRequests(deps: {
         buttons: keyed.buttons,
         agentName: await deps.agentName(card.agentId),
       });
-      const elsewhere =
-        card.recipientUserId !== null && card.recipientUserId !== link.userId;
-      if (elsewhere) await retire(card);
       if (card.messageTs && card.dmChannel && !repost) {
         await gw.updateMessage({
           channel: card.dmChannel,
@@ -649,9 +692,8 @@ export function createSlackOwnerRequests(deps: {
       if (!(await deps.hasScope(gw, link.teamId, "im:write")))
         return "unreachable";
       const channel =
-        card.dmChannel && card.recipientUserId === link.userId
-          ? card.dmChannel
-          : await gw.openDirectMessage(link.userId, link.teamId);
+        card.dmChannel ??
+        (await gw.openDirectMessage(link.userId, link.teamId));
       if (card.messageTs && card.dmChannel)
         await gw
           .deleteMessage(card.dmChannel, card.messageTs, link.teamId)
@@ -665,15 +707,20 @@ export function createSlackOwnerRequests(deps: {
         unfurlMedia: false,
       });
       if (!posted) return "failed";
+      /* UNIT_BOUNDARY_DESCRIPTION: only a card the email pairing delivered
+       * records whose DM holds it, because only such a card is redacted when
+       * that link stops answering; a sign-in link's card keeps the null every
+       * post before this recording took, so its delivery stays as it was. */
+      const recipientUserId = link.source === "email" ? link.userId : null;
       await cards.setPosted(card.id, {
         dmChannel: channel,
         messageTs: posted.ts,
         postedAt: new Date(),
-        recipientUserId: link.userId,
+        recipientUserId,
       });
       card.dmChannel = channel;
       card.messageTs = posted.ts;
-      card.recipientUserId = link.userId;
+      card.recipientUserId = recipientUserId;
       getLogger().info(
         {
           card: card.id,
@@ -700,14 +747,15 @@ export function createSlackOwnerRequests(deps: {
   async function noteOnCard(
     findCard: (ownerSub: string) => Promise<OwnerCard | undefined>,
     slackUserId: string,
+    workspace: SlackWorkspace,
     note: string,
   ): Promise<boolean> {
     const clicker = await deps.clickerOf(slackUserId).catch(() => null);
     if (!clicker) return false;
     return withOwnerLock(clicker.sub, async () => {
       const card = await findCard(clicker.sub);
-      if (!card?.messageTs) return false;
-      const link = destinationFor(card, await workspaceLinks(clicker.sub));
+      if (!card?.messageTs || card.teamId !== workspace) return false;
+      const link = await drawingLink(card, await workspaceLinks(clicker.sub));
       if (!link) return false;
       return (await show(card, link, false, note)) === "edited";
     }).catch(() => false);
@@ -1127,9 +1175,9 @@ export function createSlackOwnerRequests(deps: {
       if (item.state === next) continue;
       const lateThreads =
         allowed && item.state === "waiting" ? lateAllowThreads(card, view) : [];
+      const link = await drawingLink(card, links);
+      if (awaitsRedaction(card, link)) continue;
       await cards.setItemState(card.id, view.id, next);
-      const link = destinationFor(card, links);
-      if (card.messageTs && !link) await retire(card);
       if (link && card.messageTs) {
         const shown = await show(card, link, false);
         if (shown === "failed" || shown === "unreachable") {
@@ -1175,14 +1223,14 @@ export function createSlackOwnerRequests(deps: {
       return;
     }
     const links = await workspaceLinks(card.ownerSub);
-    const link = destinationFor(card, links);
+    const link = await drawingLink(card, links);
     if (
       !card.messageTs &&
       link &&
       Date.now() - card.createdAt.getTime() > 60_000
     )
       await show(card, link, false);
-    if (card.messageTs && !link) await retire(card);
+    if (awaitsRedaction(card, link)) return;
     let settledHere = false;
     for (const item of await cards.items(card.id)) {
       if (FINAL_STATES.has(item.state)) continue;
@@ -1220,9 +1268,9 @@ export function createSlackOwnerRequests(deps: {
         (it) => it.requestId === q.runId,
       );
       if (!item || FINAL_STATES.has(item.state)) continue;
+      const link = await drawingLink(card, links);
+      if (awaitsRedaction(card, link)) continue;
       await cards.setItemState(card.id, q.runId, outcome);
-      const link = destinationFor(card, links);
-      if (card.messageTs && !link) await retire(card);
       if (link && card.messageTs) {
         const text = note?.teamId === card.teamId ? note.text : null;
         const shown = await show(card, link, false, text);
@@ -1257,8 +1305,17 @@ export function createSlackOwnerRequests(deps: {
 
   async function placeQuestionOn(
     q: QuestionData,
-    link: { userId: string; teamId: SlackWorkspace },
+    link: OwnerDestination,
   ): Promise<boolean> {
+    if (
+      !placements(await workspaceLinks(q.ownerSub)).some(
+        (candidate) =>
+          candidate.userId === link.userId &&
+          candidate.teamId === link.teamId &&
+          candidate.source === link.source,
+      )
+    )
+      return false;
     const card =
       (await cards.cardsOfRequest(q.runId)).find(
         (held) => held.kind === "question" && held.teamId === link.teamId,
@@ -1274,7 +1331,13 @@ export function createSlackOwnerRequests(deps: {
       requestId: q.runId,
       host: null,
     });
-    const shown = await show(card, link, false);
+    const drawn = await placementDestination(
+      card,
+      link,
+      await workspaceLinks(q.ownerSub),
+    );
+    if (!drawn) return false;
+    const shown = await show(card, drawn, false);
     return shown === "posted" || shown === "edited";
   }
 
@@ -1297,14 +1360,23 @@ export function createSlackOwnerRequests(deps: {
     return false;
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: places one request on its card in one workspace, under the owner's lock. It reads the request again inside the lock, because a settle or a raise may have run since the placement began: a request that settled gets no card and no ping, and a `background` or call placement of a request that a raise moved to the `turn` route, or that a turn card already holds, is skipped.
+  // UNIT_BOUNDARY_DESCRIPTION: places one request on its card in one workspace, under the owner's lock. It reads the request and the owner's links again inside the lock, because a settle, a raise, an unlink or a turned-off feature may have run since the placement began: a request that settled gets no card and no ping, a `background` or call placement of a request that a raise moved to the `turn` route, or that a turn card already holds, is skipped, and a link that stopped answering there sends nothing.
   async function placeOn(
     id: string,
     kind: OwnerCardKind,
-    link: { userId: string; teamId: SlackWorkspace },
+    link: OwnerDestination,
   ): Promise<{ card: OwnerCard | null; shown: Shown | "skipped" }> {
     const view = await deps.ports.view(id);
     if (!view || view.status !== "pending")
+      return { card: null, shown: "skipped" };
+    if (
+      !placements(await workspaceLinks(view.ownerSub)).some(
+        (candidate) =>
+          candidate.userId === link.userId &&
+          candidate.teamId === link.teamId &&
+          candidate.source === link.source,
+      )
+    )
       return { card: null, shown: "skipped" };
     if (
       kind !== "turn" &&
@@ -1324,7 +1396,14 @@ export function createSlackOwnerRequests(deps: {
           continue;
         await cards.touch(held.id);
         if (held.kind === "call") await cards.close(held.id);
-        else if (held.messageTs) await show(held, link, false);
+        else if (held.messageTs) {
+          const drawn = await placementDestination(
+            held,
+            link,
+            await workspaceLinks(view.ownerSub),
+          );
+          if (drawn) await show(held, drawn, false);
+        }
       }
     const card =
       kind === "call"
@@ -1370,7 +1449,14 @@ export function createSlackOwnerRequests(deps: {
     const waits = view.status === "pending" && view.refusedIn === null;
     const repost =
       stale && (kind === "turn" ? newThread : isNewRow && waits && !hostWaited);
-    const shown = await show(card, link, repost);
+    const drawn = await placementDestination(
+      card,
+      link,
+      await workspaceLinks(view.ownerSub),
+    );
+    const shown: Shown | "skipped" = drawn
+      ? await show(card, drawn, repost)
+      : "skipped";
     if (kind === "turn" && shown !== "unreachable")
       await postLines(card, view.ownerSub);
     return { card, shown };
@@ -1388,7 +1474,7 @@ export function createSlackOwnerRequests(deps: {
             deps.addressedTurns(view.cardAgentId).map((turn) => turn.teamId),
           )
         : null;
-    const links = destinationsFor(
+    const links = placements(
       turnTeams ? linked.filter((link) => turnTeams.has(link.teamId)) : linked,
     );
     if (kind === "turn" && links.length === 0) {
@@ -1479,11 +1565,10 @@ export function createSlackOwnerRequests(deps: {
             agentId: view.cardAgentId,
             kind,
           })) {
-            const link = destinationFor(
+            const link = await drawingLink(
               card,
               await workspaceLinks(view.ownerSub),
             );
-            if (card.messageTs && !link) await retire(card);
             if (link && card.messageTs) await show(card, link, false);
             if (kind === "turn") await refreshLines(card);
           }
@@ -1513,6 +1598,7 @@ export function createSlackOwnerRequests(deps: {
                 (card) => card.id === target.cardId,
               ),
             input.slackUserId,
+            input.teamId,
             text,
           ))
         )
@@ -1612,8 +1698,7 @@ export function createSlackOwnerRequests(deps: {
             const item = (await cards.items(card.id)).find(
               (it) => it.requestId === view.id,
             );
-            const link = destinationFor(card, links);
-            if (card.messageTs && !link) await retire(card);
+            const link = await drawingLink(card, links);
             if (item && !FINAL_STATES.has(item.state) && link && card.messageTs)
               await show(card, link, false);
           }
@@ -1768,12 +1853,19 @@ export function createSlackOwnerRequests(deps: {
       try {
         await cards.deleteEndedDismissals();
         for (const card of await cards.openCards(500))
-          await withOwnerLock(card.ownerSub, () => sweepCard(card)).catch(
-            (err: unknown) =>
-              getLogger().warn(
-                { card: card.id, code: slackErrorCode(err) },
-                "owner_request.sweep_card_failed",
-              ),
+          await withOwnerLock(card.ownerSub, async () => {
+            /* UNIT_BOUNDARY_DESCRIPTION: the sweep reads the card again under the
+             * owner's lock, because another task may have posted or moved it
+             * while this sweep waited; acting on the older copy could post a
+             * second card or forget a post something else just wrote. */
+            const fresh = await cards.cardById(card.id);
+            if (fresh === null || fresh.closedAt !== null) return;
+            await sweepCard(fresh);
+          }).catch((err: unknown) =>
+            getLogger().warn(
+              { card: card.id, code: slackErrorCode(err) },
+              "owner_request.sweep_card_failed",
+            ),
           );
         const since = new Date(Date.now() - deps.holdWindowMs - 60_000);
         const ownerSubs = await cards.ownersWhoGetCards();
@@ -1820,7 +1912,7 @@ export function createSlackOwnerRequests(deps: {
       )
         return { placed: 0 };
       let placed = 0;
-      for (const link of destinationsFor(await workspaceLinks(q.ownerSub))) {
+      for (const link of placements(await workspaceLinks(q.ownerSub))) {
         const done = await withOwnerLock(q.ownerSub, () =>
           placeQuestionOn(q, link),
         ).catch((err: unknown) => {
@@ -1872,6 +1964,7 @@ export function createSlackOwnerRequests(deps: {
                   card.ownerSub === ownerSub,
               ),
             input.slackUserId,
+            input.teamId,
             text,
           ))
         )
@@ -1888,6 +1981,21 @@ export function createSlackOwnerRequests(deps: {
       const answered = input.inList
         ? null
         : { teamId: input.teamId, text: "Already answered." };
+      /* UNIT_BOUNDARY_DESCRIPTION: a question card outside the owner's list
+       * answers only from the workspace it was drawn in, because its button
+       * carries the question's id alone and nothing else says where it was
+       * shown; the list stays owner-wide, as every request of theirs is. */
+      const drawnHere =
+        input.inList ||
+        (await cards
+          .cardsOfRequest(input.runId)
+          .then((held) =>
+            held.some(
+              (card) =>
+                card.kind === "question" && card.teamId === input.teamId,
+            ),
+          )
+          .catch(() => false));
       /* UNIT_BOUNDARY_DESCRIPTION: the answer is authorized inside the owner's
        * lock, right before it decides, so a link unlinked or a feature turned
        * off while the click waited makes it decide nothing. */
@@ -1899,6 +2007,11 @@ export function createSlackOwnerRequests(deps: {
           teamId: input.teamId,
         });
         if (refused) return { kind: "refused" as const, note: refused };
+        if (!drawnHere)
+          return {
+            kind: "refused" as const,
+            note: "That question was not asked in this workspace, so answer it in the DM it came in, or in the app.",
+          };
         if (q.status !== "asking")
           return {
             kind: "settled" as const,
@@ -1968,7 +2081,7 @@ export function createSlackOwnerRequests(deps: {
           thread.releasedAt = new Date().toISOString();
           thread.askers = [...new Set([...thread.askers, ...input.askers])];
           await cards.setThreads(card.id, card.threads);
-          const link = destinationFor(
+          const link = await drawingLink(
             card,
             await workspaceLinks(input.ownerSub),
           );

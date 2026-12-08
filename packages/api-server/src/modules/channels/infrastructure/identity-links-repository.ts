@@ -29,18 +29,27 @@ export function findIdentityByExternalUser(db: Db) {
       )
       .limit(1);
     if (rows.length === 0) return null;
+    const source = toSource(rows[0].source);
+    if (source === null) return null;
     return {
       provider: rows[0].provider,
       externalUserId: rows[0].externalUserId,
       keycloakSub: rows[0].keycloakSub,
-      source: toSource(rows[0].source),
+      source,
       teamId: rows[0].teamId,
     };
   };
 }
 
-function toSource(value: string): IdentityLinkSource {
-  return value === "email" ? "email" : "oauth";
+/* UNIT_BOUNDARY_DESCRIPTION: reads a stored link source, or null for a value
+ * this build does not know. The column is text, so a row written by a newer
+ * install could name a source with rules this build never applied; such a row
+ * is left out of every reader rather than being taken for a sign-in, which
+ * would grant it the trust a sign-in link carries. */
+function toSource(value: string): IdentityLinkSource | null {
+  if (value === "oauth") return "oauth";
+  if (value === "email") return "email";
+  return null;
 }
 
 export function findExternalUsersByIdentity(db: Db) {
@@ -91,7 +100,10 @@ export function findExternalLinksByIdentity(db: Db | DbTx) {
           asc(identityLinks.teamId),
           asc(identityLinks.externalUserId),
         )
-    ).map((row) => ({ ...row, source: toSource(row.source) }));
+    ).flatMap((row) => {
+      const source = toSource(row.source);
+      return source === null ? [] : [{ ...row, source }];
+    });
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: A pairing that only found the mailbox inserts and

@@ -5954,7 +5954,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   }
 
   function emailLinkRefusal(): string {
-    return `Run \`/${brandShort} login\` once. Your Slack account here was linked by email, and that link names no workspace the operator vouches for, so no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
+    return `Run \`/${brandShort} login\` once. Your Slack account here was linked by email, and that link does not verify this account in this workspace, so no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
   }
 
   /**

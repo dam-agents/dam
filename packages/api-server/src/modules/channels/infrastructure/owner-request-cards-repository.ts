@@ -31,6 +31,7 @@ export interface OwnerCard {
   dmChannel: string | null;
   messageTs: string | null;
   recipientUserId: string | null;
+  closedAt: Date | null;
   postedAt: Date | null;
   threads: OwnerCardThread[];
   agentName: string | null;
@@ -78,11 +79,11 @@ export interface OwnerRequestCardsRepository {
       dmChannel: string;
       messageTs: string;
       postedAt: Date;
-      recipientUserId: string;
+      recipientUserId: string | null;
     },
   ): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: forgets the card's post, once that post was redacted or cannot be found, so the next placement posts the card to whichever destination qualifies then instead of editing the old one. */
-  clearPost(cardId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forgets the card's post once Slack confirmed it redacted or removed it, and only while the post is still the one that was retired, so a coordinate another task wrote in the meantime stays. */
+  clearPost(cardId: string, messageTs: string): Promise<void>;
   setThreads(cardId: string, threads: OwnerCardThread[]): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the card before it goes to Slack: the request ids of each answer button by its key, which replace those of the drawing before, and the agent's name as drawn. */
   setDrawn(
@@ -125,6 +126,7 @@ export interface OwnerRequestCardsRepository {
   openCards(limit: number): Promise<OwnerCard[]>;
   openCardsInTeam(ownerSub: string, teamId: string): Promise<OwnerCard[]>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
+  cardById(cardId: string): Promise<OwnerCard | null>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
     ownerSub: string;
@@ -137,6 +139,51 @@ export interface OwnerRequestCardsRepository {
   ownersWhoGetCards(): Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the requests that joined an open card since a time, so the sweep does not read them again as requests that still need a card. */
   placedSince(since: Date): Promise<string[]>;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the links the sweep's audience query accepts, in
+ * one condition so it can be read and rendered without a database: a link a
+ * sign-in made in a workspace whose install is active, or such a link with no
+ * workspace while exactly one install is active, or an email pairing in a
+ * workspace that is active and that the operator trusts, because only those
+ * answer approvals. The condition also carries the install's mode for the
+ * feature: on for everyone, or only for the owners who stored it on. */
+export function ownersWhoGetCardsWhere(
+  audience: OwnerRequestsAudience,
+  trustedWorkspaces: readonly string[],
+) {
+  const trusted = [...trustedWorkspaces];
+  return and(
+    eq(identityLinks.provider, "slack"),
+    or(
+      and(
+        eq(identityLinks.source, "oauth"),
+        or(
+          inArray(
+            identityLinks.teamId,
+            sql`(SELECT ${slackInstalls.teamId} FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active')`,
+          ),
+          and(
+            isNull(identityLinks.teamId),
+            sql`(SELECT count(*) FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active') = 1`,
+          ),
+        ),
+      ),
+      trusted.length === 0
+        ? undefined
+        : and(
+            eq(identityLinks.source, "email"),
+            inArray(
+              identityLinks.teamId,
+              sql`(SELECT ${slackInstalls.teamId} FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active')`,
+            ),
+            inArray(identityLinks.teamId, trusted),
+          ),
+    ),
+    audience === "stored-on"
+      ? sql`EXISTS (SELECT 1 FROM ${userFeatures} WHERE ${userFeatures.owner} = ${identityLinks.keycloakSub} AND ${userFeatures.feature} = ${OWNER_REQUESTS_FEATURE} AND ${userFeatures.enabled} = true)`
+      : undefined,
+  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: who has owner requests in Slack on, in the form the sweep's query reads it: from the install's mode for the feature. In `user`, it is on only for the owners who stored it on. */
@@ -164,6 +211,7 @@ function toCard(row: CardRow): OwnerCard {
     dmChannel: row.dmChannel,
     messageTs: row.messageTs,
     recipientUserId: row.recipientUserId,
+    closedAt: row.closedAt,
     postedAt: row.postedAt,
     threads: (row.threads as OwnerCardThread[] | null) ?? [],
     agentName: row.agentName,
@@ -301,7 +349,7 @@ export function createOwnerRequestCardsRepository(
         .where(eq(ownerRequestCards.id, cardId));
     },
 
-    async clearPost(cardId) {
+    async clearPost(cardId, messageTs) {
       await db
         .update(ownerRequestCards)
         .set({
@@ -310,7 +358,12 @@ export function createOwnerRequestCardsRepository(
           postedAt: null,
           recipientUserId: null,
         })
-        .where(eq(ownerRequestCards.id, cardId));
+        .where(
+          and(
+            eq(ownerRequestCards.id, cardId),
+            eq(ownerRequestCards.messageTs, messageTs),
+          ),
+        );
     },
 
     async setThreads(cardId, threads) {
@@ -485,6 +538,15 @@ export function createOwnerRequestCardsRepository(
       return rows.map(toCard);
     },
 
+    async cardById(cardId) {
+      const rows = await db
+        .select()
+        .from(ownerRequestCards)
+        .where(eq(ownerRequestCards.id, cardId))
+        .limit(1);
+      return rows[0] ? toCard(rows[0]) : null;
+    },
+
     async openCardsOf(ownerSub) {
       const rows = await db
         .select()
@@ -530,40 +592,10 @@ export function createOwnerRequestCardsRepository(
 
     async ownersWhoGetCards() {
       if (audience === "nobody") return [];
-      const optedIn =
-        audience === "stored-on"
-          ? sql`EXISTS (SELECT 1 FROM ${userFeatures} WHERE ${userFeatures.owner} = ${identityLinks.keycloakSub} AND ${userFeatures.feature} = ${OWNER_REQUESTS_FEATURE} AND ${userFeatures.enabled} = true)`
-          : undefined;
-      const active = db
-        .select({ teamId: slackInstalls.teamId })
-        .from(slackInstalls)
-        .where(eq(slackInstalls.credentialState, "active"));
       const rows = await db
         .selectDistinct({ ownerSub: identityLinks.keycloakSub })
         .from(identityLinks)
-        .where(
-          and(
-            eq(identityLinks.provider, "slack"),
-            or(
-              and(
-                eq(identityLinks.source, "oauth"),
-                or(
-                  inArray(identityLinks.teamId, active),
-                  and(
-                    isNull(identityLinks.teamId),
-                    sql`(SELECT count(*) FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active') = 1`,
-                  ),
-                ),
-              ),
-              and(
-                eq(identityLinks.source, "email"),
-                inArray(identityLinks.teamId, active),
-                inArray(identityLinks.teamId, [...trustedWorkspaces]),
-              ),
-            ),
-            optedIn,
-          ),
-        );
+        .where(ownersWhoGetCardsWhere(audience, trustedWorkspaces));
       return rows.map((row) => row.ownerSub);
     },
 

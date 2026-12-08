@@ -20,7 +20,7 @@ const OTHER = "T2";
 const BRAND = { name: "Acme", short: "acme" };
 
 const MAIN_SIGN_IN = `Run \`/${BRAND.short} login\` once. Then run \`/${BRAND.short} approvals\` again.`;
-const EMAIL_REFUSAL = `Run \`/${BRAND.short} login\` once. Your Slack account here was linked by email, and that link names no workspace the operator vouches for, so no card comes to you here, \`/${BRAND.short} approvals\` shows nothing here, and your answers here do not count.`;
+const EMAIL_REFUSAL = `Run \`/${BRAND.short} login\` once. Your Slack account here was linked by email, and that link does not verify this account in this workspace, so no card comes to you here, \`/${BRAND.short} approvals\` shows nothing here, and your answers here do not count.`;
 
 async function runApprovals(opts: {
   text?: string;

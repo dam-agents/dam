@@ -63,7 +63,7 @@ One bot posts for every Agent, so the worker reads the Agent from each post's Ag
 
 A harness that stops to ask before a tool call asks somebody who is not there.
 So the relay answers no, and the turn goes on with that one call denied.
-On an addressed Slack turn of an owner who gets [owner requests in Slack](slack-owner-requests.md#harness-prompts), the prompt waits for the owner instead.
+On an addressed Slack turn of an owner who gets [owner requests in Slack](slack-owner-requests.md), the prompt waits for the owner instead.
 A question about the platform's own MCP tools is answered allow-once, so the reply tool survives a mode that asks.
 The relay goes by the tool's canonical name, never its display title, which a prompt injection could fake.
 What an Agent may do on a channel turn is otherwise what its [tool approval](tool-approval.md) allows without asking.

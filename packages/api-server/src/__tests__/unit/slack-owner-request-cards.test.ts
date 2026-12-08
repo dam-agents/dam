@@ -7,6 +7,11 @@ import {
   type OwnerCardThread,
 } from "../../modules/channels/domain/owner-request-cards.js";
 import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
+import {
+  OWNER_QUESTION_TEXT_ACTION,
+  OWNER_QUESTION_TEXT_BLOCK,
+} from "../../modules/channels/domain/owner-question-card.js";
+import { slackWorkerHarness } from "../helpers/slack-worker.js";
 import type {
   OwnerCard,
   OwnerCardItem,
@@ -35,33 +40,31 @@ const OWNER = "kc|owner-1";
 const TEAM = "T1";
 const OTHER = "T2";
 const APPROVAL = "req-1";
+const QUESTION = "run-1";
 const BRAND = "acme";
 
 interface Link extends SlackLink {
   keycloakSub: string;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the cards the module writes, held the way the real
+ * repository serves them: every call hands back a detached copy, so a stale copy
+ * cannot pass for the row another task wrote in the meantime. */
 function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
   all(): OwnerCard[];
   itemsOf(cardId: string): OwnerCardItem[];
 } {
-  const cards = new Map<string, OwnerCard>();
+  const rows = new Map<string, OwnerCard>();
   const items = new Map<string, OwnerCardItem[]>();
-  const closedAt = new Map<string, Date>();
   let seq = 0;
+  const snapshot = (card: OwnerCard): OwnerCard => ({
+    ...card,
+    threads: card.threads.map((thread) => ({ ...thread })),
+  });
+  const open = (card: OwnerCard) => card.closedAt === null;
   const same = (
-    a: {
-      ownerSub: string;
-      agentId: string;
-      teamId: string;
-      kind: OwnerCard["kind"];
-    },
-    b: {
-      ownerSub: string;
-      agentId: string;
-      teamId: string;
-      kind: OwnerCard["kind"];
-    },
+    a: Pick<OwnerCard, "ownerSub" | "agentId" | "teamId" | "kind">,
+    b: Pick<OwnerCard, "ownerSub" | "agentId" | "teamId" | "kind">,
   ) =>
     a.ownerSub === b.ownerSub &&
     a.agentId === b.agentId &&
@@ -83,43 +86,47 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
       messageTs: null,
       postedAt: null,
       recipientUserId: null,
+      closedAt: null,
       threads: [] as OwnerCardThread[],
       agentName: null,
       lastChange: new Date(),
       createdAt: new Date(),
       sealedAt: null,
     };
-    cards.set(card.id, card);
+    rows.set(card.id, card);
     items.set(card.id, []);
-    return card;
+    return snapshot(card);
   };
   const api: OwnerRequestCardsRepository = {
     async openCard(input) {
-      const found = [...cards.values()].find(
-        (card) =>
-          !closedAt.has(card.id) && card.sealedAt === null && same(card, input),
+      const found = [...rows.values()].find(
+        (card) => open(card) && card.sealedAt === null && same(card, input),
       );
-      return found ?? make(input);
+      return found ? snapshot(found) : make(input);
     },
     async createCard(input) {
       return make(input);
     },
     async findOpenCards(input) {
-      return [...cards.values()].filter(
-        (card) =>
-          card.ownerSub === input.ownerSub &&
-          card.agentId === input.agentId &&
-          card.kind === input.kind &&
-          !closedAt.has(card.id),
-      );
+      return [...rows.values()]
+        .filter(
+          (card) =>
+            card.ownerSub === input.ownerSub &&
+            card.agentId === input.agentId &&
+            card.kind === input.kind &&
+            open(card),
+        )
+        .map(snapshot);
     },
     async cardsOfRequest(requestId) {
-      return [...cards.values()].filter((card) =>
-        (items.get(card.id) ?? []).some((it) => it.requestId === requestId),
-      );
+      return [...rows.values()]
+        .filter((card) =>
+          (items.get(card.id) ?? []).some((it) => it.requestId === requestId),
+        )
+        .map(snapshot);
     },
     async items(cardId) {
-      return items.get(cardId) ?? [];
+      return (items.get(cardId) ?? []).map((item) => ({ ...item }));
     },
     async addItem(cardId, item) {
       const list = items.get(cardId) ?? [];
@@ -135,10 +142,12 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
       return left.length !== list.length;
     },
     async setPosted(cardId, posted) {
-      Object.assign(cards.get(cardId)!, posted);
+      Object.assign(rows.get(cardId)!, posted);
     },
-    async clearPost(cardId) {
-      Object.assign(cards.get(cardId)!, {
+    async clearPost(cardId, messageTs) {
+      const card = rows.get(cardId)!;
+      if (card.messageTs !== messageTs) return;
+      Object.assign(card, {
         dmChannel: null,
         messageTs: null,
         postedAt: null,
@@ -146,13 +155,13 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
       });
     },
     async setThreads(cardId, threads) {
-      cards.get(cardId)!.threads = threads;
+      rows.get(cardId)!.threads = threads.map((thread) => ({ ...thread }));
     },
     async setDrawn(cardId, drawn) {
-      Object.assign(cards.get(cardId)!, drawn);
+      Object.assign(rows.get(cardId)!, drawn);
     },
     async buttonRequests(input) {
-      const card = cards.get(input.cardId);
+      const card = rows.get(input.cardId);
       if (!card || card.teamId !== input.teamId) return null;
       const buttons = (
         card as OwnerCard & { buttons?: Record<string, string[]> }
@@ -160,16 +169,16 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
       return buttons?.[input.key] ?? null;
     },
     async openCardsOfAgent(agentId) {
-      return [...cards.values()].filter(
-        (card) => card.agentId === agentId && !closedAt.has(card.id),
-      );
+      return [...rows.values()]
+        .filter((card) => card.agentId === agentId && open(card))
+        .map(snapshot);
     },
     async saveListButtons() {},
     async listButtonRequests() {
       return null;
     },
     async touch(cardId) {
-      cards.get(cardId)!.lastChange = new Date();
+      rows.get(cardId)!.lastChange = new Date();
     },
     async setItemState(cardId, requestId, state) {
       const item = (items.get(cardId) ?? []).find(
@@ -182,28 +191,30 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
       return false;
     },
     async seal(cardId) {
-      cards.get(cardId)!.sealedAt = new Date();
+      rows.get(cardId)!.sealedAt = new Date();
     },
     async close(cardId) {
-      closedAt.set(cardId, new Date());
+      rows.get(cardId)!.closedAt = new Date();
     },
     async openCards(limit) {
-      return [...cards.values()]
-        .filter((card) => !closedAt.has(card.id))
-        .slice(0, limit);
+      return [...rows.values()].filter(open).slice(0, limit).map(snapshot);
     },
     async openCardsInTeam(ownerSub, teamId) {
-      return [...cards.values()].filter(
-        (card) =>
-          card.ownerSub === ownerSub &&
-          card.teamId === teamId &&
-          !closedAt.has(card.id),
-      );
+      return [...rows.values()]
+        .filter(
+          (card) =>
+            card.ownerSub === ownerSub && card.teamId === teamId && open(card),
+        )
+        .map(snapshot);
+    },
+    async cardById(cardId) {
+      const card = rows.get(cardId);
+      return card ? snapshot(card) : null;
     },
     async openCardsOf(ownerSub) {
-      return [...cards.values()].filter(
-        (card) => card.ownerSub === ownerSub && !closedAt.has(card.id),
-      );
+      return [...rows.values()]
+        .filter((card) => card.ownerSub === ownerSub && open(card))
+        .map(snapshot);
     },
     async deleteEndedDismissals() {
       return 0;
@@ -216,15 +227,16 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
     },
     async deleteForAgent() {},
     async ownersWhoGetCards() {
-      return audience;
+      return [...audience];
     },
     async placedSince() {
       return [];
     },
   };
   return Object.assign(api, {
-    all: () => [...cards.values()],
-    itemsOf: (cardId: string) => items.get(cardId) ?? [],
+    all: () => [...rows.values()].map(snapshot),
+    itemsOf: (cardId: string) =>
+      (items.get(cardId) ?? []).map((i) => ({ ...i })),
   });
 }
 
@@ -232,11 +244,29 @@ function harness(opts: {
   links: Link[];
   trusted: readonly string[];
   on?: boolean;
+  denyAfter?: number;
+  questions?: boolean;
   audience?: string[];
   view?: Partial<CardView>;
 }) {
-  const gw = createFakeSlackGateway();
+  const gateway = createFakeSlackGateway();
   const posted: { channel: string; text: string; blocks?: unknown[] }[] = [];
+  const gw = gateway as typeof gateway & {
+    failUpdates(code: string): void;
+    allowUpdates(): void;
+  };
+  const updateFailure = { code: null as string | null };
+  const update = gw.updateMessage.bind(gw);
+  gw.updateMessage = async (args) => {
+    if (updateFailure.code) throw new Error(updateFailure.code);
+    return update(args);
+  };
+  gw.failUpdates = (code: string) => {
+    updateFailure.code = code;
+  };
+  gw.allowUpdates = () => {
+    updateFailure.code = null;
+  };
   const post = gw.postMessage.bind(gw);
   gw.postMessage = async (args) => {
     posted.push({
@@ -261,26 +291,43 @@ function harness(opts: {
     on: opts.on ?? true,
   };
   const view = baseView(opts.view);
-  const ports: OwnerRequestPortsForSlack = {
-    cards,
-    view: async (id) => (id === view.id ? view : null),
-    refuseUnreachable: async () => false,
-    anyoneWaits: async () => true,
-    waiting: async (input) =>
-      input.ownerSubs.includes(view.ownerSub) ? [view.id] : [],
-    waitingFor: async () => [view.id],
-    releaseTurnWaits: async () => {},
-    decide: async (input) => {
-      decided.push({ ...input });
-      return "applied";
+  const ports = fakePorts(cards, view, decided);
+  const answered: string[] = [];
+  const questions = {
+    view: async (runId: string) =>
+      runId === QUESTION
+        ? {
+            runId: QUESTION,
+            invocationId: "inv-1",
+            label: null,
+            driverAgentId: "agent-1",
+            ownerSub: OWNER,
+            question: "Ship it?",
+            options: ["Yes", "No"],
+            defaultOption: "No",
+            askedAt: new Date(Date.now() - 300_000).toISOString(),
+            answerBy: new Date(Date.now() + 600_000).toISOString(),
+            status: "asking" as const,
+            answer: null,
+          }
+        : null,
+    open: async () => [QUESTION],
+    waitingFor: async () => [QUESTION],
+    answer: async (input: { text: string }) => {
+      answered.push(input.text);
+      return "applied" as const;
     },
   };
+  const gateCalls = { count: 0 };
   const gate = async (
     _ownerSub: string,
     link: SlackLink,
     workspace: string,
   ): Promise<LinkAnswer> => {
     if (link.source === "oauth") return "answers";
+    gateCalls.count++;
+    if (opts.denyAfter !== undefined && gateCalls.count > opts.denyAfter)
+      return "off";
     if (!state.on) return "off";
     return linkAnswersApprovals(link, workspace, state.trusted)
       ? "answers"
@@ -315,14 +362,52 @@ function harness(opts: {
     userName: async () => null,
     holdWindowMs: 30 * 60 * 1000,
     ownerActive: async () => false,
+    ...(opts.questions ? { questions } : {}),
     networkSettingsUrl: () => "http://ui/network",
     appUrl: "http://ui/",
     commandName: BRAND,
   });
-  return { gw, cards, requests, decided, notes, state, view, posted };
+  return {
+    gw,
+    cards,
+    requests,
+    decided,
+    notes,
+    state,
+    view,
+    posted,
+    answered,
+  };
 }
 
 type CardView = Omit<OwnerRequestView, "agentName">;
+
+function fakePorts(
+  cards: OwnerRequestCardsRepository,
+  view: CardView,
+  decided: {
+    requestId: string;
+    answer: string;
+    ownerSub: string;
+    slackUserId: string;
+    teamId: string;
+  }[],
+): OwnerRequestPortsForSlack {
+  return {
+    cards,
+    view: async (id) => (id === view.id ? view : null),
+    refuseUnreachable: async () => false,
+    anyoneWaits: async () => true,
+    waiting: async (input) =>
+      input.ownerSubs.includes(view.ownerSub) ? [view.id] : [],
+    waitingFor: async () => [view.id],
+    releaseTurnWaits: async () => {},
+    decide: async (input) => {
+      decided.push({ ...input });
+      return "applied";
+    },
+  };
+}
 
 function baseView(over: Partial<CardView> = {}): CardView {
   const view = {
@@ -458,6 +543,10 @@ describe("owner request cards and the click that answers them", () => {
     expect(h.posted.map((post) => post.channel)).toEqual([
       `D-${EMAIL.externalUserId}`,
     ]);
+    expect(h.gw.readUpdates()).toEqual([]);
+    expect(h.notes).toEqual([
+      "This card changed after it was drawn, so this button no longer knows its requests. Use the card as it is now, or answer in the app.",
+    ]);
   });
 
   /**
@@ -476,16 +565,16 @@ describe("owner request cards and the click that answers them", () => {
     await click(h, approve);
     expect(h.decided).toEqual([]);
     expect(h.notes).toEqual([
-      `Run /${BRAND} login once: your Slack account here was linked by email, and that link does not answer in this workspace, so your answers here do not count until you do.`,
+      `Run /${BRAND} login once: your Slack account here was linked by email, and that link does not verify this account in this workspace, so your answers here do not count until you do.`,
     ]);
   });
 
   /**
    * TEST_SCENARIO: The workspace left the trust list after the card went out, so
-   * the next change redacts the old post and gives an owner with a sign-in link
-   * there the card in that link's DM instead of in the email DM.
+   * the next change redacts the email DM and stops there: even with a sign-in
+   * link answering in that workspace, the card is not posted anywhere else.
    */
-  it("redacts a post whose DM no link may answer in any more", async () => {
+  it("redacts an email post and reposts it nowhere", async () => {
     const h = harness({ links: [EMAIL], trusted: [TEAM] });
     await h.requests.place(APPROVAL);
     expect(h.gw.readDirectMessageOpens()).toEqual([EMAIL.externalUserId]);
@@ -497,12 +586,98 @@ describe("owner request cards and the click that answers them", () => {
     expect(updates[0]?.text).toBe(
       "This card is out of date. Answer in the app.",
     );
-    expect(h.gw.readDirectMessageOpens()).toEqual([
-      EMAIL.externalUserId,
-      SIGNED.externalUserId,
-    ]);
+    expect(h.gw.readDirectMessageOpens()).toEqual([EMAIL.externalUserId]);
     const [card] = h.cards.all();
-    expect(card?.recipientUserId).toBe(SIGNED.externalUserId);
+    expect(card?.messageTs).toBeNull();
+    expect(card?.recipientUserId).toBeNull();
+  });
+
+  /**
+   * TEST_SCENARIO: A redaction Slack does not confirm keeps the post's
+   * coordinates, so the sweep finds the exposed post again and retries instead
+   * of leaving it behind unpointed-to; the retry then clears them.
+   */
+  it("retries a redaction Slack did not confirm", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    h.state.trusted.length = 0;
+    h.gw.failUpdates("ratelimited");
+    await h.requests.sweep();
+    const [kept] = h.cards.all();
+    expect(kept?.messageTs).not.toBeNull();
+    expect(kept?.recipientUserId).toBe(EMAIL.externalUserId);
+    h.gw.allowUpdates();
+    await h.requests.sweep();
+    const [after] = h.cards.all();
+    expect(after?.messageTs).toBeNull();
+    expect(h.gw.readUpdates().map((update) => update.text)).toContain(
+      "This card is out of date. Answer in the app.",
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: A card a sign-in link delivered keeps the path main had: it
+   * records no recipient, its changes are edits of the DM it went to, and when no
+   * sign-in link answers in its workspace it is left where it is rather than
+   * redacted.
+   */
+  it("handles a sign-in card as before email pairings counted", async () => {
+    const h = harness({ links: [SIGNED], trusted: [] });
+    await h.requests.place(APPROVAL);
+    const [posted] = h.cards.all();
+    expect(posted?.recipientUserId).toBeNull();
+    await h.requests.waitChanged(APPROVAL);
+    expect(h.gw.readUpdates()).toHaveLength(1);
+    expect(h.gw.readUpdates()[0]?.channel).toBe(`D-${SIGNED.externalUserId}`);
+    h.state.links.length = 0;
+    const before = h.gw.readUpdates().length;
+    await h.requests.sweep();
+    expect(h.gw.readUpdates()).toHaveLength(before);
+    const [after] = h.cards.all();
+    expect(after?.messageTs).toBe(posted?.messageTs);
+    expect(after?.recipientUserId).toBeNull();
+  });
+
+  /**
+   * TEST_SCENARIO: Two sign-in links in one workspace keep main's attempts: the
+   * first posts, the second edits that same post instead of opening another DM.
+   */
+  it("keeps one attempt per sign-in link", async () => {
+    const h = harness({
+      links: [SIGNED, { ...SIGNED, externalUserId: "U-SIGNED-2" }],
+      trusted: [],
+    });
+    expect(await h.requests.place(APPROVAL)).toEqual({ placed: 2 });
+    expect(h.gw.readDirectMessageOpens()).toEqual([SIGNED.externalUserId]);
+    expect(h.posted).toHaveLength(1);
+    expect(h.gw.readUpdates()).toHaveLength(1);
+  });
+
+  /**
+   * TEST_SCENARIO: The sweep reads the open card again under the owner's lock, so
+   * a copy that another task posted after the sweep read it cannot make it post a
+   * second card.
+   */
+  it("acts on the row it reads inside the lock, not the sweep's copy", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    const opens = h.cards.openCards.bind(h.cards);
+    h.cards.openCards = async (limit) =>
+      (await opens(limit)).map((card) => ({ ...card, messageTs: null }));
+    await h.requests.sweep();
+    expect(h.posted).toHaveLength(1);
+  });
+
+  /**
+   * TEST_SCENARIO: A placement that was queued before the owner turned the
+   * feature off sends nothing: the link is read again inside the owner's lock,
+   * right before the Slack write.
+   */
+  it("sends nothing when the queued placement loses its link", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM], denyAfter: 1 });
+    expect(await h.requests.place(APPROVAL)).toEqual({ placed: 0 });
+    expect(h.gw.readDirectMessageOpens()).toEqual([]);
+    expect(h.gw.readOutbound()).toEqual([]);
   });
 
   /**
@@ -605,5 +780,104 @@ describe("owner request cards and the click that answers them", () => {
     expect(h.notes).toEqual([
       `Run /${BRAND} login once, so your answers in Slack count.`,
     ]);
+  });
+});
+
+describe("a question card's answer", () => {
+  /**
+   * TEST_SCENARIO: A question card outside the owner's list answers only from the
+   * workspace it was drawn in: its button carries the question's id alone, so a
+   * press from another workspace is refused privately and answers nothing.
+   */
+  it("answers only in the workspace the card was drawn in", async () => {
+    const h = harness({ links: [SIGNED], trusted: [], questions: true });
+    expect(await h.requests.placeQuestion(QUESTION)).toEqual({ placed: 1 });
+    const fields = {
+      [OWNER_QUESTION_TEXT_BLOCK]: {
+        [OWNER_QUESTION_TEXT_ACTION]: { value: "Yes" },
+      },
+    };
+    const answerFrom = (teamId: string) =>
+      h.requests.answerQuestion({
+        runId: QUESTION,
+        fields,
+        slackUserId: SIGNED.externalUserId,
+        teamId,
+        inList: false,
+        reply: async (text) => {
+          h.notes.push(text);
+        },
+      });
+    await answerFrom(OTHER);
+    expect(h.answered).toEqual([]);
+    expect(h.notes).toEqual([
+      "That question was not asked in this workspace, so answer it in the DM it came in, or in the app.",
+    ]);
+    await answerFrom(TEAM);
+    expect(h.answered).toEqual(["Yes"]);
+  });
+});
+
+describe("a card's button dispatched through the worker", () => {
+  /**
+   * TEST_SCENARIO: A click reaches the decision through the worker's own Slack
+   * action handling, not a call the test makes: the worker reads the clicker's
+   * link, finds the card's drawing in the event's workspace and answers the
+   * request as the owner, and the same button in another workspace answers
+   * nothing.
+   */
+  it("answers from the card's workspace and refuses another", async () => {
+    const cards = cardMemory();
+    const decided: {
+      requestId: string;
+      answer: string;
+      ownerSub: string;
+      slackUserId: string;
+      teamId: string;
+    }[] = [];
+    const view = baseView();
+    const blocks: unknown[][] = [];
+    const h = slackWorkerHarness({
+      linkedSub: OWNER,
+      linkSource: "email",
+      linkTeamId: TEAM,
+      linkedSlackUsers: [EMAIL.externalUserId],
+      deps: {
+        slackEmailPairingWorkspaces: [TEAM],
+        ownerRequestsOptIn: {
+          mode: "user",
+          isOn: async () => true,
+          set: async () => {},
+        },
+        listWorkspaces: async () => [TEAM],
+        ownerRequestReach: async () => "ok" as const,
+        ownerRequests: fakePorts(cards, view, decided),
+      },
+    });
+    h.gw.setGrantedScopes(["im:write"]);
+    await h.worker.connect();
+    const post = h.gw.postMessage.bind(h.gw);
+    h.gw.postMessage = async (args) => {
+      if (args.blocks) blocks.push(args.blocks);
+      return post(args);
+    };
+    expect(await h.worker.placeOwnerRequest(APPROVAL)).toEqual({ placed: 1 });
+    const approve = buttonsOf(blocks.map((value) => ({ blocks: value }))).find(
+      (button) => button.actionId.includes("approve"),
+    );
+    if (!approve) throw new Error("no approve button");
+    const dispatch = (teamId: string) =>
+      h.gw.fireMessageAction({
+        actionId: approve.actionId,
+        value: approve.value,
+        userId: EMAIL.externalUserId,
+        teamId,
+        channelId: `D-${EMAIL.externalUserId}`,
+      });
+    await dispatch(OTHER);
+    expect(decided).toEqual([]);
+    await dispatch(TEAM);
+    expect(decided).toHaveLength(1);
+    expect(decided[0]).toMatchObject({ requestId: APPROVAL, teamId: TEAM });
   });
 });
