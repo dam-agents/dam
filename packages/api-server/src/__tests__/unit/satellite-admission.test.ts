@@ -133,8 +133,9 @@ describe("admission", () => {
         r[2] = 7;
         return { rows: [r] };
       });
+      let txs = 0;
       const db = {
-        transaction: <T>(w: (t: unknown) => Promise<T>) => w(tx),
+        transaction: <T>(w: (t: unknown) => Promise<T>) => ((txs += 1), w(tx)),
       } as unknown as Db;
       const repo = {
         ...createSatellitesRepository(db),
@@ -147,13 +148,11 @@ describe("admission", () => {
         spillLog: async () => null,
         now: () => NOW,
       });
-      return {
-        res: await ops
-          .start("agent-1", "gpu-box", tool, {})
-          .catch((e: unknown) => e),
-        sqls,
-        activeJobs,
-      };
+      const res = await ops
+        .start("agent-1", "gpu-box", tool, {})
+        .catch((e: unknown) => e);
+      expect(txs).toBe(1);
+      return { res, sqls, activeJobs };
     };
     const ok = await run([1, 0], "train");
     expect(ok.activeJobs).not.toHaveBeenCalled();
