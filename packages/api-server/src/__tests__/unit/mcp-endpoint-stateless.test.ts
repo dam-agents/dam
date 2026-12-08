@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
+  createEnvironmentCapabilitiesLoader,
   mountMcpRoutes,
   type MountMcpDeps,
 } from "../../apps/harness-api-server/mcp-endpoint.js";
@@ -12,7 +13,12 @@ vi.mock("../../core/security-log.js", () => ({ securityLog: () => {} }));
 const AGENT = "agent-1";
 const URL_ = `http://harness/api/agents/${AGENT}/mcp`;
 
-function replica() {
+function replica(
+  environmentCapabilities: MountMcpDeps["environmentCapabilities"] = async () => ({
+    keptSubAgents: false,
+    environments: null,
+  }),
+) {
   const app = new Hono();
   mountMcpRoutes(app, {
     channelManager: {
@@ -39,8 +45,7 @@ function replica() {
     caseStudySubmissions: {},
     caseStudyInspection: {},
     agentImage: async () => null,
-    environments: async () => null,
-    keptSubAgents: async () => false,
+    environmentCapabilities,
     agentTelemetry: {},
     spendStatusFor: async () => ({}),
     satelliteOps: { granted: async () => [] },
@@ -100,5 +105,41 @@ describe("per-agent MCP endpoint — stateless across replicas", () => {
     expect(json.result.tools.map((t: { name: string }) => t.name)).toContain(
       "reply",
     );
+  });
+
+  // TEST_SCENARIO: each verified request reads the Environments flag once; a failed flag read withholds both surfaces while a failed agent lookup preserves keptSubAgents.
+  it("reads the Environments flag once per request and degrades flag vs agent failures separately", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const flag = vi.fn(async () => true);
+    const fail = async () => Promise.reject(new Error("db"));
+    const tools = async (
+      environmentsFlagFor: () => Promise<boolean>,
+      readAgent: () => Promise<{ spec: Record<string, never> }> = async () => ({
+        spec: {},
+      }),
+    ) => {
+      const loader = createEnvironmentCapabilitiesLoader({
+        environmentsFlagFor,
+        servesEnvironments: true,
+        readAgent,
+        forOwningAgent: () => ({ manage: true, idleTimeout: {} }) as never,
+      });
+      const { json } = await rpc(replica(loader), "tools/list");
+      return (json.result.tools as { name: string }[]).map((t) => t.name);
+    };
+    try {
+      expect(await tools(flag)).toEqual(
+        expect.arrayContaining(["run_subagent", "create_environment"]),
+      );
+      expect(flag).toHaveBeenCalledTimes(1);
+      const flagErr = await tools(fail);
+      expect(flagErr).not.toContain("run_subagent");
+      expect(flagErr).not.toContain("list_environments");
+      const agentErr = await tools(async () => true, fail);
+      expect(agentErr).toContain("run_subagent");
+      expect(agentErr).not.toContain("create_environment");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -22,7 +22,6 @@ describe("assistant schedules repository report", () => {
     const { db, sent } = capturingDb();
     await createAssistantSchedulesRepository(db).report(
       "owner-1",
-      "security-check",
       ["an item"],
       { at: AT, keepTime: true },
     );
@@ -39,7 +38,6 @@ describe("assistant schedules repository report", () => {
     const { db, sent } = capturingDb();
     await createAssistantSchedulesRepository(db).report(
       "owner-1",
-      "security-check",
       ["an item"],
       { at: AT, keepTime: false },
     );
