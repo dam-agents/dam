@@ -47,7 +47,7 @@ describe("restarting a person's onboarding", () => {
     const w = world(true);
     expect(await runResetOnboarding(w.deps)).toBe(true);
     expect(w.state.confirmBody).toMatch(
-      /avatar.*locks again.*checklist starts over/i,
+      /every avatar locks again.*checklist starts over/i,
     );
     expect(w.state.confirmBody).toMatch(/avatars already on your agents stay/i);
     expect(w.state.confirmBody).toMatch(/nothing.*deleted/i);

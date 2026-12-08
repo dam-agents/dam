@@ -42,7 +42,7 @@ describe("the levels of the security check", () => {
 
   // TEST_SCENARIO: the standard level says that the assistant checks alone and that the person's other agents do not run.
   it("says that the standard check runs no other agent", () => {
-    expect(described("standard")).toContain("Ada");
+    expect(described("standard")).toMatch(/Ada checks on its own/i);
     expect(described("standard")).toMatch(/other agents do not run/i);
   });
 
@@ -50,7 +50,7 @@ describe("the levels of the security check", () => {
   it("says that only the top level runs other agents, at their cost", () => {
     expect(described("deep")).toContain("Ada");
     expect(described("deep")).toMatch(/agents you share with other people/i);
-    expect(described("deep")).toMatch(/run.*usual cost/i);
+    expect(described("deep")).toMatch(/run\b.*\bat their usual cost\b/i);
     expect(described("deep")).not.toMatch(/\bonce\b/);
     expect(described("off")).toBe("No weekly check.");
   });
@@ -69,7 +69,7 @@ describe("the levels of the security check", () => {
     }
     expect(intro).toContain("Ada");
     expect(intro).toMatch(/once a week/i);
-    expect(intro).toMatch(/security problems.*alerts you/i);
+    expect(intro).toMatch(/security problems.*alerts you when it finds one/i);
   });
 });
 

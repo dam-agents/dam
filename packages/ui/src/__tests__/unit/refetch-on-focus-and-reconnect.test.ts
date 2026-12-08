@@ -183,6 +183,7 @@ it("refreshes the named families on tab return and API reconnect", async () => {
     "terms document": termsKeys.document(),
     "terms acceptance": trpc.terms.latestAcceptance.queryKey(),
   });
+  await watched.expectCalls(1);
   await returnToTheTab();
   await watched.expectCalls(2);
   await reconnectTheApi();
