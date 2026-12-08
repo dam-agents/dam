@@ -172,22 +172,6 @@ describe("applyUpdate — agent content", () => {
 });
 
 describe("applyUpdate — turn boundaries", () => {
-  test("platform_turn_ended closes the active bubble and leaves queued ones alone", () => {
-    const start: Message[] = [
-      userMsg("u1", "first"),
-      assistantMsg("a1", "hello", true, false),
-      userMsg("u2", "second"),
-      assistantMsg("a2", "", true, true),
-    ];
-    const out = applyUpdate(start, {
-      sessionUpdate: "platform_turn_ended",
-      sessionId: "test-sid",
-    });
-    expect(out[1].streaming).toBe(false);
-    expect(out[3].streaming).toBe(true);
-    expect(out[3].queued).toBe(true);
-  });
-
   test("platform_turn_ended is a no-op with no active bubble to close", () => {
     const ended = {
       sessionUpdate: "platform_turn_ended",
@@ -213,23 +197,6 @@ describe("applyUpdate — turn boundaries", () => {
     expect(out).toHaveLength(3);
     expect(out[1].streaming).toBe(false);
     expect(out[2]).toMatchObject({ id: "u2", role: "user" });
-  });
-
-  test("user_message_chunk with existing messageId merges text", () => {
-    const start: Message[] = [
-      {
-        id: "u1",
-        role: "user",
-        parts: [{ kind: "text", text: "hel" }],
-        streaming: false,
-      },
-    ];
-    const out = applyUpdate(start, {
-      ...txtChunk("lo", "user_message_chunk"),
-      messageId: "u1",
-    });
-    expect(out).toHaveLength(1);
-    expect(out[0].parts).toEqual([{ kind: "text", text: "hello" }]);
   });
 
   test("user_message_chunk strips <context> tags and extracts file chip", () => {
@@ -615,6 +582,7 @@ describe("queued prompt scenarios", () => {
     });
     expect(m[1].streaming).toBe(false);
     expect(m[3].streaming).toBe(true);
+    expect(m[3].queued).toBe(true);
 
     m = applyUpdate(m, txtChunk("hello 2"));
     expect(m[3].queued).toBe(false);

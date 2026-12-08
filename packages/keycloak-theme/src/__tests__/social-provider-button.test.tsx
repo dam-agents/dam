@@ -1,34 +1,18 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: The sign-in page shows one button per identity provider of the realm, labelled with the provider's display name. The IBM sign-in providers, w3id and IBMid, also show the IBM logo, so both can be offered side by side while sign-in moves from w3id to IBMid. Every other provider shows only its label.
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
 
 import { SocialProviderButton } from "../login/components/social-provider-button.js";
 
-let container: HTMLDivElement;
-let root: Root;
-
-beforeEach(() => {
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-});
-
 function renderButton(alias: string, displayName: string) {
-  act(() =>
-    root.render(
-      <SocialProviderButton
-        provider={{ alias, displayName, loginUrl: `/broker/${alias}/login` }}
-      />,
-    ),
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(
+    <SocialProviderButton
+      provider={{ alias, displayName, loginUrl: `/broker/${alias}/login` }}
+    />,
   );
-  return container.querySelector(`#social-${alias}`)!;
+  return host.querySelector(`#social-${alias}`)!;
 }
 
 // TEST_SCENARIO: Keycloak keeps the alias as the admin typed it, so an IBMid provider can be `ibmid` or `IBMid`. Each IBM provider's button carries the IBM logo next to its label.

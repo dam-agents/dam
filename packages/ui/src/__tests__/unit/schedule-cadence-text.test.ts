@@ -7,30 +7,15 @@ import {
   scheduleCadenceText,
 } from "../../modules/schedules/lib/schedule-format.js";
 import type { Schedule } from "../../types.js";
+import { schedule } from "./support/schedule.js";
 
-const base: Schedule = {
+const base = schedule({
   id: "sched-1",
   name: "daily brief",
-  agentId: "agent-1",
-  type: "rrule",
-  cron: null,
   rrule: "FREQ=DAILY;BYHOUR=15;BYMINUTE=35",
   timezone: "America/New_York",
-  quietHours: [],
   task: "Summarise the mail",
-  precheck: null,
-  enabled: true,
-  createdBy: "user",
-  status: null,
-  at: null,
-  inSession: null,
-  harness: null,
-  model: null,
-  settings: null,
-  profile: null,
-  migrationNote: null,
-  sessionTitle: null,
-};
+});
 
 describe("scheduleCadenceText", () => {
   // TEST_SCENARIO: a New York schedule read in Prague says whose 3:35 PM it is.
