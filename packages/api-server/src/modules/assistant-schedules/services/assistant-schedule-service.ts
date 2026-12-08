@@ -1,16 +1,33 @@
 import { TRPCError } from "@trpc/server";
-import type { FeatureMode, Schedule, SchedulesService } from "api-server-api";
+import type {
+  FeatureMode,
+  Schedule,
+  SchedulesService,
+  SecurityCheckReport,
+  SecurityChecksService,
+} from "api-server-api";
+import { match } from "ts-pattern";
 
 import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
-import type { AssistantScheduleDefinition } from "../domain/assistant-schedule.js";
+import {
+  composeSecurityCheckTask,
+  SECURITY_CHECK_DEFAULT_LEVEL,
+  SECURITY_CHECK_FORMER_NAMES,
+  SECURITY_CHECK_KIND,
+  SECURITY_CHECK_NAME,
+  SECURITY_CHECK_SESSION_TITLE,
+  SECURITY_CHECK_SUBJECT,
+  SECURITY_CHECK_TIMEZONE,
+  securityCheckRunLevel,
+  weeklyRuleFor,
+} from "../domain/security-check.js";
 import type {
   AssistantScheduleRow,
   AssistantSchedulesRepository,
 } from "../infrastructure/assistant-schedules-repository.js";
 
-export interface AssistantScheduleDeps {
-  definition: AssistantScheduleDefinition;
+export interface SecurityChecksDeps {
   owner: string;
   repo: AssistantSchedulesRepository;
   assistantName: string;
@@ -26,75 +43,57 @@ export interface AssistantScheduleDeps {
   now?: () => Date;
 }
 
-export interface AssistantScheduleAlert {
-  agentId: string;
-  scheduleId: string | null;
-  items: string[];
-  reportedAt: string;
-}
-
-export interface AssistantSchedule {
-  enable(level?: string): Promise<void>;
+export interface SecurityChecks extends SecurityChecksService {
   ensure(): Promise<void>;
   refresh(): Promise<void>;
-  stop(): Promise<void>;
-  disable(): Promise<void>;
-  level(): Promise<string | null>;
-  report(
-    items: readonly string[],
-    opts?: { update?: boolean },
-  ): Promise<AssistantScheduleAlert | null>;
-  current(): Promise<AssistantScheduleAlert | null>;
+  current(): Promise<SecurityCheckReport | null>;
 }
 
-const toAlert = (
+const reportOf = (
   row: AssistantScheduleRow,
   reportedAt: Date,
-): AssistantScheduleAlert => ({
+): SecurityCheckReport => ({
   agentId: row.agentId,
   scheduleId: row.scheduleId,
-  items: row.items,
+  problems: row.items,
   reportedAt: reportedAt.toISOString(),
 });
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: one kind of Schedule the platform gives one
- * owner's assistant, and the alert its runs raise. The platform only makes an
- * ordinary Schedule and keeps the last alert; the assistant does the work and
- * says what it found. A run spends the owner's model budget, so nothing is
- * made where the install turned the feature off, and the alert of a person it
- * is off for is not kept or shown. The Schedule is the owner's from then on:
- * they change its time or delete it, and only `enable` makes one again. Its
- * task stays the platform's: `refresh` puts the definition's current text
- * over whatever the Schedule holds, so a later release's procedure reaches a
- * Schedule made before it. The owner chooses a level, which the record
- * keeps: it decides the task of a run, and a record from before the choice
- * runs at the definition's default. An owner
- * who wants no run keeps the record with no Schedule, so nothing gives one
- * back unasked. Giving, refreshing and taking away run one at a time per
- * owner, so two requests never make two Schedules.
+ * UNIT_BOUNDARY_DESCRIPTION: the weekly security check Schedule the platform
+ * gives one owner's assistant, and the report its runs raise. The platform only
+ * makes an ordinary Schedule and keeps the last report; the assistant does the
+ * work and says what it found. A run spends the owner's model budget, so
+ * nothing is made where the install turned the feature off, and the report of a
+ * person it is off for is not kept or shown. The Schedule is the owner's from
+ * then on: they change its time or delete it, and only `enable` or choosing a
+ * level makes one again. Its task stays the platform's: `refresh` puts the
+ * current text over whatever the Schedule holds, so a later release's procedure
+ * reaches a Schedule made before it. The owner chooses a level, which the
+ * record keeps: it decides the task of a run, and a record from before the
+ * choice runs at the default. An owner who wants no run keeps the record with
+ * no Schedule, so nothing gives one back unasked. Giving, refreshing and taking
+ * away run one at a time per owner, so two requests never make two Schedules.
  */
-export function createAssistantSchedule(
-  deps: AssistantScheduleDeps,
-): AssistantSchedule {
-  const { definition, owner } = deps;
+export function createSecurityChecks(deps: SecurityChecksDeps): SecurityChecks {
+  const { owner } = deps;
   const now = deps.now ?? (() => new Date());
   const serialized = <T>(work: () => Promise<T>): Promise<T> =>
-    deps.lock(`assistant-schedule:${definition.kind}:${owner}`, work);
+    deps.lock(`assistant-schedule:${SECURITY_CHECK_KIND}:${owner}`, work);
 
   const levelOf = (row: AssistantScheduleRow | null): string =>
-    row?.level ?? definition.defaultLevel;
+    row?.level ?? SECURITY_CHECK_DEFAULT_LEVEL;
 
   const former = (name: string | undefined): boolean =>
-    name !== undefined && definition.formerNames.includes(name);
+    name !== undefined && SECURITY_CHECK_FORMER_NAMES.includes(name);
 
   /* UNIT_BOUNDARY_DESCRIPTION: the name and the Session title a rewrite sends back. Each stays as the Schedule holds it, since the owner may have changed it, unless it is still a name an earlier release gave, which becomes the current one. An omitted Session title is kept by the update. */
   const namesOf = (
     schedule: Schedule,
   ): { name: string; sessionTitle?: string } => ({
-    name: former(schedule.name) ? definition.name : schedule.name,
+    name: former(schedule.name) ? SECURITY_CHECK_NAME : schedule.name,
     ...(former(schedule.spec.sessionTitle)
-      ? { sessionTitle: definition.sessionTitle }
+      ? { sessionTitle: SECURITY_CHECK_SESSION_TITLE }
       : {}),
   });
 
@@ -108,16 +107,16 @@ export function createAssistantSchedule(
 
   async function give(agentId: string, level: string): Promise<void> {
     const schedule = await deps.schedules.createRRule({
-      name: definition.name,
+      name: SECURITY_CHECK_NAME,
       agentId,
-      rrule: definition.rule(owner),
-      timezone: definition.timezone,
-      task: definition.task(level),
+      rrule: weeklyRuleFor(owner),
+      timezone: SECURITY_CHECK_TIMEZONE,
+      task: composeSecurityCheckTask(level),
       sessionMode: "fresh",
-      sessionTitle: definition.sessionTitle,
+      sessionTitle: SECURITY_CHECK_SESSION_TITLE,
     });
     try {
-      await deps.repo.save(owner, definition.kind, {
+      await deps.repo.save(owner, {
         agentId,
         scheduleId: schedule.id,
         level,
@@ -132,7 +131,7 @@ export function createAssistantSchedule(
       actorKind: "user",
       agentId,
       result: "success",
-      detail: { kind: definition.kind, level },
+      detail: { kind: SECURITY_CHECK_KIND, level },
     });
   }
 
@@ -142,7 +141,7 @@ export function createAssistantSchedule(
     agentId: string;
   } | null> {
     const [row, agentId] = await Promise.all([
-      deps.repo.find(owner, definition.kind),
+      deps.repo.find(owner),
       deps.assistantAgentId(),
     ]);
     return agentId === null || row?.agentId === agentId
@@ -150,18 +149,18 @@ export function createAssistantSchedule(
       : { row, agentId };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the Schedule on record when its task is not the definition's current text or it still carries a name an earlier release gave, read without the lock as `owed` is. The platform gives a recurrence rule and no edit turns one into another kind, so a Schedule of another kind is not the one it gave and is left alone. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Schedule on record when its task is not the current text or it still carries a name an earlier release gave, read without the lock as `owed` is. The platform gives a recurrence rule and no edit turns one into another kind, so a Schedule of another kind is not the one it gave and is left alone. */
   async function stale(): Promise<{
     schedule: Schedule;
     level: string;
   } | null> {
-    const row = await deps.repo.find(owner, definition.kind);
+    const row = await deps.repo.find(owner);
     if (row === null) return null;
     const schedule = await standing(row);
     if (schedule === null) return null;
     if (schedule.spec.type !== "rrule") return null;
     const current =
-      schedule.spec.task === definition.task(levelOf(row)) &&
+      schedule.spec.task === composeSecurityCheckTask(levelOf(row)) &&
       !former(schedule.name) &&
       !former(schedule.spec.sessionTitle);
     return current ? null : { schedule, level: levelOf(row) };
@@ -176,7 +175,7 @@ export function createAssistantSchedule(
       ...namesOf(schedule),
       rrule: spec.rrule,
       timezone: spec.timezone,
-      task: definition.task(level),
+      task: composeSecurityCheckTask(level),
       sessionMode: spec.sessionMode,
     });
     if (updated === null) return;
@@ -187,7 +186,7 @@ export function createAssistantSchedule(
       agentId: schedule.agentId,
       target: schedule.id,
       result: "success",
-      detail: { kind: definition.kind },
+      detail: { kind: SECURITY_CHECK_KIND },
     });
   }
 
@@ -200,10 +199,10 @@ export function createAssistantSchedule(
       ...namesOf(schedule),
       rrule: spec.rrule,
       timezone: spec.timezone,
-      task: definition.task(level),
+      task: composeSecurityCheckTask(level),
       sessionMode: spec.sessionMode,
     });
-    await deps.repo.setLevel(owner, definition.kind, level);
+    await deps.repo.setLevel(owner, level);
     securityLog("info", "assistant_schedule.level_set", {
       category: "resource",
       actor: owner,
@@ -211,34 +210,52 @@ export function createAssistantSchedule(
       agentId: schedule.agentId,
       target: schedule.id,
       result: "success",
-      detail: { kind: definition.kind, level },
+      detail: { kind: SECURITY_CHECK_KIND, level },
     });
   }
 
   const changed = (agentId: string): void =>
     emit({ type: EventType.AttentionChanged, agentId, ownerSub: owner });
 
-  return {
-    async enable(level) {
-      if (deps.mode === "off") return;
-      await serialized(async () => {
-        const agentId = await deps.assistantAgentId();
-        if (agentId === null)
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: `The ${definition.subject} runs on ${deps.assistantName}, and you have none. Turn ${deps.assistantName} on first.`,
-          });
-        const row = await deps.repo.find(owner, definition.kind);
-        const schedule = row?.agentId === agentId ? await standing(row) : null;
-        if (schedule === null) {
-          if (row?.scheduleId) await deps.schedules.delete(row.scheduleId);
-          await give(agentId, level ?? levelOf(row));
-          return;
-        }
-        if (level !== undefined && level !== row?.level)
-          await applyLevel(schedule, level);
+  async function enableAt(level?: string): Promise<void> {
+    if (deps.mode === "off") return;
+    await serialized(async () => {
+      const agentId = await deps.assistantAgentId();
+      if (agentId === null)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `The ${SECURITY_CHECK_SUBJECT} runs on ${deps.assistantName}, and you have none. Turn ${deps.assistantName} on first.`,
+        });
+      const row = await deps.repo.find(owner);
+      const schedule = row?.agentId === agentId ? await standing(row) : null;
+      if (schedule === null) {
+        if (row?.scheduleId) await deps.schedules.delete(row.scheduleId);
+        await give(agentId, level ?? levelOf(row));
+        return;
+      }
+      if (level !== undefined && level !== row?.level)
+        await applyLevel(schedule, level);
+    });
+  }
+
+  async function stop(): Promise<void> {
+    if (deps.mode === "off") return;
+    await serialized(async () => {
+      const row = await deps.repo.find(owner);
+      const agentId = row?.agentId ?? (await deps.assistantAgentId());
+      if (agentId === null) return;
+      if (row?.scheduleId) await deps.schedules.delete(row.scheduleId);
+      await deps.repo.save(owner, {
+        agentId,
+        scheduleId: null,
+        level: null,
       });
-    },
+      changed(agentId);
+    });
+  }
+
+  return {
+    enable: () => enableAt(),
 
     async ensure() {
       if ((await owed()) === null) return;
@@ -260,52 +277,46 @@ export function createAssistantSchedule(
       });
     },
 
-    async stop() {
-      if (deps.mode === "off") return;
-      await serialized(async () => {
-        const row = await deps.repo.find(owner, definition.kind);
-        const agentId = row?.agentId ?? (await deps.assistantAgentId());
-        if (agentId === null) return;
-        if (row?.scheduleId) await deps.schedules.delete(row.scheduleId);
-        await deps.repo.save(owner, definition.kind, {
-          agentId,
-          scheduleId: null,
-          level: null,
-        });
-        changed(agentId);
-      });
-    },
-
-    async level() {
-      const row = await deps.repo.find(owner, definition.kind);
-      if (row === null || (await standing(row)) === null) return null;
-      return levelOf(row);
-    },
-
     async disable() {
       if (deps.mode === "on") return;
       await serialized(async () => {
-        const row = await deps.repo.find(owner, definition.kind);
+        const row = await deps.repo.find(owner);
         if (row === null) return;
         if (row.scheduleId) await deps.schedules.delete(row.scheduleId);
-        await deps.repo.delete(owner, definition.kind);
+        await deps.repo.delete(owner);
         changed(row.agentId);
       });
     },
 
-    async report(items, opts) {
+    async level() {
+      if (!(await deps.enabled())) return "off";
+      const row = await deps.repo.find(owner);
+      if (row === null || (await standing(row)) === null) return "off";
+      return securityCheckRunLevel(levelOf(row));
+    },
+
+    async setLevel(level) {
+      if (!(await deps.enabled())) return;
+      await match(level)
+        .with("off", () => stop())
+        .with("standard", () => enableAt("standard"))
+        .with("deep", () => enableAt("deep"))
+        .exhaustive();
+    },
+
+    async report(input) {
       if (!(await deps.enabled())) return null;
-      const row = await deps.repo.report(owner, definition.kind, items, {
+      const row = await deps.repo.report(owner, input.problems, {
         at: now(),
-        keepTime: opts?.update === true,
+        keepTime: input.update === true,
       });
       if (row === null || row.reportedAt === null) return null;
       changed(row.agentId);
-      return toAlert(row, row.reportedAt);
+      return reportOf(row, row.reportedAt);
     },
 
     async current() {
-      const row = await deps.repo.find(owner, definition.kind);
+      const row = await deps.repo.find(owner);
       if (row === null || row.reportedAt === null || row.items.length === 0)
         return null;
       const [enabled, owned, schedule] = await Promise.all([
@@ -314,7 +325,7 @@ export function createAssistantSchedule(
         standing(row),
       ]);
       return enabled && owned && schedule !== null
-        ? toAlert(row, row.reportedAt)
+        ? reportOf(row, row.reportedAt)
         : null;
     },
   };
