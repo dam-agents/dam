@@ -5,6 +5,7 @@ import { getBrand } from "../../../brand.js";
 import { useChangeAgentConnections } from "../../agents/api/mutations.js";
 import { useAgent, useAgentConnections } from "../../agents/api/queries.js";
 import { useHoldsDamConnection } from "../../agents/hooks/use-holds-dam-connection.js";
+import { useRemoveFromSubAgents } from "../../agents/hooks/use-remove-from-sub-agents.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
 import type { GrantDetails } from "../../connections/components/default-accounts-callout.js";
@@ -47,8 +48,9 @@ export interface AgentConnectionGrants {
  * `managesConnections`, which waits for the Agent's access. The audience is
  * who else reaches the Agent, its editors and its shared channels, so a grant
  * can ask first, warning too while the Agent may hold the install's own
- * Connection. The Agent's Connections section and the chat's + menu both use
- * it.
+ * Connection. Switching a grant off on an Agent whose sub-agents hold the
+ * same Connection asks whether they lose it too. The Agent's Connections
+ * section and the chat's + menu both use it.
  */
 export function useAgentConnectionGrants(
   agentId: string,
@@ -59,6 +61,7 @@ export function useAgentConnectionGrants(
   const managesConnections = !!access && holds(access, "connections:manage");
   const agentConnectionsQ = useAgentConnections(agentId);
   const changeConnections = useChangeAgentConnections();
+  const removeFromSubAgents = useRemoveFromSubAgents(agentId);
   const sharedChannels = useSharedChannels(agentId);
   const editors = access?.role === "owner" ? access.editors : NO_EDITORS;
   const audience = useMemo(
@@ -106,7 +109,13 @@ export function useAgentConnectionGrants(
     changeConnections.mutate({ agentId, grant: [], revoke: [...ids] });
   const toggleGrant = (id: string, on: boolean) => {
     if (on) changeConnections.mutate({ agentId, grant: [id], revoke: [] });
-    else revokeGrants([id]);
+    else
+      void removeFromSubAgents({
+        connectionId: id,
+        section: "connections",
+        title: `Remove ${connections.find((c) => c.id === id)?.name ?? "this connection"} from this agent?`,
+        confirmLabel: "Remove",
+      }).then((ok) => ok && revokeGrants([id]));
   };
 
   return {

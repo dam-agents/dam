@@ -4,6 +4,7 @@ import { getBrand } from "../../../brand.js";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
+import { SubAgentCopyNotice } from "../../agents/components/sub-agent-copy-notice.js";
 import { ownerName } from "../../agents/lib/agent-permissions.js";
 import { useSetPreferredConnection } from "../../connections/api/mutations.js";
 import { ConnectionAudienceNotice } from "../../connections/components/connection-audience-notice.js";
@@ -96,6 +97,11 @@ export function ConnectionsSection({
           />
         </ConnectionAudienceNotice>
       )}
+      <SubAgentCopyNotice
+        agentId={agentId}
+        section="connections"
+        className="mb-6"
+      />
       {leading}
       <GrantedConnectionsPanel
         readOnly={!managesConnections}
