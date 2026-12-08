@@ -61,8 +61,15 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1796721337442,
-      "tag": "0008_slack_dm_opt_outs",
+      "when": 1796726502787,
+      "tag": "0008_keys_hold_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796734829016,
+      "tag": "0009_slack_dm_opt_outs",
       "breakpoints": true
     }
   ]

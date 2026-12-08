@@ -90,27 +90,18 @@ test("a feature file sits in one area folder", () => {
   assert.notEqual(placement(["agents", "sharing", "editors.feature"]), null);
 });
 
+const goodExample = `Feature: f
+  Rule: r
+    Example: e
+      Given a
+      When b
+      Then c
+`;
+
 const broken = {
-  "a Rule with examples that is still @todo": `Feature: f
-  @todo
-  Rule: r
-    Example: e
-      Given a
-      When b
-      Then c
-`,
-  "a @todo Feature with a Rule that has examples": `@todo
-Feature: f
-  Rule: r
-    Example: e
-      Given a
-      When b
-      Then c
-`,
-  "a @todo tag with an issue number": `Feature: f
-  @todo-12
-  Rule: r
-`,
+  "a Rule with examples that is still @todo": goodExample.replace("  Rule: r", "  @todo\n  Rule: r"),
+  "a @todo Feature with a Rule that has examples": `@todo\n${goodExample}`,
+  "a @todo tag with an issue number": goodExample.replace("  Rule: r", "  @todo-12\n  Rule: r"),
   "an example outside a Rule": `Feature: f
   Example: e
     Given a
@@ -172,14 +163,7 @@ Feature: f
       When b
       Then c
 `,
-  "an unknown tag": `Feature: f
-  Rule: r
-    @smoke
-    Example: e
-      Given a
-      When b
-      Then c
-`,
+  "an unknown tag": goodExample.replace("    Example: e", "    @smoke\n    Example: e"),
   "an unknown tag on an Examples table": `Feature: f
   Rule: r
     Scenario Outline: e <x>
@@ -191,52 +175,15 @@ Feature: f
         | x |
         | 1 |
 `,
-  "@journey outside the journeys folder": `@journey
-Feature: f
-  Rule: r
-    Example: e
-      Given a
-      When b
-      Then c
-`,
-  "a screen word in a step": `Feature: f
-  Rule: r
-    Example: e
-      Given a
-      When Ada clicks the send button
-      Then c
-`,
-  "a screen word in an example name": `Feature: f
-  Rule: r
-    Example: the dialog closes
-      Given a
-      When b
-      Then c
-`,
-  "a screen word in a rule": `Feature: f
-  Rule: the sidebar lists agents
-    Example: e
-      Given a
-      When b
-      Then c
-`,
-  "a nameless example": `Feature: f
-  Rule: r
-    Example:
-      Given a
-      When b
-      Then c
-`,
+  "@journey outside the journeys folder": `@journey\n${goodExample}`,
+  "a screen word in a step": goodExample.replace("When b", "When Ada clicks the send button"),
+  "a screen word in an example name": goodExample.replace("Example: e", "Example: the dialog closes"),
+  "a screen word in a rule": goodExample.replace("Rule: r", "Rule: the sidebar lists agents"),
+  "a nameless example": goodExample.replace("Example: e", "Example:"),
   "a Rule without examples": `Feature: f
   Rule: r
 `,
-  "a nameless Feature": `Feature:
-  Rule: r
-    Example: e
-      Given a
-      When b
-      Then c
-`,
+  "a nameless Feature": goodExample.replace("Feature: f", "Feature:"),
   "text that does not parse": `Feature: f
   Rule: r
     Example: e
@@ -253,13 +200,7 @@ for (const [what, source] of Object.entries(broken))
 
 test("two examples with one name are refused, across files", () => {
   const names = new Map();
-  const one = `Feature: f
-  Rule: r
-    Example: same
-      Given a
-      When b
-      Then c
-`;
+  const one = goodExample.replace("Example: e", "Example: same");
   assert.deepEqual(lintFeature(one, false, names, "a.feature"), []);
   assert.notDeepEqual(lintFeature(one, false, names, "b.feature"), []);
 });

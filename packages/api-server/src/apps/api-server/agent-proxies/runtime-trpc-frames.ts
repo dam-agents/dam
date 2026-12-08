@@ -12,7 +12,6 @@ interface TrpcFrame {
 export interface ScreenedFrame {
   forward: string | null;
   refusals: string[];
-  mutations: string[];
 }
 
 function refusal(frame: TrpcFrame, path: string): string {
@@ -21,21 +20,21 @@ function refusal(frame: TrpcFrame, path: string): string {
     ...(frame.jsonrpc !== undefined && { jsonrpc: frame.jsonrpc }),
     error: {
       code: FORBIDDEN_JSONRPC_CODE,
-      message: "Only the agent's owner can do this.",
+      message: `This caller may not call "${path}" on this agent.`,
       data: { code: "FORBIDDEN", httpStatus: 403, path },
     },
   });
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Checks one message an Agent Editor sends on the
+ * UNIT_BOUNDARY_DESCRIPTION: Checks one message a caller sends on an Agent
  * runtime's tRPC socket. A message holds one tRPC call or an array of them.
- * Each call whose procedure the editor may not reach is taken out and
+ * Each call whose procedure the caller may not call is taken out and
  * answered here with a FORBIDDEN error frame for its id, so the runtime never
  * sees it and the client's call fails as it would over HTTP. Everything else,
  * such as a subscription stop or the keep-alive ping, passes unchanged.
  */
-export function screenEditorFrame(
+export function screenRuntimeFrame(
   data: string,
   mayCall: (path: string) => boolean,
 ): ScreenedFrame {
@@ -43,13 +42,12 @@ export function screenEditorFrame(
   try {
     parsed = JSON.parse(data);
   } catch {
-    return { forward: data, refusals: [], mutations: [] };
+    return { forward: data, refusals: [] };
   }
   const batch = Array.isArray(parsed);
   const frames = (batch ? parsed : [parsed]) as TrpcFrame[];
   const kept: TrpcFrame[] = [];
   const refusals: string[] = [];
-  const mutations: string[] = [];
   for (const frame of frames) {
     if (
       typeof frame !== "object" ||
@@ -66,10 +64,9 @@ export function screenEditorFrame(
       continue;
     }
     kept.push(frame);
-    if (frame.method === "mutation") mutations.push(path);
   }
-  if (refusals.length === 0) return { forward: data, refusals, mutations };
+  if (refusals.length === 0) return { forward: data, refusals };
   const forward =
     kept.length === 0 ? null : JSON.stringify(batch ? kept : kept[0]);
-  return { forward, refusals, mutations };
+  return { forward, refusals };
 }

@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import { readBoundAgentProcedure } from "../../auth-procedures.js";
+import { onAgents } from "../../access-procedures.js";
 import { templateGetInputSchema } from "./schemas.js";
 import type { Template } from "./types.js";
 
@@ -22,17 +22,17 @@ function toView(tmpl: Template) {
 }
 
 export const templatesRouter = t.router({
-  list: readBoundAgentProcedure.query(async ({ ctx }) => {
+  list: onAgents({ permission: "platform:read" }).query(async ({ ctx }) => {
     const templates = await ctx.templates.list();
     return templates.map(toView);
   }),
 
-  harnesses: readBoundAgentProcedure.query(({ ctx }) => ({
+  harnesses: onAgents({ permission: "platform:read" }).query(({ ctx }) => ({
     default: ctx.harnesses.default,
     harnesses: ctx.harnesses.harnesses,
   })),
 
-  get: readBoundAgentProcedure
+  get: onAgents({ permission: "platform:read" })
     .input(templateGetInputSchema)
     .query(async ({ ctx, input }) => {
       const tmpl = await ctx.templates.get(input.id);

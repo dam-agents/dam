@@ -2378,6 +2378,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -2787,10 +2788,12 @@ dependencies = [
  "fuser",
  "hex",
  "libc",
+ "nix 0.32.0",
  "rand 0.10.4",
  "reqwest",
  "russh 0.65.4",
  "russh-sftp",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",

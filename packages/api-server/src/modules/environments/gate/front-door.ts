@@ -3,6 +3,7 @@ import { securityLog } from "../../../core/security-log.js";
 import {
   decideAccess,
   effectiveAccess,
+  type GateVisitor,
   endpointAddresses,
   isSignInToken,
   parseAddress,
@@ -31,7 +32,8 @@ export interface FrontDoorDeps {
   repo: Pick<EnvironmentsRepository, "getByHost">;
   agentMembers: (owningAgentId: string) => Promise<string[]>;
   environmentMembers: (environmentId: string) => Promise<string[]>;
-  editorsOf: (owningAgentId: string) => Promise<string[]>;
+  // UNIT_BOUNDARY_DESCRIPTION: whether a person opens an Environment of this Owning Agent by their role on it, as the one access decision answers for `environments:read`: its owner and its editors.
+  roleOpens: (owningAgentId: string, visitor: GateVisitor) => Promise<boolean>;
   signIn: Pick<EnvironmentSignIn, "handoff" | "startChain" | "continueChain">;
   share: ShareSignIn;
   brandName: string;
@@ -120,12 +122,11 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
       address: parsed.address,
       createdAt: Date.now(),
     };
-    const access = decideAccess(
-      record,
+    const access = await decideAccess(
+      (visitor) => deps.roleOpens(record.owningAgentId, visitor),
       effectiveAccess(
         await deps.agentMembers(record.owningAgentId),
         await deps.environmentMembers(record.agentId),
-        await deps.editorsOf(record.owningAgentId),
       ),
       session,
       parsed.address,

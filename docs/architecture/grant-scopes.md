@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-03
+Last verified: 2026-12-07
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -40,7 +40,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-The platform refuses every call made with such a key, at the one place that admits a request.
+It reads the Agent and manages the Agent's own schedules, inside the `agent` role ([access](access.md#api-keys)).
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
@@ -48,8 +48,8 @@ Only the owner, signed in, clears the scope, with `dam connection scope`; the we
 The Agent then acts **as its owner**, with the Connection's own key.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
 
-Only the platform issues an Agent's key, when the scope is set.
-The owner sees it among their API keys, marked with the Agent's id, and can revoke it there.
+The platform issues this key when the scope is set.
+The owner sees it among their API keys, as a key that acts as the Agent, and can revoke it there.
 Clearing the scope, revoking the grant, or deleting the Agent or the Connection revokes it.
 
 ### GitHub
@@ -75,9 +75,9 @@ Widening never does.
 - A gateway gets one Secret for each granted Connection.
 - A derived credential is never a Connection of its own, and no owner grants one.
 - A scope exists only where the issuer of the credential enforces it.
-- Only the platform issues an Agent's key, and it belongs to that Agent alone.
+- Only the platform issues a grant's derived key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
-- The platform refuses every call made with an Agent's own key.
+- An Agent's own key acts only inside the `agent` role.
 - A child never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 - Narrowing reaches children, and widening never does.
 

@@ -130,7 +130,7 @@ export function AgentModelPicker({
     <section className="flex flex-col gap-2">
       <SectionLabel>{copy.label}</SectionLabel>
       <fieldset
-        disabled={!!access && !holds(access, "settings")}
+        disabled={!!access && !holds(access, "harnessConfig:manage")}
         className="min-w-0"
       >
         <SessionPairPicker

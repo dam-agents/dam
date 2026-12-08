@@ -1,8 +1,12 @@
+import { onAgents } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
 import { operatorStatusSchema } from "./schemas.js";
 
 export const operatorRouter = t.router({
-  status: t.procedure
+  status: onAgents({ permission: "platform:read" })
     .output(operatorStatusSchema)
-    .query(({ ctx }) => ({ isOperator: ctx.user.isOperator === true })),
+    .query(({ ctx }) => ({
+      isOperator:
+        ctx.caller.principal.kind === "user" && ctx.caller.principal.operator,
+    })),
 });

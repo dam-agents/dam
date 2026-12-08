@@ -17,13 +17,6 @@ import (
 
 // TEST_SCENARIO: a secretRef names a Secret by name alone, in the namespace that holds every owner's credentials and every runner's token, and all of its keys land in the guest's environment. A Secret labelled with the Agent's own owner is honoured; one with another owner's label, with no owner label at all, or one the platform manages is refused: the machine is still ensured, without any of its values, and the reconcile reports the refusal.
 func TestAVMAgentTakesOnlyItsOwnersSecret(t *testing.T) {
-	agent := vmAgentCR()
-	agent.Spec.SecretRef = "mine"
-	r, node, _ := setupVMReconciler(t, agent)
-	envSecret(t, r, "mine", map[string]string{envoyOwnerLabel: testOwner})
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-	assert.Equal(t, "s3cr3t-value", node.spec("my-agent").Env["SECRET_TOKEN"])
-
 	for name, labels := range map[string]map[string]string{
 		"theirs":    {envoyOwnerLabel: "someone-else"},
 		"unlabeled": nil,

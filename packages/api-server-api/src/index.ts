@@ -1,5 +1,5 @@
 export type { AppRouter } from "./router.js";
-export type { ApiContext, UserIdentity } from "./context.js";
+export type { ApiContext } from "./context.js";
 
 export { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 
@@ -221,13 +221,9 @@ export {
   TerminationCode,
 } from "./modules/agents/types.js";
 export { listedAgents, toAgentView } from "./modules/agents/view.js";
-export { editorEmailOf } from "./modules/agents/editor-email.js";
 export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
-export {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
-  type AgentTarget,
-} from "./modules/agents/permissions.js";
+export * from "./modules/access/index.js";
+export type { ProcedureAccess } from "./access-procedures.js";
 export {
   budgetCpuSchema,
   budgetSizeSchema,
@@ -1175,21 +1171,15 @@ export type {
   StartupItemsEventPayload,
 } from "agent-runtime-api";
 
-export {
-  AGENT_SCOPES,
-  ALL_SCOPES,
-  SATELLITE_SCOPES,
-  API_KEY_PREFIX,
-  CREDENTIAL_SCOPES,
-} from "./modules/api-keys/types.js";
+export { API_KEY_PREFIX } from "./modules/api-keys/types.js";
 export type {
   ApiKeyCreateInput,
   ApiKeyCreateResult,
+  ApiKeyRevokedReason,
   ApiKeyView,
   ApiKeysService,
-  Scope,
 } from "./modules/api-keys/types.js";
-export { scopeSchema } from "./modules/api-keys/schemas.js";
+export { apiKeyCreateInputSchema } from "./modules/api-keys/schemas.js";
 export {
   contentHashSchema,
   type KbPublishCompleteReport,

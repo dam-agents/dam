@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { TRPCError } from "@trpc/server";
-import type { Agent, ApiContext } from "api-server-api";
+import type { Agent } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { describe, expect, it, vi } from "vitest";
 import { kbShareAgentOps } from "../../modules/kb-shares/compose.js";
@@ -19,6 +19,7 @@ import {
   createKbSharesService,
   KB_SHARE_CREATION_PAUSED_MESSAGE,
 } from "../../modules/kb-shares/services/kb-shares-service.js";
+import { callerContext, signedIn } from "../helpers/caller-context.js";
 
 const ACTIVE_ROW: KbShareRow = {
   id: "kbs-0123456789ab",
@@ -92,16 +93,12 @@ function makeHarness(initialRow: KbShareRow | null) {
     requestFlush,
     unconfigurePod,
   });
-  const caller = appRouter.createCaller({
-    kbShares: service,
-    terms: { isAccepted: async () => true },
-    user: {
-      sub: "user-1",
-      preferredUsername: "u",
-      scopes: "*",
-      agentIds: "*",
-    },
-  } as unknown as ApiContext);
+  const caller = appRouter.createCaller(
+    callerContext(
+      { kbShares: service, terms: { isAccepted: async () => true } },
+      signedIn("user-1"),
+    ),
+  );
   return {
     service,
     caller,

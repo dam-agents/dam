@@ -35,6 +35,7 @@ import type { RuntimeEnvState } from "../../runtime-channel/infrastructure/env-s
 const REFRESH_MS = 30 * 60_000;
 const RETRY_INITIAL_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
+const SPAWN_WAIT_RETRY_MS = 1_000;
 const CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface NativeListing {
@@ -138,6 +139,7 @@ export interface ModelCatalogDeps {
   cachePath?: string;
   refreshMs?: number;
   retryMs?: { initial: number; max: number };
+  spawnWaitMs: number;
   now?: () => Date;
 }
 
@@ -161,7 +163,11 @@ export function modelCatalogCachePath(agentHome: string): string {
  * provider's status — never a listing time, so a rebuild that finds the
  * restored catalog unchanged notifies nobody. A rebuild an env change starts
  * holds the harness that change recycles until it lands, so one boot settles
- * into one harness.
+ * into one harness. A refresh from outside also holds the next spawn until
+ * every granted Connection has a list, from this boot or kept, for at most the
+ * spawn wait. Meanwhile it retries a failed listing every second. A harness
+ * that starts without the list is recycled when the list lands, and that
+ * recycle drops every client connected to it.
  */
 export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   const now = deps.now ?? (() => new Date());
@@ -335,6 +341,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     markListed = resolve;
   });
   let spawnGate: Promise<void> | null = null;
+  let spawnWait: { done: Promise<void>; close: () => void } | null = null;
 
   const cacheDocument = (): CatalogCache => ({
     version: 1,
@@ -414,8 +421,42 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     );
     markListed();
     if (before !== fingerprint()) for (const listener of listeners) listener();
+    if (!someConnectionUnlisted()) closeSpawnWait();
     scheduleRetry();
     writeCache();
+  };
+
+  const someConnectionUnlisted = (): boolean =>
+    deps.envReady() &&
+    (withPending().some(
+      (p) => p.status === "unavailable" && p.entries.length === 0,
+    ) ||
+      deps.envState().providers.some((layer) => {
+        if (!nativeListingOf(layer.template ?? "")) return false;
+        const listing = native.get(layer.id);
+        return !listing || (listing.failed && listing.ids.length === 0);
+      }));
+
+  const openSpawnWait = (): void => {
+    if (spawnWait || !someConnectionUnlisted()) return;
+    let release = (): void => {};
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const limit = setTimeout(closeSpawnWait, deps.spawnWaitMs);
+    limit.unref?.();
+    spawnWait = {
+      done,
+      close: () => {
+        clearTimeout(limit);
+        release();
+      },
+    };
+  };
+
+  const closeSpawnWait = (): void => {
+    spawnWait?.close();
+    spawnWait = null;
   };
 
   const scheduleRetry = (): void => {
@@ -430,12 +471,15 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       retryDelay = retryMs.initial;
       return;
     }
-    retry = setTimeout(() => {
-      retry = null;
-      void run();
-    }, retryDelay);
+    retry = setTimeout(
+      () => {
+        retry = null;
+        void run();
+      },
+      spawnWait ? SPAWN_WAIT_RETRY_MS : retryDelay,
+    );
     retry.unref?.();
-    retryDelay = Math.min(retryDelay * 2, retryMs.max);
+    if (!spawnWait) retryDelay = Math.min(retryDelay * 2, retryMs.max);
   };
 
   /**
@@ -445,12 +489,12 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
    */
   const refresh = (): Promise<void> => {
     retryDelay = retryMs.initial;
+    openSpawnWait();
     return run();
   };
 
   const refreshForEnvChange = (): Promise<void> => {
-    retryDelay = retryMs.initial;
-    const started = run();
+    const started = refresh();
     const gate = started.finally(() => {
       if (spawnGate === gate) spawnGate = null;
     });
@@ -527,7 +571,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     listed: () => firstListing,
     settled: async () => {
       await firstListing;
-      while (spawnGate) await spawnGate;
+      while (spawnWait || spawnGate) await (spawnWait?.done ?? spawnGate);
     },
     entries,
     forHarness: (harness) =>
@@ -619,6 +663,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       timer = null;
       if (retry) clearTimeout(retry);
       retry = null;
+      closeSpawnWait();
     },
   };
 }

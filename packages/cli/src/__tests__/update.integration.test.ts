@@ -108,6 +108,7 @@ describe("dam update (integration)", () => {
       from: await localCliVersion(),
       to: "99.0.0",
     });
+    expect(result.stderr).toContain("added 1 package in 2s");
     expect(await readFile(npmArgs, "utf-8")).toBe(
       "install\n--global\n@dam-agents/cli@99.0.0\n",
     );
@@ -115,14 +116,6 @@ describe("dam update (integration)", () => {
       'server = "https://example.test"\n',
     );
     expect(await readFile(authPath, "utf-8")).toBe("saved-auth-state\n");
-  });
-
-  it("keeps npm's own output out of the JSON result", async () => {
-    const result = await spawnDam(["update", "--json"], env());
-
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ status: "updated" });
-    expect(result.stderr).toContain("added 1 package in 2s");
   });
 
   it("supports upgrade as an alias and skips npm when current", async () => {

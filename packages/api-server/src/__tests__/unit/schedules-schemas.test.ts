@@ -148,91 +148,35 @@ describe("schedule contract schemas", () => {
 
   // TEST_SCENARIO: variant field order stays unchanged so multi-error validation paths emit in the original order.
   it("preserves key order across all command schemas", () => {
-    expect(Object.keys(scheduleCreateCronInputSchema.shape)).toEqual([
-      "name",
-      "agentId",
-      "cron",
-      "task",
-      "sessionMode",
-      "precheck",
-      "harness",
-      "model",
-      "settings",
-      "profile",
-      "platformSubagentProfile",
-      "sessionTitle",
-    ]);
-    expect(Object.keys(scheduleUpdateCronInputSchema.shape)).toEqual([
-      "id",
-      "name",
-      "cron",
-      "task",
-      "sessionMode",
-      "precheck",
-      "harness",
-      "model",
-      "settings",
-      "profile",
-      "platformSubagentProfile",
-      "sessionTitle",
-    ]);
-    expect(Object.keys(scheduleCreateRRuleInputSchema.shape)).toEqual([
-      "name",
-      "agentId",
-      "rrule",
-      "timezone",
-      "quietHours",
-      "task",
-      "sessionMode",
-      "precheck",
-      "harness",
-      "model",
-      "settings",
-      "profile",
-      "platformSubagentProfile",
-      "sessionTitle",
-    ]);
-    expect(Object.keys(scheduleUpdateRRuleInputSchema.shape)).toEqual([
-      "id",
-      "name",
-      "rrule",
-      "timezone",
-      "quietHours",
-      "task",
-      "sessionMode",
-      "precheck",
-      "harness",
-      "model",
-      "settings",
-      "profile",
-      "platformSubagentProfile",
-      "sessionTitle",
-    ]);
-    expect(Object.keys(scheduleCreateOnceInputSchema.shape)).toEqual([
-      "name",
-      "agentId",
-      "at",
-      "timezone",
-      "task",
-      "harness",
-      "model",
-      "settings",
-      "profile",
-      "platformSubagentProfile",
-      "sessionTitle",
-    ]);
-    expect(Object.keys(scheduleUpdateOnceInputSchema.shape)).toEqual([
-      "id",
-      "name",
-      "at",
-      "timezone",
-      "task",
-      "harness",
-      "model",
-      "settings",
-      "profile",
-      "platformSubagentProfile",
-      "sessionTitle",
-    ]);
+    const expected = [
+      [
+        "createCron",
+        "name agentId cron task sessionMode precheck harness model settings profile platformSubagentProfile sessionTitle",
+      ],
+      [
+        "updateCron",
+        "id name cron task sessionMode precheck harness model settings profile platformSubagentProfile sessionTitle",
+      ],
+      [
+        "createRRule",
+        "name agentId rrule timezone quietHours task sessionMode precheck harness model settings profile platformSubagentProfile sessionTitle",
+      ],
+      [
+        "updateRRule",
+        "id name rrule timezone quietHours task sessionMode precheck harness model settings profile platformSubagentProfile sessionTitle",
+      ],
+      [
+        "createOnce",
+        "name agentId at timezone task harness model settings profile platformSubagentProfile sessionTitle",
+      ],
+      [
+        "updateOnce",
+        "id name at timezone task harness model settings profile platformSubagentProfile sessionTitle",
+      ],
+    ] as const;
+
+    for (const [proc, keys] of expected) {
+      expect(Object.keys(inputOf(proc).shape), proc).toEqual(keys.split(" "));
+    }
   });
 });

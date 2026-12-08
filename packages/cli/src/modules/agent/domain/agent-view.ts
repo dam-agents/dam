@@ -1,4 +1,5 @@
 import type {
+  AgentAccess,
   AgentDefaultProvider,
   AgentStart,
   AgentState,
@@ -25,7 +26,7 @@ export interface AgentView {
   starterKit?: string | null;
   defaultProvider?: AgentDefaultProvider;
   startsOn?: AgentStart;
-  access?: { editors: readonly string[] };
+  access?: AgentAccess;
 }
 
 export function displayState(agent: AgentView): string {

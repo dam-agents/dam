@@ -35,7 +35,7 @@ export function SchedulesQuickPanel({
   onDescribe: () => void;
 }) {
   const agent = useAgent(agentId);
-  const changes = !!agent && holds(agent.access, "schedules");
+  const changes = !!agent && holds(agent.access, "schedules:manage");
   const { data: schedules, isPending, isError } = useSchedules(agentId);
 
   return (

@@ -1,9 +1,10 @@
 // TEST_OVERVIEW: The signUps install value decides whether a user who has never accepted the Terms of Use may accept them and start. Open admits everyone; closed turns away only those new users, while a user with any earlier acceptance still accepts a new Terms version.
 import { describe, expect, it, vi } from "vitest";
-import type { AcceptedAcceptance, ApiContext, SignUps } from "api-server-api";
+import type { AcceptedAcceptance, SignUps } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import type { TermsAcceptancesRepository } from "../../modules/terms/infrastructure/terms-acceptances-repository.js";
 import { createTermsService } from "../../modules/terms/services/terms-service.js";
+import { callerContext, signedIn } from "../helpers/caller-context.js";
 
 function setup(signUps: SignUps, acceptedVersions: string[] = []) {
   const rows: (AcceptedAcceptance & { sub: string })[] = acceptedVersions.map(
@@ -30,11 +31,7 @@ function setup(signUps: SignUps, acceptedVersions: string[] = []) {
     signUps,
   });
   const provisionAssistant = vi.fn(async () => {});
-  const ctx = {
-    terms,
-    provisionAssistant,
-    user: { sub: "user-1", preferredUsername: "u", scopes: [], agentIds: "*" },
-  } as unknown as ApiContext;
+  const ctx = callerContext({ terms, provisionAssistant }, signedIn("user-1"));
   return { caller: appRouter.createCaller(ctx), terms, provisionAssistant };
 }
 

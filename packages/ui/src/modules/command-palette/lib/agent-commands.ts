@@ -50,7 +50,7 @@ export function agentCommands(
   const session = inChat ? input.openSession : null;
 
   return [
-    ...(may("sessions")
+    ...(may("sessions:manage")
       ? [
           of({
             id: "new-session",
@@ -81,7 +81,7 @@ export function agentCommands(
             ),
         ]
       : []),
-    ...(may("terminal")
+    ...(may("terminal:manage")
       ? [
           of({
             id: "new-terminal",
@@ -168,7 +168,7 @@ export function agentCommands(
           }),
         ]
       : []),
-    ...(may("settings")
+    ...(may("agents:manage")
       ? [
           of({
             id: "rename",
@@ -184,7 +184,7 @@ export function agentCommands(
           }),
         ]
       : []),
-    ...(may("lifecycle")
+    ...(may("lifecycle:manage")
       ? [
           ...(agent.state === "running" && !settling
             ? [
@@ -199,7 +199,7 @@ export function agentCommands(
             : []),
         ]
       : []),
-    ...(may("delete")
+    ...(may("agents:manage")
       ? [
           of({
             id: "delete",

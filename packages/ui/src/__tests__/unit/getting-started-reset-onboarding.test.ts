@@ -7,46 +7,51 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  RESET_ONBOARDING_BODY,
   RESET_ONBOARDING_TITLE,
   runResetOnboarding,
 } from "../../modules/getting-started/lib/reset-onboarding.js";
 
 function world(confirmed: boolean) {
-  const steps: string[] = [];
+  const state = { steps: [] as string[], confirmBody: "" };
   return {
-    steps,
+    state,
     deps: {
       confirm: async (
-        _body: string,
+        body: string,
         title: string,
         options: { confirmLabel: string },
       ) => {
-        steps.push(`confirm:${title}:${options.confirmLabel}`);
+        state.confirmBody = body;
+        state.steps.push(`confirm:${title}:${options.confirmLabel}`);
         return confirmed;
       },
       reset: async () => {
-        steps.push("reset");
+        state.steps.push("reset");
       },
       refresh: async () => {
-        steps.push("refresh");
+        state.steps.push("refresh");
       },
       releaseLanding: () => {
-        steps.push("release");
+        state.steps.push("release");
       },
       goHome: () => {
-        steps.push("home");
+        state.steps.push("home");
       },
     },
   };
 }
 
 describe("restarting a person's onboarding", () => {
-  // TEST_SCENARIO: the person confirms: the reset runs, the answers are fetched again, the one-shot is released and only then does the app go to its entry route, in that order.
+  // TEST_SCENARIO: the person confirms: the dialog says what starts again, that existing avatars stay and nothing is deleted, then the reset runs, the answers are fetched again, the one-shot is released and only then does the app go to its entry route, in that order.
   it("resets, refreshes, releases the landing, then goes home", async () => {
     const w = world(true);
     expect(await runResetOnboarding(w.deps)).toBe(true);
-    expect(w.steps).toEqual([
+    expect(w.state.confirmBody).toMatch(
+      /every avatar locks again.*checklist starts over/i,
+    );
+    expect(w.state.confirmBody).toMatch(/avatars already on your agents stay/i);
+    expect(w.state.confirmBody).toMatch(/nothing.*deleted/i);
+    expect(w.state.steps).toEqual([
       `confirm:${RESET_ONBOARDING_TITLE}:Restart`,
       "reset",
       "refresh",
@@ -59,13 +64,8 @@ describe("restarting a person's onboarding", () => {
   it("does nothing when the person cancels", async () => {
     const w = world(false);
     expect(await runResetOnboarding(w.deps)).toBe(false);
-    expect(w.steps).toEqual([`confirm:${RESET_ONBOARDING_TITLE}:Restart`]);
-  });
-
-  // TEST_SCENARIO: the confirm says what starts again, that agents keep their avatars, and that nothing is deleted.
-  it("says what starts again and that nothing is deleted", () => {
-    expect(RESET_ONBOARDING_BODY).toBe(
-      "Every avatar locks again and the Get started checklist starts over. Avatars already on your agents stay, and nothing in your account is deleted.",
-    );
+    expect(w.state.steps).toEqual([
+      `confirm:${RESET_ONBOARDING_TITLE}:Restart`,
+    ]);
   });
 });

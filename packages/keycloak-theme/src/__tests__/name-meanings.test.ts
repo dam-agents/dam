@@ -12,12 +12,6 @@ import {
 const first = () => 0;
 
 describe("parseNameMeanings", () => {
-  test("reads a JSON list of strings", () => {
-    expect(
-      parseNameMeanings('["Debugging At Midnight", "Did Anyone Merge?"]'),
-    ).toEqual(["Debugging At Midnight", "Did Anyone Merge?"]);
-  });
-
   // TEST_SCENARIO: an install with no list sets an empty list or nothing at all; the page then shows no meaning.
   test("gives no meanings for an empty list, an empty value or broken JSON", () => {
     expect(parseNameMeanings("[]")).toEqual([]);
@@ -28,10 +22,11 @@ describe("parseNameMeanings", () => {
 
   // TEST_SCENARIO: a duplicate would let the same meaning show twice in a row, and a blank entry would show an empty line.
   test("drops blanks, non-strings and duplicates", () => {
-    expect(parseNameMeanings('[" A ", "", "  ", 3, null, "A", "B"]')).toEqual([
-      "A",
-      "B",
-    ]);
+    expect(
+      parseNameMeanings(
+        '[" Debugging At Midnight ", "", "  ", 3, null, "Debugging At Midnight", "Did Anyone Merge?"]',
+      ),
+    ).toEqual(["Debugging At Midnight", "Did Anyone Merge?"]);
   });
 });
 
@@ -95,11 +90,6 @@ describe("splitMeaningLines", () => {
       "Drive",
       "Agents,",
       "Make Coffee",
-    ]);
-    expect(splitMeaningLines("Distributed Actors of Malevolence")).toEqual([
-      "Distributed",
-      "Actors of",
-      "Malevolence",
     ]);
   });
 

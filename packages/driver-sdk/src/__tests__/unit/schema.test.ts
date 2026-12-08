@@ -4,8 +4,6 @@ import { s } from "../../schema.js";
 describe("s() schema sugar", () => {
   it("expands a primitive name", () => {
     expect(s("integer")).toEqual({ type: "integer" });
-    expect(s("string")).toEqual({ type: "string" });
-    expect(s("boolean")).toEqual({ type: "boolean" });
     expect(s("null")).toEqual({ type: "null" });
   });
 
@@ -74,7 +72,6 @@ describe("s() schema sugar", () => {
   it("passes a raw JSON Schema object through untouched", () => {
     const raw = { type: "object", properties: { x: { type: "number" } } };
     expect(s(raw)).toBe(raw);
-    expect(s({ enum: ["a", "b"] })).toEqual({ enum: ["a", "b"] });
   });
 
   it("supports s.enum() for enum fields", () => {

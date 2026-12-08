@@ -760,8 +760,8 @@ export function ChatView() {
     agentView?.requireConnectionAddress === true && !agentDisabled;
   const sessionsElsewhere =
     agentView === null ||
-    holds(agentView.access, "terminal") ||
-    holds(agentView.access, "channels");
+    holds(agentView.access, "terminal:manage") ||
+    holds(agentView.access, "channels:manage");
   const changesAvailable =
     useChangesAvailable(selectedAgent, sessionId) && !agentDisabled;
   // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.

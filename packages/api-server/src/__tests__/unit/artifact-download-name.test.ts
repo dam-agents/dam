@@ -1,13 +1,13 @@
 // TEST_OVERVIEW: An artifact downloads under its own name. The Content-Disposition header carries an ASCII fallback plus the real name in RFC 5987 form, so a file name with a Czech or emoji character downloads instead of answering 500.
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { ALL_SCOPES } from "api-server-api";
 
 import type { ApiVariables } from "../../core/http-context.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { contentDisposition } from "../../core/content-disposition.js";
+import { signedIn, signedInRequest } from "../helpers/caller-context.js";
 
 /**
  * TEST_SCENARIO: A file name with a character outside Latin-1 (a Czech `ž`, an
@@ -79,16 +79,18 @@ function libraryApp(fileName: string) {
   } as unknown as ArtifactService;
 
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", (c, next) => {
-    c.set("user", {
-      sub: "u1",
-      preferredUsername: "u1",
-      scopes: [...ALL_SCOPES],
-      agentIds: "*",
-    });
-    c.set("surface", "ui");
-    return next();
-  });
+  app.use(
+    "*",
+    signedInRequest(
+      signedIn("u1"),
+      {
+        records: {
+          artifact: async () => ({ owner: "u1", agentId: null }),
+        },
+      },
+      "ui",
+    ),
+  );
   app.route(
     "/",
     createArtifactLibraryRoutes({
