@@ -30,6 +30,7 @@ export interface OwnerCard {
   kind: OwnerCardKind;
   dmChannel: string | null;
   messageTs: string | null;
+  recipientUserId: string | null;
   postedAt: Date | null;
   threads: OwnerCardThread[];
   agentName: string | null;
@@ -73,8 +74,15 @@ export interface OwnerRequestCardsRepository {
   items(cardId: string): Promise<OwnerCardItem[]>;
   setPosted(
     cardId: string,
-    posted: { dmChannel: string; messageTs: string; postedAt: Date },
+    posted: {
+      dmChannel: string;
+      messageTs: string;
+      postedAt: Date;
+      recipientUserId: string;
+    },
   ): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forgets the card's post, once that post was redacted or cannot be found, so the next placement posts the card to whichever destination qualifies then instead of editing the old one. */
+  clearPost(cardId: string): Promise<void>;
   setThreads(cardId: string, threads: OwnerCardThread[]): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the card before it goes to Slack: the request ids of each answer button by its key, which replace those of the drawing before, and the agent's name as drawn. */
   setDrawn(
@@ -82,7 +90,11 @@ export interface OwnerRequestCardsRepository {
     drawn: { buttons: Record<string, string[]>; agentName: string },
   ): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the request ids that a button of the card's last drawing names by its key, also on a closed card; null when the card or the key is gone, such as after the card was drawn again without that button. */
-  buttonRequests(cardId: string, key: string): Promise<string[] | null>;
+  buttonRequests(input: {
+    cardId: string;
+    key: string;
+    teamId: string;
+  }): Promise<string[] | null>;
   openCardsOfAgent(agentId: string): Promise<OwnerCard[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the owner's approvals list: the request ids of each answer button by its key, kept for a day from the last drawing that showed them, so an older list on the owner's screen still answers what it showed. Keys of an earlier day go. */
   saveListButtons(
@@ -121,7 +133,7 @@ export interface OwnerRequestCardsRepository {
   }): Promise<number>;
   listAgentIds(): Promise<string[]>;
   deleteForAgent(agentId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: owner requests in Slack on for the owner, and a Slack link that a sign-in made in a workspace whose install is active, or such a link with no workspace while exactly one install is active. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
+  /* UNIT_BOUNDARY_DESCRIPTION: every owner who can get cards, read in one query for the sweep: owner requests in Slack on for the owner, and a link that answers approvals in a workspace whose install is active, which is a link a sign-in made, or one with no workspace while exactly one install is active, or an email pairing in a workspace the operator trusts. It is the same rule as the owner's reach, so the sweep reads only the requests that a card can reach. */
   ownersWhoGetCards(): Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the requests that joined an open card since a time, so the sweep does not read them again as requests that still need a card. */
   placedSince(since: Date): Promise<string[]>;
@@ -151,6 +163,7 @@ function toCard(row: CardRow): OwnerCard {
     kind: row.kind as OwnerCardKind,
     dmChannel: row.dmChannel,
     messageTs: row.messageTs,
+    recipientUserId: row.recipientUserId,
     postedAt: row.postedAt,
     threads: (row.threads as OwnerCardThread[] | null) ?? [],
     agentName: row.agentName,
@@ -164,6 +177,7 @@ function toCard(row: CardRow): OwnerCard {
 export function createOwnerRequestCardsRepository(
   db: Db,
   audience: OwnerRequestsAudience,
+  trustedWorkspaces: readonly string[],
 ): OwnerRequestCardsRepository {
   async function findOpen(input: {
     ownerSub: string;
@@ -287,6 +301,18 @@ export function createOwnerRequestCardsRepository(
         .where(eq(ownerRequestCards.id, cardId));
     },
 
+    async clearPost(cardId) {
+      await db
+        .update(ownerRequestCards)
+        .set({
+          dmChannel: null,
+          messageTs: null,
+          postedAt: null,
+          recipientUserId: null,
+        })
+        .where(eq(ownerRequestCards.id, cardId));
+    },
+
     async setThreads(cardId, threads) {
       await db
         .update(ownerRequestCards)
@@ -301,14 +327,19 @@ export function createOwnerRequestCardsRepository(
         .where(eq(ownerRequestCards.id, cardId));
     },
 
-    async buttonRequests(cardId, key) {
+    async buttonRequests(input) {
       const rows = await db
         .select({ buttons: ownerRequestCards.buttons })
         .from(ownerRequestCards)
-        .where(eq(ownerRequestCards.id, cardId))
+        .where(
+          and(
+            eq(ownerRequestCards.id, input.cardId),
+            eq(ownerRequestCards.teamId, input.teamId),
+          ),
+        )
         .limit(1);
       const ids = (rows[0]?.buttons as Record<string, unknown> | undefined)?.[
-        key
+        input.key
       ];
       return Array.isArray(ids) && ids.every((id) => typeof id === "string")
         ? (ids as string[])
@@ -513,12 +544,21 @@ export function createOwnerRequestCardsRepository(
         .where(
           and(
             eq(identityLinks.provider, "slack"),
-            eq(identityLinks.source, "oauth"),
             or(
-              inArray(identityLinks.teamId, active),
               and(
-                isNull(identityLinks.teamId),
-                sql`(SELECT count(*) FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active') = 1`,
+                eq(identityLinks.source, "oauth"),
+                or(
+                  inArray(identityLinks.teamId, active),
+                  and(
+                    isNull(identityLinks.teamId),
+                    sql`(SELECT count(*) FROM ${slackInstalls} WHERE ${slackInstalls.credentialState} = 'active') = 1`,
+                  ),
+                ),
+              ),
+              and(
+                eq(identityLinks.source, "email"),
+                inArray(identityLinks.teamId, active),
+                inArray(identityLinks.teamId, [...trustedWorkspaces]),
               ),
             ),
             optedIn,

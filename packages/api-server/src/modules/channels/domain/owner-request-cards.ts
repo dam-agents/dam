@@ -1505,6 +1505,12 @@ export function deletedAgentCard(agentName: string): {
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: what a card's post becomes when the DM holding it no longer belongs to a link that may answer there: one plain line with no request details and no buttons, so nothing stale stays readable or clickable, and the card's next drawing posts to the destination that qualifies then.
+export function retiredCard(): { text: string; blocks: SlackBlock[] } {
+  const text = "This card is out of date. Answer in the app.";
+  return { text, blocks: [{ type: "section", text: plainText(text) }] };
+}
+
 export function cardMetadata(cardId: string) {
   return { eventType: OWNER_REQUEST_METADATA, payload: { card: cardId } };
 }

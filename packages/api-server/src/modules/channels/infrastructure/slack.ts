@@ -16,6 +16,7 @@ import {
   createSlackOwnerRequests,
   OWNER_REQUESTS_OFF,
   type AddressedTurnThread,
+  type LinkAnswer,
   type OwnerQuestionPortsForSlack,
   type OwnerRequestPortsForSlack,
   type OwnerRequestsOptIn,
@@ -155,11 +156,11 @@ import {
   type DomainEvent,
   type TurnOutcome,
 } from "../../../events.js";
-import {
-  linkAnswersApprovals,
-  type ExternalLink,
-  type IdentityLinkService,
+import type {
+  ExternalLink,
+  IdentityLinkService,
 } from "./../services/identity-link-service.js";
+import { linkAnswersApprovals } from "../domain/slack-approval-link.js";
 import type { ChannelOwner } from "./owner-copy.js";
 import {
   buildAuthorizeUrl,
@@ -5902,13 +5903,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   async function approvalsListFor(
     slackUserId: string,
+    workspace: string,
   ): Promise<SlackMessageReplacement> {
     const link = await identityLinks.resolveLink("slack", slackUserId);
     if (!link || !ownerRequestCards)
       return commandMenuResult(
         `Link your account first: run \`/${brandShort} login\`.`,
       );
-    const answer = await linkAnswer(link);
+    const answer = await linkAnswer(link, workspace);
     if (answer !== "answers")
       return commandMenuResult(
         answer === "off" ? signInForList() : emailLinkRefusal(),
@@ -5923,19 +5925,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: what a Slack link of the caller does for
-   * approvals in Slack: a sign-in answers, and an email pairing answers only
-   * while its owner has the feature on and its workspace is one the operator
-   * trusts. A person or an install that turns the feature off answers as
-   * before email pairings counted, `off` here, and every other email link is
+   * approvals in one workspace: a sign-in answers everywhere, and an email
+   * pairing answers only in the trusted workspace it names, while its owner has
+   * the feature on. A person or an install that turns the feature off answers
+   * as before email pairings counted, `off` here, and every other email link is
    * `untrusted`, so the reply can say why it does not answer. */
-  async function linkAnswer(link: {
-    keycloakSub: string;
-    source: ExternalLink["source"];
-    teamId: string | null;
-  }): Promise<"answers" | "off" | "untrusted"> {
+  async function linkAnswer(
+    link: {
+      keycloakSub: string;
+      source: ExternalLink["source"];
+      teamId: string | null;
+    },
+    workspace: string,
+  ): Promise<LinkAnswer> {
     if (link.source === "oauth") return "answers";
     if (!(await ownerRequestsOn(link.keycloakSub))) return "off";
-    return linkAnswersApprovals(link, deps.slackEmailPairingWorkspaces)
+    return linkAnswersApprovals(
+      link,
+      workspace,
+      deps.slackEmailPairingWorkspaces,
+    )
       ? "answers"
       : "untrusted";
   }
@@ -5982,18 +5991,22 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     }
     const ownerSub = link.keycloakSub;
     const optIn = deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF;
-    const answer = await linkAnswer(link);
+    const answer = await linkAnswer(link, command.teamId);
     if (action === "" && answer !== "answers") {
       await reply.ack({
         text: answer === "off" ? signInForList() : emailLinkRefusal(),
       });
       return;
     }
-    const answers = answer === "answers";
-    const signIn = answers
-      ? ""
-      : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
-    const afterSignIn = answers ? "" : ` once you run \`/${brandShort} login\``;
+    /* UNIT_BOUNDARY_DESCRIPTION: the hint under a switch the command just
+     * wrote, read from the state the owner has after it, so turning cards on
+     * stops saying that they must sign in when their link now answers, and
+     * turning them off says that the list waits for a sign-in the moment the
+     * email link stops answering. */
+    const signInHint = async () =>
+      (await linkAnswer(link, command.teamId)) === "answers"
+        ? ""
+        : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
     await reply.ack();
     try {
       if (action === "") {
@@ -6004,21 +6017,22 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (optIn.mode === "on") {
         await reply.respond(
           action === "on"
-            ? `Cards are on for everyone on this install. When one of your agents needs your answer, you get a card in your DM with the app.${signIn}`
+            ? `Cards are on for everyone on this install. When one of your agents needs your answer, you get a card in your DM with the app.${await signInHint()}`
             : `The operator turned cards on for everyone on this install. You cannot turn them off here.`,
         );
         return;
       }
       if (action === "off") {
         await ownerRequestCards.cardsOff(ownerSub);
+        const signIn = await signInHint();
         await reply.respond(
-          `Cards are off. Requests wait for you in the app, and \`/${brandShort} approvals\` ${afterSignIn ? `lists them${afterSignIn}` : "still lists them"}. A card whose request still waits stays until the request ends. Run \`/${brandShort} approvals on\` to turn cards back on.`,
+          `Cards are off. Requests wait for you in the app, and \`/${brandShort} approvals\` ${signIn ? `lists them once you run \`/${brandShort} login\`` : "still lists them"}. A card whose request still waits stays until the request ends. Run \`/${brandShort} approvals on\` to turn cards back on.`,
         );
         return;
       }
       await ownerRequestCards.cardsOn(ownerSub);
       await reply.respond(
-        `Cards are on. When one of your agents needs your answer, you get a card in your DM with the app. Answer it there with its buttons. Run \`/${brandShort} approvals off\` to stop the cards.${signIn}`,
+        `Cards are on. When one of your agents needs your answer, you get a card in your DM with the app. Answer it there with its buttons. Run \`/${brandShort} approvals off\` to stop the cards.${await signInHint()}`,
       );
     } catch (err) {
       getLogger().warn(
@@ -6035,7 +6049,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     event: SlackMessageAction,
     replace: SlackReplaceMessage,
   ): Promise<void> {
-    const list = await approvalsListFor(event.userId);
+    const list = await approvalsListFor(event.userId, event.teamId);
     try {
       await replace(list);
     } catch (err) {
@@ -6495,7 +6509,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       )
       .with({ kind: "close" }, () => show(null))
       .with({ kind: "approvals" }, async () =>
-        show(await approvalsListFor(event.userId)),
+        show(await approvalsListFor(event.userId, event.teamId)),
       )
       .with({ kind: "ignored-apps" }, async () =>
         show(
@@ -10035,10 +10049,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ? createSlackOwnerRequests({
         ports: deps.ownerRequests,
         gateway: ensureGateway,
-        slackLinksOf: async (ownerSub) =>
-          (await identityLinks.externalLinksOf("slack", ownerSub)).filter(
-            (link) =>
-              linkAnswersApprovals(link, deps.slackEmailPairingWorkspaces),
+        slackLinksOf: (ownerSub) =>
+          identityLinks.externalLinksOf("slack", ownerSub),
+        linkAnswer: (ownerSub, link, workspace) =>
+          linkAnswer(
+            {
+              keycloakSub: ownerSub,
+              source: link.source,
+              teamId: link.teamId,
+            },
+            workspace,
           ),
         workspaces: listWorkspaces,
         hasScope,
@@ -10059,7 +10079,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           return link
             ? {
                 sub: link.keycloakSub,
-                answers: (await linkAnswer(link)) === "answers",
+                link: {
+                  externalUserId: slackUserId,
+                  teamId: link.teamId,
+                  source: link.source,
+                },
               }
             : null;
         },

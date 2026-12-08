@@ -1,0 +1,1 @@
+ALTER TABLE "owner_request_cards" ADD COLUMN "recipient_user_id" text;

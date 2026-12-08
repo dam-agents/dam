@@ -170,10 +170,7 @@ import {
   channelRpcRequestSchema,
   type ChannelRpcRequest,
 } from "./modules/channels/services/channel-manager.js";
-import {
-  createIdentityLinkService,
-  linkAnswersApprovals,
-} from "./modules/channels/services/identity-link-service.js";
+import { createIdentityLinkService } from "./modules/channels/services/identity-link-service.js";
 import {
   createSlackDmBridgeService,
   createSlackDmRevoker,
@@ -1781,15 +1778,14 @@ export async function bootstrap() {
   const ownerRequestCards = createOwnerRequestCardsRepository(
     db,
     ownerRequestsAudience(ownerRequestsMode),
+    config.slackEmailPairingWorkspaces,
   );
   const ownerCardReach = createOwnerCardReach({
     enabledFor: ownerRequestsOnFor,
-    approvalLinksOf: async (ownerSub) =>
-      (await identityLinkService.externalLinksOf("slack", ownerSub)).filter(
-        (link) =>
-          linkAnswersApprovals(link, config.slackEmailPairingWorkspaces),
-      ),
+    linksOf: (ownerSub) =>
+      identityLinkService.externalLinksOf("slack", ownerSub),
     installs: listSlackInstalls(db),
+    trustedWorkspaces: config.slackEmailPairingWorkspaces,
   });
 
   const pendingSlackOAuthFlows = createRedisTtlStore<SlackOAuthPending>(

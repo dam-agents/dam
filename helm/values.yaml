@@ -1505,8 +1505,9 @@ apiServer:
   # plan lets a workspace admin set a member's email without verification, so
   # list only a workspace whose addresses you trust as identities. An email
   # link in a listed workspace lets its owner answer their agents' requests in
-  # Slack, while that owner has owner requests in Slack on; removing the
-  # workspace stops it at once.
+  # Slack there, while that owner has owner requests in Slack on; removing the
+  # workspace stops it once the api-server has the new value, since the list
+  # comes from this Helm value at boot rather than from a live watch.
   slackEmailPairingWorkspaces: []
   # -- Slack app ids (A...) of other installs of the platform that share a
   # workspace with this one, for example a staging install next to production.

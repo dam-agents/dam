@@ -38,8 +38,8 @@ A refused request still files its approval for the owner, and later retries join
 The gate cannot tell which session sent a network request, so while an addressed turn runs, the agent's scheduled requests get the `turn` route too.
 
 **The owner can get cards** when they have the feature on and a Slack identity link that answers approvals, in a workspace with an active install.
-A sign-in link always answers; an email link only in a workspace the operator trusts, because Slack proved nothing about it ([slack](slack.md#the-dm-bridge)).
-A link that names no workspace answers nothing.
+A sign-in link always answers; an email link only in the workspace it names while that workspace is trusted, because Slack proved nothing about it ([slack](slack.md#the-dm-bridge)).
+An email link that names no workspace answers nothing, and a workspace an operator drops stops it answering once the api-server has the new config.
 The route on the approval only ever rises, from `background` to `turn`, and a rise restarts its hold window.
 
 ### How long a request waits
@@ -69,12 +69,7 @@ A sub-agent's [question](invocations.md#asking-the-owner) gets a **question card
 The answer goes through the same delegation control as an answer in the Driver's chat, so the first answer counts.
 A network rule a Driver set at a sub-agent's launch, which holds the sub-agent until the owner answers, is a row of the Driver's background card.
 
-### Harness prompts
-
-A harness can stop to ask before a tool call while nobody watches its session.
-Such a prompt becomes a `background` row with one button per option the harness offered, and the click answers the harness.
-On an addressed Slack turn of an owner who can get cards, the relay holds it as a `turn` request instead of refusing it.
-At the end of the hold window the harness gets its reject option, and Stop or "Don't wait" ends the wait at once.
+A harness's permission prompt gets a card of its own ([slack-harness-prompts](slack-harness-prompts.md)).
 
 ### The thread line
 
@@ -90,20 +85,26 @@ Network and MCP requests carry no session, so a press also ends the waits of the
 
 ### Answering in Slack
 
-Only the owner answers in Slack: a click counts only when the clicking Slack user's link resolves to the owner and answers approvals.
-An email link that does not count refuses the click and says why.
+Only the owner answers in Slack: a click counts only when the clicking Slack user's link resolves to the owner and answers approvals in the workspace it came from.
+An email link answers only in the workspace it names, so a card's button counts only where the card was posted.
+A refused click says why.
 Editors answer in the web, and their answer shows on the card.
 A click goes through the same approvals service as the web, so the first answer counts wherever it comes from.
 A button answers exactly the requests the card showed when it was drawn.
 The verdict records the owner as the decider, and its audit line names the Slack user and workspace that clicked.
 
 A card stays a true view of its requests to the end, whoever answers and wherever.
+A card whose DM no longer belongs to a link that may answer is redacted to one line.
+It is then posted where the owner's links answer now.
 A settled row shows its outcome instead of its details, so arguments and query strings leave Slack.
 When a request is allowed after the agent went on without it, the app replies in each thread that holds it, because Slack sends no notice for an edit.
-The reply mentions the people who asked there, except the owner, and asks them to mention the agent again; with nobody to mention, there is none.
-After an allow once it says by when, because the allow lasts for the hold window.
+The reply mentions the people who asked there, except the owner, and asks them to mention the agent again.
+An allow once says by when, because it lasts for the hold window.
 It shows nothing of the request and promises nothing, because a new try that differs waits again.
+The app never retries automatically.
+Stop suppresses late replies until the request recurs.
 A request of a sub-agent or an Environment gets none, because a new try in the thread does not send it.
+Each click posts at most one reply per thread.
 A sweep on the channels leader repairs what a lost event missed, and closes cards that nothing waits on.
 Deleting an agent closes its cards; `/dam logout` closes the owner's cards in that workspace.
 
@@ -131,3 +132,4 @@ An entry carries its buttons.
 - [tool-approval](tool-approval.md): the approvals an owner answers in the web.
 - [channel-turns](channel-turns.md): addressed turns and permission prompts on a relayed turn.
 - [slack](slack.md): identity links, the DM Bridge and the Slack commands.
+- [slack-harness-prompts](slack-harness-prompts.md): the prompts a harness asks through a card.
