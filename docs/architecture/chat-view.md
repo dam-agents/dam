@@ -1,6 +1,6 @@
 # Chat view
 
-Last verified: 2026-12-03
+Last verified: 2026-12-07
 
 The **chat view** is where a person works with an Agent in the browser.
 It holds the conversation, the composer under it, a header with the agent menu, and a thin strip across the top with the notifications bell.
@@ -43,6 +43,7 @@ It is mounted beside the app's other overlays, so it opens over wherever the per
 The chat's agent menu, a sidebar row, a Home card, and every prompt that sends a person to a setting open it, each on its own section.
 Opened from the chat, the modal keeps the open section to itself, so the conversation stays where it was.
 The old agent page's address, which Slack, Telegram and spend alerts still carry, opens the Agent's chat with the modal on that section.
+A link in the modal that leads to another page, such as Manage providers to Settings, closes the modal, so the page does not open hidden behind it.
 
 ### A turn that failed
 
