@@ -7,6 +7,7 @@ import {
   slackDmHello,
 } from "../../modules/channels/domain/slack-dm-bridge.js";
 import {
+  HOME_CLEANUP_ACTION,
   HOME_DISCONNECT_ACTION,
   slackHomeUnavailableView,
   slackHomeView,
@@ -629,15 +630,17 @@ function disconnectWorld(
             card.dmChannel === input.dmChannelId,
         )
         .map((card) => {
+          const was = { dmChannel: card.dmChannel, messageTs: card.messageTs };
           card.dmChannel = null;
+          card.messageTs = null;
           return {
             cardId: card.id,
             ownerSub: card.ownerSub,
             teamId: card.teamId,
             agentId: card.agentId,
             kind: "turn" as const,
-            dmChannel: input.dmChannelId,
-            messageTs: card.messageTs ?? "",
+            dmChannel: was.dmChannel ?? "",
+            messageTs: was.messageTs ?? "",
           };
         });
       return drawings;
@@ -1167,10 +1170,11 @@ describe("Disconnect on the Home tab", () => {
     });
     await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
     expect(h.page()).toContain("Welcome to DAM");
-    expect(h.page()).toContain(HOME_DISCONNECT_ACTION);
+    expect(h.page()).toContain(HOME_CLEANUP_ACTION);
+    expect(h.page()).not.toContain(HOME_DISCONNECT_ACTION);
 
     await h.gw.fireHomeAction({
-      actionId: HOME_DISCONNECT_ACTION,
+      actionId: HOME_CLEANUP_ACTION,
       userId: VIEWER_A,
       teamId: TEAM,
     });
@@ -1305,18 +1309,20 @@ describe("what counts as a click on the Home tab", () => {
 });
 
 /* UNIT_BOUNDARY_DESCRIPTION: the owner-request module with as little around it as
- * the path under test needs: one pending turn request, one card whose drawing a
- * Disconnect withdrew, and an owner whose surviving identity cannot receive a
- * replacement. Nothing here reaches Slack, so a placement answers `unreachable`
- * exactly as a workspace without the message scope does. */
-function ownerRequestsHarness(cards: Map<string, OwnerCard>) {
+ * the path under test needs: pending turn requests, and cards whose drawings a
+ * Disconnect may have withdrawn. Nothing here reaches Slack, so a placement
+ * answers `unreachable` exactly as a workspace without the message scope does. */
+function ownerRequestsHarness(
+  worldCards: Map<string, OwnerCard>,
+  items: { cardId: string; requestId: string }[],
+) {
   const refused: string[] = [];
   const ownerRequests = createSlackOwnerRequests({
     ports: {
       view: async (id: string) =>
-        id === "req-1"
+        id === "req-1" || id === "req-2"
           ? {
-              id: "req-1",
+              id,
               ownerSub: OWNER_A,
               agentId: "agent-1",
               cardAgentId: "agent-1",
@@ -1343,25 +1349,67 @@ function ownerRequestsHarness(cards: Map<string, OwnerCard>) {
       releaseTurnWaits: async () => {},
       decide: async () => "not-actionable",
       cards: {
-        findOpenCards: async () => [...cards.values()],
-        openCard: async (input: { teamId: string }) =>
-          [...cards.values()].find((card) => card.teamId === input.teamId) ??
-          null,
-        items: async () => [
-          {
-            cardId: "card-dm",
-            requestKind: "approval" as const,
-            requestId: "req-1",
-            host: null,
-            state: "waiting" as const,
-          },
-        ],
-        addItem: async () => false,
+        findOpenCards: async () => [...worldCards.values()],
+        /* UNIT_BOUNDARY_DESCRIPTION: a sealed card takes no request, so the module
+         * opens a fresh one, as the repository's own `openCard` does. */
+        openCard: async (input: { teamId: string }) => {
+          const open = [...worldCards.values()].find(
+            (card) => card.teamId === input.teamId && card.sealedAt === null,
+          );
+          if (open) return open;
+          const created = {
+            id: `card-new-${worldCards.size}`,
+            ownerSub: OWNER_A,
+            agentId: "agent-1",
+            teamId: input.teamId,
+            kind: "turn" as const,
+            dmChannel: null,
+            messageTs: null,
+            postedAt: null,
+            threads: [],
+            agentName: "Dammy",
+            lastChange: new Date(),
+            createdAt: new Date(),
+            sealedAt: null,
+          };
+          worldCards.set(created.id, created);
+          return created;
+        },
+        items: async (cardId: string) =>
+          items
+            .filter((item) => item.cardId === cardId)
+            .map((item) => ({
+              cardId,
+              requestKind: "approval" as const,
+              requestId: item.requestId,
+              host: null,
+              state: "waiting" as const,
+            })),
+        /* UNIT_BOUNDARY_DESCRIPTION: the fact the guard rests on — this request
+         * was delivered in a drawing a press had sealed. */
+        deliveredOnSealed: async (requestId: string) =>
+          items.some(
+            (item) =>
+              item.requestId === requestId &&
+              worldCards.get(item.cardId)?.sealedAt !== null &&
+              worldCards.get(item.cardId)?.sealedAt !== undefined,
+          ),
+        addItem: async (cardId: string, item: { requestId: string }) => {
+          if (
+            items.some(
+              (held) =>
+                held.cardId === cardId && held.requestId === item.requestId,
+            )
+          )
+            return false;
+          items.push({ cardId, requestId: item.requestId });
+          return true;
+        },
         touch: async () => {},
         setThreads: async () => {},
         setDrawn: async () => {},
-        setPosted: async () => {},
-        cardsOfRequest: async () => [...cards.values()],
+        setPosted: async () => true,
+        cardsOfRequest: async () => [...worldCards.values()],
       } as never,
     } as never,
     gateway: async () =>
@@ -1421,27 +1469,53 @@ describe("a drawing a Disconnect withdrew", () => {
     agentName: "Dammy",
     lastChange: new Date(),
     createdAt: new Date(),
-    sealedAt: null,
+    sealedAt: new Date(),
     ...over,
   });
 
-  /* TEST_SCENARIO: yellow 2 — a request that was already delivered keeps waiting
-   * when the only replacement an identity could receive cannot be opened: the
-   * withdrawal never supplies the owner's verdict, on a wait change or a
-   * placement. */
-  it("never denies an approval it already delivered", async () => {
-    const delivered = ownerRequestsHarness(new Map([["card-dm", drawing({})]]));
+  /* TEST_SCENARIO: red 5 — the exemption is per request, not per card: the request
+   * the press delivered is never refused, while a request that only shares a
+   * withdrawn card, or a request that was never delivered, still is. */
+  it("exempts exactly the requests a press delivered", async () => {
+    const delivered = ownerRequestsHarness(
+      new Map([["card-dm", drawing({})]]),
+      [{ cardId: "card-dm", requestId: "req-1" }],
+    );
     await delivered.ownerRequests.waitChanged("req-1");
     await delivered.ownerRequests.place("req-1");
     expect(delivered.refused).toEqual([]);
 
-    /* TEST_SCENARIO: and the rule it replaces still holds for a request nobody
-     * ever received: a card that never reached anyone is denied when no workspace
-     * can draw it. */
-    const never = ownerRequestsHarness(
-      new Map([["card-dm", drawing({ postedAt: null })]]),
+    /* UNIT_BOUNDARY_DESCRIPTION: a sealed card takes no request, so a request that
+     * came after the withdrawal reaches a fresh one — and, never delivered, is
+     * refused when no workspace can draw it. */
+    const afterWithdrawal = ownerRequestsHarness(
+      new Map([["card-dm", drawing({})]]),
+      [{ cardId: "card-dm", requestId: "req-1" }],
     );
-    await never.ownerRequests.place("req-1");
-    expect(never.refused).toEqual(["req-1"]);
+    await afterWithdrawal.ownerRequests.place("req-2");
+    expect(afterWithdrawal.refused).toEqual(["req-2"]);
+
+    /* UNIT_BOUNDARY_DESCRIPTION: and the delivered request stays exempt when a
+     * second, never-posted card holds it too. */
+    const twoCards = ownerRequestsHarness(
+      new Map([
+        ["card-dm", drawing({})],
+        [
+          "card-other",
+          drawing({
+            id: "card-other",
+            dmChannel: null,
+            postedAt: null,
+            sealedAt: null,
+          }),
+        ],
+      ]),
+      [
+        { cardId: "card-dm", requestId: "req-1" },
+        { cardId: "card-other", requestId: "req-1" },
+      ],
+    );
+    await twoCards.ownerRequests.place("req-1");
+    expect(twoCards.refused).toEqual([]);
   });
 });

@@ -67,12 +67,6 @@ async function harness(opts?: {
       : { ok: true, value: { id: "agent-1" } as never };
   });
 
-  const clearDmOptOut = vi.fn(
-    async (
-      _tx: unknown,
-      _input: { teamId: string; slackUserId: string; mintedAt: number },
-    ) => {},
-  );
   const run = executeSlackBind({
     owner: opts?.owner === undefined ? OWNER : opts.owner,
     getAgent: async (id) =>
@@ -84,18 +78,9 @@ async function harness(opts?: {
         : { isDefault: true },
     connectShared,
     binding,
-    clearDmOptOut,
   });
 
-  return {
-    run,
-    store,
-    flowId,
-    binding,
-    findChannelBindings,
-    connectShared,
-    clearDmOptOut,
-  };
+  return { run, store, flowId, binding, findChannelBindings, connectShared };
 }
 
 describe("slack bind flow", () => {
@@ -325,10 +310,11 @@ describe("slack bind flow", () => {
     expect(h.binding.postMessage).not.toHaveBeenCalled();
   });
 
-  /* TEST_SCENARIO: AC-49 — the bind's own transaction is what deletes the mark
-   * the press left, named by the moment that flow was minted so a newer press
-   * survives; a bind that is not a "Get started" into a DM deletes nothing. */
-  it("clears only the press its own transaction undoes", async () => {
+  /* TEST_SCENARIO: AC-49 — the bind hands its own transaction the press it may
+   * undo, named by the moment the flow was minted; the transaction is what deletes
+   * the mark, and only for the assistant. A bind that is not a "Get started" into
+   * a DM hands nothing. */
+  it("hands only the press its own transaction may undo", async () => {
     const h = await harness({ onboardDm: true });
     expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
     expect(h.connectShared).toHaveBeenCalledWith(

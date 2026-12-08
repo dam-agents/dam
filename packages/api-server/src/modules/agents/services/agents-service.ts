@@ -567,14 +567,6 @@ export function executeSlackBind(deps: {
     dm?: { slackUserId: string; mintedAt: number },
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
-  /* UNIT_BOUNDARY_DESCRIPTION: the one write a completed Get started makes on the
-   * Disconnect state, inside that bind's own transaction: it deletes the mark a
-   * press left before the flow was minted, so the person's own DM pairs again and
-   * a newer press survives. With no mark it deletes nothing. */
-  clearDmOptOut: (
-    tx: DbTx,
-    input: { teamId: string; slackUserId: string; mintedAt: number },
-  ) => Promise<void>;
 }) {
   return async (
     agentId: string,
@@ -1349,7 +1341,16 @@ export function createAgentsService(deps: {
           ...(requestedPostOnly ? { postOnly: true } : {}),
           ...(customEmoji !== undefined ? { customEmoji } : {}),
         });
-        if (dmOptOut !== undefined && workspace.teamId !== undefined)
+        /* UNIT_BOUNDARY_DESCRIPTION: only the owner's own assistant answers the DM
+         * the press closed, so only its bind undoes that press; a picker choice of
+         * another Agent binds as it always did and clears nothing. A lookup that
+         * fails is not an assistant, which is what main's greeting does with the
+         * same answer. */
+        if (
+          dmOptOut !== undefined &&
+          workspace.teamId !== undefined &&
+          (await deps.slackBinding?.isAssistant(id).catch(() => false)) === true
+        )
           await deps.clearDmOptOut(tx, {
             teamId: workspace.teamId,
             ...dmOptOut,
@@ -2699,7 +2700,6 @@ export function createAgentsService(deps: {
             dm,
           ),
         binding,
-        clearDmOptOut: deps.clearDmOptOut,
       })(agentId, flowId, modes);
     },
   };

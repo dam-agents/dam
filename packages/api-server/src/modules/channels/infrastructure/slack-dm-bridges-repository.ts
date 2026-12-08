@@ -566,13 +566,22 @@ export function createSlackDmBridgesRepository(db: Db) {
             eq(identityLinks.keycloakSub, input.ownerSub),
           ),
         );
+    /* UNIT_BOUNDARY_DESCRIPTION: every press renews when the mark was made, so the
+     * press a person made last is the one a bind flow can undo and an older flow
+     * cannot. The time is this process's clock, the same one the flow store mints
+     * its flows with, so the two orderings are comparable. */
+    const pressedAt = new Date();
     await t
       .insert(slackDmOptOuts)
       .values({
         teamId: input.teamId,
         slackUserId: input.slackUserId,
+        createdAt: pressedAt,
       })
-      .onConflictDoNothing();
+      .onConflictDoUpdate({
+        target: [slackDmOptOuts.teamId, slackDmOptOuts.slackUserId],
+        set: { createdAt: pressedAt },
+      });
   }
 
   return {

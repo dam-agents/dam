@@ -241,6 +241,7 @@ import {
   linkButtonReply,
 } from "../domain/slack-onboarding.js";
 import {
+  HOME_CLEANUP_ACTION,
   HOME_DISCONNECT_ACTION,
   slackHomeUnavailableView,
   slackHomeView,
@@ -6471,7 +6472,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
    * anything go. A refusal changes nothing, and the page is drawn again either
    * way because Slack keeps what it last showed. */
   async function handleHomeAction(event: SlackHomeAction): Promise<void> {
-    if (event.actionId !== HOME_DISCONNECT_ACTION) return;
+    const cleanupOnly = event.actionId === HOME_CLEANUP_ACTION;
+    if (event.actionId !== HOME_DISCONNECT_ACTION && !cleanupOnly) return;
     const disconnect = dmBridges?.homeDisconnect;
     const gw = disconnect ? await ensureGateway() : null;
     if (!disconnect || !gw) return;
@@ -6494,10 +6496,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       )
         throw new Error("not the 1:1 DM with that person");
       verified = dmChannelId;
-      /* UNIT_BOUNDARY_DESCRIPTION: a person with no link is still the one whose own
-       * earlier press closed this DM, so their click repeats that cleanup — the
-       * bindings a racing connect wrote — without touching any link. Anyone else
-       * changes nothing. */
+      /* UNIT_BOUNDARY_DESCRIPTION: the cleanup control promises no unlink, so it
+       * never carries one — even when a sign-in landed between the page and the
+       * click — and it needs the person's own earlier press, which the transaction
+       * checks again. */
+      if (cleanupOnly && ownerSub !== null)
+        throw new Error("the cleanup control never unlinks");
       if (
         ownerSub === null &&
         !(await disconnect.closed(event.teamId, event.userId))
@@ -6507,10 +6511,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         teamId: event.teamId,
         slackUserId: event.userId,
         dmChannelId,
-        ownerSub,
+        ownerSub: cleanupOnly ? null : ownerSub,
       });
       getLogger().info(
-        { teamId: event.teamId, dmChannelId },
+        { teamId: event.teamId, dmChannelId, cleanupOnly },
         "slack.home.disconnected",
       );
       /* UNIT_BOUNDARY_DESCRIPTION: the drawings this DM held were detached in that

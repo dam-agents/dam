@@ -350,6 +350,38 @@ export function createSlackOwnerRequests(deps: {
     await cards.close(card.id);
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: what a withdrawn drawing becomes where it stands —
+   * a line naming no request detail and one button into the app — from the
+   * coordinates the press read while it still had them. A failed edit is logged
+   * and nothing else happens: the destination is already forgotten. */
+  async function redactDrawing(drawing: DetachedDrawing): Promise<void> {
+    const gw = await deps.gateway();
+    if (!gw || !drawing.dmChannel || !drawing.messageTs) return;
+    await gw
+      .updateMessage({
+        channel: drawing.dmChannel,
+        ts: drawing.messageTs,
+        ...closedCard({
+          kind: drawing.kind,
+          agentName: await deps.agentName(drawing.agentId),
+          appUrl: deps.appUrl,
+          why: "disconnected",
+        }),
+        metadata: cardMetadata(drawing.cardId),
+        teamId: drawing.teamId,
+      })
+      .catch((err: unknown) =>
+        getLogger().warn(
+          {
+            card: drawing.cardId,
+            why: "disconnected",
+            code: slackErrorCode(err),
+          },
+          "owner_request.close_edit_failed",
+        ),
+      );
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: what a drawing in Slack becomes where it stands —
    * a line naming no request detail and one button into the app. An edit that
    * fails is logged and the drawing is still forgotten, because Slack's copy is
@@ -563,11 +595,19 @@ export function createSlackOwnerRequests(deps: {
         unfurlMedia: false,
       });
       if (!posted) return "failed";
-      await cards.setPosted(card.id, {
-        dmChannel: channel,
-        messageTs: posted.ts,
-        postedAt: new Date(),
-      });
+      /* UNIT_BOUNDARY_DESCRIPTION: the post is recorded only while the drawing it
+       * replaced is still the one on the row, so a press that detached the card
+       * while Slack was answering leaves no destination behind. */
+      const recorded = await cards.setPosted(
+        card.id,
+        {
+          dmChannel: channel,
+          messageTs: posted.ts,
+          postedAt: new Date(),
+        },
+        { dmChannel: card.dmChannel, messageTs: card.messageTs },
+      );
+      if (!recorded) return "failed";
       card.dmChannel = channel;
       card.messageTs = posted.ts;
       getLogger().info(
@@ -1313,21 +1353,22 @@ export function createSlackOwnerRequests(deps: {
     )
       await withOwnerLock(view.ownerSub, async () => {
         const refused = new Set<string>();
-        for (const { card } of outcomes) {
-          /* UNIT_BOUNDARY_DESCRIPTION: a card whose drawing was withdrawn by a
-           * Disconnect has already delivered its requests once, so a replacement
-           * nobody can receive says nothing about whether the owner is reachable:
-           * failing to draw it again never decides the approvals it holds. */
-          if (card && card.dmChannel === null && card.postedAt !== null)
-            continue;
+        for (const { card } of outcomes)
           for (const item of card ? await cards.items(card.id) : []) {
             if (refused.has(item.requestId)) continue;
             refused.add(item.requestId);
+            /* UNIT_BOUNDARY_DESCRIPTION: a request a press already delivered in a
+             * drawing it withdrew has been seen once, so a replacement nobody can
+             * receive says nothing about it; a request that never reached anyone
+             * is still refused. */
+            if (
+              await cards.deliveredOnSealed(item.requestId).catch(() => false)
+            )
+              continue;
             await deps.ports
               .refuseUnreachable(item.requestId)
               .catch(() => false);
           }
-        }
       });
     return outcomes.filter(
       ({ shown }) => shown === "posted" || shown === "edited",
@@ -1628,24 +1669,7 @@ export function createSlackOwnerRequests(deps: {
     async redactDrawings(drawings: readonly DetachedDrawing[]): Promise<void> {
       for (const drawing of drawings)
         await withOwnerLock(drawing.ownerSub, () =>
-          redactCard(
-            {
-              id: drawing.cardId,
-              ownerSub: drawing.ownerSub,
-              teamId: drawing.teamId,
-              agentId: drawing.agentId,
-              kind: drawing.kind,
-              dmChannel: drawing.dmChannel,
-              messageTs: drawing.messageTs,
-              postedAt: null,
-              threads: [],
-              agentName: null,
-              lastChange: new Date(),
-              createdAt: new Date(),
-              sealedAt: null,
-            },
-            "disconnected",
-          ),
+          redactDrawing(drawing),
         ).catch((err: unknown) =>
           getLogger().warn(
             { card: drawing.cardId, code: slackErrorCode(err) },

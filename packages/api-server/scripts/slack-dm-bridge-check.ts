@@ -27,6 +27,7 @@ import {
   listChannelsByAgentTx,
   upsertChannelTx,
 } from "../src/modules/agents/infrastructure/channel-bindings-repository.js";
+import { createOwnerRequestCardsRepository } from "../src/modules/channels/infrastructure/owner-request-cards-repository.js";
 import {
   createAgentsService,
   type SlackBindingPort,
@@ -137,14 +138,17 @@ async function productionBindChecks(): Promise<
       },
     }) as T;
   const bindDb = createDb(url, { poolMax: 1 });
-  const bindService = (flow: {
-    slackChannelId: string;
-    teamId: string;
-    slackUserId: string;
-    keycloakSub: string;
-    onboard: boolean;
-    createdAt: number;
-  }) => {
+  const bindService = (
+    flow: {
+      slackChannelId: string;
+      teamId: string;
+      slackUserId: string;
+      keycloakSub: string;
+      onboard: boolean;
+      createdAt: number;
+    },
+    opts: { assistant?: boolean } = {},
+  ) => {
     let alive = true;
     const greeted: string[] = [];
     const binding: SlackBindingPort = {
@@ -152,7 +156,7 @@ async function productionBindChecks(): Promise<
       consumeFlow: async () => {
         alive = false;
       },
-      isAssistant: async (id) => id === agent,
+      isAssistant: async (id) => opts.assistant !== false && id === agent,
       ownsSlackAccount: async () => true,
       welcome: async (_agentId, _teamId, dmChannelId) => {
         greeted.push(dmChannelId);
@@ -237,6 +241,31 @@ async function productionBindChecks(): Promise<
     JSON.stringify({ bound, boundRow }),
   );
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a "Get started" that binds another Agent the person
+   * picked is an allowed choice, and it clears no mailbox suppression: only the
+   * assistant answers the DM the press closed. */
+  await db.execute(sql`delete from channels where agent_id = ${agent}`);
+  await db.execute(sql`delete from slack_dm_bridges where agent_id = ${agent}`);
+  await db.execute(
+    sql`insert into slack_dm_opt_outs (team_id, slack_user_id) values (${team}, ${user}) on conflict do nothing`,
+  );
+  const picked = bindService(
+    {
+      slackChannelId: dm,
+      teamId: team,
+      slackUserId: user,
+      keycloakSub: owner,
+      onboard: true,
+      createdAt: Date.now(),
+    },
+    { assistant: false },
+  );
+  const pickedBound = await picked.agents.bindSlackChannel(agent, "flow-pick");
+  push(
+    "a picker choice of another Agent binds and leaves the mark alone",
+    pickedBound.ok && (await bridges.optOut(team, user)) === true,
+    JSON.stringify(pickedBound),
+  );
   /* UNIT_BOUNDARY_DESCRIPTION: and a bind that is not that one leaves the mark
    * alone, exactly as main's channel binds do. */
   await db.execute(
@@ -877,9 +906,120 @@ async function main(): Promise<void> {
 
   /* TEST_SCENARIO: AC-49 through the production bind — the real Agents service
    * with the real channel write: a completed Get started of the assistant clears
-   * the mark, and an ordinary channel bind leaves it alone. */
+   * the mark, a picker choice of another Agent does not, and an ordinary channel
+   * bind leaves it alone. */
   for (const step of await productionBindChecks())
     check(step.name, step.ok, step.detail ?? "");
+
+  /* TEST_SCENARIO: red 1/2 — the drawing detach answers the coordinates the row
+   * had, and every press renews the mark so a flow minted between two presses
+   * undoes neither of them. */
+  const cards = createOwnerRequestCardsRepository(db, () => true);
+  await db.execute(
+    sql`delete from owner_request_cards where owner_sub = ${OWNER} and agent_id = ${AGENT}`,
+  );
+  const card = await cards.openCard({
+    ownerSub: OWNER,
+    agentId: AGENT,
+    teamId: TEAM,
+    kind: "turn",
+  });
+  await cards.setPosted(
+    card.id,
+    { dmChannel: OPT_OUT_CHANNEL, messageTs: "77.1", postedAt: new Date() },
+    { dmChannel: null, messageTs: null },
+  );
+  const detached = await db.transaction((tx) =>
+    cards.detachDrawingsInDm(tx, {
+      teamId: TEAM,
+      dmChannelId: OPT_OUT_CHANNEL,
+    }),
+  );
+  const stored = await cards.openCardsInTeam(OWNER, TEAM);
+  check(
+    "a detach answers the coordinates the drawing had and forgets them",
+    detached.length === 1 &&
+      detached[0]!.dmChannel === OPT_OUT_CHANNEL &&
+      detached[0]!.messageTs === "77.1" &&
+      stored.every(
+        (row) => row.id !== card.id || row.dmChannel === null,
+      ) &&
+      stored.find((row) => row.id === card.id)?.sealedAt !== null,
+    JSON.stringify({ detached, stored }),
+  );
+  check(
+    "and the drawing it could not be told about is not written back",
+    (await cards.setPosted(
+      card.id,
+      { dmChannel: OPT_OUT_CHANNEL, messageTs: "77.2", postedAt: new Date() },
+      { dmChannel: OPT_OUT_CHANNEL, messageTs: "77.1" },
+    )) === false,
+  );
+  /* UNIT_BOUNDARY_DESCRIPTION: the mark is backdated to the first press and the
+   * flow is minted between the two, so only a renewal at the repeat can put the
+   * mark after it. */
+  const firstPress = new Date(Date.now() - 5000);
+  const flowMinted = new Date(Date.now() - 1000);
+  await db.execute(
+    sql`insert into slack_dm_opt_outs (team_id, slack_user_id, created_at) values (${TEAM}, ${OPT_OUT_USER}, to_timestamp(${firstPress.getTime() / 1000})) on conflict (team_id, slack_user_id) do update set created_at = excluded.created_at`,
+  );
+  await identity.upsert("slack", OPT_OUT_USER, OWNER, TEAM);
+  await db.transaction((tx) =>
+    bridges.disconnectDm(tx, {
+      teamId: TEAM,
+      dmChannelId: OPT_OUT_DM,
+      slackUserId: OPT_OUT_USER,
+      ownerSub: null,
+    }),
+  );
+  const afterRepeat = await db.execute(
+    sql`select created_at from slack_dm_opt_outs where team_id = ${TEAM} and slack_user_id = ${OPT_OUT_USER}`,
+  );
+  check(
+    "a repeat press renews the mark's order",
+    afterRepeat.length === 1 &&
+      new Date(String(afterRepeat[0]!.created_at)).getTime() >
+        flowMinted.getTime(),
+    JSON.stringify(afterRepeat),
+  );
+  await db.transaction((tx) =>
+    bridges.clearOptOut(tx, {
+      teamId: TEAM,
+      slackUserId: OPT_OUT_USER,
+      mintedAt: flowMinted.getTime(),
+    }),
+  );
+  check(
+    "and a flow minted between the two presses clears nothing",
+    (await bridges.optOut(TEAM, OPT_OUT_USER)) === true,
+  );
+
+  /* TEST_SCENARIO: and a press whose transaction fails leaves the mark as it
+   * was, because the mark and the deletions are one transaction. */
+  await db.execute(
+    sql`insert into channels (agent_id, owner, type, config) values (${AGENT}, ${OWNER}, 'slack', ${sql`jsonb_build_object('teamId', cast(${TEAM} as text), 'slackChannelId', cast(${OPT_OUT_DM} as text))`})`,
+  );
+  await db
+    .transaction(async (tx) => {
+      await bridges.disconnectDm(tx, {
+        teamId: TEAM,
+        dmChannelId: OPT_OUT_DM,
+        slackUserId: OPT_OUT_USER,
+        ownerSub: null,
+      });
+      throw new Error("a failure after the writes");
+    })
+    .catch(() => undefined);
+  check(
+    "a press that fails rolls its deletions and its mark back together",
+    (await findSlackBindingsByChannelId(db)(OPT_OUT_DM)).filter(
+      (binding) => binding.teamId === TEAM,
+    ).length === 1 &&
+      (await bridges.optOut(TEAM, OPT_OUT_USER)) === true,
+  );
+  await db.execute(
+    sql`delete from owner_request_cards where owner_sub = ${OWNER} and agent_id = ${AGENT}`,
+  );
 }
 
 await main()

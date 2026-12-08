@@ -54,7 +54,7 @@ An approval card or a `/dam` action from before lands nowhere, because the link 
 Three paths could pair the person back by their mailbox: the silent pairing, the one-click proof and an explicit connect.
 Each reads the mark, and each refuses while it stands.
 A completed **Get started** bind of the assistant that was issued after the press deletes the mark, in the same transaction that writes its binding.
-That is what undoes the *automatic* pairing, and nothing more.
+So the press stops the mailbox from pairing the person again, and their own later Get started is what makes that possible once more.
 An explicit, authorized connect of an Agent to that DM afterwards is a separate decision, allowed by scope, and it leaves the mark as it is.
 
 ### Links into the web app
@@ -90,7 +90,7 @@ The DM's hello links the same way: the Agent's own chat page, where its owner ch
   That does not reconnect their DM, and no message there reaches the DM's agents any more.
 - A whisper belongs to the channel binding, so a whisper thread an Agent already opened keeps working.
 - Disconnect stops automatic pairing by the mailbox; it does not forbid an explicit, authorized connect of an Agent to that DM afterwards.
-- A person whose DM holds a binding but no link sees the control, so they can repeat the press; a repeat deletes no link.
+- A person whose DM holds a binding but no link, and whose own press closed it, sees a cleanup control that repeats the press and never deletes a link.
 
 ## Related
 
