@@ -1,8 +1,11 @@
 import { describe, expect, test } from "vitest";
 
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
+import {
+  makeFakeApprovalsRepo,
+  makePendingApprovalRow,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 // TEST_OVERVIEW: an agent that hits one blocked host again and again can pile up dozens of pending approvals (#4716). dismissMany denies a list of them once each, in one call, exactly as dismiss does for one: only the owner's pending rows resolve, as deny_once, and the result counts the rows it resolved.
 
@@ -10,73 +13,31 @@ function row(
   id: string,
   overrides: Partial<PendingApprovalRow> = {},
 ): PendingApprovalRow {
-  return {
+  return makePendingApprovalRow({
     id,
-    type: "ext_authz",
-    agentId: "agent-1",
-    ownerSub: "owner-1",
-    sessionId: null,
     payload: {
       kind: "ext_authz",
       host: "127.0.0.1",
       method: "GET",
       path: "/api/version",
     },
-    createdAt: new Date(),
-    expiresAt: new Date(Date.now() + 60_000),
-    resolvedAt: null,
-    verdict: null,
-    decidedBy: null,
-    status: "pending",
-    deliveredAt: null,
     ...overrides,
-  };
+  });
 }
 
 function makeService(rows: PendingApprovalRow[]) {
   const resolved: { id: string; verdict: string }[] = [];
   const frames: string[] = [];
-  const repo: ApprovalsRepository = {
-    insertPending: async () => true,
-    insertIfAbsent: async () => true,
-    insertSettled: async () => true,
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    findActivePendingExtAuthz: async () => null,
-    findActivePendingWebSearch: async () => null,
-    findActivePendingMcpToolCall: async () => null,
-    findActivePendingSlackPost: async () => null,
-    consumeAllowOnce: async () => null,
-    consumeDenyOnce: async () => null,
-    listPendingForOwner: async () => rows,
-    listPendingForInstance: async () => rows,
-    resolvePending: async (id, verdict, decidedBy) => {
-      const found = rows.find((r) => r.id === id && r.status === "pending");
-      if (!found) return false;
-      found.status = "resolved";
-      found.decidedBy = decidedBy;
-      found.resolvedAt = new Date();
-      resolved.push({ id, verdict });
-      return true;
-    },
-    resolveExpired: async () => false,
-    markDelivered: async () => {},
-    correctResolvedVerdict: async () => false,
-    listResolvedUndelivered: async () => [],
-    listPendingRouted: async () => [],
-    countSince: async () => 0,
-    raiseRoute: async () => false,
-    clearRefusal: async () => false,
-    expirePending: async () => false,
-    expireOverdue: async () => [],
-    deleteForAgent: async () => {},
-    listDistinctAgentIds: async () => [],
-    listPendingChildEgressRequests: async () => [],
-    listPendingWiderChildEgressRequests: async () => [],
-    listAgentsWithPendingChildEgressRequests: async () => [],
+  const fake = makeFakeApprovalsRepo();
+  for (const item of rows) fake.setInitial(item);
+  const baseResolvePending = fake.repo.resolvePending;
+  fake.repo.resolvePending = async (id, verdict, decidedBy, opts) => {
+    const ok = await baseResolvePending(id, verdict, decidedBy, opts);
+    if (ok) resolved.push({ id, verdict });
+    return ok;
   };
-  const service = createApprovalsService({
-    repo,
-    webSearchRuleWriter: { write: async () => {} },
+  const service = makeTestApprovalsService({
+    repo: fake.repo,
     egressRuleWriter: {
       insert: async () => {
         throw new Error("dismissMany must not write a rule");
@@ -87,11 +48,6 @@ function makeService(rows: PendingApprovalRow[]) {
         frames.push(frame);
       },
     },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
   return { service, resolved, frames };
 }

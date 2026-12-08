@@ -13,8 +13,6 @@ import {
   approvalGroupKey,
   groupBy,
 } from "../../approvals/lib/group-approvals.js";
-import { FeedSecurityCheckCard } from "../../security-checks/components/feed-security-check-card.js";
-import { useSecurityCheckNotices } from "../../security-checks/hooks/use-security-check-notices.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
 import { FeedCostReviewCard } from "../../spend/components/feed-cost-review-card.js";
 import { useCostReviewOffers } from "../../spend/hooks/use-cost-review-offers.js";
@@ -23,6 +21,7 @@ import { useDefaultModelNotices } from "../hooks/use-default-model-notices.js";
 import { useDismissals } from "../hooks/use-dismissals.js";
 import { useOutageAlerts } from "../hooks/use-outage-alerts.js";
 import { useOwnerQuestionNotices } from "../hooks/use-owner-question-notices.js";
+import { useSecurityCheckNotices } from "../hooks/use-security-check-notices.js";
 import { useStickyResolved } from "../hooks/use-sticky-resolved.js";
 import {
   ALL_AGENTS_SUBJECT,
@@ -35,6 +34,7 @@ import { FeedCardSkeleton } from "./feed-card-skeleton.js";
 import { FeedDefaultModelCard } from "./feed-default-model-card.js";
 import { FeedOutageAlertCard } from "./feed-outage-alert-card.js";
 import { FeedOwnerQuestionCard } from "./feed-owner-question-card.js";
+import { FeedSecurityCheckCard } from "./feed-security-check-card.js";
 
 const MINUTE_MS = 60_000;
 

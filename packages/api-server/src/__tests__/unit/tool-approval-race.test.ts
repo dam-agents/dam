@@ -1,14 +1,16 @@
 // TEST_OVERVIEW: one pending tool approval can meet two verdicts at once, from Home and from the chat. The tool runs on exactly one answer: a verdict that loses the row decision must not reach the harness, and the row must record the answer the runtime accepted, not the one that lost. The harness stand-in here accepts the first answer to arrive and drops every later one, as the runtime does.
 import { describe, expect, it } from "vitest";
 import { recordedOptionsOf, TOOL_CALL_ID_MAX } from "api-server-api";
-import type { AcpPermissionOption, ApprovalVerdict } from "api-server-api";
+import type { AcpPermissionOption } from "api-server-api";
 
-import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsRelayService } from "../../modules/approvals/services/approvals-relay-service.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
 import { createToolApprovalReports } from "../../modules/approvals/services/tool-approval-reports.js";
 import type { RedisBus } from "../../core/redis-bus.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 const AGENT = "agent-1";
 const SESSION = "sess-1";
@@ -20,55 +22,30 @@ const OPTIONS = [
 ];
 
 function makeRepo() {
-  const rows: PendingApprovalRow[] = [];
+  const fake = makeFakeApprovalsRepo();
+  const rows = fake.rows;
+  const repo = allowMethods(fake.repo, [
+    "insertIfAbsent",
+    "getPending",
+    "listPendingForInstance",
+    "resolvePending",
+    "correctResolvedVerdict",
+    "markDelivered",
+    "expirePending",
+  ]);
+  repo.listPendingForInstance = async () => [];
+  repo.markDelivered = async () => {};
+  repo.expirePending = async () => false;
   let holdNextCas: Promise<void> | null = null;
-  const repo = {
-    insertIfAbsent: async (row) => {
-      if (rows.some((r) => r.id === row.id)) return false;
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
-      });
-      return true;
-    },
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    listPendingForInstance: async () => [],
-    resolvePending: async (
-      id: string,
-      verdict: ApprovalVerdict,
-      decidedBy: string,
-      opts?: { markDelivered?: boolean },
-    ) => {
-      if (holdNextCas) {
-        const gate = holdNextCas;
-        holdNextCas = null;
-        await gate;
-      }
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      Object.assign(row, {
-        status: "resolved",
-        verdict,
-        decidedBy,
-        resolvedAt: new Date(),
-        ...(opts?.markDelivered && { deliveredAt: new Date() }),
-      });
-      return true;
-    },
-    correctResolvedVerdict: async (id: string, verdict: ApprovalVerdict) => {
-      const row = rows.find((r) => r.id === id && r.status === "resolved");
-      if (!row || row.verdict === verdict) return false;
-      row.verdict = verdict;
-      return true;
-    },
-    markDelivered: async () => {},
-    expirePending: async () => false,
-  } as Partial<ApprovalsRepository> as ApprovalsRepository;
+  const baseResolvePending = repo.resolvePending;
+  repo.resolvePending = async (id, verdict, decidedBy, opts) => {
+    if (holdNextCas) {
+      const gate = holdNextCas;
+      holdNextCas = null;
+      await gate;
+    }
+    return baseResolvePending(id, verdict, decidedBy, opts);
+  };
   return {
     rows,
     repo,
@@ -106,21 +83,9 @@ function setup() {
   const harness = makeHarness();
   const relay = createApprovalsRelayService({ repo, bus: {} as RedisBus });
   const reports = createToolApprovalReports({ relay, ownerSub: "owner-1" });
-  const service = createApprovalsService({
+  const service = makeTestApprovalsService({
     repo,
-    webSearchRuleWriter: { write: async () => {} },
-    egressRuleWriter: {
-      insert: async (input) => ({
-        kind: "inserted",
-        row: { id: input.id, verdict: input.verdict, source: "inbox" },
-      }),
-    },
     wrapperFrameSender: harness.sender,
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
   const asked = (options: AcpPermissionOption[] = OPTIONS) =>
     relay.recordAcpNativePending({

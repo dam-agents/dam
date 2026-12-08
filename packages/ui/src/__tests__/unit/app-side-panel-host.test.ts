@@ -11,11 +11,11 @@ const fake = vi.hoisted(() => ({
   store: {
     dock: null as { kind: string; id: string } | null,
     dockDirty: false,
-    sidePanelTab: null as string | null,
+    artifactPanelOpen: false,
     sidePanelMaximized: null as string | null,
     view: "home",
-    setSidePanelTab: vi.fn((tab: string | null) => {
-      fake.store.sidePanelTab = tab;
+    setArtifactPanelOpen: vi.fn((open: boolean) => {
+      fake.store.artifactPanelOpen = open;
     }),
     setSidePanelMaximized: vi.fn((view: string | null) => {
       fake.store.sidePanelMaximized = view;
@@ -100,10 +100,10 @@ beforeEach(() => {
   fake.desktop = true;
   fake.store.dock = null;
   fake.store.dockDirty = false;
-  fake.store.sidePanelTab = null;
+  fake.store.artifactPanelOpen = false;
   fake.store.sidePanelMaximized = null;
   fake.store.view = "home";
-  fake.store.setSidePanelTab.mockClear();
+  fake.store.setArtifactPanelOpen.mockClear();
   fake.store.setSidePanelMaximized.mockClear();
   fake.store.setMobileScreen.mockClear();
   page.mounts = 0;
@@ -132,7 +132,7 @@ it("docks and closes an artifact without remounting the page", () => {
   expect(page.mounts).toBe(1);
 
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
-  fake.store.sidePanelTab = "artifacts";
+  fake.store.artifactPanelOpen = true;
   fake.store.view = "artifacts";
   render();
   expect(container.querySelector('[data-testid="side-panel"]')).not.toBeNull();
@@ -140,7 +140,7 @@ it("docks and closes an artifact without remounting the page", () => {
   expect(page.mounts).toBe(1);
 
   fake.store.dock = null;
-  fake.store.sidePanelTab = null;
+  fake.store.artifactPanelOpen = false;
   render();
   expect(container.querySelector('[data-testid="side-panel"]')).toBeNull();
   expect(page.mounts).toBe(1);
@@ -149,7 +149,7 @@ it("docks and closes an artifact without remounting the page", () => {
 // TEST_SCENARIO: maximizing a docked artifact toggles its maximize key and hides the main column on desktop.
 it("toggles maximize on a docked artifact", () => {
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
-  fake.store.sidePanelTab = "artifacts";
+  fake.store.artifactPanelOpen = true;
   fake.store.view = "artifacts";
   const { container, render } = mountHost();
 
@@ -167,13 +167,13 @@ it("toggles maximize on a docked artifact", () => {
   expect(panel?.className).toContain("md:flex-1");
 });
 
-// TEST_SCENARIO: on a phone, a docked artifact opens as a full-screen overlay and Escape closes it.
-it("shows a full-screen mobile overlay and closes on Escape", () => {
+// TEST_SCENARIO: on a phone, a docked artifact opens as a full-screen overlay, typing into it keeps focus in the editor, and Escape hides it without clearing the dock.
+it("shows a full-screen mobile overlay, preserves focus when dirty flips, and hides on Escape", () => {
   fake.desktop = false;
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
-  fake.store.sidePanelTab = "artifacts";
+  fake.store.artifactPanelOpen = true;
   fake.store.view = "artifacts";
-  const { container } = mountHost();
+  const { container, render } = mountHost();
 
   const panel = container.querySelector('[data-testid="side-panel"]');
   expect(panel?.className).toContain("max-md:inset-0");
@@ -181,12 +181,21 @@ it("shows a full-screen mobile overlay and closes on Escape", () => {
     container.querySelector('button[aria-label="Close side panel"]'),
   ).not.toBeNull();
 
+  const input = document.createElement("input");
+  panel!.append(input);
+  input.focus();
+  expect(document.activeElement).toBe(input);
+
+  fake.store.dockDirty = true;
+  render();
+  expect(document.activeElement).toBe(input);
+
   act(() => {
     document.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
   });
-  expect(fake.store.setSidePanelTab).toHaveBeenCalledWith(null);
+  expect(fake.store.setArtifactPanelOpen).toHaveBeenCalledWith(false);
   expect(fake.store.setMobileScreen).toHaveBeenCalledWith("chat");
 });
 
@@ -194,7 +203,7 @@ it("shows a full-screen mobile overlay and closes on Escape", () => {
 it("keeps a dirty docked artifact mounted while hidden", () => {
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
   fake.store.dockDirty = true;
-  fake.store.sidePanelTab = null;
+  fake.store.artifactPanelOpen = false;
   fake.store.view = "artifacts";
   const { container } = mountHost();
 
@@ -207,7 +216,7 @@ it("keeps a dirty docked artifact mounted while hidden", () => {
 // TEST_SCENARIO: on a narrow desktop host (660 px, where hostWidth - MAIN_MIN_W < PANEL_MIN_W), the dock fills the full host width and hides the main column and resize handle.
 it("fills the host on narrow desktop widths where main and dock do not fit", () => {
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
-  fake.store.sidePanelTab = "artifacts";
+  fake.store.artifactPanelOpen = true;
   fake.store.view = "artifacts";
   const { container } = mountHost();
 
@@ -229,7 +238,7 @@ it("fills the host on narrow desktop widths where main and dock do not fit", () 
 // TEST_SCENARIO: with no saved width on a tight desktop host (700 px), the dock clamps its rendered width to hostWidth - MAIN_MIN_W (340 px) so dragging never snaps smaller.
 it("clamps an unsaved dock to the available max width on tight desktop hosts", () => {
   fake.store.dock = { kind: "artifact", id: "artifact-1" };
-  fake.store.sidePanelTab = "artifacts";
+  fake.store.artifactPanelOpen = true;
   fake.store.view = "artifacts";
   const { container } = mountHost();
 

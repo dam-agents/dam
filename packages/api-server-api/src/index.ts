@@ -628,7 +628,6 @@ export {
   DAM_TEMPLATE_ID,
   damKeyName,
   providerTypeForTemplateId,
-  templateIdForProvider,
   PROVIDER_ALIASES,
   aliasForProviderType,
   aliasForTemplateId,

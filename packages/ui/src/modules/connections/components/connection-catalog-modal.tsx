@@ -64,7 +64,6 @@ interface Props {
   accepts?: readonly string[];
   title?: string;
   subtitle?: string;
-  singlePage?: boolean;
 }
 
 export function ConnectionCatalogModal({
@@ -79,7 +78,6 @@ export function ConnectionCatalogModal({
   accepts,
   title,
   subtitle,
-  singlePage = false,
 }: Props) {
   const connectionsQ = useAppConnections({ fresh: true });
   const { confirmAndDelete, deletingId } = useDisconnectConnection();
@@ -252,7 +250,7 @@ export function ConnectionCatalogModal({
 
   const createGroup =
     pane.kind === "create" ? groupById(pane.providerId) : undefined;
-  // UNIT_BOUNDARY_DESCRIPTION: a create pane takes the whole body while it is open — it brings its own heading, its own scrolling and its own Cancel — and Back or Cancel brings the list back; one page only spares the reader the category rail.
+  // UNIT_BOUNDARY_DESCRIPTION: a create pane takes the whole body while it is open — it brings its own heading, its own scrolling and its own Cancel — and Back or Cancel brings the list back.
   const createPane =
     pane.kind === "create" ? (
       createGroup ? (
@@ -286,7 +284,7 @@ export function ConnectionCatalogModal({
         closeTestId="catalog-close"
       />
       <div className="flex min-h-0 flex-1">
-        {!narrowed && !singlePage && (
+        {!narrowed && (
           <Tabs
             ariaLabel="Connection categories"
             tabs={catalogTabs}
@@ -316,10 +314,7 @@ export function ConnectionCatalogModal({
                   Nothing this install offers satisfies this requirement.
                 </p>
               )}
-              {(
-                narrowed ??
-                (singlePage ? allGroups : (byTab.get(activeTab) ?? []))
-              ).map((group) => (
+              {(narrowed ?? byTab.get(activeTab) ?? []).map((group) => (
                 <CatalogProviderCard
                   key={group.provider.id}
                   group={group}
@@ -333,14 +328,12 @@ export function ConnectionCatalogModal({
                   onGoToChannels={onGoToChannels}
                 />
               ))}
-              {(singlePage || activeTab === "mcp") &&
-                showSatellites &&
-                !narrowed && (
-                  <CatalogSatellitesPane
-                    satellites={satellites}
-                    grant={grantSatellite}
-                  />
-                )}
+              {activeTab === "mcp" && showSatellites && !narrowed && (
+                <CatalogSatellitesPane
+                  satellites={satellites}
+                  grant={grantSatellite}
+                />
+              )}
             </div>
           )}
           {createPane}

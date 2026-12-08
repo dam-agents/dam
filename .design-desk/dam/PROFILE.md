@@ -58,7 +58,7 @@ The imports from `packages/ui/src/app.tsx` are the map; these paths are hints th
 
 - The sidebar: its width when expanded is `SIDEBAR_DEFAULT_W` in `modules/platform/lib/sidebar-layout.ts`; its destinations, in order, come from `modules/platform/hooks/use-sidebar-destinations.ts`, with the agents, then Pinned and Sessions, under them; a click on an agent narrows the sidebar to that agent (`sidebarAgent` in `modules/platform/store/sidebar.ts`).
 - The page column: its padding and the maximum width of the view you change.
-- The right side: `modules/sessions/components/side-panel-bar.tsx`, and which tabs a view hides (`hiddenSidePanelTabs()` in `modules/sessions/lib/side-panel.ts`).
+- The right side: the Approvals bell (`modules/sessions/components/approvals-bell-button.tsx`) and docked panel host (`modules/sessions/components/app-side-panel.tsx`).
 - An agent's settings: `modules/sandboxes/components/agent-configuration.tsx`, which the settings modal (`components/configure-agent-modal.tsx`, mounted by `components/agent-settings-host.tsx`) shows, its sections in `components/sandbox-section-nav.tsx`, and their derived counts in `hooks/use-section-summaries.ts`.
   Read the function behind a count ("4 enabled") and make sample data agree with it.
 - The chat: `modules/sessions/views/chat-view.tsx`, whose only layout is `modules/sessions/components/classic-chat-layout.tsx`.

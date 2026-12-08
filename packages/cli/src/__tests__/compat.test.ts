@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { compareVersions, verdictFor } from "../modules/cli/domain/compat.js";
+import {
+  compareVersions,
+  isNpmVersion,
+  isVersion,
+  verdictFor,
+} from "../modules/cli/domain/compat.js";
+import { upgradeAdvice } from "../modules/cli/infrastructure/npm-installer.js";
 
 describe("compareVersions", () => {
   it.each([
@@ -38,6 +44,30 @@ describe("compareVersions", () => {
     );
     expect(() => compareVersions("1.0", "1.0.0")).toThrow(/invalid semver/);
   });
+
+  // TEST_SCENARIO: server-supplied version strings are interpolated into upgrade advice, so prerelease and build-metadata segments must reject shell metacharacters, whitespace, control characters, and arbitrary build suffixes.
+  it.each([
+    "0.4.0-rc.1;id",
+    "0.4.0+$(id)",
+    "0.4.0-rc.1 $(id)",
+    "0.4.0-rc.1\nid",
+    "0.4.0-",
+    "0.4.0-rc..1",
+  ])("rejects unsafe version string %j", (bad) => {
+    expect(isVersion(bad)).toBe(false);
+    expect(() => compareVersions(bad, "1.0.0")).toThrow(/invalid semver/);
+    expect(upgradeAdvice(bad)).toBe("upgrade the CLI and retry");
+  });
+
+  // TEST_SCENARIO: safe v-prefixed and +build semver strings remain valid server versions while upgradeAdvice only interpolates strict npm semver strings into an npm command.
+  it.each(["v0.4.0", "0.4.0+build.7", "1.0.0+build.7"])(
+    "accepts safe semver %j in isVersion without interpolating it into npm advice",
+    (v) => {
+      expect(isVersion(v)).toBe(true);
+      expect(isNpmVersion(v)).toBe(false);
+      expect(upgradeAdvice(v)).toBe("upgrade the CLI and retry");
+    },
+  );
 
   // TEST_SCENARIO: this repository publishes its release candidates as `rc9`, `rc10`, … without a dot, so each is one alphanumeric identifier. SemVer compares those lexically, which puts rc9 above rc10 and hides the newer recommendation from `dam version` and `dam update`. A numeric-suffix special case alone is not transitive (`rc2 < rc10`, `rc10 < rc1a` lexically, `rc1a < rc2`), so sorting and an is-newer check would disagree. Word runs compare digits by value and letters lexically, digits before letters.
   it("orders a mixed set of candidates as a total order", () => {

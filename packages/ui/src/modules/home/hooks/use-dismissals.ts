@@ -24,7 +24,15 @@ function useDismissAttentionMutation() {
   });
 }
 
-export function useDismissedKind(kind: DismissedEntry["kind"]) {
+export type AttentionData = NonNullable<
+  ReturnType<typeof useAttention>["data"]
+>;
+
+export function useDismissibleNotices<T>(
+  kind: DismissedEntry["kind"],
+  select: (data: AttentionData) => readonly T[],
+  keyOf: (item: T) => string,
+) {
   const attention = useAttention();
   const { mutate } = useDismissAttentionMutation();
 
@@ -38,6 +46,16 @@ export function useDismissedKind(kind: DismissedEntry["kind"]) {
     [attention.data, kind],
   );
 
+  const all = useMemo(
+    () => (attention.data ? select(attention.data) : []),
+    [attention.data, select],
+  );
+
+  const waiting = useMemo(
+    () => all.filter((item) => !dismissed.has(keyOf(item))),
+    [all, dismissed, keyOf],
+  );
+
   const dismissIds = useCallback(
     (ids: readonly string[]) => {
       if (ids.length > 0) mutate({ items: ids.map((id) => ({ kind, id })) });
@@ -45,7 +63,12 @@ export function useDismissedKind(kind: DismissedEntry["kind"]) {
     [mutate, kind],
   );
 
-  return { data: attention.data, dismissed, dismissIds };
+  const dismiss = useCallback(
+    (item: T) => dismissIds([keyOf(item)]),
+    [dismissIds, keyOf],
+  );
+
+  return { all, waiting, dismiss, dismissIds };
 }
 
 interface Dismissals {

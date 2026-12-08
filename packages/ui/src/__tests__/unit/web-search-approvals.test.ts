@@ -8,15 +8,15 @@ import {
 import { egressApprovalsWaiting } from "../../modules/approvals/lib/waiting-egress.js";
 import { describeWebSearchControlRestart } from "../../modules/egress-rules/gateway-restart-copy.js";
 import {
+  ruleChoiceOf,
+  verdictOfChoice,
+} from "../../modules/egress-rules/web-search-rule-choice.js";
+import {
   approvalDetail,
   approvalHeadline,
   approvalPromptTitle,
   approvalReason,
 } from "../../modules/home/lib/approval-copy.js";
-import {
-  ruleChoiceOf,
-  verdictOfChoice,
-} from "../../modules/web-search/lib/rule-choice.js";
 
 // TEST_OVERVIEW: a held web search where the owner meets it: in the agent's chat beside its waiting network approvals, and on Home. It reads as a web search, shows the query or says the model chooses it, and says an allowed search can run more queries the model writes, except for a search of the platform's own tool, which runs only the query shown. Two requests for the same search are one approval with a count. The setting that turns control on warns that the gateway restarts and names a stored rule that would answer in place of the hold, and its rule reads as ask, allow or deny.
 

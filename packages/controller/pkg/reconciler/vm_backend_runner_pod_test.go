@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -25,9 +24,7 @@ func TestTheRunnerResolvesThroughTheNodeNotTheCluster(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, corev1.DNSDefault, dep.Spec.Template.Spec.DNSPolicy)
+	assert.Equal(t, corev1.DNSDefault, runnerDep(t, r, testOwner).Spec.Template.Spec.DNSPolicy)
 }
 
 // TEST_SCENARIO: a runner that is stopped waits up to thirty seconds for machine actions that cannot be cut short, beside a short drain of its API, and then up to forty seconds while it stops its running machines. With kubelet's default thirty-second grace it would be killed with its guests' disks unquiesced, so the pod is given room for all of it.
@@ -37,9 +34,7 @@ func TestTheRunnerPodHasRoomToCloseBeforeItIsKilled(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	grace := dep.Spec.Template.Spec.TerminationGracePeriodSeconds
+	grace := runnerDep(t, r, testOwner).Spec.Template.Spec.TerminationGracePeriodSeconds
 	require.NotNil(t, grace)
 	assert.Greater(t, *grace, int64(30+40+5))
 }
@@ -51,8 +46,7 @@ func TestTheRunnerPodRunsInAUserNamespace(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	dep := runnerDep(t, r, testOwner)
 	require.NotNil(t, dep.Spec.Template.Spec.HostUsers)
 	assert.False(t, *dep.Spec.Template.Spec.HostUsers)
 }
@@ -64,8 +58,7 @@ func TestTheRunnerKeepsNoOldReplicaSets(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	dep := runnerDep(t, r, testOwner)
 	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
 	assert.Zero(t, *dep.Spec.RevisionHistoryLimit)
 }
@@ -99,19 +92,10 @@ func TestAnUnschedulableRunnerSaysWhyOnTheAgent(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	msg, reason := "", ""
-	for _, c := range conds {
-		if m, ok := c.(map[string]interface{}); ok && m["type"] == apiv1.ConditionAgentPodReady {
-			msg, _ = m["message"].(string)
-			reason, _ = m["reason"].(string)
-		}
-	}
-	assert.Equal(t, apiv1.ReasonMachineRunnerUnschedulable, reason, "a runner that cannot be placed is a failed start, not one still coming up")
-	assert.Contains(t, msg, "cannot be scheduled")
-	assert.Contains(t, msg, "Insufficient devices.kubevirt.io/kvm",
+	cond := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
+	assert.Equal(t, apiv1.ReasonMachineRunnerUnschedulable, cond.Reason, "a runner that cannot be placed is a failed start, not one still coming up")
+	assert.Contains(t, cond.Message, "cannot be scheduled")
+	assert.Contains(t, cond.Message, "Insufficient devices.kubevirt.io/kvm",
 		"the scheduler's own account reaches the agent, not just the generic starting message")
 }
 
@@ -149,18 +133,9 @@ func TestARunnerOnALostNodeSaysSoOnTheAgent(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	msg, reason := "", ""
-	for _, c := range conds {
-		if m, ok := c.(map[string]interface{}); ok && m["type"] == apiv1.ConditionAgentPodReady {
-			msg, _ = m["message"].(string)
-			reason, _ = m["reason"].(string)
-		}
-	}
-	assert.Equal(t, apiv1.ReasonMachineRunnerNodeLost, reason, "a runner on a node the cluster has lost is not one still starting")
-	assert.NotContains(t, msg, "node-a", "the owner reads the message, and a node name is the operator's to act on")
+	cond := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
+	assert.Equal(t, apiv1.ReasonMachineRunnerNodeLost, cond.Reason, "a runner on a node the cluster has lost is not one still starting")
+	assert.NotContains(t, cond.Message, "node-a", "the owner reads the message, and a node name is the operator's to act on")
 }
 
 // TEST_SCENARIO: a node's Ready goes off for a kubelet stall, a network blip or a runtime restart, and the pod stays on it; the node comes back with the pod inside the kubelet's eviction toleration. That heals, so it is not a loss: the agent keeps reading "still starting", its wakes wait out the budget instead of failing at once, and no Warning Event is written. A node not ready past the grace has begun evicting its pods, and a pod the cluster has begun deleting on a node it cannot reach is the eviction that never finishes, so both read as lost — while a pod terminating on a node that reports ready is a pod on its way out normally.
@@ -250,7 +225,7 @@ func TestAFinishedRunnerPodDoesNotSpeakForItsOwner(t *testing.T) {
 
 			require.NoError(t, r.Reconcile(context.Background(), agent))
 
-			reason := podReadyReason(t, r)
+			reason := getCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason
 			assert.Equal(t, tc.want, reason)
 		})
 	}
@@ -285,15 +260,9 @@ func TestARunnerWaitingForItsNewVolumeIsStillStarting(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	for _, c := range conds {
-		if m, ok := c.(map[string]interface{}); ok && m["type"] == apiv1.ConditionAgentPodReady {
-			assert.NotEqual(t, apiv1.ReasonMachineRunnerUnschedulable, m["reason"])
-			assert.Contains(t, m["message"], "still starting")
-		}
-	}
+	cond := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
+	assert.NotEqual(t, apiv1.ReasonMachineRunnerUnschedulable, cond.Reason)
+	assert.Contains(t, cond.Message, "still starting")
 }
 
 // TEST_SCENARIO: a runner hosts untrusted guests, so its container holds only the capabilities it adds and none of the runtime's defaults, cannot raise them through exec, and runs under the runtime's default seccomp profile. AppArmor stays unconfined, because the runtime's default profile keeps every guest from booting. DAC_OVERRIDE is the whole list: an OOM score below the one the kubelet gives the pod takes CAP_SYS_RESOURCE in the kernel's initial user namespace, and the runner pod's own namespace is never that one, so a request for it reaches no score and costs every cluster an allowance.
@@ -327,9 +296,7 @@ func TestTheRunnerTakesNoServiceLinks(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	dep := runnerDep(t, r, testOwner)
 	require.NotNil(t, dep.Spec.Template.Spec.EnableServiceLinks)
 	assert.False(t, *dep.Spec.Template.Spec.EnableServiceLinks,
 		"service links would inject one env var set per sibling agent Service; the runner reads none of them")
@@ -341,13 +308,7 @@ func TestTheRunnerEnforcesItsVMMsSyscalls(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	env := map[string]string{}
-	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		env[e.Name] = e.Value
-	}
+	env := envToMap(runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Env)
 	assert.Equal(t, "enforce", env["SMOLVM_SECCOMP"], "unset checks nothing, and audit lets a call outside the allowlist through")
 }
 
@@ -358,13 +319,7 @@ func TestTheRunnerChecksItsVMMsSyscallsInTheInstallsMode(t *testing.T) {
 	r.config.VM.Runner.Seccomp = "audit"
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	env := map[string]string{}
-	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		env[e.Name] = e.Value
-	}
+	env := envToMap(runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Env)
 	assert.Equal(t, "audit", env["SMOLVM_SECCOMP"])
 }
 
@@ -374,13 +329,7 @@ func TestTheRunnerConfinesItsVMMsFilesystem(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	env := map[string]string{}
-	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		env[e.Name] = e.Value
-	}
+	env := envToMap(runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Env)
 	assert.Equal(t, "enforce", env["SMOLVM_LANDLOCK"], "unset leaves every VMM free to write the shared agent rootfs")
 }
 
@@ -390,22 +339,14 @@ func TestNoVMMTakesAUidItCouldNotReadTheImageWith(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	dep := runnerDep(t, r, testOwner)
 	caps := dep.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities
 	require.NotNil(t, caps)
 	assert.NotContains(t, caps.Add, corev1.Capability("SETUID"),
 		"the runner cannot change uid, so smolvm cannot drop a VMM's even if something asked it to")
 	assert.NotContains(t, caps.Add, corev1.Capability("SETGID"), "nor the group that goes with it")
 
-	var drop string
-	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
-		if env.Name == "SMOLVM_VM_UID_DROP" {
-			drop = env.Value
-		}
-	}
-	assert.Equal(t, "off", drop,
+	assert.Equal(t, "off", envToMap(dep.Spec.Template.Spec.Containers[0].Env)["SMOLVM_VM_UID_DROP"],
 		"and the drop is refused in as many words, because a VMM that took one could not read the shared image")
 }
 
@@ -415,9 +356,7 @@ func TestNoRunnerCanChownTheImagesItReads(t *testing.T) {
 		r, _, _ := setupVMReconciler(t, vmAgentCR())
 		configure(&r.config.VM.Runner)
 		require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true, nil))
-		dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-			context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-		require.NoError(t, err)
+		dep := runnerDep(t, r, testOwner)
 		caps := dep.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities
 		require.NotNil(t, caps)
 		return caps.Add
@@ -432,13 +371,7 @@ func TestTheRunnerAsksSmolvmToAccountForItself(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	env := map[string]string{}
-	for _, e := range dep.Spec.Template.Spec.Containers[0].Env {
-		env[e.Name] = e.Value
-	}
+	env := envToMap(runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Env)
 	assert.Equal(t, "info", env["RUST_LOG"],
 		"or a slow boot reports no phases, and debug would bury them under every status call")
 	assert.Equal(t, "json", env["SMOLVM_LOG_FORMAT"], "and the platform's logs stay machine-readable")

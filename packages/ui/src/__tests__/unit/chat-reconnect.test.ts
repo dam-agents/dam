@@ -128,8 +128,8 @@ for (const [path, names] of [
     ["SessionPullRequests"],
   ],
   [
-    "../../modules/sessions/components/side-panel-bar.js",
-    ["SidePanelTabButtons", "appSidePanelTabs"],
+    "../../modules/sessions/components/approvals-bell-button.js",
+    ["ApprovalsBellButton"],
   ],
   [
     "../../modules/sessions/components/session-pair-picker.js",
@@ -261,9 +261,6 @@ mockModule("../../modules/sessions/hooks/use-delete-undelivered.js", {
 });
 mockModule("../../modules/sessions/hooks/use-session-template-id.js", {
   useSessionTemplateId: () => undefined,
-});
-mockModule("../../modules/sessions/hooks/use-app-side-panel-tabs.js", {
-  useAppSidePanelTabs: () => ({ tabs: [], active: null, onSelect: vi.fn() }),
 });
 mockModule("../../modules/sessions/hooks/use-acp-session.js", {
   useAcpSession: () => ({

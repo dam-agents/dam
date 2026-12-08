@@ -191,8 +191,8 @@ Builds published before these accounts were added have only `qa-owner`; there an
     A custom MCP server with no auth has no tool access, so it shows none.
     A test never drives Slack's own sign-in pages, so a criterion that needs the connection signed in is `blocked — Slack sign-in`, never failed; one that checks only the form, the marks or the dialog stays testable.
   - **Testability limit — Slack account linking.**
-    A user links their Slack account only inside Slack: `/dam login` (then a DAM sign-in page), `/dam bind` typed in the channel itself, or the **Get started** button the app offers in reply to a DM.
-    The test person writes through Slack's API, which cannot send a slash command or read the private reply that carries the button, and a test never drives Slack's own app.
+    A user links their Slack account only inside Slack: `/dam login` (then a DAM sign-in page), `/dam bind` typed in the channel itself, the **Get started** button the app offers in reply to a DM, or the same **Get started** button on the app's **Home tab**, which a person opens in Slack.
+    The test person writes through Slack's API, which cannot send a slash command, read the private reply that carries the button or open the Home tab, and a test never drives Slack's own app.
     So on this install no DAM account has a linked Slack account, and the picker shows only the text that asks the user to run `/dam login`.
     `connectSlackChannel` then throws `SlackNotLinked`.
     A criterion that needs an agent connected to the sandbox channel, and each later criterion that needs that connection, is `blocked — Slack account linking`, never failed.

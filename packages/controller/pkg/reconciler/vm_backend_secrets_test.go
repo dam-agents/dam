@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -59,10 +58,9 @@ func TestARefusedSecretRefIsTakenOffAMachineThatHadIt(t *testing.T) {
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 	require.Equal(t, "s3cr3t-value", node.spec("my-agent").Env["SECRET_TOKEN"])
 
-	sec, err := r.client.CoreV1().Secrets("test-agents").Get(context.Background(), "theirs", metav1.GetOptions{})
-	require.NoError(t, err)
+	sec := getSecret(t, r, "theirs")
 	sec.Labels[envoyOwnerLabel] = "someone-else"
-	_, err = r.client.CoreV1().Secrets("test-agents").Update(context.Background(), sec, metav1.UpdateOptions{})
+	_, err := r.client.CoreV1().Secrets("test-agents").Update(context.Background(), sec, metav1.UpdateOptions{})
 	require.NoError(t, err)
 
 	err = r.Reconcile(context.Background(), agent)
@@ -87,24 +85,10 @@ func TestEveryAgentOfAnOOMKilledRunnerNamesTheKill(t *testing.T) {
 	}))
 	killTheRunnerForMemory(t, r, killed)
 
-	reason := func() string {
-		got, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-		require.NoError(t, err)
-		conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-		for _, c := range conds {
-			if m, ok := c.(map[string]any); ok && m["type"] == apiv1.ConditionAgentPodReady {
-				return m["reason"].(string)
-			}
-		}
-		return ""
-	}
+	reason := func() string { return getCondition(t, r, agent.Name, apiv1.ConditionAgentPodReady).Reason }
 	// TEST_SCENARIO: each publish reads the condition the last one wrote, as a reconciler working from the API would.
 	publish := func(st vmrunner.MachineStatus) {
-		obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-		require.NoError(t, err)
-		read, err := FromCacheObject[apiv1.Agent](obj)
-		require.NoError(t, err)
-		require.NoError(t, r.publishVMReadiness(ctx, read, st, true))
+		require.NoError(t, r.publishVMReadiness(ctx, getAgent(t, r, agent.Name), st, true))
 	}
 
 	publish(vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonOutOfCapacity, Message: "room for one of two machines"})
@@ -155,16 +139,8 @@ func TestASleepingVMAgentWithScaledDownRunnerStillRefusesUnownedSecretRef(t *tes
 	assert.Contains(t, err.Error(), "secretRef theirs")
 	assert.Equal(t, int32(0), runnerReplicas(t, r), "refusing a sleeping agent's secretRef must not wake the runner")
 
-	got, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, agent.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-	var reconciled map[string]any
-	for _, c := range conds {
-		if m, ok := c.(map[string]any); ok && m["type"] == apiv1.ConditionReconciled {
-			reconciled = m
-		}
-	}
+	reconciled := getCondition(t, r, agent.Name, apiv1.ConditionReconciled)
 	require.NotNil(t, reconciled)
-	assert.Equal(t, "False", reconciled["status"])
-	assert.Equal(t, "ReconcileError", reconciled["reason"])
+	assert.Equal(t, metav1.ConditionFalse, reconciled.Status)
+	assert.Equal(t, "ReconcileError", reconciled.Reason)
 }

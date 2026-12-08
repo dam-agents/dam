@@ -35,7 +35,7 @@ import {
   type DefaultConverter,
   type WakeStamp,
 } from "./services/default-conversion.js";
-import { createHarnessConfigEventQueue } from "./infrastructure/config-event-queue.js";
+import { createHarnessConfigEventWriter } from "./infrastructure/config-event-queue.js";
 import type { OutboxRepo } from "../runtime-delivery/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 import { emit, EventType } from "../../events.js";
@@ -67,7 +67,7 @@ export function composeHarnessConfigModule(deps: {
       ...serviceDeps,
       snapshotRepo: createHarnessConfigSnapshotRepo(db),
       pairRepo,
-      eventQueue: createHarnessConfigEventQueue({ db, outboxRepo }),
+      queueConfigEvent: createHarnessConfigEventWriter({ outboxRepo }),
       publishDefaults: createSessionDefaultsPublisher({
         db,
         pairRepo,

@@ -1,32 +1,22 @@
 // TEST_OVERVIEW: a held request reads its approval again when its wait starts, when the approval's channel says something and on a poll every fifteen seconds. A read that fails leaves the wait going: the next poll reads the approval again, and the verdict or the deadline still answers the waiter.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitForVerdict } from "../../modules/approvals/services/held-verdict.js";
-import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
+  makePendingApprovalRow,
 } from "../helpers/approvals-fakes.js";
 
 const HOLD_SECONDS = 30;
 const POLL_MS = 15_000;
 
-function pendingRow(id: string, expiresAt: Date): PendingApprovalRow {
-  return {
+const pendingRow = (id: string, expiresAt: Date) =>
+  makePendingApprovalRow({
     id,
     type: "web_search",
-    agentId: "agent-1",
-    ownerSub: "owner-1",
-    sessionId: null,
     payload: { kind: "web_search", query: "weather", key: "query:k" },
-    createdAt: new Date(),
     expiresAt,
-    resolvedAt: null,
-    verdict: null,
-    decidedBy: null,
-    status: "pending",
-    deliveredAt: null,
-  };
-}
+  });
 
 describe("a held wait whose approval read fails", () => {
   beforeEach(() => {

@@ -68,8 +68,8 @@ export function useCostReviewOffers(): CostReviewOffers {
     if (!started || !sessionId) return;
     setOpening(null);
     openAgentSession(started.agentId, sessionId);
-    const { sidePanelTab, setSidePanelTab } = useStore.getState();
-    if (sidePanelTab === "approvals") setSidePanelTab(null);
+    const { approvalsOpen, setApprovalsOpen } = useStore.getState();
+    if (approvalsOpen) setApprovalsOpen(false);
   }, [started, sessionId, openAgentSession]);
 
   useEffect(() => {

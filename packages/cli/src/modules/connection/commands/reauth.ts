@@ -2,12 +2,8 @@ import { Command } from "commander";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { BrowserOpener } from "../../auth/index.js";
-import {
-  EXIT_INVALID_INPUT,
-  EXIT_RUNTIME_FAILURE,
-  EXIT_SUCCESS,
-} from "../../shared/exit-codes.js";
-import { pollUntil } from "../../shared/poll.js";
+import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
+import { parseTimeout } from "../../shared/parse-timeout.js";
 import {
   resolveActiveHost,
   type TrpcCommandDeps,
@@ -17,8 +13,8 @@ import {
   unresolvedConnectionRef,
 } from "../domain/connection-ref.js";
 import { parentLabel, parentOf } from "../domain/github-parent.js";
+import { authorizeConnectionOAuth } from "./secret-page.js";
 
-const POLL_INTERVAL_MS = 2000;
 const DEFAULT_TIMEOUT_SECONDS = 300;
 
 export function buildReauthCommand(
@@ -67,7 +63,11 @@ export function buildReauthCommand(
         },
       ) => {
         const json = opts.json ?? false;
-        const timeoutSeconds = parseTimeout(opts.timeout);
+        const timeoutSeconds = parseTimeout(
+          opts.timeout,
+          DEFAULT_TIMEOUT_SECONDS,
+          { integer: true },
+        );
         if (timeoutSeconds === null) {
           process.stderr.write("error: --timeout must be a positive integer\n");
           process.exit(EXIT_INVALID_INPUT);
@@ -105,43 +105,16 @@ export function buildReauthCommand(
 
         const connectedAtBefore = target.connectedAt;
 
-        const started = await trpcCall(() =>
-          trpc.connections.startOAuth.mutate({ connectionId: target.id }),
-        );
-        exitOnServiceError(started, host);
-        const { authUrl } = started.value;
-
-        const noBrowser = opts.browser === false;
-        if (noBrowser) {
-          process.stderr.write(`Open this URL to authorize:\n  ${authUrl}\n`);
-        } else {
-          const opened = await deps.browserOpener.open(authUrl);
-          if (!opened.ok) {
-            process.stderr.write(
-              `Couldn't open a browser. Open this URL to authorize:\n  ${authUrl}\n`,
-            );
-          }
-        }
-        process.stderr.write("Waiting for authorization…\n");
-
-        const landed = await pollUntil(
-          () => trpcCall(() => trpc.connections.get.query({ id: target.id })),
-          {
-            timeoutSeconds,
-            intervalMs: POLL_INTERVAL_MS,
-            until: (res) =>
-              res.ok && res.value
-                ? res.value.connectedAt !== connectedAtBefore
-                : false,
-          },
-        );
-        if (!landed) {
-          process.stderr.write(
-            `error: couldn't confirm the re-authentication finished within ${timeoutSeconds}s; ` +
-              "it may still complete — check `dam connection list`\n",
-          );
-          process.exit(EXIT_RUNTIME_FAILURE);
-        }
+        await authorizeConnectionOAuth({
+          trpc,
+          host,
+          connectionId: target.id,
+          browserOpener: deps.browserOpener,
+          noBrowser: opts.browser === false,
+          timeoutSeconds,
+          until: (c) => c.connectedAt !== connectedAtBefore,
+          actionLabel: "re-authentication",
+        });
 
         if (json) {
           process.stdout.write(
@@ -155,10 +128,4 @@ export function buildReauthCommand(
         process.exit(EXIT_SUCCESS);
       },
     );
-}
-
-function parseTimeout(raw: string | undefined): number | null {
-  if (raw === undefined) return DEFAULT_TIMEOUT_SECONDS;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : null;
 }

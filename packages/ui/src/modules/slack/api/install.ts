@@ -1,14 +1,9 @@
 import { z } from "zod";
 
-import { getAccessToken } from "../../../auth.js";
+import { authFetch } from "../../../auth.js";
 
 const installStatusSchema = z.object({ canInstall: z.boolean() });
 const installLinkSchema = z.object({ url: z.url() });
-
-async function authFetch(path: string): Promise<Response> {
-  const token = await getAccessToken();
-  return fetch(path, { headers: { Authorization: `Bearer ${token}` } });
-}
 
 export async function fetchSlackInstallAvailability(): Promise<boolean> {
   const res = await authFetch("/api/slack/install/status");

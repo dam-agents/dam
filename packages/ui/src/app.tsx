@@ -38,10 +38,8 @@ import { NotFoundView } from "./modules/platform/views/not-found-view.js";
 import { ProviderOutageBanner } from "./modules/provider-status/components/provider-outage-banner.js";
 import { AgentSettingsHost } from "./modules/sandboxes/components/agent-settings-host.js";
 import { useAgentSession } from "./modules/sessions/api/queries.js";
-import {
-  AppSidePanelButtons,
-  AppSidePanelHost,
-} from "./modules/sessions/components/app-side-panel.js";
+import { AppSidePanelHost } from "./modules/sessions/components/app-side-panel.js";
+import { ApprovalsBellButton } from "./modules/sessions/components/approvals-bell-button.js";
 import { ChatRoute } from "./modules/sessions/views/chat-route.js";
 import { SettingsView } from "./modules/settings/views/settings-view.js";
 import { SlackBindView } from "./modules/slack/views/slack-bind-view.js";
@@ -245,9 +243,7 @@ function MainApp() {
             tabIndex={-1}
             className="flex flex-1 min-w-0 flex-col overflow-y-auto [scrollbar-gutter:stable] outline-none"
           >
-            {!desktop && (
-              <AppTopBar actions={<AppSidePanelButtons withArtifacts />} />
-            )}
+            {!desktop && <AppTopBar actions={<ApprovalsBellButton />} />}
             <ClassicPageActions />
             <div
               className={cn(

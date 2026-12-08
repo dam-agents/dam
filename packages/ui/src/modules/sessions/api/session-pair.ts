@@ -21,7 +21,6 @@ import {
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
-import { egressRulesKeys } from "../../egress-rules/api/queries.js";
 import { askToRestartAfterSave } from "../../processes/lib/ask-restart-after-save.js";
 import { modelGroups, sameModel } from "../lib/catalog-groups.js";
 import {
@@ -212,7 +211,7 @@ export async function attachProviderQuietly(
     [
       trpc.connections.getAgentConnections.pathKey(),
       trpc.harnessConfig.sessionPair.pathKey(),
-      egressRulesKeys.all,
+      trpc.egressRules.pathKey(),
     ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
   );
   return true;
@@ -233,7 +232,7 @@ export function useGrantProvider(agentId: string | null) {
       invalidates: [
         trpc.connections.getAgentConnections.queryKey(),
         trpc.harnessConfig.sessionPair.queryKey(),
-        egressRulesKeys.all,
+        trpc.egressRules.pathKey(),
         trpc.attention.pathKey(),
       ],
       errorToast: "Couldn't update model providers",

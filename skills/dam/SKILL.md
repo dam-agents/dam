@@ -193,7 +193,7 @@ Your shell has no terminal attached, and the CLI behaves accordingly:
   `dam network create`, `dam network update` and `dam network revoke` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
   The deletes and disconnects among them also wait for the answer hard rule 3 makes you ask; the rest run when the user asks.
   `dam terms accept` needs `--yes` too, and only after the user accepts (hard rule 4).
-- `dam chat <agent>` attaches to the agent's interactive session, `dam ssh connect <agent>` without a command opens a shell, and `dam agent create-interactive` walks through a form; they need a terminal, so offer the command to the user instead.
+- `dam chat <agent>` attaches to the agent's interactive session, and `dam ssh connect <agent>` without a command opens a shell; they need a terminal, so offer the command to the user instead.
   `dam run` and `dam ssh connect <agent> -- <command>` are the ways in that need none.
 - A prompt the CLI would show a person becomes an error that names the flag to pass.
 
@@ -590,11 +590,15 @@ When the user asks where in the app to do something, answer with the page rather
 - **Settings › Connections**: the credentials their agents work with, such as a GitHub sign-in, a token or an MCP server.
   **Settings › Providers**: the LLM providers they connected and the default for new agents.
   **Settings › Profiles**: a named harness, model and provider that several agents share.
+  **Settings › API keys**: the keys the user's tools use to act as them.
   **Settings › Usage**: spend over the dates they pick.
   **Settings › Schedules**: every schedule they have.
 - **Configure agent**, from an agent's row in the sidebar or in Home's list: **General**, which holds its name, avatar and description and the harness and model its sessions start on, then **People**, **Providers**, **Connections**, **Network access**, **Environment vars**, **Channels**, **Chat forms**, **Skills**, **Schedules**, **Usage**, and **Environments** where the install has them.
 
 For anything the map doesn't cover, say you don't know the way there, and offer a command only when this page or `dam <command> --help` shows one: never name a screen of your own.
+When you can't do something where the user is — in Slack, in a channel, in a chat — say so in one line and link the page here where it is done, rather than naming a screen or telling them to find it.
+Slack carries the addresses; if you have none, name the page and stop.
+A secret is no exception: a connection's credential is entered on Settings › Connections, and an API key is made on Settings › API keys, so link that page and never ask for the secret.
 
 ## Exit codes
 

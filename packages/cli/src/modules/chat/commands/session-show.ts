@@ -4,6 +4,7 @@ import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
+import { printable } from "../../shared/printable.js";
 import {
   elapsedMs,
   formatDuration,
@@ -16,17 +17,13 @@ import type {
   ShowError,
   TurnState,
 } from "../services/session-show-service.js";
-import { exitCodeFor, printError } from "./chat.js";
+import { describeChatError } from "./chat.js";
 
 const SUMMARY_MAX = 160;
 const TEXT_MAX = 400;
 const ERROR_MAX = 800;
 
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
-
-function safe(text: string): string {
-  return text.replace(CONTROL, " ");
-}
+const safe = (text: string): string => printable(text, { replacement: " " });
 
 const JSON_UNSAFE = /[\u007f-\u009f]/g;
 
@@ -111,8 +108,9 @@ function fail(e: ShowError, serverOverride: boolean): void {
     process.exitCode = EXIT_INVALID_INPUT;
     return;
   }
-  printError(e, { serverOverride });
-  process.exitCode = exitCodeFor(e);
+  const { stderr, exitCode } = describeChatError(e, { serverOverride });
+  if (stderr) process.stderr.write(stderr);
+  process.exitCode = exitCode;
 }
 
 export function buildSessionShowCommand(deps: {

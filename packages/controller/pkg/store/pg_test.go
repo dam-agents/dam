@@ -719,6 +719,26 @@ func TestPostgresRelistSeesAnIncarnationChange(t *testing.T) {
 	if !slices.Contains(deleted, testAgent) || !slices.Contains(changed, testAgent) {
 		t.Fatalf("changed %v, deleted %v", changed, deleted)
 	}
+	changed, deleted, err = s.relist(ctx)
+	if err != nil {
+		t.Fatalf("unchanged relist: %v", err)
+	}
+	if len(changed) != 0 || len(deleted) != 0 {
+		t.Fatalf("unchanged relist reported changed=%v deleted=%v", changed, deleted)
+	}
+	if got := s.Names(); !slices.Equal(got, []string{testAgent}) {
+		t.Fatalf("Names() = %v, want [%s]", got, testAgent)
+	}
+	if _, err := s.Lister().ByNamespace(testNamespace).Get(testAgent); err != nil {
+		t.Fatalf("lister lookup: %v", err)
+	}
+	s.forget(testAgent)
+	if got := s.Names(); len(got) != 0 {
+		t.Fatalf("Names() after forget = %v, want empty", got)
+	}
+	if _, err := s.Lister().ByNamespace(testNamespace).Get(testAgent); !apierrors.IsNotFound(err) {
+		t.Fatalf("lister lookup after forget = %v, want NotFound", err)
+	}
 }
 
 // TEST_SCENARIO: A status write that changes nothing writes nothing. Every

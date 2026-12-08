@@ -30,7 +30,7 @@ export function useStartTask(): (task: GettingStartedTask) => Promise<void> {
   const navigateToSettings = useStore((s) => s.navigateToSettings);
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
   const setAgentSection = useStore((s) => s.setAgentSection);
   const selectedAgent = useStore((s) => s.selectedAgent);
   const inChat = useStore((s) => s.view === "chat");
@@ -53,7 +53,7 @@ export function useStartTask(): (task: GettingStartedTask) => Promise<void> {
         .with("create-schedule", () => openChat(SCHEDULE_PREFILL))
         .with("create-artifact", async () => {
           if (!inChat) return openChat(ARTIFACT_PREFILL);
-          setSidePanelTab("artifacts");
+          setApprovalsOpen(false);
           if (selectedAgent) setAgentSection(selectedAgent, "artifacts", true);
           setMobileScreen("files");
         })
@@ -68,7 +68,7 @@ export function useStartTask(): (task: GettingStartedTask) => Promise<void> {
       navigateToSettings,
       openAgentSettings,
       setKitBrowserOpen,
-      setSidePanelTab,
+      setApprovalsOpen,
       setAgentSection,
       selectedAgent,
       inChat,

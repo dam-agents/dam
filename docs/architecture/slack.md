@@ -1,9 +1,8 @@
 # Slack
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 This page says how an Agent behaves in Slack beyond a single turn.
-It covers threads a Session starts, the channel history it may read, edits, the slash command menu, the DM Bridge, companion apps of other installs, and token rotation.
 Its Guarantees say what the platform guarantees, what is the agent's judgement, and what depends on setup.
 Bindings are on [channels](channels.md), and a message becoming a turn on [channel-turns](channel-turns.md).
 
@@ -77,6 +76,8 @@ The greeting says that questions about results are welcome there, and that chang
 The Bridge also pairs a person who writes first to an unbound DM, with the same proof, to their [assistant](assistant.md).
 A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.
+
+The app also has a **Home tab**, the platform's own page in Slack, showing a linked person their agents and the web app's pages ([slack-home](slack-home.md)).
 
 ### Companion apps
 

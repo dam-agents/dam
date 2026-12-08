@@ -28,6 +28,21 @@ export interface SlackTurnRoster {
   selfIsDefault: boolean;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The web app's pages, built on the server from the
+ * one base URL it knows, so a Slack answer can send a person to the page where
+ * something is done without the agent holding a credential or guessing an
+ * address. `agentPage` is a prefix: an agent's own page appends its id and the
+ * section that names what changes.
+ */
+export interface SlackWebLinks {
+  agents: string;
+  settings: string;
+  connections: string;
+  apiKeys: string;
+  agentPage: string;
+}
+
 export interface SlackTurnWhisper {
   whisperer: string;
   origin: string;
@@ -123,6 +138,41 @@ function identitySentences(
   );
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The one public base every address of the web app is
+ * built on. An operator's `urls.ui` may end in a slash and the UI matches
+ * single-slash paths, so the trailing slashes go once here, and any path the base
+ * already names stays.
+ */
+export function webAppBase(uiBaseUrl: string): string {
+  return uiBaseUrl.replace(/\/+$/, "");
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The pages of the web app a Slack answer may send a
+ * person to, as the server built them. They are addresses, not Slack link
+ * markup: your text reaches Slack as Markdown, so a link is `[label](url)` or
+ * the bare address, and Slack's own `<url|label>` form never renders there.
+ */
+export function slackWebLinkSentences(links: SlackWebLinks): string {
+  return [
+    "<web-app>",
+    "Some requests are done in the browser, not here: a connection that needs " +
+      "a credential or a sign-in to another service, an API key, signing in " +
+      "to the platform, and accepting the Terms of Use. For those, ask for no " +
+      "secret, use no secret you are sent — tell the person to revoke it — and " +
+      "link the page where the request is done instead, as a Markdown link or " +
+      "the bare address:",
+    `• Connections — ${links.connections}`,
+    `• API keys — ${links.apiKeys}`,
+    `• Settings — ${links.settings}`,
+    `An agent's own page is ${links.agentPage}{the agent's id}/{section}, ` +
+      "where the section names what changes: connections, skills, schedules, " +
+      `channels, network. Your agents: ${links.agents}`,
+    "</web-app>",
+  ].join("\n");
+}
+
 export function slackTurnContract(ctx: {
   replyThreadTs: string;
   eventTs: string;
@@ -134,6 +184,7 @@ export function slackTurnContract(ctx: {
   roster?: SlackTurnRoster;
   owner: ChannelOwner | null;
   ownerRequests?: OwnerRequestReach | null;
+  webLinks?: SlackWebLinks;
 }): string {
   const batchCount = ctx.batch?.count ?? 1;
   const multi = batchCount > 1;
@@ -222,6 +273,7 @@ export function slackTurnContract(ctx: {
         : undefined,
     ),
     slackPermissionCheckGuidance(ctx.ownerRequests),
+    ...(ctx.webLinks ? [slackWebLinkSentences(ctx.webLinks)] : []),
   ].join("\n");
 }
 
