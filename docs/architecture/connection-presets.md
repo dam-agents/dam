@@ -59,7 +59,8 @@ So the route needs no public address and works on every install.
 No other Connection may name that host.
 A grant also delivers the `dam` skill as files, so only an agent that holds the Connection reads it.
 
-Every Agent with a harness holds this Connection **as itself**, with a key of its own that acts only inside the `agent` role on itself and the `parentAgent` role on its sub-agents ([grant-scopes](grant-scopes.md#the-dam-connection)).
+Every Agent with a harness holds this Connection **as itself**, with a key of its own.
+The key acts only inside the `agent` role on the Agent and the `parentAgent` role on its sub-agents ([grant-scopes](grant-scopes.md#the-dam-connection)).
 The owner may let one Agent act **as its owner** instead, with the CLI alone, and then anyone who can drive that agent acts as the owner too.
 
 ### App preset: IBM LiteLLM proxy
