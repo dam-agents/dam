@@ -260,9 +260,9 @@ jobs:
       # against its pin: the smolvm clone by its stamp, downloads by digest,
       # the patched libkrunfw by the commit and patch hash in its file name.
       # The target the first restore brings no longer decides what recompiles:
-      # the objects entry below serves the workspace's crates, and the first
-      # restore still carries Cargo's registry and the dependencies' own
-      # artifacts, which that payload leaves out.
+      # the objects entry below serves every crate, workspace or dependency;
+      # the first restore carries Cargo's registry and git downloads, which
+      # that payload leaves out.
       - &e2e-vm-runner-build
         id: vm-runner-build
         if: steps.scope.outputs.skip != 'true' && inputs.verify

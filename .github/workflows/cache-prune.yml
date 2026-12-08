@@ -14,7 +14,11 @@ name: Cache prune
 # and the repository's other caches are not evicted to make room. This keeps
 # the newest entry of each as the backstop for what a failed run or an older
 # workflow left, and prunes the families a key change rewrites a few times a
-# week.
+# week: the pnpm store and the apt base a lockfile change or a new week
+# replaces, whose superseded entry is 0.3-0.6 GB until this runs.
+# rust-release is pruned whole in its v1 shape: it carried
+# packages/vm-runner/target, which the release objects entry now serves, and
+# nothing reads or writes a v1 entry any more.
 # A workflow of its own, not a job of cd.yml: there it would hold main's
 # concurrency group through the whole CI/CD run while it waited for a runner
 # slot, which is how a queued scan kept main waiting on 2026-12-04. Nothing in
@@ -63,16 +67,18 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" > "$RUNNER_TEMP/caches.json"
-          # Four families, each written on main alone. Keep the newest created
-          # entry of a family on main: created, not accessed, because a
+          # Ten families, each written on main alone. Keep the newest
+          # created entry of a family on main: created, not accessed, because a
           # restore touches an older entry last and would save it from a newer
           # key. The two objects families are keyed by the commit, so a main
           # push that compiles Rust adds one of each; keeping the newest lets a
           # lane restore main's newest without the superseded ones taking the
-          # budget from rust-release and vm-runner-deps. Two go whole, because
-          # nothing writes on their ref or arch any more: a tag's ref (the API
-          # spells it refs/heads/refs/tags/...) and the arm64 agent-tools
-          # entry. Any other ref keeps its entries.
+          # budget from rust-release and vm-runner-deps. The pnpm store is
+          # keyed by the lockfile and the apt base by the week, so a change
+          # leaves one superseded entry of each until this runs. rust-release
+          # v1 is pruned whole, and so are the two that nothing writes on any
+          # more: a tag's ref (the API spells it refs/heads/refs/tags/...) and
+          # the arm64 agent-tools entry. Any other ref keeps its entries.
           # CodeQL's trap files are out of scope: they are keyed by the commit
           # they analysed, and which of those bases a pull request still
           # restores cannot be read here.
@@ -84,6 +90,11 @@ jobs:
                 elif (.key | startswith("agent-tools-v2-Linux-ARM64-")) then "agent-tools-v2-arm64"
                 elif (.key | startswith("linux-x64-mbx-v1-")) then "mbx-debug"
                 elif (.key | startswith("linux-x64-mbx-release-v1-")) then "mbx-release"
+                elif (.key | startswith("pnpm-store-")) then "pnpm-store"
+                elif (.key | startswith("agent-apt-base-v1-Linux-X64-")) then "agent-apt-x64"
+                elif (.key | startswith("agent-apt-base-v1-Linux-ARM64-")) then "agent-apt-arm64"
+                elif (.key | startswith("rust-release-v2-")) then "rust-release"
+                elif (.key | startswith("rust-release-")) then "rust-release-v1"
                 else null end)})
             | map(select(.family != null))
             | . as $all
@@ -95,6 +106,7 @@ jobs:
             | group_by([.family, .ref])
             | map(if (.[0].ref | test("(^|/)refs/tags/")) then .[]
                   elif .[0].family == "agent-tools-v2-arm64" then .[]
+                  elif .[0].family == "rust-release-v1" then .[]
                   elif .[0].ref == "refs/heads/main" then (sort_by(.created_at) | .[:-1] | .[])
                   else empty end)
             | .[]
@@ -104,6 +116,14 @@ jobs:
           echo "$(wc -l < "$RUNNER_TEMP/superseded.txt") entries to delete"
           while read -r id; do
             [ -n "$id" ] || continue
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
-            echo "deleted $id"
+            # 404: a writer rotated it or LRU evicted it after the list above,
+            # which is the outcome this run wants; any other failure is not.
+            if ! report="$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" 2>&1)"; then
+              case "$report" in
+                *"(HTTP 404)") echo "entry $id already gone" ;;
+                *) printf '%s\n' "$report" >&2; exit 1 ;;
+              esac
+            else
+              echo "deleted $id"
+            fi
           done < "$RUNNER_TEMP/superseded.txt"
