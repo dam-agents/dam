@@ -2,17 +2,34 @@ import { Locked } from "@carbon/icons-react";
 import type { ToolRule } from "api-server-api";
 import { match } from "ts-pattern";
 
-/* UNIT_BOUNDARY_DESCRIPTION: a company rule as one tool access row shows it: the policy's sentence and the roles any one of which a person must hold. */
+/* UNIT_BOUNDARY_DESCRIPTION: a policy rule as one tool access row shows it: the policy's sentence, the roles it names, whether it grants the row to people who hold one of them or restricts it to them (a restrict where no kind is given), and the policy it comes from, the company's unless it is the Agent's own. */
 export interface ShownCompanyRule {
   readonly text: string;
   readonly roles: readonly string[];
+  readonly kind?: "grant" | "restrict";
+  readonly policy?: "company" | "agent";
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: who a company rule leaves a call to, as its label says it: "Company policy · only testers", "Company policy · only developers or testers". */
+const isGrant = (rule: Pick<ShownCompanyRule, "kind">) => rule.kind === "grant";
+
+function policyLabel(rule: Pick<ShownCompanyRule, "policy">): string {
+  return rule.policy === "agent" ? "Agent policy" : "Company policy";
+}
+
+function policyName(rule: Pick<ShownCompanyRule, "policy">): string {
+  return rule.policy === "agent"
+    ? "this agent's policy"
+    : "the company security policy";
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a policy rule does with a call, as its label says it: a restrict, who it leaves the call to ("Company policy · only testers", "Agent policy · only developers or testers"); a grant, whom it opens the call to ("Company policy · developers or testers may"). */
 export function companyRuleLabel(
-  rule: Pick<ShownCompanyRule, "roles">,
+  rule: Pick<ShownCompanyRule, "roles" | "kind" | "policy">,
 ): string {
-  return `Company policy · only ${rule.roles.map((role) => `${role}s`).join(" or ")}`;
+  const roles = rule.roles.map((role) => `${role}s`).join(" or ");
+  return isGrant(rule)
+    ? `${policyLabel(rule)} · ${roles} may`
+    : `${policyLabel(rule)} · only ${roles}`;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the accessible name of the owner's own control on a row a company rule covers, its visible caption first: "Your rule for add_issue_comment", "Your rule for issue_write close". */
@@ -40,28 +57,40 @@ function distinctRoleSets(
   return [...sets.values()];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a company policy sentence as a row shows it once, with the distinct role sets of every rule split from it. */
+/* UNIT_BOUNDARY_DESCRIPTION: a policy sentence as a row shows it once, with its kind and policy and the distinct role sets of every rule split from it. */
 export interface ShownSentence {
   readonly text: string;
+  readonly kind?: "grant" | "restrict";
+  readonly policy?: "company" | "agent";
   readonly roleSets: readonly (readonly string[])[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the rules of one row by sentence, each distinct sentence once, in the order they first come, merging the rules that share it, such as an operation's rule and the Agent's rule split from the same sentence. */
+/* UNIT_BOUNDARY_DESCRIPTION: the rules of one row by sentence, each distinct sentence of each policy once, in the order they first come, merging the rules that share it, such as an operation's rule and the Agent's rule split from the same sentence. */
 export function sentencesOf(
   rules: readonly ShownCompanyRule[],
 ): readonly ShownSentence[] {
   const byText = new Map<string, ShownCompanyRule[]>();
-  for (const rule of rules)
-    byText.set(rule.text, [...(byText.get(rule.text) ?? []), rule]);
-  return [...byText].map(([text, same]) => ({
-    text,
+  for (const rule of rules) {
+    const key = `${rule.policy ?? "company"}\n${rule.text}`;
+    byText.set(key, [...(byText.get(key) ?? []), rule]);
+  }
+  return [...byText.values()].map((same) => ({
+    text: same[0]!.text,
+    ...(same[0]!.kind ? { kind: same[0]!.kind } : {}),
+    ...(same[0]!.policy ? { policy: same[0]!.policy } : {}),
     roleSets: distinctRoleSets(same),
   }));
 }
 
 function sentenceLabel(sentence: ShownSentence): string {
   return sentence.roleSets
-    .map((roles) => companyRuleLabel({ roles }))
+    .map((roles) =>
+      companyRuleLabel({
+        roles,
+        ...(sentence.kind ? { kind: sentence.kind } : {}),
+        ...(sentence.policy ? { policy: sentence.policy } : {}),
+      }),
+    )
     .join(" and ");
 }
 
@@ -70,13 +99,90 @@ function personOf(roles: readonly string[]): string {
   return `${/^[aeiou]/i.test(named) ? "an" : "a"} ${named}`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the company rules and the owner's own rule taken together, the strictest winning: "In effect: a developer or tester, allowed", "… and you're asked every time", "… and you're asked the first time", or "In effect: blocked". Every covering rule must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The owner's rule never loosens the company rule, so a person the company rule names gets the owner's rule and anyone else is refused. */
-export function inEffectLine(
-  rules: readonly Pick<ShownCompanyRule, "roles">[],
+/* UNIT_BOUNDARY_DESCRIPTION: whether a grant of a policy opens a row: some grant covers it, the row's own mode does not allow, and the mode is not the row's own rule nor the own rule of the tool it follows (a grant opens only what a Default gave). */
+function opens(
+  rules: readonly Pick<ShownCompanyRule, "kind">[],
+  rule: ToolRule,
+  ownRule: boolean,
+): boolean {
+  return rules.some(isGrant) && rule !== "allow" && !ownRule;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the policy rules that matter on a row, of those that cover it: a grant matters where it opens the row (see `opens`); a restrict where a call could get through, by the row's own mode or by a grant that opens it. A row none matters on shows no policy. */
+export function rulesThatMatter(
+  rules: readonly ShownCompanyRule[],
+  rule: ToolRule,
+  ownRule: boolean,
+): readonly ShownCompanyRule[] {
+  const opened = opens(rules, rule, ownRule);
+  return [
+    ...(opened ? rules.filter(isGrant) : []),
+    ...(rule !== "block" || opened ? rules.filter((r) => !isGrant(r)) : []),
+  ];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the roles every restrict leaves a call to: those all of them name; null where no restrict covers it. */
+function restrictedRoles(
+  restricts: readonly Pick<ShownCompanyRule, "roles">[],
+): string[] | null {
+  if (restricts.length === 0) return null;
+  return restricts
+    .slice(1)
+    .reduce<string[]>(
+      (kept, rule) => kept.filter((role) => rule.roles.includes(role)),
+      [...new Set(restricts[0]!.roles)],
+    );
+}
+
+function thenOf(rule: ToolRule): string {
+  return match(rule)
+    .with("allow", () => "allowed")
+    .with("ask", () => "asked every time")
+    .with("ask_once", () => "asked the first time")
+    .with("block", () => "blocked")
+    .exhaustive();
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets where a grant opens it: the grant's people first, allowed by its policy, narrowed to the roles every restrict leaves the call to, then anyone else the restricts leave it to, by the row's own mode: "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked", "In effect: a developer, allowed by the company security policy; a tester, asked every time". */
+function openedLine(
+  rules: readonly Pick<ShownCompanyRule, "roles" | "kind" | "policy">[],
   rule: ToolRule,
 ): string {
+  const grants = rules.filter(isGrant);
+  const restricted = restrictedRoles(rules.filter((r) => !isGrant(r)));
+  const opened = [...new Set(grants.flatMap((g) => g.roles))].filter(
+    (role) => restricted === null || restricted.includes(role),
+  );
+  const rest =
+    restricted === null
+      ? null
+      : restricted.filter((role) => !opened.includes(role));
+  const parts = [
+    ...(opened.length > 0
+      ? [`${personOf(opened)}, allowed by ${policyName(grants[0]!)}`]
+      : []),
+    ...(rest === null
+      ? [`${opened.length > 0 ? "anyone else" : "anyone"}, ${thenOf(rule)}`]
+      : rest.length > 0
+        ? [`${personOf(rest)}, ${thenOf(rule)}`]
+        : []),
+  ];
+  return parts.length > 0
+    ? `In effect: ${parts.join("; ")}`
+    : "In effect: blocked";
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the owner's own rule taken together. Where a grant opens the row, see `openedLine`. Otherwise the restricts and the row's mode, the strictest winning: "In effect: a developer or tester, allowed", "… and you're asked every time", "… and you're asked the first time", or "In effect: blocked". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The owner's rule never loosens a restrict, so a person the restrict names gets the owner's rule and anyone else is refused. */
+export function inEffectLine(
+  rules: readonly Pick<ShownCompanyRule, "roles" | "kind" | "policy">[],
+  rule: ToolRule,
+  ownRule = false,
+): string {
+  if (opens(rules, rule, ownRule)) return openedLine(rules, rule);
   if (rule === "block") return "In effect: blocked";
-  const who = distinctRoleSets(rules).map(personOf).join(" and ");
+  const who = distinctRoleSets(rules.filter((r) => !isGrant(r)))
+    .map(personOf)
+    .join(" and ");
   const then = match(rule)
     .with("allow", () => "allowed")
     .with("ask", () => "and you're asked every time")
@@ -105,7 +211,7 @@ export function CompanyRuleNotes({
           <Locked
             size={12}
             className="mt-0.5 shrink-0"
-            aria-label="Set by the company security policy"
+            aria-label={`Set by ${policyName(sentence)}`}
           />
           <span className="break-words">
             <span className="font-medium text-foreground">
@@ -119,14 +225,16 @@ export function CompanyRuleNotes({
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: under a tool or an operation a company rule covers, the company rules, read-only, on their own line, and then what is in effect, the company rules and the owner's own rule taken together. `testId` is the row's; the lines take `<testId>-company` and `<testId>-effect`.
+// UNIT_BOUNDARY_DESCRIPTION: under a tool or an operation a policy rule covers, the rules that matter there, read-only, on their own line, and then what is in effect, those rules and the owner's own rule taken together; `ownRule` says whether the row's mode is its own rule or the own rule of the tool it follows, which a grant never loosens. `testId` is the row's; the lines take `<testId>-company` and `<testId>-effect`.
 export function CoveredRuleLines({
   rules,
   rule,
+  ownRule,
   testId,
 }: {
   rules: readonly ShownCompanyRule[];
   rule: ToolRule;
+  ownRule: boolean;
   testId: string;
 }) {
   if (rules.length === 0) return null;
@@ -138,7 +246,7 @@ export function CoveredRuleLines({
         aria-live="polite"
         data-testid={`${testId}-effect`}
       >
-        {inEffectLine(rules, rule)}
+        {inEffectLine(rules, rule, ownRule)}
       </p>
     </div>
   );

@@ -4,13 +4,13 @@ import {
   COMPANY_RULE_MAX_ITEMS,
   COMPANY_RULES_MAX,
   companyRuleOperationSchema,
+  policyRuleKindSchema,
 } from "../company-policy/schemas.js";
+
+export { policyRuleKindSchema };
 
 export const AGENT_POLICY_MAX_CHARS = 8000;
 const NAME_MAX = 256;
-
-/* UNIT_BOUNDARY_DESCRIPTION: whether a policy rule grants an operation to the people who hold one of its roles ("may"), or restricts it to them ("only"). */
-export const policyRuleKindSchema = z.enum(["grant", "restrict"]);
 
 /* UNIT_BOUNDARY_DESCRIPTION: a rule Sentry split from an Agent's policy, as it is written: the policy's clause, verbatim, whether it grants or restricts, the operations it covers (empty for every call of the Agent), and the realm roles it names. An agent policy names no other Agent, so a rule has no Agents of its own. */
 export const agentPolicyRuleInputSchema = z.strictObject({

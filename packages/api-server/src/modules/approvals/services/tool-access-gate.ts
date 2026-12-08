@@ -92,14 +92,14 @@ export interface RememberedToolAnswer {
   readonly answeredAt: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a rule of the company security policy that refused a call: its sentence, the person the Agent acts for who does not meet it, or null when nobody is behind the call, and the roles any one of which they would need. */
+/* UNIT_BOUNDARY_DESCRIPTION: a restrict of the company security policy, or of the Agent's own policy, that refused a call: its sentence, the person the Agent acts for who does not meet it, or null when nobody is behind the call, and the roles any one of which they would need. */
 export interface CompanyRuleRefusal {
   readonly text: string;
   readonly person: string | null;
   readonly roles: readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, the Ask once rules without an answer that it read (by id), whose answer is remembered when the call asks, the remembered answer the deciding rule followed, if any, the company security policy's rule that refused it, if one did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's answer to one tool call. Decided: the verdict, its reason, the Connections whose rules gave it (the deciding one first), the operation of the call that decided it, when a rule of one operation did, the Ask once rules without an answer that it read (by id), whose answer is remembered when the call asks, the remembered answer the deciding rule followed, if any, the restrict of the company security policy or of the Agent's own policy that refused it, if one did, and the data version it was made from. Undecided: the policy could not be reached, answered something that is not a decision, or decided from data older than the last change, so the call is refused. */
 export type ToolAccessDecision =
   | {
       readonly kind: "decided";
@@ -110,6 +110,7 @@ export type ToolAccessDecision =
       readonly remember: readonly string[];
       readonly answer?: RememberedToolAnswer;
       readonly company?: CompanyRuleRefusal;
+      readonly agentPolicy?: CompanyRuleRefusal;
       readonly version: number;
     }
   | { readonly kind: "undecided"; readonly reason: string };
@@ -219,6 +220,7 @@ interface DecidedRule {
   readonly remember: readonly string[];
   readonly answer?: RememberedToolAnswer;
   readonly company?: CompanyRuleRefusal;
+  readonly agentPolicy?: CompanyRuleRefusal;
 }
 
 function ruleOfDecision(
@@ -254,6 +256,7 @@ function ruleOfDecision(
     remember: decision.remember,
     ...(decision.answer ? { answer: decision.answer } : {}),
     ...(decision.company ? { company: decision.company } : {}),
+    ...(decision.agentPolicy ? { agentPolicy: decision.agentPolicy } : {}),
   };
 }
 
@@ -697,6 +700,9 @@ export function createToolAccessGate(deps: {
               ? { deniedBefore: firstBlocked.answer }
               : {}),
             ...(firstBlocked.company ? { company: firstBlocked.company } : {}),
+            ...(firstBlocked.agentPolicy
+              ? { agentPolicy: firstBlocked.agentPolicy }
+              : {}),
           },
         ),
         {
@@ -704,6 +710,7 @@ export function createToolAccessGate(deps: {
           why: firstBlocked.reason,
           ...(firstBlocked.answer ? { remembered: true } : {}),
           ...(firstBlocked.company ? { source: "company" } : {}),
+          ...(firstBlocked.agentPolicy ? { source: "agent-policy" } : {}),
         },
       );
     }

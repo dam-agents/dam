@@ -1,5 +1,9 @@
 import { asc, companyRules, companySecurityPolicy, type Db, sql } from "db";
-import type { CompanyRuleInput, CompanyRuleOperation } from "api-server-api";
+import type {
+  CompanyRuleInput,
+  CompanyRuleOperation,
+  PolicyRuleKind,
+} from "api-server-api";
 
 const ROW_ID = "company";
 
@@ -16,6 +20,7 @@ export interface StoredCompanyRules {
   readonly version: number | null;
   readonly rules: readonly {
     readonly id: string;
+    readonly kind: PolicyRuleKind;
     readonly text: string;
     readonly operations: readonly CompanyRuleOperation[];
     readonly agents: readonly string[];
@@ -111,6 +116,7 @@ export function createCompanyPolicyRepository(db: Db): CompanyPolicyRepository {
         version: policy?.rulesVersion ?? null,
         rules: rows.map((row) => ({
           id: row.id,
+          kind: row.kind,
           text: row.text,
           operations: row.operations as CompanyRuleOperation[],
           agents: row.agents,
@@ -133,6 +139,7 @@ export function createCompanyPolicyRepository(db: Db): CompanyPolicyRepository {
             rules.map((rule, position) => ({
               policyVersion: version,
               position,
+              kind: rule.kind,
               text: rule.text,
               operations: rule.operations,
               agents: [...rule.agents],

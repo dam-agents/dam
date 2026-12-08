@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the company rules an Agent's tool access shows, read-only, from the rules Sentry wrote for the current policy version: exactly the rules that cover the Agent on the Connection's MCP server. A rule that names no Agent or this Agent covers it; one that names no operation covers every call and is shown once for the Agent; one that names a tool or an operation on the Connection's host shows under it, and one on another host does not. An Agent with Sentry off, or a Connection that is not one of its MCP Connections, gets none.
+// TEST_OVERVIEW: the company rules an Agent's tool access shows, read-only, from the rules Sentry wrote for the current policy version: exactly the rules that cover the Agent on the Connection's MCP server. A rule that names no Agent or this Agent covers it; one that names no operation covers every call and is shown once for the Agent; one that names a tool or an operation on the Connection's host shows under it, with its kind, and one on another host does not. An Agent with Sentry off, or a Connection that is not one of its MCP Connections, gets none.
 import { describe, expect, it } from "vitest";
 import { createCompanyRulesReader } from "../../modules/company-policy/services/company-policy-service.js";
 import { memoryCompanyPolicyRepository } from "../helpers/company-policy.js";
@@ -11,24 +11,28 @@ async function readerWith(opts: { sentry?: boolean } = {}) {
   await repo.replaceRules(1, [
     {
       text: "Only testers may close issues.",
+      kind: "restrict",
       operations: [{ host: HOST, tool: "issue_write", operation: "close" }],
       agents: [],
       roles: ["tester"],
     },
     {
       text: "Developers and testers may comment.",
+      kind: "grant",
       operations: [{ host: HOST, tool: "add_issue_comment", operation: null }],
       agents: [],
       roles: ["developer", "tester"],
     },
     {
       text: "The QA sign-off agent is used by testers only.",
+      kind: "restrict",
       operations: [],
       agents: ["agent-q"],
       roles: ["tester"],
     },
     {
       text: "The workbench never closes elsewhere.",
+      kind: "restrict",
       operations: [
         { host: "other.example.com", tool: "issue_write", operation: null },
       ],
@@ -37,6 +41,7 @@ async function readerWith(opts: { sentry?: boolean } = {}) {
     },
     {
       text: "Another agent is for developers.",
+      kind: "restrict",
       operations: [],
       agents: ["agent-other"],
       roles: ["developer"],
@@ -61,6 +66,7 @@ describe("the company rules an Agent's tool access shows", () => {
       agentWide: [
         {
           text: "The QA sign-off agent is used by testers only.",
+          kind: "restrict",
           roles: ["tester"],
         },
       ],
@@ -69,12 +75,14 @@ describe("the company rules an Agent's tool access shows", () => {
           tool: "issue_write",
           operation: "close",
           text: "Only testers may close issues.",
+          kind: "restrict",
           roles: ["tester"],
         },
         {
           tool: "add_issue_comment",
           operation: null,
           text: "Developers and testers may comment.",
+          kind: "grant",
           roles: ["developer", "tester"],
         },
       ],

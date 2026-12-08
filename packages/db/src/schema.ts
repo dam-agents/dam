@@ -1923,6 +1923,12 @@ export const loginTestimonials = pgTable(
   (t) => [uniqueIndex("login_testimonials_position_idx").on(t.position)],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a policy rule grants an operation to the people who hold one of its roles ("may"), or restricts it to them ("only"). */
+export const policyRuleKindEnum = pgEnum("policy_rule_kind", [
+  "grant",
+  "restrict",
+]);
+
 /* UNIT_BOUNDARY_DESCRIPTION: the company security policy, one row: the plain-language text an Operator writes once for every Agent, and a version that every save counts up. */
 export const companySecurityPolicy = pgTable("company_security_policy", {
   id: text("id").primaryKey(),
@@ -1937,13 +1943,15 @@ export const companySecurityPolicy = pgTable("company_security_policy", {
   rulesVersion: integer("rules_version"),
 });
 
-/* UNIT_BOUNDARY_DESCRIPTION: the rules Sentry split from one version of the company security policy, one rule per row: the policy's sentence, the operations (`[{host, tool, operation}]`, operation null for the whole tool) and the Agents (by id) it covers, either empty for every one, and the realm roles any one of which each person the Agent acts for must hold. A write for a version replaces every row, so only one version's rules are ever stored. */
+/* UNIT_BOUNDARY_DESCRIPTION: the rules Sentry split from one version of the company security policy, one rule per row: its kind, grant or restrict, the policy's sentence, the operations (`[{host, tool, operation}]`, operation null for the whole tool) and the Agents (by id) it covers, either empty for every one, and the realm roles any one of which each person the Agent acts for must hold. A write for a version replaces every row, so only one version's rules are ever stored. */
 export const companyRules = pgTable(
   "company_rules",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     policyVersion: integer("policy_version").notNull(),
     position: integer("position").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: whether the rule grants its operations to the people who hold one of its roles, or restricts them to those people; a rule written before policies could grant restricts. */
+    kind: policyRuleKindEnum("kind").notNull().default("restrict"),
     text: text("text").notNull(),
     operations: jsonb("operations").notNull(),
     agents: text("agents").array().notNull(),
@@ -1954,12 +1962,6 @@ export const companyRules = pgTable(
   },
   (t) => [uniqueIndex("company_rules_position_idx").on(t.position)],
 );
-
-/* UNIT_BOUNDARY_DESCRIPTION: whether a policy rule grants an operation to the people who hold one of its roles ("may"), or restricts it to them ("only"). */
-export const policyRuleKindEnum = pgEnum("policy_rule_kind", [
-  "grant",
-  "restrict",
-]);
 
 /* UNIT_BOUNDARY_DESCRIPTION: an Agent's own policy, one row per Agent whose owner saved one: the plain-language text, a version that every save counts up from 1, who saved it and when, and the version whose rules `agent_policy_rules` holds. */
 export const agentPolicies = pgTable("agent_policies", {

@@ -8,6 +8,7 @@ import {
   CoveredRuleLines,
   OwnRuleCaption,
   ownRuleLabel,
+  rulesThatMatter,
   type ShownCompanyRule,
 } from "../../company-policy/components/company-rule-note.js";
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
@@ -30,7 +31,7 @@ interface Props {
   operationCompany?: (operation: string) => readonly ShownCompanyRule[];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control, and under it the remembered answer of its own Ask once rule, when it has one, and, where a company rule covers the tool and the tool is not blocked anyway (a company rule changes nothing on a blocked row), the owner's control captioned "Your rule" and named "Your rule for <tool>", the company rule under it, read-only, and what is in effect, the two taken together. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool. A tool that does several things through its arguments expands into its operations, each with its own control and its own remembered answer.
+// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control, and under it the remembered answer of its own Ask once rule, when it has one, and, where a policy rule covers the tool and matters there (see `rulesThatMatter`: a restrict changes nothing on a blocked row, and a grant opens only a row that follows a Default), the owner's control captioned "Your rule" and named "Your rule for <tool>", the company rule under it, read-only, and what is in effect, the two taken together. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool. A tool that does several things through its arguments expands into its operations, each with its own control and its own remembered answer.
 export function ToolRuleRow({
   name,
   listed,
@@ -46,7 +47,8 @@ export function ToolRuleRow({
   company = [],
   operationCompany = () => [],
 }: Props) {
-  const covered = company.length > 0 && rule !== "block";
+  const shown = rulesThatMatter(company, rule, exception);
+  const covered = shown.length > 0;
   return (
     <li
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-1.5"
@@ -97,8 +99,9 @@ export function ToolRuleRow({
       {covered && (
         <div className="basis-full">
           <CoveredRuleLines
-            rules={company}
+            rules={shown}
             rule={rule}
+            ownRule={exception}
             testId={`tool-rule-${name}`}
           />
         </div>
@@ -112,6 +115,7 @@ export function ToolRuleRow({
           onReset={onOperationReset}
           answerOf={operationAnswer}
           companyOf={operationCompany}
+          toolOwnRule={exception}
         />
       )}
     </li>

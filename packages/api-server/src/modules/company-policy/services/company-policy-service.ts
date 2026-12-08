@@ -29,6 +29,7 @@ export async function companyPolicyOf(deps: {
     rulesVersion: rules.version,
     rules: rules.rules.map((rule) => ({
       text: rule.text,
+      kind: rule.kind,
       operations: [...rule.operations],
       agents: rule.agents.map((id) => ({ id, name: names.get(id) ?? null })),
       roles: [...rule.roles],
@@ -109,7 +110,11 @@ export function createCompanyRulesReader(deps: {
         version: stored.version,
         agentWide: covering
           .filter((rule) => rule.operations.length === 0)
-          .map((rule) => ({ text: rule.text, roles: [...rule.roles] })),
+          .map((rule) => ({
+            text: rule.text,
+            kind: rule.kind,
+            roles: [...rule.roles],
+          })),
         tools: covering.flatMap((rule) =>
           rule.operations
             .filter((o) => o.host.toLowerCase() === host.toLowerCase())
@@ -117,6 +122,7 @@ export function createCompanyRulesReader(deps: {
               tool: o.tool,
               operation: o.operation,
               text: rule.text,
+              kind: rule.kind,
               roles: [...rule.roles],
             })),
         ),

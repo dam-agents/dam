@@ -45,6 +45,7 @@ export function memoryCompanyPolicyRepository(): CompanyPolicyRepository & {
         version,
         rules: written.map((rule) => ({
           id: `rule-${++next}`,
+          kind: rule.kind,
           text: rule.text,
           operations: rule.operations.map((o) => ({ ...o })),
           agents: [...rule.agents],

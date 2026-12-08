@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the company security policy's rules in an Agent's Tool access dialog, read-only. A rule that covers an operation shows under that operation, a rule of a whole tool under the tool, and a rule of the whole Agent once at the top, each with a lock, who it leaves the call to ("Company policy · only testers"), the policy's sentence quoted and "can't be changed here", and no control of its own. On a row a company rule covers, the mode control is the owner's own: captioned "Your rule" and named "Your rule for <tool>" or "Your rule for <tool> <operation>", editable in every direction, and an "In effect" line under the company rule takes the two together. Rows a company rule does not cover, and the rows under an Agent-wide rule, keep their control's name and show no caption and no "In effect" line. An Agent no company rule covers shows nothing extra. A company rule changes nothing on a row that is blocked anyway, so such a row shows no company line, no caption and no "In effect" line, and keeps its plain name; the draft counts.
+// TEST_OVERVIEW: the company security policy's rules in an Agent's Tool access dialog, read-only. A rule that covers an operation shows under that operation, a rule of a whole tool under the tool, and a rule of the whole Agent once at the top, each with a lock, who it leaves the call to ("Company policy · only testers"), the policy's sentence quoted and "can't be changed here", and no control of its own. On a row a company rule covers, the mode control is the owner's own: captioned "Your rule" and named "Your rule for <tool>" or "Your rule for <tool> <operation>", editable in every direction, and an "In effect" line under the company rule takes the two together. Rows a company rule does not cover, and the rows under an Agent-wide rule, keep their control's name and show no caption and no "In effect" line. An Agent no company rule covers shows nothing extra. A company restrict changes nothing on a row that is blocked anyway, so such a row shows no company line, no caption and no "In effect" line, and keeps its plain name; the draft counts. A company grant ("Company policy · developers or testers may") shows only where it opens a row, one whose mode does not allow and comes from a Default, not from a rule of the tool or the operation itself: its "In effect" line names whom the grant opens the row to, then what anyone else gets.
 import type {
   CompanyRulesForAgent,
   ConnectionView,
@@ -79,6 +79,7 @@ const RULES: CompanyRulesForAgent = {
   agentWide: [
     {
       text: "The QA sign-off agent is used by testers only.",
+      kind: "restrict" as const,
       roles: ["tester"],
     },
   ],
@@ -87,12 +88,14 @@ const RULES: CompanyRulesForAgent = {
       tool: "issue_write",
       operation: "close",
       text: "Only testers may close issues.",
+      kind: "restrict" as const,
       roles: ["tester"],
     },
     {
       tool: "add_issue_comment",
       operation: null,
       text: "Developers and testers may comment on issues.",
+      kind: "restrict" as const,
       roles: ["developer", "tester"],
     },
   ],
@@ -200,11 +203,17 @@ describe("company rules in the Tool access dialog", () => {
     world.rules = {
       version: 3,
       agentWide: [
-        { text, roles: ["tester"] },
-        { text, roles: ["tester", "tester"] },
+        { text, kind: "restrict" as const, roles: ["tester"] },
+        { text, kind: "restrict" as const, roles: ["tester", "tester"] },
       ],
       tools: [
-        { tool: "issue_write", operation: "close", text, roles: ["tester"] },
+        {
+          tool: "issue_write",
+          operation: "close",
+          text,
+          kind: "restrict" as const,
+          roles: ["tester"],
+        },
       ],
     };
     open();
@@ -233,12 +242,14 @@ describe("company rules in the Tool access dialog", () => {
           tool: "add_issue_comment",
           operation: null,
           text: "Developers and testers may comment on issues.",
+          kind: "restrict" as const,
           roles: ["developer", "tester", "developer"],
         },
         {
           tool: "add_issue_comment",
           operation: null,
           text: "Only testers may comment on release issues.",
+          kind: "restrict" as const,
           roles: ["tester"],
         },
       ],
@@ -353,6 +364,7 @@ describe("the owner's rule beside a company rule", () => {
           tool: "issue_write",
           operation: "label",
           text: "Developers and testers may relabel issues.",
+          kind: "restrict" as const,
           roles: ["developer", "tester"],
         },
       ],
@@ -373,5 +385,101 @@ describe("the owner's rule beside a company rule", () => {
       "In effect: a developer or tester, and you're asked every time",
     );
     expect(radiogroupNamed("Your rule for issue_write label")).not.toBeNull();
+  });
+});
+
+describe("company grants in the Tool access dialog", () => {
+  const LABEL_GRANT = {
+    tool: "issue_write",
+    operation: "label",
+    text: "Developers and testers may label issues.",
+    kind: "grant" as const,
+    roles: ["developer", "tester"],
+  };
+  const DEFAULT_BLOCKS: GrantToolAccess = {
+    read: "allow",
+    write: "block",
+    overrides: {},
+  };
+  const base = "tool-operation-issue_write-label";
+
+  // TEST_SCENARIO: qa-signoff's Default blocks every tool that posts or changes, and the company grants labelling to developers and testers: the label row shows the grant's line, and "In effect" names whom it opens the row to, then that anyone else is blocked.
+  it("names a grant that opens a row its Default blocks", () => {
+    world.rules = { version: 5, agentWide: [], tools: [LABEL_GRANT] };
+    open(DEFAULT_BLOCKS);
+    expect(byTestId(`${base}-company`)!.textContent).toBe(
+      "Company policy · developers or testers may · “Developers and testers may label issues.” · can't be changed here",
+    );
+    expect(byTestId(`${base}-effect`)!.textContent).toBe(
+      "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked",
+    );
+    expect(radiogroupNamed("Your rule for issue_write label")).not.toBeNull();
+  });
+
+  // TEST_SCENARIO: the Default asks about every tool that posts or changes, and the owner blocks labelling on the operation itself: a grant never loosens the own rule of a tool or an operation, so the row shows no grant and keeps its plain name; the owner's Block on the whole tool, which labelling follows, hides it the same way.
+  it("leaves out a grant where the owner's own rule decides", () => {
+    world.rules = { version: 5, agentWide: [], tools: [LABEL_GRANT] };
+    open({
+      ...DEFAULT_BLOCKS,
+      write: "ask",
+      operations: { issue_write: { label: "block" } },
+    });
+    expect(byTestId(`${base}-company`)).toBeNull();
+    expect(radiogroupNamed("issue_write label")).not.toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    open({
+      ...DEFAULT_BLOCKS,
+      write: "ask",
+      overrides: { issue_write: "block" },
+    });
+    expect(byTestId(`${base}-company`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: a row its Default already allows gains nothing from a grant, so no grant line shows for it.
+  it("leaves out a grant on a row that is allowed anyway", () => {
+    world.rules = { version: 5, agentWide: [], tools: [LABEL_GRANT] };
+    open(ACCESS);
+    expect(byTestId(`${base}-company`)).toBeNull();
+    expect(byTestId(`${base}-effect`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: a grant to developers and a restrict to developers or testers on a row its Default asks about: a developer is allowed by the grant, and a tester asked every time.
+  it("names who a grant opens a row to and whom the restricts leave to its mode", () => {
+    world.rules = {
+      version: 5,
+      agentWide: [],
+      tools: [
+        { ...LABEL_GRANT, roles: ["developer"] },
+        {
+          ...LABEL_GRANT,
+          text: "Only developers and testers label issues.",
+          kind: "restrict" as const,
+        },
+      ],
+    };
+    open({ ...DEFAULT_BLOCKS, write: "ask" });
+    expect(byTestId(`${base}-effect`)!.textContent).toBe(
+      "In effect: a developer, allowed by the company security policy; a tester, asked every time",
+    );
+  });
+
+  // TEST_SCENARIO: a grant of the whole Agent shows once at the top, saying whom it opens the Agent to.
+  it("shows an Agent-wide grant at the top", () => {
+    world.rules = {
+      version: 5,
+      agentWide: [
+        {
+          text: "Testers may use the QA sign-off agent.",
+          kind: "grant" as const,
+          roles: ["tester"],
+        },
+      ],
+      tools: [],
+    };
+    open();
+    expect(byTestId("grant-tool-access-company")!.textContent).toContain(
+      "Company policy · testers may · “Testers may use the QA sign-off agent.”",
+    );
   });
 });

@@ -218,6 +218,13 @@
       "when": 1797408761788,
       "tag": "0030_agent_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797409239560,
+      "tag": "0031_company_rule_kind",
+      "breakpoints": true
     }
   ]
 }

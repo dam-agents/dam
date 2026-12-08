@@ -396,33 +396,45 @@ export function previousToolAccessDecision(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the company security policy's rules a test holds, in the shape the policy's data takes them, and the Agents with Sentry on, the only ones they decide. */
-export interface TestCompanyRules {
-  readonly rules: readonly {
-    readonly id: string;
-    readonly text: string;
-    readonly operations: readonly {
-      readonly host: string;
-      readonly tool: string;
-      readonly operation: string | null;
-    }[];
-    readonly agents: readonly string[];
-    readonly roles: readonly string[];
+/* UNIT_BOUNDARY_DESCRIPTION: one rule of a policy a test holds, in the shape the policy's data takes it: a grant or a restrict (a restrict where no kind is given), its sentence, the operations it covers, empty for every one, and the realm roles it names. */
+export interface TestPolicyRule {
+  readonly id: string;
+  readonly kind?: "grant" | "restrict";
+  readonly text: string;
+  readonly operations: readonly {
+    readonly host: string;
+    readonly tool: string;
+    readonly operation: string | null;
   }[];
+  readonly roles: readonly string[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the company security policy's rules a test holds, each with the Agents it covers (empty for every one), the agent policy rules of each Agent, and the Agents with Sentry on, the only ones the policies decide. */
+export interface TestCompanyRules {
+  readonly rules: readonly (TestPolicyRule & {
+    readonly agents: readonly string[];
+  })[];
+  readonly agentPolicies?: Readonly<Record<string, readonly TestPolicyRule[]>>;
   readonly sentryAgents: readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the company rules as the policy's data carries them beside the tool rules. */
+/* UNIT_BOUNDARY_DESCRIPTION: the policies' rules as the policy's data carries them beside the tool rules. */
 export function companyDataOf(company: TestCompanyRules) {
   return {
     company: { version: 1, rules: company.rules },
+    agent_policies: Object.fromEntries(
+      Object.entries(company.agentPolicies ?? {}).map(([agent, rules]) => [
+        agent,
+        { version: 1, rules },
+      ]),
+    ),
     sentry_agents: Object.fromEntries(
       company.sentryAgents.map((id) => [id, true] as const),
     ),
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the company rules applied on top of a decision of the tool rules, in TypeScript, as the policy applies them: on an Agent with Sentry on, a rule covers a call whose Agent it names (or every Agent) and one of whose operations it names (the whole tool covers a call of no operation and every operation; one operation also covers the unknown operation), and every person the Agent acts for must hold one of its roles, nobody at all meeting none. A tool rule's deny and a stale copy stay as they are; an allow or an ask a covering rule is not met for becomes a deny that names the first rule and person, on the deciding grant. */
+/* UNIT_BOUNDARY_DESCRIPTION: the company rules applied on top of a decision of the tool rules, in TypeScript, as the policy applies them, for restricts of the company only: a test that holds a grant or an agent policy rule is decided by the policy in a real OPA, and this throws. On an Agent with Sentry on, a rule covers a call whose Agent it names (or every Agent) and one of whose operations it names (the whole tool covers a call of no operation and every operation; one operation also covers the unknown operation), and every person the Agent acts for must hold one of its roles, nobody at all meeting none. A tool rule's deny and a stale copy stay as they are; an allow or an ask a covering rule is not met for becomes a deny that names the first rule and person, on the deciding grant. */
 export function withCompanyRules(
   decision: ReturnType<typeof previousToolAccessDecision>,
   company: TestCompanyRules,
@@ -432,6 +444,13 @@ export function withCompanyRules(
     company?: { text: string; person: string | null; roles: string[] };
   }[];
 } {
+  if (
+    company.rules.some((rule) => rule.kind === "grant") ||
+    Object.values(company.agentPolicies ?? {}).some((rules) => rules.length > 0)
+  )
+    throw new Error(
+      "grants and agent policy rules are decided by the policy in a real OPA",
+    );
   if (decision.verdict === "deny" || decision.rules.length === 0)
     return decision;
   if (!company.sentryAgents.includes(input.agent)) return decision;

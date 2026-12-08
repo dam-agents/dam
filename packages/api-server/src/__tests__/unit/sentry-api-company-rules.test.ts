@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API's company security policy, over HTTP, with the company policy's services and an in-memory store behind it. Sentry reads the policy an Operator saved and writes the rules it split from one version of it; every request without the install's service token is refused. A write for the version the policy holds replaces every company rule, so saving a new version and writing its rules replaces the old version's, and the next decision follows them with no restart; a write for a version the policy no longer holds is refused as stale. Only rules about who may do what are taken: a rule with any other field, such as a data rule, no role, or code, is refused. The Operator's read lists the rules under the text with each Agent's name, and a write tells the tool-access policy's sync and reaches the security log without the rules' words.
+// TEST_OVERVIEW: the in-cluster Sentry API's company security policy, over HTTP, with the company policy's services and an in-memory store behind it. Sentry reads the policy an Operator saved and writes the rules it split from one version of it; every request without the install's service token is refused. A write for the version the policy holds replaces every company rule, so saving a new version and writing its rules replaces the old version's, and the next decision follows them with no restart; a write for a version the policy no longer holds is refused as stale. Only rules about who may do what are taken, each a grant or a restrict: a rule with any other field, such as a data rule, no role, no kind, or code, is refused. The Operator's read lists the rules under the text with each Agent's name, and a write tells the tool-access policy's sync and reaches the security log without the rules' words.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as securityLogModule from "../../core/security-log.js";
 import { createSentryApi } from "../../apps/sentry-api/app.js";
@@ -14,12 +14,14 @@ const HOST = "api.githubcopilot.com";
 
 const CLOSE = {
   text: "Only testers may close issues.",
+  kind: "restrict",
   operations: [{ host: HOST, tool: "issue_write", operation: "close" }],
   agents: [],
   roles: ["tester"],
 };
 const QA = {
   text: "The QA sign-off agent is used by testers only.",
+  kind: "restrict",
   operations: [],
   agents: ["agent-q"],
   roles: ["tester"],
@@ -107,6 +109,28 @@ describe("the Sentry API's company security policy", () => {
     expect(JSON.stringify(entry)).not.toContain("testers");
   });
 
+  // TEST_SCENARIO: a "may" sentence is written as a grant and a rule of "only" as a restrict; the Operator's read shows each with its kind.
+  it("keeps each rule's kind", async () => {
+    const w = world();
+    await w.operator.save({ text: "v1" });
+    const LABEL = {
+      text: "Developers and testers may label issues.",
+      kind: "grant",
+      operations: [{ host: HOST, tool: "issue_write", operation: "label" }],
+      agents: [],
+      roles: ["developer", "tester"],
+    };
+    expect((await w.put({ version: 1, rules: [LABEL, CLOSE] })).status).toBe(
+      200,
+    );
+    expect((await w.operator.get()).rules.map((r) => [r.text, r.kind])).toEqual(
+      [
+        [LABEL.text, "grant"],
+        [CLOSE.text, "restrict"],
+      ],
+    );
+  });
+
   // TEST_SCENARIO: a new version is saved and its rules written: they replace the old version's whole, and the read shows only the new ones.
   it("replaces the old version's rules with a new version's", async () => {
     const w = world();
@@ -138,7 +162,7 @@ describe("the Sentry API's company security policy", () => {
     });
   });
 
-  // TEST_SCENARIO: only rules about who may do what are taken. A data rule, a rule with no role, one with a field of code, a version that is not a positive number, or a body that is not JSON is refused with 400, and nothing is written.
+  // TEST_SCENARIO: only rules about who may do what are taken. A data rule, a rule with no role, no kind or another kind than grant or restrict, one with a field of code, a version that is not a positive number, or a body that is not JSON is refused with 400, and nothing is written.
   it("takes only rules about who may do what", async () => {
     const w = world();
     await w.operator.save({ text: "v1" });
@@ -149,6 +173,8 @@ describe("the Sentry API's company security policy", () => {
       },
       { version: 1, rules: [{ ...CLOSE, dg_rules: ["DG-001"] }] },
       { version: 1, rules: [{ ...CLOSE, roles: [] }] },
+      { version: 1, rules: [{ ...CLOSE, kind: undefined }] },
+      { version: 1, rules: [{ ...CLOSE, kind: "allow" }] },
       { version: 1, rules: [{ ...CLOSE, rego: "allow := true" }] },
       { version: 0, rules: [CLOSE] },
       { version: 1, rules: [CLOSE], extra: true },

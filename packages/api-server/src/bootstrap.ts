@@ -7,6 +7,7 @@ import { composeLoginTestimonialsModule } from "./modules/login-testimonials/ind
 import { composeCompanyPolicyModule } from "./modules/company-policy/index.js";
 import { composeAgentPolicyModule } from "./modules/agent-policy/index.js";
 import { companyRulesDataOf } from "./modules/company-policy/domain/company-rules-data.js";
+import { agentPoliciesDataOf } from "./modules/agent-policy/domain/agent-policies-data.js";
 import { sweepTestimonialPhotos } from "./modules/login-testimonials/infrastructure/testimonial-photos.js";
 import {
   agentChatFormPreferences,
@@ -1375,12 +1376,17 @@ export async function bootstrap() {
     opaUrl: config.opaUrl,
     data: {
       read: async () => {
-        const [tools, rules, sentryOn] = await Promise.all([
+        const [tools, rules, agentRules, sentryOn] = await Promise.all([
           toolAccessData.read(),
           companyPolicy.readRules(),
+          agentPolicy.readAllRules(),
           sentryAgents.now(),
         ]);
-        return { ...tools, ...companyRulesDataOf(rules, sentryOn) };
+        return {
+          ...tools,
+          ...companyRulesDataOf(rules, sentryOn),
+          ...agentPoliciesDataOf(agentRules),
+        };
       },
     },
     log: (message) => getLogger().warn(message),
