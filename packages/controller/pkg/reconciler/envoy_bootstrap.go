@@ -50,7 +50,6 @@ type bootstrapParams struct {
 	InstanceID             string
 	AttributionID          string
 	AnyUpgrades            bool
-	AnyMetered             bool
 	Transparent            bool
 	OTel                   envoyOTelView
 	UpstreamTrustedCA      string
@@ -66,6 +65,8 @@ type bootstrapParams struct {
 	// UNIT_BOUNDARY_DESCRIPTION: whether the outer listener admits only connections from outside the pod. Every agent of an owner shares the pod's loopback and its own address, so a connection from either is a sibling re-entering through the forward proxy, never a machine.
 	ExternalSourceOnly bool
 	AccessLog          bool
+	// UNIT_BOUNDARY_DESCRIPTION: how long the DNS cache keeps an address nobody dials, 0 for Envoy's defaults. The forward proxy looks a name up when the connection arrives but dials only once the egress check allows, and a lookup of a cached name does not refresh it, so a hold that outlives the keep ends in a failed dial after the owner allowed it. It is never shorter than Envoy's default of 5 minutes, whatever hold the install sets. Only a per-agent gateway sets it: an owner gateway fixes its cache when Envoy starts, Envoy refuses a listener whose cache settings differ from the running one, and nothing restarts an owner gateway for a bootstrap change.
+	DNSKeepSeconds int
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a Lua filter's script is its parameters followed by a fixed body. An owner gateway renders every metered chain of every agent, and the bodies are most of each chain's size, so there the body is a file of the gateway's own directory, read once per Lua state, and the parameters become that state's globals. Every Lua filter has a state of its own, so one chain's globals never reach another's.
@@ -87,8 +88,9 @@ func (p bootstrapParams) credentialFile(volume, key string) (file, dir string) {
 }
 
 func renderEnvoyBootstrap(instanceID, attributionID string, cfg *config.Config, chains []envoyHostChain, transparent bool) (string, error) {
-	doc := buildEnvoyBootstrap(newBootstrapParams(instanceID, attributionID, cfg, chains, transparent))
-	out, err := sigsyaml.Marshal(doc)
+	p := newBootstrapParams(instanceID, attributionID, cfg, chains, transparent)
+	p.DNSKeepSeconds = max(p.ExtAuthzTimeoutSeconds, 300)
+	out, err := sigsyaml.Marshal(buildEnvoyBootstrap(p))
 	if err != nil {
 		return "", fmt.Errorf("marshaling envoy bootstrap: %w", err)
 	}
@@ -106,10 +108,9 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 	if telemetry {
 		chains = chainsWithoutHost(instanceID, chains, cfg.TelemetryCollectorHost)
 	}
-	anyUpgrades, anyMetered := false, false
+	anyUpgrades := false
 	for _, c := range chains {
 		anyUpgrades = anyUpgrades || c.Upgrades
-		anyMetered = anyMetered || c.Metered()
 	}
 	return bootstrapParams{
 		UpstreamTrustedCA:      gatewayUpstreamTrustedCA(cfg),
@@ -138,7 +139,6 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 		InstanceID:             instanceID,
 		AttributionID:          attributionID,
 		AnyUpgrades:            anyUpgrades,
-		AnyMetered:             anyMetered,
 		Transparent:            transparent,
 		OTel:                   newEnvoyOTelView(instanceID, cfg),
 		AccessLog:              cfg.GatewayAccessLog,
@@ -211,7 +211,7 @@ func buildOuterListener(p bootstrapParams) ev {
 			ev{"upgrade_type": "CONNECT"},
 			ev{"upgrade_type": "websocket"},
 		},
-		"http_filters": []any{extAuthzHTTPFilter(p), dynamicForwardProxyHTTPFilter(), routerHTTPFilter()},
+		"http_filters": []any{extAuthzHTTPFilter(p), dynamicForwardProxyHTTPFilter(p), routerHTTPFilter()},
 		"route_config": buildOuterRouteConfig(p),
 	}
 	if p.HealthBody == "" {
@@ -323,16 +323,9 @@ func buildOuterRoutes(p bootstrapParams) []any {
 	if p.Telemetry {
 		routes = append(routes, gatewayOTLPRoute(p))
 	}
-	genericRoute := ev{"cluster": p.named("tls_inspect_internal"), "upgrade_configs": connectUpgrade}
-	switch {
-	case p.AnyUpgrades:
-		genericRoute["idle_timeout"] = "14400s"
-	case p.AnyMetered:
-		genericRoute["idle_timeout"] = modelCallIdleTimeout
-	}
 	routes = append(routes, ev{
 		"match":                   ev{"connect_matcher": ev{}},
-		"route":                   genericRoute,
+		"route":                   ev{"cluster": p.named("tls_inspect_internal"), "upgrade_configs": connectUpgrade, "idle_timeout": connectTunnelIdleTimeout(p)},
 		"typed_per_filter_config": extAuthzDisabledPerRoute(),
 	})
 	if c := p.agentKeyChain(); c != nil {
@@ -596,7 +589,7 @@ func buildChainHTTPFilters(p bootstrapParams, c envoyHostChain) []any {
 			skippedUnlessAddressed(requestSigningHTTPFilter(p, c, signer), "envoy.filters.http.aws_request_signing", signer.ConnectionID),
 		)
 	}
-	filters = append(filters, dynamicForwardProxyHTTPFilter(), routerHTTPFilter())
+	filters = append(filters, dynamicForwardProxyHTTPFilter(p), routerHTTPFilter())
 	return filters
 }
 
@@ -833,8 +826,17 @@ func filterDisabledPerRoute() ev {
 	}
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how long a model call may send nothing in either direction before the gateway ends it, on a metered chain and on the CONNECT tunnel that carries it. Envoy's default of 5 minutes cut calls whose model had not answered yet. Claude Code and the provider SDKs give up after 10 minutes themselves, so a longer wait helps no client and only delays the error of a provider that hangs. */
+/* UNIT_BOUNDARY_DESCRIPTION: how long a model call may send nothing in either direction before the gateway ends it, on a metered chain. Envoy's default of 5 minutes cut calls whose model had not answered yet. Claude Code and the provider SDKs give up after 10 minutes themselves, so a longer wait helps no client and only delays the error of a provider that hangs. */
 const modelCallIdleTimeout = "600s"
+
+/* UNIT_BOUNDARY_DESCRIPTION: how long a CONNECT tunnel may send nothing before the gateway ends it. Machines send HTTPS through the proxy, and a request the egress check holds sends nothing through its tunnel until the owner answers, so the tunnel lasts as long as the check may. It never ends before a model call or an upgraded stream inside it may stay quiet, whatever hold the install sets: those routes keep their own limits, and the tunnel must not cut them short. */
+func connectTunnelIdleTimeout(p bootstrapParams) string {
+	floor := 600
+	if p.AnyUpgrades {
+		floor = 14400
+	}
+	return fmt.Sprintf("%ds", max(p.ExtAuthzTimeoutSeconds, floor))
+}
 
 func buildChainRouteAction(c envoyHostChain) ev {
 	route := ev{"timeout": "0s"}
@@ -1033,11 +1035,14 @@ func agentKeyAuthorityRegex(host string) string {
 	return `^[a-z0-9-]+` + regexp.QuoteMeta(strings.TrimPrefix(host, "*")) + `(:[0-9]+)?$`
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the chain for a server name no other chain serves, checked on its name alone. The egress check holds the client's TLS hello while the owner decides, so the tcp_proxy dials the site only when that hello passes the check: a site dialed at once closes a connection that sends no hello within its own handshake limit, often well under a minute, and a denied request never reaches the site. `max_early_data_bytes` is where Envoy stops reading until the dial completes, not a cap, and fits a large hello with post-quantum key shares. Envoy has this connect mode since 1.37. */
 func buildL4CatchAllChain(p bootstrapParams) ev {
 	tcpProxy := ev{
-		"@type":       "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
-		"stat_prefix": p.named("l4_authz_forward"),
-		"cluster":     "dynamic_forward_proxy_tcp",
+		"@type":                 "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
+		"stat_prefix":           p.named("l4_authz_forward"),
+		"cluster":               "dynamic_forward_proxy_tcp",
+		"upstream_connect_mode": "ON_DOWNSTREAM_DATA",
+		"max_early_data_bytes":  65536,
 	}
 	if p.OTel.AccessLogs {
 		tcpProxy["access_log"] = l4AccessLog(p)
@@ -1064,7 +1069,7 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 				"typed_config": ev{
 					"@type":            "type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig",
 					"port_value":       443,
-					"dns_cache_config": dnsCacheConfig(),
+					"dns_cache_config": p.dnsCacheConfig(),
 				},
 			},
 			ev{"name": "envoy.filters.network.tcp_proxy", "typed_config": tcpProxy},
@@ -1078,9 +1083,9 @@ func gatewayClusters(p bootstrapParams, perAgent bool) []any {
 		clusters = append(clusters, internalListenerCluster("tls_inspect_internal"))
 	}
 	clusters = append(clusters,
-		dynamicForwardProxyCluster("dynamic_forward_proxy_https", true, p.UpstreamTrustedCA),
-		dynamicForwardProxyCluster("dynamic_forward_proxy_tcp", false, ""),
-		dynamicForwardProxyCluster("dynamic_forward_proxy_http", false, ""),
+		dynamicForwardProxyCluster("dynamic_forward_proxy_https", p.dnsCacheConfig(), true, p.UpstreamTrustedCA),
+		dynamicForwardProxyCluster("dynamic_forward_proxy_tcp", p.dnsCacheConfig(), false, ""),
+		dynamicForwardProxyCluster("dynamic_forward_proxy_http", p.dnsCacheConfig(), false, ""),
 		pinnedTCPCluster("harness_passthrough", p.HarnessHost, p.HarnessPort),
 	)
 	if p.ObjectStoreAuthority != "" {
@@ -1138,7 +1143,7 @@ func extAuthzCluster(p bootstrapParams) ev {
 	}
 }
 
-func dynamicForwardProxyCluster(name string, withTLS bool, trustedCA string) ev {
+func dynamicForwardProxyCluster(name string, dnsCache ev, withTLS bool, trustedCA string) ev {
 	c := ev{
 		"name":            name,
 		"connect_timeout": "5s",
@@ -1147,7 +1152,7 @@ func dynamicForwardProxyCluster(name string, withTLS bool, trustedCA string) ev 
 			"name": "envoy.clusters.dynamic_forward_proxy",
 			"typed_config": ev{
 				"@type":            "type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig",
-				"dns_cache_config": dnsCacheConfig(),
+				"dns_cache_config": dnsCache,
 			},
 		},
 	}
@@ -1325,12 +1330,12 @@ func extAuthzDisabledPerRoute() ev {
 	}
 }
 
-func dynamicForwardProxyHTTPFilter() ev {
+func dynamicForwardProxyHTTPFilter(p bootstrapParams) ev {
 	return ev{
 		"name": "envoy.filters.http.dynamic_forward_proxy",
 		"typed_config": ev{
 			"@type":            "type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig",
-			"dns_cache_config": dnsCacheConfig(),
+			"dns_cache_config": p.dnsCacheConfig(),
 		},
 	}
 }
@@ -1342,8 +1347,15 @@ func routerHTTPFilter() ev {
 	}
 }
 
-func dnsCacheConfig() ev {
-	return ev{"name": "dns_cache", "dns_lookup_family": "V4_PREFERRED"}
+/* UNIT_BOUNDARY_DESCRIPTION: every forward proxy of one Envoy names this one cache, and Envoy refuses the whole configuration when two of them describe it differently. A longer keep holds more names at once, so the cache admits more of them, and refreshes a kept name at most once a minute so the keep does not multiply DNS queries. */
+func (p bootstrapParams) dnsCacheConfig() ev {
+	cache := ev{"name": "dns_cache", "dns_lookup_family": "V4_PREFERRED"}
+	if p.DNSKeepSeconds > 0 {
+		cache["host_ttl"] = fmt.Sprintf("%ds", p.DNSKeepSeconds)
+		cache["max_hosts"] = 8192
+		cache["dns_min_refresh_rate"] = "60s"
+	}
+	return cache
 }
 
 func otelTracing(p bootstrapParams, maxPathTagLength int) ev {

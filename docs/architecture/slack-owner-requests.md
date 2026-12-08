@@ -1,6 +1,6 @@
 # Owner requests in Slack
 
-Last verified: 2026-12-03
+Last verified: 2026-12-08
 
 When an agent asks for something nobody has allowed yet, its owner can answer in Slack, where the request was made.
 A held request reaches the owner as a row of a **card** in their direct message with the app.
@@ -44,7 +44,7 @@ The route on the approval only ever rises, from `background` to `turn`, and a ri
 ### How long a request waits
 
 A hold ends when the owner answers, the client gives up, "Don't wait" ends it, or the approval expires.
-The client often decides first, so nothing the owner or the thread reads promises a time.
+The client or a [gateway limit](credential-gateway.md#how-long-a-held-request-waits) often ends it first, so nothing the owner or the thread reads promises a time.
 
 ### Cards
 
@@ -98,7 +98,7 @@ The verdict records the owner as the decider, and its audit line names the Slack
 A card stays a true view of its requests to the end, whoever answers and wherever.
 A settled row shows its outcome instead of its details, so arguments and query strings leave Slack.
 When a request is allowed after the agent went on without it, the app replies in each thread that holds it, because Slack sends no notice for an edit.
-The reply mentions the people who asked there, except the owner, and asks them to mention the agent again; with nobody to mention, there is none.
+It replies only where people besides the owner asked, mentions them, and asks them to mention the agent again.
 After an allow once it says by when, because the allow lasts for the hold window.
 It shows nothing of the request and promises nothing, because a new try that differs waits again.
 The app does not retry by itself, because it cannot tell which conversation sent the request.
