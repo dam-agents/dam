@@ -5,7 +5,6 @@ export interface RunnerUsage {
   storage: {
     usedBytes: number;
     usableBytes: number;
-    seedBytes: number;
   };
   memory: { limitMiB: number; committedMiB: number };
   cpu?: {
@@ -86,7 +85,6 @@ export function vmUsageView(
     storage: {
       usedBytes: storage.usedBytes,
       usableBytes: storage.usableBytes,
-      seedBytes: storage.seedBytes,
       level: levelOf(storage.usedBytes, storage.usableBytes),
     },
     ...(cpu && (cpu.limitMilli > 0 || cpu.pressurePercent !== undefined)

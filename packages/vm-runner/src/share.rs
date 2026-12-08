@@ -20,6 +20,9 @@ pub const RUNC_FILE: &str = "runc";
 // UNIT_BOUNDARY_DESCRIPTION: the share's record that this machine's disk has held the agent's home, which platform-init reads at guest::SEEDED_PATH. The runner writes it the first time the machine's guest answers, which it does only after platform-init has put the home on the disk, and nothing removes it but the machine's delete: its whole point is to outlive a home that smolvm formatted away.
 pub const SEEDED_FILE: &str = "seeded";
 
+// UNIT_BOUNDARY_DESCRIPTION: what a runner from before the seed endpoint retired left in a share: the expectation its guest would still honour on a rollback, and the upload a killed runner staged beside the seed. Cleared on every write of the share, which can go once no share carries them; the seed itself is left, since only the runner that uploaded it removes it.
+const RETIRED_SHARE_FILES: [&str; 2] = ["seed-expected", "seed.tar.new"];
+
 // UNIT_BOUNDARY_DESCRIPTION: the share's record of the image the boot about to run boots, which platform-init reads at guest::IMAGE_PATH to decide whether the machine keeps its root. A start writes it, not write_share, because every boot passes a start and the image a start boots is the one in smolvm's record at that moment.
 pub const IMAGE_FILE: &str = "image";
 
@@ -69,6 +72,9 @@ pub fn write_share(
     let share = base.join(SHARE_DIR);
     let ca = share.join(CA_DIR);
     files::create_dir(&ca, CA_DIR_MODE)?;
+    for retired in RETIRED_SHARE_FILES {
+        remove_if_present(&share.join(retired))?;
+    }
     files::write(&ca.join(CA_FILE), spec.ca_cert.as_bytes(), CA_MODE)?;
     copy_init(init, &share.join(INIT_FILE))?;
     match runc {
@@ -167,6 +173,38 @@ mod tests {
             guest::STORAGE_ROOM_PATH,
             format!("{}/{STORAGE_ROOM_FILE}", guest::SHARE_PATH),
             "the guest looks for its storage grant where the runner does not write it"
+        );
+    }
+
+    // TEST_SCENARIO: a share written by a runner from before the seed endpoint retired still holds the seed expectation its old guest would honour and the upload a killed runner staged beside the seed. A rollback would honour a stale expectation, and the staged upload would hold the claim for ever, so every write of the share clears both. The seed itself stays: only the runner that uploaded it removes it.
+    #[test]
+    fn a_share_rewrite_clears_what_pre_retirement_runners_left() {
+        let dir = TempDir::new("retired-share-files");
+        let init = dir.path().join("platform-init");
+        fs::write(&init, b"init").unwrap();
+        let spec = MachineSpec {
+            ca_cert: "ca".into(),
+            ..Default::default()
+        };
+        write_share(dir.path(), "agent-a", &spec, Some(&init), None).unwrap();
+        let share = dir.path().join("agent-a").join(SHARE_DIR);
+        for retired in RETIRED_SHARE_FILES {
+            fs::write(share.join(retired), b"left by an older runner").unwrap();
+        }
+        fs::write(share.join("seed.tar"), b"a home").unwrap();
+
+        write_share(dir.path(), "agent-a", &spec, Some(&init), None).unwrap();
+
+        for retired in RETIRED_SHARE_FILES {
+            assert!(
+                !share.join(retired).exists(),
+                "{retired} outlived the rewrite of the share"
+            );
+        }
+        assert_eq!(
+            fs::read(share.join("seed.tar")).unwrap(),
+            b"a home",
+            "the rewrite removed the seed a runner from before the retirement uploaded"
         );
     }
 

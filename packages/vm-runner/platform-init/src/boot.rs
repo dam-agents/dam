@@ -2,7 +2,7 @@
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -144,7 +144,11 @@ pub fn run() -> ! {
     vm::serve(machine.launch.env.clone());
     let root = PathBuf::from(guest::DISK_PATH);
     bind_ca();
-    persist_home(&root, fs::metadata(guest::SEEDED_PATH).is_ok());
+    let seeded_before = match disk_held_a_home(Path::new(guest::SEEDED_PATH)) {
+        Ok(seeded) => seeded,
+        Err(e) => fatal!("reading the seeded record: {e}"),
+    };
+    persist_home(&root, seeded_before);
     let mut since = std::time::Instant::now();
     show_boot_log(&root);
     step(&mut since, "the boot log's view");
@@ -2476,6 +2480,48 @@ fn prepare_home(home: &Path, store: &Path, seeded_before: bool) -> io::Result<()
     }
     logf!("seeding {} from the image's home", home.display());
     seed(home, store)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the runner's record says this machine's disk has held a home. Only its presence is read: an older runner wrote a digest into it. A share the record cannot be read from is not a first boot, so it stops the boot rather than seed a fresh home over one that may still be there.
+fn disk_held_a_home(marker: &Path) -> io::Result<bool> {
+    match fs::metadata(marker) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: smolvm formats a storage disk it cannot mount, and a disk it formatted has no store, exactly like a disk that was never seeded. Seeding that disk would boot the agent on an empty home and report it healthy. When the runner says this disk has held a home before, a missing store is therefore the loss of that home, and the boot stops so the loss is seen.
+fn must_seed(store: &Path, seeded_before: bool) -> io::Result<bool> {
+    let seed = needs_seed(store)
+        .map_err(|e| io::Error::new(e.kind(), format!("reading it on the disk: {e}")))?;
+    if seed && seeded_before {
+        return Err(io::Error::other(
+            "the agent's home is missing from a disk that held it before, so the disk was reformatted or lost it. Refusing to boot on a fresh home that would look like the old one",
+        ));
+    }
+    Ok(seed)
+}
+
+fn needs_seed(store: &Path) -> io::Result<bool> {
+    match fs::metadata(store) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the copy lands beside its destination and is renamed into place, so a boot interrupted halfway leaves no half-seeded store to be mistaken for a complete one: the next boot finds nothing and seeds again. A home the image ships as a link is followed, and only there: the store is always a directory of the disk, holding what the link points at, because a store that is itself a link would put the bind, and so the agent's work, back on the root an image update discards.
+fn seed(from: &Path, store: &Path) -> io::Result<()> {
+    stage(store, |staged| match fs::metadata(from) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => mkdir_all(staged),
+        Err(e) => Err(e),
+        Ok(source) if source.is_dir() => copy_tree(from, staged, &source),
+        Ok(_) => Err(io::Error::other(format!(
+            "{} is not a directory in the image",
+            from.display()
+        ))),
+    })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a small file replaced whole: written beside itself, flushed and renamed over, and the directory flushed after the rename, so a boot cut short leaves the old record or the new one, also on a disk with no journal.
@@ -5951,6 +5997,32 @@ mod tests {
                 found.display()
             );
         }
+    }
+
+    // TEST_SCENARIO: the record in the share is a presence and nothing more: one that is there says the disk has held a home, whatever it holds, since an older runner wrote a digest into it, and one that is absent is a first boot. A share the record cannot be read from is neither, so the boot stops rather than seed a fresh home over the one that may be there.
+    #[test]
+    fn the_seeded_record_is_read_by_presence_and_a_broken_share_stops_the_boot() {
+        let dir = TempDir::new("seeded-record");
+        let marker = dir.path().join("seeded");
+        assert!(
+            !disk_held_a_home(&marker).unwrap(),
+            "a share without a record was taken for one that held a home"
+        );
+        fs::write(
+            &marker,
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        )
+        .unwrap();
+        assert!(
+            disk_held_a_home(&marker).unwrap(),
+            "a record an older runner wrote a digest into was not read as a disk that held a home"
+        );
+        let not_a_directory = dir.path().join("a-file");
+        fs::write(&not_a_directory, b"").unwrap();
+        assert!(
+            disk_held_a_home(&not_a_directory.join("seeded")).is_err(),
+            "a share the record could not be read from was taken for a first boot"
+        );
     }
 
     // TEST_SCENARIO: smolvm formats a storage disk it cannot mount, which leaves no store, exactly as on a disk that was never seeded. Once the runner has recorded that this disk held a home, a missing store is refused instead of seeded, so the loss fails the boot rather than bringing the agent up on an empty home that looks healthy. A disk the runner has never seen a home on is still seeded, and a store that exists is mounted either way.

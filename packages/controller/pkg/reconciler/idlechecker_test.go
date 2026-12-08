@@ -199,6 +199,43 @@ func TestIdleChecker_ABootThatTurnsReadyDuringTheSweepKeepsItsMachineAwake(t *te
 	assert.Equal(t, int32(1), ssReplicas(t, client, "booting-agent"), "a boot that turned ready while the sweep was checking it keeps its machine")
 }
 
+// TEST_SCENARIO: A pair reads at zero with its hibernation not yet published, so the sweep's own reading would switch the boot hold off. A wake brings the pair back up while the sweep is on other agents, the machine turns ready and restarts the idle clock, and the sweep's probe answers idle for the agent it read as asleep. The activity stamp is past the idle timeout again by the time the sweep reaches it, and at zero no boot hold spares a machine on its own, so the pair must be read again under the lock: one whose gateway came up keeps its machine.
+func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsMachine(t *testing.T) {
+	ctx := context.Background()
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	agent := idleAgentCR("waking-pair", staleTime, nil)
+	agent.Status.Conditions = []metav1.Condition{
+		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
+		idleSessionCondition(false, "PodsNotReady", time.Hour),
+	}
+	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-pair", 0))
+	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+		up := int32(1)
+		ss, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-pair", metav1.GetOptions{})
+		require.NoError(t, err)
+		ss.Spec.Replicas = &up
+		_, err = client.AppsV1().StatefulSets("test-agents").Update(ctx, ss, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		woken := &apiv1.Agent{}
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, woken))
+		woken.Status.Conditions = []metav1.Condition{
+			idleReadyCondition(true, "PodReady", 0),
+			idleSessionCondition(true, "AllPodsReady", 0),
+		}
+		raw, err := agentToUnstructured(woken)
+		require.NoError(t, err)
+		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return true, true
+	}
+
+	checker.check(ctx)
+
+	assert.Equal(t, int32(1), ssReplicas(t, client, "waking-pair"), "a pair that woke while the sweep was checking it kept its machine")
+}
+
 // TEST_SCENARIO: Hibernating an agent already scaled to zero leaves it there.
 func TestIdleChecker_HibernatingAZeroedAgentIsIdempotent(t *testing.T) {
 	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
