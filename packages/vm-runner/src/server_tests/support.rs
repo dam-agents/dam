@@ -593,7 +593,6 @@ impl Harness {
 impl Drop for Harness {
     fn drop(&mut self) {
         self.server.forwarder.unpublish_all();
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -833,6 +832,15 @@ pub(super) fn stand_in_vmm() -> std::process::Child {
         .expect("a process to stand in for a VMM")
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the kernel kills a machine's stand-in VMM, and its signal goes where the runtime keeps one it reaped itself, which is the death a boot or a grow reads: the kill is of this test's own child.
+pub(super) fn killed_by_the_kernel(h: &Harness, vmm: &mut std::process::Child) {
+    let pid = i32::try_from(vmm.id()).unwrap();
+    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let ended = vmm.wait().expect("the VMM is waited on");
+    h.fake.keep_signal(pid, ended.signal().unwrap());
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: waits, within `ACTION_DEADLINE`, for the child to end without taking its status, so the reaper's own read is the one that collects it. The wait blocks until the child ends, so it runs off this thread and the deadline bounds it here.
 pub(super) fn wait_ended_without_reaping(pid: i32) {
     let (ended, was_ended) = std::sync::mpsc::channel();
@@ -908,4 +916,11 @@ pub(super) fn counted(cgroup: &Path, kills: u64) {
         format!("low 0\nhigh 0\nmax 4\noom {kills}\noom_kill {kills}\noom_group_kill 0\n"),
     )
     .unwrap();
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a cgroup of a test's own carrying that count, which a real one holds and only root may make: the runner reads it as the cgroup its machines run in.
+pub(super) fn cgroup(name: &str, kills: u64) -> crate::testdir::TempDir {
+    let cgroup = crate::testdir::TempDir::new(name);
+    counted(&cgroup, kills);
+    cgroup
 }

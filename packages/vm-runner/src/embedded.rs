@@ -2285,7 +2285,6 @@ mod tests {
         }
 
         fs::create_dir_all(vm_data_dir("m3")).unwrap();
-        let (_dir, template) = test_template();
         raw_storage_disk("m3", 20, &template).unwrap();
         assert_ne!(
             at(&storage_disk_path("m3"), 0x10000 + 32),
