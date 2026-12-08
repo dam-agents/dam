@@ -179,6 +179,10 @@ export function slackWorkerHarness(
           ...(history.on ? { history: true as const } : {}),
         },
         ...(opts.otherBound ?? []).map((id) => ({ id, teamId: "" })),
+        ...(opts.extraBindings ?? []).map((binding) => ({
+          id: binding.channelId,
+          teamId: "",
+        })),
       ],
     } as never,
     unbindSlackChannel: opts.unbindSlackChannel ?? (async () => {}),

@@ -29,6 +29,7 @@ export interface SlackDmProposalRow {
   revision: string;
   threadTs: string | null;
   bindingCreatedAt: string;
+  linkGeneration: string;
   cardTs: string | null;
   reservedAgentId: string | null;
   change: ChannelAgentProposal | null;
@@ -82,6 +83,7 @@ export interface SlackDmProposalsRepository {
     revision: string;
     threadTs: string | null;
     bindingCreatedAt: string;
+    linkGeneration: string;
     expiresAt: Date;
   }): Promise<MintOutcome>;
   /* UNIT_BOUNDARY_DESCRIPTION: spends the capability and reserves the card, in
@@ -107,8 +109,9 @@ export interface SlackDmProposalsRepository {
   byHandle(handle: string): Promise<SlackDmProposalRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the one winner among a click, a Cancel, an
    * expiry and a replacement. The first click persists its answer; a later click
-   * of the other answer changes nothing; a lease that ran out may be taken again
-   * only to resume the answer already recorded, with a fresh claim token. */
+   * of the other answer, or of the same one, changes nothing — a claim is never
+   * taken over, because only the sweep ends a stranded one, and it ends it by
+   * reporting rather than by running the work again. */
   claim(input: {
     handle: string;
     answer: DmProposalAnswer;
@@ -116,10 +119,9 @@ export interface SlackDmProposalsRepository {
     imId: string;
     slackUserId: string;
     cardTs: string;
-    leaseMs: number;
   }): Promise<SlackDmProposalRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: finishes a claim this token holds; an executor
-   * whose lease was taken over writes nothing. */
+   * whose claim was ended or voided writes nothing. */
   finishClaimed(input: {
     id: string;
     token: string;
@@ -140,6 +142,14 @@ export interface SlackDmProposalsRepository {
   /* UNIT_BOUNDARY_DESCRIPTION: marks the join notice before it is sent, for one
    * successful create. False means it was already marked, so nothing is resent. */
   markNotified(id: string): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: a card that never reached Slack, so nothing can be
+   * clicked and there is no claim token to finish it with. */
+  abandon(id: string, error: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the claims whose own lease ran out while they were
+   * being applied. The sweep ends each one as failed with a report-only outcome
+   * and invalidates its token, so no later click or holder can run the work
+   * again; it never creates, binds or deletes anything. */
+  strandClaims(): Promise<SlackDmProposalRow[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: an edit or a delete of the source message takes
    * back the offer it made, under the same lock as minting, while no click has
    * claimed it. */
@@ -173,6 +183,7 @@ function toRow(row: typeof slackDmProposals.$inferSelect): SlackDmProposalRow {
     revision: row.revision,
     threadTs: row.threadTs,
     bindingCreatedAt: row.bindingCreatedAt,
+    linkGeneration: row.linkGeneration,
     cardTs: row.cardTs,
     reservedAgentId: row.reservedAgentId,
     change: (row.change as ChannelAgentProposal | null) ?? null,
@@ -197,6 +208,12 @@ function opaqueId(): string {
 }
 
 const TERMINAL = ["applied", "failed", "cancelled", "expired"] as const;
+
+/* UNIT_BOUNDARY_DESCRIPTION: how long a claim may stay unfinished before the
+ * retention pass declares it stranded. Long enough that a create and its bind
+ * finish inside it, short enough that a replica that died mid-apply stops
+ * holding its row, and its private text, indefinitely. */
+const CLAIM_LEASE_SECONDS = 600;
 
 // UNIT_BOUNDARY_DESCRIPTION: one row per change asked for in a Slack DM, from the capability that lets the assistant propose it to the outcome of the person's click. It exists because the click arrives long after the turn, on whichever replica the socket landed on: only a conditional update there can make one click win over a Cancel, an expiry or a replacement, and only one transaction can write the binding and the outcome together.
 export function createSlackDmProposalsRepository(
@@ -363,7 +380,7 @@ export function createSlackDmProposalsRepository(
         const updated = await tx
           .update(slackDmProposals)
           .set({
-            decision: sql`coalesce(${slackDmProposals.decision}, ${input.answer})`,
+            decision: input.answer,
             status: "claimed",
             claimToken: opaqueId(),
             claimedAt: sql`clock_timestamp()`,
@@ -373,17 +390,7 @@ export function createSlackDmProposalsRepository(
             and(
               eq(slackDmProposals.handle, input.handle),
               eq(slackDmProposals.kind, "proposal"),
-              or(
-                eq(slackDmProposals.status, "open"),
-                and(
-                  eq(slackDmProposals.status, "claimed"),
-                  sql`${slackDmProposals.claimedAt} < clock_timestamp() - make_interval(secs => ${input.leaseMs / 1000})`,
-                ),
-              ),
-              or(
-                isNull(slackDmProposals.decision),
-                eq(slackDmProposals.decision, input.answer),
-              ),
+              eq(slackDmProposals.status, "open"),
               eq(slackDmProposals.teamId, input.teamId),
               eq(slackDmProposals.imId, input.imId),
               eq(slackDmProposals.slackUserId, input.slackUserId),
@@ -446,6 +453,37 @@ export function createSlackDmProposalsRepository(
       } catch {
         return { ok: false as const, reason: "write-failed" as const };
       }
+    },
+
+    async abandon(id, error) {
+      await db
+        .update(slackDmProposals)
+        .set({ status: "failed", error, updatedAt: sql`clock_timestamp()` })
+        .where(
+          and(eq(slackDmProposals.id, id), eq(slackDmProposals.status, "open")),
+        );
+    },
+
+    async strandClaims() {
+      /* UNIT_BOUNDARY_DESCRIPTION: the lease is the claim's own, counted from the
+       * moment it was taken, so a long create cannot be declared stranded while
+       * it is still running and a replica that died mid-apply ends here. */
+      const stranded = await db
+        .update(slackDmProposals)
+        .set({
+          status: "failed",
+          error: "check",
+          claimToken: null,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(
+          and(
+            eq(slackDmProposals.status, "claimed"),
+            sql`${slackDmProposals.claimedAt} < clock_timestamp() - make_interval(secs => ${CLAIM_LEASE_SECONDS})`,
+          ),
+        )
+        .returning();
+      return stranded.map(toRow);
     },
 
     async markNotified(id) {

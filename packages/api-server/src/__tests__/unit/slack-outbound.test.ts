@@ -108,6 +108,9 @@ const workspace: FakeSlackChannel[] = [
   },
   { id: "C-ALERTS", name: "alerts", botIsMember: true, members: [OWNER_SLACK] },
   { id: "C-STAFF", name: "staff", botIsMember: false },
+  /* UNIT_BOUNDARY_DESCRIPTION: Slack answered a channel but not whether the bot
+   * is in it, which the shared adapter reports as unknown. */
+  { id: "C-SILENT", name: "silent", botIsMember: false, memberKnown: false },
 ];
 
 describe("slack outbound — cross-workspace reach", () => {
@@ -819,6 +822,17 @@ describe("slack outbound — one approved post outside the bound conversations (
       error: expect.stringContaining("invite it to the channel first"),
     });
     expect(notMember).not.toHaveProperty("outside");
+    /* UNIT_BOUNDARY_DESCRIPTION: an unknown membership is not evidence the bot
+     * is there either, so it is refused exactly as a known absence is, and no
+     * approval is offered for a post that could not be made. */
+    const unknown = await h.post("release is out", {
+      byAgent: true,
+      conversationId: "C-SILENT",
+    });
+    expect(unknown).toMatchObject({
+      error: expect.stringContaining("invite it to the channel first"),
+    });
+    expect(unknown).not.toHaveProperty("outside");
     expect(h.gw.readOutbound()).toHaveLength(0);
   });
 

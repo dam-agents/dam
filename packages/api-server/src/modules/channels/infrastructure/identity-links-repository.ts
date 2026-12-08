@@ -1,9 +1,28 @@
 import type { Db, DbTx } from "db";
 import { identityLinks, eq, and, asc, sql, slackDmBridges } from "db";
+import { createHash } from "node:crypto";
 import { securityLog } from "../../../core/security-log.js";
 import { lockSlackDm } from "./slack-dm-bridges-repository.js";
 
 export type IdentityLinkSource = "oauth" | "email";
+
+/* UNIT_BOUNDARY_DESCRIPTION: which identity link a decision was taken under, as
+ * a digest of the row that proves it. The person and the workspace are read
+ * from that row, so a reassignment to another account differs; a link removed and
+ * made again differs by the time it was made. A caller that stored one compares
+ * it against the row it reads under its own lock, and a card drawn under the old
+ * one cannot commit. */
+export function identityLinkGeneration(row: {
+  keycloakSub: string;
+  teamId: string | null;
+  createdAt: Date;
+}): string {
+  return createHash("sha256")
+    .update(
+      `${row.keycloakSub}|${row.teamId ?? ""}|${row.createdAt.toISOString()}`,
+    )
+    .digest("hex");
+}
 
 export interface IdentityLink {
   provider: string;

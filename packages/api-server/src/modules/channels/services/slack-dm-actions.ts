@@ -34,13 +34,10 @@ const OFFER_TTL_MS = 10 * 60 * 1000;
 const CARD_WINDOW_MS = 10 * 60 * 1000;
 const CARDS_PER_WINDOW = 3;
 
-/* UNIT_BOUNDARY_DESCRIPTION: how long a claim may sit before another delivery of
- * a click may continue it. Taking it again resumes the recorded answer only. */
-const CLAIM_LEASE_MS = 2 * 60 * 1000;
-
 export type DmActionRefusal =
   | "off"
   | "not-assistant"
+  | "proof"
   | "link"
   | "binding"
   | "bridge-closed"
@@ -57,6 +54,7 @@ export type DmAuthorization = {
     imId: string;
     slackUserId: string;
     bindingCreatedAt: string;
+    linkGeneration: string;
     sourceTs: string;
     revision: string;
     threadTs: string | null;
@@ -73,13 +71,24 @@ export interface SlackDmActionsPorts {
   /* UNIT_BOUNDARY_DESCRIPTION: the provisioning record, never a name, says
    * which Agent is the owner's assistant. */
   assistantOf: (ownerSub: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Bridge's own fresh proof that this Slack
+   * person is this account in this workspace: their verified mailbox finds
+   * exactly that ordinary member of a trusted install. A stored link row says
+   * nothing about who controls the account, so this answer is required at
+   * proposal and again at the click. */
+  ownsSlackAccount: (
+    ownerSub: string,
+    teamId: string,
+    slackUserId: string,
+  ) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: the one link row of this person in this
-   * workspace, as it stands now. */
+   * workspace, as it stands now, as a generation that changes when the link is
+   * removed, remade or reassigned. */
   linkOf: (
     ownerSub: string,
     teamId: string,
     slackUserId: string,
-  ) => Promise<{ exact: boolean } | null>;
+  ) => Promise<{ generation: string } | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the assistant's binding to this DM and its
    * generation, only while it is live and not post-only. */
   bindingOf: (
@@ -100,7 +109,9 @@ export interface SlackDmActionsPorts {
    * compares. */
   planOf: (ownerSub: string) => Promise<DmCreatePlan | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: creates the reserved Agent with exactly the
-   * stored plan, or resumes the one an earlier attempt began. */
+   * stored plan and answers whether it persisted that plan. An Agent that
+   * already exists, one persisted differently and one whose create ended
+   * uncertainly are all answered as not created, so nothing is bound. */
   createAgent: (input: {
     ownerSub: string;
     agentId: string;
@@ -113,12 +124,14 @@ export interface SlackDmActionsPorts {
    * re-checked on that same transaction. */
   commitApplied: (input: {
     ownerSub: string;
-    agentId: string;
+    assistantAgentId: string;
+    destinationAgentId: string;
     teamId: string;
     channelId: string;
     proposalId: string;
     claimToken: string;
     bindingCreatedAt: string;
+    linkGeneration: string;
     slackUserId: string;
     imId: string;
   }) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -183,6 +196,11 @@ export interface SlackDmActions {
     sourceTs: string;
   }): Promise<void>;
   expireTurn(capability: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: what the leader ends without a click: a card whose
+   * offer ran out becomes an ended offer, and a claim stranded mid-apply becomes
+   * a report-only outcome with its page, its token invalidated. It never creates,
+   * binds or deletes anything, and it runs only while the broker is wired. */
+  sweep(): Promise<void>;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: what the card says when nothing was applied, in
@@ -291,7 +309,14 @@ export function createSlackDmActions(
     const link = await ports
       .linkOf(input.ownerSub, input.teamId, input.slackUserId)
       .catch(() => null);
-    if (!link?.exact) return { ok: false, reason: "link" };
+    if (!link || link.generation !== input.linkGeneration)
+      return { ok: false, reason: "link" };
+    if (
+      !(await ports
+        .ownsSlackAccount(input.ownerSub, input.teamId, input.slackUserId)
+        .catch(() => false))
+    )
+      return { ok: false, reason: "proof" };
     const binding = await ports
       .bindingOf(input.agentId, input.teamId, input.imId)
       .catch(() => null);
@@ -403,7 +428,12 @@ export function createSlackDmActions(
     });
     if (!done) return;
     await redraw(row, {
-      answer: reason === "not-connected" ? "not-connected" : "failed",
+      answer:
+        reason === "not-connected"
+          ? "not-connected"
+          : reason === "check"
+            ? "check"
+            : "failed",
       name: row.change?.name ?? "",
       channelName: row.change?.channelName ?? "",
       reason: FAILURE_COPY[reason] ?? null,
@@ -466,6 +496,7 @@ export function createSlackDmActions(
       imId: row.imId,
       slackUserId: row.slackUserId,
       bindingCreatedAt: row.bindingCreatedAt,
+      linkGeneration: row.linkGeneration,
       sourceTs: row.sourceTs,
       revision: row.revision,
       threadTs: row.threadTs,
@@ -496,26 +527,61 @@ export function createSlackDmActions(
         purpose: change.purpose,
         plan,
       })
-      .catch(() => ({ ok: false as const, reason: "create-failed" }));
+      .catch(() => ({ ok: false as const, reason: "uncertain" }));
     if (!created.ok) {
-      await finished(row, token, "create-failed");
+      /* UNIT_BOUNDARY_DESCRIPTION: an Agent that exists already, one that was
+       * persisted with something other than the plan, or a create that ended
+       * without saying whether it persisted, is left to the web app: binding it
+       * could share access the card never described, and no attempt here can tell
+       * how far that create got. Nothing is deleted and nothing is retried. */
+      await finished(row, token, "check");
+      return;
+    }
+    /* UNIT_BOUNDARY_DESCRIPTION: the audience is read again now that the create
+     * has taken its time, so a channel that became externally shared meanwhile
+     * is not connected. */
+    const stillAllowed = await approve({
+      ownerSub: row.ownerSub,
+      agentId: row.agentId,
+      teamId: row.teamId,
+      imId: row.imId,
+      slackUserId: row.slackUserId,
+      bindingCreatedAt: row.bindingCreatedAt,
+      linkGeneration: row.linkGeneration,
+      sourceTs: row.sourceTs,
+      revision: row.revision,
+      threadTs: row.threadTs,
+      channelId: change.channelId,
+    });
+    if (!stillAllowed.ok) {
+      await finished(
+        row,
+        token,
+        stillAllowed.reason === "channel"
+          ? "channel-changed"
+          : stillAllowed.reason === "source"
+            ? "source-changed"
+            : "not-connected",
+      );
       return;
     }
     const committed = await ports
       .commitApplied({
         ownerSub: row.ownerSub,
-        agentId: row.reservedAgentId,
+        assistantAgentId: row.agentId,
+        destinationAgentId: row.reservedAgentId,
         teamId: row.teamId,
         channelId: change.channelId,
         proposalId: row.id,
         claimToken: token,
         bindingCreatedAt: row.bindingCreatedAt,
+        linkGeneration: row.linkGeneration,
         slackUserId: row.slackUserId,
         imId: row.imId,
       })
       .catch(() => ({ ok: false as const, reason: "write-failed" }));
     if (!committed.ok) {
-      /* UNIT_BOUNDARY_DESCRIPTION: the agent exists and nothing is connected, so
+      /* UNIT_BOUNDARY_DESCRIPTION: the Agent exists and nothing is connected, so
        * the person is told exactly that and where to finish it. Nothing is
        * deleted and nothing is retried behind their back. */
       await finished(row, token, "not-connected");
@@ -579,7 +645,13 @@ export function createSlackDmActions(
       const link = await ports
         .linkOf(input.ownerSub, input.teamId, input.slackUserId)
         .catch(() => null);
-      if (!link?.exact) return null;
+      if (!link) return null;
+      if (
+        !(await ports
+          .ownsSlackAccount(input.ownerSub, input.teamId, input.slackUserId)
+          .catch(() => false))
+      )
+        return null;
       const binding = await ports
         .bindingOf(input.agentId, input.teamId, input.imId)
         .catch(() => null);
@@ -588,6 +660,7 @@ export function createSlackDmActions(
         .mintCapability({
           ...input,
           bindingCreatedAt: binding.createdAt,
+          linkGeneration: link.generation,
           expiresAt: new Date(Date.now() + OFFER_TTL_MS),
         })
         .catch(() => null);
@@ -645,6 +718,7 @@ export function createSlackDmActions(
         imId: row.imId,
         slackUserId: row.slackUserId,
         bindingCreatedAt: row.bindingCreatedAt,
+        linkGeneration: row.linkGeneration,
         sourceTs: row.sourceTs,
         revision: row.revision,
         threadTs: row.threadTs,
@@ -722,12 +796,7 @@ export function createSlackDmActions(
         posted = null;
       }
       if (!posted) {
-        await ports.proposals.finishClaimed({
-          id: consumed.row.id,
-          token: "",
-          status: "failed",
-          error: "card-post-failed",
-        });
+        await ports.proposals.abandon(consumed.row.id, "card-post-failed");
         return {
           ok: false,
           error:
@@ -780,7 +849,6 @@ export function createSlackDmActions(
         imId: input.imId,
         slackUserId: input.slackUserId,
         cardTs: input.cardTs,
-        leaseMs: CLAIM_LEASE_MS,
       });
       if (!claimed?.claimToken) return "done";
       await execute(claimed, claimed.claimToken);
@@ -801,6 +869,20 @@ export function createSlackDmActions(
 
     async expireTurn(capability) {
       await ports.proposals.expireTurn(capability);
+    },
+
+    async sweep() {
+      await ports.proposals.expireStale().catch(() => 0);
+      for (const stranded of await ports.proposals
+        .strandClaims()
+        .catch(() => [] as SlackDmProposalRow[]))
+        await redraw(stranded, {
+          answer: "check",
+          name: stranded.change?.name ?? "",
+          channelName: stranded.change?.channelName ?? "",
+          reason: null,
+          agentId: stranded.reservedAgentId,
+        });
     },
   };
 }

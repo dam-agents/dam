@@ -9,8 +9,12 @@ import {
   type ChannelRpcRequest,
 } from "../../modules/channels/services/channel-manager.js";
 import { createBusRpc } from "../../core/bus-rpc.js";
+import { ChannelType } from "api-server-api";
 import {
   channelAgentProposalOutcomeCard,
+  channelJoinNotice,
+  dmCreatePlanOf,
+  persistedMatchesPlan,
   DM_PROPOSAL_CANCEL_ACTION,
   DM_PROPOSAL_CONFIRM_ACTION,
   DM_PROPOSAL_METADATA,
@@ -50,6 +54,7 @@ function plan(overrides: Partial<DmCreatePlan> = {}): DmCreatePlan {
     model: "sonnet-5",
     settings: null,
     providerConnectionId: "conn-provider",
+    connectionIds: ["conn-provider"],
     runsOn: "claude-code sonnet-5",
     ...overrides,
   };
@@ -169,6 +174,7 @@ function memoryProposals(): SlackDmProposalsRepository & {
       if (
         !row ||
         row.kind !== "proposal" ||
+        row.status !== "open" ||
         row.teamId !== input.teamId ||
         row.imId !== input.imId ||
         row.slackUserId !== input.slackUserId ||
@@ -176,13 +182,7 @@ function memoryProposals(): SlackDmProposalsRepository & {
         row.expiresAt <= new Date()
       )
         return null;
-      const stale =
-        row.status === "claimed" &&
-        row.claimedAt !== null &&
-        row.claimedAt.getTime() < Date.now() - input.leaseMs;
-      if (row.status !== "open" && !stale) return null;
-      if (row.decision !== null && row.decision !== input.answer) return null;
-      row.decision = row.decision ?? input.answer;
+      row.decision = input.answer;
       row.status = "claimed";
       row.claimToken = token();
       row.claimedAt = new Date();
@@ -204,6 +204,29 @@ function memoryProposals(): SlackDmProposalsRepository & {
       await write({} as never);
       row.status = "applied";
       return { ok: true };
+    },
+    async abandon(id, error) {
+      const row = rows.get(id);
+      if (row && row.status === "open") {
+        row.status = "failed";
+        row.error = error;
+      }
+    },
+    async strandClaims() {
+      /* UNIT_BOUNDARY_DESCRIPTION: the lease counts from the claim, as the SQL
+       * does, so a long create is not declared stranded while it still runs. */
+      const stranded = [...rows.values()].filter(
+        (row) =>
+          row.status === "claimed" &&
+          row.claimedAt !== null &&
+          row.claimedAt.getTime() < Date.now() - 11 * 60 * 1000,
+      );
+      for (const row of stranded) {
+        row.status = "failed";
+        row.error = "check";
+        row.claimToken = null;
+      }
+      return stranded.map((row) => ({ ...row }));
     },
     async markNotified(id) {
       const row = rows.get(id);
@@ -281,12 +304,15 @@ interface World {
   h: ReturnType<typeof slackWorkerHarness>;
   state: {
     on: boolean;
+    owns: boolean;
     exactLink: boolean;
     bridgeClosed: boolean;
     terms: boolean;
     bindingAt: string | null;
     plan: DmCreatePlan | null;
     commit: { ok: true } | { ok: false; reason: string };
+    linkGeneration: string;
+    create?: "exists" | "mismatch" | "uncertain";
   };
   proposals: ReturnType<typeof memoryProposals>;
   created: {
@@ -297,9 +323,18 @@ interface World {
   }[];
   bound: { agentId: string; channelId: string; teamId: string }[];
   notices: { agentId: string; channelId: string; slackUserId: string }[];
+  commits: { assistantAgentId: string; destinationAgentId: string }[];
   turns: { agentId: string; text: string }[];
   schedules: string[];
   agentNames: Record<string, string>;
+  channel: {
+    id: string;
+    name: string;
+    botIsMember: boolean;
+    members: string[];
+    isShared: boolean | null;
+    isArchived: boolean | null;
+  };
   extraBindings: { instanceName: string; channelId: string }[];
   ports: Omit<SlackDmActionsPorts, "gateway">;
   workspaceFiles: ReturnType<typeof recordingWorkspaceFiles>;
@@ -337,6 +372,7 @@ function dmWorld(
       isShared: boolean | null;
       isArchived: boolean | null;
     }>;
+    owns?: boolean;
     exactLink?: boolean;
     bindingAt?: string | null;
     planAtPropose?: DmCreatePlan | null;
@@ -349,17 +385,22 @@ function dmWorld(
 ): World {
   const state = {
     on: opts.on ?? true,
+    owns: opts.owns ?? true,
     exactLink: opts.exactLink ?? true,
     bridgeClosed: opts.bridgeClosed ?? false,
     terms: opts.terms ?? true,
     bindingAt: opts.bindingAt === undefined ? BINDING_AT : opts.bindingAt,
     plan: opts.planAtPropose ?? plan(),
     commit: opts.commit ?? ({ ok: true } as const),
+    linkGeneration: "generation-1",
+    create: undefined as "exists" | "mismatch" | "uncertain" | undefined,
   };
   const proposals = memoryProposals();
   const created: World["created"] = [];
   const bound: World["bound"] = [];
   const notices: World["notices"] = [];
+  const commits: { assistantAgentId: string; destinationAgentId: string }[] =
+    [];
   const turns: World["turns"] = [];
   const schedules: string[] = [];
   const agentNames: Record<string, string> = { [ASSISTANT]: "Dammy" };
@@ -381,43 +422,87 @@ function dmWorld(
     isOn: async () => state.on,
     assistantOf: async () =>
       opts.assistant === undefined ? ASSISTANT : opts.assistant,
-    linkOf: async () => ({ exact: state.exactLink }),
+    ownsSlackAccount: async () => state.owns,
+    linkOf: async () =>
+      state.exactLink ? { generation: state.linkGeneration } : null,
     bindingOf: async () =>
       state.bindingAt === null ? null : { createdAt: state.bindingAt },
     bridgeClosed: async () => state.bridgeClosed,
     termsAccepted: async () => state.terms,
     planOf: async () => state.plan,
     createAgent: async ({ agentId, name, purpose, plan: applied }) => {
-      if (!created.some((agent) => agent.agentId === agentId))
-        created.push({ agentId, name, purpose, plan: applied });
+      if (state.create) return { ok: false as const, reason: state.create };
+      created.push({ agentId, name, purpose, plan: applied });
       agentNames[agentId] = name;
       return { ok: true as const };
     },
     commitApplied: async ({
-      agentId,
+      assistantAgentId,
+      destinationAgentId,
       channelId,
       teamId,
       proposalId,
       claimToken,
-    }) =>
-      proposals
-        .commitApplied({
-          id: proposalId,
-          token: claimToken,
-          verify: async () => state.commit.ok || false,
-          write: async () => {
-            if (!state.commit.ok) throw new Error("refused");
-            bound.push({ agentId, channelId, teamId });
-          },
-        })
-        .then((outcome) =>
-          outcome.ok
-            ? { ok: true as const }
-            : { ok: false as const, reason: outcome.reason },
-        ),
+    }) => {
+      commits.push({ assistantAgentId, destinationAgentId });
+      const outcome = await proposals.commitApplied({
+        id: proposalId,
+        token: claimToken,
+        /* UNIT_BOUNDARY_DESCRIPTION: the production proof, in the transaction's
+         * own shape: the link generation the card stored must still be the live
+         * one, so an unlink or reassignment during the create aborts the bind. */
+        verify: async () =>
+          state.commit.ok &&
+          proposals.rows.get(proposalId)?.linkGeneration ===
+            state.linkGeneration,
+        write: async () => {
+          if (!state.commit.ok) throw new Error("refused");
+          bound.push({ agentId: destinationAgentId, channelId, teamId });
+          /* UNIT_BOUNDARY_DESCRIPTION: the binding the transaction wrote, so the
+           * registry the worker routes with knows the Agent is in the channel. */
+          if (
+            !extraBindings.some(
+              (binding) =>
+                binding.instanceName === destinationAgentId &&
+                binding.channelId === channelId,
+            )
+          )
+            extraBindings.push({
+              instanceName: destinationAgentId,
+              channelId,
+            });
+        },
+      });
+      return outcome.ok
+        ? { ok: true as const }
+        : { ok: false as const, reason: outcome.reason };
+    },
+    /* UNIT_BOUNDARY_DESCRIPTION: the production call shape — the notice as a card
+     * with unfurling off, posted through the worker's own post path — so a spec
+     * reads what Slack would actually receive. */
     announceJoin: async ({ agentId, channelId, slackUserId }) => {
       notices.push({ agentId, channelId, slackUserId });
-      return { ok: true as const };
+      const notice = channelJoinNotice({
+        agentName: agentNames[agentId] ?? agentId,
+        ownerSlackUserId: slackUserId,
+        isDefault: true,
+        defaultAgentName: null,
+        brand: { name: "DAM", short: "dam" },
+      });
+      const posted = await world.leader.postMessage(
+        agentId,
+        ChannelType.Slack,
+        notice.text,
+        {
+          conversationId: channelId,
+          card: { text: notice.text, blocks: notice.blocks },
+          unfurlLinks: false,
+          unfurlMedia: false,
+        },
+      );
+      return "error" in posted
+        ? { ok: false as const, reason: "post-failed" }
+        : { ok: true as const };
     },
     workspaceName: async () => "Acme",
     connectionsUrl: "http://ui/connections",
@@ -484,9 +569,11 @@ function dmWorld(
     created,
     bound,
     notices,
+    commits,
     turns,
     schedules,
     agentNames,
+    channel,
     extraBindings,
     ports,
     workspaceFiles,
@@ -714,6 +801,128 @@ describe("the rollout switch", () => {
   });
 });
 
+describe("who may propose, and who may confirm", () => {
+  /**
+   * TEST_SCENARIO: 🔴1 — an exact link row is not proof of the person: without
+   * the Bridge's fresh mailbox proof no card is drawn at proposal, and a card
+   * already drawn redeems nothing.
+   */
+  it("needs the fresh proof of the account, not just a link row", async () => {
+    const proposing = dmWorld({ owns: false });
+    await proposing.connect();
+    await dm(proposing);
+    expect(capabilityOf(proposing.h)).toBeNull();
+    expect(proposing.proposals.rows.size).toBe(0);
+    expect(proposing.cards()).toEqual([]);
+
+    const clicking = dmWorld();
+    const p = await proposed(clicking);
+    clicking.state.owns = false;
+    await p.click("confirm");
+    await quiet();
+    expect(clicking.created).toEqual([]);
+    expect(clicking.bound).toEqual([]);
+    expect(p.row.error).toBe("revoked");
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴1 — the same person and workspace is not enough: the link's
+   * generation is what a relink or a reassignment moves, so a card drawn under
+   * another one redeems nothing.
+   */
+  it("redeems nothing under a link generation the card did not store", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    w.state.linkGeneration = "generation-2";
+    await p.click("confirm");
+    await quiet();
+    expect(p.row.change!.plan).toBeTruthy();
+    expect(w.created).toEqual([]);
+    expect(w.bound).toEqual([]);
+    expect(p.row.error).toBe("revoked");
+  });
+});
+
+describe("the plan the card promises", () => {
+  /**
+   * TEST_SCENARIO: 🔴4 — a named profile keeps its settings on the profile, so the
+   * plan takes them from there rather than from the pair (which carries none),
+   * and the grants and settings it names are in the fingerprint the click checks.
+   */
+  it("snapshots the profile's own settings and the Connections it grants", () => {
+    const named = dmCreatePlanOf({
+      profile: { id: "profile-1", settings: { toolApproval: "ask" } },
+      pair: { harness: "claude-code", model: "sonnet-5" },
+      connectionId: "conn-provider",
+    });
+    expect(named).toEqual({
+      profileId: "profile-1",
+      harness: "claude-code",
+      model: "sonnet-5",
+      settings: { toolApproval: "ask" },
+      providerConnectionId: "conn-provider",
+      connectionIds: ["conn-provider"],
+      runsOn: "claude-code sonnet-5",
+    });
+    expect(
+      dmCreatePlanOf({
+        profile: null,
+        pair: {
+          harness: "claude-code",
+          model: "sonnet-5",
+          settings: { toolApproval: "allow" },
+        },
+        connectionId: "conn-provider",
+      }).settings,
+    ).toEqual({ toolApproval: "allow" });
+    expect(
+      planFingerprint({ ...named, settings: { toolApproval: "allow" } }),
+    ).not.toBe(planFingerprint(named));
+    expect(
+      planFingerprint({
+        ...named,
+        connectionIds: ["conn-provider", "conn-more"],
+      }),
+    ).not.toBe(planFingerprint(named));
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴4 — what the create persisted is verified before anything is
+   * shared: a leftover Agent granted more, a create that lost its model or its
+   * settings, and one granted fewer Connections all read as a mismatch.
+   */
+  it("verifies what the create persisted against the plan", () => {
+    const wanted = plan({
+      settings: { toolApproval: "ask" },
+      connectionIds: ["conn-provider"],
+    });
+    const persisted = {
+      plan: wanted,
+      harness: "claude-code",
+      model: "sonnet-5",
+      settings: { toolApproval: "ask" as string },
+      grantedConnectionIds: ["conn-provider", "conn-platform-self"],
+    };
+    expect(persistedMatchesPlan(persisted)).toBe(true);
+    expect(
+      persistedMatchesPlan({
+        ...persisted,
+        grantedConnectionIds: ["conn-platform-self"],
+      }),
+    ).toBe(false);
+    expect(persistedMatchesPlan({ ...persisted, model: "opus-5" })).toBe(false);
+    expect(
+      persistedMatchesPlan({
+        ...persisted,
+        settings: { toolApproval: "allow" },
+      }),
+    ).toBe(false);
+    expect(persistedMatchesPlan({ ...persisted, harness: "gemini-cli" })).toBe(
+      false,
+    );
+  });
+});
+
 describe("the assistant's tool, over the channel manager", () => {
   /**
    * TEST_SCENARIO: 🔴1 — the MCP tool's call reaches the worker through the
@@ -798,7 +1007,6 @@ describe("the assistant's tool, over the channel manager", () => {
     expect(p.row.status).toBe("applied");
     expect(p.row.notified).toBe(true);
 
-    w.extraBindings.push({ instanceName: reserved, channelId: CHANNEL });
     await w.h.gw.fireMention({
       user: OWNER,
       channel: CHANNEL,
@@ -1334,6 +1542,115 @@ describe("the click is the authority", () => {
   });
 
   /**
+   * TEST_SCENARIO: 🔴2 — the assistant whose DM it is and the Agent being created
+   * are two identities: the commit checks the source binding of the first and
+   * writes the destination binding of the second.
+   */
+  it("keeps the assistant and the new agent distinct through the commit", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    const reserved = p.row.reservedAgentId!;
+    await p.click("confirm");
+    await quiet();
+    expect(w.commits).toEqual([
+      { assistantAgentId: ASSISTANT, destinationAgentId: reserved },
+    ]);
+    expect(w.bound).toEqual([
+      { agentId: reserved, channelId: CHANNEL, teamId: "" },
+    ]);
+    expect(w.bound.some((row) => row.agentId === ASSISTANT)).toBe(false);
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴2 — a channel that became externally shared while the create
+   * ran is not connected: the audience is read again before the commit.
+   */
+  it("rechecks the audience before connecting", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    w.state.plan = w.state.plan;
+    const original = w.ports.createAgent;
+    w.ports.createAgent = async (input) => {
+      w.channel.isShared = true;
+      return original(input);
+    };
+    await p.click("confirm");
+    await quiet();
+    expect(w.created).toHaveLength(1);
+    expect(w.bound).toEqual([]);
+    expect(w.commits).toEqual([]);
+    expect(p.row.error).toBe("channel-changed");
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴4 — a leftover reserved Agent, or one whose configuration is
+   * not the plan, stops with the web link; it is never bound.
+   */
+  it("stops on a leftover or changed agent and links the web app", async () => {
+    for (const reason of ["exists", "mismatch", "uncertain"] as const) {
+      const w = dmWorld();
+      const p = await proposed(w);
+      w.state.create = reason;
+      await p.click("confirm");
+      await quiet();
+      expect(w.created).toEqual([]);
+      expect(w.bound).toEqual([]);
+      expect(p.row.error).toBe("check");
+      const update = w.h.gw.readUpdates().at(-1)!;
+      expect(update.text).toContain("check the agent in the web app");
+      expect(update.text).toContain(
+        `http://ui/sandboxes/${p.row.reservedAgentId}/channels`,
+      );
+    }
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴1 — the link row is the generation the card was drawn under,
+   * and it is compared on the commitment's own transaction, not only at the
+   * click: an unlink or reassignment during the create leaves the Agent created
+   * and nothing connected.
+   */
+  it("aborts the bind when the link's generation moved during the create", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    const original = w.ports.createAgent;
+    w.ports.createAgent = async (input) => {
+      const answer = await original(input);
+      w.state.linkGeneration = "generation-2";
+      return answer;
+    };
+    await p.click("confirm");
+    await quiet();
+    expect(w.created).toHaveLength(1);
+    expect(w.commits).toEqual([]);
+    expect(w.bound).toEqual([]);
+    expect(p.row.error).toBe("not-connected");
+    expect(w.h.gw.readUpdates().at(-1)!.text).toContain("Created the agent");
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴1 — between the click's last read and the committing
+   * transaction the link can still move, so the transaction compares the stored
+   * generation again and writes nothing when it does not hold.
+   */
+  it("writes nothing when the link moves before the commit lands", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    const commit = w.ports.commitApplied;
+    w.ports.commitApplied = async (input) => {
+      w.state.linkGeneration = "generation-2";
+      return commit(input);
+    };
+    await p.click("confirm");
+    await quiet();
+    expect(w.created).toHaveLength(1);
+    expect(w.commits).toHaveLength(1);
+    expect(w.bound).toEqual([]);
+    expect(p.row.status).toBe("failed");
+    expect(p.row.error).toBe("not-connected");
+  });
+
+  /**
    * TEST_SCENARIO: 🔴7, 🟡9 — a credential in the name or purpose, this
    * platform's own key included, is refused before it is stored or shown, and an
    * over-long value is refused rather than cut.
@@ -1535,6 +1852,101 @@ describe("the click is the authority", () => {
     expect(w.notices).toHaveLength(1);
     expect(JSON.stringify(w.notices)).not.toContain("Triages");
     expect(await w.proposals.markNotified(p.row.id)).toBe(false);
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡5 — a claim stranded mid-apply ends as a report-only outcome
+   * with its page and its token invalidated; the sweep applies nothing.
+   */
+  it("reports a stranded claim and invalidates its token", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    await p.click("cancel");
+    await quiet();
+    /* TEST_SCENARIO: a claim that got as far as an effect and then lost its replica. */
+    p.row.status = "claimed";
+    p.row.decision = "confirm";
+    p.row.claimToken = "old-token";
+    p.row.error = null;
+    p.row.claimedAt = new Date(Date.now() - 20 * 60 * 1000);
+    w.proposals.rows.set(p.row.id, p.row);
+    await w.h.worker.sweepDmActions();
+    await quiet();
+    expect(p.row.status).toBe("failed");
+    expect(p.row.error).toBe("check");
+    expect(p.row.claimToken).toBeNull();
+    expect(w.created).toEqual([]);
+    expect(w.bound).toEqual([]);
+    const update = w.h.gw.readUpdates().at(-1)!;
+    expect(update.text).toContain("check the agent in the web app");
+    expect(update.text).toContain(
+      `http://ui/sandboxes/${p.row.reservedAgentId}/channels`,
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡5 — a card Slack refused leaves its row failed, not claimed
+   * with no token, so the offer cannot be clicked later.
+   */
+  it("fails a card that Slack refused", async () => {
+    const w = dmWorld();
+    await w.connect();
+    w.h.gw.postMessage = async () => {
+      throw new Error("channel_not_found");
+    };
+    w.proposeWith();
+    await dm(w);
+    const row = [...w.proposals.rows.values()].find(
+      (candidate) => candidate.kind === "proposal",
+    )!;
+    expect(row.status).toBe("failed");
+    expect(row.error).toBe("card-post-failed");
+    expect(row.claimToken).toBeNull();
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡6 — what reaches the channel is a card whose name is a plain
+   * text block, with the owner's mention in a block of its own and no unfurling.
+   */
+  it("posts the join notice as a literal card with no unfurls", async () => {
+    const w = dmWorld();
+    w.channel.id = CHANNEL;
+    const p = await proposed(w, { name: "A*b_c <https://x.test|click>" });
+    await p.click("confirm");
+    await quiet();
+    const post = w.h.gw
+      .readRawPosts()
+      .filter((candidate) => candidate.channel === CHANNEL)
+      .at(-1)!;
+    expect(post.unfurlLinks).toBe(false);
+    expect(post.unfurlMedia).toBe(false);
+    /* UNIT_BOUNDARY_DESCRIPTION: the name is one plain-text block exactly as it
+     * was approved, the owner's mention is a block of its own, and the one
+     * formatted line carries platform copy only. */
+    const blocks = (post.blocks ?? []) as unknown as {
+      type: string;
+      text?: { type: string; text: string };
+    }[];
+    expect(
+      blocks.some(
+        (block) =>
+          block.text?.type === "plain_text" &&
+          block.text.text === "A*b_c <https://x.test|click>",
+      ),
+    ).toBe(true);
+    expect(
+      blocks.some(
+        (block) =>
+          block.text?.type === "mrkdwn" &&
+          block.text.text.includes("<@U0OWNER>"),
+      ),
+    ).toBe(true);
+    expect(
+      blocks.some(
+        (block) =>
+          block.text?.type === "mrkdwn" && block.text.text.includes("A*b_c"),
+      ),
+    ).toBe(false);
   });
 
   /**

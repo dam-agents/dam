@@ -163,9 +163,66 @@ export interface DmCreatePlan {
   profileId: string | null;
   harness: string;
   model: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the settings the chosen profile runs on, not the
+   * pair a create happens to carry, so a profile that asks before a tool keeps
+   * that in the plan; the create verifies them before anything is shared. */
   settings: Record<string, string> | null;
   providerConnectionId: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: every Connection the Agent is granted apart from
+   * the platform's own as-self one, which every Agent holds and which gives no
+   * owner access. A leftover Agent granted more than this is not bound. */
+  connectionIds: string[];
   runsOn: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the plan a named profile actually runs on. Its
+ * settings live on the profile, not on the pair a create carries (which carries
+ * none), so reading the pair would promise defaults the Agent never gets; the
+ * owner's own values, when they chose no profile, are the pair's. */
+export function dmCreatePlanOf(chosen: {
+  profile: { id: string; settings: Record<string, string> } | null;
+  pair: {
+    harness: string;
+    model: string;
+    settings?: Record<string, string>;
+  };
+  connectionId: string | null;
+}): DmCreatePlan {
+  const settings = chosen.profile?.settings ?? chosen.pair.settings ?? null;
+  return {
+    profileId: chosen.profile?.id ?? null,
+    harness: chosen.pair.harness,
+    model: chosen.pair.model,
+    settings: settings && Object.keys(settings).length > 0 ? settings : null,
+    providerConnectionId: chosen.connectionId,
+    connectionIds: chosen.connectionId ? [chosen.connectionId] : [],
+    runsOn: [chosen.pair.harness, chosen.pair.model].filter(Boolean).join(" "),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a create persisted exactly the plan the card
+ * promised — the harness, the model, the settings and every granted Connection —
+ * so nothing is shared on an Agent whose configuration is not what the owner
+ * approved. A create that could not save its model or settings still succeeds,
+ * and a leftover Agent may since have been granted more, which is why this is
+ * read back rather than assumed. */
+export function persistedMatchesPlan(input: {
+  plan: DmCreatePlan;
+  harness: string | null | undefined;
+  model: string | null | undefined;
+  settings: Record<string, string> | null | undefined;
+  grantedConnectionIds: readonly string[];
+}): boolean {
+  const settled = (given: Record<string, string> | null | undefined) =>
+    JSON.stringify(Object.entries(given ?? {}).sort());
+  return (
+    input.harness === input.plan.harness &&
+    input.model === input.plan.model &&
+    settled(input.settings) === settled(input.plan.settings) &&
+    input.plan.connectionIds.every((id) =>
+      input.grantedConnectionIds.includes(id),
+    )
+  );
 }
 
 export function planFingerprint(plan: DmCreatePlan | null): string {
@@ -178,6 +235,7 @@ export function planFingerprint(plan: DmCreatePlan | null): string {
         model: plan.model,
         settings: plan.settings,
         providerConnectionId: plan.providerConnectionId,
+        connectionIds: [...plan.connectionIds].sort(),
       }),
     )
     .digest("hex");
@@ -307,7 +365,7 @@ export function channelAgentProposalCard(
  * it; nothing is ever deleted and no outcome claims that nothing was created when
  * an agent may exist. */
 export function channelAgentProposalOutcomeCard(outcome: {
-  answer: DmProposalAnswer | "failed" | "not-connected";
+  answer: DmProposalAnswer | "failed" | "not-connected" | "check";
   name: string;
   channelName: string;
   reason: string | null;
@@ -315,15 +373,17 @@ export function channelAgentProposalOutcomeCard(outcome: {
 }): { text: string; blocks: ChannelBlock[] } {
   const name = `"${outcome.name}"`;
   const channel = `#${outcome.channelName}`;
-  const link = outcome.agentUrl ? ` Connect it: ${outcome.agentUrl}` : "";
+  const link = outcome.agentUrl ? ` Check it: ${outcome.agentUrl}` : "";
   const headline =
     outcome.answer === "confirm"
       ? `Created the agent ${name} and connected it to ${channel}.`
       : outcome.answer === "cancel"
         ? `Cancelled. The agent ${name} was not created and ${channel} is unchanged.`
         : outcome.answer === "not-connected"
-          ? `Created the agent ${name}, but it is not connected to ${channel}.${link}`
-          : `Nothing was created. ${outcome.reason ?? "This offer no longer applies."}`;
+          ? `Created the agent ${name}, but it is not connected to ${channel}. Connect it in the web app.${link}`
+          : outcome.answer === "check"
+            ? `This offer stopped before it finished, so check the agent in the web app: ${name} for ${channel}.${link}`
+            : `Nothing was created. ${outcome.reason ?? "This offer no longer applies."}`;
   return {
     text: literalMrkdwn(headline),
     blocks: [
@@ -337,29 +397,44 @@ export function channelAgentProposalOutcomeCard(outcome: {
 
 /* UNIT_BOUNDARY_DESCRIPTION: what a channel is told when an Agent joins it: the
  * agent's name as the person approved it, a mention of its owner that the
- * platform writes itself, and how to reach it. It carries nothing of the DM's
- * purpose, the name stays literal so it cannot format or mention, and the line
- * about a plain mention is true only when this agent is the conversation's
- * default, which the caller states by id. */
+ * platform writes itself, and how to reach it. The name sits in a `plain_text`
+ * block, so no character of it can become a link, an image, a mention or
+ * formatting; the owner's mention is a block of its own, written from the Slack
+ * id; and the post must be sent without unfurling. It carries nothing of the
+ * DM's purpose, and the line about a plain mention is true only when this agent
+ * is the conversation's default, which the caller states by id. */
 export function channelJoinNotice(args: {
   agentName: string;
   ownerSlackUserId: string;
   isDefault: boolean;
   defaultAgentName: string | null;
   brand: { name: string; short: string };
-}): string {
-  const name = `**${literalMrkdwn(args.agentName)}**`;
-  const connected = `This channel is now connected to ${name}, owned by <@${args.ownerSlackUserId}>. Everyone here can use it.`;
-  if (args.isDefault)
-    return [
-      connected,
-      `Send \`@${literalMrkdwn(args.brand.name)}\` to talk to it.`,
-    ].join("\n\n");
-  const unnamed = args.defaultAgentName
-    ? ` \`@${literalMrkdwn(args.brand.name)}\` with no name goes to ${literalMrkdwn(args.defaultAgentName)}, the default agent here.`
-    : "";
-  return [
-    connected,
-    `Send \`@${literalMrkdwn(args.brand.name)} ${literalMrkdwn(args.agentName)}\` to talk to it.${unnamed}`,
-  ].join("\n\n");
+}): { text: string; blocks: ChannelBlock[] } {
+  const usage = args.isDefault
+    ? `Send \`@${literalMrkdwn(args.brand.name)}\` to talk to it.`
+    : [
+        `Send \`@${literalMrkdwn(args.brand.name)} ${literalMrkdwn(args.agentName)}\` to talk to it.`,
+        args.defaultAgentName
+          ? ` \`@${literalMrkdwn(args.brand.name)}\` with no name goes to ${literalMrkdwn(args.defaultAgentName)}, the default agent here.`
+          : "",
+      ].join("");
+  return {
+    text: literalMrkdwn(
+      [
+        `This channel is now connected to ${args.agentName}, owned by the person tagged below. Everyone here can use it.`,
+        usage,
+      ].join("\n\n"),
+    ),
+    blocks: [
+      { type: "section", text: { type: "plain_text", text: args.agentName } },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `is now connected to this channel, owned by <@${args.ownerSlackUserId}>. Everyone here can use it.`,
+        },
+      },
+      { type: "section", text: { type: "mrkdwn", text: usage } },
+    ],
+  };
 }

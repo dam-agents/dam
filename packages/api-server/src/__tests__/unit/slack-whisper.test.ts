@@ -408,6 +408,29 @@ describe("/dam whisper with no message", () => {
     );
   });
 
+  /**
+   * TEST_SCENARIO: A history read returns this app's own whisper post with its
+   * `bot_id` set, so the bot marker must not make the root unreadable: the reply
+   * still goes to the agent the whisper names, not to the DM's default agent.
+   */
+  it("reads its own whisper root that Slack re-sent with a bot id", async () => {
+    const h = harness({
+      ...team,
+      [DM]: [{ instanceName: SCRIBE, name: "Scribe", isDefault: true }],
+    });
+    const { rootTs } = await openSession(h, "Reviewer");
+    const root = await h.gw.getMessage({
+      channel: DM,
+      ts: rootTs,
+      teamId: "",
+    });
+    h.gw.setMessage(DM, { ...root!, botId: "B-OWN" });
+
+    await h.replyInDm(rootTs, "still about that bug");
+
+    expect(h.prompts.map((p) => p.agent)).toEqual([REVIEWER]);
+  });
+
   it("routes replies in that thread to the agent, though the DM is unbound", async () => {
     const h = harness(team, {
       onPrompt: async (instanceName, worker) => {

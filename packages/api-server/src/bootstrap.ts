@@ -24,7 +24,6 @@ import {
   sidebarAgentOrder,
   slackOwnedThreads as slackOwnedThreadsTable,
   spendLimits,
-  sql as drizzleSql,
   telegramConversations,
   webSearchRules,
 } from "db";
@@ -183,19 +182,22 @@ import {
   greetingOutcome,
 } from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
-import {
-  claimSlackDefaultIfVacantTx,
-  upsertChannelTx,
-} from "./modules/agents/infrastructure/channel-bindings-repository.js";
 import { createSlackDmProposalsRepository } from "./modules/channels/infrastructure/slack-dm-proposals-repository.js";
+import {
+  verifySlackDmCommit,
+  writeSlackDmCommit,
+} from "./modules/channels/infrastructure/slack-dm-commit.js";
 import type { SlackDmActionsPorts } from "./modules/channels/services/slack-dm-actions.js";
 import {
   channelJoinNotice,
+  dmCreatePlanOf,
+  persistedMatchesPlan,
   type DmCreatePlan,
 } from "./modules/channels/domain/slack-dm-actions.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,
+  identityLinkGeneration,
   upsertIdentityLink,
   findExternalLinksByIdentity,
   deleteIdentityLink,
@@ -2233,19 +2235,7 @@ export async function bootstrap() {
     ownerSub: string,
   ): Promise<DmCreatePlan | null> => {
     const chosen = await slackDmChosenDefault(ownerSub).catch(() => null);
-    if (!chosen) return null;
-    const pair = chosen.pair as {
-      model: string;
-      settings?: Record<string, string>;
-    };
-    return {
-      profileId: chosen.profile?.id ?? null,
-      harness: chosen.pair.harness,
-      model: pair.model,
-      settings: pair.settings ?? null,
-      providerConnectionId: chosen.connectionId ?? null,
-      runsOn: [chosen.pair.harness, pair.model].filter(Boolean).join(" "),
-    };
+    return chosen ? dmCreatePlanOf(chosen) : null;
   };
 
   const slackDmActionsPorts: Omit<SlackDmActionsPorts, "gateway"> | null =
@@ -2255,19 +2245,21 @@ export async function bootstrap() {
           proposals: slackDmProposals,
           isOn: slackDmActionsOnFor,
           assistantOf: assistantOfOwner,
+          /* UNIT_BOUNDARY_DESCRIPTION: the Bridge's own fresh proof of who controls
+           * the account, read at proposal and again at the click. */
+          ownsSlackAccount: (ownerSub, teamId, slackUserId) =>
+            slackDm.ownsSlackAccount(ownerSub, { teamId, slackUserId }),
           /* UNIT_BOUNDARY_DESCRIPTION: the one link row of exactly this person in
-           * exactly this workspace, read as it stands: a reassignment leaves the
-           * row naming another account, which no longer matches. */
+           * exactly this workspace, as a generation: its owner, its workspace and
+           * the time it was made, so an unlink, a relink or a reassignment to
+           * another account is a different generation and an older card cannot
+           * commit. */
           linkOf: async (ownerSub, teamId, slackUserId) => {
-            const link = await findIdentityByExternalUser(db)(
-              "slack",
-              slackUserId,
-            );
-            if (!link) return null;
             const rows = await db
               .select({
                 keycloakSub: identityLinks.keycloakSub,
                 teamId: identityLinks.teamId,
+                createdAt: identityLinks.createdAt,
               })
               .from(identityLinks)
               .where(
@@ -2278,9 +2270,9 @@ export async function bootstrap() {
               )
               .limit(1);
             const row = rows[0];
-            return {
-              exact: row?.keycloakSub === ownerSub && row?.teamId === teamId,
-            };
+            if (!row || row.keycloakSub !== ownerSub || row.teamId !== teamId)
+              return null;
+            return { generation: identityLinkGeneration(row) };
           },
           bindingOf: async (agentId, teamId, imId) => {
             const rows = await findSlackBindingsByChannelId(db)(imId);
@@ -2304,15 +2296,14 @@ export async function bootstrap() {
           agentPageUrl: (agentId) =>
             agentPageUrl(config.uiBaseUrl, agentId, "channels"),
           /* UNIT_BOUNDARY_DESCRIPTION: the reserved Agent created with exactly the
-           * stored plan, or the one an earlier attempt began. */
+           * stored plan, its persisted configuration checked before anything is
+           * shared. An Agent that already exists is not reused: a re-click after
+           * a failure stops and hands the owner to the web app, because only
+           * there can they see what that Agent was granted in the meantime. */
           createAgent: async ({ ownerSub, agentId, name, purpose, plan }) => {
+            const existing = await agentsRepo.get(agentId, ownerSub);
+            if (existing) return { ok: false as const, reason: "exists" };
             try {
-              const existing = await agentsRepo.get(agentId, ownerSub);
-              if (existing) {
-                return existing.spec.harness === plan.harness
-                  ? { ok: true as const }
-                  : { ok: false as const, reason: "changed" };
-              }
               const service = harnessAgentsServiceFor(ownerSub, undefined, {
                 newAgentDefault: async () => {
                   const chosen = await slackDmChosenDefault(ownerSub);
@@ -2334,7 +2325,7 @@ export async function bootstrap() {
                     connectionsServiceFor(ownerSub).modelCatalog(),
                 }),
               });
-              const agent = await service.create({
+              await service.create({
                 id: agentId,
                 name,
                 description: purpose,
@@ -2346,109 +2337,88 @@ export async function bootstrap() {
                   : {}),
                 noDefaultProvider: true,
               });
-              return agent.spec.harness === plan.harness
-                ? { ok: true as const }
-                : { ok: false as const, reason: "changed" };
             } catch {
+              /* UNIT_BOUNDARY_DESCRIPTION: the create may have written the Agent
+               * before it failed, so this reports an outcome it cannot vouch for
+               * instead of claiming nothing was made. */
               getLogger().warn({ agentId }, "slack.dm_action.create_failed");
-              return { ok: false as const, reason: "create-failed" };
+              return { ok: false as const, reason: "uncertain" };
             }
+            /* UNIT_BOUNDARY_DESCRIPTION: what the create persisted, read back: a
+             * create that could not save the chat pair it was given logs that and
+             * carries on, so the harness, the model, the settings and every
+             * granted Connection are compared with the plan before the Agent is
+             * shared with a channel. */
+            const [stored, pair] = await Promise.all([
+              agentsRepo.get(agentId, ownerSub).catch(() => null),
+              firePair(agentId, "chat", {}).catch(() => null),
+            ]);
+            if (!stored) return { ok: false as const, reason: "uncertain" };
+            return persistedMatchesPlan({
+              plan,
+              harness: stored.spec.harness,
+              model: pair?.model,
+              settings: pair?.settings,
+              grantedConnectionIds: stored.spec.grantedConnectionIds ?? [],
+            })
+              ? { ok: true as const }
+              : { ok: false as const, reason: "mismatch" };
           },
           /* UNIT_BOUNDARY_DESCRIPTION: the one transaction that writes the
-           * binding and marks the proposal applied, with the row it holds, the
-           * identity link and the IM binding all re-checked on that same
-           * transaction. Anything that moved aborts it and nothing is written. */
+           * binding and marks the proposal applied. It re-checks, on that same
+           * connection and after the lock every writer of this person's identity
+           * takes, the proposal row, the identity link's generation and the
+           * assistant's IM binding: an unlink, a reassignment, a rebind or a
+           * takeover by another click aborts it and nothing is written. The
+           * destination is the reserved Agent, never the assistant. */
           commitApplied: async ({
             ownerSub,
-            agentId,
+            assistantAgentId,
+            destinationAgentId,
             teamId,
             channelId,
             proposalId,
             claimToken,
             bindingCreatedAt,
+            linkGeneration,
             slackUserId,
             imId,
-          }: Parameters<SlackDmActionsPorts["commitApplied"]>[0]) =>
-            slackDmProposals
+          }: Parameters<SlackDmActionsPorts["commitApplied"]>[0]) => {
+            const ref = {
+              ownerSub,
+              assistantAgentId,
+              destinationAgentId,
+              teamId,
+              channelId,
+              imId,
+              slackUserId,
+              bindingCreatedAt,
+              linkGeneration,
+            };
+            return slackDmProposals
               .commitApplied({
                 id: proposalId,
                 token: claimToken,
-                /* UNIT_BOUNDARY_DESCRIPTION: the same two rows the card was drawn
-                 * under, read on the committing transaction: this person's link in
-                 * this workspace, and this agent's binding to this DM with the
-                 * generation it had. Either one having moved aborts the commit. */
-                verify: async (tx) => {
-                  const link = (
-                    await tx
-                      .select({
-                        keycloakSub: identityLinks.keycloakSub,
-                        teamId: identityLinks.teamId,
-                      })
-                      .from(identityLinks)
-                      .where(
-                        and(
-                          eq(identityLinks.provider, "slack"),
-                          eq(identityLinks.externalUserId, slackUserId),
-                        ),
-                      )
-                      .limit(1)
-                  )[0];
-                  if (
-                    !link ||
-                    link.keycloakSub !== ownerSub ||
-                    link.teamId !== teamId
-                  )
-                    return false;
-                  const dmBinding = (
-                    await tx
-                      .select({
-                        config: channels.config,
-                        createdAt: channels.createdAt,
-                      })
-                      .from(channels)
-                      .where(
-                        and(
-                          eq(channels.agentId, agentId),
-                          eq(channels.type, ChannelType.Slack),
-                          drizzleSql`${channels.config}->>'slackChannelId' = ${imId}`,
-                          drizzleSql`coalesce(${channels.config}->>'postOnly', 'false') <> 'true'`,
-                        ),
-                      )
-                      .limit(1)
-                  )[0];
-                  return (
-                    dmBinding?.createdAt.toISOString() === bindingCreatedAt
-                  );
-                },
-                write: async (tx) => {
-                  await upsertChannelTx(tx, ownerSub, agentId, {
-                    type: ChannelType.Slack,
-                    slackChannelId: channelId,
-                    teamId,
-                  });
-                  await claimSlackDefaultIfVacantTx(
-                    tx,
-                    ownerSub,
-                    agentId,
-                    channelId,
-                  );
+                verify: (tx) => verifySlackDmCommit(tx, ref),
+                write: (tx) => writeSlackDmCommit(tx, ref),
+              })
+              .then((outcome) => {
+                if (outcome.ok)
                   /* UNIT_BOUNDARY_DESCRIPTION: the ordinary connect event, so the
                    * projections and live hints a web connect updates follow this
-                   * one too. It is emitted inside the committing transaction and
-                   * so only for a bind that commits. */
+                   * one too. It is published only after the transaction committed,
+                   * so nothing downstream can see a bind that rolled back. */
                   emit({
                     type: EventType.SlackConnected,
-                    agentId,
+                    agentId: destinationAgentId,
                     slackChannelId: channelId,
                     ownerSub,
                   });
-                },
-              })
-              .then((outcome) =>
-                outcome.ok
+                return outcome.ok
                   ? { ok: true as const }
-                  : { ok: false as const, reason: outcome.reason },
-              ),
+                  : { ok: false as const, reason: outcome.reason };
+              });
+          },
           announceJoin: async ({
             ownerSub,
             agentId,
@@ -2466,7 +2436,11 @@ export async function bootstrap() {
                 ? agent.name
                 : ((await agentsRepo.get(named.agentId))?.name ?? null)
               : null;
-            const text = channelJoinNotice({
+            /* UNIT_BOUNDARY_DESCRIPTION: the notice is a card whose name sits in a
+             * plain-text block, and it is sent with unfurling off, so a name the
+             * owner saw as text cannot become a link or a preview in a channel
+             * other people read. */
+            const notice = channelJoinNotice({
               agentName: agent.name,
               ownerSlackUserId: slackUserId,
               isDefault: own?.isDefault === true,
@@ -2474,8 +2448,11 @@ export async function bootstrap() {
               brand: { name: config.brand.name, short: config.brand.short },
             });
             const posted = await channelManager
-              .postMessage(agentId, ChannelType.Slack, text, {
+              .postMessage(agentId, ChannelType.Slack, notice.text, {
                 conversationId: channelId,
+                card: { text: notice.text, blocks: notice.blocks },
+                unfurlLinks: false,
+                unfurlMedia: false,
               })
               .catch(() => ({ error: "post-failed" }) as const);
             if ("error" in posted) {
@@ -2784,22 +2761,28 @@ export async function bootstrap() {
     dmActionsOn: slackDmActionsOnFor,
   });
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a card past its own time ends, and a finished
-   * proposal loses its text and then its row. Nothing here resumes or repairs a
-   * change: only the owner's click applies one. */
-  if (slackDmActionsPorts)
-    await periodicJobs.register("slack-dm-actions-retention", 60_000, () =>
-      slackDmProposals
-        .expireStale()
-        .then(() =>
-          slackDmProposals.purge(
-            new Date(Date.now() - 24 * 60 * 60 * 1000),
-            new Date(Date.now() - 60 * 60 * 1000),
-          ),
-        )
-        .then(() => undefined)
-        .catch(() => undefined),
-    );
+  /* UNIT_BOUNDARY_DESCRIPTION: a card past its own time ends, a claim whose lease
+   * ran out becomes a report-only outcome, and a finished proposal loses its text
+   * and then its row. While the broker is wired the leader also redraws the card
+   * of each claim it ends; pinned off it only writes the same terminal states, so
+   * the private text written earlier still leaves on schedule with no Slack call
+   * and no work applied. */
+  await periodicJobs.register("slack-dm-actions-retention", 60_000, () =>
+    Promise.all([
+      slackDmActionsPorts
+        ? channelManager.slackDmSweep()
+        : slackDmProposals
+            .expireStale()
+            .then(() => slackDmProposals.strandClaims())
+            .then(() => undefined),
+      slackDmProposals.purge(
+        new Date(Date.now() - 24 * 60 * 60 * 1000),
+        new Date(Date.now() - 60 * 60 * 1000),
+      ),
+    ])
+      .then(() => undefined)
+      .catch(() => undefined),
+  );
 
   const resourceAlerts = composeResourceAlerts({
     db,

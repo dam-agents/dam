@@ -338,6 +338,7 @@ import {
   type HeldTurn,
 } from "../domain/thread-supersede.js";
 import {
+  ordinaryRootForBroker,
   whisperRootState,
   type WhisperRootState,
   whisperOpenedReply,
@@ -1242,6 +1243,10 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   resolveConversationLabels(
     refs: SlackConversationRef[],
   ): Promise<SlackLabelledConversation[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: ends an offer past its time and reports a claim
+   * stranded mid-apply on its card, without applying anything. A worker with no
+   * broker does nothing. */
+  sweepDmActions(): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the proposal tool the assistant calls on an
    * eligible DM turn: the input is the closed set the card shows, the
    * capability is the turn's own, and the answer is what the model is told. */
@@ -1502,7 +1507,7 @@ async function resolveTarget(
       error: `conversation ${conversationId} not found — if it is a private channel, the bot must be invited to it first (/invite)`,
     };
   }
-  if (info.isMember === false) {
+  if (!info.isMember) {
     return {
       error: `the bot is not a member of ${conversationId} — invite it to the channel first (/invite)`,
     };
@@ -2160,7 +2165,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return {
         error: `conversation ${conversation.id} not found — if it is a private channel, the bot must be invited to it first (/invite)`,
       };
-    if (lookup.isMember === false)
+    if (!lookup.isMember)
       return {
         error: `the bot is not a member of ${conversation.id} — invite it to the channel first (/invite)`,
       };
@@ -6726,19 +6731,23 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   const whisperRoots = new Map<
     string,
-    { root: WhisperRootState; expiresAt: number }
+    { state: WhisperRootState; ordinary: boolean; expiresAt: number }
   >();
 
-  async function resolveWhisperRoot(
+  /* UNIT_BOUNDARY_DESCRIPTION: one read of a thread's root answers both what
+   * routing needs (the whisper payload, read as it always was) and what the DM
+   * change broker needs (only a person's own plain message in a DM thread), so
+   * the conservative second answer costs no extra Slack call. */
+  async function resolveThreadRoot(
     gw: SlackGateway,
     channel: string,
     threadTs: string,
     teamId: SlackWorkspace,
-  ): Promise<WhisperRootState> {
+  ): Promise<{ state: WhisperRootState; ordinary: boolean }> {
     const key = `${teamId}/${channel}/${threadTs}`;
     const now = Date.now();
     const cached = whisperRoots.get(key);
-    if (cached && cached.expiresAt > now) return cached.root;
+    if (cached && cached.expiresAt > now) return cached;
     if (whisperRoots.size > 5_000) {
       for (const [stale, entry] of whisperRoots) {
         if (entry.expiresAt <= now) whisperRoots.delete(stale);
@@ -6752,12 +6761,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
      * person's own message at its root; a platform post whose payload this
      * release cannot read, or a bot identity Slack did not give, is unknown, and
      * unknown is never trusted. */
-    const state = whisperRootState(root, botUserId);
-    whisperRoots.set(key, {
-      root: state,
+    const found = {
+      state: whisperRootState(root, botUserId),
+      ordinary: ordinaryRootForBroker(root, botUserId),
       expiresAt: now + WHISPER_ROOT_TTL_MS,
-    });
-    return state;
+    };
+    whisperRoots.set(key, found);
+    return found;
   }
 
   async function resolveWhisperSession(
@@ -6766,7 +6776,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     threadTs: string,
     teamId: SlackWorkspace,
   ): Promise<WhisperSession | null> {
-    const root = await resolveWhisperRoot(gw, channel, threadTs, teamId);
+    const root = (await resolveThreadRoot(gw, channel, threadTs, teamId)).state;
     return root.state === "whisper" ? root.session : null;
   }
 
@@ -8717,18 +8727,17 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         await relayWhisperThread(event, whisper, slackUserId);
         return;
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: a thread in the owner's DM is eligible only
-       * when Slack positively shows an ordinary message at its root; a root it
-       * could not read is unknown, and unknown is not evidence of trust. */
-      threadOrdinary =
-        (
-          await resolveWhisperRoot(
-            gateway,
-            event.channel,
-            event.threadTs,
-            event.teamId,
-          )
-        ).state === "ordinary";
+      /* UNIT_BOUNDARY_DESCRIPTION: routing keeps the whisper parse exactly as it
+       * was; the broker's offer needs the stricter reading, where only a
+       * person's own plain root counts. */
+      threadOrdinary = await resolveThreadRoot(
+        gateway,
+        event.channel,
+        event.threadTs,
+        event.teamId,
+      )
+        .then((root) => root.ordinary)
+        .catch(() => false);
     }
     const roster = await resolveRoster(event.channel);
     const clicked = opts.click
@@ -10224,7 +10233,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               const link = await deps
                 .dmActions!.linkOf(owner, teamId, counterpart)
                 .catch(() => null);
-              return link?.exact === true;
+              if (!link) return false;
+              return deps
+                .dmActions!.ownsSlackAccount(owner, teamId, counterpart)
+                .catch(() => false);
             })()
           : false;
       const greeting = assistantDmGreeting({
@@ -10388,6 +10400,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       gateway = null;
     },
 
+    sweepDmActions() {
+      return dmActions ? dmActions.sweep() : Promise.resolve();
+    },
+
     proposeChannelAgent(input) {
       return dmActions
         ? dmActions.propose(input)
@@ -10406,11 +10422,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       const lookup = await gw.getConversationInfo(slackChannelId, teamId);
       return match(lookup)
         .with({ kind: "found" }, (info) =>
-          info.isMember === true
-            ? ("member" as const)
-            : info.isMember === false
-              ? ("known" as const)
-              : ("unknown" as const),
+          info.isMember ? ("member" as const) : ("known" as const),
         )
         .with(
           { kind: "not-found" },

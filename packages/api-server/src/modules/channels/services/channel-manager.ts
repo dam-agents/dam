@@ -183,6 +183,9 @@ export interface ChannelManager {
     purpose: string;
     channelId: string;
   }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
+  /** UNIT_BOUNDARY_DESCRIPTION: ends a DM offer past its time and reports a
+   *  claim stranded mid-apply on its card. It applies nothing. */
+  slackDmSweep(): Promise<void>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the assistant just connected to a person's DM
@@ -665,6 +668,7 @@ const PROCEDURES = {
             error: "Slack is not connected here.",
           }),
   }),
+  slackDmSweep: slackVoid(z.tuple([]), (slack) => slack.sweepDmActions()),
   slackGrantedScopes: procedure({
     args: z.tuple([z.string()]),
     response: z.array(z.string()).nullable(),

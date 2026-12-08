@@ -1,5 +1,5 @@
 {
-  "id": "a69ec2d6-55f8-4dfb-b060-0c0f6144328e",
+  "id": "d0944c73-4cde-4a06-b8e6-7e5937fb7b34",
   "prevId": "22fd3656-d5f7-4bf7-b662-84a723515a97",
   "version": "7",
   "dialect": "postgresql",
@@ -6858,6 +6858,12 @@
         },
         "binding_created_at": {
           "name": "binding_created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "link_generation": {
+          "name": "link_generation",
           "type": "text",
           "primaryKey": false,
           "notNull": true

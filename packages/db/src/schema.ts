@@ -2120,6 +2120,11 @@ export const slackDmProposals = pgTable(
     /* UNIT_BOUNDARY_DESCRIPTION: the IM binding's own creation time, so a
      * rebind leaves an older card unable to redeem. */
     bindingCreatedAt: text("binding_created_at").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: which identity link the request was proven
+     * against, as a digest of the exact row: an unlink, a relink or a
+     * reassignment to another account gives a different generation, so a card
+     * drawn before it cannot commit. */
+    linkGeneration: text("link_generation").notNull(),
     cardTs: text("card_ts"),
     /* UNIT_BOUNDARY_DESCRIPTION: the id reserved for the agent before anything
      * is created, so a resumed create finishes that agent, never a namesake. */

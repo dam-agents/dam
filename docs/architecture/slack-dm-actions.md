@@ -1,6 +1,6 @@
 # Changes asked for in the Slack DM
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 A person can ask their assistant, in their own direct message with the app, to change something of theirs.
 The assistant only proposes: the platform posts the exact change as a card in that DM, and applies it only when the person presses Confirm there.
@@ -55,13 +55,20 @@ The click then re-proves everything the proposal proved and compares the create 
 A Cancel, a later card for the same channel, an expiry, a second delivery and a Create agent all compete for one recorded answer, and exactly one wins.
 
 The platform applies the confirmed change through the same owner-scoped service the web app uses, as the owner.
-It applies the plan the card showed: the profile it came from, the harness, its model and the provider Connection.
-It reserves the new agent's identity before it creates anything, so a second attempt finishes that agent instead of making a namesake.
+It applies the plan the card showed: the profile it came from, the harness, its model, its settings and the Connections it grants.
+It reserves the new agent's identity before it creates anything.
+It then reads back what the create persisted.
+Where the harness, the model, the settings or the Connections differ from the card, nothing is shared and the owner is sent to the web app.
 One transaction writes the channel binding and the outcome together.
-It re-reads the proposal, the identity link and the DM binding there, so a change that moved in between writes nothing.
+It re-reads the proposal there, then the identity link and the assistant's DM binding.
+The link is read as a generation, which an unlink or a reassignment changes, so a change that moved in between writes nothing.
 Nothing this feature creates is ever deleted.
 A change whose agent was created but could not be connected is reported as exactly that, with the link to the agent's page where its owner finishes it.
-A click whose replica stops before it finishes leaves its card as it is, and the next click or the offer's own expiry ends it the same way.
+An agent an earlier attempt may have left behind is never reused or bound.
+Its owner is sent to the web app instead, where they can see what it was granted since.
+A click whose replica stops before it finishes is never run again.
+Once its claim's lease is past, the platform ends it on its card as a report-only outcome with the agent's page.
+It also voids the claim, so no later click or old replica can act.
 
 ## Guarantees
 
@@ -78,6 +85,7 @@ A click whose replica stops before it finishes leaves its card as it is, and the
 - A channel member's words, a whisper, a forwarded message, a file, a quote, a card click and another agent's words change nothing.
 - Only the person's assistant is offered a proposal; another agent in the same DM never is.
 - With the feature off, nothing a person sees or does changes: no card, no capability, no sentence in a turn, and an outstanding card redeems nothing.
+  The platform still ends an expired offer and a claim past its lease, and drops the text they hold on its usual schedule, without contacting Slack and without applying anything.
 
 ### The agent's judgement
 

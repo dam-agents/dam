@@ -35,11 +35,13 @@ export function whisperSessionMetadata(
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: what the root of a thread is, in three states.
- * `whisper` is the platform's own whisper post, read whole. `ordinary` is a
- * person's own message, which is what a request in a DM thread needs. Everything
- * else is `unknown`: no root at all, a bot identity Slack did not give (so a
- * platform post cannot be told from a person's), or a platform post whose
- * payload is not what this release writes. Unknown is never treated as trust.
+ * `whisper` is this app's own whisper post, recognized by its metadata first:
+ * Slack re-sends a history read with `bot_id` set even on the app's own posts,
+ * so a bot marker is no reason to stop looking. `ordinary` is a person's own
+ * message, which is what routing always took a conversation's own reply for.
+ * Everything else is `unknown`: no root at all, a bot identity Slack did not give
+ * (so a platform post cannot be told from a stranger's), or a post whose payload
+ * this release cannot read.
  */
 export type WhisperRootState =
   | { state: "whisper"; session: WhisperSession }
@@ -51,16 +53,36 @@ export function whisperRootState(
   botUserId: string | null,
 ): WhisperRootState {
   if (!root || !botUserId) return { state: "unknown" };
-  /* UNIT_BOUNDARY_DESCRIPTION: a root whose author Slack did not give, or one a
-   * bot posted, cannot be told from a platform post of another install, so it is
-   * unknown and never treated as a person's own message. */
-  if (typeof root.user !== "string" || root.botId !== undefined)
-    return { state: "unknown" };
-  if (root.user !== botUserId) return { state: "ordinary" };
-  if (root.metadata?.eventType !== WHISPER_SESSION_METADATA)
-    return { state: "unknown" };
-  const session = parseWhisperSession(root, botUserId);
-  return session ? { state: "whisper", session } : { state: "unknown" };
+  /* UNIT_BOUNDARY_DESCRIPTION: anything a bot posted is read as this app's own
+   * whisper when its payload says so and is unreadable otherwise; it is never
+   * somebody's ordinary message, whatever the bot marker says. */
+  if (root.botId !== undefined || root.user === botUserId) {
+    const session = parseWhisperSession(root, botUserId);
+    return session ? { state: "whisper", session } : { state: "unknown" };
+  }
+  return typeof root.user === "string"
+    ? { state: "ordinary" }
+    : { state: "unknown" };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a thread's root is positively a person's own
+ * ordinary message, which is the only kind a DM change may be proposed in. The
+ * app's own posts, another bot's posts, a message whose author Slack did not give
+ * and one whose metadata this release cannot read are all refused, because a
+ * conservative reading here costs only an offer.
+ */
+export function ordinaryRootForBroker(
+  root: SlackMessage | null,
+  botUserId: string | null,
+): boolean {
+  return (
+    root !== null &&
+    botUserId !== null &&
+    typeof root.user === "string" &&
+    root.user !== botUserId &&
+    root.botId === undefined &&
+    root.metadata?.eventType !== WHISPER_SESSION_METADATA
+  );
 }
 
 export function parseWhisperSession(

@@ -1,10 +1,11 @@
 -- A channel action asked for in a person's Slack DM needs one durable row per
 -- request, from the capability that lets the assistant propose it to the outcome
 -- of the person's click. One row per source message, ever: a redelivery cannot
--- mint a second capability after the first was spent, and an edit, a rebind or a
--- click on another message leaves the offer unable to redeem. The decision the
--- first click gave is stored here so the one transaction that applies it can
--- re-check the row and the generations it was drawn under.
+-- mint a second capability after the first was spent, and an edit, a rebind, a
+-- relink or a click on another message leaves the offer unable to commit. The
+-- identities the card was drawn under are stored with it, and the decision the
+-- first click gave, so the one transaction that applies the change re-checks
+-- both on its own connection.
 CREATE TABLE "slack_dm_proposals" (
 	"id" text PRIMARY KEY NOT NULL,
 	"handle" text,
@@ -18,6 +19,7 @@ CREATE TABLE "slack_dm_proposals" (
 	"revision" text NOT NULL,
 	"thread_ts" text,
 	"binding_created_at" text NOT NULL,
+	"link_generation" text NOT NULL,
 	"card_ts" text,
 	"reserved_agent_id" text,
 	"change" jsonb,
