@@ -147,7 +147,7 @@ export async function scanPublicGithubArchive(
         maxReadSize: MAX_ARCHIVE_READ_BYTES,
         filter: (entryPath, entry) => {
           if (linked !== null || overLimit !== null) return false;
-          if ("type" in entry && entry.type === "Link") {
+          if (entry.type === "Link") {
             linked = new PublicArchiveLinkError(
               `tarball has a hard link: ${entryPath}`,
             );

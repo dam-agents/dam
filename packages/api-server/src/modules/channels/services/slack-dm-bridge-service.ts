@@ -34,6 +34,7 @@ export type SlackDmFailureCode =
   | "agent-not-found"
   | "linked-to-another-account"
   | "linked-to-another-workspace"
+  | "opted-out"
   | "not-a-direct-message"
   | "slack-failed";
 
@@ -102,7 +103,12 @@ export interface SlackDmBridgeStore {
           teamId: string | null;
         };
       }
+    | { ok: false; code: "opted-out" }
   >;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this person closed their DM with the app
+   *  in this workspace, which is what keeps the one-click proof from vouching for
+   *  an account its owner walked away from. */
+  optedOut(teamId: string, slackUserId: string): Promise<boolean>;
   find(
     agentId: string,
     teamId: string,
@@ -588,6 +594,11 @@ export function createSlackDmBridgeService(
       insertEmailLink: state.state === "pairable",
     });
     if (!settled.ok) {
+      if (settled.code === "opted-out")
+        return refusal(
+          "opted-out",
+          "You disconnected this DM, so press Get started in it to connect again.",
+        );
       const code = settled.code;
       return refusal(
         code,
@@ -677,6 +688,9 @@ export function createSlackDmBridgeService(
       if (!deps.slackConfigured || !deps.trustedWorkspaces.includes(teamId))
         return false;
       const proof = (async () => {
+        /* UNIT_BOUNDARY_DESCRIPTION: the person closed their DM here, so no
+         * mailbox match may stand in for their own confirmation. */
+        if (await deps.bridges.optedOut(teamId, slackUserId)) return false;
         const [workspace] = (await searchableWorkspaces(teamId)).workspaces;
         if (!workspace) return false;
         const email = await deps.verifiedEmailOf(keycloakSub);

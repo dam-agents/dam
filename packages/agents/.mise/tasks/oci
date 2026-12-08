@@ -382,6 +382,9 @@ stage_default() {
     a="$(basename "$f" .toml)"
     [ "$a" != harness.default ] || continue
     tools_tables < "$f" > "$etc/conf.d/${a#harness.}.toml"
+    # A harness's uvx overrides, at the absolute path its uvx_args names: the
+    # installer's chroot holds /etc/mise and none of the agent dirs.
+    [ ! -f "$stage/${a#harness.}/overrides.txt" ] || install -D -m 644 "$stage/${a#harness.}/overrides.txt" "$etc/${a#harness.}/overrides.txt"
   done
   # The image's mise settings, which the installer runs under too.
   cp "$stage/mise/conf.d/settings.toml" "$etc/conf.d/settings.toml"

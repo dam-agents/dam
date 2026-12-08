@@ -1757,7 +1757,17 @@ export async function bootstrap() {
   };
 
   const loopGuardDrops = createSlackLoopGuardDropsRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: The DM Bridge's own record, and the worker's view
+   * of it: a revoked pairing closes turns and delivery into that DM for that
+   * Agent whatever a binding or a link still says, and an in-chat unbind
+   * releases what the record settled — the threads its Sessions owned there and,
+   * when nothing else is bound, that person's email pairing. A proven link and
+   * every unrelated binding stay, which is why nothing here deletes by
+   * conversation alone. It also answers the one write a completed Get started
+   * makes, so it comes before the Agents module is composed. */
+  const slackDmBridges = createSlackDmBridgesRepository(db);
   const { agents: systemAgents } = composeAgentsModule({
+    clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
     install: agentsInstallSettings(config),
@@ -2178,14 +2188,6 @@ export async function bootstrap() {
 
   const slackOwnedThreads = createSlackOwnedThreadsRepository(db);
 
-  /* UNIT_BOUNDARY_DESCRIPTION: The DM Bridge's own record, and the worker's view
-   * of it: a revoked pairing closes turns and delivery into that DM for that
-   * Agent whatever a binding or a link still says, and an in-chat unbind
-   * releases what the record settled — the threads its Sessions owned there and,
-   * when nothing else is bound, that person's email pairing. A proven link and
-   * every unrelated binding stay, which is why nothing here deletes by
-   * conversation alone. */
-  const slackDmBridges = createSlackDmBridgesRepository(db);
   /* UNIT_BOUNDARY_DESCRIPTION: the decision about who a Slack person is in one
    * workspace that the Home tab reads, and only it: the link that names this
    * workspace, or a legacy link that recorded none only while this install
@@ -2208,6 +2210,27 @@ export async function bootstrap() {
     pendingInChat: (args) => slackDmRevoker.pendingInChat(args),
     closedFor: (agentId, slackChannelId) =>
       slackDmBridges.closedFor(agentId, slackChannelId),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Home tab's Disconnect, which closes every
+     * binding of the person's own DM in that workspace in one transaction — the
+     * one place a person can undo a pairing themselves. */
+    homeDisconnect: {
+      connected: async (teamId, dmChannelId) =>
+        (await slackDmBridges.bindingsInConversation(teamId, dmChannelId))
+          .length > 0,
+      closed: (teamId, slackUserId) =>
+        slackDmBridges.optOut(teamId, slackUserId),
+      /* UNIT_BOUNDARY_DESCRIPTION: the press and the detaching of the drawings it
+       * closes happen in one transaction, so a DM this press shut keeps no stored
+       * destination even if the process stops before Slack is told. */
+      disconnect: (input) =>
+        db.transaction(async (tx) => {
+          await slackDmBridges.disconnectDm(tx, input);
+          return ownerRequestCards.detachDrawingsInDm(tx, {
+            teamId: input.teamId,
+            dmChannelId: input.dmChannelId,
+          });
+        }),
+    },
   };
 
   let ownerRequestPorts: OwnerRequestPorts | null = null;
@@ -2496,7 +2519,7 @@ export async function bootstrap() {
       if (row?.state !== "ready") return null;
       return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
     },
-    bridges: slackDmBridges,
+    bridges: { ...slackDmBridges, optedOut: slackDmBridges.optOut },
     announceEmailLink: (slackUserId, sub) =>
       identityLinkService.announceLink("slack", slackUserId, sub),
     postHello: (agentId, slackChannelId, text) =>
@@ -3111,6 +3134,7 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
+      clearDmOptOut: slackDmBridges.clearOptOut,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
       storageGate: composeStorageGate({ k8s: k8sClient, owner }),

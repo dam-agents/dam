@@ -811,7 +811,7 @@ postgres:
   # build it pulled first until the reference changes. `mise run
   # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
   # issue says when it is due.
-  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:eff6ee6e64ad05da5f826cc555d3bbc7bb55dc4b7c3f3610eb043dbd433a1306
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -941,7 +941,7 @@ redis:
   annotations: {}
   podAnnotations: {}
   # Tag and digest, like postgres.image.
-  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:483846daebf2dfee3440246d2809b367c80cd3304e9281b2c8dc50fc0bd90da6
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -1021,7 +1021,7 @@ clickstack:
     podAnnotations: {}
     # Mirror of otel/opentelemetry-collector-contrib. Registered in
     # .mise/tasks/image/mirror, which CI runs on every main push.
-    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     # Retention for the otel_* tables, matching the ClickStack bundled collector's
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
@@ -1090,18 +1090,22 @@ clickstack:
     # Without an explicit image the operator injects its built-in default
     # (docker.io/clickhouse/clickhouse-keeper:latest) — pin to the mirror and
     # match the server tag. Merges over the subchart's keeper.spec defaults.
+    # Exception to the 7-day floor: 26.8.52.10 (2026-12-01 15:50 UTC) clears
+    # CVE-2026-4738, CVE-2026-88822, CVE-2026-88823, CVE-2026-95691,
+    # CVE-2026-95692 and CVE-2026-107496 of 26.8.37.168. Drop this note on
+    # 2026-12-09.
     keeper:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.37.168-alpine@sha256:21d7d5fb6e3e6b8307f5b6af6331884faf2d867b2a66251f9eb2bea03beddc68"
+            tag: "26.8.52.10-alpine@sha256:65277cb775d9ab4b6d0f087b9e4df82719bfbc0b70f7f09da2ea19d4c6e9fb5d"
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.37.168-alpine@sha256:1ce2d087a317a6e17369d2e358d496c04ba34cdf9f60593a85031218e98b60ff"
+            tag: "26.8.52.10-alpine@sha256:15a5921f4b26a2ff49cc63a9cfca2f655d9f54b611b8865de85872bfa3bdbf32"
         dataVolumeClaimSpec:
           resources:
             requests:
@@ -1136,10 +1140,7 @@ keycloak:
     tag: "" # @ci-pin keycloak-image-tag
     pullPolicy: IfNotPresent
   # Named by the tool release and the Keycloak line it supports, not by the
-  # mutable latest-26.8.1 it duplicates byte for byte. Exception to the 7-day
-  # floor: 6.6.0 (2026-11-24 14:43 UTC) clears 58 high and critical findings
-  # of the 6.5.1 build (CVE-2026-109518, CVE-2026-111497, CVE-2026-111943,
-  # among others). Drop this note on 2026-12-02.
+  # mutable latest-26.8.1 it duplicates byte for byte.
   configCliImage: quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1
   port: 8080
 

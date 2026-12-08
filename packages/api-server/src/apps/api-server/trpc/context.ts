@@ -116,6 +116,7 @@ import {
   bindConversation,
   unbindConversation,
 } from "../../../modules/channels/infrastructure/telegram-conversations-repository.js";
+import { createSlackDmBridgesRepository } from "../../../modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import type { ApiServerDeps } from "../deps.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: How a Bridge refusal reaches a caller: a code the
@@ -339,6 +340,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       });
     const { agents, isOwnedAgent } = composeAgentsModule({
+      clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>

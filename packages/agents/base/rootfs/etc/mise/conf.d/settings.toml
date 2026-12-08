@@ -3,12 +3,14 @@
 experimental = true
 minimum_release_age = "7d"
 # Exceptions to the floor, by tool, each dropped on its date:
-# - claude-agent-acp 0.112.0 (2026-11-24 18:16 UTC), by the owner's decision
-#   of 2026-12-01; it fixes no known vulnerability. Drop on 2026-12-02.
-# - python, for python-build-standalone 20261124 (2026-11-24 18:24 UTC),
-#   whose pip 26.3 vendors msgpack 1.2.4 and urllib3 2.8.0
-#   (CVE-2026-114613, GHSA-6v7p-g79w-8964, CVE-2026-97687, CVE-2026-97688,
-#   CVE-2026-97689). Drop on 2026-12-02.
-minimum_release_age_excludes = ["npm:@agentclientprotocol/claude-agent-acp", "python"]
+# - npm:@earendil-works/pi-coding-agent 1.8.0 (2026-12-03 12:40 UTC) ships
+#   cross-spawn 7.1.2 and minimatch 11.0.9 for GHSA-ghv9-86vm-4v8m,
+#   GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
+#   GHSA-hqmv-qgp3-jx75, which 1.6.0's exact pins carried. Drop on 2026-12-10.
+#   An excluded tool's dependencies skip the floor too, so its lock was made
+#   with AUBE_MINIMUM_RELEASE_AGE=10080 and
+#   AUBE_MINIMUM_RELEASE_AGE_EXCLUDE='@earendil-works/*': re-lock it the same
+#   way until this exception goes.
+minimum_release_age_excludes = ["npm:@earendil-works/pi-coding-agent"]
 npm.package_manager = "npm"
 python.compile = false

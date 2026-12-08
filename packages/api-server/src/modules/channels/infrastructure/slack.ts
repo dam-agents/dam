@@ -201,6 +201,7 @@ import type {
   SlackChannelInfo,
   SlackChannelMessageEvent,
   SlackGateway,
+  SlackHomeAction,
   SlackPostMessage,
   SlackReservedFile,
   SlackFileInfo,
@@ -240,9 +241,12 @@ import {
   linkButtonReply,
 } from "../domain/slack-onboarding.js";
 import {
+  HOME_CLEANUP_ACTION,
+  HOME_DISCONNECT_ACTION,
   slackHomeUnavailableView,
   slackHomeView,
 } from "../domain/slack-home.js";
+import { acceptDirectMessage } from "../domain/slack-dm-bridge.js";
 import { mentionedCommand, parseSwitchArgs } from "./slack-mention-commands.js";
 import {
   agentContextBlock,
@@ -1276,6 +1280,34 @@ export interface SlackDmBridgePort {
   }): Promise<
     { agentId: string; ownerSub: string; state: "active" | "revoking" }[]
   >;
+  /* UNIT_BOUNDARY_DESCRIPTION: Disconnect on the Home tab — whether anything
+   * reaches that DM, which is what the page offers the control for, and the one
+   * transaction that closes it. Absent, the page offers no such control rather
+   * than one that would close nothing. */
+  homeDisconnect?: {
+    connected(teamId: SlackWorkspace, dmChannelId: string): Promise<boolean>;
+    /* UNIT_BOUNDARY_DESCRIPTION: whether this person closed this DM here before,
+     * which is what lets them repeat the press when only a binding came back. */
+    closed(teamId: SlackWorkspace, slackUserId: string): Promise<boolean>;
+    disconnect(input: {
+      teamId: SlackWorkspace;
+      slackUserId: string;
+      dmChannelId: string;
+      /* UNIT_BOUNDARY_DESCRIPTION: the account the press is made for, or null for
+       * the repeat a press of their own authorizes, which deletes no link. */
+      ownerSub: string | null;
+    }): Promise<
+      {
+        cardId: string;
+        ownerSub: string;
+        teamId: string;
+        agentId: string;
+        kind: "turn" | "background" | "call" | "question";
+        dmChannel: string;
+        messageTs: string;
+      }[]
+    >;
+  };
 }
 
 /**
@@ -6275,9 +6307,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   /* UNIT_BOUNDARY_DESCRIPTION: one person's Home renders are drawn one at a
    * time, in the order they were asked for, and a newer ask replaces one still
-   * waiting: a slow read can otherwise land after a newer open and put the old
-   * page back on the person's screen. */
-  const homeRenders = new Map<string, { wanted: number; running: boolean }>();
+   * waiting — the conversation it names included, so a page always judges the
+   * DM of the open it drew for and not the DM of an earlier one. A slow read can
+   * otherwise land after a newer open and put the old page back on the person's
+   * screen. */
+  const homeRenders = new Map<
+    string,
+    { wanted: number; running: boolean; channel: string | undefined }
+  >();
 
   function paintHome(
     teamId: SlackWorkspace,
@@ -6285,16 +6322,21 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channel?: string,
   ): Promise<void> {
     const key = `${teamId}|${slackUserId}`;
-    const state = homeRenders.get(key) ?? { wanted: 0, running: false };
+    const state = homeRenders.get(key) ?? {
+      wanted: 0,
+      running: false,
+      channel: undefined,
+    };
     homeRenders.set(key, state);
     state.wanted += 1;
+    state.channel = channel;
     if (state.running) return Promise.resolve();
     state.running = true;
     return (async () => {
       try {
         while (state.wanted > 0) {
           state.wanted = 0;
-          await drawHome(teamId, slackUserId, channel);
+          await drawHome(teamId, slackUserId, state.channel);
         }
       } finally {
         state.running = false;
@@ -6321,10 +6363,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   /* UNIT_BOUNDARY_DESCRIPTION: what the Home tab of one person shows, drawn on
    * every open: the welcome that offers the same sign-in the DM does, or their
-   * agents and the web-app pages. The account is the one this workspace's link
-   * names — never a link proven elsewhere — and a lookup or link that failed
-   * draws the page that claims nothing rather than leaving the last account's
-   * list on the screen. */
+   * agents, the web-app pages and the control that closes the DM this workspace
+   * reads as linked. The account is the one this workspace's link names — never
+   * a link proven elsewhere — and a lookup or link that failed draws the page
+   * that claims nothing rather than leaving the last account's list on the
+   * screen. */
   async function drawHome(
     teamId: SlackWorkspace,
     slackUserId: string,
@@ -6339,6 +6382,29 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       settingsUrl: pages.settings,
       connectionsUrl: pages.connections,
     };
+    /* UNIT_BOUNDARY_DESCRIPTION: only the DM Slack names on the open is judged:
+     * the page costs a linked person no conversation of its own, so one client
+     * that omits the DM gets the page without the control.
+     */
+    const dmChannelId =
+      channel !== undefined && isDirectMessageId(channel) ? channel : undefined;
+    /* UNIT_BOUNDARY_DESCRIPTION: whether Disconnect may be offered is the one
+     * optional read of the page, so an answer it cannot get hides that button
+     * alone: the agent list the identity read already authorized still stands.
+     */
+    const canDisconnect = async (): Promise<boolean> => {
+      if (dmChannelId === undefined || dmBridges?.homeDisconnect === undefined)
+        return false;
+      try {
+        return await dmBridges.homeDisconnect.connected(teamId, dmChannelId);
+      } catch (err) {
+        getLogger().warn(
+          { teamId, userId: slackUserId, code: slackErrorCode(err) },
+          "slack.home.disconnect_unavailable: drawn without the control",
+        );
+        return false;
+      }
+    };
     let view: ChannelBlock;
     try {
       const ownerSub = await slackOwnerIn(teamId, slackUserId);
@@ -6350,6 +6416,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 name: agent.name,
                 url: agentPageUrl(webBase, agent.id, "setup"),
               })),
+              canDisconnect: await canDisconnect(),
             },
           })
         : slackHomeView({
@@ -6361,6 +6428,15 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               await getStartedChannel(gw, teamId, slackUserId, channel),
               teamId,
             ),
+            /* UNIT_BOUNDARY_DESCRIPTION: a DM this person closed still holding a
+             * binding gets the control back, so the repeat is a press and not a
+             * support request: the mark is their own and deletes no link. */
+            canDisconnect:
+              (await canDisconnect()) &&
+              dmBridges?.homeDisconnect !== undefined &&
+              (await dmBridges.homeDisconnect
+                .closed(teamId, slackUserId)
+                .catch(() => false)),
           });
     } catch (err) {
       getLogger().warn(
@@ -6387,6 +6463,89 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         "slack.home.publish_failed",
       );
     }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: Disconnect, pressed on the Home tab. The click
+   * proves which Slack person pressed it in which workspace and nothing more, so
+   * the account is the one this workspace's link names, the conversation is
+   * opened for that person and must be their own 1:1 DM, and only then does
+   * anything go. A refusal changes nothing, and the page is drawn again either
+   * way because Slack keeps what it last showed. */
+  async function handleHomeAction(event: SlackHomeAction): Promise<void> {
+    const cleanupOnly = event.actionId === HOME_CLEANUP_ACTION;
+    if (event.actionId !== HOME_DISCONNECT_ACTION && !cleanupOnly) return;
+    const disconnect = dmBridges?.homeDisconnect;
+    const gw = disconnect ? await ensureGateway() : null;
+    if (!disconnect || !gw) return;
+    /* UNIT_BOUNDARY_DESCRIPTION: the conversation the page is drawn against
+     * afterwards, set only once the 1:1 check accepted it: a DM this click could
+     * not verify is never reused to decide what that person's page offers. */
+    let verified: string | undefined;
+    let opened = false;
+    try {
+      const ownerSub = await slackOwnerIn(event.teamId, event.userId);
+      opened = true;
+      const dmChannelId = await gw.openDirectMessage(
+        event.userId,
+        event.teamId,
+      );
+      const info = await gw.getConversationInfo(dmChannelId, event.teamId);
+      if (
+        info.kind !== "found" ||
+        acceptDirectMessage(info, event.userId) !== null
+      )
+        throw new Error("not the 1:1 DM with that person");
+      verified = dmChannelId;
+      /* UNIT_BOUNDARY_DESCRIPTION: the cleanup control promises no unlink, so it
+       * never carries one — even when a sign-in landed between the page and the
+       * click — and it needs the person's own earlier press, which the transaction
+       * checks again. */
+      if (cleanupOnly && ownerSub !== null)
+        throw new Error("the cleanup control never unlinks");
+      if (
+        ownerSub === null &&
+        !(await disconnect.closed(event.teamId, event.userId))
+      )
+        throw new Error("no link in this workspace");
+      const drawings = await disconnect.disconnect({
+        teamId: event.teamId,
+        slackUserId: event.userId,
+        dmChannelId,
+        ownerSub: cleanupOnly ? null : ownerSub,
+      });
+      getLogger().info(
+        { teamId: event.teamId, dmChannelId, cleanupOnly },
+        "slack.home.disconnected",
+      );
+      /* UNIT_BOUNDARY_DESCRIPTION: the drawings this DM held were detached in that
+       * same transaction, so this is Slack's copy alone: it is redacted where it
+       * stands, and a failed edit leaves no destination a later refresh could use.
+       * The requests behind them still wait in the app. */
+      if (ownerRequestCards)
+        await ownerRequestCards
+          .redactDrawings(drawings)
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { teamId: event.teamId, code: slackErrorCode(err) },
+              "slack.home.cards_redact_failed",
+            ),
+          );
+    } catch (err) {
+      securityLog("warn", "slack.home.disconnect_refused", {
+        category: "channel",
+        actor: null,
+        actorKind: "user",
+        surface: "slack",
+        decision: "deny",
+        reason: "disconnect-refused",
+        detail: { teamId: event.teamId, code: slackErrorCode(err) },
+      });
+    }
+    /* UNIT_BOUNDARY_DESCRIPTION: the page is drawn again only for a DM this click
+     * verified, or when it named none; a conversation the check rejected is never
+     * handed back as the page's own. */
+    if (verified !== undefined || !opened)
+      await paintHome(event.teamId, event.userId, verified);
   }
 
   async function handleMessageAction(
@@ -9938,6 +10097,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         onMessageAction: handleMessageAction,
         onHomeOpened: (event) =>
           paintHome(event.teamId, event.userId, event.channel),
+        onHomeAction: handleHomeAction,
         onSessionStopped: handleSessionStopped,
       });
       if (!connected) {
