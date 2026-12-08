@@ -73,12 +73,12 @@ inUse(signal?: AbortSignal): Result<AsyncIterable<BrowserInUse>, BrowserDomainEr
 
 ## Sub-issues
 
-| #   | Title                                                  | Scope                                                                                                      | Depends on |
-| --- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------- |
-| 01  | The runtime says whether a page is open                | `browser.inUse` in the contract and the runtime; the shared blank-address list                             | —          |
-| 02  | The agent menu lists Browser only while a page is open | menu follows `inUse`; old runtimes keep it; acceptance driver opens a fresh browser from the palette; docs | 01         |
-| 03  | The Browser Card in the chat                           | card replaces the chip: default, hover ⋮, selected, unavailable; glossary                                  | —          |
-| 04  | The panel as the Figma draws it                        | tab bar always, address row, sign-in note, waiting states; acceptance driver; docs, glossary               | —          |
+| #     | Title                                                  | Scope                                                                                                      | Depends on |
+| ----- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------- |
+| ✅ 01 | The runtime says whether a page is open                | `browser.inUse` in the contract and the runtime; the shared blank-address list                             | —          |
+| 02    | The agent menu lists Browser only while a page is open | menu follows `inUse`; old runtimes keep it; acceptance driver opens a fresh browser from the palette; docs | 01         |
+| 03    | The Browser Card in the chat                           | card replaces the chip: default, hover ⋮, selected, unavailable; glossary                                  | —          |
+| 04    | The panel as the Figma draws it                        | tab bar always, address row, sign-in note, waiting states; acceptance driver; docs, glossary               | —          |
 
 Implement in order 01 → 02 → 03 → 04: the backend lands first; 03 and 04 depend on neither.
 

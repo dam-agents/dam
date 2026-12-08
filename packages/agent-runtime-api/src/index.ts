@@ -327,10 +327,15 @@ export {
   type ArtifactApiRequestResult,
 } from "./modules/artifact-api/schemas.js";
 export type { ArtifactApiService } from "./modules/artifact-api/types.js";
-export { browserSnapshotSchema } from "./modules/browser/schemas.js";
+export { isBlankAddress } from "./modules/browser/blank.js";
+export {
+  browserInUseSchema,
+  browserSnapshotSchema,
+} from "./modules/browser/schemas.js";
 export type {
   BrowserAction,
   BrowserDomainError,
+  BrowserInUse,
   BrowserService,
   BrowserSnapshot,
   BrowserState,

@@ -1,12 +1,8 @@
-import type { BrowserSnapshot, TabState } from "agent-runtime-api";
-
-const BLANK_URLS = new Set([
-  "",
-  "about:blank",
-  "chrome://newtab/",
-  "chrome://new-tab-page/",
-  "chrome://new-tab-page-third-party/",
-]);
+import {
+  type BrowserSnapshot,
+  isBlankAddress,
+  type TabState,
+} from "agent-runtime-api";
 
 export function showsTabBar(tabs: TabState[] | undefined): tabs is TabState[] {
   return (tabs?.length ?? 0) > 1;
@@ -15,7 +11,7 @@ export function showsTabBar(tabs: TabState[] | undefined): tabs is TabState[] {
 export function tabLabel(tab: TabState): string {
   if (tab.title && tab.title !== tab.url && tab.title !== "about:blank")
     return tab.title;
-  return BLANK_URLS.has(tab.url) ? "New tab" : tab.url;
+  return isBlankAddress(tab.url) ? "New tab" : tab.url;
 }
 
 export function selectTabLocally(

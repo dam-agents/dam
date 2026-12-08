@@ -25,6 +25,10 @@ export const browserSnapshotSchema = z.object({
   activeTab: z.string().nullable().optional(),
 });
 
+export const browserInUseSchema = z.object({
+  pageOpen: z.boolean(),
+});
+
 const tabIdSchema = z.string().min(1).max(256);
 
 export const browserTabInputSchema = z.object({

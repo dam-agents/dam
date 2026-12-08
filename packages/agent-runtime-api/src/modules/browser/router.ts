@@ -59,6 +59,11 @@ export const browserRouter = t.router({
     if (!result.ok) throw toTrpcError(result.error);
     for await (const snapshot of result.value) yield snapshot;
   }),
+  inUse: t.procedure.subscription(async function* ({ ctx, signal }) {
+    const result = ctx.browser.inUse(signal);
+    if (!result.ok) throw toTrpcError(result.error);
+    for await (const inUse of result.value) yield inUse;
+  }),
   navigate: t.procedure
     .input(browserNavigateInputSchema)
     .mutation(async ({ ctx, input }) => {
