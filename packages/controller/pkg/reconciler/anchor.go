@@ -170,13 +170,20 @@ func (r *AgentReconciler) deleteByAnchor(ctx context.Context, name string) error
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting the anchor of %s: %w", name, err)
 	}
-	r.forgetAgent(name)
+	r.forgetAgent(name, types.UID(incarnation))
 	r.ownerGatewayGone.Delete(owner)
 	slog.Info("deleted agent cleanup: anchor removed", "agent", name, "owner", owner, "incarnation", incarnation)
 	return nil
 }
 
-func (r *AgentReconciler) forgetAgent(name string) {
+// UNIT_BOUNDARY_DESCRIPTION: the state kept per incarnation is forgotten only when it is this incarnation's: the cleanup of a deleted Agent can run long after the delete, while an Agent created since under the same name already holds a machine or a grace of its own. Ceiling: a runner answer for the deleted incarnation noted after its cleanup stays, one entry per such race, until the name is used again; a sweep against the Agent cache is the upgrade if that ever adds up.
+func (r *AgentReconciler) forgetAgent(name string, uid types.UID) {
+	for _, kept := range []*sync.Map{&r.vmLive, &r.grantHolds} {
+		if v, ok := kept.Load(name); ok && v.(interface{ incarnation() types.UID }).incarnation() == uid {
+			kept.CompareAndDelete(name, v)
+		}
+	}
+	r.forgetMemoryGrace(name, uid)
 	r.vmRunning.Delete(name)
 	r.vmAnswers.Delete(name)
 	r.allocationWaits.Delete(name)

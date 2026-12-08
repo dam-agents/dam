@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,6 +158,53 @@ func TestTheSweepRemovesAnUnusedRunner(t *testing.T) {
 
 	assert.False(t, runnerDeploymentExists(t, r, testOwner))
 	assert.False(t, runnerClaimExists(t, r, testOwner))
+}
+
+// TEST_SCENARIO: owners come and go while the controller runs for weeks, so what it keeps in memory for an owner has to go with the owner's runner: an owner whose last Agent is gone leaves nothing behind. Another owner keeps all of its own, even one whose name starts with this owner's.
+func TestRemovingARunnerForgetsWhatTheControllerKeptForTheOwner(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	leaveRunnerUnused(t, r, node)
+	byOwner := map[string]*sync.Map{
+		"vmPools": &r.vmPools, "waitRaises": &r.waitRaises, "grantProbes": &r.grantProbes, "noNodeResize": &r.noNodeResize,
+		"resizeRefused": &r.resizeRefused, "steppedSince": &r.steppedSince, "claimNotices": &r.claimNotices,
+		"runnerCapacity": &r.runnerCapacity, "runnerUnavailable": &r.runnerUnavailable, "nodeLostNotices": &r.nodeLostNotices,
+		"ownerGatewayRefused": &r.ownerGatewayRefused, "ownerGatewayOffers": &r.ownerGatewayOffers, "ownerGatewayGone": &r.ownerGatewayGone,
+	}
+	byOwnerPrefix := map[string]*sync.Map{"poolLevels": &r.poolLevels, "resizeNotices": &r.resizeNotices}
+	others := []string{"owner-2", testOwner + "-b"}
+	for _, kept := range byOwner {
+		for _, owner := range append(others, testOwner) {
+			kept.Store(owner, "kept")
+		}
+	}
+	for _, kept := range byOwnerPrefix {
+		for _, owner := range append(others, testOwner) {
+			kept.Store(owner+"/memory", "kept")
+		}
+	}
+
+	r.ReconcileOrphanMachines(ctx)
+
+	require.False(t, runnerDeploymentExists(t, r, testOwner))
+	for name, kept := range byOwner {
+		_, left := kept.Load(testOwner)
+		assert.False(t, left, "%s still holds the removed runner's owner", name)
+		for _, owner := range others {
+			_, held := kept.Load(owner)
+			assert.True(t, held, "%s lost %s", name, owner)
+		}
+	}
+	for name, kept := range byOwnerPrefix {
+		_, left := kept.Load(testOwner + "/memory")
+		assert.False(t, left, "%s still holds the removed runner's owner", name)
+		for _, owner := range others {
+			_, held := kept.Load(owner + "/memory")
+			assert.True(t, held, "%s lost %s", name, owner)
+		}
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the runner's Secrets carrying the labels a reconcile writes, where the setup's carry none, so the leftover pass finds them as it finds the ones a runner wrote.

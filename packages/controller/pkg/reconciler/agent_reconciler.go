@@ -84,7 +84,6 @@ type AgentReconciler struct {
 	vmAnswers             sync.Map
 	grantHolds            sync.Map
 	waitRaises            sync.Map
-	holdHeld              sync.Map
 	grantProbes           sync.Map
 	noNodeResize          sync.Map
 	resizeRefused         sync.Map
@@ -550,7 +549,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	// UNIT_BOUNDARY_DESCRIPTION: the sample is kept under the owner's lock, the one the runner's answer was recorded under, so a pass that read a status before that answer cannot keep the older reading after it.
 	machineLock := r.ownerLock(owner)
 	machineLock.Lock()
-	r.noteMachineUse(name, machine)
+	r.noteMachineUse(name, agent.UID, machine)
 	machineLock.Unlock()
 	// UNIT_BOUNDARY_DESCRIPTION: the machine's episode is stamped as it is watched, so a kill of the runner can later be held to the machines that were on it: a machine started after a kill is no victim of it, and one booting at the kill is.
 	if stamped, err := r.stampMachine(ctx, agent, machine, runnerReached); err != nil {
@@ -609,8 +608,8 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 				// UNIT_BOUNDARY_DESCRIPTION: the wait this start has had is all it gets: past
 				// UNIT_BOUNDARY_DESCRIPTION: it the refusal is the pool's rather than the start
 				// UNIT_BOUNDARY_DESCRIPTION: of a grace of its own.
-				r.markMemoryGraced(name, lastActivity)
-			} else if waiting = r.memoryGrace(name, lastActivity); !waiting {
+				r.markMemoryGraced(name, agent.UID, lastActivity)
+			} else if waiting = r.memoryGrace(name, agent.UID, lastActivity); !waiting {
 				if clearErr := r.clearMemoryWait(ctx, agent); clearErr != nil && err == nil {
 					err = clearErr
 				}
@@ -927,21 +926,8 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	if err := r.deleteMachine(ctx, name, owner); err != nil {
 		return err
 	}
-	r.vmRunning.Delete(name)
-	r.vmAnswers.Delete(name)
-	r.allocationWaits.Delete(name)
-	r.notReadyPolls.Delete(name)
-	r.vmStartClocks.Delete(name)
-	r.ownerGatewayRevisions.Delete(name)
-	r.ownerGatewayAnswered.Delete(name)
-	r.ownerGatewayEpochs.Delete(name)
-	r.ownGatewayGone.Delete(name)
+	r.forgetAgent(name, uid)
 	r.ownerGatewayGone.Delete(owner)
-
-	r.clearParkedRetry(name)
-	r.memoryWaitWrites.Delete(name)
-	r.orphans.clear(orphanAnchorPrefix + name)
-	unresolvedGrants.forget(name)
 	return nil
 }
 

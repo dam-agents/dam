@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -90,6 +91,69 @@ func TestADeleteNeverRemovesWhatAnAgentCreatedSinceOwns(t *testing.T) {
 
 	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), "agent-uid"))
 	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the controller keeps in memory for one Agent incarnation: its running machine, a start held on an unreadable grant, and a start's memory grace.
+func keepAgentState(r *AgentReconciler, name string, uid types.UID) {
+	r.noteMachineUse(name, uid, vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.grantHolds.Store(name, grantHold{uid: uid, since: time.Now()})
+	r.markMemoryGraced(name, uid, "the start's activity")
+}
+
+func keptAgentState(r *AgentReconciler, name string) []string {
+	var kept []string
+	if _, ok := r.vmLive.Load(name); ok {
+		kept = append(kept, "running machine")
+	}
+	if _, ok := r.grantHolds.Load(name); ok {
+		kept = append(kept, "grant hold")
+	}
+	r.budgetMu.Lock()
+	defer r.budgetMu.Unlock()
+	if _, ok := r.memoryGraces[name]; ok {
+		kept = append(kept, "memory grace")
+	}
+	return kept
+}
+
+// TEST_SCENARIO: an ephemeral Agent is created and deleted again and again under new names, and the controller runs for weeks, so whatever it keeps in memory for an Agent has to go with the Agent's cleanup, whether the delete is driven by the custom resources or by the anchor.
+func TestADeleteForgetsWhatTheControllerKeptForTheAgent(t *testing.T) {
+	for _, anchors := range []bool{false, true} {
+		t.Run(map[bool]string{false: "custom resources", true: "anchor"}[anchors], func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			r, _, _ := setupVMReconciler(t, agent)
+			require.NoError(t, r.Reconcile(ctx, agent))
+			keepAgentState(r, "my-agent", agent.UID)
+			if anchors {
+				r.anchors = true
+				_, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: anchorName("my-agent"), Namespace: r.config.Namespace,
+						Labels: map[string]string{envoyOwnerLabel: testOwner, LabelAgent: "my-agent"},
+					},
+					Data: map[string]string{anchorIncarnation: string(agent.UID)},
+				}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent")))
+			assert.Empty(t, keptAgentState(r, "my-agent"))
+		})
+	}
+}
+
+// TEST_SCENARIO: the cleanup of a deleted Agent can run long after the delete, and an Agent created again under the same name meanwhile has a machine running, a start held on the node's grant or a memory grace of its own. The cleanup forgets what it kept for the incarnation it is for, and none of what the Agent created since holds.
+func TestADeleteForgetsNothingAnAgentCreatedSinceKept(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	uid := deleteAgentCR(t, r, "my-agent")
+	keepAgentState(r, "my-agent", "agent-uid-2")
+
+	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid))
+	assert.ElementsMatch(t, []string{"running machine", "grant hold", "memory grace"}, keptAgentState(r, "my-agent"))
 }
 
 // TEST_SCENARIO: the deleted Agent's owner label names the runner its machine is on, so only that runner is asked. Another owner's runner is not called at all, and an owner with no runner gets no Secret minted for a runner that does not exist.
