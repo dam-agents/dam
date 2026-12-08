@@ -173,6 +173,22 @@ func TestACleanupThatFindsTheNameTakenForgetsItsOwnIncarnation(t *testing.T) {
 	assert.Empty(t, keptAgentState(r, "my-agent"))
 }
 
+// TEST_SCENARIO: after a relist the informer can report an Agent deleted and created again under the same name as one update, with no delete event for the old incarnation. What the controller kept for the old incarnation goes then, and an ordinary update of the same incarnation forgets nothing.
+func TestAnUpdateThatReplacesTheIncarnationForgetsTheOldOne(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	keepAgentState(r, "my-agent", agent.UID)
+	edited := vmAgentCR()
+
+	r.ForgetReplacedIncarnation(agent, edited)
+	assert.Len(t, keptAgentState(r, "my-agent"), 3, "an update of the same Agent forgot its state")
+
+	recreated := vmAgentCR()
+	recreated.UID = "agent-uid-2"
+	r.ForgetReplacedIncarnation(agent, recreated)
+	assert.Empty(t, keptAgentState(r, "my-agent"))
+}
+
 // TEST_SCENARIO: the deleted Agent's owner label names the runner its machine is on, so only that runner is asked. Another owner's runner is not called at all, and an owner with no runner gets no Secret minted for a runner that does not exist.
 func TestADeleteReachesOnlyTheOwnersRunner(t *testing.T) {
 	ctx := context.Background()

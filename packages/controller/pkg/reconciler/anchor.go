@@ -184,6 +184,13 @@ func (r *AgentReconciler) forgetIncarnation(name string, uid types.UID) {
 	r.clearMemoryGrace(name, uid)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a relist can report an Agent deleted and created again under the same name as one update, with no delete for the old incarnation, so nothing else would forget what the controller kept for it. Only the memory goes here: the objects outside the controller are the new Agent's to adopt.
+func (r *AgentReconciler) ForgetReplacedIncarnation(old, current metav1.Object) {
+	if old.GetUID() != current.GetUID() {
+		r.forgetIncarnation(old.GetName(), old.GetUID())
+	}
+}
+
 func forgetKept(kept *sync.Map, name string, uid types.UID) {
 	if v, ok := kept.Load(name); ok && v.(interface{ incarnation() types.UID }).incarnation() == uid {
 		kept.CompareAndDelete(name, v)
