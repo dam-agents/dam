@@ -953,13 +953,16 @@ fn a_release_staged_again_with_another_loader_is_become_again() {
 fn a_stop_in_the_window_before_the_exec_is_not_lost() {
     let mut pod = Pod::start_named(
         "stop-in-the-window",
-        RUNS,
+        SLOW,
         None,
         &[("VM_RUNNER_LOADER_TEST_STOP_WINDOW_MS", "4000")],
     );
     let dir = pod.dir.clone();
-    wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
+    // UNIT_BOUNDARY_DESCRIPTION: SLOW starts no machine, so the runner started again for the stop leaves no process behind when the stop reaches it before its traps, as it can on macOS.
+    wait_for("the pod's own runner to take its stop", || {
+        lines(&dir.join("runners"))
+            .iter()
+            .any(|line| line.starts_with("started "))
     });
     pod.stage_declaring("runner:2", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:2");
