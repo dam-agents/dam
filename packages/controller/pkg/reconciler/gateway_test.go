@@ -176,7 +176,7 @@ func TestBuildGatewayService(t *testing.T) {
 func TestRefreshGatewayCredentials_AnnotatesOnRotationOnly(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a-gateway-0", Namespace: testConfig.Namespace}})
-	r := NewAgentReconciler(client, nil, testConfig)
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), testConfig)
 	cred := credSecret("platform-cred-aaa", "api.example.com")
 	cred.ResourceVersion = "1"
 	allowOnly := credSecret("platform-cred-bbb", "allow.example.com")
@@ -211,7 +211,7 @@ func TestRefreshGatewayCredentials_AnnotatesOnRotationOnly(t *testing.T) {
 func TestRefreshGatewayCredentials_SyncsTwiceForAStaleKubeletCopy(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a-gateway-0", Namespace: testConfig.Namespace}})
-	r := NewAgentReconciler(client, nil, testConfig)
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), testConfig)
 	cred := credSecret("platform-cred-aaa", "api.example.com")
 	cred.ResourceVersion = "7"
 	now := time.Date(2026, 10, 19, 18, 4, 12, 0, time.UTC)

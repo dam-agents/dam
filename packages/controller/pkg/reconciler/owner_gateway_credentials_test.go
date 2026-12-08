@@ -110,7 +110,7 @@ func TestOwnerLeafCertificate_NamesTheUnionOfHosts(t *testing.T) {
 // TEST_SCENARIO: the Secret is written once per change of its content, so an unchanged render sends nothing, and a change of one key's bytes, which a rotation is, rewrites it.
 func TestOwnerCredentialSecret_WrittenOnlyWhenItChanges(t *testing.T) {
 	client := fake.NewSimpleClientset()
-	r := NewAgentReconciler(client, nil, bootstrapTestCfg)
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), bootstrapTestCfg)
 	gh := grantedConnection("owner-1", "platform-conn-gh", "gh", "api.github.com")
 	writes := func() int {
 		n := 0
