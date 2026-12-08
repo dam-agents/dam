@@ -2187,6 +2187,8 @@ controller:
   # Envoy publishes only to Docker Hub; pulled via mirror.gcr.io (Google's
   # pull-through cache, higher anonymous rate limits) — byte-identical to
   # envoyproxy/envoy:distroless-v1.40.2 (same manifest digest).
+  # Needs Envoy 1.37 or later: every gateway refuses its configuration on an
+  # older one.
   envoyImage: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2
   # -- For e2e diagnosis: one JSON line per request on each agent gateway's
   # stdout with the method, the host the chain was rendered for, the path
