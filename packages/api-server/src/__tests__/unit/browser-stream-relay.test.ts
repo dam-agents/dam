@@ -13,9 +13,9 @@ import {
 } from "../../apps/api-server/agent-proxies/upgrade.js";
 import type { AgentsRepository } from "../../modules/agents/infrastructure/agents-repository.js";
 import type { SessionPresence } from "../../apps/api-server/agent-proxies/session-presence.js";
-import type { Authenticated } from "api-server-api";
+import { ROLES, type Authenticated } from "api-server-api";
 import {
-  keyCaller,
+  agentKeyCaller,
   signedIn,
   verified,
   noAccessChanges,
@@ -120,11 +120,9 @@ describe("requiresConnectionAddress", () => {
 const owned = "agent-mine";
 const users: Record<string, Authenticated> = {
   alice: signedIn("alice"),
-  "alice-key-for-other": keyCaller(
-    ["agents:operate"],
-    ["agent-other"],
-    "alice",
-  ),
+  "alice-key-for-other": agentKeyCaller("agent-other", ROLES.agent, {
+    ownerSub: "alice",
+  }),
 };
 
 function aliceAdmission() {

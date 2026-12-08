@@ -4,28 +4,28 @@
 // TEST_OVERVIEW: writes is the person's rather than one Agent's — a key bound to some
 // TEST_OVERVIEW: agents is refused, and the reference it carries is trimmed, may not
 // TEST_OVERVIEW: smuggle control characters into a page, and is dropped when blank.
-import type { Scope } from "api-server-api";
+import { ROLES, type Authenticated, type Permission } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { describe, expect, it, vi } from "vitest";
-import { callerContext, keyCaller } from "../helpers/caller-context.js";
+import {
+  callerContext,
+  userKeyCaller,
+  agentKeyCaller,
+} from "../helpers/caller-context.js";
 
-function setup(
-  opts: { scopes?: Scope[]; agentIds?: readonly string[] | "*" } = {},
-) {
+function setup(opts: { key?: Authenticated } = {}) {
   const recordFirstResult = vi.fn(async (input: unknown) => input);
   const ctx = callerContext(
     {
       assistants: { recordFirstResult },
       terms: { isAccepted: async () => true },
     },
-    keyCaller(
-      opts.scopes ?? ["agents:operate"],
-      opts.agentIds ?? "*",
-      "user-1",
-    ),
+    opts.key ?? userKeyCaller(FIRST_RESULT, "user-1"),
   );
   return { caller: appRouter.createCaller(ctx), recordFirstResult };
 }
+
+const FIRST_RESULT: Permission[] = ["firstResult:manage"];
 
 describe("the assistant's first-result report", () => {
   // TEST_SCENARIO: the assistant's own key — the Connection's, with the agents scope and no binding — records a result.
@@ -43,7 +43,9 @@ describe("the assistant's first-result report", () => {
 
   // TEST_SCENARIO: a key bound to one agent proves that agent, which never acts on the owner's account, so it cannot write the person's onboarding: it is refused before the record is touched.
   it("refuses a key bound to some agents", async () => {
-    const w = setup({ agentIds: ["agent-1"] });
+    const w = setup({
+      key: agentKeyCaller("agent-1", ROLES.agent, { ownerSub: "user-1" }),
+    });
     await expect(
       w.caller.assistants.recordFirstResult({ kind: "schedule" }),
     ).rejects.toThrow(/never on the owner's account/);
@@ -52,7 +54,7 @@ describe("the assistant's first-result report", () => {
 
   // TEST_SCENARIO: a key without the write scope is refused as well.
   it("refuses a read-only key", async () => {
-    const w = setup({ scopes: ["agents:read"] });
+    const w = setup({ key: userKeyCaller(["agents:read"], "user-1") });
     await expect(
       w.caller.assistants.recordFirstResult({ kind: "artifact" }),
     ).rejects.toThrow();

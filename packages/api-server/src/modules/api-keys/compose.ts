@@ -11,8 +11,7 @@ import {
   listApiKeyRevocations,
   listApiKeyRevocationsForConnection,
   listApiKeysByOwner,
-  listScopedAgentIds,
-  removeAgentIdFromScopes,
+  listKeyAgentIds,
   revokeApiKey,
   revokeApiKeysOfAgent,
   touchApiKeyLastUsed,
@@ -121,12 +120,9 @@ export function composeApiKeysModule(deps: {
 export function createApiKeysCleanupHook(
   db: Db,
 ): (agentId: string) => Promise<void> {
-  return createAgentKeysCleanup({
-    revokeOwn: revokeApiKeysOfAgent(db),
-    unbind: removeAgentIdFromScopes(db),
-  });
+  return createAgentKeysCleanup({ revokeOwn: revokeApiKeysOfAgent(db) });
 }
 
 export function listApiKeyAgentIds(db: Db): Promise<string[]> {
-  return listScopedAgentIds(db)();
+  return listKeyAgentIds(db)();
 }

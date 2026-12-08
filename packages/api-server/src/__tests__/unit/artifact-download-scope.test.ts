@@ -4,11 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ApiVariables } from "../../core/http-context.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
-import type { Authenticated } from "api-server-api";
+import { ROLES, type Authenticated } from "api-server-api";
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
 import {
-  keyCaller,
+  userKeyCaller,
+  agentKeyCaller,
   signedIn,
   signedInRequest,
 } from "../helpers/caller-context.js";
@@ -48,7 +49,7 @@ describe("the artifact download route", () => {
   // TEST_SCENARIO: a key bound to one agent proves that agent: its own artifact is read through a library scoped to it, and another agent's artifact is not found before any library is asked.
   it("asks a library scoped to the agent a key is bound to", async () => {
     const { app, artifactLibraryFor } = appFor(
-      keyCaller(["agents:read"], ["agent-a"], "u1"),
+      agentKeyCaller("agent-a", ROLES.agent, { ownerSub: "u1" }),
     );
     expect((await app.request("/a1/download")).status).toBe(404);
     expect(artifactLibraryFor.mock.calls[0]![2]).toEqual({
@@ -59,11 +60,11 @@ describe("the artifact download route", () => {
     expect(artifactLibraryFor).toHaveBeenCalledTimes(1);
   });
 
-  // TEST_SCENARIO: the owner, signed in or through a key bound to every agent, asks the whole library.
+  // TEST_SCENARIO: the owner, signed in or through their own key, asks the whole library.
   it("asks the whole library for the owner", async () => {
     for (const caller of [
       signedIn("u1"),
-      keyCaller(["agents:read"], "*", "u1"),
+      userKeyCaller(["artifacts:read"], "u1"),
     ]) {
       const { app, artifactLibraryFor } = appFor(caller);
       await app.request("/a1/download");

@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import type { LiveEvent } from "api-server-api";
+import { KEY_PERMISSIONS, type LiveEvent } from "api-server-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -19,7 +19,7 @@ import type { ApiVariables } from "../../apps/api-server/deps.js";
 import { createLiveEventsService } from "../../modules/live-events/services/live-events-service.js";
 import {
   callerContext,
-  keyCaller,
+  userKeyCaller,
   verified,
   noAccessChanges,
   worldEnforcement,
@@ -46,7 +46,7 @@ function apiKey() {
       ? { ok: false, kind: "unauthorized" }
       : {
           ok: true,
-          principal: verified(keyCaller(["agents:read", "agents:operate"]), ""),
+          principal: verified(userKeyCaller(KEY_PERMISSIONS), ""),
         };
   return { key, authenticate };
 }

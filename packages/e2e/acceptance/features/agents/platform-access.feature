@@ -1,6 +1,6 @@
 Feature: An agent on the platform
   Every agent holds the platform's own connection, and calls the platform through it with a key of its own.
-  With that key the agent acts as itself: it sees itself and manages its own schedules, and nothing more.
+  With that key the agent acts as itself: it may do everything an agent may do on itself and on its sub-agents, and nothing on any other agent.
 
   Rule: An agent holds the platform's connection as itself from the start
 

@@ -39,7 +39,7 @@ Feature: An agent's editors
     Example: Ben's key does not find triage
       Given Ada has an agent called "triage"
       And Ada has named Ben an editor of "triage"
-      And Ben has an API key called "mine" that may read agents
+      And Ben has an API key called "mine" that may "agents:read"
       When Ben reads "triage" with the key "mine"
       Then Ben is told there is no agent called "triage"
 

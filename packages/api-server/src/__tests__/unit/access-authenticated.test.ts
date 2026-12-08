@@ -1,11 +1,11 @@
-// TEST_OVERVIEW: authentication's one answer, the caller (ADR-141, ADR-143): a sign-in proves a user with a verified email only, an Agent's own key and a key made for one Agent prove that Agent, any other key its person; and the bridge from the scopes keys are stored with today to permission names never gives a key a person-only permission, a change through a read scope, or more on an Agent than an Agent may ever hold.
+// TEST_OVERVIEW: authentication's one answer, the caller: a sign-in proves a user with a verified email only; a stored key that names an Agent proves that Agent with the key's two lists, and any other key its person with the key's one list. A stored name that is not a permission of the table allows nothing, and a stored permission outside what the key's principal may ever be given is still denied by `authorize`.
 import {
-  grants,
-  KEY_PERMISSIONS,
-  PERMISSIONS,
-  PLATFORM_AGENT_KEY_SCOPES,
+  authorize,
+  accountOfUser,
   ROLES,
-  type Scope,
+  type AccountResource,
+  type AgentResource,
+  type Authenticated,
 } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -13,30 +13,49 @@ import {
   callerOfKey,
   callerOfSignIn,
 } from "../../apps/api-server/access/authenticated.js";
-import {
-  agentKeyScopesOfStoredScopes,
-  permissionsOfStoredScopes,
-} from "../../apps/api-server/access/stored-scopes.js";
+import type { ApiKeyRow } from "../../modules/api-keys/domain/types.js";
+import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-validator.js";
 
-const STORED: readonly Scope[] = [
-  "agents:read",
-  "agents:operate",
-  "agents:manage",
-  "credentials:read",
-  "credentials:manage",
-  "satellites:serve",
-];
-
-const key = (overrides: {
-  scopes?: Scope[];
-  agentIds?: string[] | "*";
-  agentId?: string;
-}) => ({
+const row = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   id: "k1",
   ownerSub: "ada",
-  scopes: overrides.scopes ?? ["agents:read"],
-  agentIds: overrides.agentIds ?? "*",
-  ...(overrides.agentId === undefined ? {} : { agentId: overrides.agentId }),
+  name: "key",
+  hash: "pk_token",
+  scopes: ["agents:read"],
+  agentId: null,
+  subAgentScopes: null,
+  expiresAt: null,
+  createdAt: new Date(0),
+  lastUsedAt: null,
+  revokedAt: null,
+  revokedReason: null,
+  holdsRoles: false,
+  ...over,
+});
+
+async function callerOfStored(stored: ApiKeyRow): Promise<Authenticated> {
+  const validate = createApiKeyValidator({
+    hashToken: (token) => token,
+    findByHash: async () => stored,
+    touchLastUsed: async () => {},
+  });
+  const key = await validate("pk_token");
+  if (!key.ok) throw new Error(`the key is refused: ${key.error}`);
+  return callerOfKey(key.value);
+}
+
+const ACCOUNT: AccountResource = {
+  kind: "account",
+  id: accountOfUser("ada"),
+  owner: "ada",
+};
+
+const agent = (id: string): AgentResource => ({
+  kind: "agent",
+  id,
+  account: ACCOUNT,
+  parent: null,
+  editors: [],
 });
 
 describe("the caller a sign-in proves", () => {
@@ -66,63 +85,67 @@ describe("the caller a sign-in proves", () => {
   });
 });
 
-describe("the caller a key proves", () => {
-  // TEST_SCENARIO: the key the platform issues to an Agent proves that Agent, in its owner's account, holding what the platform-issued key holds, whatever scopes it was stored with.
-  it("proves an Agent with the platform-issued key's lists", () => {
-    const caller = callerOfKey(
-      key({ scopes: ["agents:manage"], agentId: "triage" }),
-    );
-    expect(caller).toEqual({
-      ok: true,
-      value: {
-        principal: {
-          kind: "agent",
-          id: "triage",
-          account: { kind: "account", id: "ada", owner: "ada" },
-        },
-        credential: {
-          kind: "agentKey",
-          id: "k1",
-          scopes: PLATFORM_AGENT_KEY_SCOPES,
+describe("the caller a stored key proves", () => {
+  // TEST_SCENARIO: a key that names an Agent proves that Agent, in its owner's account, with the list stored on itself and the list stored on its sub-agents.
+  it("proves the Agent a key names, with its two lists", async () => {
+    expect(
+      await callerOfStored(
+        row({
+          agentId: "triage",
+          scopes: ["agents:read", "sessions:read"],
+          subAgentScopes: ["agents:read"],
+        }),
+      ),
+    ).toEqual({
+      principal: {
+        kind: "agent",
+        id: "triage",
+        account: { kind: "account", id: "ada", owner: "ada" },
+      },
+      credential: {
+        kind: "agentKey",
+        id: "k1",
+        scopes: {
+          itself: ["agents:read", "sessions:read"],
+          subAgents: ["agents:read"],
         },
       },
     });
   });
 
-  // TEST_SCENARIO: a key a person made for one Agent proves that Agent, holding only what an Agent may ever hold on itself and nothing on sub-agents.
-  it("proves the one Agent a key was made for, within the Agent's ceiling", () => {
-    const caller = callerOfKey(
-      key({ scopes: [...STORED], agentIds: ["triage"] }),
+  // TEST_SCENARIO: the key the platform issues to an Agent stores no list and is marked as holding its roles: it is read as the roles' own lists, so a role that grows grows the key with nothing rewritten.
+  it("reads the platform-issued key as its roles' lists", async () => {
+    const caller = await callerOfStored(
+      row({
+        agentId: "triage",
+        scopes: [],
+        subAgentScopes: [],
+        holdsRoles: true,
+      }),
     );
-    if (!caller.ok || caller.value.credential.kind !== "agentKey")
-      throw new Error("expected an Agent's key");
-    expect(caller.value.principal).toMatchObject({
-      kind: "agent",
-      id: "triage",
-    });
-    const { itself, subAgents } = caller.value.credential.scopes;
-    expect(itself.length).toBeGreaterThan(0);
-    expect(itself.filter((p) => !grants(ROLES.agent, p))).toEqual([]);
-    expect(subAgents).toEqual([]);
-  });
-
-  // TEST_SCENARIO: a key that names several Agents, or a list with no Agent, proves no principal and is refused.
-  it("refuses a key bound to several Agents", () => {
-    expect(callerOfKey(key({ agentIds: ["triage", "scratch"] }))).toEqual({
-      ok: false,
-      error: "boundToSeveralAgents",
-    });
-    expect(callerOfKey(key({ agentIds: [] }))).toEqual({
-      ok: false,
-      error: "boundToSeveralAgents",
+    expect(caller.credential).toEqual({
+      kind: "agentKey",
+      id: "k1",
+      scopes: { itself: ROLES.agent, subAgents: ROLES.parentAgent },
     });
   });
 
-  // TEST_SCENARIO: any other key proves its person with no email, so it is never an editor, and with the permissions its stored scopes translate to.
-  it("proves the person who made any other key", () => {
-    expect(callerOfKey(key({ scopes: ["credentials:read"] }))).toEqual({
-      ok: true,
-      value: {
+  // TEST_SCENARIO: the mark counts only on a key that names an Agent. A user's key that somehow carries it holds only the list it stores, so a stray mark widens nothing.
+  it("ignores the mark on a user's key", async () => {
+    const caller = await callerOfStored(
+      row({ scopes: ["agents:read"], holdsRoles: true }),
+    );
+    expect(caller.credential).toEqual({
+      kind: "userKey",
+      id: "k1",
+      scopes: ["agents:read"],
+    });
+  });
+
+  // TEST_SCENARIO: any other key proves its person with no email, so it is never an editor, and never as a platform operator, with the list stored on it.
+  it("proves the person who made any other key", async () => {
+    expect(await callerOfStored(row({ scopes: ["credentials:read"] }))).toEqual(
+      {
         principal: {
           kind: "user",
           id: "ada",
@@ -131,36 +154,59 @@ describe("the caller a key proves", () => {
         },
         credential: { kind: "userKey", id: "k1", scopes: ["credentials:read"] },
       },
+    );
+  });
+
+  // TEST_SCENARIO: a stored name that is not a permission of the table, such as a scope of the earlier model, is dropped, and an Agent's key with no stored list on sub-agents holds none there.
+  it("drops a stored name that is not a permission", async () => {
+    const user = await callerOfStored(
+      row({ scopes: ["agents:operate", "satellites:serve", "agents:read"] }),
+    );
+    expect(user.credential).toMatchObject({ scopes: ["agents:read"] });
+    const own = await callerOfStored(
+      row({
+        agentId: "triage",
+        scopes: ["agents:manage:all"],
+        subAgentScopes: null,
+      }),
+    );
+    expect(own.credential).toMatchObject({
+      scopes: { itself: [], subAgents: [] },
     });
   });
 });
 
-describe("the bridge from stored scopes", () => {
-  // TEST_SCENARIO: no stored scope translates to a permission only a person signed in may use, or to one outside what a key may hold.
-  it("never gives a key a person-only permission", () => {
-    const all = permissionsOfStoredScopes(STORED);
-    expect(all.filter((p) => PERMISSIONS[p].signedInOnly === true)).toEqual([]);
-    expect(all.filter((p) => !KEY_PERMISSIONS.includes(p))).toEqual([]);
+describe("a stored key that names more than it may be given", () => {
+  // TEST_SCENARIO: a key cannot be made with a permission only a person signed in uses, but if one were stored anyway, `authorize` still refuses it, because the credential is not a sign-in.
+  it("is refused a person-only permission by authorize", async () => {
+    const user = await callerOfStored(row({ scopes: ["apiKeys:manage"] }));
+    expect(authorize(user, "apiKeys:manage", ACCOUNT)).toMatchObject({
+      allowed: false,
+      denial: { reason: "signedInOnly" },
+    });
   });
 
-  // TEST_SCENARIO: the two read scopes translate to read permissions only, so a key stored to read can change nothing.
-  it("translates a read scope to reads only", () => {
-    for (const scope of ["agents:read", "credentials:read"] as const)
-      expect(
-        permissionsOfStoredScopes([scope]).filter((p) => !p.endsWith(":read")),
-      ).toEqual([]);
-  });
-
-  // TEST_SCENARIO: serving as a satellite translates to taking satellite jobs alone.
-  it("translates serving as a satellite to the satellite jobs alone", () => {
-    expect(permissionsOfStoredScopes(["satellites:serve"])).toEqual([
-      "satelliteJobs:manage",
-    ]);
-  });
-
-  // TEST_SCENARIO: a key made for one Agent holds on it nothing an Agent's role does not include, even one stored with every scope.
-  it("holds an Agent's key within the Agent's role", () => {
-    const { itself } = agentKeyScopesOfStoredScopes(STORED);
-    expect(itself.filter((p) => !grants(ROLES.agent, p))).toEqual([]);
+  // TEST_SCENARIO: an Agent's key stored with a permission no Agent role includes is still refused it on its own Agent, and gets nothing on a sub-agent its list there does not name.
+  it("holds an Agent's key within the Agent's roles", async () => {
+    const own = await callerOfStored(
+      row({
+        agentId: "triage",
+        scopes: ["connections:manage", "agents:read"],
+        subAgentScopes: [],
+      }),
+    );
+    expect(authorize(own, "connections:manage", agent("triage"))).toMatchObject(
+      {
+        allowed: false,
+        denial: { reason: "roleLacks" },
+      },
+    );
+    expect(authorize(own, "agents:read", agent("triage"))).toMatchObject({
+      allowed: true,
+      role: "agent",
+    });
+    expect(
+      authorize(own, "agents:read", { ...agent("helper"), parent: "triage" }),
+    ).toMatchObject({ allowed: false, denial: { reason: "scopeLacks" } });
   });
 });

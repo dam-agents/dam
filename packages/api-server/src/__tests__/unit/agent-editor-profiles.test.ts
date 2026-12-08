@@ -1,11 +1,11 @@
 // TEST_OVERVIEW: The profile set an Agent can reference is its owner's, and only the owner changes it. An Agent Editor reads a Shared Agent's profiles and model catalog, as the Agent itself does, and a profile write is decided in the editor's own account, never the owner's; a key bound to one Agent proves that Agent, which reads its own profiles but never another Agent's, never the owner's default for new agents, and never the providers it is not connected to.
 import { describe, expect, it, vi } from "vitest";
-import type { Authenticated } from "api-server-api";
+import { ROLES, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 import {
   callerContext,
-  keyCaller,
+  agentKeyCaller,
   signedIn,
 } from "../helpers/caller-context.js";
 
@@ -107,7 +107,7 @@ describe("the owner and the agent's own key", () => {
   // TEST_SCENARIO: The default for new agents spans every agent of its owner, so a key bound to one agent neither reads nor sets it, and the owner reads and sets their own.
   it("keeps the default for new agents to the owner", async () => {
     const bound = world(
-      keyCaller(["agents:manage", "agents:read"], [AGENT], OWNER),
+      agentKeyCaller(AGENT, ROLES.agent, { ownerSub: OWNER }),
     );
     await expect(bound.caller.profiles.newAgentDefault()).rejects.toMatchObject(
       {
@@ -134,7 +134,9 @@ describe("the owner and the agent's own key", () => {
   it.each(["list", "usage"] as const)(
     "answers not found to the %s of a key bound to another agent",
     async (procedure) => {
-      const w = world(keyCaller(["agents:read"], ["other-bot"], OWNER));
+      const w = world(
+        agentKeyCaller("other-bot", ROLES.agent, { ownerSub: OWNER }),
+      );
       await expect(
         procedure === "list"
           ? w.caller.profiles.list({ agentId: AGENT })
@@ -152,7 +154,9 @@ describe("the owner and the agent's own key", () => {
       agentId: AGENT,
       unattached: true,
     });
-    const asBoundKey = world(keyCaller(["agents:read"], [AGENT], OWNER));
+    const asBoundKey = world(
+      agentKeyCaller(AGENT, ROLES.agent, { ownerSub: OWNER }),
+    );
     await asBoundKey.caller.connections.agentCatalog({
       agentId: AGENT,
       unattached: true,

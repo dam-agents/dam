@@ -1,8 +1,9 @@
+import { KEY_PERMISSIONS } from "api-server-api";
 // TEST_OVERVIEW: The owner catalog hides a harness whose feature the owner does not have on, so the Settings› Providers and Profiles pickers read the same list an agent's own status offers (docs/architecture/features.md).
 import { describe, expect, it, vi } from "vitest";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
-import { callerContext, keyCaller } from "../helpers/caller-context.js";
+import { callerContext, userKeyCaller } from "../helpers/caller-context.js";
 
 const harness = (name: string) => ({
   name,
@@ -24,7 +25,7 @@ function setup(hermes: boolean) {
   const features = { flags: vi.fn(async () => ({ hermes })) };
   const ctx = callerContext(
     { connections, features },
-    keyCaller(["credentials:read", "agents:read"]),
+    userKeyCaller(KEY_PERMISSIONS),
   );
   markTermsProven(ctx);
   return appRouter.createCaller(ctx);

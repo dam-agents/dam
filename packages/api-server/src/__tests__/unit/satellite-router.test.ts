@@ -1,7 +1,7 @@
 import { appRouter } from "api-server-api/router";
 import { markTermsProven, t } from "api-server-api/trpc";
 import { describe, expect, it } from "vitest";
-import { callerContext, keyCaller } from "../helpers/caller-context.js";
+import { callerContext, userKeyCaller } from "../helpers/caller-context.js";
 
 /**
  * TEST_OVERVIEW: What the satellite procedures hand to the worker. A fenced
@@ -24,7 +24,7 @@ function caller(
 ) {
   const ctx = callerContext(
     { satelliteWorker: worker },
-    keyCaller(["satellites:serve"], "*", "alice"),
+    userKeyCaller(["satelliteJobs:manage"], "alice"),
   );
   markTermsProven(ctx);
   return t.createCallerFactory(appRouter)(ctx).satellites;

@@ -48,7 +48,7 @@ When the keys cannot be fetched, verification fails closed as unavailable and re
 Anyone the realm admits can start, unless the chart's `signUps` value is `closed`.
 
 An **API key** serves headless and CI use.
-It carries the owner, a subset of permission scopes and an optional list of Agents.
+It acts as its owner, or as one Agent of the owner, and holds a list of permissions ([access](access.md#api-keys)).
 A request authenticated by a key cannot create or revoke keys, so a leaked key cannot escalate.
 The api-server asks the identity provider whether a key's owner may still act, and every long-lived stream re-checks its key while it runs.
 

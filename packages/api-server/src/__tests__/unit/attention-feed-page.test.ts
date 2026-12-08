@@ -1,14 +1,19 @@
-// TEST_OVERVIEW: "All sessions" pages the owner's attention record by (activity time, session id). A page asks the store for one row past its limit, sends only the page, and names the next page by its last row, or nothing when the record ended; a device key bound to one agent cannot read the owner's whole record. The session id breaks ties so two rows sharing a time never repeat or vanish between pages.
+// TEST_OVERVIEW: "All sessions" pages the owner's attention record by (activity time, session id). A page asks the store for one row past its limit, sends only the page, and names the next page by its last row, or nothing when the record ended; a key made for one agent cannot read the owner's whole record. The session id breaks ties so two rows sharing a time never repeat or vanish between pages.
 import { describe, expect, it, vi } from "vitest";
 import {
   ATTENTION_PAGE_LIMIT,
+  ROLES,
   type Authenticated,
   type AttentionListCursor,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
 
-import { callerContext, keyCaller } from "../helpers/caller-context.js";
+import {
+  agentKeyCaller,
+  callerContext,
+  userKeyCaller,
+} from "../helpers/caller-context.js";
 import type { AttentionRecordRow } from "../../modules/attention/domain/types.js";
 import type { AttentionRepository } from "../../modules/attention/infrastructure/attention-repository.js";
 import { createAttentionService } from "../../modules/attention/services/attention-service.js";
@@ -144,18 +149,16 @@ function caller(user: Authenticated) {
   return { caller: appRouter.createCaller(ctx), attention };
 }
 
-const key = keyCaller;
-
 describe("attention.listForOwnerPage router", () => {
   // TEST_SCENARIO: the record spans every agent its owner has, so a key bound to one agent, which proves that agent, may not read it; the owner's own key may.
-  it("refuses a key bound to one agent and serves a wildcard key", async () => {
-    const bound = caller(key(["agents:read"], ["agent-a"]));
+  it("refuses a key bound to one agent and serves the owner's key", async () => {
+    const bound = caller(agentKeyCaller("agent-a", ROLES.agent));
     await expect(
       bound.caller.attention.listForOwnerPage({}),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(bound.attention.listForOwnerPage).not.toHaveBeenCalled();
 
-    const wildcard = caller(key(["agents:read"], "*"));
+    const wildcard = caller(userKeyCaller(["feed:read"]));
     await wildcard.caller.attention.listForOwnerPage({});
     expect(wildcard.attention.listForOwnerPage).toHaveBeenCalledWith({});
   });
