@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+//MISE description="Test that Pi exports each call's stop reason, and a pi.turn_end record that says a Turn ended after a tool call with no answer"
+//MISE sources=["pi-agent/rootfs/usr/local/bin/pi-platform", "pi-agent/rootfs/usr/local/share/pi-platform/extensions/**", ".mise/tasks/test/pi-turn-end", "../../pnpm-lock.yaml", "!**/node_modules/**"]
+//MISE cache.enabled=true
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../../pi-agent/", import.meta.url));
+const extensions = join(root, "rootfs/usr/local/share/pi-platform/extensions");
+const cli = join(extensions, "pi-dynamic-providers/node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+const home = mkdtempSync(join(tmpdir(), "pi-turn-end-"));
+const model = "aws/claude-opus-4-8";
+const records = [];
+let requests = 0;
+let exported;
+const turnEnded = new Promise((resolve) => { exported = resolve; });
+const chunk = (body) => `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", model, ...body })}\n\n`;
+const server = createServer((req, res) => {
+  let body = "";
+  req.on("data", (data) => { body += data; });
+  req.on("end", () => {
+    if (req.url === "/v1/logs") {
+      for (const resourceLogs of JSON.parse(body).resourceLogs) {
+        const resource = Object.fromEntries(resourceLogs.resource.attributes.map((a) => [a.key, a.value.stringValue]));
+        for (const record of resourceLogs.scopeLogs.flatMap((s) => s.logRecords)) {
+          const attributes = Object.fromEntries(record.attributes.map((a) => [a.key, a.value.stringValue]));
+          records.push({ body: record.body.stringValue, resource, attributes });
+          if (record.body.stringValue === "pi.turn_end") exported();
+        }
+      }
+      res.end("{}");
+      return;
+    }
+    if (req.method === "POST") {
+      requests += 1;
+      const toolCall = { index: 0, id: "call_1", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "true" }) } };
+      res.setHeader("content-type", "text/event-stream");
+      res.end(
+        (requests === 1
+          ? chunk({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [toolCall] }, finish_reason: null }] }) +
+            chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })
+          : chunk({ choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: "stop" }] })) +
+          chunk({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 } }) +
+          "data: [DONE]\n\n",
+      );
+      return;
+    }
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ data: [{ id: model }] }));
+  });
+});
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const address = server.address();
+assert.ok(address && typeof address !== "string");
+const url = `http://127.0.0.1:${address.port}`;
+mkdirSync(join(home, ".pi/agent"), { recursive: true });
+mkdirSync(join(home, "bin"));
+writeFileSync(join(home, "bin/pi"), `#!/bin/sh\nexec '${process.execPath}' '${cli}' "$@"\n`, { mode: 0o755 });
+writeFileSync(join(home, "bin/mise"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+const wrapper = readFileSync(join(root, "rootfs/usr/local/bin/pi-platform"), "utf8").replace("/usr/local/share/pi-platform/extensions", extensions);
+writeFileSync(join(home, "pi-platform"), wrapper);
+const child = spawn("/bin/sh", [join(home, "pi-platform"), "--mode", "rpc", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates"], {
+  cwd: home,
+  env: {
+    PATH: `${home}/bin:${process.env.PATH}`, HOME: home, PI_OFFLINE: "1",
+    PLATFORM_PROVIDER: "litellm-test", PLATFORM_MODEL: model, OPENAI_PROXY_URL: url,
+    OTEL_LOGS_EXPORTER: "otlp", OTEL_EXPORTER_OTLP_ENDPOINT: url, OTEL_SERVICE_NAME: "pi",
+    OTEL_RESOURCE_ATTRIBUTES: "platform.agent.name=quiet%20heron",
+  },
+  stdio: ["pipe", "pipe", "pipe"],
+});
+let errors = "";
+child.stderr.on("data", (data) => { errors += data; });
+let timeout;
+try {
+  const state = await new Promise((resolve, reject) => {
+    let output = "";
+    timeout = setTimeout(() => reject(new Error(`Pi startup timed out: ${errors}`)), 30_000);
+    child.once("exit", (code) => reject(new Error(`Pi exited ${code}: ${errors}`)));
+    child.stdout.on("data", (data) => {
+      output += data;
+      for (const line of output.split("\n")) {
+        let message;
+        try { message = JSON.parse(line); } catch { continue; }
+        if (message.type === "response" && message.command === "get_state") resolve(message.data);
+      }
+    });
+    child.stdin.write(`${JSON.stringify({ type: "get_state" })}\n`);
+  });
+  clearTimeout(timeout);
+  child.stdin.write(`${JSON.stringify({ type: "prompt", message: "Run true." })}\n`);
+  await Promise.race([
+    turnEnded,
+    new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error(`Pi exported no pi.turn_end: ${errors}`)), 30_000); }),
+  ]);
+  const prompt = records.find((r) => r.body === "pi.user_prompt");
+  const calls = records.filter((r) => r.body === "pi.api_request");
+  const end = records.find((r) => r.body === "pi.turn_end");
+  assert.ok(prompt, JSON.stringify(records));
+  assert.deepEqual(calls.map((c) => c.attributes.stop_reason), ["toolUse", "stop"], JSON.stringify(records));
+  assert.equal(end.attributes["session.id"], state.sessionId);
+  assert.equal(end.attributes["prompt.id"], prompt.attributes["prompt.id"]);
+  assert.equal(end.attributes.calls, "2");
+  assert.equal(end.attributes.stop_reason, "stop");
+  assert.equal(end.attributes.last_message, "assistant");
+  assert.equal(end.attributes.answered, "false", "the last call returned no text");
+  assert.equal(end.attributes.aborted, "false");
+  console.log("pi-turn-end: each call carries its stop reason, and a Turn that ends after a tool call with no text is exported as unanswered");
+} finally {
+  clearTimeout(timeout);
+  if (child.exitCode === null) { child.kill(); await once(child, "exit"); }
+  server.close();
+  rmSync(home, { recursive: true, force: true });
+}
