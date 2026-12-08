@@ -1,6 +1,6 @@
 # Harness configuration
 
-Last verified: 2026-12-02
+Last verified: 2026-12-08
 
 **Harness configuration** is how an agent's harnesses get their model and settings.
 Each session picks its harness, its model per turn, and settings such as mode and effort; the agent keeps defaults for sessions that pick nothing.
@@ -65,11 +65,13 @@ The person sees and switches the model in the harness's own screen, so a termina
 
 `agent-runtime` keeps one Model Catalog per agent.
 It lists every granted provider Connection's models under their qualified names, the alias fixed per preset ([connections](connections.md)).
-Each preset lists the way its key allows, such as LiteLLM's model info or a provider's own model list.
-Each model's limits and prices are layered: the listing first, then a deployment the platform measured, then the vendored LiteLLM price table, then the preset's constants.
 
 The catalog is rebuilt on every change of the agent's environment and on a timer.
 A failed listing keeps that Connection's last good list, marked unavailable, and never empties another's.
+
+A harness reads its model names and context windows only when it starts.
+So a new harness waits a bounded time until every granted Connection has a list.
+A list kept from the previous boot counts, so a wake whose kept lists cover every Connection starts at once.
 
 Each harness sees the models whose provider speaks one of its API dialects.
 Claude Code speaks Messages, Codex Responses, Bob, Copilot and Hermes chat, and Pi all three.
