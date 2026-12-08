@@ -33,7 +33,7 @@ pub trait Runtime: Send + Sync {
     fn image_path(&self, _id: &str) -> anyhow::Result<Option<std::path::PathBuf>> {
         Ok(None)
     }
-    // UNIT_BOUNDARY_DESCRIPTION: what a start would find at the tree the machine's record names to boot, or nothing when the record names no path at all — a registry reference, or an image it has no record of. `Whole` is a tree a start can boot. `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry: the tree is not one to boot, and a wake refuses it rather than asking the cache for it. `Gone` is no tree at all, which makes the wake resolve the image again, since a tree relaid or evicted under a stopped machine would otherwise fail every start. A tree that cannot be looked up for another reason, or a record that cannot be read, is an error, never gone.
+    // UNIT_BOUNDARY_DESCRIPTION: what is on disk at the tree the machine's record names to boot, or nothing when the record names no path at all — a registry reference, or an image it has no record of. `Whole` is a directory on disk, plus a readable launch record beside it when it is a cache entry. `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry: the tree is not one to boot, and a wake refuses it rather than asking the cache for it. `Gone` is no directory at all, which makes the wake resolve the image again, since a tree relaid or evicted under a stopped machine would otherwise fail every start. A tree that cannot be looked up for another reason, or a cache entry's launch record that cannot be read, is an error, never gone.
     fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>>;
     // UNIT_BOUNDARY_DESCRIPTION: the directory the hypervisor keeps the machine's own files in — its sockets among them — or nothing for a runtime with none, which then has no Environment Link.
     fn vm_dir(&self, _id: &str) -> Option<std::path::PathBuf> {
@@ -86,7 +86,7 @@ pub trait Runtime: Send + Sync {
     fn forget_vmm_exit(&self, _pid: i32) {}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what a start would find at the tree the machine's record names to boot: `Whole` is a tree a start can boot, `Incomplete` a cache entry the record names without the launch record the cache publishes beside every entry, and `Gone` no tree at all. An incomplete entry carries the digest that names it, so the caller can say which entry is not whole without looking the layout up again; it is refused, never fetched.
+// UNIT_BOUNDARY_DESCRIPTION: what is on disk at the tree the machine's record names to boot: `Whole` is a directory on disk, plus a readable launch record beside it when it is a cache entry; `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry; and `Gone` is no directory at all. An incomplete entry carries the digest that names it, so the caller can say which entry is not whole without looking the layout up again; it is refused, never fetched.
 pub enum ImageTree {
     Whole(std::path::PathBuf),
     Incomplete {

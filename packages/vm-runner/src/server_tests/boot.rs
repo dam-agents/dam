@@ -466,35 +466,38 @@ async fn an_image_update_resolves_its_own_image_whatever_the_old_entry_is() {
     );
 }
 
-// TEST_SCENARIO: a pin whose recorded tree is gone is resolved again, never refused: the old cache root may have been removed under a sleeping machine, and the absence of that path says the tree is not this machine's image, not that the pin cannot be fetched. An old candidate root that cannot be resolved at all is no positive match either, so the pin is fetched; only the configured cache root failing to resolve stops the wake.
+// TEST_SCENARIO: a pin whose own entry under the configured cache root was removed while the machine slept is fetched again, never refused: the entry matches the recorded pin, `image_tree` reports it gone, and the wake resolves the pin back into place.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pinned_wake_resolves_its_pin_when_its_old_tree_is_gone() {
     let h = Harness::new("pin-tree-gone");
-    h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    h.server.put("m1", spec(false)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    let old = h.dir.join("images-old");
-    fs::create_dir_all(&old).unwrap();
-    let moved = old.join(format!("sha256_{}", "a".repeat(64)));
-    fs::create_dir_all(moved.join(ROOTFS_DIR)).unwrap();
-    let record = moved.join(ROOTFS_DIR).to_string_lossy().into_owned();
-    locked(&h.fake.images).insert("m1".to_string(), record);
-    fs::remove_dir_all(&old).unwrap();
-
     let digest = format!("sha256:{}", "b".repeat(64));
     let mut asked = spec(true);
     asked.image = format!("quay.io/x/vm@{digest}");
-    write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    let entry = digest_path(&h.dir.join("images"), &digest);
+    fs::remove_dir_all(&entry).unwrap();
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+
     assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
     assert_eq!(
         h.settle("m1").await.state,
         STATE_RUNNING,
-        "a tree under a removed root stopped the pin from being fetched"
+        "a removed entry of the matching pin stopped the pin from being fetched"
     );
     assert_eq!(
         h.fake.last_update().image.map(PathBuf::from),
-        Some(digest_path(&h.dir.join("images"), &digest).join(ROOTFS_DIR))
+        Some(entry.join(ROOTFS_DIR))
+    );
+    assert_eq!(
+        h.crane_log("export"),
+        1,
+        "the wake did not fetch the removed pin again"
     );
 }
 
@@ -538,25 +541,35 @@ async fn a_pinned_wake_fails_clearly_when_its_entry_lost_its_record() {
     );
 }
 
-// TEST_SCENARIO: a reference that names a digest this runner cannot key an entry by is never reused from the tree it happened to boot: the machine's record may boot another image after an interrupted update, and the name alone says nothing. It is resolved again, and the cache being unreachable leaves it refused rather than booting what is there.
+// TEST_SCENARIO: a reference that names a digest this runner cannot key an entry by is never reused from the tree it happened to boot: the machine's record may boot another image after an interrupted update, and the name alone says nothing. With the cache unreachable and a conflicting digest recorded, it is refused as unreachable and never started.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wake_never_reuses_a_tree_for_a_digest_it_cannot_key_by() {
-    let h = Harness::new("pin-unsupported");
+    let h = Harness::with("pin-unsupported", on_node_cache);
+    let (_service, stop) = node_service(&h, HOLD_LEASE, |_| {}).await;
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     h.server.put("m1", spec(false)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    stop.cancel();
+    while tokio::net::UnixStream::connect(h.dir.join("images/.cache.sock"))
+        .await
+        .is_ok()
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 
-    let before = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let calls_before = h.fake.calls().len();
     let mut asked = spec(true);
     asked.image = format!("quay.io/x/vm@sha512:{}", "d".repeat(128));
     write_spec(&h.dir.join("machines"), "m1", &asked).unwrap();
     assert_eq!(h.server.put("m1", asked).unwrap().state, STATE_STARTING);
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    assert_ne!(
-        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
-        before,
-        "the wake reused the tree it booted for a reference it cannot key by"
+    let refused = h.settle("m1").await;
+    assert_eq!(refused.reason, REASON_CACHE_UNREACHABLE, "{refused:?}");
+    assert_eq!(
+        h.fake.calls().len(),
+        calls_before,
+        "the wake started a machine for a digest it cannot key by: {:?}",
+        h.fake.calls()
     );
 }
 
@@ -1085,6 +1098,11 @@ async fn a_staged_alias_keeps_the_entry_the_machine_recorded_held() {
     h.server.put("m1", asked).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     assert_eq!(
+        locked(&h.fake.started_digest).last().cloned().flatten(),
+        Some(digest.clone()),
+        "the start was not given the recorded entry's digest"
+    );
+    assert_eq!(
         fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
         digest,
         "a staged alias cleared the digest of the entry the machine boots"
@@ -1098,6 +1116,39 @@ async fn a_staged_alias_keeps_the_entry_the_machine_recorded_held() {
     assert!(
         entry.exists(),
         "the entry the machine boots was not held after a staged alias appeared"
+    );
+}
+
+// TEST_SCENARIO: a broken staged alias whose `rootfs` links to the cache entry the machine recorded never blocks a cached wake: the recorded cache match is checked first and the alias's launch record is never opened, so malformed JSON there leaves the wake booting the entry with its recorded digest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_staged_alias_does_not_block_a_cached_wake() {
+    let h = Harness::new("staged-alias-broken");
+    let reference = "quay.io/x/default:1";
+    let mut asked = spec(true);
+    asked.image = reference.to_string();
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let entry = h.entry("m1");
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
+    let staged = staged_path(&h.dir.join("images"), reference);
+    fs::create_dir_all(&staged).unwrap();
+    fs::write(staged.join(LAUNCH_FILE), b"{not json").unwrap();
+    std::os::unix::fs::symlink(entry.join(ROOTFS_DIR), staged.join(ROOTFS_DIR)).unwrap();
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    h.server.put("m1", asked).unwrap();
+    let woken = h.settle("m1").await;
+    assert_eq!(
+        woken.state, STATE_RUNNING,
+        "a broken staged alias blocked a healthy cached wake: {woken:?}"
+    );
+    assert_eq!(
+        locked(&h.fake.started_digest).last().cloned().flatten(),
+        Some(digest),
+        "the start was not given the recorded entry's digest"
     );
 }
 
