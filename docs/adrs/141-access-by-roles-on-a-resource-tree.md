@@ -49,10 +49,11 @@ The words are those of Google Cloud IAM.
 - **One table** says which permissions each role includes; a permission no role includes is denied to everyone.
   `editor` includes working with the Agent as its owner does: talking to it, its files, starting and stopping it, its schedules, skills, artifacts and Environments.
   It leaves to the owner what changes what the Agent holds or who reaches it: its Connections, network, channels, editors, settings, environment variables, terminal, spend limits, and deleting it.
-  A test holds the ladder: `owner` includes everything `editor` does, and `editor` everything an Agent's own platform-issued key may do.
+  A test holds the ladder: `owner` includes everything `editor` does, and `editor` everything `agent` does, which is the most the platform's key on an Agent holds.
 - **Layers**, each with one job:
   - authentication turns a credential into a principal;
   - one enforcement point, shared by API calls, sockets and file proxies, finds the resource, the role and the decision, and records it;
+  - the Environment gate asks the same decision before it lets the owner or an editor open an Environment;
   - the decision reads no data, and the web app uses the same one to show what a person may do;
   - services hold the business rules, such as a giver giving only what it holds (ADR-143);
   - data access is filtered by what the enforcement point allowed.

@@ -28,6 +28,8 @@ An API key is a credential of exactly one principal, a user or one Agent, and it
   The roles `agent` and `parentAgent` are their ceiling.
   The two lists are the switches an owner turns on and off per Agent, such as managing schedules on the Agent itself but not on its sub-agents.
 - The platform issues every Agent's own key, as the credential its grant of the platform's Connection derives.
+  Until the owner narrows that grant, the key holds everything the two roles give, so a permission added to a role reaches every such key with no change to stored keys.
+  The owner's narrowing is kept on the grant, as a GitHub grant keeps its repositories, and the key holds a copy of it.
   A key a person makes for an Agent is the same kind of key, checked the same way.
 - Kept from ADR-070: the `pk_` prefix in the bearer slot, a hash stored and the key shown once, a key refused once its owner is deactivated, and no key making or revoking keys.
 - A key's **scopes** are not a grant's **scope**, the part of a Connection a grant reaches ([grant scopes](../architecture/grant-scopes.md)).
@@ -52,9 +54,10 @@ No Agent gains reach:
 
 ## Consequences
 
-- **Easier:** the owner's future per-Agent switches are a key's two lists; no new storage is needed for them.
+- **Easier:** the owner's future per-Agent switches fit the scope a grant already stores and a key's two lists; no new table is needed for them.
 - **Easier:** the same code checks the key the platform issues and a key a person makes, so a test of one is a test of both.
 - **Harder:** stored keys move once to the new names; a key bound to more than one Agent has no place in this model and is revoked by that move.
+- **Harder:** a permission added to the `agent` or `parentAgent` role reaches at once every Agent whose owner has not narrowed its grant, so adding one decides for all of them.
 - **Harder:** until a parent's loss reaches its sub-agents, a parent can still use, through a sub-agent, a Connection the owner took from it.
 - **Committed-to:** an Agent's key has exactly two lists, and a grant records who gave it.
 - **Committed-to:** the closed list of changes an Agent's key can cause; each new entry needs a person.
@@ -64,4 +67,5 @@ No Agent gains reach:
 - **One list on an Agent's key** — cannot switch something on for the Agent itself and off for its sub-agents.
 - **Entries with an area, an action and a reach** — rejected on 2026-12-04 as hard to read; the two lists say the same with plain names.
 - **A key bound to a list of Agents (ADR-070)** — a key is a user's, over all they reach, or one Agent's; nothing in between.
+- **The platform's key storing its lists, rewritten by a migration on every role change** — a forgotten migration leaves older Agents behind without a sign, and each one rewrites live credentials.
 - **A parent's loss taken from its sub-agents now** — deferred by the owner; the recorded giver keeps it possible.
