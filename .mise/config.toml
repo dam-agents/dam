@@ -107,7 +107,7 @@ zizmor = "1.33.1"
 command = "mbx"
 env = { MBX_CARGO_SHIM_MODE = "1" }
 
-# The Mend SCA CLI, which only security.yml's mend-sca job runs. lazy keeps it
+# The Mend CLI, which only security.yml's mend job runs. lazy keeps it
 # out of every `mise install`: a full install skips it, and the job installs it
 # where it runs the scan, with `mise x http:mend`, at mise.lock's checksum. A
 # versioned build, not downloads.mend.io/cli/, which serves the latest: the

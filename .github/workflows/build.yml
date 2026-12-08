@@ -263,10 +263,10 @@ jobs:
           maven: ${{ steps.build-caches.outputs.maven-hit != 'true' }}
 
   # appversion and the merge-* jobs only tag images, and nothing on a PR reads
-  # a tag: e2e pulls by digest, and publishing and scanning run on main and
-  # tags. A PR skips them. Runner slots are what a PR waits on: run
-  # 35789042417 queued its builds for up to 9m44s while the builds themselves
-  # took seconds.
+  # a tag: e2e pulls by digest, publishing runs on main and tags, and
+  # scanning in the nightly run. A PR skips them. Runner slots are what a PR
+  # waits on: run 35789042417 queued its builds for up to 9m44s while the
+  # builds themselves took seconds.
   appversion:
     name: derive app version
     if: ${{ !inputs.verify }}

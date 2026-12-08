@@ -270,21 +270,28 @@ jobs:
           # --report writes mend-sast.sarif once the tenant has the results.
           mend_scan code --dir . --report --formats sarif --filename mend-sast \
             --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
-          sast=$(jq '
-            [ .runs[]
-              | (.tool.driver.rules // []) as $rules
-              | .results[]
-              | .ruleId as $id
-              | ((if .ruleIndex != null then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
-              | .locations[0].physicalLocation as $at
-              | { id: ($rule.name // .ruleId),
-                  url: ($rule.helpUri // ""),
-                  severity: (.properties.severity // $rule.properties.severity // .level // "unknown"),
-                  scope: "Mend SAST",
-                  pkg: "\($at.artifactLocation.uri):\($at.region.startLine)",
-                  fixed: "" } ]
+          # A SARIF index of -1 means none; jq would read it as the last entry.
+          if ! sast=$(jq -e '
+            if (.runs | type) != "array" or (.runs | length) == 0 then error("no runs") else . end
+            | [ .runs[]
+                | (.tool.driver.rules // []) as $rules
+                | (.artifacts // []) as $files
+                | (.results // [])[]
+                | .ruleId as $id
+                | ((if (.ruleIndex // -1) >= 0 then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
+                | (.locations[0].physicalLocation // {}) as $at
+                | ($at.artifactLocation // {}) as $file
+                | { id: ($rule.name // $id // $rule.id // "unknown"),
+                    url: ($rule.helpUri // ""),
+                    severity: ((.properties.severity // $rule.properties.severity // .level // "unknown") | tostring),
+                    scope: "Mend SAST",
+                    pkg: "\($file.uri // (if ($file.index // -1) >= 0 then $files[$file.index].location.uri else null end) // "?"):\($at.region.startLine // "?")",
+                    fixed: "" } ]
             | unique_by(.id + "|" + .pkg)
-          ' mend-sast.sarif)
+          ' mend-sast.sarif); then
+            echo "::error::mend code left no SARIF report in mend-sast.sarif, so this is not a scan result"
+            exit 1
+          fi
           echo "::notice::Mend SAST: $(jq length <<<"$sast") finding(s)"
 
           jq -s add <(printf '%s' "$sca") <(printf '%s' "$sast") > findings.json
