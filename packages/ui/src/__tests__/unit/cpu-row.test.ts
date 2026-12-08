@@ -36,7 +36,7 @@ function html(
   };
   const usage: BudgetVmUsage = {
     memory: { usedBytes: 0, limitBytes: 1, level: "ok" },
-    storage: { usedBytes: 0, usableBytes: 1, level: "ok" },
+    storage: { usedBytes: 0, usableBytes: 1, seedBytes: 0, level: "ok" },
     cpu,
     agents: agents.map((agent, i) => ({
       id: agent.id,

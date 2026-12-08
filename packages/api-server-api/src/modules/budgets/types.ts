@@ -16,6 +16,8 @@ export interface BudgetVmUsage {
   storage: {
     usedBytes: number;
     usableBytes: number;
+    // UNIT_BOUNDARY_DESCRIPTION: always 0; a browser tab opened before the seed retirement still adds it to the storage breakdown, so it stays for one release and can go after.
+    seedBytes: number;
     level: PoolLevel;
   };
   cpu?: {
