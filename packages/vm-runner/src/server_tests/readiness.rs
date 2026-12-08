@@ -180,24 +180,6 @@ async fn a_stop_ends_the_boot_wait() {
     assert!(h.machine("m1", |m| m.boot.is_none()));
 }
 
-// TEST_SCENARIO: the controller watches a booting machine by holding the last status version it saw. A read that names an older version is answered at once, without waiting.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_wait_on_an_old_version_answers_at_once() {
-    let h = Harness::new("wait-stale");
-    h.server.put("m1", MachineSpec::default()).unwrap();
-    let current = h.settle("m1").await;
-    assert_ne!(current.version, 0, "a known machine has a version");
-    let started = Instant::now();
-    let answer = h
-        .wait("m1", current.version - 1, Duration::from_secs(5))
-        .await;
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the read waited"
-    );
-    assert_eq!(answer.version, current.version);
-}
-
 // TEST_SCENARIO: a read that names the current version waits, and is answered as soon as something the status reports changes — here the machine being asked to start — with the new version.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wait_on_the_current_version_answers_on_the_next_change() {
@@ -219,12 +201,23 @@ async fn a_wait_on_the_current_version_answers_on_the_next_change() {
     assert_ne!(answer.version, before.version);
 }
 
-// TEST_SCENARIO: a read that sees no change answers when its wait ends, with the version it was given, so the caller can simply ask again.
+// TEST_SCENARIO: a read that names an older status version is answered at once without waiting, and a read on the current version that sees no change answers when its wait ends with the version it was given, so the caller can simply ask again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wait_with_no_change_answers_when_it_ends() {
     let h = Harness::new("wait-timeout");
     h.server.put("m1", MachineSpec::default()).unwrap();
     let before = h.settle("m1").await;
+    assert_ne!(before.version, 0, "a known machine has a version");
+    let stale_started = Instant::now();
+    let stale = h
+        .wait("m1", before.version - 1, Duration::from_secs(5))
+        .await;
+    assert!(
+        stale_started.elapsed() < Duration::from_secs(1),
+        "the read waited"
+    );
+    assert_eq!(stale.version, before.version);
+
     let started = Instant::now();
     let answer = h
         .wait("m1", before.version, Duration::from_millis(300))

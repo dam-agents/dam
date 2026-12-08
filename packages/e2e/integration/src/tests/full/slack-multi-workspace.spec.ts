@@ -1,10 +1,9 @@
 import { expect, test } from "@playwright/test";
 
 import { ensureAgentRunning } from "../../lib/agents.js";
-import { type ApiClient, createApiClient } from "../../lib/api-client.js";
+import { createApiClient } from "../../lib/api-client.js";
 import { acceptTerms, getAccessToken } from "../../lib/auth.js";
-import { mockDefaultReply } from "../../lib/fixtures.js";
-import { connectSlackAsMember } from "../../lib/slack.js";
+import { connectSlackAsMember, expectSlackReply } from "../../lib/slack.js";
 
 const agentName = "e2e-slack-workspaces";
 
@@ -15,16 +14,6 @@ const unseenChannel = "C-E2E-WS-UNSEEN";
 const strangerSlackUserId = "U-E2E-WS-STRANGER";
 
 const ts = "1700000950.000100";
-
-async function outboundFor(api: ApiClient, channel: string) {
-  const { records } = await api.e2e.slackReadOutbound.query();
-  return records.find(
-    (r) =>
-      r.kind === "message" &&
-      r.channel === channel &&
-      r.text.includes(mockDefaultReply),
-  );
-}
 
 test("an agent in a second Slack workspace is answered with that workspace's credential (#3516)", async () => {
   test.setTimeout(360_000);
@@ -82,16 +71,7 @@ test("an agent in a second Slack workspace is answered with that workspace's cre
       teamId: secondTeamId,
     });
 
-    await expect
-      .poll(() => outboundFor(api, channelInSecond).then(Boolean), {
-        timeout: 180_000,
-        intervals: [5_000],
-        message: `no reply landed in ${channelInSecond}`,
-      })
-      .toBe(true);
-
-    const record = await outboundFor(api, channelInSecond);
-    expect(record).toMatchObject({ teamId: secondTeamId });
+    await expectSlackReply(api, channelInSecond, secondTeamId);
   });
 
   await test.step("re-authorizing rewrites the same secret and serves the new token", async () => {
@@ -113,16 +93,12 @@ test("an agent in a second Slack workspace is answered with that workspace's cre
       text: "hello after re-authorizing",
       teamId: secondTeamId,
     });
-    await expect
-      .poll(() => outboundFor(api, channelInSecond).then(Boolean), {
-        timeout: 180_000,
-        intervals: [5_000],
-        message: "no reply landed after re-authorizing",
-      })
-      .toBe(true);
-    expect(await outboundFor(api, channelInSecond)).toMatchObject({
-      teamId: secondTeamId,
-    });
+    await expectSlackReply(
+      api,
+      channelInSecond,
+      secondTeamId,
+      "no reply landed after re-authorizing",
+    );
   });
 
   await test.step("the binding made before it still answers under the operator's token", async () => {
@@ -134,16 +110,7 @@ test("an agent in a second Slack workspace is answered with that workspace's cre
       text: "hello from the original workspace",
     });
 
-    await expect
-      .poll(() => outboundFor(api, channelInOriginal).then(Boolean), {
-        timeout: 180_000,
-        intervals: [5_000],
-        message: `no reply landed in ${channelInOriginal}`,
-      })
-      .toBe(true);
-
-    const record = await outboundFor(api, channelInOriginal);
-    expect(record).toMatchObject({ teamId: "" });
+    await expectSlackReply(api, channelInOriginal, "");
   });
 
   await test.step("changing a binding no workspace can see does not ask Slack again (#4292)", async () => {
