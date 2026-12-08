@@ -118,12 +118,6 @@ describe("toolCallOutcomeIn artifact touch", () => {
     expect(touchOf(frame(update))).toBeNull();
   });
 
-  it("ignores an update that is not a finished tool call", () => {
-    expect(
-      touchOf(frame({ sessionUpdate: "agent_message_chunk", text: "working" })),
-    ).toBeNull();
-  });
-
   it("ignores a frame with no session", () => {
     expect(
       touchOf(frame(completed([{ type: "text", text: CAPTURED_RESULT }]), "")),

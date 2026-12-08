@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDam, spawnDam } from "./run-dam.js";
 
 describe("dam config set (integration)", () => {
@@ -16,8 +16,6 @@ describe("dam config set (integration)", () => {
   afterEach(async () => {
     await rm(home, { recursive: true, force: true });
   });
-
-  afterAll(async () => {});
 
   it("writes a valid TOML file with the server key", async () => {
     const r = await spawnDam(
