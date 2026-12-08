@@ -60,15 +60,12 @@ function makeService(opts?: {
             subagentUnavailable: opts.subagentUnavailable ?? null,
           } as ResolvedProfile),
     surface: "ui",
-    eventQueue: {
-      queue: async (agentId, change, tx) => {
-        calls.queues.push({
-          agentId,
-          change,
-          inLock: holdingLock && tx !== undefined,
-        });
-        return 1;
-      },
+    queueConfigEvent: async (tx, agentId, change) => {
+      calls.queues.push({
+        agentId,
+        change,
+        inLock: holdingLock && tx !== undefined,
+      });
     },
     runtimeMutator: {
       bump: async () => 1,
