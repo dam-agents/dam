@@ -1,6 +1,6 @@
 # Access
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 Access decides who may do what on the platform, in the words of Google Cloud IAM.
 A **principal** proves itself with a **credential** and asks for one **permission** on one **resource**.
@@ -60,6 +60,7 @@ A key never adds to its principal; its scopes only narrow what the roles allow.
 Keys still store the five scopes they were made with.
 Each stored scope is read as the permissions it was enough for before, and never as a permission only a sign-in may use.
 A key made for one Agent holds on that Agent only what the `agent` role includes, and nothing on sub-agents.
+The key the platform issues to an Agent holds everything its roles give: `agent` on itself and `parentAgent` on its sub-agents.
 
 ### The enforcement point
 
@@ -84,11 +85,13 @@ A call into an Agent's own runtime needs `sessions:manage`, and each runtime pro
 A runtime procedure the server does not list needs `terminal:manage`, since a terminal controls everything in the Agent anyway.
 A socket to an Agent (chat, runtime, browser, terminal, SSH) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
+The [Environment gate](environments.md) asks the same decision for `environments:read` on the Owning Agent, so the owner and the Agent's editors open its Environments by their role.
 
 ### Not found and forbidden
 
 A record that does not exist, one the caller has no role on, and records of two accounts in one call are all answered **not found**.
 So a refusal never shows what exists.
+The [Public Agent Page](public-agent-page.md) is outside these rules: it shows an Agent its owner put in a channel, and nothing else.
 A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
 
 ### The audit trail
