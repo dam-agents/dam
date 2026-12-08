@@ -5976,7 +5976,7 @@ mod tests {
     // TEST_SCENARIO: the record in the share is a presence and nothing more: one that is there says the disk has held a home, whatever it holds, since an older runner wrote a digest into it, and one that is absent is a first boot. A share the record cannot be read from is neither, so the boot stops rather than seed a fresh home over the one that may be there.
     #[test]
     fn the_seeded_record_is_read_by_presence_and_a_broken_share_stops_the_boot() {
-        let dir = TempDir::new("seeded-record");
+        let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("seeded");
         assert!(
             !disk_held_a_home(&marker).unwrap(),
