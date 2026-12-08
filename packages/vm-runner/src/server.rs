@@ -1495,7 +1495,7 @@ impl Server {
         };
         let mut planned = Some((first, asked));
         loop {
-            // UNIT_BOUNDARY_DESCRIPTION: the admission of a planned boot is held until the boot is recorded as the machine's action, so a start admitted meanwhile on a full claim counts it as up.
+            // UNIT_BOUNDARY_DESCRIPTION: the admission of a planned boot is held until the boot is recorded as the machine's action, so a start admitted meanwhile on a full claim counts it as up; on a critical claim the boot keeps the disk size it has, as a put's would.
             let (action, asked, admitted) = match planned.take() {
                 Some((action, asked)) => (action, asked, None),
                 None => match self.plan_next(id) {
@@ -1504,8 +1504,8 @@ impl Server {
                         let mut admitted = None;
                         if action != Action::Stop {
                             // UNIT_BOUNDARY_DESCRIPTION: a refusal ends this worker only while the count it refused is still the newest spec. A spec accepted behind it started no worker of its own, because this one still held the machine, so ending here would leave it stopped until something else asked again.
-                            match self.admit(id) {
-                                Ok(guard) => admitted = Some(guard),
+                            match self.admit(id, action, asked) {
+                                Ok(granted) => admitted = Some(granted),
                                 Err(refused) => {
                                     #[cfg(test)]
                                     if let Some((reached, release)) =
@@ -1531,7 +1531,7 @@ impl Server {
                     }
                 },
             };
-            let spec = {
+            let mut spec = {
                 let mut machines = locked(&self.machines);
                 if settle.settles(&mut machines, None) {
                     return;
@@ -1552,7 +1552,12 @@ impl Server {
                 entry.acting_mib = spec.memory_mib;
                 spec
             };
-            drop(admitted);
+            if let Some((admitting, critical)) = admitted {
+                drop(admitting);
+                if critical {
+                    self.hold_growth(id, &mut spec);
+                }
+            }
             self.run(id, action, spec);
             if settle.settles(&mut locked(&self.machines), Some(asked)) {
                 return;
@@ -1560,25 +1565,33 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether the machine may run the action about to be planned for it, refusing it in the machine's own words when the owner's pool or the node's grant has no room for the footprint that action asks for, or the claim is full and another machine is up (see `another_up`), and answering the count of specs the refusal was decided under. Under the admission lock, so two machines cannot both be admitted into the same room.
-    fn admit(&self, id: &str) -> Result<std::sync::MutexGuard<'_, ()>, u64> {
-        let (spec, asked) = {
-            let machines = locked(&self.machines);
-            let Some(entry) = machines.entries.get(id) else {
-                return Ok(locked(&self.admission));
-            };
-            (entry.desired.clone().unwrap_or_default(), entry.asked)
-        };
+    // UNIT_BOUNDARY_DESCRIPTION: whether the machine may run `action`, planned from spec count `asked`, refusing it in the machine's own words when the owner's pool or the node's grant has no room for the footprint that action asks for, or the claim refuses it as a put would (a write that adds much on a critical claim, a boot beside another machine up on a full one, see `another_up`), and answering the count of specs the refusal was decided under. A spec stored since the plan is not judged here: the worker plans again for it. Under the admission lock, which the caller keeps until it records the action, so two machines cannot both be admitted into the same room; the answer also says whether the claim is critical, so the boot holds its disk at the size it has.
+    fn admit(
+        &self,
+        id: &str,
+        action: Action,
+        asked: u64,
+    ) -> Result<(std::sync::MutexGuard<'_, ()>, bool), u64> {
         let admitting = locked(&self.admission);
-        let full = self
-            .storage_critical()
-            .filter(|full| full.full() && self.another_up(id));
-        let refused = match full {
-            Some(full) => Err((REASON_STORAGE_FULL, anyhow::anyhow!(full.refusal()))),
-            None => self.room_for(id, &spec, true),
+        let spec = {
+            let machines = locked(&self.machines);
+            match machines.entries.get(id) {
+                None => return Ok((admitting, false)),
+                Some(entry) if entry.asked != asked => return Err(asked),
+                Some(entry) => entry.desired.clone().unwrap_or_default(),
+            }
+        };
+        let critical = self.storage_critical();
+        let refused = match critical {
+            Some(claim)
+                if self.writes_much(id, Some(action)) || (claim.full() && self.another_up(id)) =>
+            {
+                Err((REASON_STORAGE_FULL, anyhow::anyhow!(claim.refusal())))
+            }
+            _ => self.room_for(id, &spec, true),
         };
         let Err((reason, e)) = refused else {
-            return Ok(admitting);
+            return Ok((admitting, critical.is_some()));
         };
         if reason == REASON_OUT_OF_CAPACITY {
             self.metrics.refused();

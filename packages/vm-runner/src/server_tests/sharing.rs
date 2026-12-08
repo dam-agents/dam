@@ -113,15 +113,16 @@ async fn a_wake_queued_behind_a_stop_is_refused_once_another_machine_took_the_sl
     h.server.put("m2", spec(false)).unwrap();
     assert_eq!(h.settle("m2").await.state, STATE_STOPPED);
 
-    *locked(&h.fake.stop_delay) = Duration::from_secs(5);
-    assert_eq!(
-        h.server.put("m1", spec(false)).unwrap().state,
-        STATE_STOPPING
-    );
+    let (stopping, release) = h.fake.hold_stop();
+    h.server.put("m1", spec(false)).unwrap();
+    stopping
+        .recv_timeout(ACTION_DEADLINE)
+        .expect("the stop never reached the runtime");
     h.server.put("m1", spec(true)).unwrap();
     h.server.put("m2", spec(true)).unwrap();
     assert_eq!(h.settle("m2").await.state, STATE_RUNNING);
     *locked(&claim) = filled(95);
+    release.send(()).unwrap();
 
     let woken = h.settle("m1").await;
     assert_eq!(woken.reason, REASON_STORAGE_FULL, "{woken:?}");
