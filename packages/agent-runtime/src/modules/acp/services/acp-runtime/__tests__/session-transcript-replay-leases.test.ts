@@ -7,6 +7,7 @@ import {
   createReplayLogStore,
   type ReplayLogs,
 } from "../../../infrastructure/replay-log-store.js";
+import { withReplayLog } from "../replay-history.js";
 import { createSessionTranscript } from "../session-transcript.js";
 
 /**
@@ -91,6 +92,33 @@ describe("the Replay Log store shared by every lease", () => {
     await files.flush("s", { sync: true });
 
     expect(onDisk("s")).toEqual(["before", "after"]);
+  });
+
+  // TEST_SCENARIO: the session moves to another lease, as when the person picks a model of another provider; the new lease opens it from its file, then the lease it left lets go of it, and the new lease's lines still reach the file.
+  it("keeps the file writing when the lease a session left lets go of it", async () => {
+    const before = lease();
+    const after = lease();
+    const history = withReplayLog({
+      files,
+      pageBytes: 2 * 1024 * 1024,
+      unstored: () => false,
+      onSource: (sessionId, source, positions, older, epoch) => {
+        after.fillSource(sessionId, source, positions, older, epoch);
+      },
+    });
+    before.append("s", tool("s", "first"));
+    await files.flush("s");
+
+    const tail = await history.window!("s", { frames: 200 });
+    for (const line of tail!.lines) after.appendReplay("s", line);
+    after.cacheMetadata("s", { sessionId: "s" }, { synthetic: true });
+    await after.settle("s");
+    before.forget("s");
+    after.append("s", tool("s", "moved"));
+    await files.flush("s", { sync: true });
+
+    expect(onDisk("s")).toEqual(["first", "moved"]);
+    expect(storeLog).toEqual([]);
   });
 
   // TEST_SCENARIO: a line reaches a file that was closed and not reopened; the store drops the file and says so, so the next open rebuilds the history instead of serving a file that stopped short.

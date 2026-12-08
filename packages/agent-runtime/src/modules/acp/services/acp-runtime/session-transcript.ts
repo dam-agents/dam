@@ -216,13 +216,15 @@ function withPlatformMeta(
  * under the log's generation whenever the log is (re)built, since a fill
  * replays the whole history again. Every harness lease has a transcript of its
  * own over the one store the runtime shares, so a transcript closes only the
- * files of the sessions it holds: a lease that forgets a session it never held,
- * or tears down, leaves another lease's files writing.
+ * files it opened itself: a lease that forgets a session, tears down, or lets
+ * a session go to another lease leaves every file another lease opened
+ * writing.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
 ): SessionTranscript {
   const sessionLogs = new Map<string, SessionLog>();
+  const owner = {};
   const pendingSources = new Map<
     string,
     {
@@ -262,10 +264,10 @@ export function createSessionTranscript(
       if (source === "file") {
         log.persist = "live";
         log.fileEpoch = pending!.epoch ?? null;
-        deps.files?.resume(sessionId, pending!.epoch);
+        deps.files?.resume(sessionId, pending!.epoch, owner);
       } else if (deps.files) {
         log.fileEpoch = log.generation;
-        deps.files.start(sessionId, log.generation);
+        deps.files.start(sessionId, log.generation, owner);
       }
     }
     return log;
@@ -581,7 +583,7 @@ export function createSessionTranscript(
       const held = sessionLogs.delete(sessionId);
       pendingSources.delete(sessionId);
       for (const cursors of channelCursors.values()) cursors.delete(sessionId);
-      if (held) void deps.files?.close(sessionId);
+      if (held) void deps.files?.close(sessionId, owner);
     },
 
     discard(sessionId) {
@@ -604,7 +606,7 @@ export function createSessionTranscript(
       sessionLogs.clear();
       pendingSources.clear();
       channelCursors.clear();
-      for (const sessionId of held) void deps.files?.close(sessionId);
+      for (const sessionId of held) void deps.files?.close(sessionId, owner);
     },
   };
 }

@@ -54,14 +54,18 @@ export interface ReplayReadLimits {
  * until the session's file is started again. A line written to a file that was
  * closed and not reopened counts as a failed write, never as a skipped one, so
  * the file is dropped and logged rather than silently left behind its session.
+ * Whoever starts or resumes a file owns it, and a close that names an owner
+ * closes it only for that owner: when a session moves from one harness lease
+ * to another, both hold it for a while, and the lease it left must not close
+ * the file the other one now writes.
  * A file resumed after the session
  * was read from it must still be that file, with the epoch the read saw:
  * one gone or started over meanwhile is dropped, since appending to it would
  * leave a file that holds only part of the history.
  */
 export interface ReplayLogs {
-  start(sessionId: string, epoch: string): void;
-  resume(sessionId: string, epoch?: string): void;
+  start(sessionId: string, epoch: string, owner?: object): void;
+  resume(sessionId: string, epoch?: string, owner?: object): void;
   append(
     sessionId: string,
     line: string,
@@ -69,7 +73,7 @@ export interface ReplayLogs {
     replayed?: boolean,
   ): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
-  close(sessionId: string): Promise<void>;
+  close(sessionId: string, owner?: object): Promise<void>;
   closeAll(): Promise<void>;
   isWritable(sessionId: string): boolean;
   remove(sessionId: string): Promise<void>;
@@ -92,6 +96,7 @@ interface FileState {
   size: number;
   queuedBytes: number;
   writable: boolean;
+  owner?: object;
 }
 
 export function createReplayLogStore(opts: {
@@ -295,9 +300,10 @@ export function createReplayLogStore(opts: {
     }
   }
 
-  async function close(sessionId: string): Promise<void> {
+  async function close(sessionId: string, owner?: object): Promise<void> {
     const state = states.get(sessionId);
     if (!state) return;
+    if (owner !== undefined && state.owner !== owner) return;
     writeLines(sessionId, state, state.merger.flush());
     await enqueue(sessionId, state, async () => {
       await state.handle?.sync();
@@ -306,9 +312,10 @@ export function createReplayLogStore(opts: {
   }
 
   return {
-    start(sessionId, epoch) {
+    start(sessionId, epoch, owner) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
+      state.owner = owner;
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
@@ -322,9 +329,10 @@ export function createReplayLogStore(opts: {
       });
     },
 
-    resume(sessionId, epoch) {
+    resume(sessionId, epoch, owner) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
+      state.owner = owner;
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
