@@ -6,6 +6,7 @@ const TOKEN = "sentry-service-token-of-the-install";
 const GITHUB = {
   connection: "conn-github",
   name: "github",
+  template: "github",
   host: "api.githubcopilot.com",
   tools: [{ name: "issue_write", readOnly: false }],
   operations: { issue_write: ["create", "close", "reopen"] },

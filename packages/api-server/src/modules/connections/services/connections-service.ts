@@ -346,6 +346,8 @@ export const MAX_DESCRIPTION_REASON_LENGTH = 1000;
 export interface ToolRuleTarget {
   readonly connection: string;
   readonly name: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the id of the Template the Connection was made from, so Sentry can tell what kind of destination its host is. */
+  readonly template: string;
   readonly host: string;
   readonly tools:
     readonly { name: string; readOnly: boolean; description?: string }[] | null;
@@ -4942,6 +4944,7 @@ export function createConnectionsService(deps: {
         {
           connection: connection.id,
           name: connection.name,
+          template: connection.templateId,
           host: server.host,
           tools: tools
             ? tools.map(({ name, readOnly, description }) => ({

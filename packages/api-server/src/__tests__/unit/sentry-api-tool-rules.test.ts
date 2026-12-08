@@ -229,6 +229,7 @@ describe("the Sentry API's tool rules", () => {
       expect.objectContaining({
         connection: w.id,
         name: "github",
+        template: "custom-mcp-none",
         host: "mcp.example.com",
         tools: TOOLS,
         operations: {
