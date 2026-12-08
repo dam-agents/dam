@@ -8,6 +8,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -315,13 +316,15 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 			held[m.ID] = m
 		}
 		for _, a := range up {
-			m := held[a.Name]
-			// UNIT_BOUNDARY_DESCRIPTION: the pass read its Agents before it took the lock, so an Agent created since under the same name may own this machine: whose it is stays what a reconcile, which reads the Agent under the lock, last recorded.
-			uid := a.UID
-			if kept, ok := r.vmLive.Load(a.Name); ok {
-				uid = kept.(machineUse).uid
+			// UNIT_BOUNDARY_DESCRIPTION: the pass read its Agents before it took the lock, so the name may belong to an Agent created since, whose machine this reading is: it is left to that Agent's own reconcile, or a later cleanup of the deleted one would forget it.
+			if r.agentCache != nil {
+				current, err := r.agentCache.ByNamespace(r.config.Namespace).Get(a.Name)
+				if err != nil || current.(metav1.Object).GetUID() != a.UID {
+					continue
+				}
 			}
-			r.noteMachineUse(a.Name, uid, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
+			m := held[a.Name]
+			r.noteMachineUse(a.Name, a.UID, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
 		}
 	}
 	lock.Unlock()

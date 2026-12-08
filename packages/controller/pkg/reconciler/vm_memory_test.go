@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -238,20 +239,25 @@ func TestTheMemoryPassReconcilesOnlyWhenThePodRequestWouldMove(t *testing.T) {
 	assert.Equal(t, 0, resizeCalls(r), "the pass leaves the resize to the reconcile")
 }
 
-// TEST_SCENARIO: a memory pass reads the owner's Agents before it takes the owner's lock, so by the time it records the runner's reading an Agent created since under the same name can own the machine. The reading is recorded for the Agent a reconcile last recorded it for, so the later cleanup of the deleted Agent cannot forget the new one's machine.
-func TestAMemoryPassKeepsWhoseMachineItIs(t *testing.T) {
+// TEST_SCENARIO: a memory pass reads the owner's Agents before it takes the owner's lock, so by the time it reads the runner an Agent created since under the same name can own the machine, booted after its reconcile saw it starting. The pass does not record that reading for the deleted Agent, or the later cleanup of the deleted Agent would forget the new one's machine.
+func TestAMemoryPassRecordsNoMachineForAnAgentReplacedSince(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	ctx := context.Background()
+	recreated := vmAgentCR()
+	recreated.UID = "agent-uid-2"
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	u, err := agentToUnstructured(recreated)
+	require.NoError(t, err)
+	require.NoError(t, indexer.Add(u))
+	r.WithAgentCache(cache.NewGenericLister(indexer, AgentsGVR.GroupResource()))
 	r.vmRunning.Store(agent.Name, true)
 	node.set(agent.Name, measured(700))
-	r.noteMachineUse(agent.Name, "agent-uid-2", measured(600))
 
 	r.ownerMemoryPass(ctx, testOwner, []*apiv1.Agent{agent}, nil)
 
-	kept, ok := r.vmLive.Load(agent.Name)
-	require.True(t, ok)
-	assert.Equal(t, machineUse{uid: "agent-uid-2", machine: measured(700)}, kept)
+	_, recorded := r.vmLive.Load(agent.Name)
+	assert.False(t, recorded, "the reading of the new Agent's machine was recorded for the deleted one")
 }
 
 // TEST_SCENARIO: a pass over an owner costs their runner one read, however many agents the owner runs: the usage read lists every machine with the memory figures a status carries for a running machine, where asking about each machine in turn was a round trip per running agent every half minute.
