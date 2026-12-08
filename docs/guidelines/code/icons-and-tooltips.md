@@ -16,6 +16,7 @@ Icons come from `@carbon/icons-react`.
 | Close a modal, panel, tab or search                         | `Close`                                        |
 | Composer's + menu (attach, skills, schedules, connections)  | `Add`                                          |
 | New session, discuss with agent                             | `AddComment`                                   |
+| New session on a group header of the left nav tree          | `Add`                                          |
 | Generic add or new                                          | `Add`                                          |
 | Create agent                                                | `Add`                                          |
 | Create agent from a starter kit                             | `DataEnrichmentAdd`                            |

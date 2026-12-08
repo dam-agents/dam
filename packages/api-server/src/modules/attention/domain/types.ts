@@ -22,6 +22,8 @@ export interface AttentionRecordRow {
   activityAt: Date | null;
   seenAt: Date | null;
   working: boolean;
+  failed: boolean;
+  promptedAt: Date | null;
   startedBySub?: string | null;
   startedByEmail?: string | null;
 }
@@ -57,6 +59,8 @@ export function sameRecord(
     stored.threadTs === next.threadTs &&
     stored.harness === next.harness &&
     stored.working === next.working &&
+    stored.failed === next.failed &&
+    sameTime(stored.promptedAt, next.promptedAt) &&
     (stored.startedBySub ?? null) === (next.startedBySub ?? null) &&
     (stored.startedByEmail ?? null) === (next.startedByEmail ?? null) &&
     sameTime(stored.createdAt, next.createdAt) &&

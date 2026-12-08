@@ -45,6 +45,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Create a schedule that runs once, at a set time or right away, in a session of its own, and edit one before it runs.",
     },
+    "nav-tree": {
+      label: "Left nav tree",
+      description:
+        "Show each of your agents as a group in the left nav, with its pinned sessions under it, in place of the Agents and Sessions lists.",
+    },
     "slack-owner-requests": {
       label: "Owner requests in Slack",
       description:

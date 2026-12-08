@@ -1431,6 +1431,7 @@ export const sessionPins = pgTable(
     pinnedAt: timestamp("pinned_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    position: integer("position"),
   },
   (table) => [
     primaryKey({ columns: [table.owner, table.agentId, table.sessionId] }),
@@ -1774,6 +1775,8 @@ export const attentionRecords = pgTable(
     activityAt: timestamp("activity_at", { withTimezone: true }),
     seenAt: timestamp("seen_at", { withTimezone: true }),
     working: boolean("working").notNull().default(false),
+    failed: boolean("failed").notNull().default(false),
+    promptedAt: timestamp("prompted_at", { withTimezone: true }),
     startedBySub: text("started_by_sub"),
     startedByEmail: text("started_by_email"),
     capturedAt: timestamp("captured_at", { withTimezone: true })
@@ -1793,6 +1796,11 @@ export const attentionRecords = pgTable(
       table.sessionId,
     ),
     index("attention_records_activity_idx").on(table.activityAt),
+    index("attention_records_owner_agent_prompted_idx").on(
+      table.ownerSub,
+      table.agentId,
+      table.promptedAt,
+    ),
   ],
 );
 

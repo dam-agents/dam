@@ -16,6 +16,8 @@ function fakeStore(): SessionMetadataStore {
     recordSeen: () => {},
     startRun: () => null,
     finishRun: () => {},
+    markFailed: () => {},
+    clearFailed: () => {},
     runStartsOf: () => [],
     recordSender: () => {},
     recordContinuation: () => {},

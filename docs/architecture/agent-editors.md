@@ -72,6 +72,8 @@ The owner edits the list in the editors' row, beside what an editor can read and
 The owner's view names the connections a chat or a schedule works with, and warns when the Agent acts as its owner on this install.
 An editor reads the same ladder in general terms.
 An editor finds the Agent under **Shared with me**, with a Shared badge and its owner's name.
+In the sidebar's tree, a Shared Agent's group starts folded, and unfolding it wakes the Agent ([sidebar](sidebar.md#shared-agents-in-the-tree)).
+Unfolded, it shows the editor's own pins and recent Sessions, with failed and working marks and no unread marks or counts.
 Their page is the owner's, with every control they lack permission for hidden or disabled.
 A section they hold no permission in, such as People, Connections or Channels, carries a lock and says whom to ask.
 When an editor loses access while the Agent is open, the page goes home and says so.
@@ -101,6 +103,7 @@ When an editor loses access while the Agent is open, the page goes home and says
 - [channels](channels.md): Shared Access, which is not editing.
 - [sessions](sessions.md): where a Session keeps its Senders.
 - [home-feed](home-feed.md): why read state stays the owner's.
+- [sidebar](sidebar.md): what an editor sees of a Shared Agent in the tree.
 - [access](access.md): roles, permissions and the one decision.
 - [environments](environments.md): how an editor opens the Agent's Environments.
 - [logging](logging.md): the audit records.

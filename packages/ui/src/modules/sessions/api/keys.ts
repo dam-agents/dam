@@ -3,8 +3,12 @@ import { SESSION_CATEGORIES, type SessionCategory } from "api-server-api";
 
 export type SessionListNarrowing = Pick<
   SessionListQuery,
-  "channelTypes" | "status"
+  "channelTypes" | "status" | "title"
 >;
+
+export function isNarrowed(narrowing: SessionListNarrowing): boolean {
+  return !!(narrowing.channelTypes || narrowing.status || narrowing.title);
+}
 
 function inCanonicalOrder(
   categories: readonly SessionCategory[],
@@ -25,7 +29,7 @@ export const acpSessionsKeys = {
     [
       ...acpSessionsKeys.pages(agentId),
       inCanonicalOrder(categories),
-      ...(narrowing.channelTypes || narrowing.status ? [narrowing] : []),
+      ...(isNarrowed(narrowing) ? [narrowing] : []),
     ] as const,
   query: (agentId: string | null, query: SessionListQuery) =>
     [
