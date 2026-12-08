@@ -1,5 +1,6 @@
 import {
   isPermission,
+  PLATFORM_AGENT_KEY_SCOPES,
   type AgentKeyScopes,
   type Permission,
 } from "api-server-api";
@@ -9,8 +10,9 @@ import type { ApiKeyRow } from "../domain/types.js";
 /**
  * UNIT_BOUNDARY_DESCRIPTION: A live key, as authentication reads it. A user's
  * key holds one list of permissions. An Agent's key names its Agent and holds
- * a list on that Agent and a list on its sub-agents. A stored name that is
- * not a permission of the table is dropped, so it allows nothing; what a
+ * a list on that Agent and a list on its sub-agents; the key the platform
+ * issues holds its roles' lists. A stored name that is not a permission of
+ * the table is dropped, so it allows nothing; what a
  * listed permission allows is still `authorize`'s to decide, against the
  * roles of the key's principal.
  */
@@ -40,17 +42,26 @@ export function permissionsOfStoredNames(
   return (names ?? []).filter(isPermission);
 }
 
-function holderOf(row: ApiKeyRow): ValidatedApiKey["holder"] {
-  const scopes = permissionsOfStoredNames(row.scopes);
-  if (row.agentId === null) return { kind: "user", scopes };
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The two lists an Agent's key holds. The key the
+ * platform issues, marked `holdsRoles`, holds its roles' own lists, read from
+ * the role table now, so a role that grows grows it; any other Agent's key
+ * holds what it stores. The one reader of both, for authentication and for
+ * the owner's list alike.
+ */
+export function agentKeyScopesOf(row: ApiKeyRow): AgentKeyScopes {
+  if (row.holdsRoles) return PLATFORM_AGENT_KEY_SCOPES;
   return {
-    kind: "agent",
-    agentId: row.agentId,
-    scopes: {
-      itself: scopes,
-      subAgents: permissionsOfStoredNames(row.subAgentScopes),
-    },
+    itself: permissionsOfStoredNames(row.scopes),
+    subAgents: permissionsOfStoredNames(row.subAgentScopes),
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a user's key holds the list it stores, whatever else the row says: only a key that names an Agent is read as an Agent's key. */
+function holderOf(row: ApiKeyRow): ValidatedApiKey["holder"] {
+  if (row.agentId === null)
+    return { kind: "user", scopes: permissionsOfStoredNames(row.scopes) };
+  return { kind: "agent", agentId: row.agentId, scopes: agentKeyScopesOf(row) };
 }
 
 export function createApiKeyValidator(

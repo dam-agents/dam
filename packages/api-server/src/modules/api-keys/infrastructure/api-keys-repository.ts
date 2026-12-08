@@ -27,6 +27,7 @@ function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
     lastUsedAt: r.lastUsedAt,
     revokedAt: r.revokedAt,
     revokedReason: r.revokedReason,
+    holdsRoles: r.holdsRoles,
   };
 }
 
@@ -60,6 +61,7 @@ export function insertApiKey(db: Db) {
         agentId: row.agentId,
         subAgentScopes: row.subAgentScopes ? [...row.subAgentScopes] : null,
         expiresAt: row.expiresAt,
+        holdsRoles: row.holdsRoles,
       })
       .returning();
     return toRow(inserted!);

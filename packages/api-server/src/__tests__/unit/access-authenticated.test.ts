@@ -2,7 +2,7 @@
 import {
   authorize,
   accountOfUser,
-  PLATFORM_AGENT_KEY_SCOPES,
+  ROLES,
   type AccountResource,
   type AgentResource,
   type Authenticated,
@@ -29,6 +29,7 @@ const row = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   lastUsedAt: null,
   revokedAt: null,
   revokedReason: null,
+  holdsRoles: false,
   ...over,
 });
 
@@ -112,19 +113,32 @@ describe("the caller a stored key proves", () => {
     });
   });
 
-  // TEST_SCENARIO: the key the platform issues to an Agent is read the same way as any Agent's key: it holds the platform's lists because they are stored on it.
-  it("reads the platform-issued key as stored", async () => {
+  // TEST_SCENARIO: the key the platform issues to an Agent stores no list and is marked as holding its roles: it is read as the roles' own lists, so a role that grows grows the key with nothing rewritten.
+  it("reads the platform-issued key as its roles' lists", async () => {
     const caller = await callerOfStored(
       row({
         agentId: "triage",
-        scopes: [...PLATFORM_AGENT_KEY_SCOPES.itself],
-        subAgentScopes: [...PLATFORM_AGENT_KEY_SCOPES.subAgents],
+        scopes: [],
+        subAgentScopes: [],
+        holdsRoles: true,
       }),
     );
     expect(caller.credential).toEqual({
       kind: "agentKey",
       id: "k1",
-      scopes: PLATFORM_AGENT_KEY_SCOPES,
+      scopes: { itself: ROLES.agent, subAgents: ROLES.parentAgent },
+    });
+  });
+
+  // TEST_SCENARIO: the mark counts only on a key that names an Agent. A user's key that somehow carries it holds only the list it stores, so a stray mark widens nothing.
+  it("ignores the mark on a user's key", async () => {
+    const caller = await callerOfStored(
+      row({ scopes: ["agents:read"], holdsRoles: true }),
+    );
+    expect(caller.credential).toEqual({
+      kind: "userKey",
+      id: "k1",
+      scopes: ["agents:read"],
     });
   });
 

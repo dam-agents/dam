@@ -1565,6 +1565,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "holds_roles": {
+          "name": "holds_roles",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -1604,7 +1611,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "api_keys_holds_roles_stores_no_list": {
+          "name": "api_keys_holds_roles_stores_no_list",
+          "value": "NOT \"api_keys\".\"holds_roles\" OR (\"api_keys\".\"agent_id\" IS NOT NULL AND cardinality(\"api_keys\".\"scopes\") = 0 AND coalesce(cardinality(\"api_keys\".\"sub_agent_scopes\"), 0) = 0)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.artifact_folders": {

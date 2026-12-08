@@ -6,7 +6,7 @@ vi.mock("jose", () => ({
   jwtVerify: vi.fn(),
 }));
 
-import { PLATFORM_AGENT_KEY_SCOPES, type Permission } from "api-server-api";
+import type { Permission } from "api-server-api";
 import {
   createAuth,
   logWsAttach,
@@ -62,6 +62,7 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   lastUsedAt: null,
   revokedAt: null,
   revokedReason: null,
+  holdsRoles: false,
   ...over,
 });
 
@@ -177,8 +178,8 @@ describe("issuing a key that belongs to an Agent", () => {
     return { issue, rows, revoked };
   }
 
-  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent and holds the platform's fixed lists: reading itself and managing its schedules, and nothing on sub-agents.
-  it("issues a key of the Agent with the platform's lists", async () => {
+  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent, stores no list, and is marked as holding everything its roles give.
+  it("issues a key of the Agent marked as holding its roles", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -192,8 +193,9 @@ describe("issuing a key that belongs to an Agent", () => {
     expect(rows[0]).toMatchObject({
       ownerSub: OWNER,
       agentId: AGENT,
-      scopes: PLATFORM_AGENT_KEY_SCOPES.itself,
-      subAgentScopes: PLATFORM_AGENT_KEY_SCOPES.subAgents,
+      scopes: [],
+      subAgentScopes: [],
+      holdsRoles: true,
       expiresAt: null,
     });
   });

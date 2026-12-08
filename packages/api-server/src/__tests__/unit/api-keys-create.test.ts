@@ -148,6 +148,27 @@ describe("making a key for an Agent", () => {
     });
   });
 
+  // TEST_SCENARIO: only the platform marks a key as holding its roles. A person who asks for the mark, on a key for an Agent or on their own, gets a key that stores its list and carries no mark: the input has no such field.
+  it("never marks a key a person makes as holding its roles", async () => {
+    const w = world();
+    const asked = { holdsRoles: true } as unknown as Partial<ApiKeyCreateInput>;
+    const forAgent = await w.create({
+      name: "triage",
+      agentId: "triage",
+      scopes: ["agents:read"],
+      ...asked,
+    });
+    const own = await w.create({
+      name: "mine",
+      scopes: ["agents:read"],
+      ...asked,
+    });
+    expect(w.rows.map((r) => r.holdsRoles)).toEqual([false, false]);
+    expect(forAgent.key.holdsRoles).toBeUndefined();
+    expect(own.key.holdsRoles).toBeUndefined();
+    expect(forAgent.key.scopes).toEqual(["agents:read"]);
+  });
+
   // TEST_SCENARIO: an Agent the person does not own, or one that does not exist, gets no key.
   it("refuses an Agent the person does not own", async () => {
     const w = world([]);

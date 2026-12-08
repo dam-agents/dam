@@ -5,8 +5,10 @@
 -- made for one Agent becomes that Agent's key, as the platform's own is.
 --
 -- Each key is rewritten to exactly what the server answered for it before, so
--- no live key gains or loses a call. In order: the platform's own Agent keys
--- get the two lists the platform issues. A live key bound to several Agents,
+-- no live key gains or loses a call, but for the platform's own: on main only
+-- the platform made a key that names an Agent, and each now holds everything
+-- its two roles give, marked so and storing no list, so a role that grows
+-- grows it with no later migration. A live key bound to several Agents,
 -- or to none, is neither kind: it is revoked, with the reason its owner reads
 -- on the API keys page. Every other key's scopes become, by one table, the
 -- permissions each scope was enough for, without any a key may never hold. A
@@ -15,10 +17,13 @@
 -- binding now lives in agent_id, so the list of Agents, agent_ids, goes last.
 ALTER TABLE "api_keys" ADD COLUMN "sub_agent_scopes" text[];--> statement-breakpoint
 ALTER TABLE "api_keys" ADD COLUMN "revoked_reason" text;--> statement-breakpoint
+ALTER TABLE "api_keys" ADD COLUMN "holds_roles" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 UPDATE api_keys
-SET scopes = ARRAY['agents:read', 'schedules:manage']::text[],
+SET holds_roles = true,
+    scopes = ARRAY[]::text[],
     sub_agent_scopes = ARRAY[]::text[]
 WHERE agent_id IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_holds_roles_stores_no_list" CHECK (NOT "api_keys"."holds_roles" OR ("api_keys"."agent_id" IS NOT NULL AND cardinality("api_keys"."scopes") = 0 AND coalesce(cardinality("api_keys"."sub_agent_scopes"), 0) = 0));--> statement-breakpoint
 UPDATE api_keys
 SET revoked_at = now(), revoked_reason = 'boundToSeveralAgents'
 WHERE agent_id IS NULL

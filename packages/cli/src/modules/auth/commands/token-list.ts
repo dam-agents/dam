@@ -47,8 +47,9 @@ export function buildTokenListCommand(deps: TokenListCommandDeps): Command {
           const exp = k.expiresAt ? `exp=${k.expiresAt}` : "exp=never";
           const last = k.lastUsedAt ? `last=${k.lastUsedAt}` : "last=never";
           const revoked = k.revokedReason ? `\trevoked=${k.revokedReason}` : "";
+          const roles = k.holdsRoles ? "\tholds=its-roles" : "";
           process.stdout.write(
-            `${k.id}\t${k.name}\t${actsAs}\t[${k.scopes.join(",")}]${sub}\t${exp}\t${last}${revoked}\n`,
+            `${k.id}\t${k.name}\t${actsAs}\t[${k.scopes.join(",")}]${sub}${roles}\t${exp}\t${last}${revoked}\n`,
           );
         }
       } catch (err) {

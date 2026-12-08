@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 import { useAgentsList } from "../../agents/api/queries.js";
 import { formatRunTime } from "../../schedules/lib/schedule-format.js";
+import { keyHolds } from "../lib/key-holds.js";
 
 interface Props {
   apiKey: ApiKeyView;
@@ -20,8 +21,6 @@ const REVOKED_BECAUSE: Record<ApiKeyRevokedReason, string> = {
     "Revoked: it was limited to several agents, and a key now acts as you or as one agent. Create a new key for each agent it served.",
 };
 
-const count = (n: number): string => `${n} permission${n === 1 ? "" : "s"}`;
-
 /* UNIT_BOUNDARY_DESCRIPTION: one key on the API keys page: who it acts as, what it holds, and when it was made, expires and was last used. A key the platform revoked says why, and its button removes it from the list, since it is revoked already. */
 export function ApiKeyRow({ apiKey, onRevoke, onRemove, revoking }: Props) {
   const agents = useAgentsList();
@@ -30,10 +29,7 @@ export function ApiKeyRow({ apiKey, onRevoke, onRemove, revoking }: Props) {
     agentId === undefined
       ? null
       : (agents.find((a) => a.id === agentId)?.name ?? agentId);
-  const holds =
-    agentName === null
-      ? `Acts as you · ${count(scopes.length)}`
-      : `Acts as ${agentName} · ${count(scopes.length)} on it · ${count(subAgentScopes?.length ?? 0)} on its sub-agents`;
+  const holds = keyHolds(apiKey, agentName);
   const listed = [
     ...scopes,
     ...(subAgentScopes ?? []).map((p) => `${p} (sub-agents)`),

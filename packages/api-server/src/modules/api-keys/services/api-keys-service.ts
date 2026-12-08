@@ -8,10 +8,14 @@ import {
   type ApiKeyCreateResult,
   type ApiKeyRevokedReason,
   type ApiKeysService,
+  type AgentKeyScopes,
   type ApiKeyView,
 } from "api-server-api";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
-import { permissionsOfStoredNames } from "./api-key-validator.js";
+import {
+  agentKeyScopesOf,
+  permissionsOfStoredNames,
+} from "./api-key-validator.js";
 
 const MAX_ACTIVE_KEYS_PER_OWNER = 50;
 
@@ -29,17 +33,26 @@ interface ApiKeysServiceDeps {
   isAgentOwnedBy: (agentId: string, ownerSub: string) => Promise<boolean>;
 }
 
+function viewOfAgentKey(
+  agentId: string,
+  scopes: AgentKeyScopes,
+  holdsRoles: boolean,
+) {
+  return {
+    agentId,
+    scopes: scopes.itself,
+    subAgentScopes: scopes.subAgents,
+    ...(holdsRoles ? { holdsRoles: true as const } : {}),
+  };
+}
+
 function rowToView(r: ApiKeyRow): ApiKeyView {
   return {
     id: r.id,
     name: r.name,
-    scopes: permissionsOfStoredNames(r.scopes),
     ...(r.agentId === null
-      ? {}
-      : {
-          agentId: r.agentId,
-          subAgentScopes: permissionsOfStoredNames(r.subAgentScopes),
-        }),
+      ? { scopes: permissionsOfStoredNames(r.scopes) }
+      : viewOfAgentKey(r.agentId, agentKeyScopesOf(r), r.holdsRoles)),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
@@ -117,6 +130,7 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         agentId,
         subAgentScopes: agentId === null ? null : subAgentScopes,
         expiresAt,
+        holdsRoles: false,
       });
 
       emit({
