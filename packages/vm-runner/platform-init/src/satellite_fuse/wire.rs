@@ -1,5 +1,6 @@
 // UNIT_BOUNDARY_DESCRIPTION: the wire of the satellite file channel, as the platform answers it: one operation per POST body and one answer back. It is its own module because the two ends are built in different pull requests and read the same names, this mount as the client and the api-server as the server, so every name here is one the server has to accept. A body is JSON, file bytes are base64, and a path is always relative to its Satellite's root, which the empty string names, so nothing the mount sends can name a place outside the grant.
 use base64::Engine;
+use fuser::Errno;
 use serde::Deserialize;
 
 // UNIT_BOUNDARY_DESCRIPTION: the sizes that keep one operation inside what the platform accepts, each fixed by a different limit on the other side. A read carries at most 128 KiB, the api-server's own read cap; a write carries at most 1 MiB, which is what the kernel is told one write may be, and base64 of a mebibyte still fits the route's 1.5 MiB data field and its 2 MiB body, so a 100 MB copy is a hundred requests rather than eight hundred. A listing carries at most 256 entries, the api-server's window, so one directory of thousands is walked in several operations. Attributes report the write size as their block size, which is the unit the kernel then reads and writes a file of the mount in.
@@ -41,56 +42,62 @@ impl Request {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one answer, whichever operation asked: a platform that could not do what was asked says why in a FUSE errno, which the mount passes on unchanged, and `ok:false` is how a refused write arrives under HTTP 200, so every caller checks it before reading `result`. `result` holds what the operation returns, as attributes, a listing, a link's target or a filesystem's statistics, and `data` holds the bytes of a read.
-#[derive(Debug, Deserialize)]
+// UNIT_BOUNDARY_DESCRIPTION: one answer, whichever operation asked: a platform that could not do what was asked says why in a FUSE errno, which the mount passes on unchanged, and `ok:false` is how a refused write arrives under HTTP 200, so `decode` rejects it before returning a payload. `result` holds what the operation returns, as attributes, a listing, a link's target or a filesystem's statistics, and `data` holds the bytes of a read.
+#[derive(Debug)]
 pub struct Answer {
-    pub ok: bool,
-    #[serde(default)]
-    pub errno: Option<String>,
-    #[serde(default)]
-    pub result: Option<serde_json::Value>,
-    #[serde(default)]
-    pub data: Option<String>,
+    result: Option<serde_json::Value>,
+    data: Option<String>,
 }
 
 impl Answer {
-    pub fn check(&self) -> Result<(), Failure> {
-        if self.ok {
-            Ok(())
-        } else {
-            Err(Failure::named(self.errno.as_deref()))
+    pub fn decode(text: &str) -> Result<Self, Errno> {
+        #[derive(Deserialize)]
+        struct Envelope {
+            ok: bool,
+            #[serde(default)]
+            errno: Option<String>,
+            #[serde(default)]
+            result: Option<serde_json::Value>,
+            #[serde(default)]
+            data: Option<String>,
         }
+        let envelope: Envelope = serde_json::from_str(text).map_err(|_| Errno::EIO)?;
+        if !envelope.ok {
+            return Err(named_errno(envelope.errno.as_deref()));
+        }
+        Ok(Self {
+            result: envelope.result,
+            data: envelope.data,
+        })
     }
 
-    fn result<T: serde::de::DeserializeOwned>(&self) -> Result<T, Failure> {
-        self.check()?;
+    fn result<T: serde::de::DeserializeOwned>(&self) -> Result<T, Errno> {
         let value = self.result.clone().unwrap_or(serde_json::Value::Null);
-        serde_json::from_value(value).map_err(|_| Failure::Io)
+        serde_json::from_value(value).map_err(|_| Errno::EIO)
     }
 
-    pub fn attrs(&self) -> Result<Attrs, Failure> {
+    pub fn attrs(&self) -> Result<Attrs, Errno> {
         self.result()
     }
 
-    pub fn listing(&self) -> Result<Listing, Failure> {
+    pub fn listing(&self) -> Result<Listing, Errno> {
         self.result()
     }
 
-    pub fn target(&self) -> Result<String, Failure> {
+    pub fn target(&self) -> Result<String, Errno> {
         let target: Target = self.result()?;
         Ok(target.target)
     }
 
-    pub fn stat(&self) -> Result<Stat, Failure> {
+    pub fn stat(&self) -> Result<Stat, Errno> {
         self.result()
     }
 
-    pub fn bytes(&self) -> Result<Vec<u8>, Failure> {
-        self.check()?;
+    pub fn bytes(&self) -> Result<Vec<u8>, Errno> {
         let data = self.data.as_deref().unwrap_or_default();
         base64::engine::general_purpose::STANDARD
             .decode(data)
-            .map_err(|_| Failure::Io)
+            .map_err(|_| Errno::EIO)
     }
 }
 
@@ -198,81 +205,35 @@ pub struct Stat {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: everything this mount can be told, as the FUSE error it becomes. The set is the one the channel answers with, so a refusal the platform states arrives at the Agent's command as the same errno a local file would give; a name outside the set reads as EIO, since a rule the platform enforces may not be dropped on the way.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Failure {
-    NotFound,
-    Access,
-    ReadOnly,
-    NotPermitted,
-    Stale,
-    HostDown,
-    Io,
-    NotDir,
-    IsDir,
-    Exists,
-    NotEmpty,
-    NoSpace,
-    CrossDevice,
-    Unsupported,
-    Busy,
-    Invalid,
-    TooLong,
+pub fn named_errno(errno: Option<&str>) -> Errno {
+    match errno {
+        Some("ENOENT") => Errno::ENOENT,
+        Some("EACCES") => Errno::EACCES,
+        Some("EROFS") => Errno::EROFS,
+        Some("EPERM") => Errno::EPERM,
+        Some("ESTALE") => Errno::ESTALE,
+        Some("EHOSTDOWN") => Errno::EHOSTDOWN,
+        Some("ENOTDIR") => Errno::ENOTDIR,
+        Some("EISDIR") => Errno::EISDIR,
+        Some("EEXIST") => Errno::EEXIST,
+        Some("ENOTEMPTY") => Errno::ENOTEMPTY,
+        Some("ENOSPC") => Errno::ENOSPC,
+        Some("EXDEV") => Errno::EXDEV,
+        Some("ENOTSUP") => Errno::ENOTSUP,
+        Some("EBUSY") => Errno::EBUSY,
+        Some("EINVAL") => Errno::EINVAL,
+        Some("ENAMETOOLONG") => Errno::ENAMETOOLONG,
+        _ => Errno::EIO,
+    }
 }
 
-impl Failure {
-    pub fn named(errno: Option<&str>) -> Self {
-        match errno {
-            Some("ENOENT") => Self::NotFound,
-            Some("EACCES") => Self::Access,
-            Some("EROFS") => Self::ReadOnly,
-            Some("EPERM") => Self::NotPermitted,
-            Some("ESTALE") => Self::Stale,
-            Some("EHOSTDOWN") => Self::HostDown,
-            Some("ENOTDIR") => Self::NotDir,
-            Some("EISDIR") => Self::IsDir,
-            Some("EEXIST") => Self::Exists,
-            Some("ENOTEMPTY") => Self::NotEmpty,
-            Some("ENOSPC") => Self::NoSpace,
-            Some("EXDEV") => Self::CrossDevice,
-            Some("ENOTSUP") => Self::Unsupported,
-            Some("EBUSY") => Self::Busy,
-            Some("EINVAL") => Self::Invalid,
-            Some("ENAMETOOLONG") => Self::TooLong,
-            _ => Self::Io,
-        }
-    }
-
-    pub fn status(code: u16) -> Self {
-        match code {
-            400 => Self::Invalid,
-            403 => Self::Access,
-            404 => Self::NotFound,
-            503 => Self::HostDown,
-            _ => Self::Io,
-        }
-    }
-
-    pub fn errno(self) -> fuser::Errno {
-        use fuser::Errno;
-        match self {
-            Self::NotFound => Errno::ENOENT,
-            Self::Access => Errno::EACCES,
-            Self::ReadOnly => Errno::EROFS,
-            Self::NotPermitted => Errno::EPERM,
-            Self::Stale => Errno::ESTALE,
-            Self::HostDown => Errno::EHOSTDOWN,
-            Self::Io => Errno::EIO,
-            Self::NotDir => Errno::ENOTDIR,
-            Self::IsDir => Errno::EISDIR,
-            Self::Exists => Errno::EEXIST,
-            Self::NotEmpty => Errno::ENOTEMPTY,
-            Self::NoSpace => Errno::ENOSPC,
-            Self::CrossDevice => Errno::EXDEV,
-            Self::Unsupported => Errno::ENOTSUP,
-            Self::Busy => Errno::EBUSY,
-            Self::Invalid => Errno::EINVAL,
-            Self::TooLong => Errno::ENAMETOOLONG,
-        }
+pub fn status_errno(code: u16) -> Errno {
+    match code {
+        400 => Errno::EINVAL,
+        403 => Errno::EACCES,
+        404 => Errno::ENOENT,
+        503 => Errno::EHOSTDOWN,
+        _ => Errno::EIO,
     }
 }
 

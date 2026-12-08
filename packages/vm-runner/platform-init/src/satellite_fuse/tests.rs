@@ -11,12 +11,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use fuser::Errno;
 use serde_json::json;
 
 use super::fs::cookie;
 use super::inodes::{self, Node, Table};
 use super::platform::{Client, GrantsError};
-use super::wire::{self, Answer, Failure, Grant, Kind, Request as Op};
+use super::wire::{self, Answer, Grant, Kind, Request as Op};
 use super::{config_from_env, mount, Config, State};
 
 // TEST_SCENARIO: the body of the channel is a strict union the api-server parses, so the mount's own spelling of each operation is asserted as a document: every field sits at the top, a read names its offset, its size and the device and inode of the handle, a write is base64, a rename names both ends and no path, a link names its target beside its path, and a Satellite's own root — which the route will not carry as the empty string — travels as `.`.
@@ -86,15 +87,17 @@ fn an_operation_carries_what_the_platforms_limits_allow() {
 // TEST_SCENARIO: an answer is read back with the names the api-server sends: a refused operation under HTTP 200 carries its errno and must not be mistaken for a result, a listing's entries carry their attributes beside their name, a read's bytes are base64, and a kind this mount does not know is still listed as a file rather than failing the whole directory.
 #[test]
 fn an_answer_is_read_as_the_platform_writes_it() {
-    let refused: Answer = serde_json::from_str(r#"{"ok":false,"errno":"EROFS"}"#).unwrap();
-    assert_eq!(refused.check(), Err(Failure::ReadOnly));
-    assert_eq!(refused.attrs().unwrap_err(), Failure::ReadOnly);
+    assert_eq!(
+        Answer::decode(r#"{"ok":false,"errno":"EROFS"}"#).unwrap_err(),
+        Errno::EROFS
+    );
 
-    let listing: Answer = serde_json::from_str(
+    let listing = Answer::decode(
         r#"{"ok":true,"result":{"entries":[{"name":"a.txt","kind":"file","size":3,"mode":420,"dev":7,"ino":42,"mtimeMs":1000,"ctimeMs":2000,"atimeMs":3000}],"next":1}}"#,
     )
+    .unwrap()
+    .listing()
     .unwrap();
-    let listing = listing.listing().unwrap();
     assert_eq!(listing.entries[0].name, "a.txt");
     assert_eq!(listing.entries[0].attrs.kind, Kind::File);
     assert_eq!(listing.entries[0].attrs.size, 3);
@@ -104,21 +107,19 @@ fn an_answer_is_read_as_the_platform_writes_it() {
         std::time::UNIX_EPOCH + Duration::from_millis(1000)
     );
 
-    let bytes: Answer = serde_json::from_str(r#"{"ok":true,"data":"aGVsbG8K"}"#).unwrap();
+    let bytes = Answer::decode(r#"{"ok":true,"data":"aGVsbG8K"}"#).unwrap();
     assert_eq!(bytes.bytes().unwrap(), b"hello\n");
 
-    let link: Answer =
-        serde_json::from_str(r#"{"ok":true,"result":{"target":"../a.txt"}}"#).unwrap();
+    let link = Answer::decode(r#"{"ok":true,"result":{"target":"../a.txt"}}"#).unwrap();
     assert_eq!(link.target().unwrap(), "../a.txt");
 
-    let stat: Answer = serde_json::from_str(
+    let stat = Answer::decode(
         r#"{"ok":true,"result":{"bsize":4096,"blocks":10,"bfree":4,"bavail":3,"files":2,"ffree":1}}"#,
     )
     .unwrap();
     assert_eq!(stat.stat().unwrap().bavail, 3);
 
-    let unknown: Answer =
-        serde_json::from_str(r#"{"ok":true,"result":{"kind":"socket"}}"#).unwrap();
+    let unknown = Answer::decode(r#"{"ok":true,"result":{"kind":"socket"}}"#).unwrap();
     assert_eq!(unknown.attrs().unwrap().kind, Kind::Other);
     assert_eq!(
         unknown.attrs().unwrap().kind.file_type(),
@@ -127,9 +128,8 @@ fn an_answer_is_read_as_the_platform_writes_it() {
     );
 
     // TEST_SCENARIO: the worker calls a symbolic link "link"; the mount must read that as a link, not as an unknown kind, or every link in the tree is shown as a regular file.
-    let link: Answer =
-        serde_json::from_str(r#"{"ok":true,"result":{"kind":"link","size":11,"mode":493}}"#)
-            .unwrap();
+    let link =
+        Answer::decode(r#"{"ok":true,"result":{"kind":"link","size":11,"mode":493}}"#).unwrap();
     assert_eq!(link.attrs().unwrap().kind, Kind::Symlink);
     assert_eq!(
         link.attrs().unwrap().kind.file_type(),
@@ -140,7 +140,6 @@ fn an_answer_is_read_as_the_platform_writes_it() {
 // TEST_SCENARIO: every errno the channel may answer with arrives at the Agent's command as the same error a local file would give, and a name the mount does not know is EIO rather than success: a rule the platform enforces may not be dropped on the way.
 #[test]
 fn an_errno_name_becomes_the_same_fuse_error() {
-    use fuser::Errno;
     for (name, expected) in [
         ("ENOENT", Errno::ENOENT),
         ("EACCES", Errno::EACCES),
@@ -160,20 +159,20 @@ fn an_errno_name_becomes_the_same_fuse_error() {
         ("EINVAL", Errno::EINVAL),
         ("ENAMETOOLONG", Errno::ENAMETOOLONG),
     ] {
-        assert_eq!(Failure::named(Some(name)).errno(), expected, "{name}");
+        assert_eq!(wire::named_errno(Some(name)), expected, "{name}");
     }
-    assert_eq!(Failure::named(Some("EWHATEVER")).errno(), Errno::EIO);
-    assert_eq!(Failure::named(None).errno(), Errno::EIO);
+    assert_eq!(wire::named_errno(Some("EWHATEVER")), Errno::EIO);
+    assert_eq!(wire::named_errno(None), Errno::EIO);
 }
 
 // TEST_SCENARIO: an operation the api-server refuses before it reaches a worker answers with an HTTP status rather than an errno, and the three the channel names mean what the Agent has to be told: a revoked grant is EACCES, a Satellite the platform does not know is ENOENT, and a machine that is offline or draining is EHOSTDOWN. Everything else is EIO.
 #[test]
 fn an_http_status_becomes_the_failure_it_means() {
-    assert_eq!(Failure::status(403), Failure::Access);
-    assert_eq!(Failure::status(404), Failure::NotFound);
-    assert_eq!(Failure::status(503), Failure::HostDown);
-    assert_eq!(Failure::status(502), Failure::Io);
-    assert_eq!(Failure::status(500), Failure::Io);
+    assert_eq!(wire::status_errno(403), Errno::EACCES);
+    assert_eq!(wire::status_errno(404), Errno::ENOENT);
+    assert_eq!(wire::status_errno(503), Errno::EHOSTDOWN);
+    assert_eq!(wire::status_errno(502), Errno::EIO);
+    assert_eq!(wire::status_errno(500), Errno::EIO);
 }
 
 // TEST_SCENARIO: the kernel names a file only by inode number and the platform only by a path, so one path must keep one number for as long as it is known, a path that now names another file must move to a new generation so the kernel drops what it cached, and the mount's root is always 1.
@@ -271,7 +270,7 @@ fn a_rename_between_two_satellites_is_a_cross_device_move() {
     );
     assert_eq!(
         inodes::rename_stays_put(&node("lab", ""), &node("ro", "")),
-        Err(Failure::CrossDevice)
+        Err(Errno::EXDEV)
     );
 }
 
@@ -546,12 +545,9 @@ fn a_read_is_sent_again_where_a_change_is_not() {
         )
     });
     let client = Client::new(platform.url(), None).unwrap();
-    assert!(
-        client
-            .op("agent-1", "lab", &Op::at("getattr", "a.txt"), true)
-            .unwrap()
-            .ok
-    );
+    assert!(client
+        .op("agent-1", "lab", &Op::at("getattr", "a.txt"), true)
+        .is_ok());
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
 
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -565,7 +561,7 @@ fn a_read_is_sent_again_where_a_change_is_not() {
         client
             .op("agent-1", "lab", &Op::at("unlink", "a.txt"), false)
             .unwrap_err(),
-        Failure::HostDown
+        Errno::EHOSTDOWN
     );
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
@@ -574,9 +570,10 @@ fn a_read_is_sent_again_where_a_change_is_not() {
 #[test]
 fn a_refusal_named_in_the_body_is_the_answer_whatever_the_status() {
     for (status, errno, expected) in [
-        (403u16, "EACCES", Failure::Access),
-        (503, "EHOSTDOWN", Failure::HostDown),
-        (400, "EINVAL", Failure::Invalid),
+        (403u16, "EACCES", Errno::EACCES),
+        (503, "EHOSTDOWN", Errno::EHOSTDOWN),
+        (200, "EHOSTDOWN", Errno::EHOSTDOWN),
+        (400, "EINVAL", Errno::EINVAL),
     ] {
         let attempts = Arc::new(AtomicUsize::new(0));
         let seen = attempts.clone();
@@ -597,14 +594,14 @@ fn a_refusal_named_in_the_body_is_the_answer_whatever_the_status() {
             "{status} {errno} is the platform's answer"
         );
     }
-    assert_eq!(Failure::status(400), Failure::Invalid);
+    assert_eq!(wire::status_errno(400), Errno::EINVAL);
     let not_found = Platform::start(|_, _| (404, json!({"error": "not found"}).to_string()));
     let client = Client::new(not_found.url(), None).unwrap();
     assert_eq!(
         client
             .op("agent-1", "lab", &Op::at("getattr", "a.txt"), false)
             .unwrap_err(),
-        Failure::NotFound,
+        Errno::ENOENT,
         "a status without an errno speaks for itself"
     );
 }
@@ -619,18 +616,20 @@ fn an_operation_the_platform_refuses_arrives_as_its_errno() {
         (200, json!({"ok":false,"errno":"EROFS"}).to_string())
     });
     let client = Client::new(platform.url(), None).unwrap();
-    let answer = client
-        .op(
-            "agent-1",
-            "ro",
-            &Op::at("open", "a.txt")
-                .with("write", json!(true))
-                .with("dev", json!(7))
-                .with("ino", json!(42)),
-            false,
-        )
-        .unwrap();
-    assert_eq!(answer.check(), Err(Failure::ReadOnly));
+    assert_eq!(
+        client
+            .op(
+                "agent-1",
+                "ro",
+                &Op::at("open", "a.txt")
+                    .with("write", json!(true))
+                    .with("dev", json!(7))
+                    .with("ino", json!(42)),
+                false,
+            )
+            .unwrap_err(),
+        Errno::EROFS
+    );
 }
 
 // TEST_SCENARIO: a proxy is where the machine reaches everything, and its address is an IP literal, so nothing here may resolve a name. The platform in this test is named by a host that does not resolve at all and reached through a hand-written proxy that answers for it: the request arrives at the proxy as an absolute URI naming that host, which is what the gateway is given and what a static binary must be able to send without getaddrinfo.
