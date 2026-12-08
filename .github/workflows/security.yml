@@ -272,24 +272,28 @@ jobs:
             --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
           # A SARIF index of -1 means none; jq would read it as the last entry.
           if ! sast=$(jq -e '
-            if (.runs | type) != "array" or (.runs | length) == 0 then error("no runs") else . end
+            if (.runs | type) != "array" or (.runs | length) == 0
+              or any(.runs[]; (.results | type) != "array" or any(.invocations[]?; .executionSuccessful == false))
+            then error("not a complete scan") else . end
             | [ .runs[]
                 | (.tool.driver.rules // []) as $rules
                 | (.artifacts // []) as $files
-                | (.results // [])[]
+                | .results[]
                 | .ruleId as $id
                 | ((if (.ruleIndex // -1) >= 0 then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
                 | (.locations[0].physicalLocation // {}) as $at
                 | ($at.artifactLocation // {}) as $file
-                | { id: ($rule.name // $id // $rule.id // "unknown"),
+                | ($id // $rule.id // "unknown") as $id
+                | { id: (if $rule.name and $rule.name != $id then "\($rule.name) (\($id))" else $id end),
                     url: ($rule.helpUri // ""),
                     severity: ((.properties.severity // $rule.properties.severity // .level // "unknown") | tostring),
                     scope: "Mend SAST",
-                    pkg: "\($file.uri // (if ($file.index // -1) >= 0 then $files[$file.index].location.uri else null end) // "?"):\($at.region.startLine // "?")",
+                    pkg: ("\($file.uri // (if ($file.index // -1) >= 0 then $files[$file.index].location.uri else null end) // "?"):\($at.region.startLine // "?")"
+                      + ((.fingerprints // .partialFingerprints // {}) | to_entries | if length > 0 then " #\(.[0].value)" else "" end)),
                     fixed: "" } ]
             | unique_by(.id + "|" + .pkg)
           ' mend-sast.sarif); then
-            echo "::error::mend code left no SARIF report in mend-sast.sarif, so this is not a scan result"
+            echo "::error::mend-sast.sarif is missing or is not a complete SARIF scan, so this is not a scan result"
             exit 1
           fi
           echo "::notice::Mend SAST: $(jq length <<<"$sast") finding(s)"
