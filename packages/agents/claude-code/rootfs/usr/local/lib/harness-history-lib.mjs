@@ -178,7 +178,8 @@ function isPrompt(message) {
   );
 }
 
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SESSION_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REQUEST_RECORD = '{"type":"api-request';
 
 async function transcriptPath(sessionId) {
@@ -189,7 +190,13 @@ async function transcriptPath(sessionId) {
   );
   for (const dir of await readdir(root).catch(() => [])) {
     const path = join(root, dir, `${sessionId}.jsonl`);
-    if (await stat(path).then((s) => s.isFile(), () => false)) return path;
+    if (
+      await stat(path).then(
+        (s) => s.isFile(),
+        () => false,
+      )
+    )
+      return path;
   }
   return null;
 }
@@ -209,10 +216,28 @@ async function conversationEntries(path) {
   return entries;
 }
 
+function isCompactBoundary(entry) {
+  return entry?.type === "system" && entry.subtype === "compact_boundary";
+}
+
 async function messagesOfEntries(sdk, sessionId, entries) {
-  return sdk.getSessionMessages(sessionId, {
-    sessionStore: { append: async () => {}, load: async () => entries },
-  });
+  const summaries = new Set(
+    entries.filter((e) => e?.isCompactSummary === true).map((e) => e.uuid),
+  );
+  const messages = [];
+  let from = 0;
+  for (let at = 0; at <= entries.length; at++) {
+    if (at < entries.length && !isCompactBoundary(entries[at])) continue;
+    const part = entries.slice(from, at);
+    from = at;
+    if (part.length === 0) continue;
+    const read = await sdk.getSessionMessages(sessionId, {
+      sessionStore: { append: async () => {}, load: async () => part },
+    });
+    for (const message of read)
+      if (!summaries.has(message.uuid)) messages.push(message);
+  }
+  return messages;
 }
 
 /**
@@ -221,7 +246,12 @@ async function messagesOfEntries(sdk, sessionId, entries) {
  * Claude Code's transcript with no `claude` process. The transcript also holds
  * a record of every model request, often most of its bytes and none of the
  * conversation, so those lines are skipped unparsed and the rest goes to the
- * SDK's own reader, which gives the same messages. The runtime asks for the
+ * SDK's own reader, which gives the same messages. That reader returns only
+ * what follows the last compaction, while the transcript keeps everything
+ * before it. So the entries go to it one part per compaction, from one
+ * compaction boundary to the next, and the parts are joined in order; the
+ * summary Claude Code writes for itself at each compaction is left out, since
+ * the messages it stands for are there. The runtime asks for the
  * whole history once, when a Session has no Replay Log of its own, and serves
  * every later open and page from that log.
  */

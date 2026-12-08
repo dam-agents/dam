@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+//MISE description="Test (with the real adapter, when CLAUDE_AGENT_ACP names its dist/index.js) that the Claude Code history lib reads a compacted session whole, from before its first compaction"
+//MISE sources=["claude-code/rootfs/usr/local/lib/harness-history-lib.mjs", ".mise/tasks/test/claude-history-compacted"]
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+// TEST_OVERVIEW: a rebuild of a Session's Replay Log reads the whole Claude Code history once. Claude Code compacts a long conversation and its own reader then returns only what follows the last compaction, though the transcript still holds everything. A rebuild that stopped there would remove the older part of the conversation from the chat for good, so the history lib must return every part, in order, without the summaries Claude Code writes for itself.
+
+const adapterEntry = process.env.CLAUDE_AGENT_ACP;
+if (!adapterEntry) {
+  console.log("claude-history-compacted: skipped, set CLAUDE_AGENT_ACP=<path to claude-agent-acp dist/index.js> to run against the real SDK");
+  process.exit(0);
+}
+const dist = dirname(adapterEntry);
+
+const work = mkdtempSync(join(tmpdir(), "claude-history-compacted-"));
+try {
+  const adapter = join(work, "adapter");
+  mkdirSync(adapter);
+  for (const m of ["sdk-to-acp.js", "message-filters.js"])
+    writeFileSync(join(adapter, m), `export * from ${JSON.stringify(join(dist, m))};\n`);
+  writeFileSync(
+    join(adapter, "claude-agent-sdk.js"),
+    `import { createRequire } from "node:module";\nconst sdk = await import(createRequire(${JSON.stringify(adapterEntry)}).resolve("@anthropic-ai/claude-agent-sdk"));\nexport const { getSessionInfo, getSessionMessages } = sdk;\n`,
+  );
+  const lib = join(work, "harness-history-lib.mjs");
+  writeFileSync(
+    lib,
+    readFileSync(fileURLToPath(new URL("../../../claude-code/rootfs/usr/local/lib/harness-history-lib.mjs", import.meta.url)), "utf8")
+      .replace('"/usr/local/lib/harness/claude-code/adapter"', JSON.stringify(adapter)),
+  );
+
+  const config = join(work, "claude");
+  const cwd = join(work, "project");
+  mkdirSync(cwd);
+  const project = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(project, { recursive: true });
+  process.env.CLAUDE_CONFIG_DIR = config;
+
+  // TEST_SCENARIO: three stretches of turns with a compaction between them, written as Claude Code writes one: a boundary that starts a new chain, then the summary of what came before as a user message.
+  const sessionId = randomUUID();
+  const lines = [];
+  let parent = null;
+  let at = Date.parse("2026-12-07T10:00:00Z");
+  const stamp = () => new Date((at += 1000)).toISOString();
+  const entry = (type, fields, extra = {}) => {
+    const uuid = randomUUID();
+    lines.push(JSON.stringify({ parentUuid: parent, isSidechain: false, type, uuid, timestamp: stamp(), sessionId, cwd, ...fields, ...extra }));
+    parent = uuid;
+    return uuid;
+  };
+  const turn = (n) => {
+    entry("user", { message: { role: "user", content: `question ${n}` } }, { promptId: randomUUID() });
+    entry("assistant", { message: { id: `msg_${n}`, role: "assistant", model: "claude-test", content: [{ type: "text", text: `answer ${n}` }] } });
+  };
+  const compact = () => {
+    const last = parent;
+    parent = null;
+    entry("system", { subtype: "compact_boundary", content: "Conversation compacted", level: "info", logicalParentUuid: last, compactMetadata: { trigger: "auto", preTokens: 1000, postTokens: 100 } });
+    entry("user", { message: { role: "user", content: "This session is being continued from a previous conversation. SUMMARY-TEXT" } }, { isCompactSummary: true, isVisibleInTranscriptOnly: true });
+  };
+  for (let n = 0; n < 3; n++) turn(n);
+  compact();
+  for (let n = 3; n < 6; n++) turn(n);
+  compact();
+  for (let n = 6; n < 8; n++) turn(n);
+  writeFileSync(join(project, `${sessionId}.jsonl`), lines.join("\n") + "\n");
+
+  const { loadHistory } = await import(lib);
+  const texts = (await loadHistory(sessionId))
+    .map((line) => JSON.parse(line).params.update)
+    .filter((u) => u.sessionUpdate === "user_message_chunk" || u.sessionUpdate === "agent_message_chunk")
+    .map((u) => u.content.text);
+
+  // TEST_SCENARIO: every turn comes back once, the ones before the first compaction too, in the order they happened.
+  assert.deepEqual(
+    texts,
+    Array.from({ length: 8 }, (_, n) => [`question ${n}`, `answer ${n}`]).flat(),
+    "the whole read returns every turn across both compactions, in order, and no compaction summary",
+  );
+  console.log("claude-history-compacted: ok");
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}

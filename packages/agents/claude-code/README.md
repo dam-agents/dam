@@ -33,6 +33,7 @@ The platform then also sets `PLATFORM_WEB_SEARCH_TOOL`, and `harness-claude` and
 
 [`harness-history-lib.mjs`](rootfs/usr/local/lib/harness-history-lib.mjs) is the image's session-history provider: it turns a session's transcript into the frames the runtime replays, without starting the CLI.
 The runtime asks it for a session's whole history once, when the session has no Replay Log of its own, and then serves every open and page from that log ([session loading](../../../docs/architecture/session-loading.md)).
+It reads the transcript one compaction at a time and joins the parts, because Claude Code's own reader returns only what follows the last compaction.
 It reads `~/.claude/projects/<dir>/<session>.jsonl` line by line and turns it into messages with the SDK's own reader.
 
 Most of a long transcript is not conversation.
