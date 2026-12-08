@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An agent's People page says who can do what with it, as one ladder from most to least: its owner, its Agent Editors, the agent itself, and anyone who can put text in front of it. The owner's view names the connections a schedule works with and warns when the agent acts as the owner on the platform, also while that is not known yet; an editor's view reads neither and says it in general. The owner edits the Editor List in its row; an editor can only leave.
+// TEST_OVERVIEW: An agent's People page says who can do what with it, as one ladder from most to least: its owner, its Agent Editors, the agent itself, and anyone who can put text in front of it. The owner's view names the connections a chat or a schedule works with and warns when the agent acts as the owner on the platform, also while that is not known yet; an editor's view names neither and says it in general. The owner edits the Editor List in its row; an editor can only leave.
 import type { AgentAccess } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -73,16 +73,21 @@ describe("the ladder's rows", () => {
     expect(editor().map((row) => row.label)[0]).toBe("Owner");
   });
 
-  // TEST_SCENARIO: the Editors row says what an editor holds since the editor role is reading and schedules: the Agent with its environment variables and channels, its schedules and its Environments, and that chat, settings, connections and approvals are not theirs.
+  // TEST_SCENARIO: the Editors row says what an editor holds since an editor works with the agent as its owner does: chat in every session, the owner's included, its files, starting and stopping it, its schedules, skills, artifacts and Environments; and that what it holds and who reaches it stay the owner's.
   it("says what an editor can and cannot do", () => {
     const { text } = rowOf(owner("not-held"), "editors");
-    expect(text).toMatch(/its environment variables and channels included/);
-    expect(text).toMatch(/Make, change, run and delete its schedules/);
-    expect(text).toMatch(/open its Environments/);
+    expect(text).toMatch(/^Chat with it in every session, yours included/);
+    expect(text).toMatch(/Read and change its files, start and stop it/);
     expect(text).toMatch(
-      /Nothing else: no chat, and no change to its settings, connections or approvals/,
+      /manage its schedules, skills, artifacts and Environments/,
+    );
+    expect(text).toMatch(
+      /change none of what it holds or who reaches it: its settings, connections, network and editors/,
     );
     expect(text).toMatch(/on your spend limits and with its connections\.$/);
+    expect(rowOf(editor(), "editors").text).toMatch(
+      /^Chat with it in every session, the owner's included/,
+    );
   });
 
   // TEST_SCENARIO: the last row names who steers an agent without any role: people in a channel it answers and the authors of what it reads.
@@ -94,7 +99,7 @@ describe("the ladder's rows", () => {
 });
 
 describe("the connections the Editors row names", () => {
-  // TEST_SCENARIO: the owner reads which connections a schedule works with, each as its account where known.
+  // TEST_SCENARIO: the owner reads which connections a chat or a schedule works with, each as its account where known.
   it("names each connection", () => {
     const row = rowOf(
       owner("not-held", ["GitHub as tomkis", "Google Drive", "Linear"]),
@@ -139,7 +144,7 @@ describe("the agent itself", () => {
     const row = rowOf(owner("not-held"), "agent");
     expect(row.tone).toBe("neutral");
     expect(row.text).toMatch(
-      /never acts as you on Acme: at most it sees itself and manages its own schedules/,
+      /never acts as you on Acme: it works only on itself and its sub-agents, such as its schedules, skills, artifacts and Environments/,
     );
   });
 

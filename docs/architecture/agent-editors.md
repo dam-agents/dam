@@ -69,8 +69,8 @@ The owner's sidebar marks a Shared Agent with a people icon.
 The agent's **People** settings show who can do what with the Agent, as one ladder from most to least.
 Its rows are the owner, the editors, the Agent itself, and anyone who can put text in front of it.
 The owner edits the list in the editors' row, beside what an editor can read and do, environment variables included.
-The owner's view names the connections a schedule works with, and warns when the Agent acts as its owner on this install.
-An editor reads the same ladder in general terms, because they cannot read the Agent's connections.
+The owner's view names the connections a chat or a schedule works with, and warns when the Agent acts as its owner on this install.
+An editor reads the same ladder in general terms.
 An editor finds the Agent under **Shared with me**, with a Shared badge and its owner's name.
 Their page is the owner's, with every control they lack permission for hidden or disabled.
 A section they hold no permission in, such as People, Connections or Channels, carries a lock and says whom to ask.

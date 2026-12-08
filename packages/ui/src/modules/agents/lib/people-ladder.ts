@@ -27,7 +27,7 @@ function withConnections(
   return { text: `${text}: ${connections.list}.`, connections };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: who is looking. The owner's view knows the connections a schedule works with and whether the Agent acts as its owner on the platform; an editor may read neither. */
+/* UNIT_BOUNDARY_DESCRIPTION: who is looking. The owner's view knows the connections the Agent works with and whether the Agent acts as its owner on the platform; an editor's view names neither. */
 export type LadderViewer =
   | { viewer: "owner"; dam: DamHold; actingConnections: readonly string[] }
   | { viewer: "editor" };
@@ -47,7 +47,7 @@ function agentRow(
       tone: "warning",
     };
   return {
-    text: `Uses its connections. It never acts as you on ${brand}: at most it sees itself and manages its own schedules.`,
+    text: `Uses its connections. It never acts as you on ${brand}: it works only on itself and its sub-agents, such as its schedules, skills, artifacts and Environments.`,
     tone: "neutral",
   };
 }
@@ -55,20 +55,22 @@ function agentRow(
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The People page's ladder: who can do what with
  * an Agent, from most to least, each row able to do everything below it. The
- * owner can do everything. An editor reads the Agent, its environment
- * variables and channels included, and manages its schedules, and a schedule
- * makes the Agent work with its connections; an editor also opens its
- * Environments. The Agent does what its connections
- * and its key to the platform allow. Anyone who can put text in front of the
- * Agent can steer it to do the same. The owner's view names the connections
- * a schedule works with, and warns when the Agent acts as its owner on the
- * platform, `unknown` included; an editor reads neither, so their view says
- * it in general.
+ * owner can do everything. An editor works with the Agent as its owner does:
+ * chats with it in every session, the owner's included, changes its files,
+ * starts and stops it, and manages its schedules, skills, artifacts and
+ * Environments; a chat or a schedule makes the Agent work with its
+ * connections. An editor sees its environment variables and channels but
+ * changes nothing of what it holds or who reaches it. The Agent does what its
+ * connections and its key to the platform allow. Anyone who can put text in
+ * front of the Agent can steer it to do the same. The owner's view names the
+ * connections the Agent works with, and warns when the Agent acts as its
+ * owner on the platform, `unknown` included; an editor's view says it in
+ * general.
  */
 export function peopleLadder(input: LadderViewer, brand: string): LadderRow[] {
   const owner = input.viewer === "owner";
   const editors = withConnections(
-    `See this agent, its environment variables and channels included. Make, change, run and delete its schedules, and open its Environments. Nothing else: no chat, and no change to its settings, connections or approvals. A schedule makes the agent work, on ${owner ? "your" : "its owner's"} spend limits and with its connections`,
+    `Chat with it in every session, ${owner ? "yours" : "the owner's"} included, and answer what it asks there. Read and change its files, start and stop it, and manage its schedules, skills, artifacts and Environments. See its environment variables and channels, but change none of what it holds or who reaches it: its settings, connections, network and editors. A chat or a schedule makes the agent work, on ${owner ? "your" : "its owner's"} spend limits and with its connections`,
     input.viewer === "owner" ? input.actingConnections : [],
   );
   return [
