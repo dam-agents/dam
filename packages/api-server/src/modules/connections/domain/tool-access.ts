@@ -280,21 +280,15 @@ export function operationRulesOf(
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a tool access as it is stored: an override equal to the rule of its tool's group says nothing, so it is dropped, and so is a rule of an operation equal to its tool's rule. The group of a tool is the read tools for a read tool, else every other tool. A tool access with no rule of any operation stores none. */
-export function normalizedAccess(
-  access: GrantToolAccess,
-  readTools: readonly string[],
-): GrantToolAccess {
-  const overrides = Object.fromEntries(
-    Object.entries(access.overrides).filter(
-      ([tool, rule]) =>
-        rule !== (readTools.includes(tool) ? access.read : access.write),
-    ),
-  );
-  const groups = { read: access.read, write: access.write, overrides };
+/* UNIT_BOUNDARY_DESCRIPTION: a tool access as it is stored. Every rule of a tool or an operation it names is the person's own and is kept, also one equal to what it would follow (its group's rule, or its tool's), since the owner chose it: only leaving it out removes a rule. A tool with no rule of any operation stores none, and a tool access with no rule of any operation stores no operations. */
+export function normalizedAccess(access: GrantToolAccess): GrantToolAccess {
+  const groups = {
+    read: access.read,
+    write: access.write,
+    overrides: { ...access.overrides },
+  };
   const operations = new Map<string, [string, ToolRule][]>();
   for (const { tool, operation, rule } of operationRulesOf(access)) {
-    if (rule === ruleOfTool(groups, readTools, tool)) continue;
     const list = operations.get(tool) ?? [];
     list.push([operation, rule]);
     operations.set(tool, list);

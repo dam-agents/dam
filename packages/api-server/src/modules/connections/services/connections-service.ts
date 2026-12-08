@@ -90,7 +90,6 @@ import {
   mcpServerOf,
   normalizedAccess,
   operationRulesOf,
-  readToolsOf,
   startingAccessOf,
   toolModeOf,
   toolModesOf,
@@ -4422,17 +4421,14 @@ export function createConnectionsService(deps: {
               : `The tool "${unknown.tool}" has no operation "${unknown.operation.slice(0, MAX_TOOL_NAME_LENGTH)}"; its operations are ${known.join(", ")}.`,
         });
       }
-      const access = normalizedAccess(
-        input.access,
-        readToolsOf(conn, template),
-      );
+      const access = normalizedAccess(input.access);
       if (
         Object.keys(access.overrides).length + operationRulesOf(access).length >
         MAX_TOOL_ACCESS_OVERRIDES
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools and operations whose rule differs from their group's or their tool's.`,
+          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools and operations with a rule of their own.`,
         });
       }
       const notGranted = () =>

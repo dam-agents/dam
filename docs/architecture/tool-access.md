@@ -47,7 +47,8 @@ An operation with its own rule takes it; one without follows its tool's rule.
 The unknown operation has no rule of its own.
 It takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
 A call doing several operations takes the strictest of their rules, so each must be allowed: block beats ask, ask beats allow.
-An operation rule equal to its tool's rule is not stored; a rule of an operation nothing reads from a call is refused.
+A rule written for a tool or an operation is stored as its own rule, also one equal to what it would follow (its group's rule, or its tool's).
+A rule of an operation nothing reads from a call is refused, and a grant holds at most 500 rules of tools and operations.
 The tool access screen expands such a tool into its operations, each with a tool's control; `dam connection scope --agent` sets one with `--operation issue_write.close=block`.
 
 ### At the gateway
