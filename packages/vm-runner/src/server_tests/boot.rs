@@ -541,7 +541,7 @@ async fn a_pinned_wake_fails_clearly_when_its_entry_lost_its_record() {
     );
 }
 
-// TEST_SCENARIO: a pin whose `rootfs` survives under the configured cache root without its launch record is refused before fetching even when an interrupted update left another digest in `image-digest`: the stale digest is never accepted as proof, and the cache never replaces the surviving tree under a live machine.
+// TEST_SCENARIO: a pin whose `rootfs` survives under the configured cache root but fails the cache's own completeness check — missing launch record, malformed `origin.json`, or a non-NotFound stat error — is refused before fetching even when an interrupted update left another digest in `image-digest`: the stale digest is never accepted as proof, and the cache never replaces the surviving tree under a live machine.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pinned_wake_with_a_stale_digest_refuses_an_incomplete_pinned_entry() {
     use std::os::unix::fs::MetadataExt;
@@ -557,17 +557,18 @@ async fn a_pinned_wake_with_a_stale_digest_refuses_an_incomplete_pinned_entry() 
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
 
     let entry = digest_path(&h.dir.join("images"), &digest);
+    let launch_backup = fs::read(entry.join(LAUNCH_FILE)).unwrap();
     let ino_before = fs::metadata(entry.join(ROOTFS_DIR)).unwrap().ino();
     fs::remove_file(entry.join(LAUNCH_FILE)).unwrap();
     let stale = format!("sha256:{}", "b".repeat(64));
     fs::write(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE), &stale).unwrap();
     fs::write(h.dir.join("crane.log"), "").unwrap();
 
-    h.server.put("m1", asked).unwrap();
+    h.server.put("m1", asked.clone()).unwrap();
     let woken = h.settle("m1").await;
     assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
     assert!(
-        woken.message.contains("launch record"),
+        woken.message.contains("incomplete"),
         "the wake did not refuse the incomplete pinned entry: {woken:?}"
     );
     assert_eq!(
@@ -584,6 +585,42 @@ async fn a_pinned_wake_with_a_stale_digest_refuses_an_incomplete_pinned_entry() 
         fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
         stale,
         "the stale digest was overwritten"
+    );
+
+    fs::write(entry.join(LAUNCH_FILE), &launch_backup).unwrap();
+    fs::write(entry.join(crate::imagecache::ORIGIN_FILE), b"{not json").unwrap();
+    h.server.put("m1", asked.clone()).unwrap();
+    let woken = h.settle("m1").await;
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains("incomplete"),
+        "a malformed origin.json was not refused before fetching: {woken:?}"
+    );
+    assert_eq!(
+        h.crane_log("digest") + h.crane_log("export"),
+        0,
+        "the wake asked the cache to replace an entry with malformed origin.json"
+    );
+    assert_eq!(
+        fs::metadata(entry.join(ROOTFS_DIR)).unwrap().ino(),
+        ino_before,
+        "the surviving pinned rootfs was replaced on malformed origin.json"
+    );
+
+    let aside = entry.with_extension("aside");
+    fs::rename(&entry, &aside).unwrap();
+    fs::write(&entry, b"not a directory").unwrap();
+    h.server.put("m1", asked).unwrap();
+    let woken = h.settle("m1").await;
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains("checking the pinned image tree"),
+        "a non-NotFound stat error on the pinned rootfs was not propagated: {woken:?}"
+    );
+    assert_eq!(
+        h.crane_log("digest") + h.crane_log("export"),
+        0,
+        "the wake fetched past a non-NotFound stat error"
     );
 }
 
@@ -820,6 +857,48 @@ async fn a_wake_stops_on_a_digest_record_it_cannot_read() {
         h.fake.calls().len(),
         calls_before,
         "the wake started the machine past an unreadable digest record: {:?}",
+        h.fake.calls()
+    );
+
+    fs::remove_dir(&digest_file).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&digest_file)
+            .status()
+            .unwrap()
+            .success(),
+        "the tests need mkfifo"
+    );
+    let server = h.server.clone();
+    let put = tokio::task::spawn_blocking(move || server.put("m1", spec(true)));
+    let settled = tokio::time::timeout(Duration::from_secs(5), async {
+        put.await.unwrap().unwrap();
+        h.settle("m1").await
+    })
+    .await;
+    if settled.is_err() {
+        for _ in 0..40 {
+            if let Ok(mut writer) = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&digest_file)
+            {
+                let _ = writer.write_all(b"");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    let woken = settled.expect("a fifo image-digest blocked the wake");
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains(IMAGE_DIGEST_FILE) && woken.message.contains("not a regular file"),
+        "a fifo image-digest was not rejected as non-regular: {woken:?}"
+    );
+    assert_eq!(
+        h.fake.calls().len(),
+        calls_before,
+        "the wake started the machine past a fifo digest record: {:?}",
         h.fake.calls()
     );
 }
@@ -1092,7 +1171,7 @@ async fn a_bare_staged_link_does_not_clear_the_entry_the_machine_recorded() {
     );
 }
 
-// TEST_SCENARIO: a staged tree whose `rootfs` was replaced by a regular file is no staged tree, even while its launch record is still there: the machine's tree is not a directory, so the image is resolved again rather than booted as it stands, and once the record is gone the resolution reaches the cache that holds it.
+// TEST_SCENARIO: a staged tree whose `rootfs` was replaced by a regular file is no staged tree, even while its launch record is still there: `staged_image` requires `rootfs` to be a directory, so the wake skips the broken staged entry and resolves the image from the cache.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_staged_tree_that_became_a_file_is_resolved_again() {
     let h = Harness::new("staged-became-file");
@@ -1115,25 +1194,12 @@ async fn a_staged_tree_that_became_a_file_is_resolved_again() {
     fs::remove_dir_all(staged.join(ROOTFS_DIR)).unwrap();
     fs::write(staged.join(ROOTFS_DIR), b"not a tree").unwrap();
 
-    h.server.put("m1", asked.clone()).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    assert_eq!(
-        h.fake.last_update().image.map(PathBuf::from),
-        Some(staged.join(ROOTFS_DIR)),
-        "a staged tree that became a file was reused instead of resolved again"
-    );
-
-    let mut down = asked.clone();
-    down.running = false;
-    h.server.put("m1", down).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    fs::remove_file(staged.join(LAUNCH_FILE)).unwrap();
     h.server.put("m1", asked).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     assert_eq!(
         h.fake.last_update().image.map(PathBuf::from),
         Some(h.entry("m1").join(ROOTFS_DIR)),
-        "a staged tree that became a file was booted again instead of resolved from the cache"
+        "a staged tree whose rootfs became a file was selected instead of resolved from the cache"
     );
 }
 
@@ -1319,6 +1385,52 @@ async fn a_matching_staged_fifo_record_fails_without_blocking() {
     assert!(
         woken.message.contains("not a regular file"),
         "the wake did not reject the non-regular launch record: {woken:?}"
+    );
+}
+
+// TEST_SCENARIO: a pinned staged machine re-enters `staged_image` on wake; if the launch record beside the staged link becomes a fifo with no writer, `staged_image` opens it non-blocking and rejects it as non-regular instead of blocking indefinitely.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_staged_fifo_record_fails_without_blocking() {
+    let h = Harness::new("pin-staged-fifo");
+    let pin = format!("quay.io/x/default@sha256:{}", "8".repeat(64));
+    let staged = staged_path(&h.dir.join("images"), &pin);
+    fs::create_dir_all(staged.join(ROOTFS_DIR)).unwrap();
+    fs::write(
+        staged.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    let mut asked = spec(true);
+    asked.image = pin;
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_file(staged.join(LAUNCH_FILE)).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(staged.join(LAUNCH_FILE))
+            .status()
+            .unwrap()
+            .success(),
+        "the tests need mkfifo"
+    );
+
+    h.server.put("m1", asked).unwrap();
+    let settled = tokio::time::timeout(Duration::from_secs(5), h.settle("m1")).await;
+    if settled.is_err() {
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(staged.join(LAUNCH_FILE));
+    }
+    let woken = settled.expect("a fifo launch record in staged_image blocked the pinned wake");
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains("not a regular file"),
+        "staged_image did not reject the fifo launch record: {woken:?}"
     );
 }
 

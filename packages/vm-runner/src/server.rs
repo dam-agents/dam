@@ -1721,7 +1721,7 @@ impl Server {
         if spec.running {
             self.hold_images();
         }
-        // UNIT_BOUNDARY_DESCRIPTION: a restart that keeps the image stops the old VM first, so a setting it revokes — an egress allowlist above all — is off the moment the owner gives it up, even when the image cannot be validated and the machine has to wait for the next attempt. A restart that replaces the image is the other way round: the new image is fetched and its launch read before the machine is touched, so a pull that fails leaves it running as it was.
+        // UNIT_BOUNDARY_DESCRIPTION: a restart that keeps the image stops the old VM before image validation (once port publication succeeds and the link role is updated), so a revoked setting such as an egress allowlist is not left running when image validation fails and the machine waits for the next attempt. A restart that replaces the image is the other way round: the new image is fetched and its launch read before the machine is touched, so a pull that fails leaves it running as it was.
         let names_it = applied
             .as_ref()
             .is_some_and(|applied| applied.image == spec.image);
@@ -1743,102 +1743,131 @@ impl Server {
         } else {
             let tree = self.runtime.image_path(id)?;
             let recorded = self.recorded_digest(id)?;
-            let names_pin =
-                self.names_the_pin(recorded.as_deref(), tree.as_deref(), &spec.image)?;
-            let entry = match tree.as_deref() {
-                Some(tree) if names_pin => cache::entry_of(tree, &self.config.image_dir)?,
-                _ => None,
-            };
-            // UNIT_BOUNDARY_DESCRIPTION: a staged alias to the cache entry the machine recorded changes nothing: that entry is what it boots and what the runner holds, so its digest is kept, held and passed to the start, and the alias's launch record is never opened.
-            let recorded_entry = entry
-                .as_ref()
-                .filter(|(_, digest)| recorded.as_deref() == Some(digest.as_str()));
-            // UNIT_BOUNDARY_DESCRIPTION: a staged tree is proven by a matching directory with a readable launch record beside it, so a bare `rootfs` link is no proof of anything. Its record is read only once its `rootfs` resolves to the machine's tree and that tree is not already the cache entry the machine recorded, so a staged directory for anything else is never opened, and a record beside a tree that does match reports why it cannot be read.
-            let staged = names_pin
-                && recorded_entry.is_none()
-                && self.stages_the_tree(tree.as_deref(), &spec.image)?;
-            if !names_pin {
-                // UNIT_BOUNDARY_DESCRIPTION: a spec naming a digest the machine did not record, or one this runner cannot key an entry by, is resolved again: its tree is not booted on a match of its path. A staged tree for the pin still wins; before fetching a pin from the cache, an existing `rootfs` for that digest without its launch record is refused rather than replaced under a live machine.
-                if let Some(pinned) = pinned_digest(&spec.image) {
-                    if self.staged_image(&spec.image)?.is_none() {
-                        let pinned_entry = cache::digest_path(&self.config.image_dir, pinned);
-                        let pinned_rootfs = pinned_entry.join(ROOTFS_DIR);
-                        if fs::metadata(&pinned_rootfs).is_ok_and(|found| found.is_dir()) {
-                            match read_launch(&pinned_entry) {
-                                Ok(Some(_)) => {}
-                                Ok(None) => {
-                                    return Err(crate::fetch::unusable(format!(
-                                        "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
-                                        pinned_rootfs.display()
-                                    )));
-                                }
-                                Err(e) => {
-                                    return Err(e.context(format!(
-                                        "reading the launch record beside {}",
-                                        pinned_entry.join(crate::launch::LAUNCH_FILE).display()
-                                    )));
-                                }
-                            }
-                        }
+            // UNIT_BOUNDARY_DESCRIPTION: a recorded digest whose configured cache `rootfs` is the same directory as the machine's tree by device and inode proves the machine boots that cache entry even through another bind mount, so staged lookup and pin resolution are skipped and the machine keeps its path.
+            let same_recorded_entry = recorded
+                .as_deref()
+                .zip(tree.as_deref())
+                .filter(|(digest, tree)| {
+                    (!spec.image.contains('@') || pinned_digest(&spec.image) == Some(*digest))
+                        && same_dir(
+                            tree,
+                            &cache::digest_path(&self.config.image_dir, digest).join(ROOTFS_DIR),
+                        )
+                })
+                .map(|(digest, _)| digest.to_string());
+            if let Some(digest) = same_recorded_entry {
+                let entry_dir = cache::digest_path(&self.config.image_dir, &digest);
+                match read_launch(&entry_dir) {
+                    Ok(Some(_)) => {
+                        boot_digest = Some(digest);
+                        None
                     }
-                }
-                let resolved = self.resolve(id, spec, auths)?;
-                boot_digest = resolved.2.clone();
-                Some(resolved)
-            } else if staged {
-                // UNIT_BOUNDARY_DESCRIPTION: the staged link and its launch record prove which tree the machine boots, so a digest that names no entry here is stale: it is cleared, and the tree is named by the launch record beside the tree the record names (see image_identity) — never by the cache entry its target is shaped like. When the existing target is the same directory as the configured cache entry for the recorded digest, for example through another bind mount, the digest still names that entry and is kept and held.
-                let same_entry =
-                    recorded
-                        .as_deref()
-                        .zip(tree.as_deref())
-                        .is_some_and(|(digest, tree)| {
-                            same_dir(
-                                tree,
-                                &cache::digest_path(&self.config.image_dir, digest)
-                                    .join(ROOTFS_DIR),
-                            )
-                        });
-                if same_entry {
-                    boot_digest = recorded.clone();
-                } else if recorded.is_some() {
-                    self.record_digest(id, None)?;
-                }
-                None
-            } else if let Some((_, digest)) = &entry {
-                // UNIT_BOUNDARY_DESCRIPTION: the tree is this cache's own entry of `digest`, which is what the machine boots and what the runner holds, whatever digest another image recorded. Its record being gone is a refusal, never a tree named by its path.
-                match self.runtime.image_tree(id)? {
-                    Some(ImageTree::Incomplete { tree, .. }) => {
+                    Ok(None) => {
                         return Err(crate::fetch::unusable(format!(
                             "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
-                            tree.display()
+                            entry_dir.join(ROOTFS_DIR).display()
                         )));
                     }
-                    Some(ImageTree::Gone) | None => {
-                        let resolved = self.resolve(id, spec, auths)?;
-                        boot_digest = resolved.2.clone();
-                        Some(resolved)
-                    }
-                    Some(ImageTree::Whole(_)) => {
-                        if recorded.as_deref() != Some(digest.as_str()) {
-                            self.record_digest(id, Some(digest))?;
-                        }
-                        boot_digest = Some(digest.clone());
-                        None
+                    Err(e) => {
+                        return Err(e.context(format!(
+                            "reading the launch record beside {}",
+                            entry_dir.join(crate::launch::LAUNCH_FILE).display()
+                        )));
                     }
                 }
             } else {
-                match self.runtime.image_tree(id)? {
-                    Some(ImageTree::Gone) | None => {
-                        let resolved = self.resolve(id, spec, auths)?;
-                        boot_digest = resolved.2.clone();
-                        Some(resolved)
+                let names_pin =
+                    self.names_the_pin(recorded.as_deref(), tree.as_deref(), &spec.image)?;
+                let entry = match tree.as_deref() {
+                    Some(tree) if names_pin => cache::entry_of(tree, &self.config.image_dir)?,
+                    _ => None,
+                };
+                // UNIT_BOUNDARY_DESCRIPTION: a staged alias to the cache entry the machine recorded changes nothing: that entry is what it boots and what the runner holds, so its digest is kept, held and passed to the start, and the alias's launch record is never opened.
+                let recorded_entry = entry
+                    .as_ref()
+                    .filter(|(_, digest)| recorded.as_deref() == Some(digest.as_str()));
+                // UNIT_BOUNDARY_DESCRIPTION: a staged tree is proven by a matching directory with a readable launch record beside it, so a bare `rootfs` link is no proof of anything. Its record is read only once its `rootfs` resolves to the machine's tree and that tree is not already the cache entry the machine recorded, so a staged directory for anything else is never opened, and a record beside a tree that does match reports why it cannot be read.
+                let staged = names_pin
+                    && recorded_entry.is_none()
+                    && self.stages_the_tree(tree.as_deref(), &spec.image)?;
+                if !names_pin {
+                    // UNIT_BOUNDARY_DESCRIPTION: a spec naming a digest the machine did not record, or one this runner cannot key an entry by, is resolved again: its tree is not booted on a match of its path. A single staged lookup decides staging first; on a miss, before fetching a pin from the cache, any surviving `rootfs` directory for that digest that the cache would treat as incomplete is refused rather than replaced under a live machine.
+                    let image = &spec.image;
+                    if !is_image_ref(image) || image.contains("..") {
+                        anyhow::bail!("invalid image reference {image:?}");
                     }
-                    // UNIT_BOUNDARY_DESCRIPTION: a tree that is neither the one staged for this image nor an entry of this runner's cache is no tree the wake can prove: naming it by its path is another image to platform-init, which clears the kept root.
-                    _ => {
-                        return Err(crate::fetch::unusable(format!(
-                            "the tree the machine's record names is neither the one staged for {} nor an entry of this runner's image cache, so it is not booted and the wake is retried",
-                            spec.image
-                        )));
+                    let resolved = if let Some((staged, launch)) = self.staged_image(image)? {
+                        self.metrics.lookup(true);
+                        (staged.to_string_lossy().into_owned(), launch, None)
+                    } else {
+                        if let Some(pinned) = pinned_digest(image) {
+                            let pinned_entry = cache::digest_path(&self.config.image_dir, pinned);
+                            let pinned_rootfs = pinned_entry.join(ROOTFS_DIR);
+                            let surviving = match fs::metadata(&pinned_rootfs) {
+                                Ok(found) => found.is_dir(),
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                                Err(e) => {
+                                    return Err(anyhow::Error::new(e).context(format!(
+                                        "checking the pinned image tree {}",
+                                        pinned_rootfs.display()
+                                    )));
+                                }
+                            };
+                            if surviving
+                                && crate::imagecache::cached_entry(&pinned_entry)?.is_none()
+                            {
+                                return Err(crate::fetch::unusable(format!(
+                                    "the machine's image cache holds an incomplete entry beside {}, so the machine is not booted on it and the wake is retried",
+                                    pinned_rootfs.display()
+                                )));
+                            }
+                        }
+                        self.fetch(id, image, auths)?
+                    };
+                    boot_digest = resolved.2.clone();
+                    Some(resolved)
+                } else if staged {
+                    // UNIT_BOUNDARY_DESCRIPTION: the staged link and its launch record prove which tree the machine boots, so a digest that names no entry here is stale: it is cleared, and the tree is named by the launch record beside the tree the record names (see image_identity) — never by the cache entry its target is shaped like.
+                    if recorded.is_some() {
+                        self.record_digest(id, None)?;
+                    }
+                    None
+                } else if let Some((_, digest)) = &entry {
+                    // UNIT_BOUNDARY_DESCRIPTION: the tree is this cache's own entry of `digest`, which is what the machine boots and what the runner holds, whatever digest another image recorded. Its record being gone is a refusal, never a tree named by its path.
+                    match self.runtime.image_tree(id)? {
+                        Some(ImageTree::Incomplete { tree, .. }) => {
+                            return Err(crate::fetch::unusable(format!(
+                                "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
+                                tree.display()
+                            )));
+                        }
+                        Some(ImageTree::Gone) | None => {
+                            let resolved = self.resolve(id, spec, auths)?;
+                            boot_digest = resolved.2.clone();
+                            Some(resolved)
+                        }
+                        Some(ImageTree::Whole(_)) => {
+                            if recorded.as_deref() != Some(digest.as_str()) {
+                                self.record_digest(id, Some(digest))?;
+                            }
+                            boot_digest = Some(digest.clone());
+                            None
+                        }
+                    }
+                } else {
+                    match self.runtime.image_tree(id)? {
+                        Some(ImageTree::Gone) | None => {
+                            let resolved = self.resolve(id, spec, auths)?;
+                            boot_digest = resolved.2.clone();
+                            Some(resolved)
+                        }
+                        // UNIT_BOUNDARY_DESCRIPTION: a tree that is neither the one staged for this image nor an entry of this runner's cache is no tree the wake can prove: naming it by its path is another image to platform-init, which clears the kept root.
+                        _ => {
+                            return Err(crate::fetch::unusable(format!(
+                                "the tree the machine's record names is neither the one staged for {} nor an entry of this runner's image cache, so it is not booted and the wake is retried",
+                                spec.image
+                            )));
+                        }
                     }
                 }
             }
@@ -1953,8 +1982,6 @@ impl Server {
     // UNIT_BOUNDARY_DESCRIPTION: whether a tree is the one staged for the image a spec names: its `rootfs` resolves to that tree, that tree is a directory, and the staged directory carries a readable regular launch record as proof of staging (the parsed value is discarded). The trees are compared before that record is opened, so a staged directory for another tree is never opened; a record beside the tree that does match is opened non-blocking and rejected if it is not a regular file or cannot be parsed. Compared by device and inode, since smolvm records the tree it resolved and a staged `rootfs` may reach the same directory through a symlink or another bind mount. It is the only positive evidence that a machine boots a staged tree.
     fn stages_the_tree(&self, tree: Option<&Path>, image: &str) -> anyhow::Result<bool> {
         use anyhow::Context;
-        use std::io::Read;
-        use std::os::unix::fs::OpenOptionsExt;
         let Some(tree) = tree else {
             return Ok(false);
         };
@@ -1963,33 +1990,12 @@ impl Server {
             return Ok(false);
         }
         let launch_path = staged.join(crate::launch::LAUNCH_FILE);
-        let mut file = match fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&launch_path)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => {
-                return Err(anyhow::Error::new(e).context(format!(
-                    "reading the launch record beside {}",
-                    launch_path.display()
-                )));
-            }
+        let Some(encoded) = read_regular_file(&launch_path).with_context(|| {
+            format!("reading the launch record beside {}", launch_path.display())
+        })?
+        else {
+            return Ok(false);
         };
-        let meta = file.metadata().with_context(|| {
-            format!("reading the launch record beside {}", launch_path.display())
-        })?;
-        if !meta.is_file() {
-            anyhow::bail!(
-                "the launch record beside {} is not a regular file",
-                launch_path.display()
-            );
-        }
-        let mut encoded = Vec::new();
-        file.read_to_end(&mut encoded).with_context(|| {
-            format!("reading the launch record beside {}", launch_path.display())
-        })?;
         serde_json::from_slice::<crate::launch::ImageLaunch>(&encoded).with_context(|| {
             format!("reading the launch record beside {}", launch_path.display())
         })?;
@@ -2498,11 +2504,26 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the tree an install with no registry stages for this reference, beside the node cache's entries and under a name none of them can take, with the launch recorded beside it, which boots in place and before the cache is asked. A `docker save` archive staged under the same name is refused rather than passed over: smolvm flattens an archive inside the guest, which no guest does since platform-init became its init, and `image:stage-vm` stages a tree and removes the archive.
+    // UNIT_BOUNDARY_DESCRIPTION: the tree an install with no registry stages for this reference, beside the node cache's entries and under a name none of them can take, with a `rootfs` directory and a regular launch record beside it, which boots in place and before the cache is asked. A `docker save` archive staged under the same name is refused rather than passed over: smolvm flattens an archive inside the guest, which no guest does since platform-init became its init, and `image:stage-vm` stages a tree and removes the archive.
     fn staged_image(&self, image: &str) -> anyhow::Result<Option<(PathBuf, ImageLaunch)>> {
+        use anyhow::Context;
         let tree = cache::staged_path(&self.config.image_dir, image);
-        if let Some(launch) = read_launch(&tree).map_err(|e| unusable(format!("{e:#}")))? {
-            return Ok(Some((tree.join(ROOTFS_DIR), launch)));
+        let rootfs = tree.join(ROOTFS_DIR);
+        if fs::metadata(&rootfs).is_ok_and(|found| found.is_dir()) {
+            let launch_path = tree.join(crate::launch::LAUNCH_FILE);
+            if let Some(encoded) = read_regular_file(&launch_path)
+                .with_context(|| {
+                    format!("reading the launch record beside {}", launch_path.display())
+                })
+                .map_err(|e| unusable(format!("{e:#}")))?
+            {
+                let launch = serde_json::from_slice::<ImageLaunch>(&encoded)
+                    .with_context(|| {
+                        format!("reading the launch record beside {}", launch_path.display())
+                    })
+                    .map_err(|e| unusable(format!("{e:#}")))?;
+                return Ok(Some((rootfs, launch)));
+            }
         }
         let archive = cache::archive_path(&self.config.image_dir, image);
         if archive.exists() {
@@ -2534,20 +2555,18 @@ impl Server {
 
     // UNIT_BOUNDARY_DESCRIPTION: the digest a machine recorded, or nothing when it recorded none. A record that cannot be read, or that holds no digest, is an error rather than nothing: the runner cannot tell what the machine boots then, and a machine that boots a cache entry would be refused for no reason. A record that is not there is no such evidence either way — it is not proof of a staged tree — so absence is answered as none and the tree itself decides.
     fn recorded_digest(&self, id: &str) -> anyhow::Result<Option<String>> {
+        use anyhow::Context;
         let Some(dir) = machine_dir(&self.config.state_dir, id) else {
             return Ok(None);
         };
         let path = dir.join(IMAGE_DIGEST_FILE);
-        let digest = match fs::read_to_string(&path) {
-            Ok(digest) => digest,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(anyhow::Error::new(e).context(format!(
-                    "reading the machine's image digest {}",
-                    path.display()
-                )));
-            }
+        let Some(encoded) = read_regular_file(&path)
+            .with_context(|| format!("reading the machine's image digest {}", path.display()))?
+        else {
+            return Ok(None);
         };
+        let digest = std::str::from_utf8(&encoded)
+            .with_context(|| format!("reading the machine's image digest {}", path.display()))?;
         let digest = digest.trim();
         anyhow::ensure!(
             cache::is_digest(digest),
@@ -3457,6 +3476,26 @@ fn same_dir(a: &Path, b: &Path) -> bool {
         (Ok(a), Ok(b)) => a.is_dir() && b.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
         _ => false,
     }
+}
+
+fn read_regular_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if !file.metadata()?.is_file() {
+        anyhow::bail!("{} is not a regular file", path.display());
+    }
+    let mut encoded = Vec::new();
+    file.read_to_end(&mut encoded)?;
+    Ok(Some(encoded))
 }
 
 #[cfg(test)]

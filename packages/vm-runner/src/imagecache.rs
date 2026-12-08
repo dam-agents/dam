@@ -188,6 +188,35 @@ fn read_origin(entry: &Path) -> anyhow::Result<Origin> {
     }
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete cache entry this host can boot, or nothing. A tree with no launch record beside it, or one whose records do not parse, is not complete; neither is one whose `rootfs` is gone or is no directory, which a hold never pins and a resolve fetches again, and a `rootfs` that cannot be read at all is an error rather than an incomplete tree, since replacing it would take a tree a machine may be booting; neither is one written in an earlier boot and never flushed, whose files a host crash may have cut short; and one unpacked for another platform is not this host's: a claim that moved to a node of another architecture holds trees of the old one, and a pinned index digest names both. A record that cannot be read at all is an error, since fetching again would not fix the disk.
+pub fn cached_entry(entry: &Path) -> anyhow::Result<Option<(ImageLaunch, Origin)>> {
+    match fs::metadata(entry.join(ROOTFS_DIR)) {
+        Ok(rootfs) if rootfs.is_dir() => {}
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+    let unparsable = |e: &anyhow::Error| e.downcast_ref::<serde_json::Error>().is_some();
+    let launch = match read_launch(entry) {
+        Ok(Some(launch)) => launch,
+        Ok(None) => return Ok(None),
+        Err(e) if unparsable(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let origin = match read_origin(entry) {
+        Ok(origin) => origin,
+        Err(e) if unparsable(&e) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !origin.platform.is_empty() && origin.platform != host_platform() {
+        return Ok(None);
+    }
+    if origin.unflushed.is_some() && origin.unflushed != boot_id() {
+        return Ok(None);
+    }
+    Ok(Some((launch, origin)))
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: whether a cached tree may be reused without a fetch: `Granted`, or `Unproven` when the caller names the digest in a repository it was never fetched from and its credentials read none it was. An unproven caller fetches the digest from its own repository, which is what proves the registry gives it those bytes.
 enum Reuse {
     Granted,
@@ -445,33 +474,9 @@ impl ImageCache {
             .insert(digest.to_string(), Instant::now());
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete tree this host can boot, or nothing. A tree with no launch record beside it, or one whose records do not parse, is not complete; neither is one whose `rootfs` is gone or is no directory, which a hold never pins and a resolve fetches again, and a `rootfs` that cannot be read at all is an error rather than an incomplete tree, since replacing it would take a tree a machine may be booting; neither is one written in an earlier boot and never flushed, whose files a host crash may have cut short; and one unpacked for another platform is not this host's: a claim that moved to a node of another architecture holds trees of the old one, and a pinned index digest names both. A record that cannot be read at all is an error, since fetching again would not fix the disk.
+    // UNIT_BOUNDARY_DESCRIPTION: the launch and origin of a complete tree this host can boot, or nothing (see cached_entry).
     fn cached(&self, entry: &Path) -> anyhow::Result<Option<(ImageLaunch, Origin)>> {
-        match fs::metadata(entry.join(ROOTFS_DIR)) {
-            Ok(rootfs) if rootfs.is_dir() => {}
-            Ok(_) => return Ok(None),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        }
-        let unparsable = |e: &anyhow::Error| e.downcast_ref::<serde_json::Error>().is_some();
-        let launch = match read_launch(entry) {
-            Ok(Some(launch)) => launch,
-            Ok(None) => return Ok(None),
-            Err(e) if unparsable(&e) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let origin = match read_origin(entry) {
-            Ok(origin) => origin,
-            Err(e) if unparsable(&e) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        if !origin.platform.is_empty() && origin.platform != host_platform() {
-            return Ok(None);
-        }
-        if origin.unflushed.is_some() && origin.unflushed != boot_id() {
-            return Ok(None);
-        }
-        Ok(Some((launch, origin)))
+        cached_entry(entry)
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: a cache hit is a boot the registry never saw, so an entry that is not known to be public is served only after a registry still gives it to the caller where it came from: an anonymous read of one of its origin repositories first, which marks it public, then each of the caller's credentials against each origin in turn. The repository the caller names is never what is asked, because anyone can name any digest under a registry of their own that answers every read. A caller whose repository is not an origin and whose credentials read none is unproven rather than refused, and fetches the digest itself. It fails closed: a registry that cannot be reached refuses the boot. What is known to be public is kept in memory only, so after a restart every entry is checked once again, and for `public_fresh`: a proof is asked about again after that, and a registry that cannot answer keeps it for `public_grace` more before the boot is judged as one of an image nothing is known about. A boot the registry granted is remembered per digest and credential, and an anonymous read that failed per digest, each for `ref_fresh`: a fleet of creates on one private image then asks the registry once. A failed anonymous read only moves that read after the caller's credentials; it is never what refuses a boot, since a read that timed out reads the same as one refused, and a public image must still boot for a caller with no credential; and a revoked pull secret still boots a tree it was granted for that long, as a tag boots what it last resolved to.
