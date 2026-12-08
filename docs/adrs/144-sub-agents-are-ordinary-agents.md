@@ -42,13 +42,15 @@ Invocations, their tools, their SDKs and their endpoints are removed, with no re
   Nothing else bounds them: a sub-agent does not expire, and sleeps when idle like any Agent.
 - **Making a sub-agent takes a name, a description, an avatar, a harness and a model, and nothing else**, for every caller.
   Everything else an Agent can hold is given afterwards, through the call and the permission that part already has.
-- **A new sub-agent holds a model provider and the platform's Connection as itself**, from what its parent holds, and its parent's tool approval.
+- **A new sub-agent starts with what its parent holds, and less.**
+  It runs on its parent's Template, with one model provider and the platform's Connection as itself, each only when its parent holds it.
+  It carries what the owner restricted on its parent, tool approval included.
   It holds no other Connection and no network rule of its own.
 - **Giving is copying, never wider.**
   What a parent gives a sub-agent is a copy no wider than the parent's own, the sub-agent's from then on, with its giver recorded (ADR-143).
   Which Connections, network rules and limits a parent gives, and how "no wider" is checked for each, is decided before any Agent gives one; until then only the owner gives a sub-agent more.
-- **Spend counts against the parent.**
-  A sub-agent's spend counts against its own limit and against its parent's.
+- **A sub-agent pays as its parent.**
+  Its spend counts against its parent's limit; a limit of its own is among what a parent or the owner gives it later.
 - **An Agent may now get machines.**
   ADR-143 named a machine among what no Agent's key gives; that part is amended.
   The limit above, the parent's spend limit and the owner's memory pool bound them.
