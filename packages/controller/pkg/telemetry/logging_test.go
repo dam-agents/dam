@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"testing"
 
@@ -56,22 +57,8 @@ func TestTraceContextHandlerPlainOutsideSpan(t *testing.T) {
 	assert.NotContains(t, line, "span_id")
 }
 
-type recordingHandler struct {
-	records *[]slog.Record
-	min     slog.Level
-}
-
-func (h recordingHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.min }
-func (h recordingHandler) Handle(_ context.Context, r slog.Record) error {
-	*h.records = append(*h.records, r)
-	return nil
-}
-func (h recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
-func (h recordingHandler) WithGroup(string) slog.Handler      { return h }
-
 func TestLeveledHandlerGates(t *testing.T) {
-	var recs []slog.Record
-	h := leveledHandler{min: slog.LevelInfo, inner: recordingHandler{records: &recs, min: slog.LevelDebug}}
+	h := leveledHandler{min: slog.LevelInfo, inner: slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})}
 	assert.False(t, h.Enabled(context.Background(), slog.LevelDebug))
 	assert.True(t, h.Enabled(context.Background(), slog.LevelInfo))
 }

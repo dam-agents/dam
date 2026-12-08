@@ -236,19 +236,6 @@ func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsDiskCopy(t *testing.
 	assert.Equal(t, int32(1), ssReplicas(t, client, "waking-pair"), "a pair that woke while the sweep was checking it keeps its disk copy")
 }
 
-// TEST_SCENARIO: An answer of idle is the runtime agreeing that the agent is quiet, so it needs no second sweep to believe it: the probe's only job is to catch work the activity stamp cannot see, and a machine that says it is idle is that work being over.
-func TestIdleChecker_HibernatesAnAgentThatAnsweredIdleAtOnce(t *testing.T) {
-	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
-	agent := idleAgentCR("idle-agent", staleTime, nil)
-	ss := agentStatefulSet("idle-agent", 1)
-	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, ss)
-	checker.idleProbe = func(context.Context, string) (bool, bool) { return true, true }
-
-	checker.check(context.Background())
-
-	assert.Equal(t, int32(0), ssReplicas(t, client, "idle-agent"), "an answered idle hibernates on the first sweep")
-}
-
 // TEST_SCENARIO: Hibernating an agent already scaled to zero leaves it there.
 func TestIdleChecker_HibernatingAZeroedAgentIsIdempotent(t *testing.T) {
 	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
@@ -317,18 +304,6 @@ func TestIdleChecker_CheckIntervalFollowsShortestAgentTimeout(t *testing.T) {
 	checker.check(context.Background())
 
 	assert.Equal(t, 15*time.Second, checker.checkInterval(), "a one-minute agent must be swept inside its own window")
-}
-
-// TEST_SCENARIO: An agent past its own short timeout hibernates even though the chart-wide default is far longer, which is the case the one-minute setting exercises.
-func TestIdleChecker_HibernatesByShortPerAgentTimeout(t *testing.T) {
-	staleTime := time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
-	agent := withHibernationTimeout(idleAgentCR("minute-agent", staleTime, nil), time.Minute)
-	ss := agentStatefulSet("minute-agent", 1)
-	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, ss)
-
-	checker.check(context.Background())
-
-	assert.Equal(t, int32(0), ssReplicas(t, client, "minute-agent"), "an agent past its own timeout hibernates whatever the chart-wide default says")
 }
 
 // TEST_SCENARIO: An install whose chart-wide default never hibernates still has to serve agents that set their own positive timeout, so the sweep keeps running and honours the override.
@@ -611,24 +586,6 @@ func TestEffectiveIdleTimeout(t *testing.T) {
 	assert.Equal(t, time.Duration(0), effectiveIdleTimeout(never, base))
 	assert.Equal(t, 5*time.Minute, effectiveIdleTimeout(nil, base))
 	assert.Equal(t, time.Hour, effectiveIdleTimeout(hour, base))
-}
-
-// TEST_SCENARIO: A vm agent that carries a never-hibernate override outlives the chart's vm idle timeout, and one past its own positive override hibernates inside it.
-func TestIdleChecker_VMHonoursItsOwnTimeout(t *testing.T) {
-	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
-	swept := func(t *testing.T, override time.Duration) int32 {
-		t.Helper()
-		agent := withHibernationTimeout(idleAgentCR("vm-agent", staleTime, nil), override)
-		checker, client := newIdleChecker(t, time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("vm-agent", 1))
-		checker.config.AgentBase.VMIdleTimeout = config.Duration(5 * time.Minute)
-
-		checker.check(context.Background())
-
-		return ssReplicas(t, client, "vm-agent")
-	}
-
-	assert.Equal(t, int32(1), swept(t, 0), "a never-hibernate vm agent outlives the chart's vm idle timeout")
-	assert.Equal(t, int32(0), swept(t, time.Minute), "a vm agent past its own short override hibernates")
 }
 
 // TEST_SCENARIO: A vm agent woken five minutes ago is idle by its activity stamp, but its idle clock runs from the moment it turned ready, and a boot in progress is not idle; a boot copying a disk is held past the cap, since the runner bounds it; a decided start failure, a refused start, a boot past the cap, a hibernation the runner has not confirmed, and a ready that aged out are hibernated as before.

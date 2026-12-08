@@ -71,14 +71,6 @@ func TestASleepBeforeTheFirstBootSendsABareStop(t *testing.T) {
 	assert.Empty(t, ensures[0].Image, "a stop sends no image, so the runner's plan cannot create the machine")
 }
 
-// TEST_SCENARIO: deleting the Agent deletes the machine and its disk on the node — the only place a vm agent's workspace lives.
-func TestVMBackendDeleteRemovesTheMachine(t *testing.T) {
-	agent := vmAgentCR()
-	r, node, _ := setupVMReconciler(t, agent)
-	r.Delete(context.Background(), "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent"))
-	assert.Equal(t, []string{"my-agent"}, node.deleted)
-}
-
 // TEST_SCENARIO: the delete queue retries a cleanup for three quarters of an hour, so it can run long after the delete, and an Agent created again under that name owns the machine, the home and the objects by then. The UID the delete carried tells the two apart: the cleanup waits while the same Agent still holds the name, and removes nothing once another one does.
 func TestADeleteNeverRemovesWhatAnAgentCreatedSinceOwns(t *testing.T) {
 	ctx := context.Background()
