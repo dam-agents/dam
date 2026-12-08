@@ -5,6 +5,34 @@
 {{- $backUiUrl := include "platform.backchannel.url" (dict "root" .) }}
 {{- $backShareUrl := include "platform.backchannel.url" (dict "root" . "sub" "share") }}
 {{- $envUrl := include "platform.url.environments" . }}
+{{- $roleSpecs := list
+  (dict "key" "requiredRole" "description" (printf "Grants access to the %s platform" .Values.brand.name))
+  (dict "key" "inspectorRole" "description" (printf "Grants read access to %s usage and adoption data" .Values.brand.name) "group" "inspectors")
+  (dict "key" "slackInstallerRole" "description" (printf "Allows connecting another Slack workspace to %s" .Values.brand.name) "group" "slack-installers")
+  (dict "key" "operatorRole" "description" (printf "Lets a person manage %s for all users, such as their spend ceilings" .Values.brand.name) "group" "operators")
+}}
+{{- $realmRoles := list }}
+{{- $realmGroups := list }}
+{{- $userRealmRoles := list }}
+{{- $devGroups := list }}
+{{- $knownGroups := list }}
+{{- $enabledGroups := list }}
+{{- range $roleSpecs }}
+  {{- $role := index $.Values.keycloak .key }}
+  {{- if .group }}
+    {{- $knownGroups = append $knownGroups .group }}
+  {{- end }}
+  {{- if $role }}
+    {{- $realmRoles = append $realmRoles (dict "name" $role "description" .description) }}
+    {{- if .group }}
+      {{- $realmGroups = append $realmGroups (dict "name" .group "realmRoles" (list $role)) }}
+      {{- $devGroups = append $devGroups (printf "/%s" .group) }}
+      {{- $enabledGroups = append $enabledGroups .group }}
+    {{- else }}
+      {{- $userRealmRoles = append $userRealmRoles $role }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -228,69 +256,13 @@ data:
         ]
       },
       {{- end }}
-      {{- if or .Values.keycloak.requiredRole .Values.keycloak.inspectorRole .Values.keycloak.slackInstallerRole .Values.keycloak.operatorRole }}
+      {{- if $realmRoles }}
       "roles": {
-        "realm": [
-          {{- $first := true }}
-          {{- if .Values.keycloak.requiredRole }}
-          {
-            "name": {{ .Values.keycloak.requiredRole | quote }},
-            "description": {{ printf "Grants access to the %s platform" .Values.brand.name | quote }}
-          }
-          {{- $first = false }}
-          {{- end }}
-          {{- if .Values.keycloak.inspectorRole }}
-          {{- if not $first }},{{ end }}
-          {
-            "name": {{ .Values.keycloak.inspectorRole | quote }},
-            "description": {{ printf "Grants read access to %s usage and adoption data" .Values.brand.name | quote }}
-          }
-          {{- $first = false }}
-          {{- end }}
-          {{- if .Values.keycloak.slackInstallerRole }}
-          {{- if not $first }},{{ end }}
-          {
-            "name": {{ .Values.keycloak.slackInstallerRole | quote }},
-            "description": {{ printf "Allows connecting another Slack workspace to %s" .Values.brand.name | quote }}
-          }
-          {{- $first = false }}
-          {{- end }}
-          {{- if .Values.keycloak.operatorRole }}
-          {{- if not $first }},{{ end }}
-          {
-            "name": {{ .Values.keycloak.operatorRole | quote }},
-            "description": {{ printf "Lets a person manage %s for all users, such as their spend ceilings" .Values.brand.name | quote }}
-          }
-          {{- end }}
-        ]
+        "realm": {{ toJson $realmRoles }}
       },
       {{- end }}
-      {{- if or .Values.keycloak.inspectorRole .Values.keycloak.slackInstallerRole .Values.keycloak.operatorRole }}
-      "groups": [
-        {{- $firstGroup := true }}
-        {{- if .Values.keycloak.inspectorRole }}
-        {
-          "name": "inspectors",
-          "realmRoles": [{{ .Values.keycloak.inspectorRole | quote }}]
-        }
-        {{- $firstGroup = false }}
-        {{- end }}
-        {{- if .Values.keycloak.slackInstallerRole }}
-        {{- if not $firstGroup }},{{ end }}
-        {
-          "name": "slack-installers",
-          "realmRoles": [{{ .Values.keycloak.slackInstallerRole | quote }}]
-        }
-        {{- $firstGroup = false }}
-        {{- end }}
-        {{- if .Values.keycloak.operatorRole }}
-        {{- if not $firstGroup }},{{ end }}
-        {
-          "name": "operators",
-          "realmRoles": [{{ .Values.keycloak.operatorRole | quote }}]
-        }
-        {{- end }}
-      ],
+      {{- if $realmGroups }}
+      "groups": {{ toJson $realmGroups }},
       {{- end }}
       "users": [
         {{- if .Values.keycloak.testUser.enabled }}
@@ -308,18 +280,8 @@ data:
               "temporary": false
             }
           ]
-          {{- if .Values.keycloak.requiredRole }}
-          ,"realmRoles": [{{ .Values.keycloak.requiredRole | quote }}]
-          {{- end }}
-          {{- $devGroups := list }}
-          {{- if .Values.keycloak.inspectorRole }}
-          {{- $devGroups = append $devGroups "/inspectors" }}
-          {{- end }}
-          {{- if .Values.keycloak.slackInstallerRole }}
-          {{- $devGroups = append $devGroups "/slack-installers" }}
-          {{- end }}
-          {{- if .Values.keycloak.operatorRole }}
-          {{- $devGroups = append $devGroups "/operators" }}
+          {{- if $userRealmRoles }}
+          ,"realmRoles": {{ toJson $userRealmRoles }}
           {{- end }}
           {{- if $devGroups }}
           ,"groups": {{ toJson $devGroups }}
@@ -332,14 +294,10 @@ data:
         {{- end }}
         {{- $groups := list }}
         {{- range (.groups | default list) }}
-        {{- if and (eq . "inspectors") $.Values.keycloak.inspectorRole }}
-        {{- $groups = append $groups "/inspectors" }}
-        {{- else if and (eq . "slack-installers") $.Values.keycloak.slackInstallerRole }}
-        {{- $groups = append $groups "/slack-installers" }}
-        {{- else if and (eq . "operators") $.Values.keycloak.operatorRole }}
-        {{- $groups = append $groups "/operators" }}
-        {{- else if not (has . (list "inspectors" "slack-installers" "operators")) }}
-        {{- fail (printf "keycloak.extraTestUsers: unknown group %q (inspectors, slack-installers, operators)" .) }}
+        {{- if not (has . $knownGroups) }}
+        {{- fail (printf "keycloak.extraTestUsers: unknown group %q (%s)" . (join ", " $knownGroups)) }}
+        {{- else if has . $enabledGroups }}
+        {{- $groups = append $groups (printf "/%s" .) }}
         {{- end }}
         {{- end }}
         {
@@ -356,8 +314,8 @@ data:
               "temporary": false
             }
           ]
-          {{- if $.Values.keycloak.requiredRole }}
-          ,"realmRoles": [{{ $.Values.keycloak.requiredRole | quote }}]
+          {{- if $userRealmRoles }}
+          ,"realmRoles": {{ toJson $userRealmRoles }}
           {{- end }}
           {{- if $groups }}
           ,"groups": {{ toJson $groups }}
