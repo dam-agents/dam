@@ -124,8 +124,9 @@ Only `content-type` and the caller headers above pass through: the platform drop
 
 ### Where it works
 
-The same rules as `sendPrompt`: in the owner's docked preview beside a chat with the publishing agent, and on the page shared with named people, on the latest version, with the feature enabled.
-In the app elsewhere, the call rejects with `timeout` after 3 minutes.
+On the latest version, with the feature enabled: wherever the owner opens the page in the app, and on the page shared with named people.
+In the app that is docked beside any chat, in the Artifacts library, and on the page that Open in new tab opens; unlike `sendPrompt` into the chat, it needs no chat with the publishing agent.
+On a past version, the call rejects with `timeout` after 3 minutes.
 The wait is that long because waking a hibernated agent can take up to 2 minutes.
 Show a loading state while you wait.
 

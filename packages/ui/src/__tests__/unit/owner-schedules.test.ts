@@ -2,40 +2,12 @@
 import { describe, expect, it } from "vitest";
 
 import { ownerScheduleRows } from "../../modules/schedules/lib/owner-schedules.js";
-import type { Schedule } from "../../types.js";
-
-const base: Schedule = {
-  id: "s",
-  name: "s",
-  agentId: "agent-1",
-  type: "rrule",
-  cron: null,
-  rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
-  timezone: "UTC",
-  quietHours: [],
-  task: "Triage the new issues",
-  precheck: null,
-  enabled: true,
-  createdBy: "user",
-  status: null,
-  at: null,
-  inSession: null,
-  harness: null,
-  model: null,
-  settings: null,
-  profile: null,
-  migrationNote: null,
-  sessionTitle: null,
-};
+import { schedule as sched } from "./support/schedule.js";
 
 const agents = [
   { id: "agent-1", name: "Triage bot" },
   { id: "agent-2", name: "Release bot" },
 ];
-
-function sched(over: Partial<Schedule>): Schedule {
-  return { ...base, ...over };
-}
 
 describe("ownerScheduleRows", () => {
   it("names each schedule's agent, and falls back to its id", () => {

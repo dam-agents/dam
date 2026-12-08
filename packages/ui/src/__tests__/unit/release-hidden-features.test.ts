@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scheduleLockNotice } from "../../modules/schedules/components/schedule-lock-notice.js";
 import { scheduleLock } from "../../modules/schedules/lib/schedule-lock.js";
 import type { Schedule } from "../../types.js";
+import { schedule } from "./support/schedule.js";
 
 const fake = vi.hoisted(() => ({
   flags: {} as Record<string, boolean>,
@@ -54,30 +55,17 @@ const { ChatInputArea } =
 const { ScheduleFormModal } =
   await import("../../modules/schedules/forms/schedule-form-modal.js");
 
-const onceTask: Schedule = {
+const onceTask = schedule({
   id: "s-once",
   name: "Check back on the deploy",
-  agentId: "agent-1",
   type: "once",
-  cron: null,
   rrule: null,
   timezone: "Europe/Prague",
-  quietHours: [],
   task: "See whether the deploy finished",
-  precheck: null,
-  enabled: true,
   sessionMode: "fresh",
   createdBy: "agent",
-  status: null,
   at: "2026-11-20T09:00:00Z",
-  inSession: null,
-  harness: null,
-  model: null,
-  settings: null,
-  profile: null,
-  migrationNote: null,
-  sessionTitle: null,
-};
+});
 
 let root: Root;
 let host: HTMLDivElement;

@@ -185,7 +185,12 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	r.config.VM.Gateway.PerOwner = true
 	require.NoError(t, r.Reconcile(context.Background(), agent))
+	client := r.client.(*fake.Clientset)
+	client.ClearActions()
 	require.NoError(t, r.Reconcile(context.Background(), agent))
+	for _, action := range client.Actions() {
+		assert.False(t, action.Matches("create", "serviceaccounts"), "a create was sent for an existing ServiceAccount")
+	}
 	ctx, ns := context.Background(), "test-agents"
 	name := ownerGatewayName("platform", testOwner)
 
@@ -205,22 +210,12 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	assert.Contains(t, string(files.Data[ownerGatewayLDSKey]), "agent_egress_my-agent")
 	assert.Contains(t, string(files.Data[machineDNSCorefileKey]), ".:20001 {")
 	assert.Contains(t, string(files.Data[ownerGatewayBootstrap]), "owner_gateway_health")
-	for _, obj := range []func() error{
-		func() error {
-			_, err := r.client.CoreV1().ServiceAccounts(ns).Get(ctx, name, metav1.GetOptions{})
-			return err
-		},
-		func() error {
-			_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-ingress", metav1.GetOptions{})
-			return err
-		},
-		func() error {
-			_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-gateway-egress", metav1.GetOptions{})
-			return err
-		},
-	} {
-		assert.NoError(t, obj())
-	}
+	_, err = r.client.CoreV1().ServiceAccounts(ns).Get(ctx, name, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, err = r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-ingress", metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, err = r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-gateway-egress", metav1.GetOptions{})
+	assert.NoError(t, err)
 	svc := getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot])
 	assert.Equal(t, "my-agent", svc.Spec.Selector[LabelPair], "the agent still routes to its own gateway pod")
@@ -230,20 +225,6 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	rules := policy.Object["spec"].(map[string]interface{})["rules"].([]interface{})
 	require.Len(t, rules, 2)
 	assert.Contains(t, rules[1], "when")
-}
-
-// TEST_SCENARIO: every render of an owner gateway ensures its ServiceAccount, and a render finds it already there on every reconcile after the first, so it reads it rather than sending a create the API server refuses as AlreadyExists.
-func TestOwnerGateway_AnExistingServiceAccountIsNotCreatedAgain(t *testing.T) {
-	agent := vmAgentCR()
-	r, _, _ := setupVMReconciler(t, agent)
-	r.config.VM.Gateway.PerOwner = true
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-	client := r.client.(*fake.Clientset)
-	client.ClearActions()
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-	for _, action := range client.Actions() {
-		assert.False(t, action.Matches("create", "serviceaccounts"), "a create was sent for an existing ServiceAccount")
-	}
 }
 
 // TEST_SCENARIO: the owner gateway lives exactly as long as the owner has a vm Agent: the orphan sweep that finds none left removes it with all its objects.
@@ -874,13 +855,6 @@ func TestOwnerGateway_ACrashLoopingPodIsEachAgentsGatewayFailure(t *testing.T) {
 	assert.NotEmpty(t, reason)
 }
 
-// TEST_SCENARIO: the owner gateway keeps no old ReplicaSets. A template change is the only thing that makes one, so the default history would hold ten of every template an owner's gateway ever had, and nothing reads them back.
-func TestOwnerGateway_KeepsNoOldReplicaSets(t *testing.T) {
-	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)
-	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
-	assert.Zero(t, *dep.Spec.RevisionHistoryLimit)
-}
-
 // TEST_SCENARIO: an owner gateway written before the controller rendered the limit keeps the API server's default of ten, and the pass that reaches it may be the one that ends a roll. It takes the field and clears the settled roll in the same write: the pod template and the hash the roll compares stay as they were, so no pod restarts and no owner waits for a place.
 func TestOwnerGateway_AnOlderGatewayTakesTheRevisionHistoryLimitWithoutARoll(t *testing.T) {
 	ctx := context.Background()
@@ -891,6 +865,8 @@ func TestOwnerGateway_AnOlderGatewayTakesTheRevisionHistoryLimitWithoutARoll(t *
 
 	// TEST_SCENARIO: the stored gateway is the one an older release wrote: the API server's default history, the hash of its own template and strategy, and the marker of a roll that has just finished.
 	old := buildOwnerGatewayDeployment("owner-a", r.config, nil)
+	require.NotNil(t, old.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *old.Spec.RevisionHistoryLimit)
 	ten := int32(10)
 	old.Spec.RevisionHistoryLimit = &ten
 	old.Annotations = map[string]string{
@@ -1689,41 +1665,6 @@ func TestOwnerGatewayRepairPlan_AKeyMovingBetweenAgentsIsAnArrivalForBoth(t *tes
 	assert.NotEqual(t, moved.arrivedOf("my-agent"), moved.arrivedOf("agent-b"), "each arrival takes its own epoch")
 }
 
-// TEST_SCENARIO: an owner gateway deep enough in the past that its surplus pods are gone keeps its debt and asks each owing agent once, on that agent's own port. A settled sibling is not probed: a render must not wait on an agent that owes nothing.
-func TestOwnerGateway_OnlyOwingAgentsAreProbed(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	settled := "platform-conn-cos.aws-credentials"
-	owing := "platform-conn-two.aws-credentials"
-	set := r.ownerGatewayOffersFor(testOwner)
-	held := map[string][]string{"my-agent": {settled}, "agent-b": {owing}}
-	start := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
-	start.adopt(set)
-	// TEST_SCENARIO: each agent is at a different epoch, and only agent-b's is unpaid.
-	set.mu.Lock()
-	set.agents["my-agent"] = &ownerGatewayRepair{Arrived: 1, Repaired: 1, Keys: ownerGatewayKeyDigest([]string{settled})}
-	set.agents["agent-b"] = &ownerGatewayRepair{Arrived: 2, Repaired: 1, Keys: ownerGatewayKeyDigest([]string{owing})}
-	set.mu.Unlock()
-	require.Equal(t, []string{"agent-b"}, r.ownerGatewayOwesRepair(testOwner, held, []string{"my-agent", "agent-b"}))
-
-	var asked []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		asked = append(asked, req.Host)
-		_, _ = w.Write([]byte(""))
-	}))
-	t.Cleanup(srv.Close)
-	r.ownerProbeClient = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
-	}}}
-	two := signingSecret("platform-conn-two", "two", "s3.example.cloud")
-	two.Namespace, two.Labels = "test-agents", map[string]string{envoyOwnerLabel: testOwner}
-	members := map[string]ownerGatewayMember{"my-agent": {slot: 0}, "agent-b": {slot: 1, secrets: []corev1.Secret{two}}}
-	require.NotEmpty(t, memberCredentialKeys(members["agent-b"], testOwner))
-	r.ownerGatewayRevisions.Store("agent-b", "rev-b")
-	r.probeOwnerGatewayForRepair(ctx, testOwner, members, r.ownerGatewayOwesRepair(testOwner, held, []string{"my-agent", "agent-b"}))
-	assert.Equal(t, []string{"10.42.0.9:" + strconv.Itoa(ownerGatewayProxyPort(1))}, asked, "only the owing agent is asked, on its own port")
-}
-
 // TEST_SCENARIO: a member whose grant is gone takes its state with it, so the annotation stays bounded by the members the owner actually serves. The departed entry is the one thing an absent member must not leave behind.
 func TestOwnerGateway_AStatePrunesTheMembersItNoLongerServes(t *testing.T) {
 	r, _, _ := servedVMReconciler(t)
@@ -1943,6 +1884,10 @@ func TestOwnerGateway_ARenderProbesOnlyTheOwingAgent(t *testing.T) {
 	r.ownerProbeClient = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}}}
+	two := signingSecret("platform-conn-two", "two", "s3.example.cloud")
+	two.Namespace, two.Labels = "test-agents", map[string]string{envoyOwnerLabel: testOwner}
+	require.NotEmpty(t, memberCredentialKeys(ownerGatewayMember{slot: 1, secrets: []corev1.Secret{two}}, testOwner))
+
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"10.42.0.9:" + strconv.Itoa(ownerGatewayProxyPort(1))}, asked, "the render asks the owing agent's port and not its settled sibling's")

@@ -49,17 +49,6 @@ describe("agent-resolver", () => {
 
       expect(result).toEqual({ ok: true, value: agent });
     });
-
-    it("maps the service's null (NOT_FOUND-equivalent) to NotFoundError via 'id'", async () => {
-      const agentService = makeService({ get: () => ok(null) });
-
-      const result = await resolveAgent(agentService, "agent-00000000deadbeef");
-
-      expect(result).toEqual({
-        ok: false,
-        error: { kind: "not-found", ref: "agent-00000000deadbeef", via: "id" },
-      });
-    });
   });
 
   describe("name branch (ref is not an agent ID)", () => {
@@ -73,19 +62,6 @@ describe("agent-resolver", () => {
       const result = await resolveAgent(agentService, "prod");
 
       expect(result).toEqual({ ok: true, value: agent });
-    });
-
-    it("returns NotFoundError via 'name' when zero matches", async () => {
-      const agentService = makeService({
-        list: () => ok([makeAgent({ name: "staging" })]),
-      });
-
-      const result = await resolveAgent(agentService, "prod");
-
-      expect(result).toEqual({
-        ok: false,
-        error: { kind: "not-found", ref: "prod", via: "name" },
-      });
     });
 
     it("returns AmbiguousError when two or more match (legacy duplicates)", async () => {

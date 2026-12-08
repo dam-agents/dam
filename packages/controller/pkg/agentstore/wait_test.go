@@ -81,7 +81,7 @@ func TestWaitForAbsorbReturnsAtOnceForAnotherRefusal(t *testing.T) {
 	client := fake.NewClientset(markerConfigMap(map[string]string{MarkerKey: ModePostgres, KeyAbsorbed: "2026-10-24T00:00:00Z"}))
 	client.ClearActions()
 
-	marker, err := WaitForAbsorb(context.Background(), client, "default", testMarker, ModeCRD, time.Minute, time.Second)
+	marker, err := WaitForAbsorb(context.Background(), client, "default", MarkerName("platform"), ModeCRD, time.Minute, time.Second)
 	if err != nil {
 		t.Fatalf("WaitForAbsorb returned %v, want the switched marker", err)
 	}

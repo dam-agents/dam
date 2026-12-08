@@ -6,78 +6,47 @@
  *  the array as it comes back, so the failures arrive newest first. The SQL runs
  *  against a real Postgres nowhere in this suite, so these specs pin the
  *  statement and drive the shaped rows. */
+import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, it, expect } from "vitest";
-import { createDb, runtimeEvents, type Db } from "db";
-import type { SQL } from "drizzle-orm";
+import type { Db } from "db";
 import { createOutboxRepo } from "../../modules/runtime-delivery/infrastructure/outbox-repo.js";
 
-interface Read {
-  distinctOn?: unknown[];
-  where?: unknown;
-  orderBy?: unknown[];
-  sql(): string;
-}
-
-function capturingDb(rows: Record<string, unknown>[]) {
-  const probe = createDb("postgresql://unused:unused@127.0.0.1:1/unused");
-  void probe.sql.end({ timeout: 0 });
-  const reads: Read[] = [];
-  let latest: Read | undefined;
-  const chain = {
-    from: () => chain,
-    where: (condition: unknown) => {
-      if (latest) latest.where = condition;
-      return chain;
-    },
-    orderBy: (...columns: unknown[]) => {
-      if (latest) latest.orderBy = columns;
-      return Promise.resolve(rows);
-    },
-  };
-  const db = {
-    selectDistinctOn: (distinctOn: unknown[]) => {
-      const read: Read = {
-        distinctOn,
-        sql: () =>
-          probe.db
-            .selectDistinctOn(distinctOn as never[], {
-              agentId: runtimeEvents.agentId,
-              kind: runtimeEvents.kind,
-            })
-            .from(runtimeEvents)
-            .where(read.where as SQL)
-            .orderBy(...(read.orderBy as never[]))
-            .toSQL().sql,
-      };
-      latest = read;
-      reads.push(read);
-      return chain;
-    },
-  } as unknown as Db;
+function capturingDb(rows: unknown[][] = []) {
+  const reads: string[] = [];
+  const db = drizzle(async (sql) => {
+    reads.push(sql);
+    return { rows };
+  }) as unknown as Db;
   return { db, reads };
 }
 
-function event(over: Record<string, unknown>) {
-  return {
-    agentId: "a1",
-    kind: "workspace-seed",
-    version: 1,
-    error: null,
-    dispatchedAt: null,
-    attempts: 0,
-    ...over,
-  };
+function event(over: {
+  agentId?: string;
+  kind?: string;
+  version?: number;
+  error?: string | null;
+  dispatchedAt?: string | null;
+  attempts?: number;
+}) {
+  return [
+    over.agentId ?? "a1",
+    over.kind ?? "workspace-seed",
+    over.version ?? 1,
+    over.error ?? null,
+    over.dispatchedAt ?? null,
+    over.attempts ?? 0,
+  ];
 }
 
 describe("workspaceFailures", () => {
   // TEST_SCENARIO: the newest event of each kind decides whether a kind is reported, so one statement picks it per Agent and kind, ordered by the version it picked — the order its filter reads in.
   it("asks for the newest event of each Agent's kind", async () => {
-    const { db, reads } = capturingDb([]);
+    const { db, reads } = capturingDb();
 
     await createOutboxRepo(db).workspaceFailures(["a1", "a2"]);
 
     expect(reads).toHaveLength(1);
-    const sql = reads[0]!.sql();
+    const sql = reads[0]!;
     expect(sql).toMatch(
       /select distinct on \("runtime_events"\."agent_id", "runtime_events"\."kind"\)/i,
     );
@@ -97,10 +66,6 @@ describe("workspaceFailures", () => {
 
     const failures = await createOutboxRepo(db).workspaceFailures(["a1", "a2"]);
 
-    expect(failures.get("a1")?.map((f) => f.kind)).toEqual([
-      "workspace-seed",
-      "workspace-command",
-    ]);
     expect(failures.get("a1")).toEqual([
       {
         kind: "workspace-seed",
@@ -127,7 +92,7 @@ describe("workspaceFailures", () => {
         kind: "workspace-seed",
         version: 3,
         error: "clone failed",
-        dispatchedAt: new Date("2026-01-02T03:04:05.000Z"),
+        dispatchedAt: "2026-01-02T03:04:05.000Z",
         attempts: 3,
       }),
     ]);
@@ -147,7 +112,7 @@ describe("workspaceFailures", () => {
 
   // TEST_SCENARIO: nothing to ask about costs no query, so a page of Agents with no workspace event never waits on Postgres for a failure list.
   it("asks nothing when there is no Agent", async () => {
-    const { db, reads } = capturingDb([]);
+    const { db, reads } = capturingDb();
 
     const failures = await createOutboxRepo(db).workspaceFailures([]);
 
