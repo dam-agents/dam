@@ -9,6 +9,11 @@ import { escapeLinkLabel, type ChannelBlock } from "./channel-blocks.js";
  * claims nothing and offers no way in.
  */
 
+/* UNIT_BOUNDARY_DESCRIPTION: the one control the Home tab acts on. The page is
+ * the only place it exists, so this id is what tells its click apart from a
+ * message's button. */
+export const HOME_DISCONNECT_ACTION = "platform-home-disconnect";
+
 /* UNIT_BOUNDARY_DESCRIPTION: how many agents the page names before it stops and
  * points at the list instead, how much text one section may hold, and how much
  * a header holds: Slack refuses the whole page over any of these, and a long
@@ -33,6 +38,10 @@ export type SlackHomeArgs = {
   | {
       linked: {
         agents: { name: string; url: string }[];
+        /* UNIT_BOUNDARY_DESCRIPTION: whether any Agent reaches the person's DM in
+         * this workspace, which is the only thing Disconnect can close; without
+         * it the control would close nothing. */
+        canDisconnect?: boolean;
       };
     }
 );
@@ -153,6 +162,34 @@ export function slackHomeView(args: SlackHomeArgs): ChannelBlock {
       section(
         `*Web app* <${settingsUrl}|Settings> · <${connectionsUrl}|Connections>`,
       ),
+      ...(linked.canDisconnect === true
+        ? [
+            {
+              type: "actions",
+              elements: [
+                {
+                  type: "button",
+                  action_id: HOME_DISCONNECT_ACTION,
+                  text: { type: "plain_text", text: "Disconnect" },
+                  style: "danger",
+                  confirm: {
+                    title: { type: "plain_text", text: "Disconnect this DM?" },
+                    text: {
+                      type: "mrkdwn",
+                      text:
+                        "Your agents stop reading and answering your direct message with the app, " +
+                        `and your Slack account is unlinked from ${escapeLinkLabel(boundedBrand(brandName))} here. ` +
+                        "Agents connected to channels keep working. " +
+                        "Press Get started in the DM to connect again.",
+                    },
+                    confirm: { type: "plain_text", text: "Disconnect" },
+                    deny: { type: "plain_text", text: "Keep it" },
+                  },
+                },
+              ],
+            },
+          ]
+        : []),
     ],
   };
 }

@@ -1,6 +1,6 @@
 # Slack Home tab
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 The app's **Home tab** is the platform's own page inside Slack, drawn for one person at a time.
 It is never a conversation: no Agent writes it, and nothing there starts a turn.
@@ -18,6 +18,7 @@ That is the same sign-in their DM offers ([assistant](assistant.md)), minted for
 A linked person gets their agents, each a line naming it and linking its page in the web app.
 Below the list come the getting-started steps, then links to Settings and to Settings › Connections.
 The list names at most twenty agents, and then a line that points at the agent list in the web app.
+A linked person whose DM in this workspace has at least one Agent bound to it also gets **Disconnect**, behind Slack's own confirmation ([Disconnect](#disconnect)).
 
 Which account the page shows is decided per workspace: the link that names this workspace, or a legacy link that recorded none only while the install serves exactly one workspace.
 A link proven in another workspace is no evidence here, so it shows nobody's agents.
@@ -26,6 +27,26 @@ A read that cannot answer draws a page that claims nothing, because Slack keeps 
 Every name is escaped and every long row is cut, so an Agent's name can never become markup and a page never exceeds Slack's limits.
 An install whose app has no Home tab answers the publish with `not_enabled`: the platform logs that once per workspace and draws nothing there.
 So the Slack app's own setting is this page's off-switch, and the platform needs no feature flag of its own.
+
+### Disconnect
+
+**Disconnect** is the person's own undo of that DM, and the Home tab is the only place it exists.
+It is offered only when the DM Slack named on the open holds at least one binding, so a client that names no conversation gets the page without it.
+The click proves only which person pressed it in which workspace.
+The account is the one this workspace's link names, and the DM is opened for that person.
+It must be the 1:1 with them before anything is deleted.
+Slack asks for confirmation first, in its own dialog.
+
+One transaction then closes it, under the lock every writer of that person's Slack identity takes.
+Every Agent's binding to that DM in this workspace goes, whatever owner made it.
+So do the Bridge records and threads it opened there, and the person's link in this workspace.
+A small mark records that they closed it, and no channel binding is touched.
+
+The page is drawn again, as the welcome, and the next message in the DM gets the **Get started** reply a conversation nothing answers always gets.
+An approval card or a `/dam` action from before lands nowhere, because the link it needs is gone.
+Three paths could pair the person back by their mailbox: the silent pairing, the one-click proof and an explicit connect.
+Each reads the mark, and each refuses while it stands.
+Only a completed **Get started** bind into that DM removes the mark, in the bind's own transaction, and reopens the assistant's own released record there.
 
 ### Links into the web app
 
@@ -45,6 +66,14 @@ The DM's hello links the same way: the Agent's own chat page, where its owner ch
 - The agents a linked person sees are the ones their own link in that workspace names.
 - An app without a Home tab is refused, that refusal is logged once per workspace, and nothing is drawn there, so the Slack app's setting decides whether this page exists.
 - A Slack answer is supplied the web app's own addresses, built by the server, so it never has to invent one.
+- Disconnect closes every Agent's reach into that person's DM in that workspace, and their link there, and leaves every channel binding alone.
+
+## Limits
+
+- A turn already running when Disconnect is pressed may still post its answer once.
+- An Agent bound to a channel the person is in may still message them there, as a member of that channel.
+  That is not their DM, and Disconnect does not change it.
+- A whisper belongs to the channel binding, so a whisper thread keeps working.
 
 ## Related
 

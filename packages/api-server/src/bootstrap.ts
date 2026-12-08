@@ -2193,6 +2193,15 @@ export async function bootstrap() {
     pendingInChat: (args) => slackDmRevoker.pendingInChat(args),
     closedFor: (agentId, slackChannelId) =>
       slackDmBridges.closedFor(agentId, slackChannelId),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Home tab's Disconnect, which closes every
+     * binding of the person's own DM in that workspace in one transaction — the
+     * one place a person can undo a pairing themselves. */
+    homeDisconnect: {
+      connected: async (teamId, dmChannelId) =>
+        (await slackDmBridges.bindingsInConversation(teamId, dmChannelId))
+          .length > 0,
+      disconnect: (input) => slackDmBridges.disconnectDm(input),
+    },
   };
 
   let ownerRequestPorts: OwnerRequestPorts | null = null;

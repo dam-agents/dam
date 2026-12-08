@@ -1,6 +1,6 @@
 # Assistant
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 The **assistant** is the Agent the platform gives every person, under the install brand's assistant name.
 It is an ordinary [Agent](agent-lifecycle.md), made through the ordinary create, and its owner may rename it, change its model, give it editors, bind it to a channel or delete it.
@@ -65,6 +65,7 @@ The assistant then greets in the DM with the same ideas as buttons, and what the
 The app's **Home tab** ([slack-home](slack-home.md)) shows the person who they are in this workspace.
 Before they sign in it offers the same **Get started** button their DM shows.
 Once linked, it lists their agents beside Settings and Connections, and each agent links its own page in the web app.
+That button is also the way back to an assistant the person disconnected there ([slack-home](slack-home.md#disconnect)).
 
 Right after the first result, the assistant offers once to send that task's results to the person's Slack DMs, through the **Slack DM Bridge**.
 This is a rule of the `dam` skill, not platform logic, and the assistant offers only when the person is reachable in Slack.

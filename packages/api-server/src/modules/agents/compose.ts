@@ -76,6 +76,7 @@ import {
 import { startPersistPublicAgentProfileSaga } from "./sagas/persist-public-agent-profile.js";
 import type { KeycloakUserDirectory } from "./infrastructure/keycloak-user-directory.js";
 import { createSlackOwnedThreadsRepository } from "../channels/infrastructure/slack-owned-threads-repository.js";
+import { createSlackDmBridgesRepository } from "../channels/infrastructure/slack-dm-bridges-repository.js";
 import { harnessFits, type ReadTemplateSpec } from "../templates/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 
@@ -170,6 +171,7 @@ export function composeAgentsModule(deps: {
       forgetSlackThreads: createSlackOwnedThreadsRepository(deps.db).forgetChat,
       forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
         .forgetAgent,
+      reconnectDm: createSlackDmBridgesRepository(deps.db).reconnectDm,
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>

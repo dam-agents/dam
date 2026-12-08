@@ -561,6 +561,7 @@ export function executeSlackBind(deps: {
     slackChannelId: string,
     teamId: string,
     postOnly: boolean,
+    dmSlackUserId?: string,
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
 }) {
@@ -597,6 +598,13 @@ export function executeSlackBind(deps: {
       flow.slackChannelId,
       flow.teamId,
       postOnly,
+      /* UNIT_BOUNDARY_DESCRIPTION: the one bind that brings a person back after
+       * Disconnect — the Get started sign-in completed into their own DM — names
+       * them, so the bind's transaction clears the mark. Any other bind leaves it
+       * alone. */
+      flow.onboard === true && isSlackDirectMessageId(flow.slackChannelId)
+        ? flow.slackUserId
+        : undefined,
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -850,6 +858,21 @@ export function createAgentsService(deps: {
   ) => Promise<number>;
   forgetAllSlackThreads: (agentId: string) => Promise<void>;
   unitOfWork: UnitOfWork;
+  /* UNIT_BOUNDARY_DESCRIPTION: the completed Get started bind is how a person
+   *  comes back after Disconnect: inside the bind's own transaction it clears the
+   *  mark that refuses pairings and reopens the assistant's released record for
+   *  that DM, so a bind that commits leaves nothing of the closed state behind
+   *  and one that fails changes neither. */
+  reconnectDm: (
+    tx: DbTx,
+    input: {
+      agentId: string;
+      teamId: string;
+      dmChannelId: string;
+      slackUserId: string;
+      ownerSub: string;
+    },
+  ) => Promise<void>;
   channelsTxRepo: {
     upsertChannel: (
       tx: DbTx,
@@ -1283,6 +1306,10 @@ export function createAgentsService(deps: {
     modes: SlackBindingModes,
     knownWorkspace?: string,
     customEmoji?: string[] | null,
+    /* UNIT_BOUNDARY_DESCRIPTION: the Slack person the bind was proven for, given
+     * only by a completed Get started bind into their own DM: it is what the
+     * bind's transaction clears the Disconnect mark for. */
+    dmSlackUserId?: string,
   ): Promise<SlackConnectResult> => {
     const infra = await deps.repo.get(id, deps.owner);
     if (!infra) return err({ type: "AgentNotFound" });
@@ -1309,6 +1336,22 @@ export function createAgentsService(deps: {
 
     const txResult = await deps.unitOfWork(async (tx) => {
       try {
+        /* UNIT_BOUNDARY_DESCRIPTION: a bind into a person's own DM comes before
+         * anything else in its transaction and takes the user lock first, so a
+         * concurrent Disconnect, revoke or pairing queues behind it in the one
+         * order every DM writer uses. */
+        if (
+          dmSlackUserId !== undefined &&
+          workspace.teamId !== undefined &&
+          deps.owner !== undefined
+        )
+          await deps.reconnectDm(tx, {
+            agentId: id,
+            teamId: workspace.teamId,
+            dmChannelId: slackChannelId,
+            slackUserId: dmSlackUserId,
+            ownerSub: deps.owner,
+          });
         await deps.channelsTxRepo.upsertChannel(tx, id, {
           type: ChannelType.Slack,
           slackChannelId,
@@ -2650,12 +2693,14 @@ export function createAgentsService(deps: {
         getAgent: namedAgent,
         findChannelBindings: deps.findSlackBindings,
         readDefault: readConversationDefault,
-        connectShared: (id, slackChannelId, teamId, postOnly) =>
+        connectShared: (id, slackChannelId, teamId, postOnly, dmSlackUserId) =>
           connectSlackImpl(
             id,
             slackChannelId,
             postOnly ? { postOnly: true } : {},
             teamId,
+            undefined,
+            dmSlackUserId,
           ),
         binding,
       })(agentId, flowId, modes);

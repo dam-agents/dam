@@ -96,6 +96,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
+      undefined,
     );
     expect(await h.store.peek(h.flowId)).toBe(null);
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
@@ -113,6 +114,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       true,
+      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("can now post here");
@@ -161,6 +163,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
+      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("Send `@DAM my-agent` to talk to it.");
@@ -253,6 +256,7 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
+      "U-7",
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();

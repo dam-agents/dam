@@ -232,6 +232,7 @@ function setup(
     forgetSlackThreads: async () => 0,
     forgetAllSlackThreads: async () => {},
     unitOfWork: unused(),
+    reconnectDm: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),
     findSlackBindings: async () => [],

@@ -7,9 +7,11 @@ import {
   slackDmHello,
 } from "../../modules/channels/domain/slack-dm-bridge.js";
 import {
+  HOME_DISCONNECT_ACTION,
   slackHomeUnavailableView,
   slackHomeView,
 } from "../../modules/channels/domain/slack-home.js";
+import { homeActionOf } from "../../modules/channels/infrastructure/bolt-slack-gateway.js";
 import {
   slackTurnContract,
   slackWebLinkSentences,
@@ -509,5 +511,295 @@ describe("what a Slack answer is told about the web app", () => {
         otherAgentsBound: false,
       }),
     ).toContain("[open dam](http://ui/chat/agent-1)");
+  });
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: What Disconnect closes, as the page and the click
+ * both read it: the bindings of one workspace's conversations, the person's link
+ * to this workspace and the mark that keeps anything from pairing them back. The
+ * store below models the transaction the database owns, which the real-Postgres
+ * check exercises. */
+function disconnectWorld(
+  bindings: { agentId: string; owner: string; slackChannelId: string }[] = [],
+) {
+  return {
+    links: new Map([[VIEWER_A, OWNER_A]]),
+    bindings: bindings.map((binding) => ({ teamId: TEAM, ...binding })),
+    optOuts: new Set<string>(),
+    calls: [] as {
+      teamId: string;
+      slackUserId: string;
+      dmChannelId: string;
+      ownerSub: string;
+    }[],
+  };
+}
+
+const DM = `D-${VIEWER_A}`;
+
+function disconnectHarness(world: ReturnType<typeof disconnectWorld>) {
+  const h = slackWorkerHarness({
+    agentNames: { "agent-1": "Dammy", "agent-2": "Helper" },
+    slackOwnerIn: async (_teamId, slackUserId) =>
+      world.links.get(slackUserId) ?? null,
+    ownedAgentNames: async () => [
+      { id: "agent-1", name: "Dammy" },
+      { id: "agent-2", name: "Helper" },
+    ],
+    dmBridges: {
+      blocks: async () => false,
+      releaseInChat: async () => "none" as const,
+      pendingInChat: async () => [],
+      closedFor: async () => [],
+      homeDisconnect: {
+        connected: async (teamId, dmChannelId) =>
+          world.bindings.some(
+            (binding) =>
+              binding.teamId === teamId &&
+              binding.slackChannelId === dmChannelId,
+          ),
+        disconnect: async (input) => {
+          world.calls.push(input);
+          world.bindings = world.bindings.filter(
+            (binding) =>
+              binding.teamId !== input.teamId ||
+              binding.slackChannelId !== input.dmChannelId,
+          );
+          world.links.delete(input.slackUserId);
+          world.optOuts.add(`${input.teamId}|${input.slackUserId}`);
+        },
+      },
+    },
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async (slackChannelId: string) =>
+          world.bindings
+            .filter((binding) => binding.slackChannelId === slackChannelId)
+            .map((binding) => ({
+              instanceName: binding.agentId,
+              owner: binding.owner,
+              teamId: binding.teamId,
+              ambient: false,
+              history: false,
+              isDefault: true,
+            })),
+        resolveSlackChannelsByInstance: async (agentId: string) =>
+          world.bindings
+            .filter((binding) => binding.agentId === agentId)
+            .map((binding) => ({
+              id: binding.slackChannelId,
+              teamId: binding.teamId,
+            })),
+      },
+    } as never,
+  });
+  const page = () => JSON.stringify(h.gw.readHomeViews().at(-1)?.view ?? null);
+  const ephemerals = () =>
+    h.gw
+      .readOutbound()
+      .flatMap((record) => (record.kind === "ephemeral" ? [record.text] : []));
+  return { ...h, page, ephemerals };
+}
+
+describe("Disconnect on the Home tab", () => {
+  // TEST_SCENARIO: AC-47 — the control is offered exactly while an Agent reaches the person's DM in this workspace, with Slack's own confirmation in front of it, and never to a person whose page is the welcome.
+  it("offers Disconnect only while the DM is connected", async () => {
+    const bound = disconnectHarness(
+      disconnectWorld([
+        { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+      ]),
+    );
+    await bound.worker.connect();
+    await bound.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
+    expect(bound.page()).toContain(HOME_DISCONNECT_ACTION);
+    expect(bound.page()).toContain('"confirm"');
+
+    const alone = disconnectHarness(disconnectWorld());
+    await alone.worker.connect();
+    await alone.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
+    expect(alone.page()).toContain("Your agents");
+    expect(alone.page()).not.toContain(HOME_DISCONNECT_ACTION);
+
+    const stranger = disconnectHarness(disconnectWorld());
+    await stranger.worker.connect();
+    await stranger.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_B });
+    expect(stranger.page()).toContain("Welcome to DAM");
+    expect(stranger.page()).not.toContain(HOME_DISCONNECT_ACTION);
+  });
+
+  /* TEST_SCENARIO: a client that names no conversation on the open leaves the
+   * control out rather than making the page open one for a person it showed a
+   * list to. */
+  it("leaves the control out when Slack names no DM", async () => {
+    const h = disconnectHarness(
+      disconnectWorld([
+        { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+      ]),
+    );
+    await h.worker.connect();
+    await h.gw.fireHomeOpened({
+      teamId: TEAM,
+      userId: VIEWER_A,
+      channel: null,
+    });
+    expect(h.page()).toContain("Your agents");
+    expect(h.page()).not.toContain(HOME_DISCONNECT_ACTION);
+  });
+
+  // TEST_SCENARIO: AC-47 — pressed by the linked person, the DM's bindings of both owners go, their link in this workspace goes and the mark is written; the page comes back as the welcome and the next message there gets the way back and starts no turn.
+  it("closes the DM and offers Get started again", async () => {
+    const world = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+      { agentId: "agent-2", owner: OWNER_B, slackChannelId: DM },
+    ]);
+    const h = disconnectHarness(world);
+    await h.worker.connect();
+    await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
+
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+
+    expect(world.calls).toEqual([
+      {
+        teamId: TEAM,
+        slackUserId: VIEWER_A,
+        dmChannelId: DM,
+        ownerSub: OWNER_A,
+      },
+    ]);
+    expect(world.bindings).toEqual([]);
+    expect(world.links.has(VIEWER_A)).toBe(false);
+    expect(world.optOuts.has(`${TEAM}|${VIEWER_A}`)).toBe(true);
+    expect(h.page()).toContain("Welcome to DAM");
+    expect(h.page()).not.toContain(HOME_DISCONNECT_ACTION);
+
+    h.gw.resetOutbound();
+    await h.gw.fireDirectMessage({
+      user: VIEWER_A,
+      channel: DM,
+      teamId: TEAM,
+      ts: "1.1",
+      text: "still there?",
+    });
+    expect(h.ephemerals()).toEqual([expect.stringContaining("Get started")]);
+    expect(h.prompts).toEqual([]);
+  });
+
+  /* TEST_SCENARIO: AC-47 — nothing comes from the click but who pressed it
+   * where: a person with no link in this workspace, a conversation that is not
+   * their own 1:1 and a click that is not this control all close nothing. */
+  it("closes nothing for a click that does not prove the person's DM", async () => {
+    const unlinked = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+    ]);
+    const stranger = disconnectHarness(unlinked);
+    await stranger.worker.connect();
+    await stranger.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_B,
+      teamId: TEAM,
+    });
+    expect(unlinked.calls).toEqual([]);
+    expect(unlinked.bindings).toHaveLength(1);
+    expect(unlinked.optOuts.size).toBe(0);
+
+    const elsewhere = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+    ]);
+    const notTheirs = disconnectHarness(elsewhere);
+    await notTheirs.worker.connect();
+    notTheirs.gw.openDirectMessage = async () => `D-${VIEWER_B}`;
+    await notTheirs.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(elsewhere.calls).toEqual([]);
+
+    const otherAction = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+    ]);
+    const wrong = disconnectHarness(otherAction);
+    await wrong.worker.connect();
+    await wrong.gw.fireHomeAction({
+      actionId: "platform-something-else",
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(otherAction.calls).toEqual([]);
+  });
+
+  // TEST_SCENARIO: AC-48 — a channel binding is not the DM's, so a Disconnect in the DM leaves it alone and a mention in that channel still reaches its Agent.
+  it("keeps a channel agent answering", async () => {
+    const world = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: "C0TEAM" },
+    ]);
+    const h = disconnectHarness(world);
+    h.gw.setChannels([{ id: "C0TEAM", name: "team", botIsMember: true }], TEAM);
+    await h.worker.connect();
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(world.bindings).toEqual([
+      {
+        teamId: TEAM,
+        agentId: "agent-1",
+        owner: OWNER_A,
+        slackChannelId: "C0TEAM",
+      },
+    ]);
+
+    await h.gw.fireMention({
+      user: VIEWER_A,
+      channel: "C0TEAM",
+      teamId: TEAM,
+      ts: "2.1",
+      text: "<@U-BOT> what is new?",
+    });
+    expect(h.prompts).toHaveLength(1);
+  });
+});
+
+describe("what counts as a click on the Home tab", () => {
+  const home = {
+    type: "block_actions",
+    view: { type: "home" },
+    container: { type: "view" },
+  };
+  const button = { type: "button", action_id: HOME_DISCONNECT_ACTION };
+
+  /* TEST_SCENARIO: only a button of the Home tab is the page's own control: a
+   * modal's button, a message's button, an overflow and a submitted view arrive
+   * through the same route and are never judged as it. */
+  it("takes a button of a home view and nothing else", () => {
+    expect(homeActionOf(home, button)).toEqual({
+      actionId: HOME_DISCONNECT_ACTION,
+    });
+    expect(
+      homeActionOf(
+        {
+          type: "block_actions",
+          view: { type: "modal" },
+          container: { type: "view" },
+        },
+        button,
+      ),
+    ).toBeNull();
+    expect(
+      homeActionOf(
+        { type: "block_actions", container: { type: "message" } },
+        button,
+      ),
+    ).toBeNull();
+    expect(homeActionOf(home, { type: "overflow", action_id: "x" })).toBeNull();
+    expect(
+      homeActionOf({ type: "view_submission", view: { type: "home" } }, button),
+    ).toBeNull();
   });
 });

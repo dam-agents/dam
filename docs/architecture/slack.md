@@ -1,6 +1,6 @@
 # Slack
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 This page says how an Agent behaves in Slack beyond a single turn.
 Its Guarantees say what the platform guarantees, what is the agent's judgement, and what depends on setup.
@@ -77,7 +77,7 @@ The Bridge also pairs a person who writes first to an unbound DM, with the same 
 A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.
 
-The app also has a **Home tab**, the platform's own page in Slack, showing a linked person their agents and the web app's pages ([slack-home](slack-home.md)).
+A person can close their DM themselves with **Disconnect** on the **Home tab** ([slack-home](slack-home.md)), which only their own **Get started** bind brings back.
 
 ### Companion apps
 
