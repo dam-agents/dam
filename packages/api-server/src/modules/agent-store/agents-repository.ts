@@ -32,6 +32,7 @@ import {
   ANN_STARTER_KIT_ONBOARDED,
   ANN_STARTER_KIT_SEED,
   ANN_SWEEPABLE,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   INVOCATIONS_ACTIVE_KEY,
   LAST_ACTIVITY_KEY,
@@ -160,6 +161,9 @@ export function createControlAgentsRepository(
           break;
         case DISABLED_KEY:
           signals.disabledAt = timeOf(value ?? undefined);
+          break;
+        case DISABLED_BY_KEY:
+          signals.disabledBy = value;
           break;
         case ANN_ROLL_REV:
           signals.rollRev = value ?? "";
@@ -310,7 +314,13 @@ export function createControlAgentsRepository(
 
   const stop = async (
     id: string,
-    opts: { idle?: boolean; stamp?: string } = {},
+    opts: {
+      disabled?: boolean;
+      disabledBy?: string | null;
+      idle?: boolean;
+      stamp?: string;
+      unlessDisabled?: boolean;
+    } = {},
   ): Promise<{
     agent: ReturnType<typeof parseInfraAgent>;
     stamp: string;
@@ -324,6 +334,10 @@ export function createControlAgentsRepository(
       invocationPinned: false,
       invocationPinVersion: sql`${controlAgentSignals.invocationPinVersion} + 1`,
       updatedAt: now,
+      ...(opts.disabled === true && {
+        disabledAt: now,
+        disabledBy: opts.disabledBy ?? null,
+      }),
       ...(opts.idle === true && {
         lastActivityAt: STALE_ACTIVITY,
         lastActivityToken: null,
@@ -332,7 +346,14 @@ export function createControlAgentsRepository(
     const updated = await db
       .update(controlAgentSignals)
       .set(values)
-      .where(eq(controlAgentSignals.agentId, id))
+      .where(
+        opts.unlessDisabled === true
+          ? and(
+              eq(controlAgentSignals.agentId, id),
+              isNull(controlAgentSignals.disabledAt),
+            )
+          : eq(controlAgentSignals.agentId, id),
+      )
       .returning({ agentId: controlAgentSignals.agentId });
     if (updated.length === 0) return null;
     const live = await readLive(id);
@@ -543,34 +564,48 @@ export function createControlAgentsRepository(
           stopRequestToken: null,
           updatedAt: now,
         })
-        .where(eq(controlAgentSignals.agentId, id))
+        .where(
+          and(
+            eq(controlAgentSignals.agentId, id),
+            isNull(controlAgentSignals.disabledAt),
+          ),
+        )
         .returning({ agentId: controlAgentSignals.agentId });
-      if (woke.length === 0) return err({ type: "AgentNotFound" as const });
+      if (woke.length === 0) {
+        const existing = await agentOf(id);
+        return existing
+          ? err({ type: "AgentDisabled" as const })
+          : err({ type: "AgentNotFound" as const });
+      }
       const live = await readLive(id);
       return live
         ? ok(parseInfraAgent(live))
         : err({ type: "AgentNotFound" as const });
     },
 
-    // UNIT_BOUNDARY_DESCRIPTION: only the legacy marks are cleared, and only the stop request a disable wrote: a disable stamped the mark and the stop request with the same instant, so the stop columns go only while they still carry it, since anything newer — a stop, a pin, an activity stamp — is a fact this cleanup did not see. The statement's own predicate is the mark, so a second clear, or one racing another replica, changes no row; the signals row's own trigger rotates the version and notifies the controller, as for every signal write.
-    async clearLegacyDisabled(id) {
-      const stopIsLegacy = sql`${controlAgentSignals.stopRequestedAt} = ${controlAgentSignals.disabledAt}`;
-      const cleared = await db
+    async setDisabled(id, disabled, by = null) {
+      if (disabled)
+        return (
+          (await stop(id, { disabled: true, disabledBy: by, idle: true }))
+            ?.agent ?? null
+        );
+      const now = new Date();
+      const enabled = await db
         .update(controlAgentSignals)
         .set({
           disabledAt: null,
-          stopRequestedAt: sql`CASE WHEN ${stopIsLegacy} THEN NULL ELSE ${controlAgentSignals.stopRequestedAt} END`,
-          stopRequestToken: sql`CASE WHEN ${stopIsLegacy} THEN NULL ELSE ${controlAgentSignals.stopRequestToken} END`,
-          updatedAt: new Date(),
+          disabledBy: null,
+          stopRequestedAt: null,
+          stopRequestToken: null,
+          lastActivityAt: STALE_ACTIVITY,
+          lastActivityToken: null,
+          updatedAt: now,
         })
-        .where(
-          and(
-            eq(controlAgentSignals.agentId, id),
-            isNotNull(controlAgentSignals.disabledAt),
-          ),
-        )
+        .where(eq(controlAgentSignals.agentId, id))
         .returning({ agentId: controlAgentSignals.agentId });
-      return cleared.length > 0;
+      if (enabled.length === 0) return null;
+      const live = await readLive(id);
+      return live ? parseInfraAgent(live) : null;
     },
 
     async requestStop(id) {
@@ -578,7 +613,7 @@ export function createControlAgentsRepository(
     },
 
     async requestSleep(id) {
-      const stopped = await stop(id, { idle: true });
+      const stopped = await stop(id, { idle: true, unlessDisabled: true });
       if (stopped === null) {
         const current = await readLive(id);
         return current === null ? null : parseInfraAgent(current);
@@ -686,6 +721,32 @@ export function createControlAgentsRepository(
       return nudged.length > 0;
     },
 
+    async swapStarterKit(id, expected, next) {
+      const now = new Date();
+      const swapped =
+        expected === null
+          ? await db
+              .insert(controlAgentKitState)
+              .values({ agentId: id, starterKit: next, updatedAt: now })
+              .onConflictDoUpdate({
+                target: controlAgentKitState.agentId,
+                set: { starterKit: next, updatedAt: now },
+                setWhere: isNull(controlAgentKitState.starterKit),
+              })
+              .returning({ agentId: controlAgentKitState.agentId })
+          : await db
+              .update(controlAgentKitState)
+              .set({ starterKit: next, updatedAt: now })
+              .where(
+                and(
+                  eq(controlAgentKitState.agentId, id),
+                  eq(controlAgentKitState.starterKit, expected),
+                ),
+              )
+              .returning({ agentId: controlAgentKitState.agentId });
+      return swapped.length > 0;
+    },
+
     async setInvocationPin(id) {
       const pinned = await db
         .update(controlAgentSignals)
@@ -789,7 +850,12 @@ export function createControlAgentsRepository(
             stopRequestToken: null,
             updatedAt: now,
           })
-          .where(eq(controlAgentSignals.agentId, id))
+          .where(
+            and(
+              eq(controlAgentSignals.agentId, id),
+              isNull(controlAgentSignals.disabledAt),
+            ),
+          )
           .returning({ agentId: controlAgentSignals.agentId });
         if (updated.length === 0) return null;
         return row;

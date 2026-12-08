@@ -16,20 +16,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { Connection, Contribution } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
+import {
+  fakeMcpToolLister,
+  noConnectionsParent,
+  unused,
+} from "../helpers/connections-service.js";
 
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
 
 const OWNER = "owner-1";
 const AGENT = "agent-1";
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
 
 function connection(
   id: string,
@@ -93,7 +89,8 @@ function setup(
   const setPreferred = vi.fn(async () => {});
   const fanOut = vi.fn(async () => {});
   const service = createConnectionsService({
-    damConnectionOffered: async () => true,
+    parentOf: noConnectionsParent,
+    mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async (agentId) => agentId === AGENT,
     ownerId: OWNER,
@@ -105,10 +102,16 @@ function setup(
           connectionId,
           grantedAt: new Date(0),
           preferred: false,
+          toolAccess: null,
+          scope: null,
+          derivedKey: null,
         })),
       listConnectionsForAgent: async () =>
         [...grants].map((id) => byId.get(id)!),
       grant,
+      grantSet: async (_agentId: string, { grants: wanted }) => {
+        for (const row of wanted) await grant(row.connectionId);
+      },
       revoke: async (connectionId: string) => {
         grants.delete(connectionId);
       },
@@ -116,11 +119,12 @@ function setup(
     }),
     templates: unused(),
     secretStore: unused(),
-    fanOut: { apply: fanOut },
+    fanOut: { project: fanOut, publish: async () => {}, apply: fanOut },
     oauthFlow: unused(),
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     credentialProbe: unused(),
     providerKeyProbe: unused(),

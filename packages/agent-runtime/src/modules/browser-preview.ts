@@ -228,7 +228,8 @@ export function createCommandQueue(run: BrowserCommand): {
  * connection that drops is a browser gone. The panel's tabs are the browser's
  * own, by target id: a tab the panel selects comes to the front at once, and
  * agent-browser is then told to select it too (`tab <target id>`, in its
- * queue), so the agent's next command acts on the tab the user sees; a tab the
+ * queue), and the call answers once it has, so the agent's next command acts
+ * on the tab the user sees and not on the one before; a tab the
  * agent brings to the front reaches the panel through the watcher, which
  * closes with the last panel, as it asks every tab for its visibility. Its display socket (attachDisplay)
  * is relayed to the display's stream server, held with what its client sent
@@ -534,9 +535,9 @@ export function createBrowserPreview(deps: {
     }
   };
 
-  function selectForAgent(tab: string | null) {
+  async function selectForAgent(tab: string | null): Promise<void> {
     if (!tab) return;
-    exec(["tab", tab]).catch((e: Error) =>
+    await exec(["tab", tab]).catch((e: Error) =>
       deps.log(`tab ${tab}: ${e.message.split("\n")[0]}`),
     );
   }
@@ -583,14 +584,14 @@ export function createBrowserPreview(deps: {
   const selectTab = (tab: string) =>
     onPage("select tab", async (target) => {
       await target.select(tab);
-      selectForAgent(tab);
+      await selectForAgent(tab);
     });
 
   async function newTab(): Promise<Result<string, BrowserDomainError>> {
     let opened: string | null = null;
     const done = await onPage("new tab", async (target) => {
       opened = await target.open();
-      selectForAgent(opened);
+      await selectForAgent(opened);
     });
     if (!done.ok) return done;
     return opened
@@ -600,7 +601,7 @@ export function createBrowserPreview(deps: {
 
   const closeTab = (tab: string) =>
     onPage("close tab", async (target) => {
-      selectForAgent(await target.closeTab(tab));
+      await selectForAgent(await target.closeTab(tab));
     });
 
   function addViewer(viewer: (snapshot: BrowserSnapshot) => void) {

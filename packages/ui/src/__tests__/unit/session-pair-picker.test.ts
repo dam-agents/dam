@@ -434,18 +434,6 @@ vi.mock("../../modules/sessions/api/session-pair.js", () => ({
     operable: state.operable,
     refetch: state.refetch,
   }),
-  useProviderModels: (_agent: string, _harness: string, provider: string) => {
-    state.providersAsked.push(provider);
-    return {
-      data: state.models[provider],
-      isLoading: state.loading,
-      isFetching: state.loading,
-      isError: false,
-      operable: state.operable,
-      answerable: state.answerable ?? state.operable,
-      refetch: state.refetch,
-    };
-  },
 }));
 
 state.catalog = routedCatalog;
@@ -2209,19 +2197,43 @@ describe("a model from a provider the agent is not connected to", () => {
 });
 
 describe("the old runtime path", () => {
-  /** TEST_SCENARIO: an agent whose runtime does not route by model name keeps today's per-provider model lists, leaving the routed panel to runtimes that do. */
-  it("lists each attached provider's models under its own heading", () => {
-    state.models = {
-      ibm: { availableModels: [{ value: "ibm-model", name: "IBM model" }] },
-      curve: {
-        availableModels: [{ value: "curve-model", name: "Curve model" }],
-      },
-    };
+  /** TEST_SCENARIO: an agent whose runtime has booted without Model Router renders a read-only image-upgrade notice and offers no qualified `<provider>/<model>` selection. */
+  it("shows a read-only upgrade notice without offering qualified models", () => {
     const html = renderToStaticMarkup(picker({ routed: false }));
-    expect(html).toContain("IBM model");
-    expect(html).toContain("Curve model");
-    expect(html).toContain('aria-label="Session settings"');
-    expect(html).not.toContain("More options");
+    expect(html).toContain("Update this agent&#x27;s image to change models.");
+    expect(html).not.toContain("ibm/azure/gpt-5.5");
+    expect(html).not.toContain("cb/rits/zai-org/glm-5-3");
+    expect(html).not.toContain('data-testid="session-pair-picker"');
+
+    const indicator = renderToStaticMarkup(
+      createElement(ModelIndicator, {
+        onToolApproval: () => {},
+        agentId: "agent",
+        sessionId: "s1",
+        harness: "pi",
+        provider: "ibm",
+        model: "sonnet",
+        carried,
+        routed: false,
+        onChoose: vi.fn(),
+        onConfigure: vi.fn(),
+        onNewSession: state.newSession,
+        onManageProviders: () => state.navigate("agent", "providers"),
+      }),
+    );
+    expect(indicator).toContain(
+      "sonnet · Update this agent&#x27;s image to change models.",
+    );
+    expect(indicator).not.toContain('data-testid="session-model-picker"');
+  });
+
+  /** TEST_SCENARIO: a never-booted agent (`hasRun: false`, no reported harnesses) is not misclassified as outdated and never asks to update its image. */
+  it("does not mark a never-booted agent as outdated", () => {
+    const html = renderToStaticMarkup(
+      picker({ routed: false, hasRun: false, carried: [] }),
+    );
+    expect(html).toContain("Start this agent once to choose a model.");
+    expect(html).not.toContain("Update this agent&#x27;s image");
   });
 });
 

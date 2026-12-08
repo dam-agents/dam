@@ -10,7 +10,6 @@ import {
   NODE_FAULT_REASONS,
   MACHINE_FAILURE_REASONS,
 } from "../domain/wake-failure.js";
-import { type RuntimeFeatures } from "agent-runtime-api";
 import type {
   WorkspaceFailure,
   OnboardingStep,
@@ -47,6 +46,7 @@ import {
   READY_REASON_HIBERNATED,
   READY_REASON_OVER_BUDGET,
   READY_REASONS_AWAITING_ROOM,
+  DISABLED_BY_KEY,
   DISABLED_KEY,
   STOP_REQUESTED_KEY,
   VERSION,
@@ -126,7 +126,10 @@ export interface InfraAgent {
   ready: boolean;
   hibernated: boolean;
   stopRequested: boolean;
+  pinned: boolean;
   disabled: boolean;
+  disabledAt?: string;
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -142,6 +145,7 @@ export interface InfraAgent {
   statusVersion?: number;
   machineNotReadyReason?: string;
   machineReady?: boolean;
+  machineReadinessCurrent?: boolean;
   gatewayPodReady?: boolean;
   gatewayPodNotReadyReason?: string;
   gatewayFailure?: string;
@@ -242,6 +246,7 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     ready?.status === "False" && ready.reason === READY_REASON_HIBERNATED;
   const annotations = obj.metadata?.annotations ?? {};
   const kbShareRoots = splitRoots(annotations[ANN_KB_SHARE_ROOTS]);
+  const disabledAt = validDate(annotations[DISABLED_KEY]);
   const lifetimeMs = Number.parseInt(annotations[ANN_LIFETIME_MS] ?? "", 10);
   const kindParse = agentKindSchema.safeParse(annotations[ANN_AGENT_KIND]);
   const hibernatedSince = hibernated
@@ -278,11 +283,12 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
           : undefined;
   const readySince =
     ready?.status === "True" ? validDate(ready.lastTransitionTime) : undefined;
-  const quietSince =
+  const pinned =
     annotations[ACTIVE_SESSION_KEY] === "true" ||
-    annotations[INVOCATIONS_ACTIVE_KEY] === "true"
-      ? undefined
-      : validDate(annotations[LAST_ACTIVITY_KEY]);
+    annotations[INVOCATIONS_ACTIVE_KEY] === "true";
+  const quietSince = pinned
+    ? undefined
+    : validDate(annotations[LAST_ACTIVITY_KEY]);
   return {
     id,
     name: spec.name,
@@ -339,7 +345,13 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     ready: ready?.status === "True",
     hibernated,
     stopRequested: !!annotations[STOP_REQUESTED_KEY],
+    pinned,
     disabled: !!annotations[DISABLED_KEY],
+    ...(annotations[DISABLED_KEY] &&
+      annotations[DISABLED_BY_KEY] && {
+        disabledBy: annotations[DISABLED_BY_KEY],
+      }),
+    ...(disabledAt && { disabledAt: disabledAt.toISOString() }),
     overBudget:
       ready?.status === "False" && ready.reason === READY_REASON_OVER_BUDGET,
     overBudgetMessage:
@@ -395,6 +407,10 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     machineNotReadyReason:
       machineCond?.status === "False" ? machineCond.reason : undefined,
     machineReady: machineCond ? machineCond.status === "True" : undefined,
+    ...(machineCond &&
+      generation !== undefined && {
+        machineReadinessCurrent: machineCond.observedGeneration === generation,
+      }),
     gatewayPodReady: gatewayPod ? gatewayPod.status === "True" : undefined,
     gatewayPodNotReadyReason:
       gatewayPod?.status === "False" ? gatewayPod.reason : undefined,
@@ -415,7 +431,6 @@ export function assembleAgent(
   idleTimeoutMinutes: number,
   preparingWorkspace: boolean,
   templateUpdate: TemplateUpdate | undefined,
-  features: RuntimeFeatures,
   unsupportedContributionKinds: ContributionKind[],
   workspaceFailures: WorkspaceFailure[],
   onboardingSteps?: OnboardingStep[],
@@ -434,6 +449,9 @@ export function assembleAgent(
     ),
     error: infra.error,
     stopRequested: infra.stopRequested,
+    disabled: infra.disabled,
+    ...(infra.disabledAt ? { disabledAt: infra.disabledAt } : {}),
+    ...(infra.disabledBy ? { disabledBy: infra.disabledBy } : {}),
     overBudget: infra.overBudget,
     overBudgetMessage: infra.overBudgetMessage,
     startWaitMessage: infra.startWaitMessage,
@@ -461,7 +479,7 @@ export function assembleAgent(
     kitUpdatePending: infra.kitUpdatePending,
     kitUpdateSkipped: infra.kitUpdateSkipped,
     ...(onboardingSteps ? { onboardingSteps } : {}),
-    features,
+    features: { liveUpdates: true },
   };
 }
 

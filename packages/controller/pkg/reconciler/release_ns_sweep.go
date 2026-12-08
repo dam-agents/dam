@@ -5,7 +5,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,7 +24,10 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
 		return err
 	}
-	now := r.clockNow()
+	agents, err := r.incarnationsOf(ctx)
+	if err != nil {
+		return fmt.Errorf("listing Agents for the release-namespace sweep: %w", err)
+	}
 
 	type candidate struct {
 		key   string
@@ -73,29 +75,35 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 		if one.agent == "" {
 			continue
 		}
+		key := orphanReleasePrefix + one.key
+		if _, live := agents[one.agent]; live {
+			r.orphans.clear(key)
+			continue
+		}
 		live, err := r.backend.Get(ctx, one.agent)
 		switch {
 		case err == nil && live != nil:
-			r.releaseNsOrphanSince.Delete(one.key)
+			r.orphans.clear(key)
 			continue
 		case err != nil && !apierrors.IsNotFound(err):
 			slog.Warn("release-namespace sweep: reading an Agent failed", "agent", one.agent, "error", err)
 			continue
 		}
-		first, seen := r.releaseNsOrphanSince.LoadOrStore(one.key, now)
-		if !seen {
+		// UNIT_BOUNDARY_DESCRIPTION: the grace is measured from the read that confirmed the Agent gone, not from the pass's start, so a slow fleet read cannot shorten it.
+		_, first, expired := r.orphans.check(key, r.clockNow(), orphanGrace)
+		if first {
 			slog.Info("release-namespace sweep: an object's Agent is gone; it is removed if that lasts",
 				"kind", one.kind, "name", one.name, "grace", orphanGrace)
 			continue
 		}
-		if now.Sub(first.(time.Time)) < orphanGrace {
+		if !expired {
 			continue
 		}
 		if err := r.deleteReleaseNsObject(ctx, one.kind, one.name); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		r.releaseNsOrphanSince.Delete(one.key)
+		r.orphans.clear(key)
 		slog.Info("release-namespace sweep: removed an orphan", "kind", one.kind, "name", one.name, "agent", one.agent)
 	}
 	return stderrors.Join(errs...)

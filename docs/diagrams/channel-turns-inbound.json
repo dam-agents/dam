@@ -1,0 +1,104 @@
+{
+  "title": "A channel message becomes a turn",
+  "desc": "A person posts in a bound conversation, and the messenger delivers the event to the channel worker, which checks the binding and its gates and lists the Agent's sessions. When a session already holds the thread, the worker resumes it with what the Agent missed; otherwise it opens a new session with the thread's history. Sending the prompt wakes a sleeping Agent. The agent answers by calling a tool on its MCP endpoint, and the worker posts the answer in the thread. Plain text the agent writes is not posted.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "messenger",
+      "title": "Slack, Telegram",
+      "external": true
+    },
+    {
+      "id": "worker",
+      "title": "Channel worker",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/channels/infrastructure/slack.ts#export function createSlackWorker("
+    },
+    {
+      "id": "acp",
+      "title": "ACP client",
+      "kind": "control",
+      "code": "packages/api-server/src/core/acp-client.ts#\"session/new\""
+    },
+    {
+      "id": "agent",
+      "title": "Agent machine",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/acp"
+    },
+    {
+      "id": "mcp",
+      "title": "MCP endpoint",
+      "kind": "control",
+      "code": "packages/api-server/src/apps/harness-api-server/mcp-endpoint.ts#export function mountMcpRoutes"
+    }
+  ],
+  "messages": [
+    {
+      "from": "messenger",
+      "to": "worker",
+      "label": "message event"
+    },
+    {
+      "from": "worker",
+      "to": "worker",
+      "label": "binding and gates"
+    },
+    {
+      "from": "worker",
+      "to": "acp",
+      "label": "list sessions"
+    },
+    {
+      "frame": [
+        {
+          "label": "a session holds the thread",
+          "messages": [
+            {
+              "from": "worker",
+              "to": "acp",
+              "label": "prompt",
+              "sub": "with catch-up"
+            }
+          ]
+        },
+        {
+          "label": "first message there",
+          "messages": [
+            {
+              "from": "worker",
+              "to": "acp",
+              "label": "new session, prompt",
+              "sub": "with history"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "from": "acp",
+      "to": "agent",
+      "label": "prompt",
+      "sub": "wakes it if asleep"
+    },
+    {
+      "from": "agent",
+      "to": "mcp",
+      "label": "reply tool"
+    },
+    {
+      "from": "mcp",
+      "to": "worker",
+      "label": "post"
+    },
+    {
+      "from": "worker",
+      "to": "messenger",
+      "label": "post in thread"
+    },
+    {
+      "note": "plain text is not posted",
+      "over": "agent"
+    }
+  ]
+}

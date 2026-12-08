@@ -3,7 +3,7 @@ import { match } from "ts-pattern";
 
 import type { ArtifactKind } from "api-server-api";
 import { effectiveContentType } from "../domain/artifact-kind.js";
-import type { RenderTokenService } from "../services/render-token-service.js";
+import type { RenderTokenService } from "../services/grant-token-service.js";
 import type {
   SharedResolution,
   ShareViewerService,
@@ -28,7 +28,7 @@ const RENDER_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface ContentAppDeps {
   viewer: ShareViewerService;
-  renderTokens: Pick<RenderTokenService, "redeem">;
+  renderTokens: Pick<RenderTokenService, "verify">;
   shareBaseUrl: string;
 }
 
@@ -60,10 +60,10 @@ export function createContentApp(deps: ContentAppDeps): Hono {
       .with({ state: "ok" }, (r) => allowed(r.artifact))
       .with({ state: "restricted" }, async (r) => {
         c.header("Cache-Control", PRIVATE_NO_STORE);
-        const token = c.req.query("t");
-        const valid =
-          token !== undefined &&
-          (await renderTokens.redeem(token, r.artifact.id, r.artifact.version));
+        const valid = await renderTokens.verify(c.req.query("t"), {
+          artifactId: r.artifact.id,
+          version: r.artifact.version,
+        });
         return valid
           ? allowed(r.artifact)
           : denied(c.text("unauthorized", 401));

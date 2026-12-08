@@ -25,6 +25,7 @@ describe("resolveDrivers", () => {
       "initialization",
       "invocation-cancel",
       "invocation-script",
+      "kit-seed",
       "mcp-entry",
       "satellite-outcome",
       "schedule-reset",
@@ -90,6 +91,7 @@ describe("resolveDrivers", () => {
       "initialization",
       "invocation-cancel",
       "invocation-script",
+      "kit-seed",
       "satellite-outcome",
       "schedule-reset",
       "session-defaults",
@@ -144,6 +146,7 @@ describe("shipped agent manifests resolve", () => {
       keyPath: "mcp_servers",
       urlKey: "url",
       headersKey: "http_headers",
+      toolTimeout: { key: "tool_timeout_sec", unit: "seconds" },
     });
     expect(r["harness-config"]).toMatchObject({
       impl: "harness-config",
@@ -169,7 +172,6 @@ describe("shipped agent manifests resolve", () => {
       bob: "$HOME/.bob/settings/settings.json",
       "claude-code": "$HOME/.claude/settings.json",
       hermes: "$HOME/.hermes/platform-settings.json",
-      "k-search": undefined,
       "pi-agent": "$HOME/.pi/agent/settings.json",
     };
     for (const [agent, file] of Object.entries(expected)) {

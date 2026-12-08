@@ -13,18 +13,9 @@ const stateVariant: Record<
   preparing_workspace: "info",
   hibernating: "accent",
   hibernated: "accent",
+  disabled: "muted",
   error: "danger",
   over_budget: "warning",
-};
-
-export const stateDotClass: Record<AgentDisplayState, string> = {
-  running: "bg-success",
-  starting: "bg-info",
-  preparing_workspace: "bg-info",
-  hibernating: "bg-muted-foreground",
-  hibernated: "bg-muted-foreground",
-  error: "bg-danger",
-  over_budget: "bg-warning",
 };
 
 export function StatusBadge({

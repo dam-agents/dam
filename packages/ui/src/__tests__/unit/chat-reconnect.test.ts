@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: A running Agent whose connection dropped keeps its chat on screen: the takeover overlay is only for an Agent with no chat to keep, the chat shows a one-line reconnecting notice, and the chat refuses the two actions that need the live channel (a send and a permission answer) until the Agent answers again.
+// TEST_OVERVIEW: A running Agent whose connection dropped keeps its chat on screen: the takeover overlay is only for an Agent with no chat to keep, the chat shows a one-line reconnecting notice, and the composer keeps taking typing. A send while the channel dropped stays in the draft, a send while the channel first opens is held and goes out once it is live, and a Stop and a permission answer are refused until the Agent answers again. What is on screen is not rebuilt when the Session's load answers.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SessionMode } from "api-server-api";
+import { SessionMode, SessionType } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,9 +9,11 @@ import { afterEach, expect, it, vi } from "vitest";
 const fake = vi.hoisted(() => ({
   operable: false,
   state: "running" as string,
+  disabled: false,
   connectionState: "reconnecting" as string,
   retryChannel: vi.fn(),
   resumeSession: vi.fn(),
+  resetSession: vi.fn(),
   busy: false,
   loadingSession: false,
   sendPrompt: vi.fn(async () => {}),
@@ -21,6 +23,7 @@ const fake = vi.hoisted(() => ({
     | { kind: "loading" }
     | { kind: "greeting"; copy: unknown },
   assistantChat: false,
+  sessionView: undefined as unknown,
 }));
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -33,7 +36,14 @@ function mockModule(path: string, exports: Record<string, unknown>): void {
 
 const components = new Map<string, string[]>();
 for (const [path, names] of [
-  ["../../modules/agents/components/avatar/agent-avatar.js", ["AgentAvatar"]],
+  [
+    "../../modules/agents/components/avatar/agent-avatar.js",
+    ["AgentAvatar", "avatarMood"],
+  ],
+  [
+    "../../modules/agents/components/agent-disabled-notice.js",
+    ["AgentDisabledNotice"],
+  ],
   [
     "../../modules/agents/components/agent-start-notice.js",
     ["AgentStartNotice", "hasStartNotice"],
@@ -50,10 +60,7 @@ for (const [path, names] of [
     "../../modules/agents/components/workspace-failure-notice.js",
     ["WorkspaceFailureNotice"],
   ],
-  [
-    "../../modules/agents/components/runtime-outdated-notice.js",
-    ["RuntimeOutdatedNotice"],
-  ],
+
   [
     "../../modules/agents/components/gateway-failure-badge.js",
     ["GatewayFailureBadge"],
@@ -70,7 +77,6 @@ for (const [path, names] of [
     "../../modules/agents/components/agent-inaccessible-overlay.js",
     ["AgentInaccessibleOverlay"],
   ],
-  ["../../modules/sessions/components/chat-message.js", ["ChatMessage"]],
   ["../../modules/sessions/components/queued-prompts.js", ["QueuedPrompts"]],
   ["../../modules/sessions/components/quiet-turn-line.js", ["QuietTurnLine"]],
   [
@@ -81,10 +87,6 @@ for (const [path, names] of [
   [
     "../../modules/sessions/components/background-work-indicator.js",
     ["BackgroundWorkIndicator"],
-  ],
-  [
-    "../../modules/starter-kits/components/onboarding-bar.js",
-    ["OnboardingBar"],
   ],
   ["../../modules/starter-kits/components/kit-update-bar.js", ["KitUpdateBar"]],
   ["../../modules/files/components/home-volume-bar.js", ["HomeVolumeBar"]],
@@ -126,8 +128,8 @@ for (const [path, names] of [
     ["SessionPullRequests"],
   ],
   [
-    "../../modules/sessions/components/side-panel-bar.js",
-    ["SidePanelTabButtons", "appSidePanelTabs"],
+    "../../modules/sessions/components/approvals-bell-button.js",
+    ["ApprovalsBellButton"],
   ],
   [
     "../../modules/sessions/components/session-pair-picker.js",
@@ -142,10 +144,6 @@ for (const [path, names] of [
     ["ProviderSettingsModal"],
   ],
   ["../../modules/sessions/components/terminal.js", ["Terminal"]],
-  [
-    "../../modules/sessions/components/rewritable-message.js",
-    ["RewritableMessage", "RewriteMarker"],
-  ],
   [
     "../../modules/sessions/components/continued-from-prelude.js",
     ["ContinuedFromPrelude", "ContinuedFromUnavailable"],
@@ -264,12 +262,9 @@ mockModule("../../modules/sessions/hooks/use-delete-undelivered.js", {
 mockModule("../../modules/sessions/hooks/use-session-template-id.js", {
   useSessionTemplateId: () => undefined,
 });
-mockModule("../../modules/sessions/hooks/use-app-side-panel-tabs.js", {
-  useAppSidePanelTabs: () => ({ tabs: [], active: null, onSelect: vi.fn() }),
-});
 mockModule("../../modules/sessions/hooks/use-acp-session.js", {
   useAcpSession: () => ({
-    resetSession: vi.fn(),
+    resetSession: fake.resetSession,
     resumeSession: fake.resumeSession,
     loadOlderMessages: vi.fn(),
     sendPrompt: fake.sendPrompt,
@@ -302,9 +297,6 @@ mockModule("../../modules/agents/hooks/use-slow-start.js", {
 mockModule("../../modules/a2ui/hooks/use-a2ui-auto-replies.js", {
   useA2uiAutoReplies: vi.fn(),
 });
-mockModule("../../modules/a2ui/hooks/use-chat-forms-enabled.js", {
-  useChatFormsEnabled: () => false,
-});
 mockModule("../../modules/files/hooks/use-file-tree.js", {
   useFileTree: () => ({ openFileHandler: vi.fn() }),
 });
@@ -331,6 +323,7 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
     id: "a-1",
     name: "Code Guardian",
     state: fake.state,
+    disabled: fake.disabled,
     overBudget: false,
     features: { liveUpdates: true },
     access: { role: "owner", editors: [], permissions: [] },
@@ -346,19 +339,35 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
   }),
   useAgents: () => ({ data: { list: [], shared: [] } }),
   useAgentRunState: () => fake.state,
-  useAgentLacksLiveUpdates: () => false,
   useAgentDisplayName: () => "Code Guardian",
 }));
 mockModule("../../modules/agents/api/skills.js", {
   useSkillsState: () => ({}),
 });
+mockModule("../../modules/sessions/components/chat-message.js", {
+  ChatMessage: (props: { message: { id: string } }) =>
+    createElement("div", { "data-message-id": props.message.id }),
+});
+mockModule("../../modules/sessions/components/rewritable-message.js", {
+  RewritableMessage: (props: { children: (actions: unknown) => ReactNode }) =>
+    props.children(null),
+  RewriteMarker: nullComponent,
+});
 mockModule("../../modules/agents/api/harness-config.js", {
   useHarnessConfigCurrent: () => ({ data: undefined }),
   useHarnessConfigStatus: () => ({ data: undefined, isPending: false }),
+  useResolvedHarnessConfig: () => ({
+    values: null,
+    origin: "none",
+    capturedAt: null,
+    hasRun: false,
+    modelsPaired: false,
+    pending: false,
+  }),
 });
 vi.doMock("../../modules/sessions/api/queries.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useAgentSession: () => ({ data: undefined }),
+  useAgentSession: () => ({ data: fake.sessionView }),
   seedEmptySessionList: vi.fn(),
   keepFirstSessionPages: vi.fn(),
   useAgentsWithUnreadListedSessions: () => new Set<string>(),
@@ -548,10 +557,16 @@ afterEach(() => {
   document.body.innerHTML = "";
   fake.busy = false;
   fake.loadingSession = false;
+  fake.disabled = false;
   fake.connectionState = "reconnecting";
   fake.greeting = { kind: "none" };
   fake.assistantChat = false;
-  useStore.setState({ pendingPermissions: [], sessionError: null });
+  fake.sessionView = undefined;
+  useStore.setState({
+    pendingPermissions: [],
+    sessionError: null,
+    harnessForks: false,
+  });
   vi.clearAllMocks();
 });
 
@@ -712,11 +727,12 @@ it("shows a blank page while it is unknown whether to greet", () => {
   expect(el.textContent).not.toContain("Send a message to begin.");
 });
 
-// TEST_SCENARIO: the Agent runs and its connection drops; the chat, its composer and the notice stay, and the takeover does not appear.
+// TEST_SCENARIO: the Agent runs and its connection drops; the chat, its composer and the notice stay, the composer still takes typing, and the takeover does not appear.
 it("keeps a running Agent's chat while it reconnects", () => {
   const el = openChat("running", false);
   expect(notice(el)).not.toBeNull();
-  expect(placeholder(el)).toContain("Reconnecting to this agent");
+  expect(el.querySelector("textarea")?.disabled).toBe(false);
+  expect(el.querySelector("textarea")?.readOnly).toBe(false);
   expect(el.textContent).not.toContain("Restart agent");
 });
 
@@ -743,6 +759,22 @@ it("offers Retry on a conversation that would not load", () => {
       b.textContent?.includes("Retry"),
     ),
   ).toBe(false);
+});
+
+// TEST_SCENARIO: a disabled agent has one screen: a session of it, opened from a list or left open when it was disabled, gives way to its empty chat, since a session reads from the stopped machine; an enabled agent keeps its session.
+it("closes a disabled agent's session for its disabled screen", () => {
+  fake.disabled = true;
+  fake.loadingSession = true;
+  const el = openChat("hibernated", false);
+  expect(fake.resetSession).toHaveBeenCalled();
+  expect(el.querySelector("textarea")).toBeNull();
+
+  act(() => root?.unmount());
+  root = null;
+  fake.resetSession.mockClear();
+  fake.disabled = false;
+  openChat("running", true);
+  expect(fake.resetSession).not.toHaveBeenCalled();
 });
 
 // TEST_SCENARIO: a chat opening on a conversation that is still loading, as when a sleeping agent wakes, says the message waits for it, the way a connecting chat does.
@@ -824,10 +856,12 @@ it("blocks the chat while the channel is not live", () => {
   paint();
   expect(button(el, "Stop").disabled).toBe(true);
   expect(notice(el)).not.toBeNull();
-  expect(placeholder(el)).toContain("Reconnecting to this agent");
+  expect(el.textContent).toContain(
+    "Reconnecting to this agent — your message stays in the draft.",
+  );
 });
 
-// TEST_SCENARIO: a chat opening for the first time waits for its channel to open; that is not a drop, so it reads as connecting, never as reconnecting, while the actions that need the channel stay blocked.
+// TEST_SCENARIO: a chat opening for the first time waits for its channel to open; that is not a drop, so it reads as connecting, never as reconnecting, and a send typed meanwhile is held until the channel is live instead of refused.
 it("waits for a first connection without a reconnect notice", () => {
   fake.connectionState = "idle";
   const el = openChat("running", true);
@@ -838,8 +872,12 @@ it("waits for a first connection without a reconnect notice", () => {
   );
   expect(notice(el)?.textContent).toContain("Connecting to Code Guardian");
   expect(notice(el)?.textContent).not.toContain("Reconnecting");
-  expect(button(el, "Send").disabled).toBe(true);
-  expect(placeholder(el)).toContain("Connecting to this agent");
+  expect(button(el, "Send").disabled).toBe(false);
+  act(() => button(el, "Send").click());
+  expect(fake.sendPrompt).not.toHaveBeenCalled();
+  expect(el.textContent).toContain(
+    "Sending as soon as this conversation opens",
+  );
   expect(placeholder(el)).not.toContain("Reconnecting");
 });
 
@@ -852,13 +890,72 @@ it("offers a retry when the channel does not open", () => {
   expect(fake.retryChannel).toHaveBeenCalledTimes(1);
 });
 
-// TEST_SCENARIO: an open already in flight owns the channel, so a retry would start a second one; while it runs there is no retry to click.
+// TEST_SCENARIO: an open already in flight owns the channel, so a retry would start a second one; while it runs there is no retry to click, and the chat shows no banner for what is an ordinary open.
 it("offers no retry while an open is in flight", () => {
   fake.connectionState = "idle";
   fake.loadingSession = true;
   const el = openChat("running", true);
-  expect(notice(el)).not.toBeNull();
+  expect(notice(el)).toBeNull();
   expect(retryButton(el)).toBeUndefined();
+});
+
+// TEST_SCENARIO: an open in flight is an ordinary switch between Sessions, so the header says Connecting, the Agent named in its title, only once the open takes longer than 400 ms; a quick open shows nothing.
+it("says Connecting in the header only once an open takes 400 ms", () => {
+  vi.useFakeTimers();
+  try {
+    fake.connectionState = "idle";
+    fake.loadingSession = true;
+    const el = openChat("running", true);
+    const badge = () =>
+      el.querySelector<HTMLElement>('[data-testid="agent-channel-badge"]');
+    expect(badge()).toBeNull();
+    act(() => vi.advanceTimersByTime(399));
+    expect(badge()).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(badge()?.textContent).toBe("Connecting");
+    expect(badge()?.dataset.state).toBe("connecting");
+    expect(badge()?.getAttribute("role")).toBe("status");
+    expect(badge()?.title).toBe("Connecting to Code Guardian…");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// TEST_SCENARIO: a dropped channel is the floating banner's, with its Retry, so the header adds no badge saying the same beside it.
+it("leaves a drop to the banner alone", () => {
+  fake.connectionState = "reconnecting";
+  const el = openChat("running", true);
+  expect(notice(el)).not.toBeNull();
+  expect(el.querySelector('[data-testid="agent-channel-badge"]')).toBeNull();
+});
+
+// TEST_SCENARIO: when a Session's load answers, rewriting becomes available for its prompts; a prompt already on screen keeps its element, since Safari lays a thread whose messages were rebuilt in place out shorter for a moment and cuts the scroll position, which reads as a jump up.
+it("keeps a prompt's element when rewriting becomes available", () => {
+  fake.connectionState = "live";
+  fake.sessionView = { mode: SessionMode.Chat, type: SessionType.Regular };
+  const el = openChat("running", true);
+  act(() =>
+    useStore.setState({
+      messages: [
+        {
+          id: "p-1",
+          role: "user",
+          parts: [{ kind: "text", text: "hello" }],
+          streaming: false,
+        },
+        {
+          id: "r-1",
+          role: "assistant",
+          parts: [{ kind: "text", text: "hi" }],
+          streaming: false,
+        },
+      ],
+    }),
+  );
+  const prompt = el.querySelector('[data-message-id="p-1"]');
+  expect(prompt).not.toBeNull();
+  act(() => useStore.setState({ harnessForks: true }));
+  expect(el.querySelector('[data-message-id="p-1"]')).toBe(prompt);
 });
 
 // TEST_SCENARIO: a recovery whose session reload fails leaves the chat on the reloading state with nothing running, so the retry must be there again.
@@ -870,8 +967,8 @@ it("offers a retry after a failed reload", () => {
   expect(fake.retryChannel).toHaveBeenCalledTimes(1);
 });
 
-// TEST_SCENARIO: a new chat of an Agent that cannot be reached holds its prompt until the Agent answers, and a Stop could not cancel it; the chat waits instead, while a reachable Agent's new chat still opens its own channel.
-it("blocks a new chat whose Agent is unreachable", () => {
+// TEST_SCENARIO: a new chat of an Agent that cannot be reached holds its prompt until the Agent answers, and a Stop could not cancel it; the send waits in the draft and goes out once the Agent answers.
+it("holds a new chat's send until its Agent answers", () => {
   fake.connectionState = "idle";
   fake.operable = false;
   const el = openChat("running", false);
@@ -882,11 +979,16 @@ it("blocks a new chat whose Agent is unreachable", () => {
     }),
   );
   paint();
-  expect(button(el, "Send").disabled).toBe(true);
+  expect(button(el, "Send").disabled).toBe(false);
+  act(() => button(el, "Send").click());
+  expect(fake.sendPrompt).not.toHaveBeenCalled();
+  expect(el.textContent).toContain(
+    "Sending as soon as this conversation opens",
+  );
 
   fake.operable = true;
   paint();
-  expect(button(el, "Send").disabled).toBe(false);
+  expect(fake.sendPrompt).toHaveBeenCalledTimes(1);
 });
 
 // TEST_SCENARIO: a terminal session does not ride the chat's ACP channel, so a terminal of a running Agent is not blocked and reads no connection state.

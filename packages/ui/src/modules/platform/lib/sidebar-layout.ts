@@ -1,6 +1,4 @@
 export const SIDEBAR_COLLAPSED_W = 56;
-// UNIT_BOUNDARY_DESCRIPTION: the classic icon bar's width, a 48 px button column and its 1 px border; the navigation counts it.
-export const CLASSIC_RIGHT_RAIL_W = 49;
 export const SIDEBAR_DEFAULT_W = 260;
 export const SIDEBAR_MIN_W = 220;
 const SIDEBAR_MAX_W = 520;

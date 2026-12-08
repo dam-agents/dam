@@ -1172,7 +1172,6 @@ describe("the one-time default conversion", () => {
     const notSet = { harness: "claude-code", provider: "anth", model: null };
     const asleep = converter({ running: false, saved: notSet });
     expect(await asleep.c.ensureForFire("a")).toBeNull();
-    expect(await asleep.c.pendingAfterMove("a")).toBe(false);
     expect(asleep.wakes).toEqual([]);
     expect(asleep.writes).toEqual([]);
   });
@@ -1212,7 +1211,7 @@ describe("a schedule model on a runtime that takes none per session", () => {
       },
     });
 
-  // TEST_SCENARIO: the upgrade copied a v0.2.21 agent's own model onto its schedules; that runtime cannot take a model per session, so the fire drops the copy and runs as before, while a schedule naming another model still goes to the check that refuses it.
+  // TEST_SCENARIO: the upgrade copied a pre-router agent's own model onto its schedules in qualified form; a fire omits the redundant copy so the schedule runs as before, while a schedule naming another model is kept for the session check to refuse.
   it("drops the agent's own model and keeps any other", async () => {
     const legacy = forFire({}, "aws/claude-opus-4-8");
     expect(await legacy("a", "ibm/aws/claude-opus-4-8")).toBeUndefined();
@@ -1226,6 +1225,9 @@ describe("a schedule model on a runtime that takes none per session", () => {
         "ibm/aws/claude-opus-4-8",
       ),
     ).toBe("ibm/aws/claude-opus-4-8");
+    expect(await forFire({ sessionModel: true }, "sonnet")("a", "sonnet")).toBe(
+      "sonnet",
+    );
   });
 });
 

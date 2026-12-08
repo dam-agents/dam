@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-//MISE dir="{{vars.repo_root}}"
+//MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 //MISE description="Accepted ADR bodies are never rewritten, deleted or renamed"
 /* UNIT_BOUNDARY_DESCRIPTION: Precommit diffs the staged tree against HEAD (fast local loop); CI diffs
 the branch against its origin/main merge-base (authoritative, survives

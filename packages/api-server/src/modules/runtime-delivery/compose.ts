@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ConnectionOptions } from "bullmq";
-import {
-  runtimeFeaturesOf,
-  workspaceMutationEventKinds,
-  type RuntimeFeatures,
-} from "agent-runtime-api";
+import { workspaceMutationEventKinds } from "agent-runtime-api";
 import type { Db } from "db";
 import type {
   ContributionKind,
@@ -75,9 +71,6 @@ export interface RuntimeDeliveryComposition {
   runtimeMutator: RuntimeMutator;
   sessionMessages: SessionMessages;
   contributionsStatus(agentId: string): Promise<ContributionsStatus>;
-  runtimeFeaturesMany(
-    agentIds: string[],
-  ): Promise<Map<string, RuntimeFeatures>>;
   contributionsStatusMany(
     agentIds: string[],
   ): Promise<Map<string, ContributionsStatus>>;
@@ -98,7 +91,6 @@ export interface ContributionsStatus {
   failures: DriverFailure[];
   preparingWorkspace: boolean;
   workspaceFailures: WorkspaceFailure[];
-  features: RuntimeFeatures;
   unsupportedKinds: ContributionKind[];
 }
 
@@ -106,7 +98,6 @@ function statusOf(
   agentId: string,
   row: OutboxRow | null,
   preparing: ReadonlySet<string>,
-  features: ReadonlyMap<string, RuntimeFeatures>,
   workspace: ReadonlyMap<string, WorkspaceFailure[]>,
 ): ContributionsStatus {
   const { settled, failures } = progressOf(row);
@@ -115,7 +106,6 @@ function statusOf(
     failures,
     preparingWorkspace: preparing.has(agentId),
     workspaceFailures: workspace.get(agentId) ?? [],
-    features: features.get(agentId) ?? runtimeFeaturesOf(null),
     unsupportedKinds: row?.droppedContributionKinds ?? [],
   };
 }
@@ -131,10 +121,15 @@ export interface ComposeRuntimeDeliveryOpts {
   resolveOwner: (agentId: string) => Promise<string | null>;
   resolveAgentName: (agentId: string) => Promise<string | null>;
   resolveWebSearchControl: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the install has a search key, so an agent with web search control on has the platform's own search tool. */
+  platformWebSearch: boolean;
   resolveEvent?: PendingEventResolver;
   deliveryConcurrency: number;
   /* UNIT_BOUNDARY_DESCRIPTION: the `dam` skill the api-server image carries, so the skill the DAM Connection writes is the one this install ships now. */
   damSkill: readonly DamSkillFile[];
+  mcpToolTimeoutSeconds: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: how long a runtime keeps a permission prompt that nobody watches, told in its hello, by the agent's owner: the hold window for an owner who has owner requests in Slack on, so the owner can answer from Slack or the app while the platform holds requests for them. For any other owner, or without it, the hello names no wait, and the runtime keeps its own ten minutes, as before owner requests in Slack. A change reaches a running agent at its next hello. */
+  permissionWaitMs?: (ownerSub: string) => Promise<number | undefined>;
 }
 
 export function composeRuntimeDelivery(
@@ -147,12 +142,14 @@ export function composeRuntimeDelivery(
   const builtin = createBuiltinContributions({
     harnessServerUrl: opts.harnessServerUrl,
     telemetryEnv: opts.telemetryEnv,
+    platformWebSearch: opts.platformWebSearch,
   });
   const egressRules = createEgressRuleMatchAdapter(opts.db);
   const stateBuilder = createStateBuilder({
     db: opts.db,
     outboxRepo,
     damSkill: opts.damSkill,
+    mcpToolTimeoutSeconds: opts.mcpToolTimeoutSeconds,
     builtin,
     agentName: opts.resolveAgentName,
     webSearchControl: opts.resolveWebSearchControl,
@@ -188,6 +185,7 @@ export function composeRuntimeDelivery(
   });
 
   const sweep = createCronSweep({
+    db: opts.db,
     outboxRepo,
     queue,
     agentRunningPort: opts.agentRunningPort,
@@ -220,6 +218,9 @@ export function composeRuntimeDelivery(
     uow: createUnitOfWork(opts.db),
     resolveOwner: opts.resolveOwner,
     eventOutcomeHandler: eventOutcomes.dispatch,
+    ...(opts.permissionWaitMs !== undefined
+      ? { permissionWaitMs: opts.permissionWaitMs }
+      : {}),
     log,
   });
 
@@ -253,13 +254,12 @@ export function composeRuntimeDelivery(
     runtimeMutator,
     sessionMessages,
     async contributionsStatus(agentId): Promise<ContributionsStatus> {
-      const [row, preparing, features, workspace] = await Promise.all([
+      const [row, preparing, workspace] = await Promise.all([
         outboxRepo.getRow(agentId),
         outboxRepo.preparingWorkspaceAgentIds([agentId]),
-        outboxRepo.runtimeFeaturesMany([agentId]),
         outboxRepo.workspaceFailures([agentId]),
       ]);
-      return statusOf(agentId, row, preparing, features, workspace);
+      return statusOf(agentId, row, preparing, workspace);
     },
 
     async retryWorkspaceMutation(agentId, kind): Promise<boolean> {
@@ -272,13 +272,6 @@ export function composeRuntimeDelivery(
       return true;
     },
 
-    async runtimeFeaturesMany(agentIds): Promise<Map<string, RuntimeFeatures>> {
-      const features = await outboxRepo.runtimeFeaturesMany(agentIds);
-      return new Map(
-        agentIds.map((id) => [id, features.get(id) ?? runtimeFeaturesOf(null)]),
-      );
-    },
-
     async contributionsProgress(agentId): Promise<ContributionsProgress> {
       return progressOf(await outboxRepo.getRow(agentId));
     },
@@ -288,17 +281,16 @@ export function composeRuntimeDelivery(
     ): Promise<Map<string, ContributionsStatus>> {
       const result = new Map<string, ContributionsStatus>();
       if (agentIds.length === 0) return result;
-      const [rows, preparing, features, workspace] = await Promise.all([
+      const [rows, preparing, workspace] = await Promise.all([
         outboxRepo.getRows(agentIds),
         outboxRepo.preparingWorkspaceAgentIds(agentIds),
-        outboxRepo.runtimeFeaturesMany(agentIds),
         outboxRepo.workspaceFailures(agentIds),
       ]);
       const byId = new Map(rows.map((r) => [r.agentId, r]));
       for (const id of agentIds) {
         result.set(
           id,
-          statusOf(id, byId.get(id) ?? null, preparing, features, workspace),
+          statusOf(id, byId.get(id) ?? null, preparing, workspace),
         );
       }
       return result;

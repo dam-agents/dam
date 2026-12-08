@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 func connectionChain(host string, creds ...envoyCredential) envoyHostChain {
@@ -187,28 +189,6 @@ func TestBuildChainForwardRoutes_AddressedRouteDisablesTheRivalInjector(t *testi
 		"naming the connection by its token placeholder disables the same rival")
 }
 
-func TestBuildChainForwardRoutes_ContestedHostRefusesTheUnaddressedPath(t *testing.T) {
-	c := connectionChain("mcp.slack.com",
-		connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "mcp.slack.com"),
-		connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "mcp.slack.com"),
-	)
-
-	routes := buildChainForwardRoutes(c)
-	catchAll := routes[len(routes)-1].(ev)
-	assert.Equal(t, "/", catchAll["match"].(ev)["prefix"])
-	require.Contains(t, catchAll, "direct_response")
-	assert.Equal(t, 403, catchAll["direct_response"].(ev)["status"])
-	assert.NotContains(t, catchAll, "route")
-	assert.NotContains(t, catchAll, "typed_per_filter_config",
-		"per-route disabling is decided before the address step runs, so the refusal must not switch the gate off")
-
-	body := catchAll["direct_response"].(ev)["body"].(ev)["inline_string"].(string)
-	assert.Contains(t, body, "mcp.slack.com")
-	assert.Contains(t, body, "conn-aaa, conn-bbb")
-	assert.Contains(t, body, "/__platform_conn/<connection-id>/")
-	assert.Contains(t, body, "platform:conn:<connection-id>")
-}
-
 func TestBuildChainForwardRoutes_ComplementaryHeadersKeepTheInjectingCatchAll(t *testing.T) {
 	c := connectionChain("share.example.com",
 		connectionCredential("conn-kba", "platform-conn-kba", "x-kb-token-aaa", "share.example.com"),
@@ -244,23 +224,6 @@ func TestBuildChainForwardRoutes_AddressedRouteComposesWithPathRewrites(t *testi
 		"a placeholder-addressed request on a rewritten path is rewritten the same way")
 }
 
-func TestBuildChainForwardRoutes_ContestedHostRefusesUnaddressedRewritePaths(t *testing.T) {
-	c := connectionChain("bob.example.com",
-		connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "bob.example.com"),
-		connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "bob.example.com"),
-	)
-	c.PathRewrites = []envoyPathRewrite{{Prefix: "/v1/", Replacement: "/gateway/v1/"}}
-
-	assert.Equal(t, []string{
-		"/__platform_conn/conn-aaa/v1/", "/__platform_conn/conn-aaa/",
-		"/__platform_conn/conn-bbb/v1/", "/__platform_conn/conn-bbb/",
-		"/v1/@conn-aaa", "/@conn-aaa",
-		"/v1/@conn-bbb", "/@conn-bbb",
-		"/",
-	}, routeMatchPrefixes(buildChainForwardRoutes(c)),
-		"an unaddressed rewrite route would stack both injectors and serve the loser's account")
-}
-
 func TestBuildChainForwardRoutes_UnlabelledCredentialKeepsTodaysSingleRoute(t *testing.T) {
 	c := credentialedChain("platform-cred-legacy", "api.example.com")
 
@@ -272,10 +235,7 @@ func TestBuildChainForwardRoutes_UnlabelledCredentialKeepsTodaysSingleRoute(t *t
 func TestRenderEnvoyBootstrap_TwoConnectionsOnOneHostRenderDistinctInjectors(t *testing.T) {
 	a := connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "mcp.slack.com")
 	b := connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "mcp.slack.com")
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		connectionChain("mcp.slack.com", a, b),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, connectionChain("mcp.slack.com", a, b))
 
 	assert.NotEqual(t, a.FilterName(), b.FilterName())
 	assert.Contains(t, got, a.FilterName())
@@ -286,17 +246,17 @@ func TestRenderEnvoyBootstrap_TwoConnectionsOnOneHostRenderDistinctInjectors(t *
 }
 
 func TestRenderEnvoyBootstrap_ConnectionChainReadsTheAddressFirst(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("api.github.com",
 			connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "api.github.com"),
 			connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "api.github.com"),
 		),
-	}, false)
-	require.NoError(t, err)
+	)
 
 	assert.Contains(t, got, luaFilterType)
 	assert.Contains(t, got, `local HEADERS = {"authorization"}`)
 	assert.Contains(t, got, `local PREFIX = "platform:conn:"`)
+	assert.Contains(t, got, `local PATH_SEGMENT = "__platform_conn"`)
 
 	names := httpFilterNamesForHost(t, mustParseBootstrap(t, got), "api.github.com")
 	require.GreaterOrEqual(t, len(names), 2)
@@ -306,55 +266,6 @@ func TestRenderEnvoyBootstrap_ConnectionChainReadsTheAddressFirst(t *testing.T) 
 	assert.Contains(t, got, "request_headers_to_remove")
 	assert.Contains(t, got, "- "+connectionAddressHeader,
 		"the marker is the gateway's own and never reaches the upstream")
-}
-
-func httpFilterNamesForHost(t *testing.T, doc map[string]any, host string) []string {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		filters, _ := fc["filters"].([]any)
-		require.NotEmpty(t, filters)
-		hcm, _ := filters[0].(map[string]any)["typed_config"].(map[string]any)
-		httpFilters, _ := hcm["http_filters"].([]any)
-		names := make([]string, 0, len(httpFilters))
-		for _, f := range httpFilters {
-			names = append(names, f.(map[string]any)["name"].(string))
-		}
-		return names
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
-}
-
-func httpFiltersForHost(t *testing.T, doc map[string]any, host string) []map[string]any {
-	t.Helper()
-	httpFilters, _ := hcmForHost(t, doc, host)["http_filters"].([]any)
-	out := make([]map[string]any, 0, len(httpFilters))
-	for _, f := range httpFilters {
-		out = append(out, f.(map[string]any))
-	}
-	return out
-}
-
-func hcmForHost(t *testing.T, doc map[string]any, host string) map[string]any {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		filters, _ := fc["filters"].([]any)
-		require.NotEmpty(t, filters)
-		hcm, _ := filters[0].(map[string]any)["typed_config"].(map[string]any)
-		return hcm
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
 }
 
 func injectorFilters(filters []map[string]any) []map[string]any {
@@ -367,118 +278,8 @@ func injectorFilters(filters []map[string]any) []map[string]any {
 	return out
 }
 
-func skippedMarkerValues(t *testing.T, filter map[string]any) []string {
-	t.Helper()
-	cfg := filter["typed_config"].(map[string]any)
-	require.Equal(t, extensionWithMatcherType, cfg["@type"],
-		"a contested injector is wrapped so it can skip itself at request time")
-	tree := cfg["xds_matcher"].(map[string]any)["matcher_tree"].(map[string]any)
-	input := tree["input"].(map[string]any)["typed_config"].(map[string]any)
-	assert.Equal(t, connectionAddressHeader, input["header_name"])
-	skips := tree["exact_match_map"].(map[string]any)["map"].(map[string]any)
-	out := make([]string, 0, len(skips))
-	for k := range skips {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func TestRenderEnvoyBootstrap_ContestedInjectorsSkipWhenTheMarkerNamesTheRival(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		connectionChain("api.github.com",
-			connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "api.github.com"),
-			connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "api.github.com"),
-		),
-	}, false)
-	require.NoError(t, err)
-
-	injectors := injectorFilters(httpFiltersForHost(t, mustParseBootstrap(t, got), "api.github.com"))
-	require.Len(t, injectors, 2)
-	assert.Equal(t, []string{"conn-bbb"}, skippedMarkerValues(t, injectors[0]))
-	assert.Equal(t, []string{"conn-aaa"}, skippedMarkerValues(t, injectors[1]))
-	inner := injectors[0]["typed_config"].(map[string]any)["extension_config"].(map[string]any)
-	assert.Equal(t, "envoy.filters.http.credential_injector", inner["name"])
-	assert.Equal(t, true, inner["typed_config"].(map[string]any)["overwrite"])
-}
-
-func TestRenderEnvoyBootstrap_UncontestedInjectorsStayPlain(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		connectionChain("share.example.com",
-			connectionCredential("conn-kba", "platform-conn-kba", "x-kb-token-aaa", "share.example.com"),
-			connectionCredential("conn-kbb", "platform-conn-kbb", "x-kb-token-bbb", "share.example.com"),
-		),
-		connectionChain("api.example.com",
-			connectionCredential("conn-one", "platform-conn-one", "Authorization", "api.example.com"),
-		),
-	}, false)
-	require.NoError(t, err)
-	doc := mustParseBootstrap(t, got)
-
-	for _, host := range []string{"share.example.com", "api.example.com"} {
-		for _, f := range injectorFilters(httpFiltersForHost(t, doc, host)) {
-			assert.Equal(t,
-				"type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector",
-				f["typed_config"].(map[string]any)["@type"],
-				"no rival claims this header on %s, so nothing is skipped", host)
-		}
-	}
-}
-
-func TestRivalsOf_CountsOnlyOverlappingScopesOnTheSameHeader(t *testing.T) {
-	calendar := scopedCredential("conn-cal", "platform-conn-cal", "Authorization", "www.googleapis.com", "/calendar/*")
-	drive := scopedCredential("conn-drive", "platform-conn-drive", "Authorization", "www.googleapis.com", "/drive/*")
-	upload := scopedCredential("conn-drive", "platform-conn-drive", "Authorization", "www.googleapis.com", "/upload/drive/*")
-	wholeHost := connectionCredential("conn-all", "platform-conn-all", "Authorization", "www.googleapis.com")
-	otherHeader := scopedCredential("conn-key", "platform-conn-key", "X-Api-Key", "www.googleapis.com", "/calendar/*")
-	c := connectionChain("www.googleapis.com", calendar, drive, upload, wholeHost, otherHeader)
-
-	assert.Equal(t, []string{"conn-all"}, c.RivalsOf(calendar),
-		"Drive's paths never overlap Calendar's, so only the whole-host credential competes for its header")
-	assert.Equal(t, []string{"conn-all"}, c.RivalsOf(drive))
-	assert.Equal(t, []string{"conn-cal", "conn-drive"}, c.RivalsOf(wholeHost),
-		"a whole-host credential overlaps every scoped one on its header")
-	assert.Empty(t, c.RivalsOf(otherHeader), "a different header is never contested")
-}
-
-func TestRenderEnvoyBootstrap_InjectorsOnDisjointScopesStayPlain(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		connectionChain("www.googleapis.com",
-			scopedCredential("conn-cal", "platform-conn-cal", "Authorization", "www.googleapis.com", "/calendar/*"),
-			scopedCredential("conn-drive", "platform-conn-drive", "Authorization", "www.googleapis.com", "/drive/*"),
-		),
-	}, false)
-	require.NoError(t, err)
-
-	injectors := injectorFilters(httpFiltersForHost(t, mustParseBootstrap(t, got), "www.googleapis.com"))
-	require.Len(t, injectors, 2)
-	for _, f := range injectors {
-		assert.Equal(t,
-			"type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector",
-			f["typed_config"].(map[string]any)["@type"],
-			"a Drive request carrying Calendar's placeholder must still leave with the Drive credential")
-	}
-}
-
-func TestLuaConnectionAddressScript_RefusesUnaddressedContestedScopesItself(t *testing.T) {
-	c := connectionChain("www.googleapis.com",
-		scopedCredential("conn-a", "platform-conn-a", "Authorization", "www.googleapis.com", "/gmail/*"),
-		scopedCredential("conn-b", "platform-conn-b", "Authorization", "www.googleapis.com", "/gmail/*"),
-		scopedCredential("conn-cal", "platform-conn-cal", "Authorization", "www.googleapis.com", "/calendar/*"),
-	)
-
-	script := luaConnectionAddressScript(c)
-	assert.Contains(t, script, `{scope = "/gmail/", body = "More than one connection`)
-	assert.NotContains(t, script, `scope = "/calendar/"`,
-		"a scope nobody contests is never refused")
-	assert.Contains(t, script, `local PATH_SEGMENT = "__platform_conn"`)
-}
-
 func TestRenderEnvoyBootstrap_UnlabelledChainReadsNoAddress(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-cred-legacy", "api.example.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-cred-legacy", "api.example.com"))
 	assert.NotContains(t, got, "connection_address")
 }
 
@@ -492,18 +293,11 @@ func TestLuaConnectionAddressScript_ListsEveryClaimedHeaderAndParam(t *testing.T
 		legacy,
 	)
 
-	script := luaConnectionAddressScript(c)
+	script := luaConnectionAddressParams(c) + luaConnectionAddressBody
 	assert.Contains(t, script, `local HEADERS = {"authorization", "x-bobshell-cred"}`)
 	assert.Contains(t, script, `local PARAMS = {"key"}`)
 	assert.NotContains(t, script, "x-legacy",
 		"a credential no connection owns has no address to read")
-}
-
-func requiringAddress(chains ...envoyHostChain) []envoyHostChain {
-	for i := range chains {
-		chains[i].RequireAddress = true
-	}
-	return chains
 }
 
 func assertInjectsOnlyWhenAddressed(t *testing.T, filter map[string]any, connectionID string) {
@@ -522,12 +316,11 @@ func assertInjectsOnlyWhenAddressed(t *testing.T, filter map[string]any, connect
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressGatesASingleConnection(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, requiringAddress(
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("api.anthropic.com",
 			connectionCredential("conn-one", "platform-conn-one", "Authorization", "api.anthropic.com"),
 		),
-	), false)
-	require.NoError(t, err)
+	)
 
 	injectors := injectorFilters(httpFiltersForHost(t, mustParseBootstrap(t, got), "api.anthropic.com"))
 	require.Len(t, injectors, 1)
@@ -538,30 +331,27 @@ func TestRenderEnvoyBootstrap_RequireAddressGatesASingleConnection(t *testing.T)
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressGatesRivalsByTheirOwnAddress(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, requiringAddress(
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("api.github.com",
 			connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "api.github.com"),
 			connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "api.github.com"),
 		),
-	), false)
-	require.NoError(t, err)
+	)
 	doc := mustParseBootstrap(t, got)
 
 	injectors := injectorFilters(httpFiltersForHost(t, doc, "api.github.com"))
 	require.Len(t, injectors, 2)
 	assertInjectsOnlyWhenAddressed(t, injectors[0], "conn-aaa")
 	assertInjectsOnlyWhenAddressed(t, injectors[1], "conn-bbb")
-	assert.Contains(t, got, "local CONTESTED = {}",
-		"every rival skips a request naming no connection, so the address step refuses nothing")
 }
 
 func TestBuildChainForwardRoutes_RequireAddressSendsTheUnaddressedPathUpstream(t *testing.T) {
-	chains := requiringAddress(connectionChain("github.com",
+	chain := connectionChain("github.com",
 		connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "github.com"),
 		connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "github.com"),
-	))
+	)
 
-	routes := buildChainForwardRoutes(chains[0])
+	routes := buildChainForwardRoutes(chain)
 	catchAll := routes[len(routes)-1].(ev)
 	assert.Equal(t, "/", catchAll["match"].(ev)["prefix"])
 	assert.NotContains(t, catchAll, "direct_response",
@@ -571,30 +361,25 @@ func TestBuildChainForwardRoutes_RequireAddressSendsTheUnaddressedPathUpstream(t
 		"the injectors skip it by their own gate, so the route switches nothing off")
 
 	perFilter := routeAddressedTo(t, routes, "/", "conn-aaa")["typed_per_filter_config"].(ev)
-	assert.Contains(t, perFilter, chains[0].Credentials[1].FilterName(),
+	assert.Contains(t, perFilter, chain.Credentials[1].FilterName(),
 		"naming one account still keeps the other's credential off")
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressRefusesNoContestedPathScope(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, requiringAddress(
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("www.googleapis.com",
 			scopedCredential("conn-a", "platform-conn-a", "Authorization", "www.googleapis.com", "/gmail/*"),
 			scopedCredential("conn-b", "platform-conn-b", "Authorization", "www.googleapis.com", "/gmail/*"),
 		),
-	), false)
-	require.NoError(t, err)
+	)
 
 	assert.NotContains(t, got, "More than one connection")
-	assert.Contains(t, got, "local CONTESTED = {}")
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressGatesTheQueryParamStep(t *testing.T) {
 	cred := connectionCredential("conn-q", "platform-conn-q", "X-Key", "api.example.com")
 	cred.QueryParamName = "key"
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, requiringAddress(
-		connectionChain("api.example.com", cred),
-	), false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, connectionChain("api.example.com", cred))
 
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "api.example.com")
 	var queryStep map[string]any
@@ -608,10 +393,7 @@ func TestRenderEnvoyBootstrap_RequireAddressGatesTheQueryParamStep(t *testing.T)
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressLeavesCredentialsWithoutAConnectionPlain(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, requiringAddress(
-		credentialedChain("platform-conn-github", "api.github.com"),
-	), false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 
 	for _, f := range injectorFilters(httpFiltersForHost(t, mustParseBootstrap(t, got), "api.github.com")) {
 		assert.Equal(t,
@@ -621,31 +403,23 @@ func TestRenderEnvoyBootstrap_RequireAddressLeavesCredentialsWithoutAConnectionP
 	}
 }
 
-func TestEnvoyGatewayRev_RollsTheGatewayWhenRequireAddressToggles(t *testing.T) {
-	assert.Equal(t, envoySecretsRev(nil, nil), envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}),
-		"an agent that leaves the flag off keeps today's revision")
-	assert.NotEqual(t, envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{}), envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoices{RequireAddress: true}))
-}
-
-func TestBuildEnvoyBootstrapConfigMap_RequireAddressReachesEveryChain(t *testing.T) {
+// TEST_SCENARIO: an Agent may carry no address setting at all — an Agent created before the setting existed, or one whose kit turned it off — and its gateway must still add a Connection's credential only to a request that names that Connection. The spec's own field still tells the guest what to show, but the gateway renders the same either way.
+func TestEveryAgentsGatewayRendersTheAddressGate(t *testing.T) {
 	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
 	secret := ownerSecret("platform-conn-anthropic", "connection", "conn-anthropic")
 	delete(secret.Annotations, envoyHostPatternAnn)
 	secret.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.anthropic.com","headerName":"Authorization"}]`
 	secret = withHostSDS(secret, "api.anthropic.com")
 
-	off, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoices{})
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoicesOf(&apiv1.AgentSpec{}))
 	require.NoError(t, err)
-	on, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoices{RequireAddress: true})
-	require.NoError(t, err)
-	assert.NotContains(t, off.Data["envoy.yaml"], "matcher_list")
-	assert.Contains(t, on.Data["envoy.yaml"], "matcher_list")
+	assert.Contains(t, cm.Data["envoy.yaml"], "matcher_list", "the injector is gated on the address even when the Agent leaves the setting off")
 }
 
 func TestLuaConnectionAddressScript_ReadsAnAddressBehindAVendorPrefix(t *testing.T) {
-	script := luaConnectionAddressScript(connectionChain("api.modal.com",
+	script := luaConnectionAddressParams(connectionChain("api.modal.com",
 		connectionCredential("conn-modal", "platform-conn-modal", "x-modal-token-secret", "api.modal.com"),
-	))
+	)) + luaConnectionAddressBody
 	assert.Contains(t, script, `local vendor = string.match(value, "^(%l+%-)")`,
 		"a client that insists on a key prefix (as-, sk-) still names its connection: as-platform:conn:<id>")
 	assert.Contains(t, script, `#vendor <= 9`)
@@ -668,25 +442,10 @@ func signingChain(host string, signers ...envoySigner) envoyHostChain {
 	return c
 }
 
-// TEST_SCENARIO: An Agent that does not require addresses still must not have the platform's own presigned artifact links, or any foreign request on the endpoint, re-signed with a user's keys. Both signing steps gate on the Connection's address whatever the Agent setting says.
-func TestRenderEnvoyBootstrap_SigningStepsGateOnTheAddressEvenWhenNotRequired(t *testing.T) {
-	signer := signingConnection("conn-cos", "platform-conn-cos")
-	chain := signingChain("s3.example.cloud", signer)
-	require.False(t, chain.RequireAddress)
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{chain}, false)
-	require.NoError(t, err)
-
-	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
-	assertInjectsOnlyWhenAddressed(t, signingFilter(t, filters, signer.GuardFilterName()), "conn-cos")
-	assertInjectsOnlyWhenAddressed(t, signingFilter(t, filters, signer.FilterName()), "conn-cos")
-	assert.Contains(t, got, `local HEADERS = {"authorization"}`,
-		"the address step reads the key ID out of the Authorization header")
-}
-
 func TestLuaConnectionAddressScript_ReadsAnAddressFromASigV4Credential(t *testing.T) {
-	script := luaConnectionAddressScript(signingChain("s3.example.cloud",
+	script := luaConnectionAddressParams(signingChain("s3.example.cloud",
 		signingConnection("conn-cos", "platform-conn-cos"),
-	))
+	)) + luaConnectionAddressBody
 	assert.Contains(t, script, `string.match(value, "^AWS4%-HMAC%-SHA256%s+.-Credential=([^/,%s]+)/")`,
 		"the access key ID in Credential=<key>/<date>/<region>/<service>/aws4_request is the placeholder")
 	assert.Contains(t, script, `local HEADERS = {"authorization"}`)
@@ -698,7 +457,6 @@ func TestBuildChainForwardRoutes_TwoSigningConnectionsOnOneHostAreNotRivals(t *t
 		signingConnection("conn-bbb", "platform-conn-bbb"),
 	)
 
-	assert.False(t, c.ContestedAt("/"), "signers only ever act on requests naming them, so nothing is ambiguous")
 	routes := buildChainForwardRoutes(c)
 	assert.Equal(t, []string{
 		"/__platform_conn/conn-aaa/", "/__platform_conn/conn-bbb/",
@@ -714,15 +472,11 @@ func TestBuildChainForwardRoutes_TwoSigningConnectionsOnOneHostAreNotRivals(t *t
 func TestRenderEnvoyBootstrap_TwoSigningConnectionsOnOneHostRenderDistinctSteps(t *testing.T) {
 	a := signingConnection("conn-aaa", "platform-conn-aaa")
 	b := signingConnection("conn-bbb", "platform-conn-bbb")
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		signingChain("s3.example.cloud", a, b),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, signingChain("s3.example.cloud", a, b))
 
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
 	assertInjectsOnlyWhenAddressed(t, signingFilter(t, filters, a.FilterName()), "conn-aaa")
 	assertInjectsOnlyWhenAddressed(t, signingFilter(t, filters, b.FilterName()), "conn-bbb")
-	assert.Contains(t, got, "local CONTESTED = {}", "no contested scope, so the address step refuses nothing")
 }
 
 func guardScriptOf(t *testing.T, filters []map[string]any, signer envoySigner) string {
@@ -737,8 +491,7 @@ func TestRenderEnvoyBootstrap_EachSignerIsBoundedByItsOwnConnectionsScopes(t *te
 	scratch.PathPatterns = []string{"/scratch", "/scratch?*", "/scratch/*"}
 	wide := signingConnection("conn-wide", "platform-conn-wide")
 	chain := signingChain("s3.example.cloud", scratch, wide)
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{chain}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chain)
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
 
 	scratchScript := guardScriptOf(t, filters, scratch)
@@ -755,13 +508,34 @@ func TestRenderEnvoyBootstrap_EachSignerIsBoundedByItsOwnConnectionsScopes(t *te
 	assert.Equal(t, []string{"/"}, chain.ScopesOf("conn-scratch"), "the bound lives in the guard, not in the routes")
 }
 
+// TEST_SCENARIO: a Connection limited to one bucket reads its source from that bucket, but an S3 copy reads another: the request's path names the destination only. So the guard of a bucket-scoped Connection refuses a request that carries a copy source, and a Connection with no bucket keeps signing the whole host, copies included.
+func TestRenderEnvoyBootstrap_ABucketScopedSignerRefusesAServerSideCopy(t *testing.T) {
+	scoped := signingConnection("conn-scratch", "platform-conn-scratch")
+	scoped.PathPatterns = []string{"/scratch", "/scratch?*", "/scratch/*"}
+	wide := signingConnection("conn-wide", "platform-conn-wide")
+	chain := signingChain("s3.example.cloud", scoped, wide)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chain)
+	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
+
+	scopedScript := guardScriptOf(t, filters, scoped)
+	assert.Contains(t, scopedScript, `local COPY_SOURCE = "x-amz-copy-source"`)
+	assert.Contains(t, scopedScript, "The storage connection conn-scratch is limited to /scratch, /scratch?*, /scratch/* on s3.example.cloud")
+	assert.Contains(t, scopedScript, `  if COPY_BODY ~= "" and h:get(COPY_SOURCE) ~= nil then
+    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, COPY_BODY)
+    return
+  end`)
+	assert.Less(t, strings.Index(scopedScript, "h:get(COPY_SOURCE)"), strings.Index(scopedScript, `h:get("x-amz-content-sha256")`),
+		"a copy is refused before the body's shape is looked at")
+
+	wideScript := guardScriptOf(t, filters, wide)
+	assert.Contains(t, wideScript, `local COPY_BODY = ""`, "no bucket, so a copy is signed like any other request on the host")
+}
+
 func TestBuildChainForwardRoutes_SignerBesideAHeaderInjectorLeavesTheInjectorPlain(t *testing.T) {
 	injector := connectionCredential("conn-key", "platform-conn-key", "Authorization", "s3.example.cloud")
 	c := connectionChain("s3.example.cloud", injector)
 	c.Signers = []envoySigner{signingConnection("conn-cos", "platform-conn-cos")}
 
-	assert.Empty(t, c.RivalsOf(injector), "a signer never claims the header, so the injector has no rival")
-	assert.False(t, c.ContestedAt("/"))
 	routes := buildChainForwardRoutes(c)
 	catchAll := routes[len(routes)-1].(ev)
 	assert.NotContains(t, catchAll, "direct_response")
@@ -847,8 +621,7 @@ func TestRenderEnvoyBootstrap_MatchSpecifiersPassEnvoyValidation(t *testing.T) {
 		connectionCredential("conn-bob", "platform-conn-bob", "Authorization", "bob.example.com"))
 	bob.PathRewrites = []envoyPathRewrite{{Prefix: "/inference/v1/", Replacement: "/v1/"}}
 
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{exact, trailing, bob}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, exact, trailing, bob)
 	specs := pathSpecifiers(mustParseBootstrap(t, got), map[string][]string{})
 
 	segmentPrefix := regexp.MustCompile(`^[^?#]+[^?#/]$`)
@@ -932,8 +705,7 @@ func TestRenderEnvoyBootstrap_PathScopedChainNormalizesPaths(t *testing.T) {
 		{name: "the deployment CurveBender's scoped chain", chain: scoped, fields: true},
 		{name: "a host-wide chain", chain: unscoped, fields: false},
 	} {
-		got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{tc.chain}, false)
-		require.NoError(t, err)
+		got := renderBootstrap(t, "inst-1", bootstrapTestCfg, tc.chain)
 		chain := filterChainNamed(t, mustParseBootstrap(t, got), "terminate_"+tc.chain.ChainID)
 		require.NotNil(t, chain)
 		hcm := chain["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
@@ -992,17 +764,6 @@ func TestBuildChainForwardRoutes_DotSegmentsCannotReachAManagementRouteKeyed(t *
 	assert.False(t, accepted)
 }
 
-func TestContestedAt_HeaderNamesIgnoreCase(t *testing.T) {
-	chains := connectionChain("github.com",
-		connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "github.com"),
-		connectionCredential("conn-bbb", "platform-conn-bbb", "authorization", "github.com"),
-	)
-
-	assert.True(t, chains.ContestedAt("/"), "two spellings of one header name land in one header")
-	assert.True(t, chains.RefusesUnaddressedAt("/"))
-	assert.False(t, requiringAddress(chains)[0].RefusesUnaddressedAt("/"))
-}
-
 /* UNIT_BOUNDARY_DESCRIPTION: a peer Connection on the install's own host whose Secret names another upstream port and another upstream CA must not move the chain that carries the install's key: the DAM credential's own address decides, so the key only ever goes where the install published it. */
 func TestChainsFromSecrets_DamChainKeepsItsOwnAddress(t *testing.T) {
 	dam := ownerSecret("platform-conn-dam", "connection", "conn-dam")
@@ -1034,8 +795,7 @@ func TestRenderEnvoyBootstrap_DamChainPinsTheApiServerService(t *testing.T) {
 	dam.Annotations[envoyInjectionHostsAnn] = fmt.Sprintf(`[{"host":%q,"pathPattern":"/api/","headerName":"Authorization"}]`, host)
 	dam = withHostSDS(dam, host)
 
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{dam}, nil), false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{dam}, nil)...)
 	doc := mustParseBootstrap(t, got)
 
 	clusters := staticClusters(t, doc)
@@ -1097,11 +857,8 @@ func TestChainsFromSecrets_APeerOnTheInstallsServiceIsDropped(t *testing.T) {
 
 func staticClusters(t *testing.T, doc map[string]any) []map[string]any {
 	t.Helper()
-	sr, _ := doc["static_resources"].(map[string]any)
-	raw, _ := sr["clusters"].([]any)
-	out := make([]map[string]any, 0, len(raw))
-	for _, c := range raw {
-		m, _ := c.(map[string]any)
+	var out []map[string]any
+	for _, m := range bootstrapClusters(t, doc) {
 		if name, _ := m["name"].(string); strings.HasPrefix(name, "upstream_") {
 			out = append(out, m)
 		}
@@ -1109,53 +866,17 @@ func staticClusters(t *testing.T, doc map[string]any) []map[string]any {
 	return out
 }
 
+func pinnedClusterSocketAddr(cluster map[string]any) map[string]any {
+	endpoints := cluster["load_assignment"].(map[string]any)["endpoints"].([]any)
+	return endpoints[0].(map[string]any)["lb_endpoints"].([]any)[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)
+}
+
 func pinnedClusterHost(t *testing.T, cluster map[string]any) string {
 	t.Helper()
-	endpoints := cluster["load_assignment"].(map[string]any)["endpoints"].([]any)
-	return endpoints[0].(map[string]any)["lb_endpoints"].([]any)[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)["address"].(string)
+	return pinnedClusterSocketAddr(cluster)["address"].(string)
 }
 
 func pinnedClusterPort(t *testing.T, cluster map[string]any) int {
 	t.Helper()
-	endpoints := cluster["load_assignment"].(map[string]any)["endpoints"].([]any)
-	port := endpoints[0].(map[string]any)["lb_endpoints"].([]any)[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)["port_value"]
-	return int(port.(float64))
-}
-
-func vhostHeadersRemoved(t *testing.T, doc map[string]any, host string) []any {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		hcm := fc["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
-		vhost := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)[0].(map[string]any)
-		raw, _ := vhost["request_headers_to_remove"].([]any)
-		return raw
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
-}
-
-func chainRoutesForHost(t *testing.T, doc map[string]any, host string) []map[string]any {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		hcm := fc["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
-		hosts := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)
-		raw := hosts[0].(map[string]any)["routes"].([]any)
-		out := make([]map[string]any, 0, len(raw))
-		for _, r := range raw {
-			out = append(out, r.(map[string]any))
-		}
-		return out
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
+	return int(pinnedClusterSocketAddr(cluster)["port_value"].(float64))
 }

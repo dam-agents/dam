@@ -22,9 +22,8 @@ brand:
   # string drops that sentence.
   vendor: "IBM Research"
   # Name of each person's assistant — the ordinary agent the platform gives
-  # them, once, when the `dambledore` feature is on for them. It follows
-  # `featureDefault` unless `features.dambledore` names it. The name is the
-  # greeting's and the app's to show; a person may rename the agent.
+  # them, once. The name is the greeting's and the app's to show; a person may
+  # rename the agent.
   assistantName: Dammy
   # What `name` stands for. The sign-in page's heading starts on the first
   # meaning, rolls through three others picked at random, then comes back to
@@ -90,13 +89,21 @@ links:
   # use to ask for the Slack app in a workspace that does not have it yet.
   # Complete URL. Empty string hides that line; there is no bundled default.
   slackInstallRequest: ""
+  # The community channel "Ask the community" in the sidebar's Help menu
+  # opens. Complete URL. Empty string falls back to
+  # `keycloak.login.community.url`, so the app and the sign-in page name the
+  # same channel; both empty hides the entry.
+  community: ""
 
-# -- Experimental features, one mode each: `experimental` leaves the per-user
-# switch in the hidden settings tab; `on` or `off` hides the switch and decides
-# for every user, whatever they stored. A feature `features` does not name
-# takes `featureDefault`, so an install that sets it `off` also keeps features
-# added by later releases off until it names them.
-featureDefault: experimental
+# -- Experimental features, one mode each: `user` leaves each user their own
+# switch under Settings › Experimental features; `on` or `off` hides the switch
+# and decides for every user, whatever they stored. A feature `features` does
+# not name takes `featureDefault`, so an install that sets it `off` also keeps
+# experimental features added by later releases off until it names them.
+# `experimental` is the old name of `user` and still read. Internal features
+# take no mode: each user's own switch decides them, and naming one here fails
+# the install.
+featureDefault: user
 features: {}
 
 # -- Base domain for the app. UI and API share this host; the ingress
@@ -326,6 +333,14 @@ virtualization:
       tag: ""
       digest: "" # @ci-pin vm-runner-image-digest
       pullPolicy: IfNotPresent
+    # The digests of the release manifest the pod's loader checks a staged
+    # release against before it runs any of it, one per architecture the image
+    # is published for: a manifest names that architecture's bytes, so the
+    # loader takes the one its node's stager staged. A published chart pins
+    # them from the same image as `image.digest`; a chart rendered from git
+    # pins neither, and a release the controller names no digest for runs
+    # unverified, as it did before the manifest existed.
+    releaseDigest: [] # @ci-pin vm-runner-release-digest
     # KVM arrives as a device-plugin resource, which is the only way the
     # runner gets it — it is never a privileged pod. Empty = KubeVirt's
     # (`devices.kubevirt.io/kvm`, present on every node virt-handler runs on).
@@ -586,6 +601,18 @@ virtualization:
     # pool cannot be read. It is the install's figure, not the Agent's: no agent
     # has a size of its own, and a runner pod's machines are half the pool.
     machineMemoryMiB: 2048
+    # How long after an owner's last agent activity, with every agent of that
+    # owner asleep and every machine stopped, their runner pod is scaled to
+    # zero. A runner with no machine running holds a pod slot, its requests
+    # and its reserve on a node for nothing. Its claim (every agent's home),
+    # its credentials and its Service stay. The next wake, schedule fire, new
+    # agent or agent delete scales the pod up again; that cold wake costs the
+    # pod's start, a few seconds, plus the images the node it lands on has not
+    # cached. The controller prefers the node the runner last ran on, and
+    # sizes the new pod for the machines it is about to host, so the first
+    # machine waits for no resize. `0` keeps every runner pod up for as long
+    # as its owner exists.
+    idleScaleDown: 48h
   # One gateway pod per owner serves every Agent of that owner, each on
   # ports of its own behind the agent's own gateway Service, so a wake starts
   # no gateway pod. Off: each Agent keeps a gateway pod of its own, which
@@ -661,7 +688,10 @@ virtualization:
   # else the node runs, so a share of it would let the images eat space that
   # is not theirs. Keep it well under the disk it sits on. A fetch never
   # unpacks more than its image is taken to need, and the directory is closed
-  # to every host uid but root.
+  # to every host uid but root. Trees that running machines hold are never
+  # evicted, so the cache can pass `budget`, but never its ceiling of half
+  # again the budget: a fetch is admitted only if what the cache holds, the
+  # fetches under way and the new tree together stay under it.
   #
   # The service also preloads every enabled `harnessTemplates` image at
   # deploy time and every `preloadInterval` after, and pins them against
@@ -671,7 +701,10 @@ virtualization:
   # the install default can read it; one only a per-template Secret reads is
   # fetched when a machine first needs it. Size `budget` to hold the preloaded
   # set with room to spare: pins are never evicted, so a budget below their
-  # total leaves the cache permanently over it and saying so in its log.
+  # total leaves the cache permanently over it and saying so in its log. An
+  # image whose size cannot be read may take half of it: one that unpacks past
+  # that half is refused as an image the cache cannot serve, and one that
+  # unpacks past a cap the room left cut it to is refused as out of capacity.
   imageCache:
     # The root the node image caches live under: on every node a runner runs
     # on, the chart keeps this install's cache in its own subdirectory of it,
@@ -683,17 +716,20 @@ virtualization:
     # `runner.releaseHostPath`'s per-install subdirectory, which the release
     # stager prunes.
     hostPath: ""
-    # The directory a previous release served, kept alive while the runners
-    # that release gave their mounts are still rolling out: the rollout waits
-    # out a busy owner's turn (`runner.rollout.idleWait`, a day by default), and
-    # until it reaches a runner, that runner dials the socket in the old
-    # directory. Setting this runs a second cache service over that directory,
-    # which preloads nothing; remove it once every runner has rolled. It has to
-    # be the whole host directory the previous release served, and to hold this
-    # install's new cache directory neither directly nor from above — so the
-    # new root is normally a sibling of it, not the same one.
-    legacyPath: ""
     budget: 20Gi
+    # The share of the cache directory's filesystem, in percent, that a fetch
+    # must leave free, counting the fetches under way. The kubelet evicts pods
+    # once that filesystem's free space falls under its hard-eviction
+    # threshold, and evicting them frees nothing the cache wrote, so keep this
+    # above the node's `nodefs.available`, and above `imagefs.available` when
+    # container images share the disk (as on OpenShift, where both live on
+    # /var and imagefs evicts at 15%). The five points over that cover what
+    # else grows while a fetch runs: pod logs, image pulls, and the blocks a
+    # tree takes beyond the bytes it streamed. A fetch that would end inside
+    # it is refused as out of capacity, and so is one made while fewer than
+    # this share of the filesystem's inodes are free, so keep it above the
+    # kubelet's `nodefs.inodesFree` too.
+    minFreePercent: 20
     preloadInterval: 5m
     # How the service resolves the registries it fetches from. `ClusterFirst`
     # puts every lookup through the cluster DNS pods, which its egress policy
@@ -740,17 +776,25 @@ virtualization:
       limits:
         memory: 1Gi
 
-# -- Target namespace for agent workloads (agents, templates, runs)
+# -- Target namespace for agent workloads (agents, templates, runs). It must
+# differ from the release namespace: the api-server reaches Secrets across it,
+# and the release namespace holds the bundled stores' passwords. A render that
+# sets them the same fails.
 agentNamespace: platform-agents
 
-# -- Whether to create the agent namespace (disable if it already exists or is managed externally)
+# -- Whether to create the agent namespace (disable if it already exists or is managed externally).
+# The chart keeps the namespace on uninstall, and when this turns off, because it holds every
+# owner's runner claims (their Machine Disks). Each Agent's gateway keeps running in it too:
+# after an uninstall, `kubectl -n <agentNamespace> delete statefulsets,deployments --all` stops
+# them, and deleting the namespace removes the disks as well. Turn this off only on a release
+# that already carries the keep policy, or that upgrade still deletes the namespace.
 createAgentNamespace: true
 
 # -- OpenShift-specific knobs. No-op on vanilla Kubernetes.
 openshift:
   # true = this cluster is OpenShift. The chart renders no SCC of its own, so
-  # this tells the chart to require the built-in SCCs `virtualization.runner.scc`
-  # and `virtualization.imageCache.scc` name (both mount hostPaths no
+  # this tells the chart to require the built-in SCC `virtualization.runner.scc`
+  # names (the runner and the node image cache both mount hostPaths no
   # restrictive SCC admits) and to run the node image cache as spc_t, so it can
   # label the directory it serves.
   enabled: false
@@ -763,7 +807,11 @@ postgres:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/postgresql:18
+  # Tag and digest: Red Hat rebuilds an HI tag almost daily, and a node runs the
+  # build it pulled first until the reference changes. `mise run
+  # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
+  # issue says when it is due.
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -787,8 +835,8 @@ postgres:
   # The role/database layout is applied by the idempotent SQL in
   # `postgres.yaml` (ConfigMap key `01-roles.sql`), run both on first PGDATA
   # init and by the post-install/post-upgrade migration Job
-  # (`postgres-migrate-roles.yaml`); the latter converges an existing
-  # single-superuser cluster with no manual SQL.
+  # (`postgres-migrate-roles.yaml`); the latter converges roles and grants on
+  # an existing cluster with no manual SQL.
   apiserverUser: platform_apiserver
   apiserverPassword: null
   keycloakUser: platform_keycloak
@@ -892,7 +940,8 @@ redis:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: registry.access.redhat.com/hi/valkey:9.0
+  # Tag and digest, like postgres.image.
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -915,7 +964,7 @@ seaweedfs:
   # (merged over commonAnnotations / commonPodAnnotations).
   annotations: {}
   podAnnotations: {}
-  image: mirror.gcr.io/chrislusf/seaweedfs:4.53
+  image: mirror.gcr.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
   # -- S3 identity of the api-server. Secret key auto-generated on first
   # install if null, persisted across upgrades in a Secret.
   accessKeyId: platform
@@ -933,9 +982,10 @@ seaweedfs:
       cpu: 500m
       memory: 1Gi
 
-# Alert rules for operators on the users' VM pools and on what the cluster
-# holds for them. Needs clickstack.enabled: the platform collector exports the
-# pool series in Prometheus form on port 9464, and a ServiceMonitor and a
+# Alert rules for operators on the users' VM pools, on what the cluster holds
+# for them, and on the telemetry store and its collector. Needs
+# clickstack.enabled: the platform collector exports the pool series and its
+# own delivery counts in Prometheus form on port 9464, and a ServiceMonitor and a
 # PrometheusRule render when the cluster serves monitoring.coreos.com/v1
 # (prometheus-operator, OpenShift user-workload monitoring); without that API
 # nothing renders. No series names a user; the alerts point at the Warning
@@ -951,15 +1001,18 @@ monitoring:
     critical: 0.9
     # Share of scheduler periods the runner's CPU limit throttled.
     throttled: 0.2
-    # The users' pools against what the nodes (memory) or the storage driver
-    # (storage) hold.
+    # The users' runner memory limits against the memory the nodes that can
+    # run a runner hold.
     overcommit: 1.5
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
 # operator charts installed out-of-band first (the cluster:install task). See docs/architecture/observability.md.
-# Keys other than `enabled`/`collector` are forwarded to the clickstack subchart.
+# Keys other than `enabled`/`operatorNamespace`/`collector` are forwarded to the clickstack subchart.
 clickstack:
   enabled: false
+  # Where the ClickHouse and MongoDB operators run (the cluster:install task's
+  # namespace). The stores' NetworkPolicy admits it beside the release namespace.
+  operatorNamespace: clickstack-operators
 
   # Our own OTLP collector (replaces the subchart's OpAMP/token-gated one): static config,
   # no auth, gated by the AuthorizationPolicy in templates/clickstack/.
@@ -968,14 +1021,20 @@ clickstack:
     podAnnotations: {}
     # Mirror of otel/opentelemetry-collector-contrib. Registered in
     # .mise/tasks/image/mirror, which CI runs on every main push.
-    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0
+    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
     # Retention for the otel_* tables, matching the ClickStack bundled collector's
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
     ttl: 720h
+    # Cap of each ClickHouse exporter queue, in encoded bytes, counting data in
+    # flight and being retried. There is one queue per signal (logs, traces,
+    # metrics), and the heap copy is larger than the encoded size. Past it the
+    # exporter drops new data instead of holding it. Three queues must stay well
+    # under the memory_limiter's soft limit, 55% of resources.limits.memory.
+    sendingQueueBytes: 67108864
     # The memory_limiter processor refuses OTLP ingest above its soft limit,
     # which upstream defines as limit_percentage minus spike_limit_percentage
-    # of this limit — 55% with the values in templates/clickstack/collector.yaml.
+    # of this limit — 55% with the values in templates/clickstack/collector-config.yaml.
     # At 512Mi that put refusal at 281Mi with the collector idling at 387Mi,
     # which is how it accumulated 99 SIGKILLs. At 1Gi the soft limit is 563Mi.
     resources:
@@ -990,18 +1049,42 @@ clickstack:
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
   # are registered in .mise/tasks/image/mirror, which CI runs on every main push
   # — bump a tag here and add the matching line there.
-  # Production must override clickstack.hyperdx.secrets.* (placeholders by default).
+  # Production must override clickstack.clickstack.secrets.* (placeholders by
+  # default); the chart still honors the hyperdx key it replaced.
 
   otel-collector:
     enabled: false # we run our own collector (above)
 
-  hyperdx:
+  clickstack:
     deployment:
       image:
         repository: quay.io/dam-agents/hyperdx
-        tag: "2.43.1"
+        # A plain tag: the subchart reads this field as the app's version, not
+        # only as an image reference, and its check-alerts CronJob refuses a
+        # digest with it.
+        tag: "2.47.0"
       waitForMongodb:
-        image: "quay.io/dam-agents/busybox:1.38.0"
+        image: "quay.io/dam-agents/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e"
+
+  mongodb:
+    spec:
+      # Overrides the subchart's default (5.0.32), so the server version is a
+      # pin of ours. The operator runs quay.io/mongodb/mongodb-community-server:
+      # <version>-ubi8, and its agent line must still run this major: see
+      # community.agent.version in .mise/tasks/cluster/install. A major
+      # upgrade goes one major at a time, featureCompatibilityVersion between.
+      # Exception to the 7-day floor: 5.0.35 (2026-12-02) clears the 2
+      # critical and 114 of the 120 high findings of 5.0.32. Drop this note
+      # on 2026-12-09.
+      version: "5.0.35"
+      # The release namespace holds a Service per agent, and a pod with
+      # service links on gets ~7 env vars for each. The operator merges this
+      # over the StatefulSet it renders.
+      statefulSet:
+        spec:
+          template:
+            spec:
+              enableServiceLinks: false
 
   clickhouse:
     # Without an explicit image the operator injects its built-in default
@@ -1012,17 +1095,27 @@ clickstack:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.36.3-alpine"
+            tag: "26.8.37.168-alpine@sha256:21d7d5fb6e3e6b8307f5b6af6331884faf2d867b2a66251f9eb2bea03beddc68"
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.36.3-alpine"
+            tag: "26.8.37.168-alpine@sha256:1ce2d087a317a6e17369d2e358d496c04ba34cdf9f60593a85031218e98b60ff"
         dataVolumeClaimSpec:
           resources:
             requests:
               storage: 20Gi
+        settings:
+          # The all-grants `default` user's password, from the Secret in
+          # templates/clickstack/clickhouse-default-user.yaml. Plaintext type, so
+          # the operator also writes it into the pod's clickhouse-client config
+          # and `kubectl exec … clickhouse-client` still logs in.
+          defaultUserPassword:
+            passwordType: password
+            secret:
+              name: '{{ include "clickstack.clickhouse.fullname" . }}-default-user'
+              key: password
 
 # -- Keycloak (OIDC identity provider)
 keycloak:
@@ -1043,10 +1136,11 @@ keycloak:
     tag: "" # @ci-pin keycloak-image-tag
     pullPolicy: IfNotPresent
   # Named by the tool release and the Keycloak line it supports, not by the
-  # mutable latest-26.5.5 it duplicates byte for byte: the newest tag adorsys
-  # publishes, frozen since 2026-05-22, so its 644 base-OS findings wait on an
-  # upstream rebuild.
-  configCliImage: quay.io/adorsys/keycloak-config-cli:6.5.1-26.5.5
+  # mutable latest-26.8.1 it duplicates byte for byte. Exception to the 7-day
+  # floor: 6.6.0 (2026-11-24 14:43 UTC) clears 58 high and critical findings
+  # of the 6.5.1 build (CVE-2026-109518, CVE-2026-111497, CVE-2026-111943,
+  # among others). Drop this note on 2026-12-02.
+  configCliImage: quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1
   port: 8080
 
   # -- Additional Keycloak server features. The chart always enables a required
@@ -1279,6 +1373,19 @@ ingress:
   #     - secretName: platform-tls
   #       hosts: ["app.example.com", "api.example.com", "auth.example.com", "share.example.com", "content.example.com"]
 
+# -- Connection setup
+connections:
+  outbound:
+    # -- Reach an address inside the install's own network when a Connection is
+    # set up: RFC 1918, 100.64.0.0/10, IPv6 unique-local, and cluster Service
+    # names (`*.svc`, `*.svc.cluster.local`, single-label names). Off by
+    # default, so setup reaches only an address the internet routes to; an
+    # install whose Connection names an in-cluster or private service turns it
+    # on. Loopback, link-local and cloud-metadata addresses stay refused either
+    # way. The platform's own Connection is not affected: it is a header
+    # Connection with no MCP endpoint, so setup reads no address for it.
+    allowPrivateTargets: false
+
 # -- API Server
 apiServer:
   # -- CurveBender offered to every user of this install, called with the
@@ -1339,8 +1446,20 @@ apiServer:
   slackBotToken: ""
   # -- Slack app-level token (xapp-...) for Socket Mode. Setting it enables
   # Slack; every workspace, the app's own included, then connects through the
-  # install flow and keeps its bot token in a K8s Secret.
+  # install flow and keeps its bot token in a K8s Secret. With
+  # `slackAppTokenRotation` on, Socket Mode uses it until
+  # `slackAppRefreshToken` has been imported. Never paste a rotating
+  # `xoxe.xapp-...` token here: it has no refresh token and expires in 12
+  # hours.
   slackAppToken: ""
+  # -- Refresh token (xoxe-1-...) of an app-level token generated in the Slack
+  # app after its token rotation was turned on. Used only with
+  # `slackAppTokenRotation` on: it is spent once for a rotating pair in the
+  # `platform-secret-slack-app-token` Secret, which is renewed from then on.
+  # A refresh token works only once, so leave the spent value set; a
+  # different value is imported again, which is how to recover after a
+  # refused renewal. Keep `slackAppToken` set until the Secret exists.
+  slackAppRefreshToken: ""
   # -- Slack app credentials (Basic Information -> App Credentials). The install
   # flow signs its exchange with them, and token rotation its refreshes, so
   # Slack needs them to connect any workspace. The app must have
@@ -1352,13 +1471,24 @@ apiServer:
   slackClientSecret: ""
   # -- Set once token rotation is turned on in the Slack app (OAuth &
   # Permissions; it needs a redirect URL registered, and cannot be turned off
-  # again). Rotation is one switch on the app, but each workspace's existing
-  # token keeps not expiring until exchanged, so on boot the api-server
-  # exchanges every one of them for a rotating pair in its K8s Secret. Needs
-  # `slackClientId` and `slackClientSecret`. Refreshing rotating tokens does not
-  # depend on this flag, so setting it back to false changes nothing for tokens
-  # already exchanged.
+  # again). Covers bot tokens only; the app-level token has its own switch,
+  # `slackAppTokenRotation`. Each workspace's existing token keeps not expiring
+  # until exchanged, so on boot the api-server exchanges every one of them for
+  # a rotating pair in its K8s Secret. Needs `slackClientId` and
+  # `slackClientSecret`. Refreshing rotating tokens does not depend on this
+  # flag, so setting it back to false changes nothing for tokens already
+  # exchanged.
   slackTokenRotation: false
+  # -- Rotate the app-level token too. Off: Socket Mode uses `slackAppToken`
+  # as it is, and nothing is imported, stored or renewed. On:
+  # `slackAppRefreshToken` is imported once for a rotating pair in the
+  # `platform-secret-slack-app-token` Secret, renewed every hour; until then,
+  # or with no refresh token set, Socket Mode stays on `slackAppToken`. Needs
+  # token rotation on in the Slack app and `slackClientId` and
+  # `slackClientSecret`. Separate from `slackTokenRotation` so it can be
+  # rolled out on its own: dev first. Turning it off again puts Socket Mode
+  # back on `slackAppToken`.
+  slackAppTokenRotation: false
   # -- Slack enterprise (organization) id that a connecting workspace must
   # belong to, read from Slack's own install response. Empty means any
   # workspace an operator invites may connect, which is what a standalone
@@ -1393,12 +1523,19 @@ apiServer:
   # t.me connect links and for mention detection; when empty the api-server
   # discovers it at startup via the Bot API.
   telegramBotName: ""
-  # -- ImgBB API key (https://api.imgbb.com). Slack fetches a message's icon
-  # from the public internet, so agent avatars are uploaded to ImgBB for Slack
-  # replies to show them. The images are public to anyone with the URL and
-  # named by a hash, never by the agent name. Leave empty and Slack replies
-  # still carry the agent's name, with the app's own icon.
-  imgbbApiKey: ""
+  webSearch:
+    # -- Search key of the install (Tavily, https://tavily.com). With a key,
+    # an agent with Web search control on searches through the platform's own
+    # `web_search` tool: the api-server sends the query text to the search
+    # provider on this one key, for every such agent, after the agent's rule
+    # or its owner allowed the search. Leave empty and no agent gets the tool.
+    apiKey: ""
+    # -- Price of one platform search in dollars, as each search is written
+    # to spend. The default is Tavily's public pay-as-you-go price of one
+    # basic search: one API credit at $0.008 (https://tavily.com/pricing, read
+    # 2026-12-01). Set your plan's price per credit here; 0 records the
+    # searches at no cost.
+    pricePerSearch: 0.008
   # -- Activity tracking saga: when enabled, the api-server captures user
   # logins and channel turns into the `activity_events` table for the
   # usage reporting endpoints. Disable to stop all writes (the read
@@ -1787,6 +1924,8 @@ apiServer:
     # poolMax, and mid-rollout so do the surge pod and the pod still draining:
     # keep (replicas + 2) × poolMax under the server's `max_connections`
     # (Postgres defaults to 100, less 3 reserved, shared with Keycloak).
+    # Two at least: a lock is a transaction of its own while the work inside it
+    # reads the pool, so a pool of one waits on itself.
     poolMax: 32
     # Postgres TLS mode for an external DB: require | verify-ca | verify-full.
     # null = no TLS (the in-cluster postgres). verify-ca/verify-full need caCert.
@@ -1867,7 +2006,10 @@ agentStore:
   # replicas, so nothing writes rows while the reverse exporter restores the
   # custom resources. Set it with `authority=postgres` and the acknowledgement,
   # wait for the rollout (Flux applies it on its interval, ten minutes by
-  # default), run the exporter, then pin the previous release and clear it.
+  # default), run the exporter, then pin the previous release with
+  # `authority: crd` and clear both this key and `cutover.acknowledged`: the
+  # render refuses the acknowledgement with `crd`, because it times a cutover
+  # that release does not perform.
   frozen: false
   # -- Log, at api-server startup, what an absorb would write: which records
   # would become rows, which would be refused and why, what the move would drop,
@@ -1932,6 +2074,25 @@ controller:
   # has not answered for two minutes.
   healthPort: 8081
 
+  # -- How long the controller keeps its leader Lease through a control-plane
+  # stall. The leader gives up after `renewDeadline` without a renewal; a
+  # controller that is gone without releasing the Lease is replaced once
+  # `leaseDuration` has passed. A restart of the same pod and a rollout take
+  # the Lease at once either way. `leaseDuration` must be longer than
+  # `renewDeadline`, and `renewDeadline` longer than 2.4s.
+  leaderElection:
+    leaseDuration: 30s
+    renewDeadline: 20s
+
+  # -- Rate limit of the controller's Kubernetes API client: requests per
+  # second and the burst above them. Each Agent reconcile issues about 25
+  # calls, so a large fleet waits in this limiter on every reconcile, an agent
+  # start among them. Raise it with the fleet; the API server and etcd carry
+  # what it lets through.
+  kubeClient:
+    qps: 500
+    burst: 1000
+
   db:
     # The controller's own login on the platform database, which it reads
     # definitions from and writes observations to once `agentStore.authority` is
@@ -1955,8 +2116,12 @@ controller:
   agent:
     base:
       # Install-wide default pull secrets, listed after an Agent's own
-      # `imagePullSecretRef`. The runner fetches with them instead of the
-      # kubelet (see `virtualization.imageCache`).
+      # `imagePullSecretRef`. The runner hands them to the node image cache
+      # instead of the kubelet fetching with them (see
+      # `virtualization.imageCache`), and the cache offers them to every
+      # owner's pull. An image they authorize therefore boots for any owner:
+      # hold only credentials for images every owner may use, and give an
+      # owner's own image its own `imagePullSecretRef`.
       imagePullSecrets: [] # must exist in agentNamespace
 
       # Lifecycle. A machine starts fast, so every agent takes this unless
@@ -2022,6 +2187,14 @@ controller:
   # pull-through cache, higher anonymous rate limits) — byte-identical to
   # envoyproxy/envoy:distroless-v1.40.2 (same manifest digest).
   envoyImage: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2
+  # -- For e2e diagnosis: one JSON line per request on each agent gateway's
+  # stdout with the method, the host the chain was rendered for, the path
+  # without its query, status, response flags, upstream host and local
+  # address, durations and bytes; never a header value, the raw authority or
+  # a query string. The e2e lanes turn it on so a failed run shows where a
+  # request stalled. Off here: an install with an OTel exporter already gets
+  # its own line, and one without has nowhere to keep it.
+  gatewayAccessLog: false
   # -- PEM CA certificates every agent gateway trusts upstream, on top of the
   # public roots, and every agent trusts beside its gateway's CA, for the hosts
   # its gateway passes through untouched. The api-server trusts them too
@@ -2039,8 +2212,11 @@ controller:
   # cannot carry the agent into the cluster, the node, or the cloud metadata
   # endpoint. A gateway reaches the public internet minus 10/8, 172.16/12,
   # 192.168/16, 100.64/10, 127/8, 169.254/16, 0/8 (and ::1, fc00::/7,
-  # fe80::/10), plus the platform's own pods it dials (api-server, harness
-  # waypoint, object store, telemetry collector) and the cluster DNS pods.
+  # fe80::/10, plus those IPv4 ranges under the well-known NAT64 prefix
+  # 64:ff9b::/96; an install with a network-specific NAT64 prefix must enforce
+  # private and metadata exclusions at its translator), plus the platform's own
+  # pods it dials (api-server, harness waypoint, object store, telemetry
+  # collector) and the cluster DNS pods.
   gatewayEgress:
     # Private ranges a gateway may also reach — enterprise services agents
     # call through their gateway: an internal Git host, an in-house API, a
@@ -2080,7 +2256,6 @@ controller:
   # Requires cert-manager to be installed in the cluster (platform's cluster:install
   # task does this).
   envoyMitm:
-    enabled: true
     # -- Name of the bootstrap cluster issuer. Cluster-scoped, so consider
     # collisions with other charts. The CA issuer is named by `caIssuerName`,
     # which the controller reads as ENVOY_MITM_CA_ISSUER.
@@ -2316,7 +2491,6 @@ starterKits:
       gepa: { enabled: true }
       adaevolve: { enabled: true }
       evox: { enabled: false }
-      k-search: { enabled: false }
       spotlights: { enabled: true }
   # External catalogs, read in order after the built-in one. Each names a
   # public repository holding catalog.yaml, with `ref` to pin a branch, tag or

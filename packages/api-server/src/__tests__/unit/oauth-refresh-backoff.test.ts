@@ -1,11 +1,9 @@
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { Db } from "db";
+import { DEFAULT_DB_POOL_MAX, type Db } from "db";
 import type { ConnectionAuthConfig } from "api-server-api";
-import {
-  backoffDelayMs,
-  createOAuthRefreshLoop,
-} from "../../modules/connections/services/oauth-refresh.js";
+import { createOAuthRefreshLoop } from "../../modules/connections/services/oauth-refresh.js";
+import { backoffDelayMs } from "../../modules/connections/domain/refresh-failure-marker.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
 import type { ConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
@@ -69,7 +67,23 @@ const rowFor = (id: string, auth: ConnectionAuthConfig = AUTH): RawRow => ({
 });
 
 type Mode =
-  "transient" | "revoked-grant" | "revoked-grant-200" | "invalid-client" | "ok";
+  | "transient"
+  | "revoked-grant"
+  | "revoked-grant-200"
+  | "invalid-client"
+  | "unrecognized-error"
+  | "unrecognized-lowercase"
+  | "json-empty-error"
+  | "json-null-error"
+  | "json-nonstring-error"
+  | "json-array-503"
+  | "json-array-400-plain"
+  | "redirect-uri-mismatch"
+  | "incorrect-client-credentials"
+  | "invalid-target"
+  | "form-empty-error-plain"
+  | "json-no-error"
+  | "ok";
 
 const MODE_RESPONSES: Record<Mode, () => Response> = {
   transient: () => new Response("upstream unavailable", { status: 503 }),
@@ -81,6 +95,68 @@ const MODE_RESPONSES: Record<Mode, () => Response> = {
   "invalid-client": () =>
     new Response(JSON.stringify({ error: "invalid_client" }), {
       status: 401,
+      headers: { "content-type": "application/json" },
+    }),
+  "unrecognized-error": () =>
+    new Response(
+      JSON.stringify({
+        error: "Temporarily busy: secret-refresh-marker",
+      }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    ),
+  "unrecognized-lowercase": () =>
+    new Response(JSON.stringify({ error: "secret_lowercase_code" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-empty-error": () =>
+    new Response(JSON.stringify({ error: "" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-null-error": () =>
+    new Response(JSON.stringify({ error: null }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-nonstring-error": () =>
+    new Response(JSON.stringify({ error: { detail: "secret-obj-marker" } }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "json-array-503": () =>
+    new Response(JSON.stringify(["x&error=invalid_grant&y"]), {
+      status: 503,
+      headers: { "content-type": "text/plain" },
+    }),
+  "json-array-400-plain": () =>
+    new Response(JSON.stringify(["x&error=invalid_grant&y"]), {
+      status: 400,
+      headers: { "content-type": "text/plain" },
+    }),
+  "redirect-uri-mismatch": () =>
+    new Response(JSON.stringify({ error: "redirect_uri_mismatch" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "incorrect-client-credentials": () =>
+    new Response(JSON.stringify({ error: "incorrect_client_credentials" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "invalid-target": () =>
+    new Response(JSON.stringify({ error: "invalid_target" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    }),
+  "form-empty-error-plain": () =>
+    new Response("error=", {
+      status: 400,
+      headers: { "content-type": "text/plain" },
+    }),
+  "json-no-error": () =>
+    new Response(JSON.stringify({ message: "secret-no-error-marker" }), {
+      status: 400,
       headers: { "content-type": "application/json" },
     }),
   ok: () =>
@@ -103,6 +179,7 @@ function makeLoop(opts?: {
   let rows: RawRow[] = [rowFor("conn-1", auth)];
   let due = true;
   const written: ConnectionAuthConfig[] = [];
+  const logs: string[] = [];
 
   const fetchImpl = (async () => {
     fetchCount++;
@@ -160,6 +237,7 @@ function makeLoop(opts?: {
     });
 
   const db = {
+    $client: { options: { max: DEFAULT_DB_POOL_MAX } },
     transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
       fn({ execute: async () => [] }),
     select: () => ({
@@ -210,7 +288,9 @@ function makeLoop(opts?: {
       backoffBaseMs: opts?.baseMs ?? 60_000,
       backoffMaxMs: opts?.maxMs ?? 30 * 60_000,
       now: () => clock,
-      log: () => {},
+      log: (msg) => {
+        logs.push(msg);
+      },
     });
 
   const loop = makeReplicaLoop();
@@ -224,6 +304,7 @@ function makeLoop(opts?: {
     setDue: (v: boolean) => (due = v),
     fetchCount: () => fetchCount,
     written: () => written,
+    logs: () => logs,
     clearMarker: () => {
       for (const r of rows) {
         const { refreshFailedAt: _dropped, ...rest } =
@@ -427,5 +508,68 @@ describe("oauth refresh permanent failures", () => {
     h.setMode("ok");
     expect((await h.loop.tickOnce()).refreshed).toBe(1);
     expect(h.written().at(-1)).not.toHaveProperty("refreshFailedAt");
+  });
+
+  // TEST_SCENARIO: a token endpoint answers with an unknown non-empty error string, a display-only diagnostic code, or a JSON array containing form-like text (including on 503); the connection stays retryable without leaking unrecognized provider text.
+  it.each([
+    ["unrecognized-error", "secret-refresh-marker"],
+    ["unrecognized-lowercase", "secret_lowercase_code"],
+    ["json-array-503", ""],
+    ["json-array-400-plain", ""],
+    ["redirect-uri-mismatch", ""],
+    ["incorrect-client-credentials", ""],
+    ["invalid-target", ""],
+  ] as const)(
+    "keeps a retryable refusal (%s) retryable without leaking unrecognized text",
+    async (mode, forbidden) => {
+      const h = makeLoop();
+      h.setMode(mode);
+      h.setClock(0);
+
+      expect(await h.loop.tickOnce()).toEqual({
+        refreshed: 0,
+        failed: 1,
+        skipped: 0,
+      });
+      expect(h.written()).toEqual([]);
+      if (forbidden) {
+        expect(h.logs().join("\n")).not.toContain(forbidden);
+      }
+
+      expect(await h.loop.tickOnce()).toEqual({
+        refreshed: 0,
+        failed: 0,
+        skipped: 1,
+      });
+    },
+  );
+
+  // TEST_SCENARIO: matching pre-#7244 behavior, a JSON 400 with error missing, empty string, null, or non-string, and a plain-text 400 with empty `error=`, are classified as permanent rejections and park the connection out of the due set without leaking body text.
+  it.each([
+    "json-no-error",
+    "json-empty-error",
+    "json-null-error",
+    "json-nonstring-error",
+    "form-empty-error-plain",
+  ] as const)("marks a 400 (%s) as permanent", async (mode) => {
+    const h = makeLoop();
+    h.setMode(mode);
+    h.setClock(5_000);
+
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    expect(h.written().at(-1)).toMatchObject({ refreshFailedAt: 5 });
+    expect(h.logs().join("\n")).not.toContain("secret-no-error-marker");
+    expect(h.logs().join("\n")).not.toContain("secret-obj-marker");
+
+    expect(await h.loop.tickOnce()).toEqual({
+      refreshed: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(h.fetchCount()).toBe(1);
   });
 });

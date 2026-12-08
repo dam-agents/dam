@@ -32,7 +32,7 @@ export type SpendSetLimitInput = z.infer<typeof spendSetLimitInputSchema>;
 export type SpendCeilingUser = z.infer<typeof spendCeilingUserSchema>;
 export type SpendCeilingSetInput = z.infer<typeof spendCeilingSetInputSchema>;
 
-export interface SpendDailyRow {
+export interface SpendDailyRow extends SpendAwaiting {
   day: string;
   agentId: string;
   unit: SpendUnit;
@@ -84,7 +84,7 @@ export interface SpendCeilingView {
   source: SpendCeilingSource;
 }
 
-export interface SpendTotal {
+export interface SpendTotal extends SpendAwaiting {
   unit: SpendUnit;
   costMicros: number;
   estimatedCalls: number;
@@ -105,9 +105,34 @@ export interface SpendStatus {
   binding: SpendBinding[];
 }
 
+export interface SpendStoppedLimit {
+  kind: SpendBindingKind;
+  limitId: string | null;
+  connectionId: string | null;
+  connectionName: string | null;
+  unit: SpendUnit;
+  amountMicros: number;
+  leftMicros: number;
+}
+
+export interface SpendStoppedAgent {
+  agentId: string;
+  sessionIds: string[];
+  limit: SpendStoppedLimit;
+}
+
+export interface SpendStopped {
+  resetsAt: string;
+  agents: SpendStoppedAgent[];
+}
+
 export interface SpendAmount {
   unit: SpendUnit;
   costMicros: number;
+}
+
+export interface SpendAwaiting {
+  awaitingCalls: number;
 }
 
 export interface SpendCounts {
@@ -121,7 +146,7 @@ export interface SpendCounts {
   webSearches: number;
 }
 
-interface SpendAgentRow {
+interface SpendAgentRow extends SpendAwaiting {
   agentId: string;
   agentName: string | null;
   calls: number;
@@ -131,25 +156,27 @@ export interface SpendBreakdown {
   from: string;
   to: string;
   window?: SpendReadWindow;
-  totals: (SpendAmount & SpendCounts)[];
+  totals: (SpendAmount & SpendCounts & SpendAwaiting)[];
   byDay: (SpendAmount & { day: string })[];
   byAgent: (SpendAmount & SpendAgentRow)[];
-  byModel: (SpendAmount & SpendCounts & { model: string })[];
+  byModel: (SpendAmount & SpendCounts & SpendAwaiting & { model: string })[];
   byConnection: (SpendAmount &
-    SpendCounts & {
+    SpendCounts &
+    SpendAwaiting & {
       connectionId: string;
       providerTemplate: string;
       connectionName: string | null;
     })[];
   modelTimeMs: number;
-  bySessionType: (SpendAmount & {
-    category: SessionCategory | "subagents" | "none";
-  })[];
+  bySessionType: (SpendAmount &
+    SpendAwaiting & {
+      category: SessionCategory | "subagents" | "none";
+    })[];
   byCallingAgent: (SpendAmount &
     SpendAgentRow & { agentTask: string | null })[];
   otherSubAgents: {
     count: number;
-    amounts: (SpendAmount & { calls: number })[];
+    amounts: (SpendAmount & SpendAwaiting & { calls: number })[];
   };
 }
 
@@ -230,8 +257,6 @@ export interface SpendTurns {
 export interface SpendMetering {
   startedAt: string;
   startDay: string;
-  noticeUntil: string | null;
-  earlierEstimatesUntil: string | null;
 }
 
 export interface SpendReadWindow {
@@ -258,6 +283,7 @@ export interface SpendService {
   calls(input: SpendCallsInput): Promise<SpendCalls>;
   metering(): Promise<SpendMetering>;
   status(input: SpendStatusInput): Promise<SpendStatus>;
+  stopped(): Promise<SpendStopped>;
   setLimit(input: SpendSetLimitInput): Promise<void>;
 }
 

@@ -6,7 +6,7 @@ import {
   separateRendererBlocks,
   type SessionSteering,
 } from "api-server-api";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -84,14 +84,22 @@ function QueuedPromptItem({
 }) {
   const agentId = useStore((s) => s.selectedAgent);
   const sessionId = useStore((s) => s.sessionId);
-  const steering = useStore((s) => s.sessionSteering);
+  const sessionSteering = useStore((s) => s.sessionSteering);
   const sentBy = useSenderNames(agentId).otherName(item?.sender);
   const [draft, setDraft] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const steering = item?.steering === true;
+  const status = steering ? "Up next" : "Queued";
   const target =
     item?.editable && item.promptId !== null && agentId && sessionId
       ? { agentId, sessionId, promptId: item.promptId, blocks: item.blocks }
       : null;
+
+  useEffect(() => {
+    if (!steering || draft === null || pending) return;
+    setDraft(null);
+    emitToast({ kind: "error", message: ALREADY_SENT });
+  }, [steering, draft, pending]);
 
   const run = async (op: () => Promise<void>) => {
     setPending(true);
@@ -169,15 +177,15 @@ function QueuedPromptItem({
           className="inline-flex items-center gap-1.5 px-2 text-xs text-muted-foreground"
         >
           <Time size={14} />
-          {sentBy === null ? "Queued" : `Queued · ${sentBy}`}
+          {sentBy === null ? status : `${status} · ${sentBy}`}
         </span>
         {target !== null && (
           <>
-            {steering !== null && (
+            {sessionSteering !== null && (
               <Button
                 variant="ghost"
                 size="icon-xs"
-                tooltip={SEND_NOW_TOOLTIP[steering]}
+                tooltip={SEND_NOW_TOOLTIP[sessionSteering]}
                 aria-label="Send now"
                 disabled={pending}
                 onClick={sendNow}

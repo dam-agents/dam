@@ -28,13 +28,11 @@ export interface CreatedAgent {
 
 export interface AssistantProvisioning {
   assistants: AssistantsService;
-  /* UNIT_BOUNDARY_DESCRIPTION: gives this person Dambledore at their first admitted request, for an install that pins the feature on and has no switch to offer them. It happens once per person, through the record: a Dambledore they delete stays deleted until they ask for one. Nothing is made when they own an Agent under the name; a failure is logged rather than raised, since a request is not the place to report it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: gives this person Dambledore at their first admitted request. It happens once per person, through the record: a Dambledore they delete stays deleted until they ask for one. Nothing is made when they own an Agent under the name; a failure is logged rather than raised, since a request is not the place to report it. */
   ensure: () => Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: gives this person Dambledore when they turn the feature on, and reports a failure to that caller — the switch they flipped is the one place a failure has a person to tell. Nothing is made for a person who owns an Agent under the assistant's name. */
-  optIn: () => Promise<void>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how long a reset or a switch waits for a create another caller holds. Creating an Agent writes one store row, so the wait is generous against a slow store, and bounded so a claim nobody holds cannot hang the reset forever. */
+/* UNIT_BOUNDARY_DESCRIPTION: how long a reset waits for a create another caller holds. Creating an Agent writes one store row, so the wait is generous against a slow store, and bounded so a claim nobody holds cannot hang the reset forever. */
 const DEFAULT_WAIT_MS = 5_000;
 const DEFAULT_POLL_MS = 150;
 
@@ -57,8 +55,6 @@ export function createAssistantsService(deps: {
   owner: string;
   assistantName: string;
   brandName: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the feature is on for this person, which is what the reset is refused on. */
-  enabled: () => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the person has accepted the Terms of Use, which is what makes them admitted: nothing is made for someone who has not. A person whose Agent is already there costs no read of this. */
   admitted: () => Promise<boolean>;
   agentOf: (agentId: string) => Promise<InfraAgent | null>;
@@ -73,10 +69,10 @@ export function createAssistantsService(deps: {
   resetChecklistIn: (tx: DbTx) => Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: one per-owner transaction around the first result, taken by its report and by every reset — what a report reads is what its writes settle against. */
   firstResultLock: XactTxLock;
-  /* UNIT_BOUNDARY_DESCRIPTION: how long a reset or a switch waits for a create another caller holds, and how often it looks. A request waits not at all, since it has a page to answer. */
+  /* UNIT_BOUNDARY_DESCRIPTION: how long a reset waits for a create another caller holds, and how often it looks. A request waits not at all, since it has a page to answer. */
   waitMs?: number;
   pollMs?: number;
-  /* UNIT_BOUNDARY_DESCRIPTION: the owner's Connection that drives this install, made if they hold none, which an Agent the platform creates is created holding — so the person's own assistant can act for them on this install. Null where the install cannot have one. The platform's path: the flag that offers that Connection to people does not apply to it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner's Connection that drives this install, made if they hold none, which an Agent the platform creates is created holding — so the person's own assistant can act for them on this install. Null where the install cannot have one. */
   damConnection: () => Promise<string | null>;
 }): AssistantProvisioning {
   const waitMs = deps.waitMs ?? DEFAULT_WAIT_MS;
@@ -87,7 +83,7 @@ export function createAssistantsService(deps: {
     avatar: agent.spec.avatar,
   });
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one create every door uses — the switch, the pinned-on request and the reset — so the name, the instructions and the checklist's first task land the same way whichever asked. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the one create both doors use — the request and the reset — so the name, the instructions and the checklist's first task land the same way whichever asked. */
   const create = async (agentId: string): Promise<void> => {
     await deps.enrolled();
     const dam = await damConnectionOrNull();
@@ -98,9 +94,7 @@ export function createAssistantsService(deps: {
         assistantName: deps.assistantName,
         brandName: deps.brandName,
       }),
-      ...(dam !== null
-        ? { connectionIds: [dam], platformGrants: true as const }
-        : {}),
+      ...(dam !== null ? { connectionIds: [dam], platformAsOwner: true } : {}),
     });
   };
 
@@ -212,7 +206,6 @@ export function createAssistantsService(deps: {
   };
 
   const provision = async (forMs: number): Promise<InfraAgent | null> => {
-    if (!(await deps.enabled())) return null;
     if (!(await deps.admitted())) return null;
     return (await settle(forMs)).agent;
   };
@@ -352,14 +345,13 @@ export function createAssistantsService(deps: {
       },
 
       async resetOnboarding() {
-        // UNIT_BOUNDARY_DESCRIPTION: the one onboarding reset. The checklist starts over for everyone, and a person the feature is on for is a first-timer in their assistant too — one they deleted is made again when nothing of theirs carries the name, one they still have is reused with its use forgotten. A person it is off for gets the checklist alone, and nothing of the assistant's is touched or refused — the first result aside, which is the checklist's own state and goes with it either way.
+        // UNIT_BOUNDARY_DESCRIPTION: the one onboarding reset. The checklist starts over, and the person is a first-timer in their assistant too — one they deleted is made again when nothing of theirs carries the name, one they still have is reused with its use forgotten.
         /* UNIT_BOUNDARY_DESCRIPTION: the reset takes the first result's own lock, so a report inside it finishes before this clears, and one that started after it reads a record with no result and a later epoch. The checklist restarts on the same transaction, so no tick lands on the fresh one and neither change commits without the other; its own event leaves after the commit. */
         await deps.firstResultLock(deps.owner, async (tx) => {
           await deps.repo.clearFirstResultIn(tx, deps.owner);
           await deps.resetChecklistIn(tx);
         });
         emit({ type: EventType.GettingStartedReset, ownerSub: deps.owner });
-        if (!(await deps.enabled())) return;
         /* UNIT_BOUNDARY_DESCRIPTION: an Agent the reset has to make is recorded by the create itself, before its record reads ready; one the reset reuses is recorded here, since nothing created it this time. */
         const { agent, made } = await settle(waitMs);
         await deps.repo.resetUsed(deps.owner);
@@ -369,7 +361,7 @@ export function createAssistantsService(deps: {
 
     async ensure() {
       try {
-        // UNIT_BOUNDARY_DESCRIPTION: a ready record is what says a pinned-on person was given theirs, so a Dambledore they delete is not made again by a request — such an install has no switch, and the reset is their way to ask again. A record still `creating` is a create that never finished, which this request finishes.
+        // UNIT_BOUNDARY_DESCRIPTION: a ready record is what says the person was given theirs, so a Dambledore they delete is not made again by a request — the reset is their way to ask again. A record still `creating` is a create that never finished, which this request finishes.
         const row = await deps.repo.find(deps.owner);
         if (row?.state === "ready") return;
         await provision(0);
@@ -379,10 +371,6 @@ export function createAssistantsService(deps: {
           "assistant.provision_failed",
         );
       }
-    },
-
-    async optIn() {
-      await provision(waitMs);
     },
   };
 }

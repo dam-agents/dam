@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   PLATFORM_ENVIRONMENTS_SOURCE,
+  wildcardHostNarrowingError,
   type PlatformRuleState,
   type ChildEgressState,
   type EgressPreset,
@@ -16,6 +17,7 @@ import type { AgentL7HostsPort } from "../infrastructure/k8s-agent-l7-hosts-port
 import type { PresetSeeder } from "./preset-seeder.js";
 import { reconvergeAgentL7Hosts } from "./l7-promotion-reconcile.js";
 import { createEgressRuleWriter } from "./egress-rule-writer.js";
+import { auditedRulePath } from "../../../core/audit-path.js";
 import { securityLog } from "../../../core/security-log.js";
 
 export interface CreateEgressRulesServiceDeps {
@@ -169,7 +171,7 @@ export function createEgressRulesService(
         decision: input.verdict,
         detail: {
           method: input.method,
-          pathPattern: input.pathPattern,
+          ...auditedRulePath(input.pathPattern),
           ruleId: row.id,
           source: "manual",
           ...(input.host === "*" &&
@@ -205,6 +207,13 @@ export function createEgressRulesService(
       const method = input.method ?? rule.method;
       const pathPattern = input.pathPattern ?? rule.pathPattern;
       const verdict = input.verdict ?? rule.verdict;
+      const narrowing = wildcardHostNarrowingError({
+        host: rule.host,
+        method,
+        pathPattern,
+      });
+      if (narrowing)
+        throw new TRPCError({ code: "BAD_REQUEST", message: narrowing });
       const updated = await deps.repo.updateTakeOwnership({
         id: input.id,
         method,
@@ -229,7 +238,9 @@ export function createEgressRulesService(
         detail: {
           ruleId: input.id,
           method: input.method,
-          pathPattern: input.pathPattern,
+          ...(input.pathPattern === undefined
+            ? {}
+            : auditedRulePath(input.pathPattern)),
           priorVerdict: rule.verdict,
         },
       });
@@ -253,7 +264,7 @@ export function createEgressRulesService(
         detail: {
           ruleId: id,
           method: rule.method,
-          pathPattern: rule.pathPattern,
+          ...auditedRulePath(rule.pathPattern),
         },
       });
       await reconvergeAgentL7Hosts(deps, rule.agentId);

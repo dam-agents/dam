@@ -5,29 +5,28 @@ import {
   checkAgentBinding,
   operateAgentsProcedure,
   requireWildcardBinding,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
   serveSatellitesProcedure,
 } from "../../auth-procedures.js";
 import {
   claimFencedInputSchema,
-  claimInputSchema,
   connectFencedInputSchema,
   drainFencedInputSchema,
   drainInputSchema,
+  fileResultInputSchema,
   heartbeatFencedInputSchema,
-  heartbeatInputSchema,
   jobRefSchema,
   reportFencedInputSchema,
-  reportInputSchema,
   satelliteConnectInputSchema,
   satelliteGrantInputSchema,
   satelliteNameSchema,
 } from "./schemas.js";
 
 export const satellitesRouter = t.router({
-  list: readAgentProcedure.query(({ ctx }) => ctx.satellites.list()),
+  list: readOwnerProcedure.query(({ ctx }) => ctx.satellites.list()),
 
-  jobs: readAgentProcedure
+  jobs: readBoundAgentProcedure
     .input(satelliteNameSchema)
     .query(({ ctx, input }) => ctx.satellites.listJobs(input)),
 
@@ -64,24 +63,6 @@ export const satellitesRouter = t.router({
       ctx.satelliteWorker.connect(ctx.user.sub, input.manifest, input.host),
     ),
 
-  claim: serveSatellitesProcedure
-    .input(claimInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.claim(ctx.user.sub, input),
-    ),
-
-  heartbeat: serveSatellitesProcedure
-    .input(heartbeatInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.heartbeat(ctx.user.sub, input),
-    ),
-
-  report: serveSatellitesProcedure
-    .input(reportInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.report(ctx.user.sub, input),
-    ),
-
   connectFenced: serveSatellitesProcedure
     .input(connectFencedInputSchema)
     .mutation(({ ctx, input }) =>
@@ -113,6 +94,12 @@ export const satellitesRouter = t.router({
         input.satellite,
         input.incarnation,
       ),
+    ),
+
+  fileResult: serveSatellitesProcedure
+    .input(fileResultInputSchema)
+    .mutation(({ ctx, input }) =>
+      ctx.satelliteWorker.fileResult(ctx.user.sub, input),
     ),
 
   reportFenced: serveSatellitesProcedure

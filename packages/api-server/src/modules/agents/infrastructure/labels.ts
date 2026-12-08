@@ -1,6 +1,7 @@
 export const LABEL_TEMPLATE_REF = "agent-platform.ai/template";
 export const LABEL_AGENT_REF = "agent-platform.ai/agent";
 export const LABEL_OWNER = "agent-platform.ai/owner";
+export const LABEL_ROLE = "agent-platform.ai/role";
 
 export const LABEL_SECRET_TYPE = "agent-platform.ai/secret-type";
 export const LABEL_MANAGED_BY = "agent-platform.ai/managed-by";
@@ -18,6 +19,7 @@ export const INVOCATIONS_ACTIVE_KEY = "agent-platform.ai/invocations-active";
 
 export const STOP_REQUESTED_KEY = "agent-platform.ai/stop-requested";
 export const DISABLED_KEY = "agent-platform.ai/disabled";
+export const DISABLED_BY_KEY = "agent-platform.ai/disabled-by";
 export const RECLAIMED_AT_KEY = "agent-platform.ai/reclaimed-at";
 
 export const ANN_SWEEPABLE = "agent-platform.ai/sweepable";
@@ -55,3 +57,4 @@ export const READY_REASONS_AWAITING_ROOM: ReadonlySet<string> = new Set([
   "AwaitingAllocation",
 ]);
 export const MACHINE_STOPPING_REASON = "MachineStopping";
+export const MACHINE_RESTARTING_REASON = "MachineRestarting";

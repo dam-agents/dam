@@ -210,7 +210,7 @@ Never rerun the same failing setup unchanged: it fails the same way and costs a 
 
 Two Environments share nothing but this agent, which builds their changed images and runs their specs: each has its own k3s, install, browser, data and port.
 Two runs on one Environment at once are not supported: they would reset each other's data.
-Run two Environments from two checkouts (an agent's slots are): the suite keeps its login and its report in the checkout's `packages/e2e/playwright`.
+Run two Environments from two checkouts (an agent's slots are): the suite keeps its login and its report in the checkout's `packages/e2e/integration`.
 
 What differs from the local lane:
 
@@ -247,7 +247,7 @@ On a Mac it runs agents on a runner of the install's own, on the Mac's own hyper
 Everywhere else, and in the e2e install, the runner pods need a usable `/dev/kvm` on the k3s node: nested virtualization in the lima VM (Apple silicon M3+, macOS 15+), or a KVM host in sandbox mode; `cluster:install` then applies the KVM device plugin (`helm/extra/kvm-device-plugin.yaml`), and values-local.yaml names its `squat.ai/kvm` and the node image cache directory.
 The e2e install keeps the runner pods on a Mac too, since the suite restarts the runner by deleting its pod.
 In a sandbox or an Environment whose machine root is an overlay (the platform's own agent images), the runner pod, which runs in a user namespace, cannot idmap a volume on that root and stays in `StartError: ... MOUNT_ATTR_IDMAP ... invalid argument`.
-`cluster:install` therefore moves the kubelet's root to `~/.local/share/kubelet` (the drop-in `/etc/rancher/k3s/config.yaml.d/60-kubelet-root.yaml`, written once k3s has stopped, so it restarts k3s once and a stop that failed is tried again) and bind-mounts `~/.local/share/host-<name>` over each node directory the install's values name (`virtualization.imageCache.hostPath`, `.legacyPath`, `virtualization.runner.releaseHostPath`).
+`cluster:install` therefore moves the kubelet's root to `~/.local/share/kubelet` (the drop-in `/etc/rancher/k3s/config.yaml.d/60-kubelet-root.yaml`, written once k3s has stopped, so it restarts k3s once and a stop that failed is tried again) and bind-mounts `~/.local/share/host-<name>` over each node directory the install's values name (`virtualization.imageCache.hostPath`, `virtualization.runner.releaseHostPath`).
 A bind mount does not outlive a restart, so the install also writes the openrc service `/etc/init.d/platform-host-dirs`, in the default runlevel and before k3s, which makes those mounts again at every boot; a node with no OpenRC has none, and there `cluster:install` (or `e2e:install`) after a restart comes before anything that boots an agent.
 Every install makes the mounts again too, and deletes the pods that started on the overlay directory.
 A host where those paths are no overlay keeps them as they are.
@@ -256,8 +256,9 @@ Boot waits are four minutes for a boot and five for a smoke test, so a guest tha
 
 `smoke/19-agent-backend.spec.ts` (boot and chat, a file in HOME, a schedule fire, hibernate/wake, the restart verb, and the runner pod deleted, each keeping HOME) deletes the owner's whole VM runner, which also runs every other agent of the e2e user, so it runs after the rest of the suite.
 
-CI runs the smoke suite as two jobs on every run but a tag and a docs-only PR (e2e.yml's `docs-only` job, which also picks a pull request's scope): `e2e / mise e2e (vm, per-agent gateway)` (`e2e-agent-gateway`) on the chart's default gateway pod per agent, and `e2e / mise e2e (vm, owner gateway)` (`e2e-owner-gateway`, the same steps through YAML anchors, plus `E2E_GATEWAY_PER_OWNER=1`), each on its own GitHub-hosted x64 runner.
-A pull request runs the per-agent job alone, with a reduced set of the specs, the ones that fail for real there, plus each deferred spec whose paths in `packages/e2e/playwright/pr-scope.json` its change touches, and the owner gateway's job only when it touches that lane's paths there; both jobs, and every spec, run on a push to main, the nightly run and a dispatch ([e2e architecture](../../../docs/architecture/e2e.md)).
+CI runs the smoke suite as two jobs on every run but a tag: `e2e / mise e2e (vm, per-agent gateway)` (`e2e-agent-gateway`) on the chart's default gateway pod per agent, and `e2e / mise e2e (vm, owner gateway)` (`e2e-owner-gateway`, the same steps through YAML anchors, plus `E2E_GATEWAY_PER_OWNER=1`), each on its own GitHub-hosted x64 runner.
+Each job's own first steps pick its scope from the checkout it already has, so a job that will not run still takes a runner for them alone: a pull request that changes only docs/ and Markdown skips both.
+A pull request otherwise runs the per-agent job alone, with a reduced set of the specs, the ones that fail for real there, plus each deferred spec whose paths in `packages/e2e/integration/pr-scope.json` its change touches, and the owner gateway's job only when it touches that lane's paths there; both jobs, and every spec, run on a push to main, the nightly run and a dispatch ([e2e architecture](../../../docs/architecture/e2e.md)).
 Each job's runner exposes `/dev/kvm`, which a udev rule opens to the runner user, and builds or pulls the vm-runner beside the other images.
 A failure in one job alone is its gateway topology's.
 
@@ -283,7 +284,7 @@ mise run cluster:shell -- sh -c 'du -sh ~/.cache/platform-agent-oci ~/.cache/pla
 **Reclaim.** `mise run cluster:prune` removes dangling k3s images and leftover import tars.
 On the host, `mise run prune` (`-- --dry-run` to list first) does that too, and removes the checkout's stale cargo profiles and image tars and its Playwright output; it keeps the warm build, so run it when a work item is done.
 Inside the VM, the VM runner's cargo target (`~/.cache/platform-vm-runner/target`) only grows; removing it costs the next build its warm start.
-`~/platform-src.d` holds one source copy per checkout and building task; copies of deleted worktrees stay there until removed.
+`~/platform-src.d` holds one source copy per checkout and building task, beside one `~/platform-agent-oci` image-layout directory per checkout; those of deleted worktrees stay there until removed.
 Growing the VM's disk is the other lever.
 On the host, `~/.cache/platform-image-pack` keeps every base `image:pack` has used, one per pin, and a bumped pin leaves the old one there until you remove it.
 

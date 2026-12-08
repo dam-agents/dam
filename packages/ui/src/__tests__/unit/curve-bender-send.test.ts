@@ -279,6 +279,26 @@ describe("the pair a send prepares", () => {
       }),
     ).toEqual({ attach: null, pair: null, model: null });
   });
+
+  // TEST_SCENARIO: a pre-Model-Router runtime cannot route qualified `<provider>/<model>` names, so send preparation never synthesizes or pins a qualified CurveBender model on it.
+  it("never synthesizes or pins a qualified model on a non-routed runtime", () => {
+    expect(
+      sendPreparation({
+        ...base,
+        routed: false,
+        session: { harness: "pi", model: null },
+        granted: [shared],
+      }),
+    ).toEqual({ attach: null, pair: null, model: null });
+    expect(
+      sendPreparation({
+        ...base,
+        routed: false,
+        session: null,
+        granted: [shared],
+      }),
+    ).toEqual({ attach: null, pair: null, model: null });
+  });
 });
 
 describe("the shared CurveBender in the composer", () => {

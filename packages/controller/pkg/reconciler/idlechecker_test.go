@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -91,9 +92,7 @@ func TestIdleChecker_SkipsRecentlyActiveInstance(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "active-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "recently-active agent stays running")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "active-agent"), "recently-active agent stays running")
 }
 
 func TestIdleChecker_SkipsActiveSession(t *testing.T) {
@@ -106,9 +105,7 @@ func TestIdleChecker_SkipsActiveSession(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "session-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "agent with an active session stays running")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "session-agent"), "agent with an active session stays running")
 }
 
 func TestIdleChecker_SkipsNoLastActivity(t *testing.T) {
@@ -118,9 +115,7 @@ func TestIdleChecker_SkipsNoLastActivity(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "new-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "agent with no activity stamp fails open and stays running")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "new-agent"), "agent with no activity stamp fails open and stays running")
 }
 
 func TestIdleChecker_SkipsBusyAgent(t *testing.T) {
@@ -132,9 +127,7 @@ func TestIdleChecker_SkipsBusyAgent(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "busy-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "busy agent must stay running even when idle by activity")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "busy-agent"), "busy agent must stay running even when idle by activity")
 }
 
 // TEST_SCENARIO: A machine that reads ready is answering the runner's own prober, so the sweep's silence is its own path failing rather than a sign that the agent is quiet: the agent keeps its machine however many sweeps go by, and the log says so once the silence lasts.
@@ -154,9 +147,7 @@ func TestIdleChecker_NeverHibernatesAReadyMachineTheProbeCannotReach(t *testing.
 		checker.check(ctx)
 	}
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "quiet-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "an unanswered probe never hibernates an agent whose machine reads ready")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "quiet-agent"), "an unanswered probe never hibernates an agent whose machine reads ready")
 }
 
 // TEST_SCENARIO: A machine that does not read ready is down, still coming up, or failed to start, and it answers no probe either way. The sweep hibernates it on that, as it did before, so a start that never came up does not hold the owner's memory for ever.
@@ -174,9 +165,75 @@ func TestIdleChecker_HibernatesASilentAgentWhoseMachineDoesNotReadReady(t *testi
 
 	checker.check(ctx)
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "down-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "a silent machine that does not read ready hibernates without a probe answer")
+	assert.Equal(t, int32(0), ssReplicas(t, client, "down-agent"), "a silent machine that does not read ready hibernates without a probe answer")
+}
+
+// TEST_SCENARIO: A boot that outlasts its hold reads not ready in the fleet the sweep read, and the guest answers no probe while it boots, so the sweep takes the silence as its state; the boot then turns ready while the sweep is on its way to the halt, which restarts the idle clock. The sweep must read the Agent again under the owner's lock before it stops the machine, and a machine the runner's prober now reports ready keeps it up.
+func TestIdleChecker_ABootThatTurnsReadyDuringTheSweepKeepsItsMachineAwake(t *testing.T) {
+	ctx := context.Background()
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	agent := idleAgentCR("booting-agent", staleTime, nil)
+	agent.Status.Conditions = []metav1.Condition{
+		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
+		idleSessionCondition(false, "PodsNotReady", time.Hour),
+	}
+	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("booting-agent", 1))
+	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		booting := &apiv1.Agent{}
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, booting))
+		booting.Status.Conditions = []metav1.Condition{
+			idleReadyCondition(true, "PodReady", 0),
+			idleSessionCondition(false, "PodsNotReady", time.Hour),
+		}
+		raw, err := agentToUnstructured(booting)
+		require.NoError(t, err)
+		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return false, false
+	}
+
+	checker.check(ctx)
+
+	assert.Equal(t, int32(1), ssReplicas(t, client, "booting-agent"), "a boot that turned ready while the sweep was checking it keeps its machine")
+}
+
+// TEST_SCENARIO: A pair reads at zero with its hibernation not yet published, so the sweep's own reading would switch the boot hold off. A wake brings the pair back up while the sweep is on other agents, the machine starts copying a disk, the guest answers no probe, and the activity stamp the wake wrote is past the idle timeout again by the time the sweep reaches it. The pair state must be read again under the lock, and a gateway that came up keeps the disk copy.
+func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsDiskCopy(t *testing.T) {
+	ctx := context.Background()
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	agent := idleAgentCR("waking-pair", staleTime, nil)
+	agent.Status.Conditions = []metav1.Condition{
+		idleReadyCondition(false, vmrunner.ReasonNotReady, time.Hour),
+		idleSessionCondition(false, "PodsNotReady", time.Hour),
+	}
+	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-pair", 0))
+	checker.idleProbe = func(ctx context.Context, name string) (bool, bool) {
+		up := int32(1)
+		ss, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, "waking-pair", metav1.GetOptions{})
+		require.NoError(t, err)
+		ss.Spec.Replicas = &up
+		_, err = client.AppsV1().StatefulSets("test-agents").Update(ctx, ss, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		live, err := checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		woken := &apiv1.Agent{}
+		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, woken))
+		woken.Status.Conditions = []metav1.Condition{
+			idleReadyCondition(false, vmrunner.ReasonCopyingDisk, time.Minute),
+			idleSessionCondition(false, "PodsNotReady", time.Minute),
+		}
+		raw, err := agentToUnstructured(woken)
+		require.NoError(t, err)
+		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		return false, false
+	}
+
+	checker.check(ctx)
+
+	assert.Equal(t, int32(1), ssReplicas(t, client, "waking-pair"), "a pair that woke while the sweep was checking it keeps its disk copy")
 }
 
 // TEST_SCENARIO: An answer of idle is the runtime agreeing that the agent is quiet, so it needs no second sweep to believe it: the probe's only job is to catch work the activity stamp cannot see, and a machine that says it is idle is that work being over.
@@ -189,9 +246,7 @@ func TestIdleChecker_HibernatesAnAgentThatAnsweredIdleAtOnce(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "idle-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "an answered idle hibernates on the first sweep")
+	assert.Equal(t, int32(0), ssReplicas(t, client, "idle-agent"), "an answered idle hibernates on the first sweep")
 }
 
 // TEST_SCENARIO: Hibernating an agent already scaled to zero leaves it there.
@@ -203,9 +258,7 @@ func TestIdleChecker_HibernatingAZeroedAgentIsIdempotent(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "hibernated-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "already-hibernated agent stays at zero (idempotent)")
+	assert.Equal(t, int32(0), ssReplicas(t, client, "hibernated-agent"), "already-hibernated agent stays at zero (idempotent)")
 }
 
 func hibernatedCondition() []metav1.Condition {
@@ -275,9 +328,7 @@ func TestIdleChecker_HibernatesByShortPerAgentTimeout(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "minute-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "an agent past its own timeout hibernates whatever the chart-wide default says")
+	assert.Equal(t, int32(0), ssReplicas(t, client, "minute-agent"), "an agent past its own timeout hibernates whatever the chart-wide default says")
 }
 
 // TEST_SCENARIO: An install whose chart-wide default never hibernates still has to serve agents that set their own positive timeout, so the sweep keeps running and honours the override.
@@ -291,9 +342,7 @@ func TestIdleChecker_ServesOverridesWhenGlobalTimeoutIsZero(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "opt-in-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "an opted-in agent hibernates even when the install defaults to always-on")
+	assert.Equal(t, int32(0), ssReplicas(t, client, "opt-in-agent"), "an opted-in agent hibernates even when the install defaults to always-on")
 	assert.Equal(t, 15*time.Second, checker.checkInterval(), "the observed override sets the cadence when the install has none")
 }
 
@@ -366,9 +415,7 @@ func TestIdleChecker_ZeroPerAgentTimeoutNeverHibernates(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "always-on-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "an always-on agent keeps running however long it sits idle")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "always-on-agent"), "an always-on agent keeps running however long it sits idle")
 	assert.Equal(t, 5*time.Minute, checker.checkInterval(), "an always-on agent does not speed the sweep up")
 }
 
@@ -399,9 +446,7 @@ func TestIdleChecker_SkipsAMachineARunnerRollAwaits(t *testing.T) {
 
 	checker.check(context.Background())
 
-	gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "rolled-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *gotSS.Spec.Replicas, "a machine the roll awaits stays up")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "rolled-agent"), "a machine the roll awaits stays up")
 }
 
 // TEST_SCENARIO: The pin is the roll's own record, so it is released the moment the roll settles or gives up: the runner's `runner-awaiting` and its roll stamp are cleared in one write, and the sweep hibernates a machine the next pass finds idle again.
@@ -417,9 +462,7 @@ func TestIdleChecker_HibernatesOnceTheRollSettles(t *testing.T) {
 
 		checker.check(context.Background())
 
-		gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "rolled-agent", metav1.GetOptions{})
-		require.NoError(t, err)
-		return *gotSS.Spec.Replicas
+		return ssReplicas(t, client, "rolled-agent")
 	}
 
 	rolling := map[string]string{
@@ -443,29 +486,56 @@ func TestIdleChecker_RollStartingDuringTheSweepKeepsItsMachineAwake(t *testing.T
 	r, nodes := setupRolloutReconciler(t, testOwner)
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-	raw, err := r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	raw.SetAnnotations(map[string]string{annLastActivity: time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)})
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Update(ctx, raw, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = r.client.AppsV1().StatefulSets(r.config.Namespace).Create(ctx, agentStatefulSet("my-agent", 1), metav1.CreateOptions{})
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
+	_, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Create(ctx, agentStatefulSet("my-agent", 1), metav1.CreateOptions{})
 	require.NoError(t, err)
 	checker := NewIdleChecker(r.client, r.dynamic, r.config).WithMachineHalt(r.HaltMachine).WithOwnerLock(r.OwnerLock)
 	checker.idleProbe = func(context.Context, string) (bool, bool) {
 		changeRunnerPod(r)
-		require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true))
-		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-		require.NoError(t, err)
-		require.Equal(t, "my-agent", dep.Annotations[annRunnerAwaiting])
+		require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true, nil))
+		require.Equal(t, "my-agent", runnerDep(t, r, testOwner).Annotations[annRunnerAwaiting])
 		return true, true
 	}
 
 	checker.check(ctx)
 
-	ss, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), *ss.Spec.Replicas, "a machine a roll started waiting on is not scaled down")
+	assert.Equal(t, int32(1), ssReplicas(t, r.client, "my-agent"), "a machine a roll started waiting on is not scaled down")
 	assert.True(t, nodes[testOwner].spec("my-agent").Running, "a machine a roll started waiting on is not halted")
+}
+
+// TEST_SCENARIO: A wake or a Session can land while the sweep is checking an earlier Agent, after it read the fleet and while its probe still answers idle. The sweep must read the Agent again under the owner's lock, where a roll start cannot overtake it either, and leave up one its activity signals now hold awake; one still quiet is hibernated as before.
+func TestIdleChecker_ActivityLandingDuringTheSweepKeepsItsMachineAwake(t *testing.T) {
+	ctx := context.Background()
+	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	cases := []struct {
+		name string
+		wake map[string]string
+		down int32
+	}{
+		{"a wake bumps the activity stamp", map[string]string{annLastActivity: time.Now().UTC().Format(time.RFC3339)}, 1},
+		{"a session opens", map[string]string{annActiveSession: "true"}, 1},
+		{"nothing changes", nil, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := idleAgentCR("waking-agent", stale, nil)
+			checker, client := newIdleChecker(t, time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("waking-agent", 1))
+			checker.idleProbe = func(_ context.Context, name string) (bool, bool) {
+				editAgent(t, checker.dynamic, name, func(live *unstructured.Unstructured) {
+					annotations := live.GetAnnotations()
+					for k, v := range tc.wake {
+						annotations[k] = v
+					}
+					live.SetAnnotations(annotations)
+				})
+				return true, true
+			}
+
+			checker.check(ctx)
+
+			assert.Equal(t, tc.down, ssReplicas(t, client, "waking-agent"), "only an agent still quiet when the sweep stops it is scaled down")
+		})
+	}
 }
 
 // TEST_SCENARIO: The pin read and the halt must be one decision, taken under the owner's lock, the one a runner roll start takes. A pin read before the probe, or a halt taken outside that lock, lets a roll begin in between and wait on a machine the sweep then stops. This asserts the lock is held at the moment of the halt, which is what closes that window.
@@ -496,18 +566,12 @@ func TestIdleChecker_LastRollReleasesItsPinAtTheSettleTimeout(t *testing.T) {
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting})
 	setRolledAt(t, r, testOwner, time.Now().Add(-time.Hour))
-	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Annotations[annRunnerAwaiting] = "my-agent"
-	_, err = r.client.AppsV1().Deployments(r.config.Namespace).Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) { dep.Annotations[annRunnerAwaiting] = "my-agent" })
 	checker := NewIdleChecker(r.client, r.dynamic, r.config).WithOwnerLock(r.OwnerLock)
 
 	r.ReconcileRunnerRollout(ctx)
 
-	dep, err = r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Empty(t, dep.Annotations[annRunnerAwaiting], "the last unchanged runner gives its wait up at the settle timeout too")
+	assert.Empty(t, runnerDep(t, r, testOwner).Annotations[annRunnerAwaiting], "the last unchanged runner gives its wait up at the settle timeout too")
 	pinned, err := checker.machinesAwaitingRoll(ctx, testOwner)
 	require.NoError(t, err)
 	assert.False(t, pinned["my-agent"], "a wait that timed out pins nothing")
@@ -520,33 +584,23 @@ func TestIdleChecker_LastUnreadyPodRollReleasesItsPin(t *testing.T) {
 	nodes[testOwner].specs["my-agent"] = vmrunner.MachineSpec{Running: true}
 	nodes[testOwner].set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting})
 	setRolledAt(t, r, testOwner, time.Now().Add(-time.Hour))
-	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Annotations[annRunnerAwaiting] = "my-agent"
-	dep.Status.ReadyReplicas = 0
-	_, err = r.client.AppsV1().Deployments(r.config.Namespace).Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
+		dep.Annotations[annRunnerAwaiting] = "my-agent"
+		dep.Status.ReadyReplicas = 0
+	})
 
 	r.ReconcileRunnerRollout(ctx)
 
-	dep, err = r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.NotEmpty(t, dep.Annotations[annRunnerStalled], "a pod that never started keeps the release from advancing, marked stalled")
-	raw, err := r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	raw.SetAnnotations(map[string]string{annLastActivity: time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)})
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Update(ctx, raw, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = r.client.AppsV1().StatefulSets(r.config.Namespace).Create(ctx, agentStatefulSet("my-agent", 1), metav1.CreateOptions{})
+	assert.NotEmpty(t, runnerDep(t, r, testOwner).Annotations[annRunnerStalled], "a pod that never started keeps the release from advancing, marked stalled")
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
+	_, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Create(ctx, agentStatefulSet("my-agent", 1), metav1.CreateOptions{})
 	require.NoError(t, err)
 	checker := NewIdleChecker(r.client, r.dynamic, r.config)
 	checker.idleProbe = func(context.Context, string) (bool, bool) { return true, true }
 
 	checker.check(ctx)
 
-	gotSS, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, int32(0), *gotSS.Spec.Replicas, "a stalled roll pins nothing, so its machine hibernates again")
+	assert.Equal(t, int32(0), ssReplicas(t, r.client, "my-agent"), "a stalled roll pins nothing, so its machine hibernates again")
 }
 
 // TEST_SCENARIO: An Agent reads the chart's idle timeout only when it carries no override of its own; one that carries an override honours it, "0s" included, so a starter kit's never-hibernate seed keeps a machine awake.
@@ -570,9 +624,7 @@ func TestIdleChecker_VMHonoursItsOwnTimeout(t *testing.T) {
 
 		checker.check(context.Background())
 
-		gotSS, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), "vm-agent", metav1.GetOptions{})
-		require.NoError(t, err)
-		return *gotSS.Spec.Replicas
+		return ssReplicas(t, client, "vm-agent")
 	}
 
 	assert.Equal(t, int32(1), swept(t, 0), "a never-hibernate vm agent outlives the chart's vm idle timeout")
@@ -626,21 +678,63 @@ func TestIdleChecker_VMBootInProgressIsNotIdle(t *testing.T) {
 	}
 }
 
-// TEST_SCENARIO: an Invocation target parked for room past its idle timeout is not hibernated, so the Agent Sweep does not delete it before its deadline; a parked Agent that is not sweepable is hibernated as before.
+// TEST_SCENARIO: an Invocation target parked for room past its idle timeout is not hibernated, so the Agent Sweep does not delete it before its deadline, whether the wait reads on Ready or, for a boot the runner admitted and the node has not granted memory for, only on the machine's condition beside a plain PodsNotReady; a parked Agent that is not sweepable is hibernated as before.
 func TestIdleChecker_HoldsASweepableAgentParkedForRoom(t *testing.T) {
 	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	parkedOnReady := []metav1.Condition{{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: apiv1.ReasonAwaitingMemory}}
+	awaitingTheNode := []metav1.Condition{
+		{Type: apiv1.ConditionAgentPodReady, Status: metav1.ConditionFalse, Reason: vmrunner.ReasonAwaitingAllocation},
+		{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: "PodsNotReady"},
+	}
+	refusedForRoom := []metav1.Condition{
+		{Type: apiv1.ConditionAgentPodReady, Status: metav1.ConditionFalse, Reason: vmrunner.ReasonOutOfCapacity},
+		{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: "PodsNotReady"},
+	}
 	for _, tt := range []struct {
 		name       string
 		sweepable  string
+		conds      []metav1.Condition
 		hibernated bool
 	}{
-		{"sweepable", "true", false},
-		{"not sweepable", "", true},
+		{"sweepable, parked on Ready", "true", parkedOnReady, false},
+		{"sweepable, a boot awaiting the node's grant", "true", awaitingTheNode, false},
+		{"sweepable, a start the runner refused for room", "true", refusedForRoom, false},
+		{"not sweepable, parked on Ready", "", parkedOnReady, true},
+		{"not sweepable, a boot awaiting the node's grant", "", awaitingTheNode, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			agent := idleAgentCR("vm-agent", stale, map[string]string{annSweepable: tt.sweepable})
-			agent.Status.Conditions = []metav1.Condition{{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: apiv1.ReasonAwaitingMemory}}
+			agent.Status.Conditions = tt.conds
 			checker, _ := newIdleChecker(t, time.Minute, []*apiv1.Agent{agent}, agentStatefulSet("vm-agent", 0))
+			probed := false
+			checker.idleProbe = func(context.Context, string) (bool, bool) { probed = true; return true, true }
+
+			checker.check(context.Background())
+
+			assert.Equal(t, tt.hibernated, probed)
+		})
+	}
+}
+
+// TEST_SCENARIO: a booted Invocation target whose run has not started answers the busy probe idle, since no turn runs yet; the api-server pins it while its run waits to start, so it is not hibernated however long it waits, and once the pin is released it is hibernated as any idle agent.
+func TestIdleChecker_HoldsAPinnedTargetThatAnswersIdle(t *testing.T) {
+	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	booted := []metav1.Condition{
+		{Type: apiv1.ConditionAgentPodReady, Status: metav1.ConditionTrue, Reason: "PodReady", LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour))},
+		{Type: apiv1.ConditionReady, Status: metav1.ConditionTrue, Reason: "AllPodsReady", LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour))},
+	}
+	for _, tt := range []struct {
+		name       string
+		pin        string
+		hibernated bool
+	}{
+		{"its run waits to start", "true", false},
+		{"its pin released", "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := idleAgentCR("vm-agent", stale, map[string]string{annSweepable: "true", annInvocationsActive: tt.pin})
+			agent.Status.Conditions = booted
+			checker, _ := newIdleChecker(t, time.Minute, []*apiv1.Agent{agent}, agentStatefulSet("vm-agent", 1))
 			probed := false
 			checker.idleProbe = func(context.Context, string) (bool, bool) { probed = true; return true, true }
 
@@ -664,12 +758,93 @@ func TestIdleChecker_LeavesAnAgentOnTheContainerBackendAlone(t *testing.T) {
 	checker.check(context.Background())
 
 	for _, name := range []string{"container-agent", "legacy-agent"} {
-		ss, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), name, metav1.GetOptions{})
-		require.NoError(t, err)
-		assert.Equal(t, int32(1), *ss.Spec.Replicas, "the sweep stopped %s, which this release cannot run", name)
+		assert.Equal(t, int32(1), ssReplicas(t, client, name), "the sweep stopped %s, which this release cannot run", name)
 		u, err := checker.backend.Get(context.Background(), name)
 		require.NoError(t, err)
 		conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 		assert.Empty(t, conds, "the sweep published a hibernation on %s", name)
 	}
+}
+
+// TEST_SCENARIO: the desired-up record on the gateway Service decides where present; otherwise the StatefulSets' replicas decide, with unset replicas counting as awake (Kubernetes defaults nil to 1), any awake StatefulSet keeping the pair awake, and neither existing reporting unknown.
+func TestGatewayDesiredUpFrom(t *testing.T) {
+	sts := func(replicas *int32) appsv1.StatefulSet {
+		return appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: replicas}}
+	}
+	svc := func(val string) corev1.Service {
+		return corev1.Service{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+			annOwnerGatewayServed: "true",
+			annDesiredUp:          val,
+		}}}
+	}
+	for _, tc := range []struct {
+		name      string
+		sets      []appsv1.StatefulSet
+		svcs      []corev1.Service
+		wantUp    bool
+		wantKnown bool
+	}{
+		{"neither exists", nil, nil, false, false},
+		{"statefulset nil replicas defaults to awake", []appsv1.StatefulSet{sts(nil)}, nil, true, true},
+		{"statefulset zero replicas is down", []appsv1.StatefulSet{sts(new(int32(0)))}, nil, false, true},
+		{"statefulset positive replicas is awake", []appsv1.StatefulSet{sts(new(int32(1)))}, nil, true, true},
+		{"labelled leftover awake statefulset keeps pair awake", []appsv1.StatefulSet{sts(new(int32(0))), sts(new(int32(1)))}, nil, true, true},
+		{"service record true overrides zero statefulset", []appsv1.StatefulSet{sts(new(int32(0)))}, []corev1.Service{svc("true")}, true, true},
+		{"service record false overrides awake statefulset", []appsv1.StatefulSet{sts(new(int32(1)))}, []corev1.Service{svc("false")}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up, known := gatewayDesiredUpFrom(tc.sets, tc.svcs)
+			assert.Equal(t, tc.wantUp, up)
+			assert.Equal(t, tc.wantKnown, known)
+		})
+	}
+}
+
+// TEST_SCENARIO: reading idle conditions once per snapshot handles absent, malformed and duplicate condition entries without panicking or mutating the cached object: any Ready condition with Hibernated sets hibernated, the last Ready and AgentPodReady entries win for the other predicates, and any StartFailed entry marks startFailed.
+func TestReadIdleConditions_HandlesAbsentMalformedAndDuplicateWithoutMutation(t *testing.T) {
+	now := time.Now().UTC()
+	recent := now.Add(-time.Minute).Format(time.RFC3339)
+
+	absent := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "absent"}}}
+	assert.Equal(t, idleConditions{}, readIdleConditions(absent))
+	assert.False(t, AgentSettled(absent))
+	assert.False(t, hibernationPublished(absent))
+	assert.False(t, vmBootInProgress(absent, time.Hour, now))
+
+	malformed := &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{"conditions": "not-a-slice"},
+	}}
+	assert.Equal(t, idleConditions{}, readIdleConditions(malformed))
+
+	dup := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{
+			"name":        "dup",
+			"annotations": map[string]any{annLastActivity: recent},
+		},
+		"status": map[string]any{
+			"conditions": []any{
+				int64(42),
+				"not-a-map",
+				nil,
+				map[string]any{"type": apiv1.ConditionReady, "status": string(metav1.ConditionFalse), "reason": apiv1.ReasonHibernated},
+				map[string]any{"type": apiv1.ConditionReady, "status": string(metav1.ConditionFalse), "reason": "PodsNotReady"},
+				map[string]any{"type": apiv1.ConditionAgentPodReady, "status": string(metav1.ConditionTrue), "reason": "PodRunning"},
+				map[string]any{"type": apiv1.ConditionAgentPodReady, "status": string(metav1.ConditionFalse), "reason": vmrunner.ReasonNotReady},
+				map[string]any{"type": apiv1.ConditionStartFailed, "status": string(metav1.ConditionTrue), "reason": "Failed"},
+			},
+		},
+	}}
+	snapshot := dup.DeepCopy()
+
+	got := readIdleConditions(dup)
+	assert.True(t, got.hibernated, "any Ready condition reporting Hibernated counts as hibernation published")
+	assert.False(t, got.readyTrue, "last Ready entry wins")
+	assert.Equal(t, "PodsNotReady", got.readyReason)
+	assert.False(t, got.podReadyTrue, "last AgentPodReady entry wins")
+	assert.Equal(t, vmrunner.ReasonNotReady, got.podReadyReason)
+	assert.True(t, got.startFailed)
+	assert.False(t, AgentSettled(dup))
+	assert.True(t, hibernationPublished(dup))
+	assert.False(t, vmBootInProgress(dup, time.Hour, now), "StartFailed clears the boot hold")
+	assert.Equal(t, snapshot.Object, dup.Object, "reading conditions never mutates the cached object")
 }

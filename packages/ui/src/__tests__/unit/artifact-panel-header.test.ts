@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The artifact panel's top bar shows only the actions users take most: the title, the version switcher, Share with the current visibility, Download, Open in new tab, a ⋮ menu and close. Open in new tab opens the app's own page for the artifact, so a private artifact, which has no share link, opens in its own tab too, and its icon is the in-app one. The ⋮ menu holds the rest: Rename and Move, then Edit source and Start a new session, then View source, then Set expiration and Delete. There is no Full page: a wider panel or Open in new tab covers it. The artifact page in its own tab shows the same bar without the actions it has no use for, and another artifact's route starts it afresh.
-import { Popup } from "@carbon/icons-react";
+// TEST_OVERVIEW: The artifact panel's top bar shows only the actions users take most: the title, the version switcher, Share with the current visibility, Download, Open in new tab, a ⋮ menu and close. Open in new tab opens the app's own page for the artifact, so a private artifact, which has no share link, opens in its own tab too, and its icon is Launch, the one for every link that opens a new tab. The ⋮ menu holds the rest: Rename and Move, then Edit source and Start a new session, then View source, then Set expiration and Delete. There is no Full page: a wider panel or Open in new tab covers it. The artifact page in its own tab shows the same bar without the actions it has no use for, and another artifact's route starts it afresh.
+import { Launch } from "@carbon/icons-react";
 import type { ArtifactVersionInfo, LibraryArtifact } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -104,7 +104,6 @@ function render(props: { standalone?: boolean } = {}) {
         createElement(ArtifactPanel, {
           artifactId: "art-1",
           agentId: null,
-          onBack: props.standalone ? undefined : () => {},
           close: props.standalone
             ? undefined
             : createElement("button", { "aria-label": "Close panel" }),
@@ -157,7 +156,6 @@ describe("artifact panel top bar", () => {
     render();
     expect(bar().textContent).toContain("PM dashboard");
     expect(barLabels()).toEqual([
-      "Back to artifacts",
       "Older version",
       "v2 / 2",
       "Newer version",
@@ -180,12 +178,12 @@ describe("artifact panel top bar", () => {
     expect(link.getAttribute("target")).toBe("_blank");
   });
 
-  // TEST_SCENARIO: Open in new tab stays in the app, so it carries the in-app Popup icon, not Launch, which marks a link that leaves the app.
-  it("marks Open in new tab with the in-app icon", () => {
+  // TEST_SCENARIO: Open in new tab carries Launch, the icon for every link that opens a new tab, even one that stays in the app.
+  it("marks Open in new tab with the new-tab icon", () => {
     render();
     const link = bar().querySelector('[aria-label="Open in new tab"]')!;
     expect(link.innerHTML).toBe(
-      renderToStaticMarkup(createElement(Popup, { size: 16 })),
+      renderToStaticMarkup(createElement(Launch, { size: 16 })),
     );
   });
 
@@ -252,7 +250,7 @@ describe("artifact panel top bar", () => {
 });
 
 describe("artifact page in its own tab", () => {
-  // TEST_SCENARIO: the artifact page already fills its tab, so it has no Back, no close, no Open in new tab and no Full page; Share, Download and the rest of the menu stay.
+  // TEST_SCENARIO: the artifact page already fills its tab, so it has no close, no Open in new tab and no Full page; Share, Download and the rest of the menu stay.
   it("shows the bar without the panel's own actions", () => {
     render({ standalone: true });
     expect(barLabels()).toEqual([

@@ -4,7 +4,6 @@ import {
   type SessionListCursor,
   type SessionListQuery,
   sessionMatchesQuery,
-  type SessionPurpose,
 } from "agent-runtime-api";
 import {
   type PlatformUndeliveredPrompt,
@@ -16,88 +15,15 @@ import {
 
 import { openInitializedConnection } from "../../acp/acp.js";
 import { agentTrpc } from "../../agents/agent-trpc.js";
-import { agentLacksLiveUpdates } from "../../agents/api/queries.js";
-
-interface PlatformMeta {
-  mode?: string;
-  type?: string;
-  scheduleId?: string;
-  continuedScheduleIds?: string[];
-  initialization?: boolean;
-  purpose?: SessionPurpose;
-  threadTs?: string;
-  createdAt?: string;
-  running?: boolean;
-  seenAt?: string;
-  runStartedAt?: string;
-  runTotalMs?: number;
-  runCount?: number;
-  harness?: string;
-  provider?: string;
-  model?: string;
-  settings?: Record<string, string>;
-  customTitle?: string | null;
-  autoTitle?: string | null;
-}
-
-interface ListedSession {
-  sessionId: string;
-  title?: string | null;
-  updatedAt?: string | null;
-  _meta?: { platform?: PlatformMeta };
-}
-
-const SESSION_TYPES: readonly string[] = Object.values(SessionType);
-
-function asSessionType(value: string | undefined): SessionType {
-  return value !== undefined && SESSION_TYPES.includes(value)
-    ? (value as SessionType)
-    : SessionType.Regular;
-}
-
-function toSessionView(agentId: string, s: ListedSession): SessionView {
-  const p = s._meta?.platform;
-  return {
-    sessionId: s.sessionId,
-    agentId,
-    type: asSessionType(p?.type),
-    mode: p
-      ? ((p.mode as SessionMode) ?? SessionMode.Chat)
-      : SessionMode.Terminal,
-    createdAt: p?.createdAt ?? s.updatedAt ?? new Date(0).toISOString(),
-    scheduleId: p?.scheduleId ?? null,
-    ...(p?.continuedScheduleIds !== undefined && {
-      continuedScheduleIds: p.continuedScheduleIds,
-    }),
-    initialization: p?.initialization ?? null,
-    ...(p?.purpose !== undefined && { purpose: p.purpose }),
-    threadTs: p?.threadTs ?? null,
-    title: s.title ?? null,
-    ...(p?.customTitle !== undefined && { customTitle: p.customTitle }),
-    ...(p?.autoTitle !== undefined && { autoTitle: p.autoTitle }),
-    updatedAt: s.updatedAt ?? null,
-    running: p?.running ?? false,
-    seenAt: p?.seenAt ?? null,
-    runStartedAt: p?.runStartedAt ?? null,
-    runTotalMs: p?.runTotalMs ?? null,
-    runCount: p?.runCount ?? null,
-    harness: p?.harness ?? null,
-    provider: p?.provider ?? null,
-    model: p?.model ?? null,
-    ...(p?.settings && { settings: p.settings }),
-  };
-}
 
 async function withConnection<T>(
   agentId: string,
   fn: (conn: ClientConnection) => Promise<T>,
-  opts?: { passive?: boolean },
 ): Promise<T> {
   const { connection, ws } = await openInitializedConnection(
     agentId,
     () => {},
     {
-      ...opts,
       clientInfo: { name: "platform-ui-sessions", version: "1.0.0" },
     },
   );
@@ -119,16 +45,6 @@ function byRecencyThenId(a: SessionView, b: SessionView): number {
     compareCodeUnits(b.updatedAt ?? b.createdAt, a.updatedAt ?? a.createdAt) ||
     compareCodeUnits(a.sessionId, b.sessionId)
   );
-}
-
-async function listSessionsOn(
-  agentId: string,
-  conn: ClientConnection,
-): Promise<SessionView[]> {
-  const r = await conn.agent.request("session/list", { cwd: "." });
-  return (r.sessions ?? [])
-    .map((s) => toSessionView(agentId, s as unknown as ListedSession))
-    .sort(byRecencyThenId);
 }
 
 const SESSION_TYPE: Record<Session["type"], SessionType> = {
@@ -190,17 +106,6 @@ export async function listAgentSessionPage(
   agentId: string,
   query: SessionListQuery = {},
 ): Promise<SessionViewPage> {
-  if (agentLacksLiveUpdates(agentId)) {
-    const sessions = await withConnection(
-      agentId,
-      (conn) => listSessionsOn(agentId, conn),
-      { passive: true },
-    );
-    return {
-      sessions: sessions.filter((s) => sessionMatchesQuery(s, query)),
-      nextCursor: null,
-    };
-  }
   const page = await agentTrpc(agentId).sessions.list.query(query);
   const sessions = page.sessions
     .map((s) => toSessionViewFromApi(agentId, s))
@@ -223,6 +128,15 @@ export async function findAgentSession(
     limit: 1,
   });
   return sessions[0] ?? null;
+}
+
+export async function reloadAgentSessionHistory(
+  agentId: string,
+  sessionId: string,
+): Promise<void> {
+  await withConnection(agentId, (conn) =>
+    conn.agent.request("platform/reloadHistory", { sessionId }),
+  );
 }
 
 export async function deleteAgentSession(
@@ -298,27 +212,11 @@ export async function handOverUndelivered(
   );
 }
 
-export async function setSessionMode(
-  agentId: string,
-  sessionId: string,
-  mode: SessionMode,
-): Promise<void> {
-  await withConnection(agentId, (conn) =>
-    conn.agent.request("session/resume", {
-      sessionId,
-      cwd: ".",
-      mcpServers: [],
-      _meta: { platform: { mode } },
-    }),
-  );
-}
-
 export async function readSessionHistory(
   agentId: string,
   sessionId: string,
   tail: number,
 ): Promise<readonly string[]> {
-  if (agentLacksLiveUpdates(agentId)) return [];
   return (await agentTrpc(agentId).sessions.history.query({ sessionId, tail }))
     .frames;
 }

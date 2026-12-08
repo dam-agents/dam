@@ -32,9 +32,15 @@ export const requireWildcardBinding = t.middleware(({ ctx, next }) => {
   return next();
 });
 
-export const readAgentProcedure = t.procedure.use(
+/* UNIT_BOUNDARY_DESCRIPTION: a read that a key bound to some Agents may make, because it reads only those Agents, or data of the install that is about no Agent. The procedure itself limits what it reads to the key's binding; nothing here does. A read that cannot say that is a readOwnerProcedure. */
+export const readBoundAgentProcedure = t.procedure.use(
   requireScope(...AGENT_SCOPES),
 );
+
+/* UNIT_BOUNDARY_DESCRIPTION: a read across the owner's Agents or of the owner's own data, so a key bound to some Agents is refused. A new read starts here unless it limits itself to the key's binding: a bound key, such as an Agent's own, then reads nothing it was not given. */
+export const readOwnerProcedure = t.procedure
+  .use(requireScope(...AGENT_SCOPES))
+  .use(requireWildcardBinding);
 
 export const operateAgentsProcedure = t.procedure.use(
   requireScope("agents:operate"),
@@ -44,13 +50,14 @@ export const manageAgentsProcedure = t.procedure
   .use(requireScope("agents:manage"))
   .use(requireWildcardBinding);
 
-export const readCredentialsProcedure = t.procedure.use(
-  requireScope(...CREDENTIAL_SCOPES),
-);
+/* UNIT_BOUNDARY_DESCRIPTION: the owner's Connections are owner-wide: listing, reading, creating, deleting or rotating one is not scoped to an Agent, and the Connection that drives the install is the owner's alone. A key bound to some Agents therefore holds none of it. */
+export const readCredentialsProcedure = t.procedure
+  .use(requireScope(...CREDENTIAL_SCOPES))
+  .use(requireWildcardBinding);
 
-export const manageCredentialsProcedure = t.procedure.use(
-  requireScope("credentials:manage"),
-);
+export const manageCredentialsProcedure = t.procedure
+  .use(requireScope("credentials:manage"))
+  .use(requireWildcardBinding);
 
 export const serveSatellitesProcedure = t.procedure
   .use(requireScope("satellites:serve"))

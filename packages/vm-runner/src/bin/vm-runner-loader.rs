@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::process::Command;
@@ -223,6 +224,7 @@ async fn main() -> anyhow::Result<()> {
                 },
                 args,
                 target_file: release::target_file(&loader_dir),
+                target_digest_file: release::target_digest_file(&loader_dir),
                 status_file: release::status_file(&loader_dir),
                 handover_file: handover_path,
                 handover,
@@ -252,6 +254,8 @@ struct Loader {
     releases: Releases,
     args: Vec<String>,
     target_file: PathBuf,
+    // UNIT_BOUNDARY_DESCRIPTION: the digests the controller named with that release, which the release it copied into the pod is checked against before any of it runs. A controller older than this file names none, and the release is run as one that was never checked.
+    target_digest_file: PathBuf,
     status_file: PathBuf,
     handover_file: PathBuf,
     // UNIT_BOUNDARY_DESCRIPTION: what the loader this process replaced left for it, which an exec keeps no other trace of: the loader binary this process is, the release it accepted for this one to start, and the release it ran before.
@@ -266,30 +270,12 @@ struct Loader {
     exits: PathBuf,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a release the loader can run: its name, the directory of its binaries and the runtime it runs against, both in the pod.
-#[derive(Clone)]
-struct Release {
-    name: String,
-    dir: PathBuf,
-    runtime: PathBuf,
-}
-
-impl From<release::Snapshot> for Release {
-    fn from(snapshot: release::Snapshot) -> Self {
-        Self {
-            name: snapshot.name,
-            dir: snapshot.dir,
-            runtime: snapshot.runtime,
-        }
-    }
-}
-
 struct Running {
-    release: Release,
+    release: release::Snapshot,
     // UNIT_BOUNDARY_DESCRIPTION: the runner's pid rather than a handle to wait on: the loader reaps every child itself, because after a hand-off the machines' VMMs are its children too and a death it does not read is a death nothing records — the next runner is not their parent and cannot read their status. The runner is started with `std::process::Command`, not tokio's, whose dropped handle reaps the child in the background and would read the very status this reap waits for.
     pid: i32,
     started: Instant,
-    replaced: Option<Release>,
+    replaced: Option<release::Snapshot>,
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how long the check that a release's binary loads in this pod may take. It only prints the binary's usage.
@@ -338,8 +324,21 @@ impl Loader {
         release::read_target(&self.target_file)
     }
 
-    fn builtin(&self) -> Release {
-        Release {
+    // UNIT_BOUNDARY_DESCRIPTION: the digests the controller named with the target release, one per line, by which the loader tells whether the release staged on this node is the one it was asked for. A controller older than this file names none, and the release is then run unchecked; a file that cannot be read is held rather than read as none.
+    fn target_digests(&self) -> Result<String, (&'static str, String)> {
+        release::read_digests(&self.target_digest_file).map_err(|e| {
+            (
+                HELD_UNSTAGED,
+                format!(
+                    "reading the digests the controller named in {}: {e}",
+                    self.target_digest_file.display()
+                ),
+            )
+        })
+    }
+
+    fn builtin(&self) -> release::Snapshot {
+        release::Snapshot {
             name: self.releases.builtin_release.clone(),
             dir: self.releases.builtin.clone(),
             runtime: self.releases.builtin_runtime.clone(),
@@ -347,12 +346,8 @@ impl Loader {
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the release the loader this process replaced ran, which a release that fails right after it takes over gives the machines back to. A pod that never became another loader has none, and the pod's image is what it goes back to.
-    fn replaced(&self) -> Option<Release> {
-        self.handover.replaced.as_ref().map(|replaced| Release {
-            name: replaced.name.clone(),
-            dir: replaced.dir.clone(),
-            runtime: replaced.runtime.clone(),
-        })
+    fn replaced(&self) -> Option<release::Snapshot> {
+        self.handover.replaced.clone()
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: every step this loader takes before it supervises, so the pod's own loader can tell whether the release's loader would start here at all. Nothing of it outlives the check: the release it copies in is what the loader that follows copies too.
@@ -361,14 +356,15 @@ impl Loader {
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the release to run for `target`, from the pod's own copies of it and its runtime, so a release the stager removes from the node never leaves a runner without its guest binaries or a VMM without its runtime. A release whose runner cannot even load in this pod — one linked against a newer libc than the pod's image has — is held as built for another pod, which the controller answers by rolling the pod, and is not checked again until the controller names another.
-    async fn choose(&mut self, target: &str) -> Result<Release, (&'static str, String)> {
+    async fn choose(&mut self, target: &str) -> Result<release::Snapshot, (&'static str, String)> {
         if let Some((_, message)) = self.failed.as_ref().filter(|(name, _)| name == target) {
             return Err((HELD_FAILED, message.clone()));
         }
         if let Some((_, message)) = self.unloadable.as_ref().filter(|(name, _)| name == target) {
             return Err((HELD_RUNTIME, message.clone()));
         }
-        let (name, dir, runtime) = match self.releases.choose(target) {
+        let digests = self.target_digests()?;
+        let (name, dir, runtime) = match self.releases.choose(target, &digests) {
             Choice::Held { held, message } => return Err((held, message)),
             Choice::Run { dir, .. } if dir == self.releases.builtin => return Ok(self.builtin()),
             Choice::Run {
@@ -377,17 +373,26 @@ impl Loader {
                 runtime,
             } => (release, dir, runtime),
         };
+        let builtin_id = release::runtime_id(&self.releases.builtin);
         let copied = release::stage_files(&dir, &self.copies, &name).and_then(|dir| {
+            let id = release::runtime_id(&dir)
+                .ok_or_else(|| anyhow::anyhow!("the copy of {name} names no VM runtime"))?;
             let runtime = match runtime {
-                None => self.releases.builtin_runtime.clone(),
-                Some(staged) => {
-                    let id = release::runtime_id(&dir).unwrap_or_default();
+                None if builtin_id.as_deref() == Some(id.as_str()) => {
+                    self.releases.builtin_runtime.clone()
+                }
+                None => anyhow::bail!(
+                    "{name} was copied naming runtime {id}, and this pod runs its own ({})",
+                    builtin_id.as_deref().unwrap_or("none")
+                ),
+                Some(_) => {
+                    let staged = release::runtime_dir(&self.releases.staged, &id);
                     let copy = self.runtimes.join(&id);
                     release::copy_tree(&staged, &copy)?;
                     copy
                 }
             };
-            Ok(Release {
+            Ok(release::Snapshot {
                 name: name.clone(),
                 dir,
                 runtime,
@@ -395,6 +400,14 @@ impl Loader {
         });
         let release =
             copied.map_err(|e| (HELD_UNSTAGED, format!("copying {name} into the pod: {e:#}")))?;
+        // UNIT_BOUNDARY_DESCRIPTION: the copy is checked again, since it is what runs: a node directory rewritten between the release's own check and this copy leaves a copy of neither, and that is held rather than run.
+        if !digests.is_empty() {
+            if let Err(e) = release::verify(&release.dir, &digests) {
+                let message = format!("the copy of {name} in this pod: {e:#}");
+                tracing::warn!(release = name, error = %format!("{e:#}"), "the copy of the release in this pod is not the one the controller named; holding it as not staged");
+                return Err((HELD_UNSTAGED, message));
+            }
+        }
         if let Err(outcome) = loads(&release.dir.join(RUNNER)).await {
             let message =
                 format!("{name} does not load in this pod ({outcome}), so only a new pod runs it");
@@ -404,19 +417,29 @@ impl Loader {
         Ok(release)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: the loader a release carries, where it is not the one this process runs: a pod keeps the loader of the release it last became until the release it is named carries another. The two are compared by their bytes, since a release staged again under the same name replaces the file the pod copied before. A release that carries none, which one staged before loaders travelled in releases does, is run by the loader the pod has.
-    fn release_loader(&self, release: &Release) -> Option<PathBuf> {
+    // UNIT_BOUNDARY_DESCRIPTION: the loader a release carries, where it is not the one this process runs: a pod keeps the loader of the release it last became until the release it is named carries another. The two are compared by their bytes, since a release staged again under the same name replaces the file the pod copied before. A missing or unreadable loader is an error rather than a match, so the hand-off is held instead of running the release under the wrong loader.
+    fn release_loader(&self, release: &release::Snapshot) -> Result<Option<PathBuf>, String> {
         let theirs = release.dir.join(LOADER);
-        if !theirs.is_file() {
-            return None;
-        }
-        match (&self.identity, release::digest(&theirs).ok().flatten()) {
-            (Some(mine), Some(theirs)) if *mine == theirs => None,
-            _ => Some(theirs),
+        let digest = release::digest(&theirs)
+            .map_err(|e| {
+                format!(
+                    "reading {}'s loader {}: {e}",
+                    release.name,
+                    theirs.display()
+                )
+            })?
+            .ok_or_else(|| format!("{} carries no loader at {}", release.name, theirs.display()))?;
+        match &self.identity {
+            Some(mine) if *mine == digest => Ok(None),
+            _ => Ok(Some(theirs)),
         }
     }
 
-    fn spawn(&self, release: Release, replaced: Option<Release>) -> anyhow::Result<Running> {
+    fn spawn(
+        &self,
+        release: release::Snapshot,
+        replaced: Option<release::Snapshot>,
+    ) -> anyhow::Result<Running> {
         let builtin = self.builtin();
         let child = std::process::Command::new(release.dir.join(RUNNER))
             .args(release::args_for(
@@ -438,10 +461,17 @@ impl Loader {
         })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether a release's own loader starts in this pod, which is the release's loader where it carries one this process is not, and nothing where it does not. The loader is asked to do its whole start, since the exec that becomes it never comes back and a loader that cannot start would take the pod's machines with it.
-    async fn ready(&mut self, release: &Release) -> Result<Option<PathBuf>, Become> {
-        let Some(loader) = self.release_loader(release) else {
-            return Ok(None);
+    // UNIT_BOUNDARY_DESCRIPTION: whether a release's own loader starts in this pod, which is the release's loader where it carries one this process is not, and nothing where it matches. The loader is asked to do its whole start, since the exec that becomes it never comes back and a loader that cannot start would take the pod's machines with it.
+    async fn ready(&mut self, release: &release::Snapshot) -> Result<Option<PathBuf>, Become> {
+        let loader = match self.release_loader(release) {
+            Ok(Some(loader)) => loader,
+            Ok(None) => return Ok(None),
+            Err(outcome) => {
+                let message = format!("{outcome}, so the pod keeps the loader it has");
+                tracing::error!(release = release.name, error = %message, "the release's loader could not be read; keeping the one this pod runs");
+                self.failed = Some((release.name.clone(), message.clone()));
+                return Err(Become::Failed(HELD_FAILED, message));
+            }
         };
         // UNIT_BOUNDARY_DESCRIPTION: the check races the pod's stop, since it is given a start's whole time and the pod is killed long before that: a stop ends the check where it is, and the loader the check runs is killed with it.
         let started = tokio::select! {
@@ -465,8 +495,8 @@ impl Loader {
     // UNIT_BOUNDARY_DESCRIPTION: starts `release` in place of `replaced`, whose machines this process holds, and becomes the release's own loader first where it carries one. A release this process cannot run at all is held as failed and `replaced` started again, because the loader exiting would end the pod and every machine in it.
     async fn take_over(
         &mut self,
-        release: Release,
-        replaced: Release,
+        release: release::Snapshot,
+        replaced: release::Snapshot,
     ) -> anyhow::Result<(Running, Option<(&'static str, String)>)> {
         match self.ready(&release).await {
             Ok(loader) => self.start_release(release, replaced, loader).await,
@@ -480,8 +510,8 @@ impl Loader {
     // UNIT_BOUNDARY_DESCRIPTION: the second half of a take-over, after the release's loader has been asked whether it starts and, in a hand-off, after the runner has closed: this process becomes that loader, or starts the release itself. The exec keeps the pid, the subreaper and every machine, so the release's loader takes them up as any loader does and starts the release's runner for them.
     async fn start_release(
         &mut self,
-        release: Release,
-        replaced: Release,
+        release: release::Snapshot,
+        replaced: release::Snapshot,
         loader: Option<PathBuf>,
     ) -> anyhow::Result<(Running, Option<(&'static str, String)>)> {
         let name = release.name.clone();
@@ -506,7 +536,12 @@ impl Loader {
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: becomes the release's loader, which never returns: what the loader that replaces this process cannot work out for itself is written down first, since an exec keeps nothing but the mask it holds, and a write that fails stops the change rather than leaving a successor to guess. The mask goes on before the stop is looked for, and the stop is looked for twice over — a flag this process set before the mask, and a signal the kernel is still holding — because a stop either way would be lost with the exec.
-    fn turn_into(&self, loader: &Path, release: &Release, replaced: &Release) -> Become {
+    fn turn_into(
+        &self,
+        loader: &Path,
+        release: &release::Snapshot,
+        replaced: &release::Snapshot,
+    ) -> Become {
         let name = release.name.clone();
         tracing::info!(release = name, to = %release.dir.display(), loader = %loader.display(), "becoming the release's loader");
         block_stop_signals();
@@ -522,6 +557,7 @@ impl Loader {
         pause("VM_RUNNER_LOADER_TEST_EXEC_WINDOW_MS");
         if let Err(e) = self.leave_handover(loader, release, replaced) {
             unblock_stop_signals();
+            self.discard_handover();
             let message = format!(
                 "{name}'s loader was not taken ({e:#}), so the pod keeps the loader and the release it has"
             );
@@ -546,33 +582,33 @@ impl Loader {
     fn leave_handover(
         &self,
         loader: &Path,
-        release: &Release,
-        replaced: &Release,
+        release: &release::Snapshot,
+        replaced: &release::Snapshot,
     ) -> anyhow::Result<()> {
-        let snapshot = |release: &Release| release::Snapshot {
-            name: release.name.clone(),
-            dir: release.dir.clone(),
-            runtime: release.runtime.clone(),
-        };
+        let loader_digest = release::digest(loader)
+            .with_context(|| format!("reading {}", loader.display()))?
+            .ok_or_else(|| anyhow::anyhow!("{} is missing", loader.display()))?;
         release::write_handover(
             &self.handover_file,
             &release::Handover {
-                loader_digest: release::digest(loader).ok().flatten().unwrap_or_default(),
-                start: Some(snapshot(release)),
-                replaced: Some(snapshot(replaced)),
+                loader_digest,
+                start: Some(release.clone()),
+                replaced: Some(replaced.clone()),
             },
         )
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: takes back the note a loader that could not be started left behind, so the runner that restarts with this one is not handed a release nothing started.
+    // UNIT_BOUNDARY_DESCRIPTION: takes back the note a loader that could not be started or synced left behind, so a restart is never handed a release nothing started.
     fn discard_handover(&self) {
-        if let Err(e) = release::take_handover(&self.handover_file) {
-            tracing::error!(error = %format!("{e:#}"), path = %self.handover_file.display(), "removing what was written for a loader that could not be started");
+        if let Err(e) = std::fs::remove_file(&self.handover_file) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::error!(error = %e, path = %self.handover_file.display(), "removing what was written for a loader that could not be started");
+            }
         }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: removes the pod's copies the loader no longer needs: every release but the one it runs or is about to run and the one it would go back to. The release whose loader this process became is not among them: that file is already this process, and what it is made of is kept as bytes rather than as a path. A machine booted before a hand-off keeps the runtime it booted until it stops.
-    fn prune(&self, running: &Release, replaced: Option<&Release>) {
+    fn prune(&self, running: &release::Snapshot, replaced: Option<&release::Snapshot>) {
         let releases: Vec<&Path> = std::iter::once(running)
             .chain(replaced)
             .map(|r| r.dir.as_path())
@@ -623,7 +659,7 @@ impl Loader {
         let fallback = self.replaced().unwrap_or_else(|| builtin.clone());
         let mut running = match self.handover.start.take() {
             // UNIT_BOUNDARY_DESCRIPTION: the loader this process replaced accepted a release for it, and copied it into the pod, before it exec'd: that copy is what is started, even where the node no longer stages it, since looking the release up again would decide the hand-off a second time and fail it where the stager has moved on.
-            Some(start) => self.take_over(start.into(), fallback).await?.0,
+            Some(start) => self.take_over(start, fallback).await?.0,
             None => {
                 let target = self.target();
                 match self.choose(&target).await {
@@ -686,7 +722,7 @@ impl Loader {
     async fn hand_over(
         &mut self,
         running: Running,
-        release: Release,
+        release: release::Snapshot,
     ) -> anyhow::Result<(Running, Option<(&'static str, String)>)> {
         let loader = match self.ready(&release).await {
             Ok(loader) => loader,
@@ -783,10 +819,12 @@ fn reap_children(runner: i32, exits: &Path) -> Option<ExitStatus> {
 // UNIT_BOUNDARY_DESCRIPTION: writes a reaped VMM's death where the runner that adopted the machine reads it, whole or not at all: the runner reads the moment a record appears, and a record caught half-written would name no signal — a death read as a machine that exited on its own, and pruned with the kill inside it. A rename within the directory is the one write a reader cannot see in pieces. The record carries the start time the kernel gave that process, read before the reap took it away: a pid is a number the kernel hands out again, so the number alone cannot tell the runner whether a record names the VMM the machine runs now or the one before it.
 fn record_exit(exits: &Path, pid: i32, start: Option<u64>, signal: i32) -> std::io::Result<()> {
     std::fs::create_dir_all(exits)?;
-    let scratch = exits.join(format!(".{pid}.part"));
     let start = start.map_or_else(String::new, |at| at.to_string());
-    std::fs::write(&scratch, format!("{start}\n{signal}"))?;
-    std::fs::rename(scratch, exits.join(pid.to_string()))
+    vm_runner::files::write(
+        &exits.join(pid.to_string()),
+        format!("{start}\n{signal}").as_bytes(),
+        0o644,
+    )
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the directory the runner reads a handed-over machine's exit from: its own state directory, which the loader sees in the arguments it passes on. The runner falls back to the same default when it names none.
@@ -941,7 +979,10 @@ mod tests {
             "the record names the death and the process it belongs to"
         );
         assert!(
-            !exits.join(".4242.part").exists(),
+            !std::fs::read_dir(&exits)
+                .unwrap()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with('.')),
             "the scratch file is renamed away"
         );
         // TEST_SCENARIO: what a reader sees if the write stopped before the rename, which is a name no reader looks for.
@@ -1021,5 +1062,119 @@ mod tests {
             }
             other => panic!("{words:?} is not a loader run: {other:?}"),
         }
+    }
+
+    fn test_loader(root: &Path, identity: Option<Vec<u8>>) -> Loader {
+        let loader_dir = root.join("loader");
+        Loader {
+            releases: Releases {
+                builtin: root.join("builtin"),
+                builtin_runtime: root.join("builtin-runtime"),
+                builtin_release: "runner:1".into(),
+                staged: root.join("staged"),
+            },
+            args: Vec::new(),
+            target_file: release::target_file(&loader_dir),
+            target_digest_file: release::target_digest_file(&loader_dir),
+            status_file: release::status_file(&loader_dir),
+            handover_file: release::handover_file(&loader_dir),
+            handover: release::Handover::default(),
+            identity,
+            copies: loader_dir.join("releases"),
+            runtimes: loader_dir.join("runtimes"),
+            failed: None,
+            unloadable: None,
+            exits: root.join("exits"),
+        }
+    }
+
+    // TEST_SCENARIO: files::write renames handover.json into place before syncing its parent directory, so a failure during the directory sync would leave handover.json visible on disk for a container restart unless turn_into retracts it.
+    #[test]
+    fn a_failed_handover_write_retracts_any_published_handover() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid(2) takes no pointers and has no failure mode.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("vmr-handover-retract-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let loader_dir = dir.join("loader");
+        let next_dir = dir.join("next");
+        std::fs::create_dir_all(&loader_dir).unwrap();
+        std::fs::create_dir_all(&next_dir).unwrap();
+        let next_loader = next_dir.join(LOADER);
+        std::fs::write(&next_loader, "next-loader").unwrap();
+
+        let loader = test_loader(&dir, None);
+        let next = release::Snapshot {
+            name: "runner:2".into(),
+            dir: next_dir,
+            runtime: dir.join("rt"),
+        };
+        let prev = release::Snapshot {
+            name: "runner:1".into(),
+            dir: dir.join("prev"),
+            runtime: dir.join("rt"),
+        };
+
+        std::fs::set_permissions(&loader_dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let outcome = loader.turn_into(&next_loader, &next, &prev);
+        std::fs::set_permissions(&loader_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(
+            matches!(outcome, Become::Failed(HELD_FAILED, _)),
+            "a directory sync failure must refuse the loader switch"
+        );
+        assert!(
+            !loader.handover_file.exists(),
+            "a handover published before directory sync failed must be retracted"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // TEST_SCENARIO: skipping a loader switch is safe only when the release's loader digest is read and matches this loader's identity; a missing or unreadable loader must hold the hand-off instead of running the release under the wrong loader.
+    #[tokio::test]
+    async fn a_missing_or_unreadable_release_loader_holds_the_hand_off() {
+        let dir = std::env::temp_dir().join(format!("vmr-loader-digest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let release_dir = dir.join("release");
+        std::fs::create_dir_all(&release_dir).unwrap();
+        let loader_path = release_dir.join(LOADER);
+        std::fs::write(&loader_path, "same-loader").unwrap();
+        let identity = release::digest(&loader_path).unwrap();
+
+        let mut loader = test_loader(&dir, identity);
+        let snapshot = release::Snapshot {
+            name: "runner:2".into(),
+            dir: release_dir,
+            runtime: dir.join("rt"),
+        };
+
+        assert!(
+            matches!(loader.ready(&snapshot).await, Ok(None)),
+            "a verified digest match skips switching loaders"
+        );
+
+        std::fs::remove_file(&loader_path).unwrap();
+        assert!(
+            matches!(
+                loader.ready(&snapshot).await,
+                Err(Become::Failed(HELD_FAILED, _))
+            ),
+            "a missing loader must hold the hand-off instead of matching"
+        );
+        assert!(loader.failed.is_some());
+
+        loader.failed = None;
+        std::fs::create_dir(&loader_path).unwrap();
+        assert!(
+            matches!(
+                loader.ready(&snapshot).await,
+                Err(Become::Failed(HELD_FAILED, _))
+            ),
+            "an unreadable loader must hold the hand-off instead of matching"
+        );
+        assert!(loader.failed.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

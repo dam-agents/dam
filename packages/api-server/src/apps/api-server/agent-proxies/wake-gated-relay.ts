@@ -6,10 +6,34 @@ import type { AgentsRepository } from "../../../modules/agents/infrastructure/ag
 import { isAgentWakeTimeoutError } from "../../../modules/agents/index.js";
 import { addUpgradeSecurityHeaders, type RelayActor } from "./upgrade.js";
 import { keepAlive } from "./heartbeat.js";
-import { readyOrAnswering } from "./ready-or-answering.js";
+import {
+  createSendStallWatch,
+  SEND_STALL_CLOSE_CODE,
+  SEND_STALL_REASON,
+} from "./send-stall.js";
+import { holdStartOf, readyOrAnswering } from "./ready-or-answering.js";
+import {
+  createRequestSpans,
+  startHoldSpan,
+  type WatchedMethod,
+} from "./relay-spans.js";
 import type { SessionPresence } from "./session-presence.js";
 
 const DEFAULT_PENDING_BUFFER_MAX_BYTES = 1024 * 1024;
+
+export function sanitizeCloseCode(code: number): number {
+  if (
+    code === 1000 ||
+    (code >= 1001 &&
+      code <= 1014 &&
+      code !== 1004 &&
+      code !== 1005 &&
+      code !== 1006)
+  )
+    return code;
+  if (code >= 3000 && code <= 4999) return code;
+  return 1011;
+}
 
 function wakeFailureReason(err: unknown): string {
   return isAgentWakeTimeoutError(err)
@@ -43,15 +67,39 @@ export interface WakeGatedRelay {
   close(): void;
 }
 
+export interface RelayConnectionHooks {
+  refuse?: () => Promise<string | null>;
+  onClientMessage?: (
+    data: Buffer,
+    isBinary: boolean,
+    live: boolean,
+    forward: (data: Buffer | string, isBinary: boolean) => boolean,
+  ) => void;
+  onUpstreamMessage?: (data: Buffer, isBinary: boolean) => void;
+  onClose?: () => void;
+}
+
 export interface WakeGatedRelayOptions {
+  name: string;
   repo: Pick<AgentsRepository, "peekCached">;
   upstreamBase: (agentId: string) => string;
-  upstreamPath: (agentId: string, req: IncomingMessage) => string;
-  ensureReady: (agentId: string, req: IncomingMessage) => Promise<void>;
+  upstreamPath: (
+    agentId: string,
+    req: IncomingMessage,
+    actor: RelayActor,
+  ) => string;
+  ensureReady: (agentId: string, req: IncomingMessage) => Promise<void> | null;
   bufferMaxBytes?: number;
   refuse: (agentId: string) => Promise<string | null>;
-  holdPresence: PresenceHold;
+  holdPresence: PresenceHold | ((req: IncomingMessage) => PresenceHold);
   onClient?: (client: WebSocket, agentId: string, req: IncomingMessage) => void;
+  onConnection?: (ctx: {
+    client: WebSocket;
+    agentId: string;
+    req: IncomingMessage;
+    actor: RelayActor;
+    sendToClient: (data: Buffer | string, isBinary?: boolean) => boolean;
+  }) => RelayConnectionHooks;
   onClientFrame?: (
     client: WebSocket,
     data: Buffer,
@@ -65,11 +113,13 @@ export interface WakeGatedRelayOptions {
   activity: ActivityTick | null;
   onWoken?: (agentId: string) => void;
   closeOnWakeFailure?: (err: unknown, agentId: string) => string;
+  closeOnClientGone?: { code: number; reason: string };
   closeOnUpstreamClose?: (
     code: number,
     reason: Buffer,
   ) => { code: number; reason: string };
   closeOnUpstreamError?: (err: Error, opened: boolean) => string;
+  watchedRequest?: WatchedMethod;
 }
 
 /**
@@ -82,6 +132,12 @@ export interface WakeGatedRelayOptions {
  * is held up to a cap and then refused with 1013, never dropped silently. On
  * shutdown every socket closes with 1001.
  *
+ * Once the agent is open, a frame is always forwarded, and the send queue of
+ * the socket it went to is watched: one that its peer stops reading for the
+ * whole stall window closes both sides with 1013, while one that is merely slow
+ * falls back under the mark and stays open. So a few stalled viewers cannot
+ * grow the replica's memory without bound, and a lagging one loses nothing.
+ *
  * The relays differ only in what they pass here: the upstream path, whether a
  * hibernated agent nobody asked to wake is refused, whether client traffic
  * stamps activity, how an upstream close reaches the client, what a session
@@ -91,6 +147,7 @@ export function createWakeGatedRelay(
   options: WakeGatedRelayOptions,
 ): WakeGatedRelay {
   const {
+    name,
     repo,
     upstreamBase,
     upstreamPath,
@@ -99,14 +156,17 @@ export function createWakeGatedRelay(
     refuse,
     holdPresence,
     onClient,
+    onConnection,
     onClientFrame,
     onClientForwarded,
     clientFrameGate,
     activity,
     onWoken,
     closeOnWakeFailure,
+    closeOnClientGone,
     closeOnUpstreamClose,
     closeOnUpstreamError,
+    watchedRequest,
   } = options;
 
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
@@ -138,11 +198,13 @@ export function createWakeGatedRelay(
       onClient?.(client, agentId, req);
       const gate = clientFrameGate?.(agentId, actor) ?? null;
 
-      const holdAtConnect = match(holdPresence)
+      const presenceHold =
+        typeof holdPresence === "function" ? holdPresence(req) : holdPresence;
+      const holdAtConnect = match(presenceHold)
         .with({ when: "connect" }, (hold) => hold.port)
         .with({ when: "open" }, { when: "none" }, () => null)
         .exhaustive();
-      const holdAtOpen = match(holdPresence)
+      const holdAtOpen = match(presenceHold)
         .with({ when: "open" }, (hold) => hold.port)
         .with({ when: "connect" }, { when: "none" }, () => null)
         .exhaustive();
@@ -153,14 +215,48 @@ export function createWakeGatedRelay(
 
       let upstream: WebSocket | undefined;
       let clientGone = false;
+      let overloaded = false;
+      const stall = createSendStallWatch(() => {
+        overloaded = true;
+        closeWs(client, SEND_STALL_CLOSE_CODE, SEND_STALL_REASON);
+        closeWs(upstream, SEND_STALL_CLOSE_CODE, SEND_STALL_REASON);
+      });
+      const send = (
+        target: WebSocket,
+        data: Parameters<WebSocket["send"]>[0],
+        binary: boolean,
+      ): boolean => {
+        if (overloaded || target.readyState !== WebSocket.OPEN) return false;
+        target.send(data, { binary });
+        stall.afterSend(target);
+        return true;
+      };
+      const conn = onConnection?.({
+        client,
+        agentId,
+        req,
+        actor,
+        sendToClient: (data, isBinary = false) => send(client, data, isBinary),
+      });
+      const start = holdStartOf(repo.peekCached(agentId));
+      const hold = startHoldSpan(name, start);
+      const requests = watchedRequest
+        ? createRequestSpans(name, watchedRequest, () => hold.link())
+        : null;
+      const pending: [Buffer, boolean][] = [];
       client.on("close", () => {
         clientGone = true;
+        pending.length = 0;
         if (tick) clearInterval(tick);
         release();
-        closeWs(upstream);
+        conn?.onClose?.();
+        hold.end("gone");
+        requests?.close();
+        if (!closeOnClientGone || upstream?.readyState === WebSocket.OPEN)
+          closeWs(upstream);
       });
 
-      const pending: [Buffer, boolean][] = [];
+      const heldSince = Date.now();
       let pendingBytes = 0;
       let overflow = false;
       const buffer = (d: Buffer, b: boolean) => {
@@ -179,57 +275,108 @@ export function createWakeGatedRelay(
       client.on("message", buffer);
 
       try {
-        const refused = await refuse(agentId);
+        const refused = (await conn?.refuse?.()) ?? (await refuse(agentId));
         if (refused) {
+          hold.end("refused");
           closeWs(client, 1011, refused);
           return;
         }
-        await readyOrAnswering(
-          repo,
-          agentId,
-          ensureReady(agentId, req),
-          `${upstreamBase(agentId).replace(/^ws/, "http")}/healthz`,
-          () => clientGone,
+        const ready = ensureReady(agentId, req);
+        hold.end(
+          ready === null
+            ? "ready"
+            : await readyOrAnswering(
+                repo,
+                agentId,
+                ready,
+                `${upstreamBase(agentId).replace(/^ws/, "http")}/healthz`,
+                () => clientGone,
+                start,
+              ),
+        );
+        if (clientGone || overflow) return;
+        onWoken?.(agentId);
+        upstream = new WebSocket(
+          `${upstreamBase(agentId)}${upstreamPath(agentId, req, actor)}`,
         );
       } catch (err) {
-        closeWs(
-          client,
-          1011,
-          closeOnWakeFailure?.(err, agentId) ?? wakeFailureReason(err),
-        );
+        hold.end("failed", err);
+        if (client.readyState === WebSocket.OPEN)
+          closeWs(
+            client,
+            1011,
+            closeOnWakeFailure?.(err, agentId) ?? wakeFailureReason(err),
+          );
         return;
       }
-      if (clientGone || overflow) return;
-      onWoken?.(agentId);
 
-      upstream = new WebSocket(
-        `${upstreamBase(agentId)}${upstreamPath(agentId, req)}`,
-      );
       const us = upstream;
       let opened = false;
       us.on("open", () => {
         opened = true;
-        if (clientGone || overflow) return closeWs(us);
-        if (holdAtOpen) release = holdAtOpen.acquire(agentId);
-        actor.attached();
-        client.off("message", buffer);
-        for (const [d, b] of pending) us.send(d, { binary: b });
-        pending.length = 0;
-        client.on("message", (d: Buffer, isBinary) => {
-          if (us.readyState !== WebSocket.OPEN) return;
-          const passed = gate ? gate(client, d, isBinary) : d;
-          if (passed === null) return;
-          us.send(passed, { binary: isBinary });
-          onClientForwarded?.(agentId);
-        });
-        us.on("message", (d, isBinary) => {
+        if (clientGone || overflow) {
+          if (clientGone && !overflow && closeOnClientGone)
+            return closeWs(
+              us,
+              closeOnClientGone.code,
+              closeOnClientGone.reason,
+            );
+          return closeWs(us);
+        }
+        try {
+          if (holdAtOpen) release = holdAtOpen.acquire(agentId);
+          actor.attached();
+          client.off("message", buffer);
+          let queuedMs = Date.now() - heldSince;
+          const sendToUpstream = (
+            data: Buffer | string,
+            isBinary: boolean,
+          ): boolean => {
+            if (!send(us, data, isBinary)) return false;
+            if (!isBinary) requests?.sent(data, queuedMs);
+            return true;
+          };
+          for (const [d, b] of pending) {
+            if (conn?.onClientMessage) {
+              conn.onClientMessage(d, b, false, sendToUpstream);
+            } else {
+              sendToUpstream(d, b);
+            }
+          }
+          pending.length = 0;
+          queuedMs = 0;
+          client.on("message", (d: Buffer, isBinary) => {
+            if (us.readyState !== WebSocket.OPEN) return;
+            const passed = gate ? gate(client, d, isBinary) : d;
+            if (passed === null) return;
+            if (conn?.onClientMessage) {
+              conn.onClientMessage(passed, isBinary, true, sendToUpstream);
+            } else {
+              sendToUpstream(passed, isBinary);
+            }
+            onClientForwarded?.(agentId);
+          });
+          us.on("message", (d, isBinary) => {
+            if (!isBinary && requests) requests.answered(d as Buffer);
+            if (!send(client, d, isBinary)) return;
+            conn?.onUpstreamMessage?.(d as Buffer, isBinary);
+          });
+          us.on("close", (code, reason) => {
+            if (client.readyState !== WebSocket.OPEN) return;
+            const mapped = closeOnUpstreamClose?.(code, reason);
+            closeWs(client, mapped?.code, mapped?.reason);
+          });
+        } catch (err) {
+          pending.length = 0;
+          hold.end("failed", err);
+          closeWs(us);
           if (client.readyState === WebSocket.OPEN)
-            client.send(d, { binary: isBinary });
-        });
-        us.on("close", (code, reason) => {
-          const mapped = closeOnUpstreamClose?.(code, reason);
-          closeWs(client, mapped?.code, mapped?.reason);
-        });
+            closeWs(
+              client,
+              1011,
+              closeOnWakeFailure?.(err, agentId) ?? wakeFailureReason(err),
+            );
+        }
       });
       us.on("error", (err) => {
         closeWs(us);

@@ -444,7 +444,7 @@ else
   fi
   # A VM made without nested virtualization cannot gain it (create-time only),
   # and its runner pods would have no /dev/kvm to boot a machine on.
-  if [ -z "$HOST_RUNNER" ] && ! limactl shell "$LIMA_INSTANCE" test -e /dev/kvm; then
+  if [ -z "$HOST_RUNNER" ] && ! node_sh test -e /dev/kvm; then
     echo "FATAL: VM '$LIMA_INSTANCE' has no /dev/kvm, and every agent runs as a microVM on a VM runner that needs it" >&2
     echo "(nested virtualization is create-time only: cluster:delete, then reinstall; it needs Apple silicon M3+ on macOS 15+)." >&2
     exit 1
@@ -481,36 +481,23 @@ K3S_CONFIG_YAML='kubelet-arg:
   - "container-log-max-size=10Mi"
   - "container-log-max-files=3"
 '
-if [ "$CLUSTER_TARGET" = environment ]; then
-  if ! node_sh grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
-    echo "Configuring k3s container log rotation (issue #244)..."
-    node_sh mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
-    printf '%s' "$K3S_CONFIG_YAML" | node_sh tee "$K3S_LOGROT_DROPIN" >/dev/null
-    env_k3s restart
+if ! node_sh grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
+  echo "Configuring k3s container log rotation (issue #244)..."
+  node_sh mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
+  printf '%s' "$K3S_CONFIG_YAML" | node_sh tee "$K3S_LOGROT_DROPIN" >/dev/null
+  if [ "$CLUSTER_TARGET" = host ] && ! k3s_has_service; then
+    echo "No service manager here — container log rotation applies the next time k3s starts."
+  else
+    case "$CLUSTER_TARGET" in
+      environment) env_k3s restart ;;
+      host)
+        rc=0
+        k3s_service restart || rc=$?
+        [ "$rc" = 0 ] || { echo "FATAL: k3s did not restart (rc=$rc); container log rotation is not applied." >&2; exit 1; }
+        ;;
+      lima) limactl shell "$LIMA_INSTANCE" sudo systemctl restart k3s ;;
+    esac
     wait_for_nodes
-    kubectl wait --for=condition=Ready node --all --timeout=120s
-  fi
-elif [ -n "${IS_SANDBOX:-}" ]; then
-  if ! as_root grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
-    echo "Configuring k3s container log rotation (issue #244)..."
-    as_root mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
-    printf '%s' "$K3S_CONFIG_YAML" | as_root tee "$K3S_LOGROT_DROPIN" >/dev/null
-    if ! k3s_has_service; then
-      echo "No service manager here — container log rotation applies the next time k3s starts."
-    else
-      rc=0
-      k3s_service restart || rc=$?
-      [ "$rc" = 0 ] || { echo "FATAL: k3s did not restart (rc=$rc); container log rotation is not applied." >&2; exit 1; }
-      wait_for_nodes
-      kubectl wait --for=condition=Ready node --all --timeout=120s
-    fi
-  fi
-else
-  if ! limactl shell "$LIMA_INSTANCE" sudo grep -q container-log-max-size "$K3S_LOGROT_DROPIN" /etc/rancher/k3s/config.yaml 2>/dev/null; then
-    echo "Configuring k3s container log rotation (issue #244)..."
-    limactl shell "$LIMA_INSTANCE" sudo mkdir -p "$(dirname "$K3S_LOGROT_DROPIN")"
-    printf '%s' "$K3S_CONFIG_YAML" | limactl shell "$LIMA_INSTANCE" sudo tee "$K3S_LOGROT_DROPIN" >/dev/null
-    limactl shell "$LIMA_INSTANCE" sudo systemctl restart k3s
     kubectl wait --for=condition=Ready node --all --timeout=120s
   fi
 fi
@@ -520,14 +507,11 @@ fi
 # mode, opens for nobody in the pod. Open it to all, as systemd's own rule
 # does; the udev rule keeps the mode across a reboot of the lima VM.
 if [ -z "$HOST_RUNNER" ]; then
-  KVM_RULE='KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'
-  if [ "$CLUSTER_TARGET" = environment ]; then
-    node_sh chmod 0666 /dev/kvm
-  elif [ -n "${IS_SANDBOX:-}" ]; then
-    as_root chmod 0666 /dev/kvm
-  else
-    limactl shell "$LIMA_INSTANCE" sudo sh -c "echo '$KVM_RULE' > /etc/udev/rules.d/99-kvm-all.rules && chmod 0666 /dev/kvm"
+  if [ "$CLUSTER_TARGET" = lima ]; then
+    KVM_RULE='KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'
+    printf '%s\n' "$KVM_RULE" | node_sh tee /etc/udev/rules.d/99-kvm-all.rules >/dev/null
   fi
+  node_sh chmod 0666 /dev/kvm
 fi
 
 # 1c. Pull every third-party image the rest of the install runs, side by side,
@@ -535,15 +519,14 @@ fi
 # only once its chart is applied: the Istio charts install one after another,
 # each waiting for its pods, and Keycloak waits on Postgres. The chart's
 # dependencies are resolved into charts/ (gitignored) here, first: rendering
-# needs them even with clickstack.enabled=false, and the build refreshes both
-# repositories. Best effort: the kubelet still pulls whatever this misses.
-ISTIO_VERSION="1.31.4"
+# needs them even with clickstack.enabled=false. Best effort: the kubelet
+# still pulls whatever this misses.
+ISTIO_VERSION="1.32.0"
 # Istio publishes its charts here from 1.31 on; the GCS bucket stops at 1.30
 # and is being retired. --force-update repoints an `istio` repo a machine
 # already has registered at the old URL.
 helm repo add --force-update istio https://blob.istio.io/istio-release/charts >/dev/null 2>&1 || true
-helm repo add clickstack https://clickhouse.github.io/ClickStack-helm-charts >/dev/null 2>&1 || true
-helm dependency build helm
+helm/.mise/deps
 prepull_images() {
   local images
   images=$(
@@ -638,7 +621,7 @@ else
     { [ -z "$name" ] || [ "$name" = "---" ]; } && continue
     name="${name%.yaml}" # data keys are "<name>.yaml" (single CM)
     # Templates can share one image (presets, e.g. adaevolve/evox over the
-    # skydiscover image, or k-search-local over k-search), so resolve the
+    # skydiscover image), so resolve the
     # build component from the image repository basename
     # ("platform-<component>" locally), not the template key — and dedup so
     # a shared image builds and loads once.
@@ -978,7 +961,7 @@ if [ "$NO_MESH" = true ]; then
   kubectl delete validatingwebhookconfiguration istiod-default-validator --ignore-not-found
   # istiod's synthesised waypoints outlive istiod itself; the label is the one
   # the watchdog and cluster:fix-certs find them by.
-  kubectl delete deployment,service -A -l gateway.istio.io/managed=istio.io-mesh-controller --ignore-not-found
+  kubectl delete deployment,service -A -l "$MESH_WAYPOINT_LABEL" --ignore-not-found
 else
   # Pin workload SVID TTL to 30d (issue #283). The default 24h races
   # against lima VM suspend/resume on a sleeping host laptop — when the
@@ -1000,14 +983,9 @@ else
   # sandboxes) fails ztunnel's dual-stack bind with EAFNOSUPPORT, so it
   # crash-loops; install the dataplane IPv4-only there. Probed on the node,
   # never on a lima host (macOS has no /proc at all).
-  if [ -n "${IS_SANDBOX:-}" ]; then
-    NODE_IPV6_PROBE=(test -e /proc/net/if_inet6)
-  else
-    NODE_IPV6_PROBE=(limactl shell "$LIMA_INSTANCE" test -e /proc/net/if_inet6)
-  fi
   ISTIO_CNI_IPV4_ONLY=()
   ZTUNNEL_IPV4_ONLY=()
-  if ! "${NODE_IPV6_PROBE[@]}"; then
+  if ! node_sh test -e /proc/net/if_inet6; then
     echo "  node kernel has no IPv6 — installing the mesh dataplane IPv4-only"
     ISTIO_CNI_IPV4_ONLY=(--set ambient.ipv6=false)
     ZTUNNEL_IPV4_ONLY=(--set env.IPV6_ENABLED=false)
@@ -1043,132 +1021,10 @@ else
 fi
 wait "$CERT_MANAGER_PID" || { echo "FATAL: cert-manager install failed" >&2; exit 1; }
 
-# Watchdog: every 10 min, scan ztunnel pod logs for the expired-SVID
-# markers (issue #283) and, if any are present, roll ds/ztunnel plus all
-# istiod-synthesised waypoint deployments — waypoints hold their own
-# SVIDs, and ztunnel logs the failed HBONE dial when a waypoint's cert
-# is the expired one (issue #705). Belt-and-suspenders against any
-# rotation failure that slips past the 30d DEFAULT_WORKLOAD_CERT_TTL
-# pinned on istiod above (e.g. a cluster left running past TTL, an
-# upstream istio bug). Apply is idempotent on re-runs of cluster:install.
-# Its markers are MESH_CERT_EXPIRED's in .mise/lib/cluster.sh; keep them in sync.
+# Watchdog: every 10 min, scan ztunnel pod logs for MESH_CERT_EXPIRED and roll
+# ds/ztunnel plus all istiod-synthesised waypoint deployments (issues #283, #705).
 if [ "$NO_MESH" != true ]; then
-kubectl apply -f - <<'YAML'
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
-  - apiGroups: ["apps"]
-    resources: ["daemonsets"]
-    # list+watch needed by `rollout status` (it watches the ds);
-    # patch is what `rollout restart` does (pod-template annotation).
-    verbs: ["get", "list", "watch", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ztunnel-cert-watchdog
-subjects:
-  - kind: ServiceAccount
-    name: ztunnel-cert-watchdog
-    namespace: istio-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: ztunnel-cert-watchdog-waypoints
-rules:
-  # Cluster-scoped: waypoint deployments are synthesised wherever an
-  # istio-waypoint Gateway lives; discovery is label-based across namespaces.
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["get", "list", "watch", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: ztunnel-cert-watchdog-waypoints
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: ztunnel-cert-watchdog-waypoints
-subjects:
-  - kind: ServiceAccount
-    name: ztunnel-cert-watchdog
-    namespace: istio-system
----
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
-spec:
-  schedule: "*/10 * * * *"
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 1
-  jobTemplate:
-    spec:
-      backoffLimit: 0
-      ttlSecondsAfterFinished: 600
-      template:
-        spec:
-          serviceAccountName: ztunnel-cert-watchdog
-          restartPolicy: Never
-          containers:
-            - name: watchdog
-              image: mirror.gcr.io/alpine/k8s:1.37.1
-              command:
-                - sh
-                - -c
-                - |
-                  set -eu
-                  TRIGGERED=0
-                  for pod in $(kubectl -n istio-system get pods -l app=ztunnel -o name); do
-                    if kubectl -n istio-system logs --since=15m "$pod" 2>/dev/null \
-                        | grep -qiE 'certificate expired|AlertReceived\(CertificateExpired\)'; then
-                      echo "watchdog: $pod reported expired SVID — rolling ztunnel + waypoints"
-                      TRIGGERED=1
-                      break
-                    fi
-                  done
-                  if [ "$TRIGGERED" = 1 ]; then
-                    # The expired cert may be a waypoint's own SVID (ztunnel logs the
-                    # failed HBONE dial); istiod labels the deployments it synthesises.
-                    WAYPOINTS=$(kubectl get deploy -A -l gateway.istio.io/managed=istio.io-mesh-controller \
-                      -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')
-                    kubectl -n istio-system rollout restart ds/ztunnel
-                    for wp in $WAYPOINTS; do
-                      echo "watchdog: rolling waypoint deploy/${wp##*/} (ns ${wp%%/*})"
-                      kubectl -n "${wp%%/*}" rollout restart "deploy/${wp##*/}"
-                    done
-                    kubectl -n istio-system rollout status ds/ztunnel --timeout=120s
-                    for wp in $WAYPOINTS; do
-                      kubectl -n "${wp%%/*}" rollout status "deploy/${wp##*/}" --timeout=120s
-                    done
-                  else
-                    echo "watchdog: mesh SVIDs healthy"
-                  fi
-YAML
+  apply_ztunnel_cert_watchdog
 fi
 
 if [ "$NO_MESH" = true ]; then
@@ -1242,17 +1098,15 @@ fi
 # The two operator charts install directly, not through the clickstack-operators umbrella
 # chart: its latest (1.1.0) pins them at 0.0.7 and 1.7.0, whose RBAC newer operator
 # images outgrow. The MongoDB agent stays on the 108 line, which still runs the
-# MongoDB 5.0 the clickstack subchart deploys: the 109 line 1.13 defaults to
-# dropped 5.0. Move it with that MongoDB version.
-# The 1.15.0 chart runs its own 1.15.0 operator image, so the dated
+# MongoDB 5.0 helm/values.yaml pins (clickstack.mongodb.spec.version): the 109
+# line 1.13 defaults to dropped 5.0. Move it with that MongoDB version. The
+# readiness probe and post-start hook versions are the chart's defaults,
+# spelled out so image:resolve list-third-party names every image the
+# operator starts: move them with the chart.
+# The 1.16.0 chart runs its own 1.16.0 operator image, so the dated
 # operator.version override this install carried while the chart lagged is gone.
 if [ -n "${CLICKSTACK:-}" ]; then
   echo "Installing ClickStack operators (ClickHouse + MongoDB)..."
-  # A cluster installed with the umbrella: its CRDs outlive the uninstall (resource-policy
-  # keep, crds/), so the CRs and their data survive, and --take-ownership adopts them.
-  if helm status clickstack-operators --namespace clickstack-operators >/dev/null 2>&1; then
-    helm uninstall clickstack-operators --namespace clickstack-operators --wait
-  fi
   helm upgrade --install clickhouse-operator oci://ghcr.io/clickhouse/clickhouse-operator-helm \
     --version 0.0.8 --namespace clickstack-operators --create-namespace --wait --timeout 5m \
     --take-ownership \
@@ -1262,10 +1116,12 @@ if [ -n "${CLICKSTACK:-}" ]; then
     --set manager.image.tag=v0.0.8
   helm upgrade --install mongodb-operator mongodb-kubernetes \
     --repo https://mongodb.github.io/helm-charts \
-    --version 1.15.0 --namespace clickstack-operators --wait --timeout 5m \
+    --version 1.16.0 --namespace clickstack-operators --wait --timeout 5m \
     --take-ownership \
     --set registry.operator=quay.io/dam-agents \
-    --set community.agent.version=108.0.27.9091-1 \
+    --set community.agent.version=108.0.28.9122-1 \
+    --set readinessProbe.version=1.0.24 \
+    --set versionUpgradeHook.version=1.0.10 \
     --set operator.watchNamespace="$CLUSTER_NAMESPACE" \
     --set 'operator.watchedResources={mongodbcommunity}'
   kubectl wait --for=condition=Established --timeout=120s \

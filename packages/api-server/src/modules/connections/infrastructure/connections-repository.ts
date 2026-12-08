@@ -5,18 +5,26 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   sql,
   type Db,
   connectionGrants as connectionGrantsTable,
   connections as connectionsTable,
 } from "db";
 import { DAM_KEY_INPUT } from "../domain/dam-connection.js";
+import type { GrantedConnection } from "../domain/tool-access.js";
 import {
   connectionAuthConfigSchema as authConfigSchema,
+  connectionToolAccessRecordSchema as toolAccessRecordSchema,
   contribution as contributionSchema,
+  grantToolAccessSchema,
+  grantScopeSchema,
   type Connection,
   type ConnectionAuthConfig,
+  type ConnectionToolAccessRecord,
   type Contribution,
+  type GrantToolAccess,
+  type GrantScope,
 } from "api-server-api";
 
 export interface ConnectionsRepository {
@@ -30,6 +38,7 @@ export interface ConnectionsRepository {
     contributions: Contribution[];
     parentId?: string;
     isParent?: true;
+    toolAccess?: ConnectionToolAccessRecord;
   }): Promise<void>;
 
   listByOwner(ownerId: string): Promise<Connection[]>;
@@ -41,6 +50,11 @@ export interface ConnectionsRepository {
   listDue(skewSec: number): Promise<Connection[]>;
 
   updateAuth(id: string, auth: ConnectionAuthConfig): Promise<void>;
+
+  updateToolAccess(
+    id: string,
+    toolAccess: ConnectionToolAccessRecord,
+  ): Promise<void>;
 
   mergeInputs(id: string, patch: Record<string, unknown>): Promise<void>;
 
@@ -58,11 +72,56 @@ export interface ConnectionsRepository {
 
   delete(id: string, ownerId: string): Promise<void>;
 
-  grant(connectionId: string, agentId: string): Promise<void>;
-  revoke(connectionId: string, agentId: string): Promise<void>;
-  listAgentGrants(
+  /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access and scope. */
+  grant(
+    connectionId: string,
     agentId: string,
-  ): Promise<{ connectionId: string; grantedAt: Date; preferred: boolean }[]>;
+    toolAccess: GrantToolAccess | null,
+    own?: { scope: GrantScope | null; derivedKey: string },
+  ): Promise<void>;
+  grantSet(
+    agentId: string,
+    change: {
+      grants: {
+        connectionId: string;
+        toolAccess: GrantToolAccess | null;
+        own?: { scope: GrantScope | null; derivedKey: string };
+      }[];
+      rescopes: {
+        connectionId: string;
+        scope: GrantScope;
+        derivedKey: string;
+      }[];
+    },
+  ): Promise<void>;
+  revoke(connectionId: string, agentId: string): Promise<void>;
+  listAgentGrants(agentId: string): Promise<
+    {
+      connectionId: string;
+      grantedAt: Date;
+      preferred: boolean;
+      toolAccess: GrantToolAccess | null;
+      scope: GrantScope | null;
+      derivedKey: string | null;
+    }[]
+  >;
+  /* UNIT_BOUNDARY_DESCRIPTION: sets or clears an Agent's own scope on its grant, with the key of the derived credential that matches it, in one write, and answers false when the Agent does not hold the Connection. */
+  setGrantScope(
+    connectionId: string,
+    agentId: string,
+    scope: GrantScope | null,
+    derivedKey: string | null,
+  ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. */
+  setGrantToolAccess(
+    connectionId: string,
+    agentId: string,
+    toolAccess: GrantToolAccess,
+  ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. */
+  clearGrantToolAccess(connectionId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores, in one read. */
+  listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
   setPreferred(
     agentId: string,
     connectionId: string,
@@ -70,6 +129,8 @@ export interface ConnectionsRepository {
   ): Promise<void>;
   listConnectionsForAgent(agentId: string): Promise<Connection[]>;
   listAgentsForConnection(connectionId: string): Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the derived credentials the grants of a Connection name, each once; a derived credential none of them names is no longer used. */
+  listGrantKeys(connectionId: string): Promise<string[]>;
   revokeAllForAgent(agentId: string): Promise<void>;
   listDistinctGrantAgentIds(): Promise<string[]>;
   listOwnersOfTemplate(templateId: string): Promise<string[]>;
@@ -85,6 +146,7 @@ interface ConnectionRow {
   contributions: unknown;
   parentId?: string | null;
   isParent?: boolean;
+  toolAccess?: unknown;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -92,6 +154,7 @@ interface ConnectionRow {
 export function toConnection(row: ConnectionRow): Connection | null {
   const auth = authConfigSchema.safeParse(row.auth);
   if (!auth.success) return null;
+  const toolAccess = toolAccessRecordSchema.safeParse(row.toolAccess);
   return {
     id: row.id,
     ownerId: row.owner,
@@ -102,6 +165,7 @@ export function toConnection(row: ConnectionRow): Connection | null {
     contributions: contributionsOf(row.contributions),
     ...(row.parentId ? { parentId: row.parentId } : {}),
     ...(row.isParent ? { isParent: true as const } : {}),
+    ...(toolAccess.success ? { toolAccess: toolAccess.data } : {}),
   };
 }
 
@@ -111,6 +175,24 @@ function contributionsOf(raw: unknown): Contribution[] {
     const parsed = contributionSchema.safeParse(c);
     return parsed.success ? [parsed.data] : [];
   });
+}
+
+const BLOCK_ALL: GrantToolAccess = {
+  read: "block",
+  write: "block",
+  overrides: {},
+};
+
+function grantToolAccessOf(raw: unknown): GrantToolAccess | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = grantToolAccessSchema.safeParse(raw);
+  return parsed.success ? parsed.data : BLOCK_ALL;
+}
+
+function grantScopeOf(raw: unknown): GrantScope | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = grantScopeSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
 function connectionsOf(rows: readonly ConnectionRow[]): Connection[] {
@@ -131,6 +213,7 @@ export async function listConnectionsByTemplate(
   return connectionsOf(rows);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Connections store: the Connections and their grants, read and written as whole rows. The rows of one grant set are written in one transaction, so a row that cannot be written leaves none of them. */
 export function createConnectionsRepository(db: Db): ConnectionsRepository {
   return {
     async insert(input): Promise<void> {
@@ -144,6 +227,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         contributions: input.contributions,
         ...(input.parentId ? { parentId: input.parentId } : {}),
         ...(input.isParent ? { isParent: true } : {}),
+        ...(input.toolAccess ? { toolAccess: input.toolAccess } : {}),
       });
     },
 
@@ -226,6 +310,13 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .where(eq(connectionsTable.id, id));
     },
 
+    async updateToolAccess(id, toolAccess): Promise<void> {
+      await db
+        .update(connectionsTable)
+        .set({ toolAccess, updatedAt: new Date() })
+        .where(eq(connectionsTable.id, id));
+    },
+
     async adoptDamKey({ id, ownerSub, keyId, previousKeyId }) {
       await db.transaction(async (tx) => {
         await tx
@@ -276,11 +367,48 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
-    async grant(connectionId, agentId): Promise<void> {
+    async grant(connectionId, agentId, toolAccess, own): Promise<void> {
       await db
         .insert(connectionGrantsTable)
-        .values({ connectionId, agentId })
+        .values({
+          connectionId,
+          agentId,
+          toolAccess,
+          ...(own ? { scope: own.scope, derivedKey: own.derivedKey } : {}),
+        })
         .onConflictDoNothing();
+    },
+
+    async grantSet(agentId, { grants, rescopes }): Promise<void> {
+      await db.transaction(async (tx) => {
+        if (grants.length > 0)
+          await tx.insert(connectionGrantsTable).values(
+            grants.map((row) => ({
+              connectionId: row.connectionId,
+              agentId,
+              toolAccess: row.toolAccess,
+              ...(row.own
+                ? { scope: row.own.scope, derivedKey: row.own.derivedKey }
+                : {}),
+            })),
+          );
+        for (const rescope of rescopes) {
+          const updated = await tx
+            .update(connectionGrantsTable)
+            .set({ scope: rescope.scope, derivedKey: rescope.derivedKey })
+            .where(
+              and(
+                eq(connectionGrantsTable.connectionId, rescope.connectionId),
+                eq(connectionGrantsTable.agentId, agentId),
+              ),
+            )
+            .returning({ connectionId: connectionGrantsTable.connectionId });
+          if (updated.length !== 1)
+            throw new Error(
+              `the grant of ${rescope.connectionId} to ${agentId} is gone`,
+            );
+        }
+      });
     },
 
     async revoke(connectionId, agentId): Promise<void> {
@@ -294,11 +422,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
-    async listAgentGrants(
-      agentId,
-    ): Promise<
-      { connectionId: string; grantedAt: Date; preferred: boolean }[]
-    > {
+    async listAgentGrants(agentId) {
       const rows = (await db
         .select()
         .from(connectionGrantsTable)
@@ -307,8 +431,80 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         connectionId: string;
         grantedAt: Date;
         preferred: boolean;
+        toolAccess: unknown;
+        scope: unknown;
+        derivedKey: string | null;
       }[];
-      return rows;
+      return rows.map((row) => ({
+        connectionId: row.connectionId,
+        grantedAt: row.grantedAt,
+        preferred: row.preferred,
+        toolAccess: grantToolAccessOf(row.toolAccess),
+        scope: grantScopeOf(row.scope),
+        derivedKey: row.derivedKey,
+      }));
+    },
+
+    async setGrantScope(connectionId, agentId, scope, derivedKey) {
+      const updated = await db
+        .update(connectionGrantsTable)
+        .set({ scope, derivedKey })
+        .where(
+          and(
+            eq(connectionGrantsTable.connectionId, connectionId),
+            eq(connectionGrantsTable.agentId, agentId),
+          ),
+        )
+        .returning({ agentId: connectionGrantsTable.agentId });
+      return updated.length > 0;
+    },
+
+    async setGrantToolAccess(
+      connectionId,
+      agentId,
+      toolAccess,
+    ): Promise<boolean> {
+      const updated = await db
+        .update(connectionGrantsTable)
+        .set({ toolAccess })
+        .where(
+          and(
+            eq(connectionGrantsTable.connectionId, connectionId),
+            eq(connectionGrantsTable.agentId, agentId),
+          ),
+        )
+        .returning({ agentId: connectionGrantsTable.agentId });
+      return updated.length > 0;
+    },
+
+    async clearGrantToolAccess(connectionId): Promise<void> {
+      await db
+        .update(connectionGrantsTable)
+        .set({ toolAccess: null })
+        .where(eq(connectionGrantsTable.connectionId, connectionId));
+    },
+
+    async listGrantedConnections(agentId): Promise<GrantedConnection[]> {
+      const rows = (await db
+        .select({
+          connection: connectionsTable,
+          toolAccess: connectionGrantsTable.toolAccess,
+        })
+        .from(connectionGrantsTable)
+        .innerJoin(
+          connectionsTable,
+          eq(connectionGrantsTable.connectionId, connectionsTable.id),
+        )
+        .where(eq(connectionGrantsTable.agentId, agentId))) as {
+        connection: ConnectionRow;
+        toolAccess: unknown;
+      }[];
+      return rows.flatMap((row) => {
+        const connection = toConnection(row.connection);
+        return connection
+          ? [{ connection, toolAccess: grantToolAccessOf(row.toolAccess) }]
+          : [];
+      });
     },
 
     async setPreferred(
@@ -360,6 +556,14 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       return connectionsOf(rows);
     },
 
+    async listGrantKeys(connectionId) {
+      const rows = await db
+        .selectDistinct({ key: connectionGrantsTable.derivedKey })
+        .from(connectionGrantsTable)
+        .where(eq(connectionGrantsTable.connectionId, connectionId));
+      return rows.flatMap((r) => (r.key === null ? [] : [r.key]));
+    },
+
     async listAgentsForConnection(connectionId): Promise<string[]> {
       const rows = (await db
         .select({ agentId: connectionGrantsTable.agentId })
@@ -390,5 +594,88 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .from(connectionGrantsTable);
       return rows.map((r) => r.agentId);
     },
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the derived credential each of an Agent's scoped grants uses, by its key. A grant with no scope uses its Connection's own credential and is not listed. */
+export function listDerivedKeys(db: Db) {
+  return async (
+    agentId: string,
+  ): Promise<{ connectionId: string; key: string }[]> => {
+    const rows = await db
+      .select({
+        connectionId: connectionGrantsTable.connectionId,
+        key: connectionGrantsTable.derivedKey,
+      })
+      .from(connectionGrantsTable)
+      .where(eq(connectionGrantsTable.agentId, agentId));
+    return rows.flatMap((row) =>
+      row.key === null
+        ? []
+        : [{ connectionId: row.connectionId, key: row.key }],
+    );
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Connections that hold a derived credential made for one Agent, with their owners, found from the Connections themselves, so an Agent deleted after its grants still has its credentials found and removed. */
+export function listConnectionsDerivedForAgent(db: Db) {
+  return async (
+    agentId: string,
+  ): Promise<{ connectionId: string; owner: string }[]> => {
+    const rows = await db
+      .select({
+        connectionId: connectionsTable.id,
+        owner: connectionsTable.owner,
+      })
+      .from(connectionsTable)
+      .where(
+        sql`${connectionsTable.auth}->'derived' @> jsonb_build_array(jsonb_build_object('inputs', jsonb_build_object('agentId', ${agentId}::text)))`,
+      );
+    return rows;
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: every owner who still has a connection made from a GitHub account, for the job that converts those connections into grants of the account. */
+export function listOwnersWithChildConnections(db: Db) {
+  return async (): Promise<string[]> => {
+    const rows = await db
+      .selectDistinct({ owner: connectionsTable.owner })
+      .from(connectionsTable)
+      .where(isNotNull(connectionsTable.parentId));
+    return rows.map((r) => r.owner);
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the GitHub parents an Agent holds a grant of, with their owners: the Connections whose shared tokens may lose their last grant when the Agent goes. */
+export function listGitHubParentsGrantedTo(db: Db) {
+  return async (
+    agentId: string,
+  ): Promise<{ connectionId: string; owner: string }[]> =>
+    db
+      .select({
+        connectionId: connectionsTable.id,
+        owner: connectionsTable.owner,
+      })
+      .from(connectionsTable)
+      .innerJoin(
+        connectionGrantsTable,
+        eq(connectionGrantsTable.connectionId, connectionsTable.id),
+      )
+      .where(
+        and(
+          eq(connectionGrantsTable.agentId, agentId),
+          eq(connectionsTable.isParent, true),
+        ),
+      );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: every Agent a derived credential of any Connection was made for, for the orphan sweep of Agent cleanup. */
+export function listAgentIdsWithDerivedCredentials(db: Db) {
+  return async (): Promise<string[]> => {
+    const rows = await db.execute<{ agent_id: string }>(sql`
+      SELECT DISTINCT d->'inputs'->>'agentId' AS agent_id
+      FROM connections, jsonb_array_elements(COALESCE(auth->'derived', '[]'::jsonb)) AS d
+      WHERE d->'inputs'->>'agentId' IS NOT NULL`);
+    return (rows as unknown as { agent_id: string }[]).map((r) => r.agent_id);
   };
 }

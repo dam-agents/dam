@@ -1,14 +1,12 @@
 import { Command } from "commander";
 import { agentCreateInputSchema, PROVIDER_TEMPLATE_IDS } from "api-server-api";
-import { CONNECTION_ID_PREFIX } from "../../connection/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import { CONNECTION_ID_PREFIX } from "../../connection/domain/connection-ref.js";
 import {
   defaultProviderLine,
   startsOnLines,
   type AgentView,
 } from "../domain/agent-view.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
-import type { TemplateService } from "../../template/index.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   classifyTrpcError,
@@ -16,7 +14,11 @@ import {
   trpcErrorCode,
 } from "../../shared/trpc/classify.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { listTemplates } from "../../template/commands/list.js";
 import { parseTimeout } from "../../shared/parse-timeout.js";
 import type { AgentService } from "../services/agent-service.js";
 import {
@@ -30,8 +32,7 @@ import {
 } from "./create-helpers.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
-import { KIT_REF_HELP, type KitService } from "../../kit/index.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
+import { KIT_REF_HELP } from "../../kit/commands/show.js";
 import {
   addAvatarOptions,
   avatarFromFlagsOrExit,
@@ -64,15 +65,11 @@ interface CreateOpts extends AvatarOpts {
   json?: boolean;
 }
 
-export function buildCreateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createTemplateService: (host: string) => TemplateService;
-  createTrpcClient: (host: string) => TrpcClient;
-  createAvatarUploader: (host: string) => AvatarUploader;
-  createKitService: (host: string) => KitService;
-}): Command {
+export function buildCreateCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   const collect = (val: string, prev: string[]) => [...prev, val];
   const cmd = new Command("create")
     .description(
@@ -280,7 +277,8 @@ async function runCreate(
       deps,
     );
 
-  const tmplResult = await deps.createTemplateService(host).list();
+  const trpc = deps.buildTrpc(host);
+  const tmplResult = await listTemplates(trpc);
   exitOnServiceError(tmplResult, host);
   if (
     template !== undefined &&
@@ -291,8 +289,6 @@ async function runCreate(
     );
     process.exit(EXIT_INVALID_INPUT);
   }
-
-  const trpc = deps.createTrpcClient(host);
   let providerConnectionId = opts.provider;
   if (
     providerConnectionId !== undefined &&
@@ -314,7 +310,7 @@ async function runCreate(
     if (matches.length !== 1) {
       process.stderr.write(
         matches.length === 0
-          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam agent create-interactive\` to add one\n`
+          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam connection connect\` to add one\n`
           : `error: multiple model-provider connections are named '${opts.provider}'; pass a connection id from \`dam connection list\`\n`,
       );
       process.exit(EXIT_INVALID_INPUT);
@@ -323,7 +319,6 @@ async function runCreate(
   }
   const avatar = await avatarFromFlagsOrExit(opts, {
     agentService: deps.createAgentService(host),
-    uploader: deps.createAvatarUploader(host),
     host,
   });
   const createInput = await parseOrExit(agentCreateInputSchema, {

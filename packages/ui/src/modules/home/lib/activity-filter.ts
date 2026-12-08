@@ -5,31 +5,31 @@ import {
 } from "agent-runtime-api";
 import type { AttentionItem } from "api-server-api";
 
-export type ChannelType = SessionChannelType;
+export type ChannelType = Exclude<SessionChannelType, "artifact">;
 
-export const CHANNEL_TYPES: readonly ChannelType[] = SESSION_CHANNEL_TYPES;
+export const CHANNEL_TYPES: readonly ChannelType[] =
+  SESSION_CHANNEL_TYPES.filter(
+    (type): type is ChannelType => type !== "artifact",
+  );
 
 export const CHANNEL_TYPE_LABELS: Record<ChannelType, string> = {
   chat: "Chat",
   slack: "Slack",
   telegram: "Telegram",
-  artifact: "Artifact page",
   schedule: "Schedule",
   terminal: "Terminal",
 };
 
-export type StateFilter = "any" | "needs-attention" | "in-progress" | "unread";
+export type StateFilter = "any" | "in-progress" | "unread";
 
 export const STATE_FILTERS: readonly StateFilter[] = [
   "any",
-  "needs-attention",
   "in-progress",
   "unread",
 ];
 
 export const STATE_FILTER_LABELS: Record<StateFilter, string> = {
   any: "All",
-  "needs-attention": "Needs attention",
   "in-progress": "In progress",
   unread: "Unread",
 };
@@ -87,7 +87,7 @@ export function serializeActivityFilters(
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads a filter saved by serializeActivityFilters, from storage another version of the UI may have written. It names the types the user hid, so a type a later version adds shows until the user hides it; an unknown state is All, and anything that is not a saved filter is the default.
+// UNIT_BOUNDARY_DESCRIPTION: reads a filter saved by serializeActivityFilters, from storage another version of the UI may have written. It names the types the user hid, so a type a later version adds shows until the user hides it; an unknown state, such as the retired Needs attention, is All, and anything that is not a saved filter is the default.
 export function parseActivityFilters(raw: unknown): ActivityFilters {
   if (typeof raw !== "object" || raw === null) return defaultActivityFilters();
   const { hidden, state } = raw as Record<string, unknown>;
@@ -127,5 +127,15 @@ export function channelTypeOfSession(
     scheduleId?: string | null;
   },
 ): ChannelType {
-  return sessionChannelTypeOf(session);
+  const type = sessionChannelTypeOf(session);
+  return type === "artifact" ? "chat" : type;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the runtime's own channel types for the types a user checked, so the runtime, which files artifact sessions apart, sends them with Chat.
+export function sessionChannelTypesFor(
+  types: readonly ChannelType[],
+): SessionChannelType[] {
+  return types.flatMap((type): SessionChannelType[] =>
+    type === "chat" ? ["chat", "artifact"] : [type],
+  );
 }

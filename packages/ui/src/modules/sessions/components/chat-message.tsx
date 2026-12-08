@@ -54,6 +54,7 @@ interface BaseProps {
   continued?: boolean;
   arriving?: boolean;
   isLast: boolean;
+  endedWithoutAnswer?: boolean;
   hasPendingPermission: boolean;
   workingFor?: string;
   pendingNotice?: ReactNode;
@@ -135,6 +136,7 @@ export const ChatMessage = memo(function ChatMessage({
   continued = false,
   arriving = false,
   isLast,
+  endedWithoutAnswer = false,
   timeLabel,
   timeTitle,
   hasPendingPermission,
@@ -220,6 +222,7 @@ export const ChatMessage = memo(function ChatMessage({
   const messageBlock = (
     <div
       data-testid="chat-message"
+      data-message-id={message.id}
       data-role={role}
       className={cn(
         "group/message relative flex flex-col gap-1",
@@ -237,7 +240,7 @@ export const ChatMessage = memo(function ChatMessage({
           className={cn(
             isAssistant
               ? "flex flex-col gap-4 w-full max-w-full"
-              : "flex flex-col gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-foreground",
+              : "flex min-w-0 max-w-full flex-col gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-foreground",
             !isAssistant && (undelivered ? "border-danger" : "border-border"),
           )}
         >
@@ -328,6 +331,11 @@ export const ChatMessage = memo(function ChatMessage({
           Reply stopped at the output limit.
         </QuietNotice>
       )}
+      {isAssistant && !streaming && endedWithoutAnswer && (
+        <QuietNotice testId="reply-no-answer-notice">
+          The agent ended its turn after this step, with no answer.
+        </QuietNotice>
+      )}
       {error &&
         isAssistant &&
         (providerFailure && (isLast || !interrupted) ? (
@@ -344,6 +352,9 @@ export const ChatMessage = memo(function ChatMessage({
             rawError={error.message}
             interrupted={interrupted}
             quiet={!isLast}
+            agentId={agentId}
+            sessionId={sessionId}
+            at={message.at}
           />
         ))}
       {turn && agentId !== undefined && sessionId !== undefined && (

@@ -59,18 +59,31 @@ spec:
     spec:
       enableServiceLinks: false
       {{- include "platform.imagePullSecrets" . | nindent 6 }}
+      # Nothing here needs a privilege the kubelet grants by default: the
+      # runtime's filter, no capability, no escalation.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         - name: wait-for-postgres
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: {{ .Values.postgres.image }}
           command: ["sh", "-c"]
           args:
             - |
-              until pg_isready -h {{ include "platform.keycloak.db.host" . }} -p {{ .Values.keycloak.db.port }} -U {{ .Values.keycloak.db.user }}; do
+              until pg_isready -h {{ include "platform.db.host" (dict "root" . "host" .Values.keycloak.db.host) }} -p {{ .Values.keycloak.db.port }} -U {{ .Values.keycloak.db.user }}; do
                 echo "Waiting for PostgreSQL..."
                 sleep 2
               done
       containers:
         - name: keycloak
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           image: "{{ .Values.keycloak.image.repository }}:{{ .Values.keycloak.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.keycloak.image.pullPolicy | default "IfNotPresent" }}
           # The image is pre-built with the base features and the KC_DB and
@@ -96,7 +109,7 @@ spec:
             - name: KC_DB_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "platform.keycloak.db.password.secretName" . }}
+                  name: {{ include "platform.db.passwordSecretName" (dict "root" . "password" .Values.keycloak.db.password "secretName" (include "platform.keycloak.secrets.fullname" .)) }}
                   key: POSTGRES_KEYCLOAK_PASSWORD
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
               value: {{ .Values.keycloak.admin.user | quote }}

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import { Hono } from "hono";
 import type { Connection, SecretRef } from "api-server-api";
 import { connectionAuthConfigSchema } from "api-server-api";
@@ -21,7 +22,12 @@ import { createOAuthRoutes } from "../../modules/connections/oauth-routes.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import type { OAuthCallbackDeps } from "../../modules/connections/oauth-routes.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
-import { keyedMutex, unused } from "../helpers/connections-service.js";
+import {
+  keyedMutex,
+  unused,
+  fakeMcpToolLister,
+  noConnectionsParent,
+} from "../helpers/connections-service.js";
 
 /**
  * TEST_OVERVIEW: a Custom MCP server (OAuth) connection gets its client the
@@ -44,35 +50,38 @@ interface AsMetadata {
   scopes?: string[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the transport the setup reads answer with, so a spec names what each address answers without a socket and the connection step keeps its one seam. */
+function stubSetupFetch(
+  answer: (url: string, init?: RequestInit) => Response | Promise<Response>,
+): void {
+  configureOutboundTransport(async (target, init) =>
+    answer(String(target), init),
+  );
+}
+
 function mcpServer(as: AsMetadata): { calls: string[] } {
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      calls.push(`${init?.method ?? "GET"} ${url}`);
-      if (
-        url ===
-        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
-      )
-        return Response.json({
-          authorization_servers: [AS],
-          ...(as.scopes ? { scopes_supported: as.scopes } : {}),
-        });
-      if (url === `${AS}/.well-known/oauth-authorization-server`)
-        return Response.json({
-          authorization_endpoint: `${AS}/authorize`,
-          token_endpoint: `${AS}/token`,
-          ...(as.registration
-            ? { registration_endpoint: `${AS}/register` }
-            : {}),
-          ...(as.cimd ? { client_id_metadata_document_supported: true } : {}),
-        });
-      if (url === `${AS}/register` && init?.method === "POST")
-        return Response.json({ client_id: "dcr-client" });
-      return new Response("not found", { status: 404 });
-    },
-  );
+  stubSetupFetch(async (input, init) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (
+      url === "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+    )
+      return Response.json({
+        authorization_servers: [AS],
+        ...(as.scopes ? { scopes_supported: as.scopes } : {}),
+      });
+    if (url === `${AS}/.well-known/oauth-authorization-server`)
+      return Response.json({
+        authorization_endpoint: `${AS}/authorize`,
+        token_endpoint: `${AS}/token`,
+        ...(as.registration ? { registration_endpoint: `${AS}/register` } : {}),
+        ...(as.cimd ? { client_id_metadata_document_supported: true } : {}),
+      });
+    if (url === `${AS}/register` && init?.method === "POST")
+      return Response.json({ client_id: "dcr-client" });
+    return new Response("not found", { status: 404 });
+  });
   return { calls };
 }
 
@@ -104,6 +113,7 @@ function build(callbackUrl = CALLBACK, clientId?: string, mcpUrl = MCP_URL) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  configureOutboundTransport();
 });
 
 describe("custom MCP OAuth client", () => {
@@ -137,7 +147,7 @@ describe("custom MCP OAuth client", () => {
       auth,
       contributions: built.contributions,
     };
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    stubSetupFetch(async (input) => {
       const url = String(input);
       if (
         (failure === "changed-server" || failure === "changed-resource") &&
@@ -183,6 +193,7 @@ describe("custom MCP OAuth client", () => {
       connectionLock: keyedMutex(),
       githubAppEngine: unused(),
       runtimeMutator: unused(),
+      mcpToolLister: fakeMcpToolLister(),
     });
     if (failure === "degraded-root") {
       const started = new URL((await flow.startOAuth(conn.id)).authUrl);
@@ -253,10 +264,11 @@ describe("custom MCP OAuth client", () => {
             conn = { ...conn, auth };
           },
         }),
+        mcpToolLister: fakeMcpToolLister(),
       });
       const resource = source === "protected-resource" ? MCP_URL : null;
       if (source === "authorization-server")
-        vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+        stubSetupFetch(async (input) =>
           String(input) ===
           "https://mcp.example.com/.well-known/oauth-authorization-server"
             ? Response.json({
@@ -270,11 +282,13 @@ describe("custom MCP OAuth client", () => {
         resource ? "mcp:read" : null,
       );
       expect(started.searchParams.get("resource")).toBe(resource);
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockRejectedValue(new Error("MCP unavailable")),
-      );
-      await flow.completeOAuth(started.searchParams.get("state")!, "code");
+      const afterStart = vi.fn(async (): Promise<Response> => {
+        throw new Error("MCP unavailable");
+      });
+      stubSetupFetch(afterStart);
+      const startedState = started.searchParams.get("state")!;
+      const { ticket } = await flow.completeOAuth(startedState, "code");
+      await flow.finishOAuth(ticket);
       expect(conn.auth).toMatchObject({
         scopes: ["openid", "service_account"],
       });
@@ -311,7 +325,7 @@ describe("custom MCP OAuth client", () => {
         resource,
         resource,
       ]);
-      expect(fetch).not.toHaveBeenCalled();
+      expect(afterStart).not.toHaveBeenCalled();
       mcpServer({ cimd: true, scopes: ["mcp:read"] });
       const next = new URL((await flow.startOAuth(conn.id)).authUrl);
       expect(next.searchParams.get("scope")).toBe("mcp:read");
@@ -329,10 +343,10 @@ describe("custom MCP OAuth client", () => {
       requestedScopes: undefined,
     });
     if (auth.kind !== "oauth") throw new Error("expected OAuth auth");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockRejectedValue(new Error("MCP unavailable")),
-    );
+    const unavailable = vi.fn(async (): Promise<Response> => {
+      throw new Error("MCP unavailable");
+    });
+    stubSetupFetch(unavailable);
     const result = await refreshOAuthAccessToken({
       conn: {
         id: "conn-old",
@@ -356,7 +370,7 @@ describe("custom MCP OAuth client", () => {
       children: unused(),
     });
     expect(result.expiresAt).toBe(1234);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(unavailable).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: a reconnect of a stored connection predating resource binding must replace its old realm-wide scopes with current resource metadata, even when its template carries unrelated scopes.
@@ -418,7 +432,7 @@ describe("custom MCP OAuth client", () => {
         contributions: built.contributions,
       };
       if (state === "changed-server")
-        vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+        stubSetupFetch(async (input) =>
           String(input) === `${AS}/.well-known/oauth-authorization-server`
             ? Response.json({
                 authorization_endpoint: `${AS}/authorize`,
@@ -444,6 +458,7 @@ describe("custom MCP OAuth client", () => {
         connectionLock: keyedMutex(),
         githubAppEngine: unused(),
         runtimeMutator: unused(),
+        mcpToolLister: fakeMcpToolLister(),
       });
       if (state === "changed-server") {
         await expect(flow.startOAuth(conn.id)).rejects.toThrow(
@@ -574,7 +589,8 @@ describe("custom MCP OAuth client", () => {
 describe("discoverMcp", () => {
   function service(callbackUrl = CALLBACK) {
     return createConnectionsService({
-      damConnectionOffered: async () => true,
+      parentOf: noConnectionsParent,
+      mcpToolLister: fakeMcpToolLister(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
       templates: createConnectionTemplateRegistry(buildCatalog()),
@@ -624,6 +640,54 @@ describe("discoverMcp", () => {
     await expect(service().discoverMcp({ url: MCP_URL })).resolves.toEqual({
       auth: "none",
     });
+  });
+
+  // TEST_SCENARIO: an MCP URL carrying embedded credentials is refused by discoverMcp before any request is made, without echoing the credential.
+  it("refuses a credential-bearing URL without calling the server", async () => {
+    const { calls } = mcpServer({ cimd: true });
+
+    const failure = await service()
+      .discoverMcp({ url: "https://user:secret-pass@mcp.example.com/mcp" })
+      .catch((err: Error) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/embedded credentials/i);
+    expect((failure as Error).message).not.toContain("secret-pass");
+    expect((failure as Error).message).not.toContain("user:");
+    expect(calls).toEqual([]);
+  });
+
+  // TEST_SCENARIO: when an MCP server's OAuth metadata names an endpoint carrying embedded credentials and no valid candidate succeeds, discoverMcp fails with a clear BAD_REQUEST naming the field instead of falling back to auth: none.
+  it("fails with BAD_REQUEST instead of reporting none when discovered metadata names an endpoint with embedded credentials", async () => {
+    stubSetupFetch(async (input) => {
+      const url = String(input);
+      if (
+        url ===
+        "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+      ) {
+        return Response.json({ authorization_servers: [AS] });
+      }
+      if (url === `${AS}/.well-known/oauth-authorization-server`) {
+        return Response.json({
+          authorization_endpoint: `${AS}/authorize`,
+          token_endpoint: "https://u:secret-as-pw@auth.example.com/token",
+          registration_endpoint: `${AS}/register`,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const failure = await service()
+      .discoverMcp({ url: MCP_URL })
+      .catch((err: Error & { code?: string }) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as { code?: string }).code).toBe("BAD_REQUEST");
+    expect((failure as Error).message).toBe(
+      "OAuth metadata token_endpoint must not contain embedded credentials",
+    );
+    expect((failure as Error).message).not.toContain("secret-as-pw");
+    expect((failure as Error).message).not.toContain("auth.example.com");
   });
 });
 

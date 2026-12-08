@@ -46,9 +46,12 @@ import {
   SESSION_HISTORY_TAIL,
   setSessionRunning,
 } from "../api/queries.js";
+import { agentHoldFailure } from "../lib/agent-hold.js";
 import { draftKey } from "../lib/draft-key.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
+import { swapInFresh } from "../lib/reconcile-ids.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
+import { sessionCache } from "../lib/session-cache.js";
 import { readUndelivered } from "../lib/undelivered-store.js";
 import { NO_ATTRIBUTION, type RewriteMode } from "../store/sessions.js";
 import { useAcpConnection } from "./use-acp-connection.js";
@@ -88,6 +91,34 @@ async function retryWhileGoneAway<T>(
   }
   return load();
 }
+
+const RUNNING_LOAD_RETRY_DELAYS_MS = [1_000, 2_000, 3_000, 4_000];
+
+async function retryWhileSessionRuns<T>(
+  load: () => Promise<T>,
+  running: () => boolean,
+  wanted: () => boolean,
+): Promise<T> {
+  for (const delay of RUNNING_LOAD_RETRY_DELAYS_MS) {
+    try {
+      return await load();
+    } catch (e) {
+      if (!running() || retryCannotHelp(e)) throw e;
+      await new Promise((r) => setTimeout(r, delay));
+      if (!wanted()) throw e;
+    }
+  }
+  return load();
+}
+
+function retryCannotHelp(e: unknown): boolean {
+  return (
+    unstoredSessionPrompts(e) !== null ||
+    classifyResumeError(e) === "connection"
+  );
+}
+
+const CACHE_WRITE_QUIET_MS = 1_000;
 
 export function useAcpSession(
   selectedAgent: string | null,
@@ -138,7 +169,15 @@ export function useAcpSession(
     (sid: string) => reloadAfterResetRef.current(sid),
     [],
   );
-  const makeUpdateHandler = useAcpUpdateHandler(onSessionReset);
+  const reloadAfterLoadErrorRef = useRef<(sessionId: string) => void>(() => {});
+  const onLoadErrorCleared = useCallback(
+    (sid: string) => reloadAfterLoadErrorRef.current(sid),
+    [],
+  );
+  const makeUpdateHandler = useAcpUpdateHandler(
+    onSessionReset,
+    onLoadErrorCleared,
+  );
 
   const {
     ensureLive,
@@ -150,6 +189,7 @@ export function useAcpSession(
     connectionRef,
     state: connectionState,
     retry: retryChannel,
+    reloadOnFreshChannel,
     reset: resetConnection,
   } = useAcpConnection({
     selectedAgent,
@@ -170,6 +210,28 @@ export function useAcpSession(
     if (!hasStreamingAssistant(useStore.getState().messages)) return;
     setMessages((p) => finalizeAllStreaming(p));
   }, [sessionId, messages, runtimeIdle, setMessages]);
+
+  const cacheWrite = useRef<{ flush: () => void } | null>(null);
+  useEffect(() => {
+    cacheWrite.current = null;
+    if (!selectedAgent || !sessionId || loadingSession) return;
+    if (sessionMode === SessionMode.Terminal) return;
+    const epoch = sessionCache.epoch(selectedAgent, sessionId);
+    const flush = () => {
+      sessionCache.write(selectedAgent, sessionId, messages, epoch);
+      if (cacheWrite.current?.flush === flush) cacheWrite.current = null;
+    };
+    const timer = setTimeout(flush, CACHE_WRITE_QUIET_MS);
+    cacheWrite.current = { flush };
+    return () => clearTimeout(timer);
+  }, [selectedAgent, sessionId, sessionMode, messages, loadingSession]);
+  useEffect(
+    () => () => {
+      cacheWrite.current?.flush();
+      cacheWrite.current = null;
+    },
+    [selectedAgent, sessionId],
+  );
 
   useEffect(() => {
     if (!selectedAgent || sessionId !== null) return;
@@ -205,7 +267,8 @@ export function useAcpSession(
       const endLoad = () =>
         setLoad((current) => (current === started ? null : current));
       setLoad(started);
-      setMessages([]);
+      const cached = sessionCache.read(selectedAgent, sid);
+      setMessages(cached ?? []);
       useStore.getState().setQueuedPrompts([]);
       useStore.getState().setRewriting(null);
       useStore.getState().setHarnessForks(false);
@@ -220,7 +283,7 @@ export function useAcpSession(
       let loaded = false;
       const hold = agentOperable ? null : untilAgentOperable(selectedAgent);
       hold?.catch(() => {});
-      if (agentOperable || hold) {
+      if (!cached && (agentOperable || hold)) {
         askAgainWhenReady(
           async () => (loaded ? null : fetchSessionHistory(selectedAgent, sid)),
           () => hold,
@@ -232,20 +295,23 @@ export function useAcpSession(
               tail: SESSION_HISTORY_TAIL,
               turnInFlight: listedSessionRunning(selectedAgent, sid),
             });
-            if (preview.length > 0) setMessages(preview);
+            if (preview.length > 0)
+              setMessages(swapInFresh(useStore.getState().messages, preview));
           })
           .catch(() => {});
       }
 
       try {
-        const fresh = await retryWhileGoneAway(
-          () => loadSessionHistory(sid),
-          () => useStore.getState().sessionId === sid,
+        const wanted = () => useStore.getState().sessionId === sid;
+        const fresh = await retryWhileSessionRuns(
+          () => retryWhileGoneAway(() => loadSessionHistory(sid), wanted),
+          () => listedSessionRunning(selectedAgent, sid),
+          wanted,
         ).finally(() => {
           loaded = true;
         });
         if (useStore.getState().sessionId !== sid) return;
-        setMessages(fresh);
+        setMessages(swapInFresh(useStore.getState().messages, fresh));
 
         try {
           const match = await findAgentSession(selectedAgent, sid);
@@ -262,6 +328,15 @@ export function useAcpSession(
           return;
         }
         setMessages([]);
+        const held = agentHoldFailure(e);
+        if (held !== null) {
+          useStore.getState().setSessionError({
+            sessionId: sid,
+            kind: "agent",
+            agentCause: held.cause,
+          });
+          return;
+        }
         const kind = await classifyResumeFailure(selectedAgent, sid, e);
         if (useStore.getState().sessionId !== sid) return;
         useStore.getState().setSessionError({ sessionId: sid, kind });
@@ -453,8 +528,24 @@ export function useAcpSession(
     [selectedAgent, ensureLive, resumeSession, setMessages],
   );
 
+  const historyReloadRequest = useStore((s) => s.historyReloadRequest);
+  const handledReloadRef = useRef(historyReloadRequest?.seq ?? 0);
+  useEffect(() => {
+    if (!historyReloadRequest || !selectedAgent) return;
+    if (historyReloadRequest.seq <= handledReloadRef.current) return;
+    handledReloadRef.current = historyReloadRequest.seq;
+    if (useStore.getState().sessionId !== historyReloadRequest.sessionId)
+      return;
+    sessionCache.forget(selectedAgent, historyReloadRequest.sessionId);
+    void resumeSession(historyReloadRequest.sessionId);
+  }, [historyReloadRequest, selectedAgent, resumeSession]);
+
   reloadAfterResetRef.current = (sid: string) => {
+    if (selectedAgent) sessionCache.forget(selectedAgent, sid);
     if (useStore.getState().sessionId === sid) void resumeSession(sid);
+  };
+  reloadAfterLoadErrorRef.current = (sid: string) => {
+    if (useStore.getState().sessionId === sid) reloadOnFreshChannel();
   };
 
   const takeBackPrompt = useTakeBackPrompt({

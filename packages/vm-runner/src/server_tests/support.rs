@@ -20,19 +20,14 @@ pub(super) struct Fake {
     pub(super) start_delay: Mutex<Duration>,
     // UNIT_BOUNDARY_DESCRIPTION: the next start reports that it is inside the gate and then waits for the test to let it go, so a test can act while a boot is provably in flight rather than within a delay a loaded machine can outlast.
     start_held: Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    // UNIT_BOUNDARY_DESCRIPTION: the ordinal of the start that `hold_nth_start` holds, so a test can gate the reboot after a grow and let the small boot before it through.
-    hold_start_at: Mutex<Option<usize>>,
-    nth_held: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     start_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pub(super) stop_delay: Mutex<Duration>,
     pub(super) delete_delay: Mutex<Duration>,
     pub(super) fail_start_once: Mutex<Option<String>>,
-    // UNIT_BOUNDARY_DESCRIPTION: a start this many calls in fails with this message, so a test can break the boot that follows a grow without touching the one before it.
-    pub(super) fail_start_at: Mutex<Option<(usize, String)>>,
     // UNIT_BOUNDARY_DESCRIPTION: a signal the VMM of the next start dies by, which that start returns as the kill the runtime read, as the real one does when its boot monitor reaps the child.
     start_killed: Mutex<Option<i32>>,
     pub(super) fail_grow_once: Mutex<Option<String>>,
-    // UNIT_BOUNDARY_DESCRIPTION: a grow whose VMM the kernel kills, as memory pressure does: the grow answers with that death, and the replacement start is held by `start_held`/`start_release`, so a test can sample the OOM count while the recovery is still in flight, which is the moment a hold has to exist by.
+    // UNIT_BOUNDARY_DESCRIPTION: a grow whose VMM the kernel kills, as memory pressure does: the grow answers with that death, keeping its signal where the runner's reader looks, as the runtime's sweep leaves one it reaped itself.
     pub(super) grow_killed: Mutex<Option<i32>>,
     // UNIT_BOUNDARY_DESCRIPTION: the start time this runtime persists for a machine's VMM, which is what a loader record is judged against after that VMM is gone.
     pub(super) vmm_start_times: Mutex<HashMap<String, u64>>,
@@ -53,6 +48,8 @@ pub(super) struct Fake {
     // UNIT_BOUNDARY_DESCRIPTION: the signal the runtime's own code kept for a VMM it reaped itself, as smolvm's boot monitor and sweep leave it.
     exit_signals: Mutex<HashMap<i32, i32>>,
     pub(super) state_reads: AtomicUsize,
+    // UNIT_BOUNDARY_DESCRIPTION: how often the runtime was asked for a machine's VMM pid, which is a read of that machine's record: a test watches the reporting pass of a tick that collected no exit take no scan of its own.
+    pub(super) vmm_pid_reads: AtomicUsize,
 }
 
 impl Fake {
@@ -70,19 +67,6 @@ impl Fake {
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: holds the next start inside the gate until the returned sender is used, and answers a receiver that says when the start is in it, so the test orders its own steps against a boot that is still running instead of racing a delay.
-    // UNIT_BOUNDARY_DESCRIPTION: holds the start whose number is `hold_start_at`, for a boot whose place in the sequence is what matters — the reboot a failed grow runs, rather than the small boot before it.
-    pub(super) fn hold_nth_start(
-        &self,
-        nth: usize,
-    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-        let (held, held_at) = std::sync::mpsc::channel();
-        let (release, released) = std::sync::mpsc::channel();
-        *locked(&self.hold_start_at) = Some(nth);
-        *locked(&self.nth_held) = Some(held);
-        *locked(&self.start_release) = Some(released);
-        (held_at, release)
-    }
-
     pub(super) fn hold_start(
         &self,
     ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
@@ -127,6 +111,7 @@ impl Runtime for Fake {
     }
 
     fn vmm_pid(&self, id: &str) -> Option<i32> {
+        self.vmm_pid_reads.fetch_add(1, Ordering::SeqCst);
         let pid = locked(&self.vmm_pids).get(id).copied()?;
         // UNIT_BOUNDARY_DESCRIPTION: a record keeps naming the pid of a VMM that has died, which is the pid the loader's own record of the death is written under; only a pid the kernel has handed to another process is refused.
         (!locked(&self.recycled).contains(&pid)).then_some(pid)
@@ -188,16 +173,6 @@ impl Runtime for Fake {
         locked(&self.booted_mib).push(boot_mib);
         locked(&self.start_sizes).push(memory_mib);
         std::thread::sleep(*locked(&self.start_delay));
-        let nth = locked(&self.booted_mib).len();
-        if locked(&self.hold_start_at).is_some_and(|at| at == nth) {
-            *locked(&self.hold_start_at) = None;
-            if let Some(held) = locked(&self.nth_held).take() {
-                let _ = held.send(());
-            }
-            if let Some(release) = locked(&self.start_release).take() {
-                let _ = release.recv();
-            }
-        }
         if let Some(held) = locked(&self.start_held).take() {
             let _ = held.send(());
             if let Some(release) = locked(&self.start_release).take() {
@@ -206,14 +181,6 @@ impl Runtime for Fake {
         }
         if let Some(message) = locked(&self.fail_start_once).take() {
             anyhow::bail!(message);
-        }
-        let nth = locked(&self.booted_mib).len();
-        let failing = locked(&self.fail_start_at).clone();
-        if let Some((at, message)) = failing {
-            if at == nth {
-                *locked(&self.fail_start_at) = None;
-                anyhow::bail!(message);
-            }
         }
         if let Some(signal) = locked(&self.start_killed).take() {
             let mut vmm = stand_in_vmm();
@@ -246,7 +213,7 @@ impl Runtime for Fake {
             anyhow::bail!(message);
         }
         if let Some(signal) = locked(&self.grow_killed).take() {
-            // UNIT_BOUNDARY_DESCRIPTION: the grow's own VMM dies here, on a child this test spawns, and the pid the machine reports stays the dead one until the reboot replaces it: the runner reads the death by that pid before the reboot, which is the moment the hold has to be made. The signal is kept where the runner's own reader looks, exactly as the runtime's sweep leaves one it reaped itself.
+            // UNIT_BOUNDARY_DESCRIPTION: the grow's own VMM dies here, on a child this test spawns: the machine reports that dead pid and its record reads stopped, and the signal is kept where the runner's own reader looks, exactly as the runtime's sweep leaves one it reaped itself.
             let mut vmm = stand_in_vmm();
             let pid = i32::try_from(vmm.id()).unwrap();
             locked(&self.vmm_pids).insert(id.to_string(), pid);
@@ -255,6 +222,7 @@ impl Runtime for Fake {
             let ended = vmm.wait().expect("the VMM is waited on");
             let signal = ended.signal().unwrap_or(signal);
             self.keep_signal(pid, signal);
+            locked(&self.states).insert(id.to_string(), State::Stopped);
             anyhow::bail!("the VMM died growing: {signal}");
         }
         Ok(())
@@ -279,10 +247,18 @@ impl Runtime for Fake {
     }
 
     fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        Ok(locked(&self.images)
-            .get(id)
-            .map(Path::new)
-            .is_none_or(|image| !image.is_absolute() || image.exists()))
+        let Some(image) = locked(&self.images).get(id).map(PathBuf::from) else {
+            return Ok(true);
+        };
+        if !image.is_absolute() {
+            return Ok(true);
+        }
+        match fs::metadata(&image) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(anyhow::Error::from(e)
+                .context(format!("looking up the image tree {}", image.display()))),
+        }
     }
 
     fn console_tail(&self, _id: &str) -> String {
@@ -294,7 +270,7 @@ impl Runtime for Fake {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a crane that answers the two questions the runner asks — what an image says to run, and what its filesystem holds — and logs each call, so a test can count fetches. A fake that answered only one would let a change that stopped asking the other pass. It reads its own directory from `$0` once instead of forking `dirname` at each use: a resolve runs it four times, a stress run resolves one image per test, and the runner always runs it by the absolute path it was given.
+// UNIT_BOUNDARY_DESCRIPTION: a crane that answers the questions the runner asks — what an image says to run, what its layers weigh, and what its filesystem holds — and logs each call, so a test can count fetches. A fake that answered only some would let a change that stopped asking one pass. Its manifest names one layer of a single byte, so an image is sized rather than one of unknown size, which a cache with a budget of a few bytes refuses before it fetches anything. It reads its own directory from `$0` once instead of forking `dirname` at each use: a resolve runs it four times, a stress run resolves one image per test, and the runner always runs it by the absolute path it was given.
 const FAKE_CRANE: &str = r#"#!/bin/sh
 here=${0%/*}
 echo "$@" >> "$here/crane.log"
@@ -306,6 +282,10 @@ if [ "$1" = digest ]; then
 fi
 if [ "$1" = config ]; then
   printf '{"config":{"Entrypoint":["/entry"],"Cmd":["serve"],"Env":["PATH=/bin","A=image"],"WorkingDir":"/app"}}'
+  exit 0
+fi
+if [ "$1" = manifest ]; then
+  printf '{"layers":[{"size":1}]}'
   exit 0
 fi
 d=$(mktemp -d); echo rootfs > "$d/hello"; tar -cf - -C "$d" .; rm -rf "$d"
@@ -326,9 +306,12 @@ pub(super) fn node_cache_in(dir: &Path, budget: i64) -> Arc<dyn Images> {
         pins: Vec::new(),
         lifetime: CancellationToken::new(),
         ref_fresh: REF_FRESH,
+        public_fresh: PUBLIC_FRESH,
+        public_grace: PUBLIC_GRACE,
         hold_lease: HOLD_LEASE,
         hold_grace: Duration::ZERO,
         fetch_ceiling: None,
+        min_free_percent: 0,
     }))
 }
 
@@ -711,22 +694,28 @@ pub(super) const STALE: &str = r#"{"auths":{"quay.io":{"auth":"c3RhbGU="}}}"#;
 
 pub(super) const PROXY: &str = "http://10.0.0.1:10000";
 
-// UNIT_BOUNDARY_DESCRIPTION: the node image cache service in this test's process, serving the harness's image directory on the socket the runner was told, with the harness's crane. Its holds lapse in `lease`, so a test can see whether the runner renews them. The test waits until the service accepts a connection: the socket file appears a syscall before the listen, and on a loaded machine the serving task waits for a core between the two, long enough for the runner's first connect to be refused.
+// UNIT_BOUNDARY_DESCRIPTION: the node image cache service in this test's process, serving the harness's image directory on the socket the runner was told, with the harness's crane. Its holds lapse in `lease`, so a test can see whether the runner renews them, and `tune` sets what the service's own cache is opened with, such as a fetch ceiling that leaves it full. The test waits until the service accepts a connection: the socket file appears a syscall before the listen, and on a loaded machine the serving task waits for a core between the two, long enough for the runner's first connect to be refused.
 pub(super) async fn node_service(
     h: &Harness,
     lease: Duration,
+    tune: impl FnOnce(&mut CacheConfig),
 ) -> (Arc<ImageCache>, CancellationToken) {
-    let cache = Arc::new(ImageCache::open(CacheConfig {
+    let mut config = CacheConfig {
         dir: h.dir.join("images"),
         budget: 1,
         crane: h.dir.join("crane").to_string_lossy().into_owned(),
         pins: Vec::new(),
         lifetime: CancellationToken::new(),
         ref_fresh: Duration::from_secs(600),
+        public_fresh: PUBLIC_FRESH,
+        public_grace: PUBLIC_GRACE,
         hold_lease: lease,
         hold_grace: Duration::ZERO,
         fetch_ceiling: None,
-    }));
+        min_free_percent: 0,
+    };
+    tune(&mut config);
+    let cache = Arc::new(ImageCache::open(config));
     let socket = h.dir.join("images/.cache.sock");
     let stop = CancellationToken::new();
     let served = tokio::spawn({

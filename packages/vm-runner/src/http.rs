@@ -261,7 +261,7 @@ async fn release() -> Response {
     Json(status).into_response()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the controller names the release the pod's loader should run. The runner writes it into the loader directory, which the loader reads every second, so a hand-off starts seconds after the call. A runner with no loader has nothing to hand its machines to, and says so. The name is an image reference the loader only hashes into a directory name, so it is checked for size and printable characters alone.
+// UNIT_BOUNDARY_DESCRIPTION: the controller names the release the pod's loader should run, and the digests of its release manifest. The runner writes both into the loader directory, which the loader reads every second, so a hand-off starts seconds after the call. A runner with no loader has nothing to hand its machines to, and says so. The name is an image reference the loader only hashes into a directory name, so it is checked for size and printable characters alone; a digest is a hex sha256 under its algorithm's name, which is all the loader compares. The digests are written first, so the loader reads no name without them, and a call naming none leaves an empty file, so a digest never outlives the release it came with.
 async fn name_release(body: Bytes) -> Response {
     let Some(dir) = std::env::var_os(crate::release::LOADER_DIR_ENV).filter(|d| !d.is_empty())
     else {
@@ -280,9 +280,35 @@ async fn name_release(body: Bytes) -> Response {
     {
         return plain(StatusCode::BAD_REQUEST, "invalid release reference");
     }
+    if named.digests.len() > 16
+        || named.digests.iter().any(|digest| {
+            let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+            hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit())
+        })
+    {
+        return plain(StatusCode::BAD_REQUEST, "invalid release digest");
+    }
+    if named.digests.is_empty() {
+        tracing::info!(
+            release = %named.release,
+            "the controller named no digest, so the release is not checked against one"
+        );
+    }
     blocking(move || {
-        let path = crate::release::target_file(std::path::Path::new(&dir));
-        match crate::release::replace(&path, named.release.as_bytes()) {
+        let dir = std::path::Path::new(&dir);
+        let outcome = crate::files::write(
+            &crate::release::target_digest_file(dir),
+            named.digests.join("\n").as_bytes(),
+            0o644,
+        )
+        .and_then(|()| {
+            crate::files::write(
+                &crate::release::target_file(dir),
+                named.release.as_bytes(),
+                0o644,
+            )
+        });
+        match outcome {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
             Err(e) => plain(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
         }
@@ -685,15 +711,23 @@ mod tests {
         }
     }
 
-    // TEST_SCENARIO: the controller reads which release the pod runs from the runner, which serves what the loader last wrote, and an empty status from a pod with no loader rather than an error. It names a release over the same API: the runner writes it where the loader reads it, refuses a name that is not a reference, and a runner with no loader refuses the call rather than dropping it. One test, because the loader directory is the process's environment.
+    // TEST_SCENARIO: the controller reads which release the pod runs from the runner, which serves what the loader last wrote, and an empty status from a pod with no loader rather than an error. It names a release over the same API: the runner writes it, and the digests that came with it, where the loader reads them, refuses a name or a digest that is not one, and a runner with no loader refuses the call rather than dropping it. One test, because the loader directory is the process's environment.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_release_the_loader_wrote_is_served_and_a_named_one_reaches_it() {
         let api = api("release");
         let (code, body) = call(&api, "GET", "/release", Some("secret"), "").await;
         assert_eq!((code, body.as_str()), (StatusCode::OK, r#"{"running":""}"#));
-        let name = r#"{"release":"quay.io/x/vm-runner@sha256:2"}"#;
+        let (one, two) = (
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "d1d2d3d4d5d6d7d8d9da0bba1b2b3b4b5b6b7b8b9b0bbb1b2b3b4b5b6b7bab1b",
+        );
+        let digests = format!(
+            r#"{{"release":"quay.io/x/vm-runner@sha256:2","digests":["sha256:{one}","{two}"]}}"#
+        );
         assert_eq!(
-            call(&api, "POST", "/release", Some("secret"), name).await.0,
+            call(&api, "POST", "/release", Some("secret"), &digests)
+                .await
+                .0,
             StatusCode::CONFLICT
         );
         let status = crate::api::RunnerRelease {
@@ -704,18 +738,43 @@ mod tests {
             .unwrap();
         std::env::set_var(crate::release::LOADER_DIR_ENV, api.dir.path());
         let (code, body) = call(&api, "GET", "/release", Some("secret"), "").await;
-        let named = call(&api, "POST", "/release", Some("secret"), name).await.0;
+        let named = call(&api, "POST", "/release", Some("secret"), &digests)
+            .await
+            .0;
+        let written = (
+            crate::release::read_target(&crate::release::target_file(api.dir.path())),
+            crate::release::read_target(&crate::release::target_digest_file(api.dir.path())),
+        );
+        let without = r#"{"release":"quay.io/x/vm-runner@sha256:9"}"#;
+        let named_without = call(&api, "POST", "/release", Some("secret"), without)
+            .await
+            .0;
         let mut refused = vec![];
-        for body in [r#"{"release":""}"#, r#"{"release":"a\nb"}"#, "not json"] {
+        for body in [
+            r#"{"release":""}"#,
+            r#"{"release":"a\nb"}"#,
+            r#"{"release":"runner:2","digests":["not a digest"]}"#,
+            r#"{"release":"runner:2","digests":["sha256:nothex"]}"#,
+            "not json",
+        ] {
             refused.push(call(&api, "POST", "/release", Some("secret"), body).await.0);
         }
         std::env::remove_var(crate::release::LOADER_DIR_ENV);
         assert_eq!(named, StatusCode::NO_CONTENT);
         assert_eq!(
-            crate::release::read_target(&crate::release::target_file(api.dir.path())),
-            "quay.io/x/vm-runner@sha256:2"
+            written,
+            (
+                "quay.io/x/vm-runner@sha256:2".to_string(),
+                format!("sha256:{one}\n{two}")
+            )
         );
-        assert_eq!(refused, [StatusCode::BAD_REQUEST; 3]);
+        assert_eq!(named_without, StatusCode::NO_CONTENT);
+        assert_eq!(
+            crate::release::read_target(&crate::release::target_digest_file(api.dir.path())),
+            "",
+            "a call naming no digest leaves none from the one before"
+        );
+        assert_eq!(refused, [StatusCode::BAD_REQUEST; 5]);
         assert_eq!(
             (code, body.as_str()),
             (StatusCode::OK, r#"{"running":"runner:1"}"#)

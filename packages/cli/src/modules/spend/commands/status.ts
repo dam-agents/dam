@@ -11,14 +11,16 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import type { ConnectionService } from "../../connection/index.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { SpendService } from "../services/spend-service.js";
 
 const CEILING_SOURCES: Readonly<Record<SpendCeilingSource, string>> = {
   default: "the platform default",
@@ -143,24 +145,22 @@ function renderStatus(
 
 async function connectionNamesOf(
   status: SpendStatus,
-  connections: ConnectionService,
+  trpc: TrpcClient,
 ): Promise<ReadonlyMap<string, string>> {
   if (!status.limits.some((limit) => "connectionId" in limit.scope)) {
     return new Map();
   }
-  const listed = await connections.list();
+  const listed = await trpcCall(() => trpc.connections.list.query());
   return listed.ok
     ? new Map(listed.value.map((c) => [c.id, c.name]))
     : new Map();
 }
 
-export function buildStatusCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-  createSpendService: (host: string) => SpendService;
-}): Command {
+export function buildStatusCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("status")
     .description(
       "Show today's spend that the platform measured, the spend limits and the spend ceiling, for one Agent or for you",
@@ -197,9 +197,10 @@ export function buildStatusCommand(deps: {
                 ref,
                 host,
               );
-        const result = await deps
-          .createSpendService(host)
-          .status(agent ? { agentId: agent.id } : undefined);
+        const trpc = deps.buildTrpc(host);
+        const result = await trpcCall(() =>
+          trpc.spend.status.query(agent ? { agentId: agent.id } : undefined),
+        );
         exitOnServiceError(result, host);
         if (opts.json) {
           return writeStdoutAndExit(
@@ -211,10 +212,7 @@ export function buildStatusCommand(deps: {
           renderStatus(
             result.value,
             agent ? agent.name : "All your Agents",
-            await connectionNamesOf(
-              result.value,
-              deps.createConnectionService(host),
-            ),
+            await connectionNamesOf(result.value, trpc),
           ),
           EXIT_SUCCESS,
         );

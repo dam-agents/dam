@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="CRD schema changes stay backwards compatible with the latest release"
 #MISE sources=["helm/crds/*.yaml"]
-#MISE dir="{{vars.repo_root}}"
+#MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 #USAGE flag "--baseline <ref>" help="Git ref to compare against (default: latest v* tag)"
 set -euo pipefail
 baseline="${usage_baseline:-$(git tag -l 'v*' --sort=-v:refname | head -1)}"

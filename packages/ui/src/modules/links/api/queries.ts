@@ -26,6 +26,10 @@ export function useComputeRequestUrl(): string | null {
   return useExternalLink("computeRequest");
 }
 
+export function useCommunityUrl(): string | null {
+  return useExternalLink("community");
+}
+
 export function useDocsUrl(page: DocsPage): string | null {
   const root = useExternalLink("docs");
   return root && docsPageUrl(root, page);

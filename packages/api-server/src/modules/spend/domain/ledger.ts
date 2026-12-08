@@ -10,6 +10,7 @@ export interface CallAmounts {
   readonly webSearches: number;
   readonly calls: number;
   readonly estimatedCalls: number;
+  readonly awaitingCalls: number;
   readonly durationMs: number;
 }
 
@@ -23,6 +24,7 @@ export const AMOUNT_FIELDS = [
   "webSearches",
   "calls",
   "estimatedCalls",
+  "awaitingCalls",
   "durationMs",
 ] as const satisfies readonly (keyof CallAmounts)[];
 
@@ -65,6 +67,10 @@ export type DayCounter =
     };
 
 export const UNKNOWN_CONNECTION = "unknown";
+// UNIT_BOUNDARY_DESCRIPTION: what a platform search is booked under in the ledger, where every entry names a Connection, a provider and a model. A platform search runs on the install's search key, not on a Connection, so these three names stand in for them and keep its cost apart from every model call's.
+export const PLATFORM_SEARCH_CONNECTION = "platform-search";
+export const PLATFORM_SEARCH_PROVIDER = "platform-search";
+export const PLATFORM_SEARCH_MODEL = "web-search";
 export const UNKNOWN_MODEL = "unknown";
 export const NO_SESSION = "";
 
@@ -81,6 +87,7 @@ export function mapAmounts(
     webSearches: value("webSearches"),
     calls: value("calls"),
     estimatedCalls: value("estimatedCalls"),
+    awaitingCalls: value("awaitingCalls"),
     durationMs: value("durationMs"),
   };
 }

@@ -5,26 +5,25 @@ import {
   gatewayRestartImpact,
 } from "api-server-api";
 import { gatewayRestartNotice } from "../domain/restart-notice.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   printServiceError,
   exitOnServiceError,
 } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RULE_NOT_FOUND,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
-import type { EgressService } from "../services/egress-service.js";
+import { getEgressRule, mapRuleNotFound } from "../domain/errors.js";
 
-export function buildUpdateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createEgressService: (host: string) => EgressService;
-}): Command {
+export function buildUpdateCommand(deps: TrpcCommandDeps): Command {
   return new Command("update")
     .description(
       "Update a network access rule; flips source to 'manual'. Partial — pass only the fields you want to change.",
@@ -72,63 +71,58 @@ export function buildUpdateCommand(deps: {
 
         const host = await resolveActiveHost(deps, opts.server);
 
-        const egress = deps.createEgressService(host);
-        const current = await egress.get(id);
+        const trpc = deps.buildTrpc(host);
+        const current = await getEgressRule(trpc, id);
         if (!current.ok) {
-          const failure = current.error;
-          if (failure.kind === "rule-not-found") {
+          if (current.error.kind === "rule-not-found") {
             process.stderr.write(
-              `error: network access rule not found: ${failure.id}\n`,
+              `error: network access rule not found: ${current.error.id}\n`,
             );
             process.exit(EXIT_RULE_NOT_FOUND);
-          } else if (failure.kind === "rule-lookup-unsupported") {
-            if (!opts.yes) {
-              process.stderr.write(
-                "error: this server is too old to report whether this change restarts the network gateway; re-run with --yes to apply it anyway\n",
-              );
-              process.exit(EXIT_INVALID_INPUT);
-            }
-          } else {
-            printServiceError(failure, host);
-            process.exit(EXIT_RUNTIME_FAILURE);
           }
+          printServiceError(current.error, host);
+          process.exit(EXIT_RUNTIME_FAILURE);
         }
 
-        if (current.ok) {
-          const rule = current.value;
-          const siblings = await egress.listForAgent(rule.agentId);
-          exitOnServiceError(siblings, host);
-          const impact = gatewayRestartImpact({
-            current: siblings.value,
-            removeIds: [id],
-            adds: [
-              {
-                host: rule.host,
-                ...(rule.port ? { port: rule.port } : {}),
-                method: opts.method ?? rule.method,
-                pathPattern: opts.path ?? rule.pathPattern,
-                source: "manual",
-              },
-            ],
-          });
-          if (impact.willRestart && !opts.yes) {
-            if (!process.stdin.isTTY) {
-              process.stderr.write(
-                "error: this change restarts the network gateway; pass --yes on non-interactive stdin\n",
-              );
-              process.exit(EXIT_INVALID_INPUT);
-            }
-            process.stderr.write(gatewayRestartNotice(impact));
-            if (!(await confirm("Continue?"))) exitCancelled(opts);
-          }
-        }
-
-        const result = await egress.update({
-          id,
-          method: opts.method,
-          pathPattern: opts.path,
-          verdict: opts.verdict,
+        const rule = current.value;
+        const siblings = await trpcCall(() =>
+          trpc.egressRules.listForAgent.query({ agentId: rule.agentId }),
+        );
+        exitOnServiceError(siblings, host);
+        const impact = gatewayRestartImpact({
+          current: siblings.value,
+          removeIds: [id],
+          adds: [
+            {
+              host: rule.host,
+              ...(rule.port ? { port: rule.port } : {}),
+              method: opts.method ?? rule.method,
+              pathPattern: opts.path ?? rule.pathPattern,
+              source: "manual",
+            },
+          ],
         });
+        if (impact.willRestart && !opts.yes) {
+          if (!process.stdin.isTTY) {
+            process.stderr.write(
+              "error: this change restarts the network gateway; pass --yes on non-interactive stdin\n",
+            );
+            process.exit(EXIT_INVALID_INPUT);
+          }
+          process.stderr.write(gatewayRestartNotice(impact));
+          if (!(await confirm("Continue?"))) exitCancelled(opts);
+        }
+
+        const result = await trpcCall(
+          () =>
+            trpc.egressRules.update.mutate({
+              id,
+              method: opts.method,
+              pathPattern: opts.path,
+              verdict: opts.verdict,
+            }),
+          mapRuleNotFound(id),
+        );
         if (!result.ok) {
           if (result.error.kind === "rule-not-found") {
             process.stderr.write(

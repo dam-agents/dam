@@ -1,8 +1,4 @@
 // TEST_OVERVIEW: `dam connection disconnect` deletes a connection's stored credential, which cannot be undone, so it confirms first. On a terminal it asks, naming the agents the connection is granted to. Without a terminal it refuses unless `--yes` is passed, and never calls the server's delete. Removing a GitHub sign-in removes every connection made from it, so the confirmation names each of them and the agents that lose it; removing one of those connections keeps the sign-in and says how to remove it.
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const prompts: string[] = [];
@@ -15,24 +11,9 @@ vi.mock("../modules/shared/prompt.js", async (importOriginal) => ({
   }),
 }));
 
+import type { ConnectionView } from "api-server-api";
+import { makeAgent, withFakeApiServer } from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { appRouter } from "api-server-api/router";
-import {
-  ALL_SCOPES,
-  type Agent,
-  type ApiContext,
-  type ConnectionView,
-  type UserIdentity,
-} from "api-server-api";
-
-const FIXTURE_USER: UserIdentity = {
-  sub: "fixture-user",
-  preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
-  agentIds: "*",
-};
 
 const CONNECTION: ConnectionView = {
   id: "conn-12878a3d36d4",
@@ -45,25 +26,6 @@ const CONNECTION: ConnectionView = {
   contributions: [],
   hosts: ["api.github.com"],
 };
-
-function makeAgent(id: string, name: string): Agent {
-  return {
-    id,
-    name,
-    templateId: "claude-code",
-    spec: { name, image: "" },
-    state: "hibernated",
-    effectiveHibernationTimeoutMin: 60,
-    features: { liveUpdates: true },
-    stopRequested: false,
-    overBudget: false,
-    podRestarts: 0,
-    contributionFailures: [],
-    workspaceFailures: [],
-    unsupportedContributionKinds: [],
-    channels: [],
-  };
-}
 
 const SIGN_IN: ConnectionView = {
   id: "conn-5191000000aa",
@@ -92,138 +54,71 @@ const DOCS: ConnectionView = {
 };
 
 const AGENTS = [
-  makeAgent("agent-00000000000000aa", "scout"),
-  makeAgent("agent-00000000000000bb", "writer"),
-  makeAgent("agent-00000000000000cc", "reviewer"),
+  makeAgent({
+    id: "agent-00000000000000aa",
+    name: "scout",
+    state: "hibernated",
+  }),
+  makeAgent({
+    id: "agent-00000000000000bb",
+    name: "writer",
+    state: "hibernated",
+  }),
+  makeAgent({
+    id: "agent-00000000000000cc",
+    name: "reviewer",
+    state: "hibernated",
+  }),
 ];
 const GRANTS: Record<string, string[]> = {
   "agent-00000000000000aa": [CONNECTION.id, FULL.id],
   "agent-00000000000000bb": [DOCS.id],
-  "agent-00000000000000cc": ["conn-000000000000", CONNECTION.id],
+  "agent-00000000000000cc": ["conn-000000000000", CONNECTION.id, SIGN_IN.id],
 };
 
-async function startFixture(
-  deleted: string[],
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const ctx = new Proxy(
-    {
-      agents: ownedAgents({ list: async () => AGENTS }),
-      connections: {
-        listAndReconcileConnections: async () => [
-          CONNECTION,
-          SIGN_IN,
-          FULL,
-          DOCS,
-        ],
-        getAgentConnections: async (agentId: string) => ({
-          agentId,
-          connections: (GRANTS[agentId] ?? []).map((connectionId) => ({
-            connectionId,
-            grantedAt: "2026-10-21T00:00:00Z",
-            preferred: false,
-          })),
-        }),
-        deleteConnection: async (id: string) => {
-          deleted.push(id);
-        },
-      },
-      invocationsQuery: { listTargets: async () => [] },
-      terms: { isAccepted: async () => true },
-      user: FIXTURE_USER,
-      actOnAgent: async () => ({ ok: true, ctx }),
-    } as Record<string, unknown>,
-    {
-      get(target, prop) {
-        if (prop in target) return target[prop as string];
-        if (prop === "then") return undefined;
-        throw new Error(
-          `fake api-server: unexpected ctx access: ${String(prop)}`,
-        );
-      },
-    },
-  ) as unknown as ApiContext;
-
-  const server: Server = createServer(async (req, res) => {
-    if (req.url === "/api/version") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({ serverVersion: "1.0.0", minClientVersion: "0.0.0" }),
-      );
-      return;
-    }
-
-    if (req.url?.startsWith("/api/trpc/")) {
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = chunks.length ? Buffer.concat(chunks) : undefined;
-      const fetchRes = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: Object.entries(req.headers).reduce<Record<string, string>>(
-            (acc, [k, v]) => {
-              if (typeof v === "string") acc[k] = v;
-              return acc;
-            },
-            {},
-          ),
-          body: body && body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => ctx,
-      });
-      res.writeHead(
-        fetchRes.status,
-        Object.fromEntries(fetchRes.headers.entries()),
-      );
-      res.end(Buffer.from(await fetchRes.arrayBuffer()));
-      return;
-    }
-
-    res.writeHead(404).end();
-  });
-
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const addr = server.address();
-  if (typeof addr !== "object" || addr === null) {
-    throw new Error("fixture failed to bind");
-  }
-  return {
-    url: `http://127.0.0.1:${addr.port}`,
-    close: () => new Promise<void>((r) => server.close(() => r())),
-  };
-}
-
 describe("dam connection disconnect (integration)", () => {
-  let home: string;
-  let env: Record<string, string>;
   let deleted: string[];
   const isTTY = process.stdin.isTTY;
 
-  beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), "dam-conndisconnect-"));
-    env = { HOME: home, PATH: process.env.PATH ?? "", DAM_TOKEN: "test-token" };
+  beforeEach(() => {
     deleted = [];
     prompts.length = 0;
     answer = false;
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     process.stdin.isTTY = isTTY;
-    await rm(home, { recursive: true, force: true });
   });
 
-  async function run(args: string[], tty: boolean) {
+  function run(args: string[], tty: boolean) {
     process.stdin.isTTY = tty;
-    const fixture = await startFixture(deleted);
-    try {
-      const dir = join(home, ".config", "dam");
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "config.toml"), `server = "${fixture.url}"\n`);
-      return await runDam(["connection", "disconnect", ...args], env);
-    } finally {
-      await fixture.close();
-    }
+    return withFakeApiServer(
+      {
+        agents: { list: async () => AGENTS },
+        ctx: {
+          connections: {
+            listAndReconcileConnections: async () => [
+              CONNECTION,
+              SIGN_IN,
+              FULL,
+              DOCS,
+            ],
+            getAgentConnections: async (agentId: string) => ({
+              agentId,
+              connections: (GRANTS[agentId] ?? []).map((connectionId) => ({
+                connectionId,
+                grantedAt: "2026-10-21T00:00:00Z",
+                preferred: false,
+              })),
+            }),
+            deleteConnection: async (id: string) => {
+              deleted.push(id);
+            },
+          },
+        },
+      },
+      ({ env }) => runDam(["connection", "disconnect", ...args], env),
+    );
   }
 
   /** TEST_SCENARIO: An agent's shell has no terminal. Without `--yes` the
@@ -280,16 +175,19 @@ describe("dam connection disconnect (integration)", () => {
     expect(r.stdout).toBe("✓ Disconnected github-scout (conn-12878a3d36d4).\n");
   });
   /** TEST_SCENARIO: An agent's shell has no terminal. Removing a GitHub
-   * sign-in without `--yes` exits 2 and names every connection made from it
+   * sign-in without `--yes` exits 2 and names the agents that hold the
+   * sign-in itself, then every connection an earlier release made from it
    * with the agents that lose it, and nothing is deleted. The sign-in is
-   * named by its id, since its name means its first connection. */
-  it("names a sign-in's connections and their agents without --yes", async () => {
+   * named by its id, since its name means such a connection while one is
+   * left. */
+  it("names a sign-in's agents, its connections and their agents without --yes", async () => {
     const r = await run([SIGN_IN.id], false);
 
     expect(r.exitCode).toBe(2);
     expect(deleted).toEqual([]);
     expect(r.stderr).toContain(
-      'The GitHub sign-in "github" (conn-5191000000aa) has 2 connection(s) made from it, which go with it:\n' +
+      'The GitHub sign-in "github" (conn-5191000000aa). It is granted to 1 agent(s), which lose it: reviewer.\n' +
+        "An earlier release made 2 connection(s) from it, which go with it:\n" +
         "  github (conn-5191000000bb): granted to 1 agent(s), which lose it: scout.\n" +
         "  github-docs (conn-5191000000cc): granted to 1 agent(s), which lose it: writer.\n",
     );

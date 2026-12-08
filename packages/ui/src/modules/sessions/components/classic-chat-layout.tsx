@@ -1,47 +1,31 @@
 import { ArrowLeft } from "@carbon/icons-react";
-import {
-  type CSSProperties,
-  type ReactNode,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { cn } from "@/lib/utils";
 
 import { ResizeHandle } from "../../../components/resize-handle.js";
-import {
-  readPersistedNumber,
-  writePersistedNumber,
-} from "../../../lib/persisted-prefs.js";
 import { useStore } from "../../../store.js";
 import { ChatArtifactsPanel } from "../../artifacts/components/chat-artifacts-panel.js";
 import { FilesPanel } from "../../files/components/files-panel.js";
 import { ApprovalsDrawer } from "../../home/components/approvals-panel.js";
 import { MobileMenuButton } from "../../platform/components/sidebar/mobile-menu-button.js";
 import { ProcessesPanel } from "../../processes/components/processes-panel.js";
-import { useChatSections } from "../hooks/use-chat-sections.js";
+import { useAgentSection } from "../hooks/use-agent-section.js";
 import {
   type SidebarPanelStack,
   useSidebarPanels,
 } from "../hooks/use-sidebar-panels.js";
-import {
-  classicColumns,
-  headerFlanks,
-  PANEL_MIN_W,
-  sectionsColumn,
-} from "../lib/classic-chat-layout.js";
+import { headerFlanks, sectionsColumn } from "../lib/classic-chat-layout.js";
 import type { SidebarPanel, SidebarPanelId } from "../lib/sidebar-panels.js";
 import { ChatColumn } from "./chat-column.js";
+import { ResizableDockSlot, useDockPanelWidth } from "./resizable-dock-slot.js";
 import { SidePanelCloseScope } from "./side-panel-close-button.js";
-import { SidePanelEdgeTab } from "./side-panel-edge-tab.js";
 
-const FILE_PANEL_WIDTH_KEY = "platform-file-w";
 /* UNIT_BOUNDARY_DESCRIPTION: the sections column's width, fixed, as the design draws it. */
 const SECTIONS_W = 320;
+const CHAT_MIN_W = 320;
 
 /* UNIT_BOUNDARY_DESCRIPTION: an element's width with nothing in it cut short: a name truncated with an ellipsis counts at its full length, so the header measures the same in either layout and does not flip between them. */
 function naturalWidth(el: HTMLElement): number {
@@ -114,6 +98,7 @@ export function ClassicChatLayout({
   agentId,
   agentName,
   processesEnabled,
+  filesAvailable = true,
   onOpenFile,
   panel,
   dockHiddenOnPhone,
@@ -131,6 +116,8 @@ export function ClassicChatLayout({
   agentId: string | null;
   agentName: string | null;
   processesEnabled: boolean;
+  /** UNIT_BOUNDARY_DESCRIPTION: whether the Agent's file tree can be read; a disabled Agent's machine is stopped, so its Files section stays closed, open or not, until it is enabled. */
+  filesAvailable?: boolean;
   onOpenFile: (path: string, opts?: { edit?: boolean }) => void;
   panel: "dock" | null;
   dockHiddenOnPhone: boolean;
@@ -142,41 +129,21 @@ export function ClassicChatLayout({
   const mobileScreen = useStore((s) => s.mobileScreen);
   const desktop = useIsDesktop();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
-  const filesSectionOpen = useStore((s) => s.filesSectionOpen);
-  const setFilesSectionOpen = useStore((s) => s.setFilesSectionOpen);
-  const artifactsSectionOpen = useStore((s) => s.artifactsSectionOpen);
-  const setArtifactsSectionOpen = useStore((s) => s.setArtifactsSectionOpen);
-  const processesSectionOpen = useStore((s) => s.processesSectionOpen);
-  const setProcessesSectionOpen = useStore((s) => s.setProcessesSectionOpen);
-  const sidePanelMaximized = useStore((s) => s.sidePanelMaximized);
-  const setSidePanelMaximized = useStore((s) => s.setSidePanelMaximized);
-  const sidePanelTab = useStore((s) => s.sidePanelTab);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const filesSection = useAgentSection(agentId, "files");
+  const artifactsSection = useAgentSection(agentId, "artifacts");
+  const processesSection = useAgentSection(agentId, "processesSection");
+  const approvalsOpen = useStore((s) => s.approvalsOpen);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
 
-  const [rightW, setRightW] = useState<number | null>(() =>
-    readPersistedNumber(FILE_PANEL_WIDTH_KEY, null),
-  );
-  const rightWRef = useRef(rightW);
-  const [columnsEl, setColumnsEl] = useState<HTMLDivElement | null>(null);
-  const [columnsW, setColumnsW] = useState<number | null>(null);
-  useEffect(() => {
-    if (!columnsEl) return;
-    const ro = new ResizeObserver(([entry]) =>
-      setColumnsW(entry.contentRect.width),
-    );
-    ro.observe(columnsEl);
-    return () => ro.disconnect();
-  }, [columnsEl]);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const sections: SidebarPanel[] = useChatSections().map(({ id, open }) => ({
-    id,
-    open,
-  }));
+  const sections: SidebarPanel[] = [
+    { id: "files", open: filesAvailable && filesSection.open },
+    { id: "artifacts", open: artifactsSection.open },
+  ];
   const phoneProcesses = !desktop && processesEnabled;
   const panelStack = useSidebarPanels([
     ...sections,
     ...(phoneProcesses
-      ? [{ id: "processes" as const, open: processesSectionOpen }]
+      ? [{ id: "processes" as const, open: processesSection.open }]
       : []),
   ]);
   const column = sectionsColumn(sections, desktop);
@@ -186,13 +153,11 @@ export function ClassicChatLayout({
       ? { onClose: () => setOpen(false) }
       : { onToggle: () => setOpen(!open) };
 
-  const maximized = maximizable !== null && sidePanelMaximized === maximizable;
-  const { panelFills, panelMaxW, panelW } = classicColumns({
-    columnsW,
+  const dockLayout = useDockPanelWidth({
+    open: panel !== null,
+    minMainW: CHAT_MIN_W,
     leftW: column.open ? SECTIONS_W : 0,
-    savedPanelW: rightW,
-    panelOpen: panel !== null,
-    panelMaximized: maximized,
+    maximizable,
   });
   const anythingOpen = column.open || panel !== null;
   const header = useHeaderFlanks();
@@ -209,14 +174,14 @@ export function ClassicChatLayout({
         {desktop && activity}
       </div>
 
-      <div ref={setColumnsEl} className="flex flex-1 min-h-0">
+      <div ref={dockLayout.columnsRef} className="flex flex-1 min-h-0">
         <div
           data-testid="chat-sections"
           className={cn(
             "shrink-0 flex flex-col overflow-hidden relative z-content md:w-[320px] md:border-r md:border-border",
             mobileScreen === "chat" ? "hidden md:flex" : "flex",
             mobileScreen === "files" && "max-md:!w-full",
-            (maximized || !column.open) && "md:!hidden",
+            (dockLayout.maximized || !column.open) && "md:!hidden",
           )}
         >
           <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
@@ -236,8 +201,8 @@ export function ClassicChatLayout({
           <SidePanelCloseScope value={false}>
             {shows("files") && (
               <FilesPanel
-                open={filesSectionOpen}
-                {...sectionControls(filesSectionOpen, setFilesSectionOpen)}
+                open={filesSection.open}
+                {...sectionControls(filesSection.open, filesSection.setOpen)}
                 {...panelStack.panelProps("files")}
                 onOpenFile={onOpenFile}
               />
@@ -248,10 +213,10 @@ export function ClassicChatLayout({
                 <ChatArtifactsPanel
                   key={agentId}
                   agentId={agentId}
-                  open={artifactsSectionOpen}
+                  open={artifactsSection.open}
                   {...sectionControls(
-                    artifactsSectionOpen,
-                    setArtifactsSectionOpen,
+                    artifactsSection.open,
+                    artifactsSection.setOpen,
                   )}
                   {...panelStack.panelProps("artifacts")}
                 />
@@ -262,9 +227,9 @@ export function ClassicChatLayout({
                 <PanelDivider stack={panelStack} below="processes" />
                 <ProcessesPanel
                   agentId={agentId}
-                  open={processesSectionOpen}
+                  open={processesSection.open}
                   onToggle={() =>
-                    setProcessesSectionOpen(!processesSectionOpen)
+                    processesSection.setOpen(!processesSection.open)
                   }
                   {...panelStack.panelProps("processes")}
                 />
@@ -277,10 +242,10 @@ export function ClassicChatLayout({
           className={cn(
             "@container/chat relative flex flex-1 flex-col min-w-0",
             mobileScreen === "files" ? "hidden md:flex" : "flex",
-            panelFills && "md:!hidden",
+            dockLayout.panelFills && "md:!hidden",
           )}
         >
-          {/* UNIT_BOUNDARY_DESCRIPTION: the header flanks the content well, as the design review drew it: where the chat is wide enough, the agent menu's chevron ends 16 px outside the messages' left edge (the menu's hover padding reaches past it) and New chat starts 16 px outside their right edge (the well is the 813 px column less its 32 px padding, 749 px). A narrower chat has no room beside the well, nor has a wide one whose margin is narrower than the agent menu (a long name, the Shared badge, the running count), so there both sit inside it, at the messages' edges. */}
+          {/* UNIT_BOUNDARY_DESCRIPTION: the header flanks the content well, as the design review drew it: where the chat is wide enough, the agent menu's chevron ends 16 px outside the messages' left edge (the menu's hover padding reaches past it) and New chat starts 16 px outside their right edge (the well is the 813 px column less its 32 px padding, 749 px). A narrower chat has no room beside the well, nor has a wide one whose margin is narrower than the agent menu (a long name, the Shared badge), so there both sit inside it, at the messages' edges. The Agent's status (the running count, the connection and failure badges) follows the agent menu but is not part of it: beside a flanking menu it starts at the messages' left edge, so a status that comes or goes never moves the name and never decides the layout. */}
           <header
             ref={header.headerRef}
             data-flanks={header.flanks}
@@ -304,9 +269,16 @@ export function ClassicChatLayout({
               >
                 <MobileMenuButton />
                 {identity}
-                <div className="flex min-w-0 items-center gap-2 empty:hidden">
-                  {status}
-                </div>
+              </div>
+              <div
+                data-testid="chat-header-status"
+                className={cn(
+                  "flex min-w-0 items-center gap-2 empty:hidden",
+                  header.flanks &&
+                    "@5xl/chat:col-start-2 @5xl/chat:justify-self-start",
+                )}
+              >
+                {status}
               </div>
               <div
                 ref={header.endRef}
@@ -326,80 +298,23 @@ export function ClassicChatLayout({
           {children}
         </div>
 
-        {panel !== null && !panelFills && (
-          <div className="hidden md:flex">
-            <ResizeHandle
-              side="right"
-              label="Resize side panel"
-              onResize={(d) => {
-                const max = panelMaxW ?? window.innerWidth - 500;
-                const base = Math.min(
-                  rightWRef.current ?? panelRef.current?.offsetWidth ?? 0,
-                  max,
-                );
-                const v = Math.max(PANEL_MIN_W, Math.min(max, base + d));
-                rightWRef.current = v;
-                writePersistedNumber(FILE_PANEL_WIDTH_KEY, v);
-                setRightW(v);
-              }}
-            />
-          </div>
-        )}
-        {(panel !== null || dock !== null) && (
-          <div
-            ref={panelRef}
-            data-testid="classic-side-panel"
-            style={
-              panelW !== null
-                ? ({ "--file-w": `${panelW}px` } as CSSProperties)
-                : undefined
-            }
-            className={cn(
-              "flex flex-col bg-background relative z-content max-md:fixed max-md:inset-0 max-md:z-overlay",
-              panel === null && "hidden",
-              panel === "dock" && dockHiddenOnPhone && "max-md:hidden",
-              panelFills
-                ? "md:flex-1 md:min-w-0"
-                : panelW !== null
-                  ? "md:shrink-0 md:w-[var(--file-w)]"
-                  : "md:flex-1 md:basis-0 md:min-w-0",
-              "md:border-l md:border-border",
-            )}
-          >
-            <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border px-3 md:hidden">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Back to chat"
-                onClick={onClosePanel}
-              >
-                <ArrowLeft size={16} />
-              </Button>
-              <span className="truncate text-sm font-bold text-foreground">
-                {agentName}
-              </span>
-            </div>
-            <div
-              className={cn(
-                "flex flex-1 min-h-0 flex-col",
-                panel !== "dock" && "hidden",
-              )}
-            >
-              <SidePanelCloseScope value={false}>{dock}</SidePanelCloseScope>
-            </div>
-            {maximizable && (maximized || !panelFills) && (
-              <SidePanelEdgeTab
-                maximized={maximized}
-                onToggle={() =>
-                  setSidePanelMaximized(maximized ? null : maximizable)
-                }
-              />
-            )}
-          </div>
-        )}
+        <ResizableDockSlot
+          layout={dockLayout}
+          open={panel !== null}
+          mounted={panel !== null || dock !== null}
+          hiddenOnPhone={dockHiddenOnPhone}
+          maximizable={maximizable}
+          testId="classic-side-panel"
+          className="bg-background"
+          mobileTitle={agentName}
+          mobileBackLabel="Back to chat"
+          onMobileClose={onClosePanel}
+        >
+          <SidePanelCloseScope value={false}>{dock}</SidePanelCloseScope>
+        </ResizableDockSlot>
       </div>
-      {sidePanelTab === "approvals" && (
-        <ApprovalsDrawer onClose={() => setSidePanelTab(null)} />
+      {approvalsOpen && (
+        <ApprovalsDrawer onClose={() => setApprovalsOpen(false)} />
       )}
     </>
   );

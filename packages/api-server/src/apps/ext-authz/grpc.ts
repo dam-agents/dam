@@ -11,7 +11,11 @@ import {
   type SpendIngest,
 } from "../../modules/spend/index.js";
 import { securityLog } from "../../core/security-log.js";
-import { stripConnectionEgressPrefix } from "api-server-api";
+import {
+  CONNECTION_EGRESS_ADDRESS_HEADER,
+  canonicalEgressHost,
+  stripConnectionEgressPrefix,
+} from "api-server-api";
 import {
   AuthorizationService,
   type AuthorizationServer,
@@ -23,7 +27,7 @@ import { createSpendRecordStreams } from "./spend-records.js";
 const GRPC_STATUS_OK = 0;
 const GRPC_STATUS_PERMISSION_DENIED = 7;
 
-// UNIT_BOUNDARY_DESCRIPTION: the largest Check the server takes: a gateway with web search control sends a model call's whole body, up to the Messages API's 32 MiB, and the request's attributes ride beside it.
+// UNIT_BOUNDARY_DESCRIPTION: the largest Check the server takes: a gateway sends a model call's whole body when web search control is on, up to 32 MiB, the Messages API's own limit, and a request's whole body to a host whose Connection can be read only, up to 4 MiB; the request's attributes ride beside it.
 const MAX_CHECK_BYTES = 33 << 20;
 const PARTIAL_BODY_HEADER = "x-envoy-auth-partial-body";
 
@@ -103,11 +107,34 @@ export async function startExtAuthzGrpcApp(
           return;
         }
 
+        // UNIT_BOUNDARY_DESCRIPTION: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A Check that names both must name one host, or the agent would have its request judged under one host's rules and forwarded with another host's credential.
+        if (
+          sni &&
+          httpReq?.host &&
+          canonicalEgressHost(sni) !== canonicalEgressHost(host)
+        ) {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: null,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId,
+            decision: "deny",
+            reason: "host-sni-mismatch",
+            detail: { host, sni },
+          });
+          callback(null, denied("Host and TLS server name disagree"));
+          return;
+        }
+
         const meter =
           call.request.attributes?.metadataContext?.filterMetadata[
             SPEND_METADATA_NAMESPACE
           ];
         const spend = parseSpendMetadata(meter);
+        const cancelled = new AbortController();
+        if (call.cancelled) cancelled.abort();
+        else call.once("cancelled", () => cancelled.abort());
         const decision = await deps.gate.gateRequest({
           agentId,
           host,
@@ -119,12 +146,17 @@ export async function startExtAuthzGrpcApp(
             ? { sessionId: spend?.sessionId ?? null }
             : undefined,
           body: httpReq ? modelCallBodyOf(httpReq) : undefined,
+          connectionId:
+            httpReq?.headers[CONNECTION_EGRESS_ADDRESS_HEADER] ?? null,
+          tlsHost: sni ? stripPort(sni) : null,
+          signal: cancelled.signal,
           spendCall: spend && {
             callId: spend.callId,
             payer: spend.payer,
             connectionId: spend.connectionId,
             providers: spend.providers,
             sessionId: spend.sessionId,
+            harness: spend.harness,
             routerCallId: spend.routerCallId,
             dialect: spend.dialect,
           },

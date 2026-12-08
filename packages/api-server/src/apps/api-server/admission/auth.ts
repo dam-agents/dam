@@ -174,6 +174,7 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
         scopes: key.scopes,
         agentIds: key.agentIds,
         keyId: key.id,
+        ...(key.agentId === undefined ? {} : { actingAgent: key.agentId }),
       },
       azp: "",
       roles: [],
@@ -207,7 +208,15 @@ export type AuthSite =
 export type WsAuthSite = Extract<AuthSite, { edge: "ws" }>;
 
 export type AuthDenialKind =
-  "missing-token" | "auth-unavailable" | "unauthorized" | "forbidden";
+  | "missing-token"
+  | "auth-unavailable"
+  | "unauthorized"
+  | "forbidden"
+  | "agent-key";
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a caller reads when its key belongs to an Agent. The `dam` CLI inside an Agent prints it, so the Agent can tell its user why the command did nothing. */
+export const AGENT_KEY_REFUSAL =
+  "This key belongs to an agent, and an agent's own key allows no call to the platform.";
 
 export type AuthenticateResult =
   | { ok: true; principal: VerifiedPrincipal }
@@ -239,6 +248,7 @@ export function emitUserAuthenticated(
   principal: VerifiedPrincipal,
   attribution: SurfaceAttribution,
 ): void {
+  if (principal.user.actingAgent !== undefined) return;
   const surface = clientSurface(principal, attribution);
   const isCore = attribution.coreRole
     ? principal.roles.includes(attribution.coreRole)
@@ -301,6 +311,14 @@ const DENIAL_LOG: Record<
     category: "authz",
     actorKind: "user",
     reason: "missing-required-role",
+    wsFields: { decision: "deny" },
+  },
+  "agent-key": {
+    httpEvent: "authz.deny",
+    wsEvent: "ws.authz_deny",
+    category: "authz",
+    actorKind: "agent",
+    reason: "agent-key-allows-nothing",
     wsFields: { decision: "deny" },
   },
 };
@@ -389,18 +407,33 @@ export async function authenticatePrincipal(
     return { ok: false, kind: "unauthorized" };
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a key that belongs to an Agent is refused here, at the one door every request and every socket passes, whatever it asks for. An Agent holds the platform Connection as itself, and its own key allows nothing. An Agent that acts as its owner calls with its owner's key, which belongs to no Agent and passes. */
+  if (principal.user.actingAgent !== undefined) {
+    logDenial(site, "agent-key", { actor: principal.user.actingAgent });
+    return { ok: false, kind: "agent-key" };
+  }
+
   return { ok: true, principal };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: who a security log record names for a call. A call made with a key that belongs to an Agent is that Agent's call, so the record names the Agent, not the owner whose things it reaches. */
+export function actorOf(user: Pick<UserIdentity, "sub" | "actingAgent">): {
+  actor: string;
+  actorKind: ActorKind;
+} {
+  return user.actingAgent === undefined
+    ? { actor: user.sub, actorKind: "user" }
+    : { actor: user.actingAgent, actorKind: "agent" };
+}
+
 export function logWsAttach(
-  sub: string,
+  user: Pick<UserIdentity, "sub" | "actingAgent">,
   site: WsAuthSite,
   sinceConnectMs?: number,
 ): void {
   securityLog("info", "relay.attach", {
     category: "privileged",
-    actor: sub,
-    actorKind: "user",
+    ...actorOf(user),
     surface: "ws",
     ...(site.agentId !== undefined ? { agentId: site.agentId } : {}),
     result: "success",

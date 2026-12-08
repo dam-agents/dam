@@ -4,11 +4,10 @@ import { match } from "ts-pattern";
 import { formatDateTime } from "@/lib/format-time";
 
 import { getBrand } from "../../../brand.js";
-import { formatTokens } from "../../metrics/lib/format.js";
 import { joinNames } from "./coverage.js";
 import type { SpendBucket } from "./day-buckets.js";
-import { bareSpend, formatSpend } from "./format.js";
-import { formatDay, formatRange } from "./range-label.js";
+import { bareSpend, formatSpend, formatTokens } from "./format.js";
+import { formatDay, formatRange, formatSoFar } from "./range-label.js";
 import type { PresetPeriod } from "./spend-period.js";
 import type { DayRange } from "./utc-day.js";
 
@@ -23,17 +22,15 @@ export const DAILY_LIMIT_TITLE = "Daily spend limit";
 export const OWN_LIMIT_HELP =
   "Counts the paid API calls of all your agents. Subscriptions and Bob are not counted here. To limit one of them, click its spend on Settings › Providers, or on an agent's Providers page for that agent.";
 
-export const PROVIDER_LIMITS_TITLE = "Provider limits for all agents";
-
-export const PROVIDER_LIMITS_HELP =
-  "Each one counts the calls of all your agents on one provider. Set them in Settings › Providers.";
-
 export const EDIT_IN_PROVIDERS = "Edit in Providers";
 
 export const AGENT_LIMIT_HELP =
   "Counts the paid API calls of this agent and its sub-agents.";
 
 export const ALL_YOUR_AGENTS = "all your agents";
+
+export const OWN_LIMIT_DESCRIPTION =
+  "Counts the paid API calls of all your agents.";
 
 export const SPEND_STATUS_ERROR = "Couldn't load today's spend.";
 
@@ -45,6 +42,41 @@ export function limitButtonLabel(hasLimit: boolean, subject: string): string {
   return hasLimit
     ? `Change the daily spend limit for ${subject}`
     : `Set a limit on the daily spend of ${subject}`;
+}
+
+export const COVERED_BY_SUBSCRIPTION =
+  "Covered by your subscription: its value at API prices, not billed.";
+
+export const PROVIDER_LIMITS_LINK = "Limits";
+
+export function leftToday(amount: string): string {
+  return `${amount} left`;
+}
+
+export const LIMIT_FOR_ALL_AGENTS = "Limit for all agents";
+export const LIMIT_ON_THE_AGENT = "Limit on the agent";
+
+export function showLimitLabel(open: boolean, provider: string): string {
+  return `${open ? "Hide" : "Show"} the limits on ${provider}`;
+}
+
+export const CHANGE_THE_LIMIT = "Change the limit";
+export const SEE_WHAT_IT_COUNTS = "See what it counts";
+
+export function stoppedByLimit(
+  limitName: string,
+  left: string,
+  until: string,
+): string {
+  return `Stopped by a limit: ${limitName}. ${left} left today, calls stop until ${until}.`;
+}
+
+export function limitShareLabel(name: string, pct: number): string {
+  return `${name}: ${String(Math.round(pct))}% used`;
+}
+
+export function ofLimit(amount: string): string {
+  return `of ${amount}`;
 }
 
 export function limitMeterLabel(subject: string, pct: number): string {
@@ -77,48 +109,6 @@ export function spentOfLimit(
       ? formatSpend(amountMicros, unit)
       : bareSpend(amountMicros, unit);
   return `${bareSpend(spentMicros, unit)} of ${limit}`;
-}
-
-export function spentOfLimitToday(
-  spentMicros: number,
-  amountMicros: number,
-  unit: SpendUnit,
-): string {
-  return `${spentOfLimit(spentMicros, amountMicros, unit)} today`;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a provider row's badge reads "spent / limit today", and a Bobcoin amount is written with the unit's short form rather than its name, since the badge has one line to spare.
-export function badgeSpend(
-  spentMicros: number,
-  limitMicros: number | null,
-  unit: SpendUnit,
-): string {
-  const amount = (micros: number) =>
-    unit === "bobcoin"
-      ? `${bareSpend(micros, unit)} Bc`
-      : bareSpend(micros, unit);
-  return limitMicros === null
-    ? `${amount(spentMicros)} today · no limit`
-    : `${amount(spentMicros)} / ${amount(limitMicros)} today`;
-}
-
-export function badgeSpendTip(unit: SpendUnit, hasLimit: boolean): string {
-  return match(unit)
-    .with(
-      "usd_list",
-      () =>
-        "Covered by a subscription, so the amount is shown for comparison only. Click to set a limit anyway.",
-    )
-    .with("bobcoin", () =>
-      hasLimit
-        ? "Bobcoins spent today of the daily limit. Click to change it."
-        : "Bobcoins spent today. Click to set a daily limit.",
-    )
-    .otherwise(() =>
-      hasLimit
-        ? "Spent today of the daily limit. Click to change it."
-        : "Spent today. Click to set a daily limit.",
-    );
 }
 
 export function percentOfLimit(
@@ -199,14 +189,33 @@ export function alsoSpent(amounts: readonly SpendAmount[]): string {
   return `Also ${joinNames(amounts.map((amount) => ALSO_SPENT[amount.unit](amount.costMicros)))}.`;
 }
 
-export function callsAreEstimates(calls: number): string {
-  return calls === 1
-    ? "1 call is an estimate."
-    : `${calls.toLocaleString("en-US")} calls are estimates.`;
+function callCount(calls: number): string {
+  return calls.toLocaleString("en-US");
+}
+
+function noLimitCounts(awaiting: number): string {
+  return awaiting === 1
+    ? "has no price yet, and no spend limit counts it until its price arrives."
+    : "have no price yet, and no spend limit counts them until their price arrives.";
+}
+
+export function callsAreEstimates(calls: number, awaiting: number): string {
+  if (awaiting > 0 && awaiting >= calls) {
+    return awaiting === 1
+      ? `1 call ${noLimitCounts(1)}`
+      : `${callCount(awaiting)} calls ${noLimitCounts(awaiting)}`;
+  }
+  const estimates =
+    calls === 1
+      ? "1 call is an estimate."
+      : `${callCount(calls)} calls are estimates.`;
+  if (awaiting === 0) return estimates;
+  return `${estimates} ${callCount(awaiting)} of them ${noLimitCounts(awaiting)}`;
 }
 
 export function apiSpendHelp(dayStart: string): string {
-  return `What your agents and their sub-agents paid for model calls, in US dollars. ${getBrand().name} measures the cost of each call itself. ${dayStartSentence(dayStart)} Calls that a subscription covers, such as a Claude subscription, are not in this total. OpenAI and Bedrock calls count only when your operator sets a price.`;
+  const brand = getBrand().name;
+  return `Not charged by ${brand}. Your agents' model calls on paid API keys, at provider prices. ${brand}'s estimate. ${dayStartSentence(dayStart)}`;
 }
 
 function dayStartSentence(dayStart: string): string {
@@ -225,7 +234,7 @@ export const PERIOD_LABELS: Readonly<Record<PresetPeriod, string>> = {
 };
 
 export function rangeLine(range: DayRange, soFar: boolean): string {
-  return soFar ? `${formatRange(range)}, so far` : formatRange(range);
+  return soFar ? formatSoFar(range) : formatRange(range);
 }
 
 export function measuringStarted(startDay: string): string {
@@ -262,21 +271,6 @@ export function paidWithPlanUse(
 export const NO_SPEND_IN_PERIOD = "No API spend in this period.";
 
 export const SPEND_LOAD_ERROR = "Spend could not be loaded.";
-
-export function meteringNoticeTitle(startDay: string): string {
-  return `From ${formatDay(startDay)}, ${getBrand().name} measures the cost of each model call itself.`;
-}
-
-export const METERING_NOTICE_DETAIL =
-  "Before that, it only had estimates from the agents, so earlier days are not shown.";
-
-export const DISMISS_NOTICE = "Dismiss this notice";
-
-export function dismissNoticeHelp(earlierEstimatesOpen: boolean): string {
-  return earlierEstimatesOpen
-    ? "Hide this notice in this browser. The earlier estimates stay on Settings › Usage."
-    : "Hide this notice in this browser.";
-}
 
 export const SHOW_PLAN_USE = "Show what subscriptions cover";
 
@@ -327,10 +321,24 @@ export const API_CALLS = "API calls";
 
 export const TOKENS_IN_OUT = "Tokens in / out";
 
-export function estimatedCallsNote(calls: number): string {
-  return calls === 1
-    ? "1 call in these totals is an estimate."
-    : `${calls.toLocaleString("en-US")} calls in these totals are estimates.`;
+function countZeroForNow(awaiting: number): string {
+  return awaiting === 1
+    ? "has no price yet and counts $0 for now."
+    : "have no price yet and count $0 for now.";
+}
+
+export function estimatedCallsNote(calls: number, awaiting: number): string {
+  if (awaiting > 0 && awaiting >= calls) {
+    return awaiting === 1
+      ? `1 call in these totals ${countZeroForNow(1)}`
+      : `${callCount(awaiting)} calls in these totals ${countZeroForNow(awaiting)}`;
+  }
+  const estimates =
+    calls === 1
+      ? "1 call in these totals is an estimate."
+      : `${callCount(calls)} calls in these totals are estimates.`;
+  if (awaiting === 0) return estimates;
+  return `${estimates} ${callCount(awaiting)} of them ${countZeroForNow(awaiting)}`;
 }
 
 export const SPEND_BY_DAY = "Spend by day";
@@ -367,15 +375,11 @@ export function notPricedHelp(): string {
   return `${getBrand().name} has no price for this provider, so its calls count as $0. Your operator can set a price.`;
 }
 
-export const VIEW_EARLIER_ESTIMATES = "View the earlier estimates";
+export const NO_PRICE_YET = "No price yet";
 
-export const HIDE_EARLIER_ESTIMATES = "Hide the earlier estimates";
-
-export const EARLIER_ESTIMATES_HEADING =
-  "Earlier estimates, reported by the agents";
-
-export function earlierEstimatesText(closesOn: string): string {
-  return `Each agent reported these figures about itself. They are estimates at list prices, and they include calls that a subscription covers. No spend limit uses them. This view closes on ${formatDay(closesOn)}.`;
+export function noPriceYetHelp(): string {
+  const brand = getBrand().name;
+  return `${brand} has no price yet for the model of these calls, so they count $0. When ${brand} gets the price, it prices them from their tokens, and these figures go up. Your operator can set a price sooner.`;
 }
 
 export const MODEL_TIME = "Sum of call times";
@@ -484,22 +488,6 @@ export function turnLineHelp(showsCost: boolean): string {
     : telemetry;
 }
 
-export function partThisAgent(amount: string): string {
-  return `This agent: ${amount}`;
-}
-
-export function partSpent(amount: string): string {
-  return `Spent: ${amount}`;
-}
-
-export function partOtherAgents(amount: string): string {
-  return `Other agents: ${amount}`;
-}
-
-export function partLeft(amount: string): string {
-  return `Left: ${amount}`;
-}
-
 export function spentTodayLine(spentMicros: number, unit: SpendUnit): string {
   return `${bareSpend(spentMicros, unit)} spent today.`;
 }
@@ -526,35 +514,10 @@ export function thisStopsFirstLine(
   return `This limit stops this agent first: ${bareSpend(leftMicros, unit)} left today.`;
 }
 
-export const ALSO_COUNTED_BY = "Also counted by";
-
-export const LEVEL_GROUP_NAMES = {
-  provider: "On one provider",
-  every: "Every provider",
-} as const;
-
-export const STOPS_FIRST = "stops first";
-
-export function setIn(place: string): string {
-  return `Set in ${place}`;
-}
-
 export const LEVEL_NAMES = {
   agent: "Agent limit",
   total: "Total daily limit",
   ceiling: "Spend ceiling",
-} as const;
-
-export const LEVEL_SHORT = {
-  agent: "The agent limit",
-  total: "The total daily limit",
-  ceiling: "The spend ceiling",
-} as const;
-
-export const LEVEL_SCOPES = {
-  agent: "every paid provider",
-  total: "all agents, every paid provider",
-  ceiling: "set by your operator",
 } as const;
 
 export function allAgentsOn(connectionName: string): string {
@@ -563,13 +526,9 @@ export function allAgentsOn(connectionName: string): string {
 
 export const THIS_AGENT = "this agent";
 
-export function stopsFirstShort(name: string): string {
-  return `${name} stops first`;
+export function thisAgentOn(connectionName: string): string {
+  return `${connectionName}, ${THIS_AGENT}`;
 }
 
 export const AGENT_PROVIDER_LIMIT_BUTTON_TIP =
   "This agent's daily limit on this provider";
-
-export function amountToday(text: string): string {
-  return `${text} today`;
-}

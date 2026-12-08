@@ -9,6 +9,7 @@ import type { AgentView } from "../../../types.js";
 import { useUpdateAgent } from "../../agents/api/mutations.js";
 import {
   AgentAvatar,
+  avatarMood,
   resolveCharacter,
 } from "../../agents/components/avatar/agent-avatar.js";
 import { AvatarPicker } from "../../agents/components/avatar/avatar-picker.js";
@@ -71,16 +72,18 @@ function BannerAvatar({ agent }: { agent: AgentView }) {
   const change = useUpdateAgent();
   const avatar =
     (change.isPending ? change.variables.avatar : undefined) ?? agent.avatar;
-  const current =
-    avatar?.startsWith("emoji:") || avatar?.startsWith("image:")
-      ? avatar
-      : resolveCharacter(agent.name, avatar);
+  const current = resolveCharacter(agent.name, avatar);
   return (
     <AvatarPicker
       value={current}
       onChange={(next) => change.mutate({ id: agent.id, avatar: next })}
     >
-      <AgentAvatar name={agent.name} avatar={avatar} size={28} />
+      <AgentAvatar
+        name={agent.name}
+        avatar={avatar}
+        size={28}
+        mood={avatarMood(undefined, agent)}
+      />
     </AvatarPicker>
   );
 }

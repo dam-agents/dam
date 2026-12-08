@@ -61,6 +61,7 @@ function world(
   );
   const update = vi.fn(async () => {});
   const updateAgentConnections = vi.fn(async () => {});
+  const setGrantScope = vi.fn(async (_input: object) => {});
   const repo = {
     get: async (id: string, owner: string) =>
       opts.connections?.find((c) => c.id === id && c.ownerId === owner) ?? null,
@@ -91,6 +92,7 @@ function world(
         update,
         getConnection,
         updateAgentConnections,
+        setGrantScope,
       },
       agentName: async (id) => (id === "agent-1" ? "reviewer" : null),
       now: () => clock.now,
@@ -112,6 +114,7 @@ function world(
     createFromTemplate,
     update,
     updateAgentConnections,
+    setGrantScope,
     clock,
   };
 }
@@ -160,6 +163,11 @@ describe("secret requests", () => {
       },
       {
         host: "raw.githubusercontent.com",
+        headerName: "Authorization",
+        valueFormat: "Bearer {value}",
+      },
+      {
+        host: "uploads.github.com",
         headerName: "Authorization",
         valueFormat: "Bearer {value}",
       },
@@ -539,8 +547,8 @@ describe("secret requests an agent makes", () => {
     });
   });
 
-  // TEST_SCENARIO: an agent may ask for a GitHub App connection narrowed to repositories and permissions, which the page shows; asked for none, the owner's save keeps the installation alone, which no agent can hold, so the agent is told it got nothing.
-  it("shows the App access an agent asks for and grants no installation", async () => {
+  // TEST_SCENARIO: an agent asks for a GitHub App installation narrowed to repositories and permissions, which the page shows. The owner's save keeps the installation alone, with no connection made from it, and gives the agent the installation with that scope on its grant in one step. Asked for nothing, the agent gets no grant and is told so.
+  it("gives the agent that asked the installation with the scope it asked for", async () => {
     const w = world({ saved: { isParent: true } });
     const agent = w.forAgent("alice", "agent-1");
     const alice = w.forOwner("alice");
@@ -559,6 +567,23 @@ describe("secret requests an agent makes", () => {
       repositories: ["docs"],
       permissions: { contents: "read" },
     });
+    expect(
+      await alice.submit({
+        requestId: narrowed.requestId,
+        fields: { privateKey: "pem" },
+      }),
+    ).toMatchObject({ status: "saved", granted: true });
+    const created = w.createFromTemplate.mock.calls[0]![0];
+    expect(created).not.toHaveProperty("repositories");
+    expect(created).not.toHaveProperty("permissions");
+    expect(w.setGrantScope).toHaveBeenCalledWith({
+      agentId: "agent-1",
+      connectionId: "conn-000000000001",
+      scope: {
+        kind: "github-installation",
+        scope: { repositories: ["docs"], permissions: { contents: "read" } },
+      },
+    });
 
     const bare = await agent.requestNew({
       templateId: "github-app",
@@ -572,6 +597,7 @@ describe("secret requests an agent makes", () => {
         fields: { privateKey: "pem" },
       }),
     ).toMatchObject({ status: "saved", granted: false });
+    expect(w.setGrantScope).toHaveBeenCalledTimes(1);
     expect(w.updateAgentConnections).not.toHaveBeenCalled();
   });
 
@@ -591,6 +617,33 @@ describe("secret requests an agent makes", () => {
         },
       }),
     ).rejects.toThrow(/only your owner/);
+  });
+
+  // TEST_SCENARIO: the owner asks for a GitHub App installation and names repositories, with no agent behind the request. An installation is connected whole, and there is no agent to give those repositories to, so the request is refused instead of the scope being dropped without a word.
+  it("refuses a scope on a request no agent asked", async () => {
+    const alice = world().forOwner("alice");
+    const installation = {
+      templateId: "github-app",
+      name: "my-app",
+      authKind: "github-app" as const,
+      appId: "1",
+      installationId: "2",
+    };
+    for (const reach of [
+      { repositories: "docs" },
+      { permissions: "contents:read" },
+      { fullAccess: true },
+    ]) {
+      await expect(
+        alice.request({
+          action: "create",
+          connection: { ...installation, ...reach },
+        }),
+      ).rejects.toThrow(/connected whole/);
+    }
+    await expect(
+      alice.request({ action: "create", connection: installation }),
+    ).resolves.toMatchObject({ requestId: expect.any(String) });
   });
 
   // TEST_SCENARIO: a connection made from a GitHub App installation mints with the installation's key, so a new key is asked for on the installation, not on the connection.

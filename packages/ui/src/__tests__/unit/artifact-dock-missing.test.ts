@@ -10,7 +10,7 @@ import { artifactMissing } from "../../modules/artifacts/lib/load-failure.js";
 const failure = vi.hoisted(() => ({
   error: undefined as unknown,
   data: undefined as unknown,
-  openArtifactDirty: false,
+  dockDirty: false,
   refetch: (): void => {},
 }));
 
@@ -19,10 +19,10 @@ vi.mock("../../store.js", () => ({
     select({
       dock: { kind: "artifact", id: "a-1" },
       setDock: vi.fn(),
-      openArtifactEdit: false,
-      openArtifactDirty: failure.openArtifactDirty,
-      setOpenArtifactEdit: vi.fn(),
-      setOpenArtifactDirty: vi.fn(),
+      dockEdit: false,
+      dockDirty: failure.dockDirty,
+      setDockEdit: vi.fn(),
+      setDockDirty: vi.fn(),
       confirmDockDiscard: async () => true,
     }),
 }));
@@ -82,7 +82,7 @@ afterEach(() => {
   document.body.replaceChildren();
   failure.error = undefined;
   failure.data = undefined;
-  failure.openArtifactDirty = false;
+  failure.dockDirty = false;
 });
 
 const render = async (error: unknown) => {
@@ -132,7 +132,7 @@ describe("the docked preview of an artifact that is not there", () => {
 
   // TEST_SCENARIO: the same deletion while the artifact holds an unsaved edit keeps the panel on the artifact, because a draft that vanishes is worse than a title the server has already dropped.
   it("keeps an unsaved edit on screen when the artifact is gone", async () => {
-    failure.openArtifactDirty = true;
+    failure.dockDirty = true;
     failure.data = {
       id: "a-1",
       title: "qa-qft-page",

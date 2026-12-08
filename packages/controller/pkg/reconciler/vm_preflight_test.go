@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -24,7 +23,6 @@ func preflightConfig() *config.Config {
 		ReleaseNamespace: "platform",
 		ReleaseName:      "platform",
 		PodName:          "controller-0",
-		KubeAPIAddr:      "172.30.0.1:443",
 		VM: config.VMConfig{Runner: config.VMRunnerSpec{
 			Image: "vm-runner:1", Storage: "100Gi", ReserveMiB: 512,
 			ServiceAccountName: "platform-vm-runner", ImageCacheBudget: "50Gi", ImageCacheHostPath: "/var/lib/platform-images",
@@ -132,15 +130,7 @@ func TestAVMAgentCarriesThePreflightProblems(t *testing.T) {
 	r.CheckVMInstall(context.Background())
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	msg := ""
-	for _, c := range conds {
-		if m, ok := c.(map[string]interface{}); ok && m["type"] == apiv1.ConditionAgentPodReady {
-			msg, _ = m["message"].(string)
-		}
-	}
+	msg := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Message
 	assert.Contains(t, msg, "still starting")
 	assert.Contains(t, msg, "this install cannot run VM runners as configured")
 	assert.Contains(t, msg, "no schedulable node advertises devices.kubevirt.io/kvm")

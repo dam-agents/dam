@@ -1,8 +1,21 @@
-import { DEFAULT_EXPORT_NAME } from "./history-worker.js";
-import { createWorkerCall } from "./worker-call.js";
+import { createWorkerCall, DEFAULT_EXPORT_NAME } from "./module-worker.js";
+
+export interface HistoryWindow {
+  lines: string[];
+  older: string | null;
+}
+
+export interface HistoryWindowAsk {
+  frames: number;
+  before?: string;
+}
 
 export interface HistoryProvider {
   fetch(sessionId: string): Promise<string[] | null>;
+  window?(
+    sessionId: string,
+    ask: HistoryWindowAsk,
+  ): Promise<HistoryWindow | null>;
   warm?(): void;
 }
 
@@ -59,6 +72,13 @@ export function createWorkerHistoryProvider(
     label: "history provider",
     log: deps.log,
   });
+  const linesOf = (sessionId: string, result: unknown): string[] | null => {
+    if (!Array.isArray(result)) return null;
+    const lines = validateLines(sessionId, result as string[]);
+    if (lines === null)
+      deps.log(`history provider for ${sessionId}: emitted an invalid frame`);
+    return lines;
+  };
   return {
     warm: () => worker.warm(),
     async fetch(sessionId) {
@@ -67,13 +87,7 @@ export function createWorkerHistoryProvider(
         deps.log(`history provider for ${sessionId}: ${outcome.error}`);
         return null;
       }
-      if (!Array.isArray(outcome.result)) return null;
-      const lines = validateLines(sessionId, outcome.result as string[]);
-      if (lines === null) {
-        deps.log(`history provider for ${sessionId}: emitted an invalid frame`);
-        return null;
-      }
-      return lines;
+      return linesOf(sessionId, outcome.result);
     },
   };
 }

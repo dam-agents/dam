@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="The deferred e2e specs a pull request runs follow the paths its change touches, and pr-scope.json names only specs and paths that exist"
+#MISE sources=["packages/e2e/integration/pr-scope.json", "packages/e2e/integration/src/tests/smoke/*.spec.ts", ".mise/tasks/e2e/pr-scope"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+# The existence half selects tracked paths: a pathspec's git ls-files answer, not its content, is what the check reads.
+#MISE cache.command_inputs=["jq -r '(.specs[], .lanes[])[]' packages/e2e/integration/pr-scope.json | sort -u | while read -r p; do printf '%s\\n' \"$p\"; git ls-files -- \"$p\"; done"]
 exec "$(dirname "$0")/../e2e/pr-scope" --self-check

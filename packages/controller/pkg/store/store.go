@@ -42,11 +42,12 @@ type Store struct {
 	conn      *pgxpool.Config
 
 	mu       sync.RWMutex
-	fleet    map[string]*unstructured.Unstructured
 	indexer  cache.Indexer
 	synced   bool
-	contact  time.Time
 	feedDown bool
+
+	// UNIT_BOUNDARY_DESCRIPTION: servedAt is when the store last answered the fleet, in unix seconds and zero before its first answer. It is an atomic rather than a field of the guarded block because the liveness probe reads it with a five-second budget while a relist holds mu across a comparison of the whole fleet.
+	servedAt atomic.Int64
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: Open connects, but decides nothing about the fleet until Relist answers. TLS is the driver's: the URL carries sslmode and, when the install sets a CA, sslrootcert, so libpq's own rules apply — require plus a root certificate verifies, and verify-full checks the host name.
@@ -70,7 +71,6 @@ func Open(ctx context.Context, url, namespace string) (*Store, error) {
 		namespace: namespace,
 		pool:      pool,
 		conn:      config,
-		fleet:     map[string]*unstructured.Unstructured{},
 		indexer:   cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}),
 	}
 	return s, nil
@@ -109,16 +109,26 @@ func (s *Store) Healthy() error {
 	if s.feedDown {
 		return errors.New("the Agent store's change feed is down")
 	}
-	if age := time.Since(s.contact); age > contactTimeout {
+	if age := time.Since(s.ServedAt()); age > contactTimeout {
 		return fmt.Errorf("the Agent store last answered %s ago", age.Round(time.Second))
 	}
 	return nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: ServedAt is the last instant the store answered the fleet, as a list, a relist or a notification, and the zero time before its first answer. A leader's liveness measures an outage from it rather than from its own samples, because a feed that reconnected between two samples and broke again did serve the fleet in between, and that is recovery however briefly a probe looked. It reads no lock, so it answers while a relist holds the fleet.
+func (s *Store) ServedAt() time.Time {
+	if at := s.servedAt.Load(); at != 0 {
+		return time.Unix(at, 0)
+	}
+	return time.Time{}
+}
+
+func (s *Store) markServed() { s.servedAt.Store(time.Now().Unix()) }
+
 // UNIT_BOUNDARY_DESCRIPTION: Get reads one Agent live: the reconcile of a victim and a delete both decide
 // UNIT_BOUNDARY_DESCRIPTION: from this rather than from the cache.
 func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
-	rows, err := s.read(ctx, name)
+	rows, err := s.read(ctx, name, "")
 	if err != nil {
 		return nil, err
 	}
@@ -129,9 +139,11 @@ func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructure
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: List reads the fleet live, filtered by the same labels a custom-resource list
-// UNIT_BOUNDARY_DESCRIPTION: took.
+// UNIT_BOUNDARY_DESCRIPTION: took. An exact owner is the definition's own column, so an owner's list asks the
+// UNIT_BOUNDARY_DESCRIPTION: server for that owner's definitions and children alone, and never reads the fleet.
 func (s *Store) List(ctx context.Context, selector labels.Selector) ([]unstructured.Unstructured, error) {
-	rows, err := s.read(ctx, "")
+	owner, _ := selector.RequiresExactMatch(apiv1.LabelOwner)
+	rows, err := s.read(ctx, "", owner)
 	if err != nil {
 		return nil, err
 	}
@@ -160,8 +172,8 @@ const definitionQuery = `
 SELECT a.id, a.incarnation::text, a.owner_sub, a.template_id, a.environment_of, a.link_from, a.name,
        a.image, a.harness, a.image_pull_secret_ref, a.secret_ref, a.hibernation_timeout_ns,
        a.nested_virtualization, a.require_connection_address, a.web_search_control, a.telemetry_attribution_id,
-       a.cpu_limit, a.memory_limit, a.disk_size, a.memory_fallback_bytes, a.disk_floor_bytes,
-       a.sweepable, a.lifetime_ms, a.generation, a.created_at,
+       a.cpu_limit, a.memory_limit, a.disk_size, a.disk_floor_bytes,
+       a.sweepable, a.generation, a.created_at,
        COALESCE(s.version, 0), s.last_activity_at, s.last_activity_token::text,
        COALESCE(s.session_pinned, false), COALESCE(s.invocation_pinned, false),
        s.stop_requested_at, s.disabled_at, COALESCE(s.roll_rev, ''),
@@ -173,10 +185,11 @@ FROM control.agents a
 LEFT JOIN control.agent_signals s ON s.agent_id = a.id
 LEFT JOIN control.agent_status st ON st.agent_id = a.id`
 
-// UNIT_BOUNDARY_DESCRIPTION: read loads the definitions with the rows the controller observes them by.
-// UNIT_BOUNDARY_DESCRIPTION: An Agent is always written with its signals row, but a reader that cannot
-// UNIT_BOUNDARY_DESCRIPTION: see the second yet must not report the first as absent.
-func (s *Store) read(ctx context.Context, name string) ([]loadedAgent, error) {
+// UNIT_BOUNDARY_DESCRIPTION: read loads the definitions with the rows the controller observes them by. An
+// UNIT_BOUNDARY_DESCRIPTION: Agent is always written with its signals row, but a reader that cannot see the
+// UNIT_BOUNDARY_DESCRIPTION: second yet must not report the first as absent. A name or an owner is applied
+// UNIT_BOUNDARY_DESCRIPTION: before the children are fetched, so neither reads rows its answer cannot hold.
+func (s *Store) read(ctx context.Context, name, owner string) ([]loadedAgent, error) {
 	// UNIT_BOUNDARY_DESCRIPTION: one read is one snapshot. A definition written between the four statements would otherwise be read as half its old spec and half its new children, and a relist built from that is a fleet that never existed.
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -184,9 +197,13 @@ func (s *Store) read(ctx context.Context, name string) ([]loadedAgent, error) {
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	query, args := definitionQuery, []any(nil)
-	if name != "" {
+	switch {
+	case name != "":
 		query += " WHERE a.id = $1"
 		args = append(args, name)
+	case owner != "":
+		query += " WHERE a.owner_sub = $1"
+		args = append(args, owner)
 	}
 	query += " ORDER BY a.id"
 	rows, err := tx.Query(ctx, query, args...)
@@ -200,8 +217,8 @@ func (s *Store) read(ctx context.Context, name string) ([]loadedAgent, error) {
 			&row.ID, &row.Incarnation, &row.OwnerSub, &row.TemplateID, &row.EnvironmentOf, &row.LinkFrom, &row.Name,
 			&row.Image, &row.Harness, &row.ImagePullSecretRef, &row.SecretRef, &row.HibernationTimeoutNs,
 			&row.NestedVirtualization, &row.RequireConnectionAddr, &row.WebSearchControl, &row.TelemetryAttribution,
-			&row.CPULimit, &row.MemoryLimit, &row.DiskSize, &row.MemoryFallbackBytes, &row.DiskFloorBytes,
-			&row.Sweepable, &row.LifetimeMs, &row.Generation, &row.CreatedAt,
+			&row.CPULimit, &row.MemoryLimit, &row.DiskSize, &row.DiskFloorBytes,
+			&row.Sweepable, &row.Generation, &row.CreatedAt,
 			&row.SignalVersion, &row.LastActivityAt, &row.LastActivityToken, &row.SessionPinned,
 			&row.InvocationPinned, &row.StopRequestedAt, &row.DisabledAt, &row.RollRev,
 			&row.ReclaimedAt, &row.ReclaimedActivityTok,
@@ -246,88 +263,55 @@ func (s *Store) fill(ctx context.Context, tx pgx.Tx, loaded []loadedAgent, ids [
 	if err != nil {
 		return fmt.Errorf("reading Agent conditions: %w", err)
 	}
-	for conditions.Next() {
-		var agentID string
-		var condition metav1Condition
-		if err := conditions.Scan(&agentID, &condition.Type, &condition.Status, &condition.Reason,
-			&condition.Message, &condition.ObservedGeneration, &condition.LastTransitionAt); err != nil {
-			conditions.Close()
-			return fmt.Errorf("reading Agent conditions: %w", err)
-		}
+	var agentID string
+	var condition metav1.Condition
+	if _, err := pgx.ForEachRow(conditions, []any{
+		&agentID, &condition.Type, (*string)(&condition.Status), &condition.Reason,
+		&condition.Message, &condition.ObservedGeneration, &condition.LastTransitionTime.Time,
+	}, func() error {
 		if i, ok := byID[agentID]; ok {
-			loaded[i].children.conditions = append(loaded[i].children.conditions, condition.Condition())
+			loaded[i].children.conditions = append(loaded[i].children.conditions, condition)
 		}
-	}
-	if err := conditions.Err(); err != nil {
-		conditions.Close()
+		return nil
+	}); err != nil {
 		return fmt.Errorf("reading Agent conditions: %w", err)
 	}
-	conditions.Close()
 
 	hosts, err := tx.Query(ctx,
 		`SELECT agent_id, host FROM control.agent_l7_hosts WHERE agent_id = ANY($1) ORDER BY agent_id, host`, ids)
 	if err != nil {
 		return fmt.Errorf("reading Agent L7 hosts: %w", err)
 	}
-	for hosts.Next() {
-		var agentID, host string
-		if err := hosts.Scan(&agentID, &host); err != nil {
-			hosts.Close()
-			return fmt.Errorf("reading Agent L7 hosts: %w", err)
-		}
+	var host string
+	if _, err := pgx.ForEachRow(hosts, []any{&agentID, &host}, func() error {
 		if i, ok := byID[agentID]; ok {
 			loaded[i].children.hosts = append(loaded[i].children.hosts, host)
 		}
-	}
-	if err := hosts.Err(); err != nil {
-		hosts.Close()
+		return nil
+	}); err != nil {
 		return fmt.Errorf("reading Agent L7 hosts: %w", err)
 	}
-	hosts.Close()
 
 	grants, err := tx.Query(ctx,
-		`SELECT agent_id, connection_id FROM control.agent_connection_grants WHERE agent_id = ANY($1) ORDER BY agent_id, connection_id`, ids)
+		`SELECT agent_id, connection_id, derived_key FROM control.agent_connection_grants WHERE agent_id = ANY($1) ORDER BY agent_id, connection_id`, ids)
 	if err != nil {
 		return fmt.Errorf("reading Agent connection grants: %w", err)
 	}
-	for grants.Next() {
-		var agentID, connectionID string
-		if err := grants.Scan(&agentID, &connectionID); err != nil {
-			grants.Close()
-			return fmt.Errorf("reading Agent connection grants: %w", err)
-		}
+	var connectionID string
+	var derivedKey *string
+	if _, err := pgx.ForEachRow(grants, []any{&agentID, &connectionID, &derivedKey}, func() error {
 		if i, ok := byID[agentID]; ok {
 			loaded[i].children.grants = append(loaded[i].children.grants, connectionID)
+			if derivedKey != nil && *derivedKey != "" {
+				loaded[i].children.derived = append(loaded[i].children.derived,
+					map[string]any{"connectionId": connectionID, "key": *derivedKey})
+			}
 		}
-	}
-	if err := grants.Err(); err != nil {
-		grants.Close()
+		return nil
+	}); err != nil {
 		return fmt.Errorf("reading Agent connection grants: %w", err)
 	}
-	grants.Close()
 	return nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: metav1Condition is the scan target for a condition row, converted to the
-// UNIT_BOUNDARY_DESCRIPTION: metav1 type only once the whole row is read.
-type metav1Condition struct {
-	Type               string
-	Status             string
-	Reason             string
-	Message            string
-	ObservedGeneration int64
-	LastTransitionAt   time.Time
-}
-
-func (c metav1Condition) Condition() metav1.Condition {
-	return metav1.Condition{
-		Type:               c.Type,
-		Status:             metav1.ConditionStatus(c.Status),
-		Reason:             c.Reason,
-		Message:            c.Message,
-		ObservedGeneration: c.ObservedGeneration,
-		LastTransitionTime: metav1.NewTime(c.LastTransitionAt),
-	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: Notify is one wake-up from the change feed: the Agent that moved, whether the
@@ -409,8 +393,8 @@ func (s *Store) feed(ctx context.Context, notify func(Notify)) error {
 	}
 	s.mu.Lock()
 	s.feedDown = false
-	s.contact = time.Now()
 	s.mu.Unlock()
+	s.markServed()
 	// UNIT_BOUNDARY_DESCRIPTION: a reconnect is a fresh fleet. Every Agent is reconciled again, not only the ones that moved, because the reconciles it missed may have failed.
 	for _, name := range sorted(append(changed, s.Names()...)) {
 		notify(Notify{Name: name, Table: "agents", Urgent: false})
@@ -470,9 +454,7 @@ func (s *Store) feed(ctx context.Context, notify func(Notify)) error {
 			if !ok {
 				continue
 			}
-			s.mu.Lock()
-			s.contact = time.Now()
-			s.mu.Unlock()
+			s.markServed()
 			if event.Table == "user_budgets" {
 				notify(event)
 				continue
@@ -503,9 +485,7 @@ func (s *Store) feed(ctx context.Context, notify func(Notify)) error {
 			if err != nil {
 				return err
 			}
-			s.mu.Lock()
-			s.contact = time.Now()
-			s.mu.Unlock()
+			s.markServed()
 			for _, name := range changed {
 				notify(Notify{Name: name, Table: "agents", Urgent: false})
 			}
@@ -525,73 +505,66 @@ func (s *Store) refresh(ctx context.Context, name string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.setLocked(agent)
+	_ = s.indexer.Update(agent)
 	return nil
 }
 
 func (s *Store) forget(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.fleet[name]; !ok {
-		return
+	key := name
+	if s.namespace != "" {
+		key = s.namespace + "/" + name
 	}
-	delete(s.fleet, name)
-	_ = s.indexer.Delete(&unstructured.Unstructured{Object: map[string]any{
-		"metadata": map[string]any{"name": name, "namespace": s.namespace},
-	}})
-}
-
-func (s *Store) setLocked(agent *unstructured.Unstructured) {
-	s.fleet[agent.GetName()] = agent
-	_ = s.indexer.Update(agent)
+	_ = s.indexer.Delete(cache.ExplicitKey(key))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: relist reads the whole fleet and reports what moved since the last pass.
 // UNIT_BOUNDARY_DESCRIPTION: Comparing the objects rather than a sequence is what catches an observation
 // UNIT_BOUNDARY_DESCRIPTION: the api-server never versions.
 func (s *Store) relist(ctx context.Context) (changed, deleted []string, err error) {
-	rows, err := s.read(ctx, "")
+	rows, err := s.read(ctx, "", "")
 	if err != nil {
 		return nil, nil, err
 	}
-	seen := make(map[string]bool, len(rows))
 	fresh := make(map[string]*unstructured.Unstructured, len(rows))
 	for _, row := range rows {
 		agent := hydrate(s.namespace, row.row, row.children)
-		name := agent.GetName()
-		seen[name] = true
-		fresh[name] = agent
+		fresh[agent.GetName()] = agent
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for name, agent := range fresh {
-		old, ok := s.fleet[name]
-		if ok && string(old.GetUID()) != string(agent.GetUID()) {
+	for _, item := range s.indexer.List() {
+		old := item.(*unstructured.Unstructured)
+		name := old.GetName()
+		agent, ok := fresh[name]
+		if !ok {
+			deleted = append(deleted, name)
+			_ = s.indexer.Delete(old)
+			continue
+		}
+		delete(fresh, name)
+		if string(old.GetUID()) != string(agent.GetUID()) {
 			// UNIT_BOUNDARY_DESCRIPTION: an Agent re-created under the same name is a different Agent, and
 			// UNIT_BOUNDARY_DESCRIPTION: the children of the old one must go. A relist that saw the delete and
 			// UNIT_BOUNDARY_DESCRIPTION: the create in the gap reports both, so the new incarnation is not
 			// UNIT_BOUNDARY_DESCRIPTION: taken for the old one.
 			deleted = append(deleted, name)
 			changed = append(changed, name)
-			s.setLocked(agent)
+			_ = s.indexer.Update(agent)
 			continue
 		}
-		if !ok || !equalAgent(old, agent) {
+		if !equalAgent(old, agent) {
 			changed = append(changed, name)
-			s.setLocked(agent)
+			_ = s.indexer.Update(agent)
 		}
 	}
-	for name := range s.fleet {
-		if !seen[name] {
-			deleted = append(deleted, name)
-			delete(s.fleet, name)
-			_ = s.indexer.Delete(&unstructured.Unstructured{Object: map[string]any{
-				"metadata": map[string]any{"name": name, "namespace": s.namespace},
-			}})
-		}
+	for name, agent := range fresh {
+		changed = append(changed, name)
+		_ = s.indexer.Update(agent)
 	}
+	s.markServed()
 	s.synced = true
-	s.contact = time.Now()
 	return sorted(changed), sorted(deleted), nil
 }
 
@@ -603,9 +576,10 @@ func equalAgent(a, b *unstructured.Unstructured) bool {
 func (s *Store) Names() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	names := make([]string, 0, len(s.fleet))
-	for name := range s.fleet {
-		names = append(names, name)
+	items := s.indexer.List()
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		names = append(names, item.(*unstructured.Unstructured).GetName())
 	}
 	return sorted(names)
 }

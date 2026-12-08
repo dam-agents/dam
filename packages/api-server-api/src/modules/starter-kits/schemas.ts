@@ -1,7 +1,8 @@
 import { startupItemDeclarationSchema } from "agent-runtime-api";
 import { z } from "zod";
+import { grantScope } from "../connections/types.js";
 import { agentNameSchema, avatarSchema } from "../agents/schemas.js";
-import { AVATAR_CHARACTERS, AVATAR_EMOJI_RE } from "../agents/avatar/svg.js";
+import { AVATAR_CHARACTERS } from "../agents/avatar/svg.js";
 import { agentSetupResourcesSchema, agentSetupShape } from "../agents/setup.js";
 import {
   isProviderPresetType,
@@ -9,7 +10,8 @@ import {
 } from "../connections/providers.js";
 import {
   egressPresetSchema,
-  egressRuleCreateInputSchema,
+  egressRuleFieldsSchema,
+  refuseNarrowedWildcardHost,
   ruleVerdictSchema,
 } from "../egress-rules/schemas.js";
 import { precheckSchema, quietWindowSchema } from "../schedules/schemas.js";
@@ -88,9 +90,9 @@ export const starterKitImageSchema = z.object({
   providers: providerListSchema.optional(),
 });
 
-export const starterKitEgressRuleSchema = egressRuleCreateInputSchema
-  .omit({ agentId: true })
-  .extend({ verdict: ruleVerdictSchema.default("allow") });
+export const starterKitEgressRuleSchema = egressRuleFieldsSchema
+  .extend({ verdict: ruleVerdictSchema.default("allow") })
+  .superRefine(refuseNarrowedWildcardHost);
 
 export const starterKitKnowledgeBaseSchema = z.object({
   shareRoots: z.array(z.string().min(1)).min(1).max(20),
@@ -100,14 +102,17 @@ export const starterKitResourcesSchema = agentSetupResourcesSchema.extend({
   note: z.string().min(1).optional(),
 });
 
-export const starterKitAvatarSchema = z.union([
-  z.enum(AVATAR_CHARACTERS),
-  z
-    .string()
-    .regex(AVATAR_EMOJI_RE)
-    .meta({ pattern: "^emoji:.+$", description: "`emoji:` and one RGI emoji" }),
-  z.object({ path: z.string().min(1) }),
-]);
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the avatar an Agent created from the kit starts
+ * with: a built-in character, never a custom one. A kit.yaml that still
+ * declares a custom avatar (`emoji:…` or a `{path}` image) keeps loading,
+ * with no avatar, so removing the feature never takes a kit out of an
+ * install's catalog.
+ */
+export const starterKitAvatarSchema = z
+  .enum(AVATAR_CHARACTERS)
+  .optional()
+  .catch(undefined);
 
 export const starterKitStartupItemsSchema = z
   .array(startupItemDeclarationSchema)
@@ -130,7 +135,7 @@ export const starterKitSchema = z.object({
   tagline: z.string().min(1).optional(),
   category: starterKitCategorySchema,
   icon: z.string().min(1).optional(),
-  avatar: starterKitAvatarSchema.optional(),
+  avatar: starterKitAvatarSchema,
   video: z.url().optional(),
   docsUrl: z.url().optional(),
   image: starterKitImageSchema.optional(),
@@ -242,22 +247,41 @@ export const starterKitLinkSchema = z.object({
   commit: z.string().regex(/^[0-9a-f]{40}$/),
 });
 
+const kitApplyFields = {
+  catalog: starterKitCatalogNameSchema,
+  kitId: starterKitIdSchema,
+  link: starterKitLinkSchema.optional(),
+  // UNIT_BOUNDARY_DESCRIPTION: the `reviewedDigest` of the view the person looked at, so an apply that would set up a different resolution is refused; a client that sends none is applied as the resolution the server reads now.
+  reviewedDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  connectionIds: z.array(z.string().min(1)).default([]),
+  // UNIT_BOUNDARY_DESCRIPTION: the scope the Agent holds each of these Connections with, by Connection id: what the owner chose for a GitHub sign-in or installation while setting the kit up. A Connection it does not name is granted as it is.
+  connectionScopes: z.record(z.string(), grantScope).optional(),
+  slackChannelIds: z.array(z.string().min(1)).optional(),
+  skipSchedules: z.array(z.string().min(1)).default([]),
+  scheduleOverrides: z.array(starterKitScheduleOverrideSchema).default([]),
+};
+
+const namesItsLink = (input: { catalog: string; link?: unknown }) =>
+  (input.catalog === LINKED_KIT_CATALOG) === !!input.link;
+const NAMES_ITS_LINK = {
+  message: `a kit from a link names catalog "${LINKED_KIT_CATALOG}" and its link; a catalog kit names neither`,
+};
+
 export const starterKitApplyInputSchema = z
   .object({
-    catalog: starterKitCatalogNameSchema,
-    kitId: starterKitIdSchema,
-    link: starterKitLinkSchema.optional(),
+    ...kitApplyFields,
     name: agentNameSchema,
     avatar: avatarSchema.optional(),
     templateId: z.string().min(1).optional(),
-    connectionIds: z.array(z.string().min(1)).default([]),
-    slackChannelIds: z.array(z.string().min(1)).optional(),
-    skipSchedules: z.array(z.string().min(1)).default([]),
-    scheduleOverrides: z.array(starterKitScheduleOverrideSchema).default([]),
   })
-  .refine((input) => (input.catalog === LINKED_KIT_CATALOG) === !!input.link, {
-    message: `a kit from a link names catalog "${LINKED_KIT_CATALOG}" and its link; a catalog kit names neither`,
-  });
+  .refine(namesItsLink, NAMES_ITS_LINK);
+
+export const starterKitApplyToAgentInputSchema = z
+  .object({ ...kitApplyFields, agentId: z.string().min(1) })
+  .refine(namesItsLink, NAMES_ITS_LINK);
 
 export const seedStampSchema = z.object({
   url: z.string().min(1),

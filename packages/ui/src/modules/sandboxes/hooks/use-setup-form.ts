@@ -1,4 +1,5 @@
 import { avatarSchema, starterKitScheduleOverrideSchema } from "api-server-api";
+import { grantScopeSchema } from "api-server-api";
 import { useCallback, useEffect, useState } from "react";
 import { match } from "ts-pattern";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import { z } from "zod";
 import { emitToast } from "../../../lib/toast.js";
 import { usePrefilledSandboxName } from "../../agents/hooks/use-default-sandbox-name.js";
 import { fetchConnection } from "../../connections/api/queries.js";
+import { finishReturnedSignIn } from "../../connections/lib/finish-returned-sign-in.js";
 
 export type SetupFlow = "coding-agent" | "starter-kit";
 
@@ -13,6 +15,11 @@ const setupFormSchema = z.object({
   name: z.string(),
   avatar: avatarSchema.nullable().default(null).catch(null),
   connectionIds: z.array(z.string()).default([]),
+  /* UNIT_BOUNDARY_DESCRIPTION: what the new Agent reaches through each GitHub sign-in or installation chosen for it, by Connection id: a scope, or null for full access, named on purpose. It is kept with the form, so a sign-in that leaves the page and comes back loses no choice; an account with no entry here was never given a choice and is not granted. */
+  connectionScopes: z
+    .record(z.string(), grantScopeSchema.nullable())
+    .default({})
+    .catch({}),
   slackChannelIds: z.array(z.string()).default([]),
   skippedSchedules: z.array(z.string()).default([]),
   scheduleOverrides: z.array(starterKitScheduleOverrideSchema).default([]),
@@ -96,11 +103,14 @@ export function useSetupForm(
   const toggleConnection = useCallback(
     (id: string, granted: boolean) => {
       setForm((prev) => {
+        const connectionScopes = { ...prev.connectionScopes };
+        if (!granted) delete connectionScopes[id];
         const next = {
           ...prev,
           connectionIds: granted
             ? [...new Set([...prev.connectionIds, id])]
             : prev.connectionIds.filter((x) => x !== id),
+          connectionScopes,
         };
         save(key, next);
         return next;
@@ -123,34 +133,45 @@ export function useSetupForm(
 
   useEffect(() => {
     if (!returnPath) return;
-    const params = new URLSearchParams(window.location.search);
-    const result = params.get("oauth");
-    if (!result) return;
-    window.history.replaceState({}, "", returnPath);
-    const connectionId = params.get("connection");
-    if (result === "success" && connectionId) {
-      void returnedConnectionKind(connectionId).then((kind) =>
-        match(kind)
-          .with("sign-in", () => setSignedInParentId(connectionId))
-          .with("connection", () => toggleConnection(connectionId, true))
-          .with("unreadable", () =>
-            emitToast({
-              kind: "error",
-              message:
-                "Connection authorized, but it couldn't be read, so it wasn't added. Add it from the connection list.",
-            }),
-          )
-          .exhaustive(),
-      );
-      return;
-    }
-    emitToast({
-      kind: "error",
-      message:
-        result === "success"
-          ? "Connection authorized, but no connection was returned."
-          : `Connection authorization failed: ${params.get("message") ?? "unknown error"}`,
+    /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back with a ticket is
+     * finished before this reads the link, so what it reads is the finished
+     * Connection or the reason the sign-in did not finish. */
+    void finishReturnedSignIn().then((finished) => {
+      if (finished !== null && window.location.search.includes("connection="))
+        return readReturnedConnection(finished);
+      readReturnedConnection();
     });
+
+    function readReturnedConnection(finished?: string): void {
+      const params = new URLSearchParams(window.location.search);
+      const result = params.get("oauth");
+      if (!result) return;
+      window.history.replaceState({}, "", returnPath);
+      const connectionId = finished ?? params.get("connection");
+      if (result === "success" && connectionId) {
+        void returnedConnectionKind(connectionId).then((kind) =>
+          match(kind)
+            .with("sign-in", () => setSignedInParentId(connectionId))
+            .with("connection", () => toggleConnection(connectionId, true))
+            .with("unreadable", () =>
+              emitToast({
+                kind: "error",
+                message:
+                  "Connection authorized, but it couldn't be read, so it wasn't added. Add it from the connection list.",
+              }),
+            )
+            .exhaustive(),
+        );
+        return;
+      }
+      emitToast({
+        kind: "error",
+        message:
+          result === "success"
+            ? "Connection authorized, but no connection was returned."
+            : `Connection authorization failed: ${params.get("message") ?? "unknown error"}`,
+      });
+    }
   }, [key, returnPath, toggleConnection]);
 
   return {

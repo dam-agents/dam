@@ -50,6 +50,7 @@ type bootstrapParams struct {
 	InstanceID             string
 	AttributionID          string
 	AnyUpgrades            bool
+	AnyMetered             bool
 	Transparent            bool
 	OTel                   envoyOTelView
 	UpstreamTrustedCA      string
@@ -64,6 +65,7 @@ type bootstrapParams struct {
 	ArrivalEpoch int
 	// UNIT_BOUNDARY_DESCRIPTION: whether the outer listener admits only connections from outside the pod. Every agent of an owner shares the pod's loopback and its own address, so a connection from either is a sibling re-entering through the forward proxy, never a machine.
 	ExternalSourceOnly bool
+	AccessLog          bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a Lua filter's script is its parameters followed by a fixed body. An owner gateway renders every metered chain of every agent, and the bodies are most of each chain's size, so there the body is a file of the gateway's own directory, read once per Lua state, and the parameters become that state's globals. Every Lua filter has a state of its own, so one chain's globals never reach another's.
@@ -104,12 +106,10 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 	if telemetry {
 		chains = chainsWithoutHost(instanceID, chains, cfg.TelemetryCollectorHost)
 	}
-	anyUpgrades := false
+	anyUpgrades, anyMetered := false, false
 	for _, c := range chains {
-		if c.Upgrades {
-			anyUpgrades = true
-			break
-		}
+		anyUpgrades = anyUpgrades || c.Upgrades
+		anyMetered = anyMetered || c.Metered()
 	}
 	return bootstrapParams{
 		UpstreamTrustedCA:      gatewayUpstreamTrustedCA(cfg),
@@ -138,8 +138,10 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 		InstanceID:             instanceID,
 		AttributionID:          attributionID,
 		AnyUpgrades:            anyUpgrades,
+		AnyMetered:             anyMetered,
 		Transparent:            transparent,
 		OTel:                   newEnvoyOTelView(instanceID, cfg),
+		AccessLog:              cfg.GatewayAccessLog,
 	}
 }
 
@@ -177,7 +179,7 @@ func buildEnvoyBootstrap(p bootstrapParams) ev {
 		},
 		"static_resources": ev{
 			"listeners": listeners,
-			"clusters":  buildClusters(p),
+			"clusters":  gatewayClusters(p, true),
 		},
 	}
 	addStatsSink(doc, p)
@@ -225,8 +227,8 @@ func buildOuterListener(p bootstrapParams) ev {
 	if p.OTel.Traces {
 		hcm["tracing"] = otelTracing(p, 256)
 	}
-	if p.OTel.AccessLogs {
-		accessLogs := hcmAccessLog(p, "", "agent_egress", "egress")
+	if p.OTel.AccessLogs || p.AccessLog {
+		accessLogs := hcmAccessLog(p, "", "", "agent_egress", "egress")
 		if p.Telemetry {
 			accessLogs = gatewayOTLPFailuresOnly(p, accessLogs)
 		}
@@ -322,8 +324,11 @@ func buildOuterRoutes(p bootstrapParams) []any {
 		routes = append(routes, gatewayOTLPRoute(p))
 	}
 	genericRoute := ev{"cluster": p.named("tls_inspect_internal"), "upgrade_configs": connectUpgrade}
-	if p.AnyUpgrades {
+	switch {
+	case p.AnyUpgrades:
 		genericRoute["idle_timeout"] = "14400s"
+	case p.AnyMetered:
+		genericRoute["idle_timeout"] = modelCallIdleTimeout
 	}
 	routes = append(routes, ev{
 		"match":                   ev{"connect_matcher": ev{}},
@@ -421,6 +426,14 @@ func buildInternalListener(p bootstrapParams) ev {
 	return out
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Host names a chain answers to. The agent writes the Host header, but the chain and its credential are chosen by the TLS server name, so a chain that carries a credential answers only the name that selected it, with or without a port: any other Host reaches no route, rather than being judged under that host's rules and forwarded with this one's credential. A chain that adds nothing keeps the catch-all, since its upstream is the name the request carries.
+func chainDomains(c envoyHostChain) []any {
+	if !c.Credentialed() {
+		return []any{"*"}
+	}
+	return []any{c.Host, c.Host + ":*"}
+}
+
 func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 	commonTLS := leafTLSContext(p)
 	if c.HTTP2 {
@@ -436,7 +449,7 @@ func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 			"virtual_hosts": []any{
 				ev{
 					"name":                      "default",
-					"domains":                   []any{"*"},
+					"domains":                   chainDomains(c),
 					"routes":                    buildChainForwardRoutes(c),
 					"request_headers_to_remove": chainHeadersToRemoveFor(p, c),
 				},
@@ -455,8 +468,8 @@ func buildTerminatingChain(p bootstrapParams, c envoyHostChain) ev {
 		hcm["tracing"] = otelTracing(p, 1)
 	}
 	var accessLogs []any
-	if p.OTel.AccessLogs {
-		accessLogs = hcmAccessLog(p, "terminate_"+c.ChainID, "terminate_"+c.ChainID, "chains")
+	if p.OTel.AccessLogs || p.AccessLog {
+		accessLogs = hcmAccessLog(p, c.Host, "terminate_"+c.ChainID, "terminate_"+c.ChainID, "chains")
 	}
 	if c.Metered() {
 		accessLogs = append(withoutPeriodicRecords(accessLogs), spendRecordAccessLog(p))
@@ -522,20 +535,24 @@ func buildChainHTTPFilters(p bootstrapParams, c envoyHostChain) []any {
 	if len(c.ConnectionIDs()) > 0 {
 		filters = append(filters, connectionAddressHTTPFilter(p, c))
 	}
+	extAuthz := extAuthzHTTPFilter(p)
+	if c.Metered() && c.WebSearchControl {
+		extAuthz = withWholeRequestBody(extAuthz, modelCallBodyLimitBytes)
+	} else if c.CheckBody {
+		extAuthz = withWholeRequestBody(extAuthz, connectionBodyLimitBytes)
+	}
+	if p.checksAnyBody() {
+		extAuthz = withServerName(extAuthz)
+	}
 	if c.Metered() {
-		extAuthz := withSpendMetadata(extAuthzHTTPFilter(p))
-		if c.WebSearchControl {
-			extAuthz = withWholeRequestBody(extAuthz)
-		}
-		filters = append(filters, spendMeterHTTPFilter(p, c), extAuthz)
+		filters = append(filters, spendMeterHTTPFilter(p, c), withSpendMetadata(extAuthz))
 	} else {
-		filters = append(filters, extAuthzHTTPFilter(p))
+		filters = append(filters, extAuthz)
 	}
 	for _, cred := range c.Credentials {
 		sdsFile, sdsDir := p.credentialFile(cred.VolumeName, cred.SDSFileKey)
-		rivals := c.RivalsOf(cred)
-		gate := func(filter ev, innerName string) ev { return skippedForRivals(filter, innerName, rivals) }
-		if c.RequireAddress && cred.ConnectionID != "" {
+		gate := func(filter ev, _ string) ev { return filter }
+		if cred.ConnectionID != "" {
 			gate = func(filter ev, innerName string) ev {
 				return skippedUnlessAddressed(filter, innerName, cred.ConnectionID)
 			}
@@ -624,6 +641,20 @@ const streamingRefusedBody = "This request was refused by the egress gateway, no
 	"The gateway re-signs requests to this storage account with the account's own keys, and it cannot re-sign a streaming (aws-chunked) upload: the signature must cover a plain body.\n" +
 	"Set request_checksum_calculation = when_required in the client's AWS profile (or AWS_REQUEST_CHECKSUM_CALCULATION=when_required in its environment) and retry.\n"
 
+const copySourceHeader = "x-amz-copy-source"
+
+// UNIT_BOUNDARY_DESCRIPTION: a bucket limit covers the path a signed request names, which for a server-side copy is the destination alone. The source sits in a header, outside every egress rule and every scope this signer carries, so a Connection limited to one bucket refuses the copy rather than read a bucket it does not cover.
+func copyRefusedBody(c envoyHostChain, signer envoySigner) string {
+	if signer.HostWide() {
+		return ""
+	}
+	return fmt.Sprintf(
+		"This request was refused by the egress gateway, not by the storage service.\n"+
+			"The storage connection %s is limited to %s on %s, and a copy names its source bucket in a header the limit does not cover, so the gateway did not sign this copy with the connection's keys.\n"+
+			"Download the object through a profile whose connection covers it, and upload it through one that covers the destination.\n",
+		signer.ConnectionID, strings.Join(signer.PathPatterns, ", "), c.Host)
+}
+
 func outOfScopeRefusedBody(c envoyHostChain, signer envoySigner) string {
 	if signer.HostWide() {
 		return ""
@@ -665,6 +696,8 @@ func luaSigningGuardParams(c envoyHostChain, signer envoySigner) string {
 	}
 	return "local PATTERNS = " + luaStringList(patterns) + "\n" +
 		"local SCOPE_BODY = " + strconv.Quote(outOfScopeRefusedBody(c, signer)) + "\n" +
+		"local COPY_SOURCE = " + strconv.Quote(copySourceHeader) + "\n" +
+		"local COPY_BODY = " + strconv.Quote(copyRefusedBody(c, signer)) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
 		"local PREFIX = " + strconv.Quote(streamingPayloadPrefix) + "\n" +
 		"local BODY = " + strconv.Quote(streamingRefusedBody) + "\n"
@@ -685,6 +718,10 @@ function envoy_on_request(rh)
   local h = rh:headers()
   if not path_in_scope(h:get(":path") or "/") then
     rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, SCOPE_BODY)
+    return
+  end
+  if COPY_BODY ~= "" and h:get(COPY_SOURCE) ~= nil then
+    rh:respond({[":status"] = "403", ["content-type"] = "text/plain"}, COPY_BODY)
     return
   end
   local sha = h:get("x-amz-content-sha256")
@@ -762,13 +799,6 @@ func buildUnaddressedRoutes(c envoyHostChain) []any {
 	emitted := map[string]bool{}
 	var routes []any
 	for _, scope := range c.PathScopes() {
-		if c.RefusesUnaddressedAt(scope) {
-			if !emitted[scope] {
-				emitted[scope] = true
-				routes = append(routes, buildRefusedRoute(c, scope))
-			}
-			continue
-		}
 		for _, r := range c.PathRewrites {
 			if !scopeCovers(scope, r.Prefix) || emitted[r.Prefix] {
 				continue
@@ -803,32 +833,8 @@ func filterDisabledPerRoute() ev {
 	}
 }
 
-func buildRefusedRoute(c envoyHostChain, scope string) ev {
-	return ev{
-		"match": ev{"prefix": scope},
-		"direct_response": ev{
-			"status": 403,
-			"body":   ev{"inline_string": refusedBody(c, scope)},
-		},
-	}
-}
-
-func refusedBody(c envoyHostChain, scope string) string {
-	claimants := map[string]bool{}
-	var ids []string
-	for _, cred := range c.credentialsAt(scope) {
-		if cred.ConnectionID == "" || claimants[cred.ConnectionID] {
-			continue
-		}
-		claimants[cred.ConnectionID] = true
-		ids = append(ids, cred.ConnectionID)
-	}
-	return fmt.Sprintf(
-		"More than one connection injects the same credential header on %s%s, so this request names no account. "+
-			"Prefix the request path with /%s/<connection-id>/, or send the connection's token placeholder %s<connection-id> where the credential goes, to choose one. "+
-			"Connections here: %s.\n",
-		c.Host, scope, connectionEgressPathSegment, connectionEgressPlaceholderPrefix, strings.Join(ids, ", "))
-}
+/* UNIT_BOUNDARY_DESCRIPTION: how long a model call may send nothing in either direction before the gateway ends it, on a metered chain and on the CONNECT tunnel that carries it. Envoy's default of 5 minutes cut calls whose model had not answered yet. Claude Code and the provider SDKs give up after 10 minutes themselves, so a longer wait helps no client and only delays the error of a provider that hangs. */
+const modelCallIdleTimeout = "600s"
 
 func buildChainRouteAction(c envoyHostChain) ev {
 	route := ev{"timeout": "0s"}
@@ -838,8 +844,11 @@ func buildChainRouteAction(c envoyHostChain) ev {
 	} else {
 		route["cluster"] = "dynamic_forward_proxy_https"
 	}
-	if c.Upgrades {
+	switch {
+	case c.Upgrades:
 		route["idle_timeout"] = "14400s"
+	case c.Metered():
+		route["idle_timeout"] = modelCallIdleTimeout
 	}
 	return route
 }
@@ -952,7 +961,7 @@ func agentKeyHCM(p bootstrapParams, c envoyHostChain, statPrefix string) ev {
 		"@type":           "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
 		"stat_prefix":     statPrefix,
 		"upgrade_configs": []any{ev{"upgrade_type": "websocket"}},
-		"http_filters":    []any{extAuthzHTTPFilter(p), injector, routerHTTPFilter()},
+		"http_filters":    []any{agentKeyExtAuthz(p), injector, routerHTTPFilter()},
 		"route_config": ev{
 			"name": "forward_" + c.ChainID,
 			"virtual_hosts": []any{
@@ -977,8 +986,8 @@ func agentKeyHCM(p bootstrapParams, c envoyHostChain, statPrefix string) ev {
 			},
 		},
 	}
-	if p.OTel.AccessLogs {
-		hcm["access_log"] = hcmAccessLog(p, statPrefix, statPrefix, "chains")
+	if p.OTel.AccessLogs || p.AccessLog {
+		hcm["access_log"] = hcmAccessLog(p, c.Host, statPrefix, statPrefix, "chains")
 	}
 	return hcm
 }
@@ -1063,27 +1072,34 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 	}
 }
 
-func buildClusters(p bootstrapParams) []any {
-	clusters := []any{
-		internalListenerCluster("tls_inspect_internal"),
+func gatewayClusters(p bootstrapParams, perAgent bool) []any {
+	var clusters []any
+	if perAgent {
+		clusters = append(clusters, internalListenerCluster("tls_inspect_internal"))
+	}
+	clusters = append(clusters,
 		dynamicForwardProxyCluster("dynamic_forward_proxy_https", true, p.UpstreamTrustedCA),
 		dynamicForwardProxyCluster("dynamic_forward_proxy_tcp", false, ""),
 		dynamicForwardProxyCluster("dynamic_forward_proxy_http", false, ""),
 		pinnedTCPCluster("harness_passthrough", p.HarnessHost, p.HarnessPort),
-	}
+	)
 	if p.ObjectStoreAuthority != "" {
 		clusters = append(clusters, pinnedTCPCluster("objectstore_passthrough", p.ObjectStoreHost, p.ObjectStorePort))
 	}
-	for _, c := range p.Chains {
-		if c.Credentialed() {
-			clusters = append(clusters, buildUpstreamCluster(c, p.UpstreamTrustedCA, p.APIServerHost, p.APIServerPort))
+	if perAgent {
+		for _, c := range p.Chains {
+			if c.Credentialed() {
+				clusters = append(clusters, buildUpstreamCluster(c, p.UpstreamTrustedCA, p.APIServerHost, p.APIServerPort))
+			}
 		}
 	}
 	if p.Telemetry {
 		clusters = append(clusters, pinnedTCPCluster("otel_collector", p.TelemetryCollectorHost, p.TelemetryCollectorPort))
 	}
-	clusters = append(clusters, agentKeyClusters(p)...)
-	clusters = append(clusters, extAuthzCluster(p))
+	if perAgent {
+		clusters = append(clusters, agentKeyClusters(p)...)
+		clusters = append(clusters, extAuthzCluster(p))
+	}
 	if p.OTel.Collector {
 		clusters = append(clusters, buildOTelExportCluster(p))
 	}
@@ -1262,16 +1278,42 @@ func extAuthzHTTPFilter(p bootstrapParams) ev {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the most of a model call's body the gateway reads for web search control: the Messages API's own request limit. The check needs the whole body, because a body read in part could carry its web search tool past the part that was read, so a larger body is answered 413 at the gateway and never reaches the provider.
-const webSearchBodyLimitBytes = 32 << 20
+// UNIT_BOUNDARY_DESCRIPTION: the largest body of a model call the gateway sends to the ext_authz check for web search control: the Messages API's own request limit, under the 33 MiB the api-server accepts in one gRPC message. The check needs the whole body, because a body read in part could carry its web search tool past the part that was read, so a larger body is answered 413 at the gateway and never reaches the provider.
+const modelCallBodyLimitBytes = 32 << 20
 
-func withWholeRequestBody(extAuthz ev) ev {
+// UNIT_BOUNDARY_DESCRIPTION: the largest request body the gateway sends to the ext_authz check for a Connection that asks for its body to be checked. Such a body is one tool call of an MCP client, a few kilobytes, and the check reads every byte of it, so the limit is far under a model call's. A larger body is answered 413 at the gateway and never reaches the upstream, because a body read in part could hide a tool call past the part that was read.
+const connectionBodyLimitBytes = 4 << 20
+
+func withWholeRequestBody(extAuthz ev, limitBytes int) ev {
 	extAuthz["typed_config"].(ev)["with_request_body"] = ev{
-		"max_request_bytes":     webSearchBodyLimitBytes,
+		"max_request_bytes":     limitBytes,
 		"allow_partial_message": false,
 		"pack_as_bytes":         true,
 	}
 	return extAuthz
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: makes a chain's check carry the server name of the TLS session the request came on. The chain and its credential are chosen by that name, while the Host header is whatever the agent wrote, so a check that limits what a Connection may do must read the name the agent cannot forge.
+func withServerName(extAuthz ev) ev {
+	extAuthz["typed_config"].(ev)["include_tls_session"] = true
+	return extAuthz
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether any chain of this agent checks a body. Then every TLS chain of the agent sends its server name, not only the checked one. The api-server refuses a TLS request without a server name from an agent that holds a read-only Connection, because such a request comes from a gateway that has not restarted onto the check, where a forged Host could hide the checked host. An agent with no checked chain renders what it rendered before.
+func (p bootstrapParams) checksAnyBody() bool {
+	for _, c := range p.Chains {
+		if c.CheckBody {
+			return true
+		}
+	}
+	return false
+}
+
+func agentKeyExtAuthz(p bootstrapParams) ev {
+	if p.checksAnyBody() {
+		return withServerName(extAuthzHTTPFilter(p))
+	}
+	return extAuthzHTTPFilter(p)
 }
 
 func extAuthzDisabledPerRoute() ev {
@@ -1439,42 +1481,62 @@ func otelAccessLogLogger(tc ev, filter ev) ev {
 	return logger
 }
 
-func hcmAccessLog(p bootstrapParams, fileChain, otlpChain, statPrefix string) []any {
+func dualAccessLog(p bootstrapParams, serviceName, agentID, fileChain, otlpChain, statPrefix, body string, fields [][2]string, filter ev, http bool) []any {
 	fileJSON := ev{
-		"service_name":   p.OTel.ServiceName,
-		"agent_id":       p.OTel.AgentID,
-		"start_time":     "%START_TIME%",
-		"method":         "%REQ(:METHOD)%",
-		"authority":      "%REQ(:AUTHORITY)%",
-		"path":           "%REQ_WITHOUT_QUERY(:PATH)%",
-		"response_code":  "%RESPONSE_CODE%",
-		"response_flags": "%RESPONSE_FLAGS%",
-		"duration_ms":    "%DURATION%",
-		"upstream_host":  "%UPSTREAM_HOST%",
-		"bytes_received": "%BYTES_RECEIVED%",
-		"bytes_sent":     "%BYTES_SENT%",
-		"x_request_id":   "%REQ(X-REQUEST-ID)%",
+		"service_name": serviceName,
+		"agent_id":     agentID,
+		"start_time":   "%START_TIME%",
 	}
 	if fileChain != "" {
 		fileJSON["chain"] = fileChain
 	}
-	attrs := []any{
-		alAttr("chain", otlpChain),
-		alAttr("method", "%REQ(:METHOD)%"),
-		alAttr("authority", "%REQ(:AUTHORITY)%"),
-		alAttr("path", "%REQ_WITHOUT_QUERY(:PATH)%"),
-		alAttr("response_code", "%RESPONSE_CODE%"),
-		alAttr("response_flags", "%RESPONSE_FLAGS%"),
-		alAttr("duration_ms", "%DURATION%"),
-		alAttr("upstream_host", "%UPSTREAM_HOST%"),
-		alAttr("bytes_received", "%BYTES_RECEIVED%"),
-		alAttr("bytes_sent", "%BYTES_SENT%"),
-		alAttr("x_request_id", "%REQ(X-REQUEST-ID)%"),
+	attrs := make([]any, 0, len(fields)+1)
+	attrs = append(attrs, alAttr("chain", otlpChain))
+	for _, f := range fields {
+		fileJSON[f[0]] = f[1]
+		attrs = append(attrs, alAttr(f[0], f[1]))
 	}
 	return []any{
-		fileAccessLog(fileJSON, nil, true),
-		otelAccessLogLogger(otelAccessLog(p, statPrefix, "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE%", attrs, true), nil),
+		fileAccessLog(fileJSON, filter, http),
+		otelAccessLogLogger(otelAccessLog(p, statPrefix, body, attrs, http), filter),
 	}
+}
+
+func hcmAccessLog(p bootstrapParams, host, fileChain, otlpChain, statPrefix string) []any {
+	fields := [][2]string{
+		{"method", "%REQ(:METHOD)%"},
+		{"authority", "%REQ(:AUTHORITY)%"},
+		{"path", "%REQ_WITHOUT_QUERY(:PATH)%"},
+		{"response_code", "%RESPONSE_CODE%"},
+		{"response_flags", "%RESPONSE_FLAGS%"},
+		{"duration_ms", "%DURATION%"},
+		{"upstream_host", "%UPSTREAM_HOST%"},
+		{"bytes_received", "%BYTES_RECEIVED%"},
+		{"bytes_sent", "%BYTES_SENT%"},
+	}
+	if p.OTel.AccessLogs {
+		fields = append(fields, [2]string{"x_request_id", "%REQ(X-REQUEST-ID)%"})
+		return dualAccessLog(p, gatewayOTelServiceName, p.InstanceID, fileChain, otlpChain, statPrefix, "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE%", fields, nil, true)
+	}
+	fileJSON := ev{
+		"service_name":           gatewayOTelServiceName,
+		"agent_id":               p.InstanceID,
+		"start_time":             "%START_TIME%",
+		"response_duration_ms":   "%RESPONSE_DURATION%",
+		"upstream_local_address": "%UPSTREAM_LOCAL_ADDRESS%",
+	}
+	if fileChain != "" {
+		fileJSON["chain"] = fileChain
+	}
+	if host != "" {
+		fileJSON["host"] = host
+	}
+	for _, f := range fields {
+		if f[0] != "authority" {
+			fileJSON[f[0]] = f[1]
+		}
+	}
+	return []any{fileAccessLog(fileJSON, nil, true)}
 }
 
 func collectorAccessLog(p bootstrapParams) []any {
@@ -1489,60 +1551,27 @@ func collectorAccessLog(p bootstrapParams) []any {
 			},
 		},
 	}
-	fileJSON := ev{
-		"service_name":   p.OTel.ServiceName,
-		"agent_id":       p.OTel.AgentID,
-		"chain":          "terminate_otel_collector",
-		"start_time":     "%START_TIME%",
-		"method":         "%REQ(:METHOD)%",
-		"path":           "%REQ_WITHOUT_QUERY(:PATH)%",
-		"response_code":  "%RESPONSE_CODE%",
-		"response_flags": "%RESPONSE_FLAGS%",
-		"duration_ms":    "%DURATION%",
-		"upstream_host":  "%UPSTREAM_HOST%",
+	fields := [][2]string{
+		{"method", "%REQ(:METHOD)%"},
+		{"path", "%REQ_WITHOUT_QUERY(:PATH)%"},
+		{"response_code", "%RESPONSE_CODE%"},
+		{"response_flags", "%RESPONSE_FLAGS%"},
+		{"duration_ms", "%DURATION%"},
+		{"upstream_host", "%UPSTREAM_HOST%"},
 	}
-	attrs := []any{
-		alAttr("chain", "terminate_otel_collector"),
-		alAttr("method", "%REQ(:METHOD)%"),
-		alAttr("path", "%REQ_WITHOUT_QUERY(:PATH)%"),
-		alAttr("response_code", "%RESPONSE_CODE%"),
-		alAttr("response_flags", "%RESPONSE_FLAGS%"),
-		alAttr("duration_ms", "%DURATION%"),
-		alAttr("upstream_host", "%UPSTREAM_HOST%"),
-	}
-	otel := otelAccessLog(p, "otel_transit", "telemetry delivery failure %REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE% %RESPONSE_FLAGS%", attrs, true)
-	return []any{
-		fileAccessLog(fileJSON, errFilter, true),
-		otelAccessLogLogger(otel, errFilter),
-	}
+	return dualAccessLog(p, p.OTel.ServiceName, p.OTel.AgentID, "terminate_otel_collector", "terminate_otel_collector", "otel_transit", "telemetry delivery failure %REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE% %RESPONSE_FLAGS%", fields, errFilter, true)
 }
 
 func l4AccessLog(p bootstrapParams) []any {
-	fileJSON := ev{
-		"service_name":          p.OTel.ServiceName,
-		"agent_id":              p.OTel.AgentID,
-		"chain":                 "l4_authz_passthrough",
-		"start_time":            "%START_TIME%",
-		"requested_server_name": "%REQUESTED_SERVER_NAME%",
-		"upstream_host":         "%UPSTREAM_HOST%",
-		"response_flags":        "%RESPONSE_FLAGS%",
-		"duration_ms":           "%DURATION%",
-		"bytes_received":        "%BYTES_RECEIVED%",
-		"bytes_sent":            "%BYTES_SENT%",
+	fields := [][2]string{
+		{"requested_server_name", "%REQUESTED_SERVER_NAME%"},
+		{"upstream_host", "%UPSTREAM_HOST%"},
+		{"response_flags", "%RESPONSE_FLAGS%"},
+		{"duration_ms", "%DURATION%"},
+		{"bytes_received", "%BYTES_RECEIVED%"},
+		{"bytes_sent", "%BYTES_SENT%"},
 	}
-	attrs := []any{
-		alAttr("chain", "l4_authz_passthrough"),
-		alAttr("requested_server_name", "%REQUESTED_SERVER_NAME%"),
-		alAttr("upstream_host", "%UPSTREAM_HOST%"),
-		alAttr("response_flags", "%RESPONSE_FLAGS%"),
-		alAttr("duration_ms", "%DURATION%"),
-		alAttr("bytes_received", "%BYTES_RECEIVED%"),
-		alAttr("bytes_sent", "%BYTES_SENT%"),
-	}
-	return []any{
-		fileAccessLog(fileJSON, nil, false),
-		otelAccessLogLogger(otelAccessLog(p, "l4", "SNI %REQUESTED_SERVER_NAME%", attrs, false), nil),
-	}
+	return dualAccessLog(p, p.OTel.ServiceName, p.OTel.AgentID, "l4_authz_passthrough", "l4_authz_passthrough", "l4", "SNI %REQUESTED_SERVER_NAME%", fields, nil, false)
 }
 
 func luaQueryParamScript(header, param string) string {

@@ -1,17 +1,15 @@
 name: E2E
 
 # The smoke suite on two gateway topologies — the chart's default per-agent
-# gateway and one gateway pod per owner — and the check that skips both on a
-# docs-only change and picks a pull request's scope. Both install the same
-# thing: every agent is a machine on its owner's VM runner.
+# gateway and one gateway pod per owner. Each lane decides in its first steps
+# whether it runs at all: a docs-only change skips it, and a pull request that
+# touches none of the owner gateway's own paths skips that lane. Both install
+# the same thing: every agent is a machine on its owner's VM runner.
 # cd.yml calls it on every run but a tag push; the github context is the
 # calling run's. Its jobs report as `e2e / <name>`.
 #
-# Local actions are `./` and cache keys YAML anchors, for the reasons cd.yml
-# gives. An anchor cannot reach another file, so the keys of the caches
-# build.yml saves are anchored again here under the same names, and must
-# spell the same: a key that differs restores nothing, and nothing says so.
-# check:workflow-anchors compares them.
+# Local actions are `./`, and the build caches shared with build.yml live in
+# `.github/actions/build-cache` so restore and save always spell keys identically.
 
 on:
   workflow_call:
@@ -62,42 +60,6 @@ env:
   DIFF_BASE: HEAD^1
 
 jobs:
-  docs-only:
-    name: detect docs-only change
-    # A PR that changes only docs/ and Markdown outside packages/ skips both
-    # e2e jobs. Markdown under packages/ ships in agent images, so it counts
-    # as code. The jobs run when it fails, so a broken
-    # detection never skips them.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      docs: ${{ steps.d.outputs.docs }}
-      specs: ${{ steps.scope.outputs.specs }}
-      owner-gateway: ${{ steps.scope.outputs.owner-gateway }}
-    steps:
-      - if: inputs.verify
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - id: d
-        if: inputs.verify
-        run: |
-          if git diff --quiet "$DIFF_BASE" HEAD -- . ':!docs' ':!*.md' && git diff --quiet "$DIFF_BASE" HEAD -- 'packages/*.md'; then
-            echo "docs=true" >> "$GITHUB_OUTPUT"
-          fi
-      # A pull request's reduced set still runs the deferred specs, and the
-      # owner-gateway lane, that cover a path its change touches:
-      # packages/e2e/playwright/pr-scope.json maps them. A pull request has no
-      # other e2e run before it merges.
-      # A failure here fails the run's `verify`, so a broken detection never
-      # merges a change on the reduced set alone.
-      - id: scope
-        if: inputs.pr-scope
-        run: |
-          scope="$(.mise/tasks/e2e/pr-scope "$DIFF_BASE")"
-          echo "$scope" | tee -a "$GITHUB_OUTPUT"
-
   e2e-agent-gateway:
     name: mise e2e (vm, per-agent gateway)
     # The chart's default topology: every agent's machine reaches its own
@@ -117,8 +79,7 @@ jobs:
     # flag, and on the nightly run in the full/ tier this job adds.
     # The job summary carries this job's per-phase timings (e2e:timings), from
     # the marks E2E_TIMINGS collects and the Playwright JSON report.
-    needs: [docs-only]
-    if: ${{ !cancelled() && needs.docs-only.outputs.docs != 'true' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # The runner release build on a PR, the node staging of the mock image and
     # every machine's boot share this runner, so the budget is the one the
@@ -130,14 +91,14 @@ jobs:
     env:
       IS_SANDBOX: "1"
       # A pull request runs the specs that fail for real on one, and the
-      # deferred specs its change's paths need (E2E_PR_SPECS); a push to main
-      # and the nightly run run them all. The Playwright config applies both;
-      # see docs/architecture/e2e.md.
+      # deferred specs its change's paths need (E2E_PR_SPECS, which the scope
+      # step below writes); a push to main and the nightly run run them all.
+      # The Playwright config applies both; see docs/architecture/e2e.md.
       E2E_SCOPE: ${{ inputs.pr-scope && 'pr' || '' }}
-      E2E_PR_SPECS: ${{ needs.docs-only.outputs.specs }}
       # The nightly run adds the full/ tier here, in this lane alone; the
       # summary says so beside the scope.
       E2E_FULL: ${{ inputs.full-tier && '1' || '' }}
+      E2E_SUITES: integration
       E2E_TIMINGS: &e2e-timings /tmp/e2e-timings
       E2E_REPORT_JSON: &e2e-report-json /tmp/playwright-report.json
       # This job restores the release build's `packages/vm-runner/target`, so
@@ -153,7 +114,54 @@ jobs:
         with:
           persist-credentials: false
           # e2e:ci-images resolves every image by its source history.
+          # fetch-depth 0 also gives the change detection below its HEAD^1.
           fetch-depth: 0
+      # A PR that changes only docs/ and Markdown outside packages/ skips every
+      # lane. Markdown under packages/ ships in agent images, so it counts as
+      # code.
+      # The same step picks the deferred specs, and the owner-gateway lane,
+      # that cover a path the change touches: packages/e2e/integration/pr-scope.json
+      # maps them, and a pull request has no other e2e run before it merges. A
+      # lane that names itself in E2E_SCOPE_LANE (the owner-gateway one) skips
+      # itself when the change touches none of that lane's paths.
+      # A failure here fails the lane, and the run's `verify`, so a broken
+      # detection never merges a change on the reduced set alone. A skipped
+      # step cannot end its job, so every step after this one carries
+      # `steps.scope.outputs.skip != 'true'`.
+      - &e2e-scope
+        name: Decide this lane's scope
+        id: scope
+        env:
+          VERIFY: ${{ inputs.verify }}
+          PR_SCOPE: ${{ inputs.pr-scope }}
+        run: |
+          set -euo pipefail
+          if [ "$VERIFY" = true ] &&
+            git diff --quiet "$DIFF_BASE" HEAD -- . ':!docs' ':!*.md' &&
+            git diff --quiet "$DIFF_BASE" HEAD -- 'packages/*.md'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+          [ "$PR_SCOPE" = true ] || exit 0
+          scope="$(.mise/tasks/e2e/pr-scope "$DIFF_BASE")"
+          echo "$scope"
+          specs='' have_specs=''
+          owner='' have_owner=''
+          while IFS='=' read -r key value; do
+            case "$key" in
+              specs) specs="$value"; have_specs=1 ;;
+              owner-gateway) owner="$value"; have_owner=1 ;;
+            esac
+          done <<< "$scope"
+          # A missing line reads as an empty set, or as false, which skips a
+          # lane that must run.
+          if [ -z "$have_specs" ] || [ -z "$have_owner" ] || { [ "$owner" != true ] && [ "$owner" != false ]; }; then
+            echo "::error::e2e/pr-scope printed no specs= line and an owner-gateway= line of true or false"
+            exit 1
+          fi
+          echo "E2E_PR_SPECS=$specs" >> "$GITHUB_ENV"
+          if [ "${E2E_SCOPE_LANE:-}" = owner-gateway ] && [ "$owner" != true ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       # k3s comes up in about twenty seconds and needs nothing the steps
       # below set up, so it starts here, beside them: before setup-mise, on
       # the runner image's own yq, as setup-mise alone takes about 20 s.
@@ -169,6 +177,7 @@ jobs:
       # Pod network namespaces reset their IPv6 settings, so pods keep theirs.
       - &e2e-provision
         name: Provision k3s in the background
+        if: steps.scope.outputs.skip != 'true'
         run: |
           sudo sysctl -w net.ipv6.conf.default.addr_gen_mode=1
           nohup bash -c ".mise/tasks/cluster/provision-host etc/lima/k3s-test.yaml; echo \$? > '$RUNNER_TEMP/k3s-provision.status'" \
@@ -182,6 +191,7 @@ jobs:
       # it freed here.
       - &e2e-free-disk
         name: Free the toolchains this lane never uses
+        if: steps.scope.outputs.skip != 'true'
         run: |
           set -euo pipefail
           start="$(date +%s)"
@@ -203,6 +213,7 @@ jobs:
       # rule opens it to the runner's user, whom cluster:install probes it as.
       - &e2e-kvm
         name: Open /dev/kvm to the runner user
+        if: steps.scope.outputs.skip != 'true'
         run: |
           set -euo pipefail
           [ -e /dev/kvm ] || { echo "::error::this runner has no /dev/kvm, and every agent runs on a VM runner that needs it"; exit 1; }
@@ -212,32 +223,11 @@ jobs:
           sudo udevadm settle
           python3 -c 'import os; os.close(os.open("/dev/kvm", os.O_RDWR))'
           ls -l /dev/kvm /dev/net/tun
-      # See build.yml's build-images. Before setup-mise, like check-test's.
-      - &e2e-keycloak-theme-cache
-        if: inputs.verify
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &task-artifacts ~/.cache/mise/task-artifacts
-          key: &keycloak-theme-key mise-task-artifacts-${{ runner.os }}-keycloak-theme-${{ github.sha }}
-          restore-keys: mise-task-artifacts-${{ runner.os }}-keycloak-theme-
-      # build.yml's check-test saves it, and the Go cache below.
-      - &e2e-pnpm-cache
-        if: inputs.verify
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-store ~/.local/share/pnpm/store
-          key: &pnpm-key pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: &pnpm-restore-keys pnpm-store-${{ runner.os }}-
-      - &e2e-pnpm-verified-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-verified ~/.cache/pnpm/lockfile-verified.jsonl
-          key: &pnpm-verified-key pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
       # Only a PR that changes the controller builds it here; one that does not
       # pulls main's image.
       - &e2e-controller-changed
         id: controller-changed
-        if: inputs.verify
+        if: steps.scope.outputs.skip != 'true' && inputs.verify
         run: |
           read -r -a paths <<< "$(.mise/tasks/image/resolve paths controller)"
           if git diff --quiet "$DIFF_BASE" HEAD -- "${paths[@]}"; then
@@ -245,19 +235,18 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - &e2e-go-cache
-        if: steps.controller-changed.outputs.changed == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Shared caches saved by build.yml; restored before setup-mise, like check-test's.
+      - &e2e-pre-mise-caches
+        if: steps.scope.outputs.skip != 'true'
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &go-paths |
-            ~/.cache/go-build
-            ~/.cache/staticcheck
-            ~/go/pkg/mod
-          key: &go-key go-${{ runner.os }}-check-test-${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
-          restore-keys: &go-restore-keys |
-            go-${{ runner.os }}-check-test-
-            go-${{ runner.os }}-
+          keycloak-theme: ${{ inputs.verify }}
+          pnpm: ${{ inputs.verify }}
+          pnpm-verified: "true"
+          maven: ${{ inputs.verify && env.E2E_SUITES != 'acceptance' }}
+          go: ${{ steps.controller-changed.outputs.changed == 'true' }}
       - &e2e-setup-mise
+        if: steps.scope.outputs.skip != 'true'
         uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
         with:
           quay-username: ${{ secrets.QUAY_USERNAME }}
@@ -276,45 +265,26 @@ jobs:
       # the patched libkrunfw by the commit and patch hash in its file name.
       - &e2e-vm-runner-build
         id: vm-runner-build
-        if: inputs.verify
+        if: steps.scope.outputs.skip != 'true' && inputs.verify
         run: |
           decision="$(.mise/tasks/image/resolve resolve vm-runner)" || decision=BUILD
           [ "$decision" != BUILD ] || echo "build=true" >> "$GITHUB_OUTPUT"
-      - &e2e-rust-release
-        id: rust-release-key
-        if: steps.vm-runner-build.outputs.build == 'true'
-        run: &rust-release-version |
-          set -euo pipefail
-          rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
-          [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-      - &e2e-rust-cache
-        if: steps.vm-runner-build.outputs.build == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &e2e-rust-caches
+        if: steps.scope.outputs.skip != 'true' && steps.vm-runner-build.outputs.build == 'true'
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &rust-release-paths |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/vm-runner/target
-          key: &rust-release-key rust-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-release-key.outputs.rust }}-${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-          restore-keys: rust-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-release-key.outputs.rust }}-
-      - &e2e-vm-runner-deps-cache
-        if: steps.vm-runner-build.outputs.build == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &vm-runner-deps-paths ~/.cache/platform-vm-runner
-          key: &vm-runner-deps-key vm-runner-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-          restore-keys: vm-runner-deps-${{ runner.os }}-${{ runner.arch }}-
+          rust-release: "true"
+          vm-runner-deps: "true"
+          fallback: "true"
       # The keycloak image bakes in the theme JAR. Built here, before the
       # background build starts, so it does not race e2e:install's own run of
       # the same task, which is then a cache hit.
       - &e2e-keycloak-theme
-        if: inputs.verify
+        if: steps.scope.outputs.skip != 'true' && inputs.verify
         run: mise run //packages/keycloak-theme:build
       # Before the background build: its pnpm install would race e2e:install's.
       - &e2e-pnpm-install
-        if: inputs.verify
+        if: steps.scope.outputs.skip != 'true' && inputs.verify
         run: mise deps install --only pnpm
       # This run's images are two families, each started as early as its own
       # inputs allow: the platform images, which block the chart install and
@@ -329,6 +299,7 @@ jobs:
       # vm-runner is a platform image and the default one an agent image.
       - &e2e-ci-images-platform
         name: Build or fetch the platform images in the background
+        if: steps.scope.outputs.skip != 'true'
         env: &e2e-ci-images-env
           # gh waits on this run's build jobs with GH_TOKEN; mise installs the
           # agent builds' tools and reads MISE_GITHUB_TOKEN.
@@ -355,17 +326,18 @@ jobs:
       # yet (main's push still building it) builds it here too.
       - &e2e-agents-build
         id: agents-build
-        if: inputs.verify
+        if: steps.scope.outputs.skip != 'true' && inputs.verify
         run: |
           for c in mock default; do
             decision="$(.mise/tasks/image/resolve resolve "$c")" || decision=BUILD
             [ "$decision" != BUILD ] || { echo "build=true" >> "$GITHUB_OUTPUT"; break; }
           done
       - &e2e-agent-tools
-        if: steps.agents-build.outputs.build == 'true'
+        if: steps.scope.outputs.skip != 'true' && steps.agents-build.outputs.build == 'true'
         uses: ./.github/actions/agent-tools # zizmor: ignore[self-repository]
       - &e2e-ci-images-agents
         name: Build or fetch the agent images in the background
+        if: steps.scope.outputs.skip != 'true'
         env: *e2e-ci-images-env
         # The family and the status file it also reports go on the command,
         # over the env block the platform run uses as it is.
@@ -374,6 +346,7 @@ jobs:
       # build it downloads: a lockfile change elsewhere keeps the entry.
       - &e2e-playwright-version
         id: playwright
+        if: steps.scope.outputs.skip != 'true'
         run: |
           set -euo pipefail
           v="$(sed -n 's/^  playwright-core@\([0-9][^:]*\):.*/\1/p' pnpm-lock.yaml | head -n1)"
@@ -383,6 +356,7 @@ jobs:
       # the repo's 10 GB.
       - &e2e-playwright-cache
         id: playwright-cache
+        if: steps.scope.outputs.skip != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &playwright-path ~/.cache/ms-playwright
@@ -398,6 +372,7 @@ jobs:
       # again.
       - &e2e-provision-wait
         name: Wait for the background k3s provision
+        if: steps.scope.outputs.skip != 'true'
         run: |
           if ! timeout 180 bash -c "until [ -s '$RUNNER_TEMP/k3s-provision.status' ]; do sleep 1; done"; then
             tail -n 100 "$RUNNER_TEMP/k3s-provision.log"
@@ -417,6 +392,7 @@ jobs:
       # running then is stuck, and a warning: the lane is slow, not broken.
       - &e2e-free-disk-wait
         name: Wait for the disk clean-up
+        if: steps.scope.outputs.skip != 'true'
         run: |
           set -o pipefail
           waited_from="$(date +%s)"
@@ -436,28 +412,29 @@ jobs:
       # in the one lane that sets E2E_FULL, adds an hour.
       - &e2e-suite
         name: Run the e2e suite
-        run: &e2e-run |
+        if: steps.scope.outputs.skip != 'true'
+        run: |
           mise run e2e
         timeout-minutes: ${{ env.E2E_FULL && 130 || 70 }}
-        env: &e2e-run-env
+        env:
           SKIP_IMAGE_BUILD: "1"
           CI_IMAGES_STATUS: ${{ runner.temp }}/ci-images.status
       - &e2e-playwright-save
-        if: ${{ inputs.save-caches && steps.playwright-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.scope.outputs.skip != 'true' && inputs.save-caches && steps.playwright-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *playwright-path
           key: *playwright-key
       - &e2e-image-log
         name: Image fetch log
-        if: ${{ !cancelled() }}
+        if: ${{ steps.scope.outputs.skip != 'true' && !cancelled() }}
         # A build that never finished never printed its own log there.
         run: |
           cat "$RUNNER_TEMP/ci-images.log"
           [ "$(cat "$RUNNER_TEMP/ci-images.status" 2>/dev/null)" = ok ] || tail -n 200 "$RUNNER_TEMP"/ci-build/logs/*.log 2>/dev/null || true
       - &e2e-provision-log
         name: k3s provision log
-        if: ${{ !cancelled() }}
+        if: ${{ steps.scope.outputs.skip != 'true' && !cancelled() }}
         run: cat "$RUNNER_TEMP/k3s-provision.log"
       # smolvm's VMM seccomp filter reports to the kernel, never to a pod log: a
       # call outside its allowlist is an audit record (type=1326, sig=0 in
@@ -469,7 +446,7 @@ jobs:
       # of zero is known to mean no records rather than records never kept.
       - &e2e-kernel-log
         name: Kernel log and VMM seccomp records
-        if: ${{ !cancelled() }}
+        if: ${{ steps.scope.outputs.skip != 'true' && !cancelled() }}
         run: |
           set -o pipefail
           python3 - <<'EOF' || echo "::warning::the seccomp canary did not run"
@@ -512,7 +489,7 @@ jobs:
           signals="$(grep -c 'apparmor="DENIED" operation="signal"' /tmp/kernel-log/kernel.log || true)"
           [ "$signals" = 0 ] || echo "::warning::AppArmor denied $signals signals between processes; a pod that hung may be why"
       - &e2e-kernel-log-artifact
-        if: ${{ failure() }}
+        if: ${{ steps.scope.outputs.skip != 'true' && failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kernel-log
@@ -523,7 +500,7 @@ jobs:
       # status file, so its mtime is when they finished.
       - &e2e-timing-summary
         name: Timing summary
-        if: ${{ !cancelled() }}
+        if: ${{ steps.scope.outputs.skip != 'true' && !cancelled() }}
         run: |
           set -o pipefail
           for mark in "k3s provisioned:$RUNNER_TEMP/k3s-provision.status" "platform images ready:$RUNNER_TEMP/ci-images-platform.status" "images ready:$RUNNER_TEMP/ci-images.status"; do
@@ -536,13 +513,13 @@ jobs:
 
       - &e2e-report
         name: Upload Playwright report
-        if: ${{ !cancelled() }}
+        if: ${{ steps.scope.outputs.skip != 'true' && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
-          path: &e2e-report-paths |
-            packages/e2e/playwright/playwright-report/
-            packages/e2e/playwright/test-results/
+          path: |
+            packages/e2e/integration/playwright-report/
+            packages/e2e/integration/test-results/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -559,12 +536,11 @@ jobs:
     # its logs. The only difference is E2E_GATEWAY_PER_OWNER below.
     #
     # A pull request runs it only when its change touches the owner gateway's
-    # own code (pr-scope.json's lanes): elsewhere the lane differs from
-    # e2e-agent-gateway in nothing the change moved, so it costs one 13-minute
-    # runner per push and buys little. A push to main and the nightly run
-    # keep it.
-    needs: [docs-only]
-    if: ${{ !cancelled() && needs.docs-only.outputs.docs != 'true' && (!inputs.pr-scope || needs.docs-only.outputs.owner-gateway == 'true') }}
+    # own code (pr-scope.json's lanes), as the scope step below decides; one
+    # elsewhere takes a runner for that step alone, because the lane differs
+    # from e2e-agent-gateway in nothing the change moved, so its 13-minute
+    # suite buys little there. A push to main and the nightly run keep it.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -573,27 +549,26 @@ jobs:
     env:
       IS_SANDBOX: "1"
       E2E_GATEWAY_PER_OWNER: "1"
+      # The scope step runs this lane on a pull request only when the change
+      # touches a path pr-scope.json gives it.
+      E2E_SCOPE_LANE: owner-gateway
+      E2E_SUITES: integration
       E2E_TIMINGS: *e2e-timings
       E2E_REPORT_JSON: *e2e-report-json
       E2E_SCOPE: ${{ inputs.pr-scope && 'pr' || '' }}
-      E2E_PR_SPECS: ${{ needs.docs-only.outputs.specs }}
       MBX_DISABLE: "1"
     steps:
       - *e2e-timing-start
       - *e2e-checkout
+      - *e2e-scope
       - *e2e-provision
       - *e2e-free-disk
       - *e2e-kvm
-      - *e2e-keycloak-theme-cache
-      - *e2e-pnpm-cache
-      - *e2e-pnpm-verified-cache
       - *e2e-controller-changed
-      - *e2e-go-cache
+      - *e2e-pre-mise-caches
       - *e2e-setup-mise
       - *e2e-vm-runner-build
-      - *e2e-rust-release
-      - *e2e-rust-cache
-      - *e2e-vm-runner-deps-cache
+      - *e2e-rust-caches
       - *e2e-keycloak-theme
       - *e2e-pnpm-install
       - *e2e-ci-images-platform
@@ -612,3 +587,73 @@ jobs:
       - *e2e-kernel-log-artifact
       - *e2e-timing-summary
       - *e2e-report
+
+  e2e-acceptance:
+    name: mise e2e (vm, acceptance ${{ matrix.shard }}/3)
+    # The acceptance suite (packages/e2e/acceptance) on a cluster of its own,
+    # beside e2e-agent-gateway's integration suite: every owner gets a VM runner
+    # that reserves memory, and the two suites' owners together left one CI node
+    # without room to boot a machine. The cluster comes up the same way, through
+    # e2e-agent-gateway's anchors, on the chart's default topology; the two jobs
+    # run at once, so a pull request waits for the longer one, not the sum. It
+    # uploads its report under a name of its own.
+    # The suite is split in three shards, each on a cluster of its own, so a
+    # pull request waits for a third of the Examples on top of one cluster's
+    # start, not for all of them in a row.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    permissions:
+      contents: read
+      actions: read
+    env:
+      IS_SANDBOX: "1"
+      E2E_SUITES: acceptance
+      E2E_ACCEPTANCE_SHARD: ${{ matrix.shard }}/3
+      E2E_TIMINGS: *e2e-timings
+      E2E_REPORT_JSON: *e2e-report-json
+      MBX_DISABLE: "1"
+    steps:
+      - *e2e-timing-start
+      - *e2e-checkout
+      - *e2e-scope
+      - *e2e-provision
+      - *e2e-free-disk
+      - *e2e-kvm
+      - *e2e-controller-changed
+      - *e2e-pre-mise-caches
+      - *e2e-setup-mise
+      - *e2e-vm-runner-build
+      - *e2e-rust-caches
+      - *e2e-keycloak-theme
+      - *e2e-pnpm-install
+      - *e2e-ci-images-platform
+      - *e2e-agents-build
+      - *e2e-agent-tools
+      - *e2e-ci-images-agents
+      - *e2e-playwright-version
+      - *e2e-playwright-cache
+      - *e2e-provision-wait
+      - *e2e-free-disk-wait
+      - *e2e-suite
+      - *e2e-playwright-save
+      - *e2e-image-log
+      - *e2e-provision-log
+      - *e2e-kernel-log
+      - *e2e-kernel-log-artifact
+      - *e2e-timing-summary
+      - *e2e-report
+      - name: Upload the acceptance report
+        if: ${{ steps.scope.outputs.skip != 'true' && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-acceptance-${{ matrix.shard }}
+          path: |
+            packages/e2e/acceptance/playwright-report/
+            packages/e2e/acceptance/test-results/
+          retention-days: 7
+          if-no-files-found: ignore

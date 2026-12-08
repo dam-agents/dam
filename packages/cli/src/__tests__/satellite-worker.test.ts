@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SatelliteManifest, WorkItem } from "api-server-api";
+import type { CallWorkItem, SatelliteManifest, WorkItem } from "api-server-api";
 import { createBackoff } from "../modules/shared/backoff.js";
 import { parseCommandSurface } from "../modules/satellite/domain/command-surface.js";
 import {
@@ -9,11 +9,13 @@ import {
 import {
   createWorker,
   describeOffline,
-  FenceUnsupportedError,
   SatelliteRemovedError,
   type WorkerTransport,
 } from "../modules/satellite/services/worker.js";
-import { AuthRequiredAtTransportError } from "../modules/shared/trpc/trpc-client.js";
+import {
+  AuthRequiredAtTransportError,
+  HostMovedAtTransportError,
+} from "../modules/shared/trpc/trpc-client.js";
 
 /**
  * TEST_OVERVIEW: The satellite worker and the command-surface backend, which is
@@ -69,7 +71,7 @@ function harness(items: WorkItem[], timeoutMs?: number) {
   });
 
   const transport: WorkerTransport = {
-    connect: async () => {},
+    connect: async () => ({ incarnation: "reg-1" }),
     claim: async () => {
       if (handedOut) return untilDrained;
       handedOut = true;
@@ -103,7 +105,7 @@ function harness(items: WorkItem[], timeoutMs?: number) {
 function runItem(
   sequence: number,
   cmd: string[],
-  agent?: WorkItem["agent"],
+  agent?: CallWorkItem["agent"],
 ): WorkItem {
   return {
     kind: "call",
@@ -244,7 +246,7 @@ describe("claiming work", () => {
       finished = r;
     });
     const transport: WorkerTransport = {
-      connect: async () => {},
+      connect: async () => ({ incarnation: "reg-1" }),
       claim: async ({ capacity }) => {
         if (capacity === 0) return new Promise<never>(() => {});
         calls++;
@@ -281,7 +283,7 @@ describe("claiming work", () => {
     const reports: number[] = [];
     let calls = 0;
     const transport: WorkerTransport = {
-      connect: async () => {},
+      connect: async () => ({ incarnation: "reg-1" }),
       claim: async ({ satellite }) => {
         calls++;
         if (calls === 1) return [runItem(1, ["/bin/echo", "hello"])];
@@ -503,7 +505,6 @@ describe("surviving a drop", () => {
         host: "test-host",
         retry: FAST,
         drainGraceMs: 200,
-        drainRetryMs: 10,
         childCloseMs: 2000,
       }),
     };
@@ -517,7 +518,7 @@ describe("surviving a drop", () => {
    */
   it("keeps trying, registers the same satellite again, and resumes claiming", async () => {
     const connects: { manifest: SatelliteManifest; resume?: string }[] = [];
-    const reports: { sequence: number; incarnation?: string }[] = [];
+    const reports: { sequence: number; incarnation: string }[] = [];
     const queue = pollQueue();
     let down = false;
     const transport: WorkerTransport = {
@@ -535,9 +536,7 @@ describe("surviving a drop", () => {
       report: async (input) => {
         reports.push({
           sequence: input.sequence,
-          ...(input.incarnation === undefined
-            ? {}
-            : { incarnation: input.incarnation }),
+          incarnation: input.incarnation,
         });
       },
     };
@@ -930,53 +929,6 @@ describe("surviving a drop", () => {
   });
 
   /**
-   * TEST_SCENARIO: A server from before the registration identity answers a
-   * reconnect with no incarnation of its own. The worker already knows which
-   * registration it serves, and that knowledge must not be replaced by nothing:
-   * every later call it makes names the registration, so a rollout that lands the
-   * worker on an older replica does not lose track of the machine it is.
-   */
-  it("keeps the registration it knows when the server does not name one", async () => {
-    const queue = pollQueue();
-    const claims: (string | undefined)[] = [];
-    const reports: (string | undefined)[] = [];
-    let connectCalls = 0;
-    let claimCalls = 0;
-    const transport: WorkerTransport = {
-      connect: async () => {
-        connectCalls += 1;
-        return connectCalls === 1 ? { incarnation: "reg-1" } : undefined;
-      },
-      claim: async (input) => {
-        claims.push(input.incarnation);
-        claimCalls += 1;
-        if (claimCalls === 1) return [runItem(1, ["/bin/echo", "hello"])];
-        if (claimCalls === 2) throw new Error("fetch failed");
-        if (claimCalls === 3) return [runItem(2, ["/bin/echo", "hello"])];
-        return queue.binding();
-      },
-      heartbeat: async () => {},
-      drain: async () => queue.release(),
-      report: async (input) => {
-        reports.push(input.incarnation);
-      },
-    };
-    const { worker } = workerWith(transport);
-
-    const running = worker.start();
-    await vi.waitFor(() => expect(reports).toHaveLength(2), { timeout: 5000 });
-    await worker.drain();
-    await running;
-
-    expect(connectCalls).toBeGreaterThanOrEqual(2);
-    expect(
-      reports,
-      "the registration outlives a server that stopped naming it",
-    ).toEqual(["reg-1", "reg-1"]);
-    expect(claims.at(-1)).toBe("reg-1");
-  });
-
-  /**
    * TEST_SCENARIO: A stop arrives while a claim is open, and the platform hands
    * work back anyway. Starting it would run a tool call nobody is waiting for on
    * a machine that is leaving, so the work is dropped and its lease runs out.
@@ -1149,135 +1101,6 @@ describe("surviving a drop", () => {
   }, 30_000);
 
   /**
-   * TEST_SCENARIO: A result claimed through a server that named no registrations
-   * carries no identity, and the name can be registered again while the worker
-   * is away. Number 1 of the old machine and number 1 of the new one are
-   * different Jobs, and the worker cannot tell which it holds, so it never sends
-   * one — the lease settles the Job as interrupted instead.
-   */
-  it("never replays an outcome that was claimed without a registration", async () => {
-    const queue = pollQueue();
-    const reports: { sequence: number; incarnation?: string }[] = [];
-    let connectCalls = 0;
-    let reportCalls = 0;
-    const transport: WorkerTransport = {
-      connect: async () => {
-        connectCalls += 1;
-        return connectCalls === 1 ? undefined : { incarnation: "reg-2" };
-      },
-      claim: queue.binding,
-      heartbeat: async () => {},
-      drain: async () => queue.release(),
-      report: async (input) => {
-        reportCalls += 1;
-        if (reportCalls === 1) throw new Error("fetch failed");
-        reports.push({
-          sequence: input.sequence,
-          ...(input.incarnation === undefined
-            ? {}
-            : { incarnation: input.incarnation }),
-        });
-      },
-    };
-    const { worker, lines } = workerWith(transport);
-
-    const running = worker.start();
-    await vi.waitFor(() => expect(queue.polls).toHaveLength(1));
-    queue.polls[0]?.resolve([runItem(1, ["/bin/echo", "hello"])]);
-    await vi.waitFor(() =>
-      expect(
-        lines.some((line) => line.startsWith("could not report test-box#1")),
-      ).toBe(true),
-    );
-    queue.polls[1]?.reject(new Error("fetch failed"));
-    await vi.waitFor(
-      () =>
-        expect(
-          lines.some((line) =>
-            line.startsWith("dropping the outcome of test-box#1"),
-          ),
-        ).toBe(true),
-      { timeout: 5000 },
-    );
-    await worker.drain();
-    await running;
-
-    expect(
-      reports,
-      "the replacement's $1 is never settled with this machine's result",
-    ).toEqual([]);
-  });
-
-  /**
-   * TEST_SCENARIO: A worker that knows the registration it serves must not
-   * reach an older replica that would register the removed name again from the
-   * resume it silently drops. The resume goes to a procedure that requires it,
-   * the refusal is the older replica, and the worker waits for one that
-   * enforces the fence rather than taking the unfenced path.
-   */
-  it("waits for a platform that enforces the registration it resumes", async () => {
-    let connects = 0;
-    const transport: WorkerTransport = {
-      connect: async () => {
-        connects += 1;
-        throw new FenceUnsupportedError("test-box");
-      },
-      claim: async () => [],
-      heartbeat: async () => {},
-      drain: async () => {},
-      report: async () => {},
-    };
-    const { worker, lines } = workerWith(transport);
-
-    const running = worker.start();
-    await vi.waitFor(() => expect(connects).toBeGreaterThanOrEqual(3), {
-      timeout: 5000,
-    });
-    await worker.drain();
-    await running;
-
-    expect(
-      lines.some((line) =>
-        line.startsWith(
-          "this platform does not enforce registrations, so it cannot serve a worker that knows its own",
-        ),
-      ),
-      "the refusal is said out loud, not hidden as a drop",
-    ).toBe(true);
-  });
-
-  /**
-   * TEST_SCENARIO: A claim that names its registration is refused by an older
-   * replica. Claiming through the plain procedure in its place would lease the
-   * Jobs of the machine that replaced this one, so nothing is claimed and the
-   * worker keeps trying the fenced one.
-   */
-  it("claims nothing where the platform cannot enforce the registration", async () => {
-    const queue = pollQueue();
-    let claims = 0;
-    const transport: WorkerTransport = {
-      connect: async () => ({ incarnation: "reg-1" }),
-      claim: async () => {
-        claims += 1;
-        throw new FenceUnsupportedError("test-box");
-      },
-      heartbeat: async () => {},
-      drain: async () => queue.release(),
-      report: async () => {},
-    };
-    const { worker } = workerWith(transport);
-
-    const running = worker.start();
-    await vi.waitFor(() => expect(claims).toBeGreaterThanOrEqual(3), {
-      timeout: 5000,
-    });
-    await worker.drain();
-    await running;
-
-    expect(worker.runningCount).toBe(0);
-  });
-
-  /**
    * TEST_SCENARIO: A stop with nothing running used to release every waiter,
    * including the one the machine's own MCP server is closed under, so the
    * process could exit before the SDK finished stopping the child. The close is
@@ -1312,100 +1135,6 @@ describe("surviving a drop", () => {
       closed,
       "the child's termination finished before the worker exited",
     ).toEqual(["closed"]);
-  });
-
-  /**
-   * TEST_SCENARIO: The platform behind a held result has no fenced procedure, so
-   * it cannot be trusted with a call that names a registration — a rolling
-   * deployment can answer the connect with one version and the replay with
-   * another. The result is given up rather than sent unfenced, and the lease
-   * settles that Job.
-   */
-  it("gives up a held result the platform cannot fence", async () => {
-    const queue = pollQueue();
-    let claimCalls = 0;
-    let reportCalls = 0;
-    const transport: WorkerTransport = {
-      connect: async () => ({ incarnation: "reg-1" }),
-      claim: async () => {
-        claimCalls += 1;
-        if (claimCalls === 1) return [runItem(1, ["/bin/echo", "hello"])];
-        return queue.binding();
-      },
-      heartbeat: async () => {},
-      drain: async () => queue.release(),
-      report: async (input) => {
-        if (input.incarnation === undefined) return;
-        reportCalls += 1;
-        throw new FenceUnsupportedError("test-box");
-      },
-    };
-    const { worker, lines } = workerWith(transport);
-
-    const running = worker.start();
-    await vi.waitFor(
-      () =>
-        expect(
-          lines.some((line) =>
-            line.startsWith("dropping the outcome of test-box#1"),
-          ),
-        ).toBe(true),
-      { timeout: 5000 },
-    );
-    const attempts = reportCalls;
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await worker.drain();
-    await running;
-
-    expect(
-      reportCalls,
-      "an unfenceable result is not retried against the same endpoint",
-    ).toBe(attempts);
-  });
-
-  /**
-   * TEST_SCENARIO: Telling the platform this machine is draining names the
-   * registration, and an older server refuses that call. A bare-name drain is
-   * never sent in its place — it would drain whichever machine holds the name
-   * now — so the worker retries while it still has time and then says the
-   * Satellite goes offline on its own.
-   */
-  it("drains only where the fence is enforced", async () => {
-    const drains: { satellite: string; incarnation?: string }[] = [];
-    const transport: WorkerTransport = {
-      connect: async () => ({ incarnation: "reg-1" }),
-      claim: async () => new Promise<WorkItem[]>(() => {}),
-      heartbeat: async () => {},
-      drain: async (input) => {
-        drains.push(input);
-        throw new FenceUnsupportedError(input.satellite);
-      },
-      report: async () => {},
-    };
-    const { worker, lines } = workerWith(transport);
-
-    const running = worker.start();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await worker.drain();
-    const outcome = await Promise.race([
-      running.then(() => "stopped"),
-      new Promise((resolve) => setTimeout(resolve, 5000)),
-    ]);
-
-    expect(outcome).toBe("stopped");
-    expect(
-      drains.every((input) => input.incarnation === "reg-1"),
-      "every attempt names the registration it serves",
-    ).toBe(true);
-    expect(
-      drains.length,
-      "the attempt is repeated while there is time",
-    ).toBeGreaterThan(1);
-    expect(
-      lines.some((line) =>
-        line.startsWith("could not tell the platform this machine is draining"),
-      ),
-    ).toBe(true);
   });
 
   /**
@@ -1462,16 +1191,64 @@ describe("surviving a drop", () => {
   });
 
   /**
+   * TEST_SCENARIO: A stop arrives while the initial connect is still in flight
+   * and the server already accepted the registration. Waiting up to the
+   * shutdown grace lets the worker receive the incarnation UUID and call
+   * fenced drain with it instead of leaving the registration open until its
+   * timeout, while claiming nothing.
+   */
+  it("drains fenced when a stop arrives while the initial connect is in flight", async () => {
+    let finishConnect: (value: { incarnation: string }) => void = () => {};
+    let connectStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      connectStarted = resolve;
+    });
+    const claims: unknown[] = [];
+    const drains: { satellite: string; incarnation: string }[] = [];
+    const transport: WorkerTransport = {
+      connect: () => {
+        connectStarted();
+        return new Promise((resolve) => {
+          finishConnect = resolve;
+        });
+      },
+      claim: async (input) => {
+        claims.push(input);
+        return [];
+      },
+      heartbeat: async () => {},
+      drain: async (input) => {
+        drains.push(input);
+      },
+      report: async () => {},
+    };
+    const { worker } = workerWith(transport);
+
+    const running = worker.start();
+    await started;
+    const draining = worker.drain();
+    finishConnect({ incarnation: "reg-1" });
+    await draining;
+    await running;
+
+    expect(drains).toEqual([{ satellite: "test-box", incarnation: "reg-1" }]);
+    expect(claims).toEqual([]);
+  });
+
+  /**
    * TEST_SCENARIO: A stop must not wait on a request that never answers. The
    * supervisor would kill the process instead of getting a clean stop, and the
    * drain already knows nothing is running.
    */
   it("stops without waiting for a platform call that never answers", async () => {
+    const drains: { satellite: string; incarnation: string }[] = [];
     const transport: WorkerTransport = {
       connect: () => new Promise<never>(() => {}),
       claim: async () => [],
       heartbeat: async () => {},
-      drain: async () => {},
+      drain: async (input) => {
+        drains.push(input);
+      },
       report: async () => {},
     };
     const { worker } = workerWith(transport);
@@ -1484,6 +1261,7 @@ describe("surviving a drop", () => {
       new Promise((resolve) => setTimeout(() => resolve("hung"), 3000)),
     ]);
     expect(outcome).toBe("stopped");
+    expect(drains).toEqual([]);
   });
 
   /**
@@ -1493,9 +1271,10 @@ describe("surviving a drop", () => {
    * and the transport delivers the failure wrapped in its own error.
    */
   it("says what ends a missing sign-in instead of naming an error class", () => {
+    vi.stubEnv("DAM_TOKEN", undefined);
     expect(
       describeOffline(new AuthRequiredAtTransportError("session expired")),
-    ).toContain("set DAM_TOKEN");
+    ).toBe("not authenticated: session expired — run `dam auth login` first");
     expect(
       describeOffline(
         new Error("TRPCClientError", {
@@ -1503,10 +1282,32 @@ describe("surviving a drop", () => {
         }),
       ),
       "the transport wraps the failure the worker has to name",
-    ).toContain("set DAM_TOKEN");
+    ).toBe("not authenticated: session expired — run `dam auth login` first");
     expect(describeOffline(new Error("fetch failed"))).toBe(
       "offline: Error: fetch failed",
     );
+    vi.unstubAllEnvs();
+  });
+
+  /**
+   * TEST_SCENARIO: the platform a worker talks to answers with a redirect to a
+   * new install. That is not a generic drop: the saved credential is not for
+   * the new address, and the line says so in the words the rest of the CLI
+   * uses, so whoever reads the log knows waiting will not fix it.
+   */
+  it("names a moved install instead of calling it an offline drop", () => {
+    vi.stubEnv("DAM_TOKEN", undefined);
+
+    expect(
+      describeOffline(
+        new HostMovedAtTransportError(
+          "http://dam.example moved to https://new.example/",
+        ),
+      ),
+    ).toBe(
+      "not authenticated: http://dam.example moved to https://new.example/; run `dam auth login` to sign in there",
+    );
+    vi.unstubAllEnvs();
   });
 });
 

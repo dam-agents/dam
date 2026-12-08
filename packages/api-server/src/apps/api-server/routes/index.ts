@@ -18,23 +18,29 @@ import { createBrandRoutes } from "./brand.js";
 import { createLoginTestimonialsRoutes } from "./login-testimonials.js";
 import { mountBrowserStreamPage } from "./browser-stream.js";
 import {
-  createAvatarImageRoutes,
-  createAvatarImagesRepository,
-  createPublicAgentRoutes,
-} from "../../../modules/agents/index.js";
+  createTestimonialPhotoRoutes,
+  TESTIMONIAL_PHOTO_PATHS,
+} from "../../../modules/login-testimonials/infrastructure/testimonial-photos.js";
+import { createPublicAgentRoutes } from "../../../modules/agents/index.js";
 
 type App = Hono<{ Variables: ApiVariables }>;
 
 export function mountRoutes(app: App, boot: ApiServerDeps): void {
   const { config, terms, jwksWarmup } = boot;
 
-  app.get("/api/health", (c) => c.json({ status: "ok" }));
+  app.get("/api/health", (c) => {
+    if (c.req.query("probe") !== "live") return c.json({ status: "ok" });
+    const state = boot.meshSelfcheck.snapshot();
+    return c.json(state, state.live ? 200 : 503);
+  });
   mountBrowserStreamPage(app);
-  app.get("/api/ready", (c) =>
-    jwksWarmup.ready()
+  app.get("/api/ready", (c) => {
+    if (!jwksWarmup.ready())
+      return c.json({ status: "starting", waitingFor: "jwks" }, 503);
+    return boot.meshSelfcheck.ready()
       ? c.json({ status: "ok" })
-      : c.json({ status: "starting", waitingFor: "jwks" }, 503),
-  );
+      : c.json({ status: "unready", waitingFor: "mesh" }, 503);
+  });
   app.get("/api/version", (c) =>
     c.json({
       serverVersion: config.appVersion,
@@ -69,10 +75,11 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       recommendedCliVersion: config.recommendedClientCliVersion,
     }),
   );
-  const avatarImages = createAvatarImageRoutes(
-    createAvatarImagesRepository(boot.db),
+  const testimonialPhotos = createTestimonialPhotoRoutes(
+    boot.loginTestimonials.photos,
   );
-  app.route("/api/public/avatars", avatarImages.serve);
+  for (const path of TESTIMONIAL_PHOTO_PATHS.serve)
+    app.route(path, testimonialPhotos.serve);
   app.route(
     "/api/public/login-testimonials",
     createLoginTestimonialsRoutes({
@@ -80,7 +87,8 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       addresses: boot.addresses,
     }),
   );
-  app.route("/api/avatars", avatarImages.upload);
+  for (const path of TESTIMONIAL_PHOTO_PATHS.upload)
+    app.route(path, testimonialPhotos.upload);
   app.route(
     "/api/public",
     createPublicAgentRoutes({ service: boot.publicAgentPageService }),
@@ -95,6 +103,7 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       githubAppEngine: boot.connectionsBoot.githubAppEngine,
       templates: boot.connectionsBoot.templates,
       runtimeMutator: boot.runtimeMutator,
+      mcpToolLister: boot.connectionsBoot.mcpToolLister,
       uiBaseUrl: config.uiBaseUrl,
       brandName: config.brand.name,
     }),
@@ -117,16 +126,19 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       "/api/slack",
       createSlackOAuthRoutes({
         pendingFlows: boot.pendingSlackOAuthFlows,
+        confirms: boot.pendingSlackLinkConfirms,
         bindFlows: boot.slackBindFlows,
         identityLinks: boot.identityLinkService,
         brandShort: config.brand.short,
+        brandName: config.brand.name,
         uiBaseUrl: config.uiBaseUrl,
+        cookieSecure: config.uiBaseUrl.startsWith("https:"),
         oauthConfig: {
           keycloakExternalUrl: config.keycloakExternalUrl,
           keycloakUrl: config.keycloakUrl,
           keycloakRealm: config.keycloakRealm,
           keycloakClientId: config.keycloakClientId,
-          callbackUrl: boot.slackOauthCallbackUrl,
+          callbackUrl: `${config.uiBaseUrl}/api/slack/oauth/callback`,
         },
       }),
     );
@@ -147,7 +159,7 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
         oauth: {
           clientId: config.slackClientId,
           clientSecret: config.slackClientSecret,
-          callbackUrl: boot.slackInstallCallbackUrl,
+          callbackUrl: `${config.uiBaseUrl}/api/slack/install/callback`,
           scopes: SLACK_INSTALL_BOT_SCOPES,
           enterpriseId: config.slackEnterpriseId,
         },

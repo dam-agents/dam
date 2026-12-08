@@ -6,9 +6,7 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
@@ -31,15 +29,7 @@ func BuildServiceAccount(agentName string, cfg *config.Config, ownerRef metav1.O
 
 func (r *AgentReconciler) ensureServiceAccount(ctx context.Context, agentName string, ownerRef metav1.OwnerReference) error {
 	desired := BuildServiceAccount(agentName, r.config, ownerRef)
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, err := r.client.CoreV1().ServiceAccounts(desired.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
-		if errors.IsNotFound(err) {
-			_, err = r.client.CoreV1().ServiceAccounts(desired.Namespace).Create(ctx, desired, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, func(existing *corev1.ServiceAccount) (*corev1.ServiceAccount, bool, error) {
 		changed := false
 		if existing.Labels == nil {
 			existing.Labels = map[string]string{}
@@ -63,11 +53,7 @@ func (r *AgentReconciler) ensureServiceAccount(ctx context.Context, agentName st
 			existing.AutomountServiceAccountToken = desired.AutomountServiceAccountToken
 			changed = true
 		}
-		if !changed {
-			return nil
-		}
-		_, err = r.client.CoreV1().ServiceAccounts(desired.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
-		return err
+		return existing, changed, nil
 	})
 	if err != nil {
 		return fmt.Errorf("applying serviceaccount: %w", err)

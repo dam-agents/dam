@@ -1,24 +1,47 @@
 import { describe, expect, test } from "vitest";
 
-import { isFeatureOffered } from "../../modules/features/lib/visible-features.js";
+import {
+  isFeatureOffered,
+  offeredFeatures,
+} from "../../modules/features/lib/visible-features.js";
 
 /**
- * TEST_OVERVIEW: The experimental features tab offers a feature only once the install has answered and only while the install leaves it experimental.
+ * TEST_OVERVIEW: Settings offers a switch for a feature only once the install has answered and only while the install leaves the feature to each user. Experimental features lists the experimental ones and the hidden Internal features page lists the internal ones, which the install cannot pin.
  */
-describe("isFeatureOffered", () => {
+describe("the features Settings offers", () => {
   // TEST_SCENARIO: nothing is offered until the install has answered.
   test("offers nothing before the install answers", () => {
-    expect(isFeatureOffered("chat-forms", undefined)).toBe(false);
+    expect(isFeatureOffered("hermes", undefined)).toBe(false);
+    expect(offeredFeatures("experimental", undefined)).toEqual([]);
   });
 
-  // TEST_SCENARIO: a feature the install pins on or off is hidden; an experimental or omitted one is offered.
+  // TEST_SCENARIO: a feature the install pins on or off is hidden; one left to each user, or omitted, is offered.
   test("hides a feature the install pins", () => {
-    const install = (mode?: "off" | "experimental" | "on") => ({
-      features: mode ? { "chat-forms": mode } : {},
+    const install = (mode?: "off" | "user" | "on") => ({
+      features: mode ? { hermes: mode } : {},
     });
-    expect(isFeatureOffered("chat-forms", install())).toBe(true);
-    expect(isFeatureOffered("chat-forms", install("experimental"))).toBe(true);
-    expect(isFeatureOffered("chat-forms", install("on"))).toBe(false);
-    expect(isFeatureOffered("chat-forms", install("off"))).toBe(false);
+    expect(isFeatureOffered("hermes", install())).toBe(true);
+    expect(isFeatureOffered("hermes", install("user"))).toBe(true);
+    expect(isFeatureOffered("hermes", install("on"))).toBe(false);
+    expect(isFeatureOffered("hermes", install("off"))).toBe(false);
+  });
+
+  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch. An install that leaves the experimental feature to each person offers it.
+  test("splits the switches by level", () => {
+    const install = {
+      features: {
+        "slack-owner-requests": "off",
+        environments: "user",
+        hermes: "user",
+      },
+    } as const;
+    expect(offeredFeatures("experimental", install)).toEqual([]);
+    expect(offeredFeatures("internal", install)).toContain("environments");
+    expect(offeredFeatures("internal", install)).toContain("hermes");
+    expect(
+      offeredFeatures("experimental", {
+        features: { "slack-owner-requests": "user" },
+      }),
+    ).toEqual(["slack-owner-requests"]);
   });
 });

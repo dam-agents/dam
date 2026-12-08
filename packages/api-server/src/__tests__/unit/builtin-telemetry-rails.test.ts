@@ -11,6 +11,7 @@ const RAILS: Record<string, { name: string; value: string }[]> = {
 const builtin = createBuiltinContributions({
   harnessServerUrl: "http://harness:4001",
   telemetryEnv: (harness) => RAILS[harness] ?? [],
+  platformWebSearch: false,
 });
 
 const envOf = (harnesses: string[]) =>

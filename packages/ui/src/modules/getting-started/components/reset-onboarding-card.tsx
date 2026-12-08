@@ -11,23 +11,20 @@ import { trpc } from "../../../trpc.js";
 import { agentsKeys } from "../../agents/api/queries.js";
 import {
   forgetAssistantUsed,
-  useAssistantOn,
   useAssistantState,
 } from "../../assistants/api/assistant-state.js";
 import { runResetOnboarding } from "../lib/reset-onboarding.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The one onboarding reset, the card at the bottom of
- * Settings › Experimental features: it asks first, and on confirm it restarts the
- * Get started checklist and, for a person the assistant is on for, gives them a
- * first open in it — then releases the one-time landing and goes to the entry
- * route, so the same first-open logic a new person meets decides on fresh answers
- * rather than on the ones the cache held before the reset. A person the assistant
- * is off for keeps where they are: only the checklist and its avatars start over.
+ * Settings › Internal features: it asks first, and on confirm it restarts the
+ * Get started checklist and gives the person a first open in their assistant —
+ * then releases the one-time landing and goes to the entry route, so the same
+ * first-open logic a new person meets decides on fresh answers rather than on
+ * the ones the cache held before the reset.
  */
 export function ResetOnboardingCard() {
   const showConfirm = useStore((s) => s.showConfirm);
-  const onboard = useAssistantOn();
   const reset = useMutation(trpc.assistants.resetOnboarding.mutationOptions());
   const state = useAssistantState();
 
@@ -45,7 +42,6 @@ export function ResetOnboardingCard() {
           onClick={() =>
             void runResetOnboarding({
               confirm: showConfirm,
-              onboard,
               reset: () => reset.mutateAsync(),
               refresh: () =>
                 Promise.all([

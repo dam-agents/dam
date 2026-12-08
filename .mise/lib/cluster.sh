@@ -213,8 +213,8 @@ traefik_values_timeout() {
 # before, so an install made under the old scheme is rewritten rather than listed
 # twice — twice would claim two ports and make two Service ports of one name.
 # The entrypoint also turns off Traefik's readTimeout, which defaults to 60 s for
-# a whole request including its body: a 5 GiB transfer, and `dam import` through
-# the same entrypoint, would otherwise be cut off mid-body.
+# a whole request including its body: `dam import` through that entrypoint would
+# otherwise be cut off mid-body.
 traefik_values_set() {
   local out
   out="$(ENTRY="$(traefik_entrypoint_name "$2")" LEGACY="platform${2:+-$2}" PORT="$3" yq -r '
@@ -354,7 +354,29 @@ node_sh() {
     lima) limactl shell "$LIMA_INSTANCE" sudo "$@" ;;
   esac
 }
-export -f node_sh as_root
+# node_copy_in <local_file> <remote_path>: copies <local_file> onto a remote
+# node (lima or environment) at <remote_path>. Not for host, where the file is
+# already local.
+node_copy_in() {
+  local src=$1 dst=$2
+  case "$CLUSTER_TARGET" in
+    environment) node_sh sh -c 'cat > "$1"' _ "$dst" < "$src" ;;
+    lima) limactl copy "$src" "$LIMA_INSTANCE:$dst" ;;
+    *) echo "FATAL: node_copy_in is only for remote targets (got '$CLUSTER_TARGET')" >&2; return 1 ;;
+  esac
+}
+# node_mktemp_dir <prefix>: creates a 0700 per-invocation temp directory under
+# /var/tmp on a remote node, owned by the writer identity (the guest login user
+# on lima so limactl copy can write to it; root on environment).
+node_mktemp_dir() {
+  local prefix=$1
+  case "$CLUSTER_TARGET" in
+    environment) node_sh mktemp -d "/var/tmp/${prefix}.XXXXXX" ;;
+    lima) limactl shell "$LIMA_INSTANCE" mktemp -d "/var/tmp/${prefix}.XXXXXX" ;;
+    *) echo "FATAL: node_mktemp_dir is only for remote targets (got '$CLUSTER_TARGET')" >&2; return 1 ;;
+  esac
+}
+export -f node_sh node_copy_in node_mktemp_dir as_root
 
 # The supervisor k3s runs under: OpenRC where the host installed its service
 # (k3s's own installer prefers it when openrc-run exists), systemd where it is
@@ -433,9 +455,9 @@ node_kubelet_root_write() {
 }
 
 # node_dir_roots <values file>... -- <helm flag>...: the node directories an
-# install's values hand the VM runners (image cache, its legacy path, runner
-# releases), one per line: the values files merged in order, and a --set or
-# --set-string of one of those keys over them, as helm takes them.
+# install's values hand the VM runners (image cache, runner releases), one per
+# line: the values files merged in order, and a --set or --set-string of one of
+# those keys over them, as helm takes them.
 node_dir_roots() {
   local files=() flag key value
   local -A dirs=()
@@ -444,7 +466,6 @@ node_dir_roots() {
   while IFS='=' read -r key value; do dirs[$key]="$value"; done < <(
     yq eval-all '. as $l ireduce ({}; . * $l) | .virtualization as $v | [
         "imageCache.hostPath=" + ($v.imageCache.hostPath // ""),
-        "imageCache.legacyPath=" + ($v.imageCache.legacyPath // ""),
         "runner.releaseHostPath=" + ($v.runner.releaseHostPath // "")] | .[]' "${files[@]}")
   for flag in "$@"; do
     flag="${flag#--set=}"; flag="${flag#--set-string=}"
@@ -653,9 +674,70 @@ e2e_endpoint() {
 env_e2e_forward_close() { :; }
 
 # What ztunnel logs for an expired mesh cert: its own SVID's, or a waypoint's
-# (it logs the failed HBONE handshake). The ztunnel-cert-watchdog CronJob in
-# cluster:install runs in the cluster and has its own copy; keep the two in sync.
+# (it logs the failed HBONE handshake).
 MESH_CERT_EXPIRED='certificate expired|AlertReceived\(CertificateExpired\)'
+# Label istiod stamps on deployments it synthesises from istio-waypoint Gateways.
+MESH_WAYPOINT_LABEL='gateway.istio.io/managed=istio.io-mesh-controller'
+
+# POSIX sh body shared by cluster:fix-certs and the in-cluster
+# ztunnel-cert-watchdog CronJob: rolls ds/ztunnel, every istiod-synthesised
+# waypoint deployment, and any extra <ns>/<kind>/<name> targets passed as args.
+# Expects MESH_WAYPOINT_LABEL and optional NO_MESH / LOG_PREFIX in the env.
+# shellcheck disable=SC2016 # expanded by the POSIX sh that executes this body
+MESH_CERT_ROLL_SH='TARGETS=""
+if [ "${NO_MESH:-0}" != 1 ]; then
+  WAYPOINTS=$(kubectl get deploy -A -l "$MESH_WAYPOINT_LABEL" \
+    -o jsonpath='\''{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'\'')
+  TARGETS="istio-system/ds/ztunnel"
+  for wp in $WAYPOINTS; do
+    TARGETS="$TARGETS ${wp%%/*}/deploy/${wp##*/}"
+  done
+fi
+for extra in "$@"; do
+  TARGETS="$TARGETS $extra"
+done
+for target in $TARGETS; do
+  ns="${target%%/*}"; res="${target#*/}"
+  echo "${LOG_PREFIX:-}Rolling $res (ns $ns)..."
+  kubectl -n "$ns" rollout restart "$res"
+done
+for target in $TARGETS; do
+  ns="${target%%/*}"; res="${target#*/}"
+  kubectl -n "$ns" rollout status "$res" --timeout=120s
+done'
+
+# apply_ztunnel_cert_watchdog: applies the RBAC + CronJob manifest from
+# .mise/lib/ztunnel-cert-watchdog.yaml with MESH_CERT_EXPIRED,
+# MESH_WAYPOINT_LABEL, and the shared rollout body injected from this file.
+apply_ztunnel_cert_watchdog() {
+  local script
+  script="$(printf '%s\n' \
+    'set -eu' \
+    'TRIGGERED=0' \
+    'for pod in $(kubectl -n istio-system get pods -l app=ztunnel -o name); do' \
+    '  if kubectl -n istio-system logs --since=15m "$pod" 2>/dev/null | grep -qiE "$MESH_CERT_EXPIRED"; then' \
+    '    echo "watchdog: $pod reported expired SVID — rolling ztunnel + waypoints"' \
+    '    TRIGGERED=1' \
+    '    break' \
+    '  fi' \
+    'done' \
+    'if [ "$TRIGGERED" = 1 ]; then' \
+    '  LOG_PREFIX="watchdog: "' \
+    "$MESH_CERT_ROLL_SH" \
+    'else' \
+    '  echo "watchdog: mesh SVIDs healthy"' \
+    'fi')"
+  MESH_CERT_EXPIRED="$MESH_CERT_EXPIRED" \
+    MESH_WAYPOINT_LABEL="$MESH_WAYPOINT_LABEL" \
+    WATCHDOG_SCRIPT="$script" \
+    yq '(select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.containers[0]) |= (
+      .env = [
+        {"name": "MESH_CERT_EXPIRED", "value": strenv(MESH_CERT_EXPIRED)},
+        {"name": "MESH_WAYPOINT_LABEL", "value": strenv(MESH_WAYPOINT_LABEL)}
+      ] |
+      .command = ["sh", "-c", strenv(WATCHDOG_SCRIPT)]
+    )' "$(dirname "${BASH_SOURCE[0]}")/ztunnel-cert-watchdog.yaml" | kubectl apply -f -
+}
 
 # prune_dangling_images: drops the node's `<none>:<none>` images, the old
 # `:latest` SHAs that lost their tag to a freshly imported one (issue #244).

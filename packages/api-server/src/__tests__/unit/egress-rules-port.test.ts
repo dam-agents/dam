@@ -70,7 +70,6 @@ function fakeRepo(
     updateTakeOwnership: async () => null,
     listForAgent: async (agentId) =>
       rows.filter((r) => r.agentId === agentId && r.status === "active"),
-    reassignActiveSource: async () => {},
     revokePresetRowsForAgent: async () => {},
     getPresetForAgent: async () => "none",
     listDistinctAgentIds: async () => [],

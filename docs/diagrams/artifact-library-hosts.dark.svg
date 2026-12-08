@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 714 397" width="714" height="397" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Who reaches an artifact, and on which origin</title><desc id="d">An agent publishes with its platform tools and the owner works in the app; both reach the api-server's library, which keeps metadata in Postgres and bytes in the object store. A visitor with a share link opens a share page on the share host, which signs restricted visitors in; the artifact itself runs in a frame served from the content host, an origin with no cookie and no sign-in. Neither by-link host shares anything with the app origin.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="714" height="397" rx="14" fill="#0d0d0d"/>
+<rect x="270" y="24" width="206" height="178" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="282" y="16" width="167.56" height="16" fill="#0d0d0d"/>
+<text x="289" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">APP AND AGENT TOOLS</text>
+<rect x="270" y="214" width="420" height="115" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="282" y="206" width="230.54" height="16" fill="#0d0d0d"/>
+<text x="289" y="217.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">BY-LINK HOSTS · NO APP COOKIE</text>
+<path d="M192 77 L286 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="231" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">MCP tools</text>
+<path d="M192 157 L286 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="231" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">app</text>
+<path d="M460 77 L524 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="500" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">bytes</text>
+<path d="M460 157 L524 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="500" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">rows</text>
+<path d="M192 275.5 L286 275.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="231" y="267.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">share link</text>
+<path d="M460 275.5 L524 275.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="492" y="267.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">frames</text>
+<rect x="24" y="48" width="168" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="40" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Agent</text>
+<text x="40" y="92" font-size="12" fill="#b5b4aa">Publishes with its tools</text>
+<rect x="24" y="128" width="168" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="40" y="153" font-size="14.5" font-weight="600" fill="#f0efec">Owner</text>
+<text x="40" y="172" font-size="12" fill="#b5b4aa">In the app</text>
+<rect x="286" y="48" width="174" height="138" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="302" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Artifact library</text>
+<text x="302" y="92" font-size="12" fill="#b5b4aa">In the api-server:</text>
+<text x="302" y="109" font-size="12" fill="#b5b4aa">versions, sharing,</text>
+<text x="302" y="126" font-size="12" fill="#b5b4aa">host gate</text>
+<rect x="524" y="48" width="150" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="540" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Object store</text>
+<text x="540" y="92" font-size="12" fill="#b5b4aa">Content bytes</text>
+<rect x="524" y="128" width="150" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="540" y="153" font-size="14.5" font-weight="600" fill="#f0efec">Postgres</text>
+<text x="540" y="172" font-size="12" fill="#b5b4aa">Metadata, viewers</text>
+<rect x="24" y="238" width="168" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="40" y="263" font-size="14.5" font-weight="600" fill="#f0efec">Visitor</text>
+<text x="40" y="282" font-size="12" fill="#b5b4aa">Holds the link</text>
+<rect x="286" y="238" width="174" height="75" rx="10" fill="#192d25" stroke="#199e70" stroke-width="1.25"/>
+<text x="302" y="263" font-size="14.5" font-weight="600" fill="#f0efec">Share host</text>
+<text x="302" y="282" font-size="12" fill="#b5b4aa">Share page,</text>
+<text x="302" y="299" font-size="12" fill="#b5b4aa">share sign-in</text>
+<rect x="524" y="238" width="150" height="75" rx="10" fill="#192d25" stroke="#199e70" stroke-width="1.25"/>
+<text x="540" y="263" font-size="14.5" font-weight="600" fill="#f0efec">Content host</text>
+<text x="540" y="282" font-size="12" fill="#b5b4aa">The framed artifact,</text>
+<text x="540" y="299" font-size="12" fill="#b5b4aa">no sign-in</text>
+<path d="M24 353 H690" stroke="#484843"/>
+<rect x="24" y="367" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="376" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="166.76" y="367" width="9" height="9" rx="2" fill="#199e70"/>
+<text x="182.76" y="376" font-size="11.5" fill="#b5b4aa">By-link origins</text>
+<rect x="290.92" y="367" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="306.92" y="376" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

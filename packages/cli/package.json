@@ -1,7 +1,7 @@
 {
   "name": "@dam-agents/cli",
   "author": "IBM Corp.",
-  "version": "0.3.2",
+  "version": "0.3.7",
   "type": "module",
   "license": "Apache-2.0",
   "homepage": "https://github.com/dam-agents/dam/tree/main/packages/cli#readme",
@@ -25,11 +25,10 @@
     "README.md"
   ],
   "devDependencies": {
-    "@agentclientprotocol/sdk": "^2.4.0",
-    "@clack/prompts": "1.8.1",
+    "@clack/prompts": "1.9.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@trpc/client": "^11.25.2",
-    "@trpc/server": "^11.25.2",
+    "@trpc/client": "^11.31.0",
+    "@trpc/server": "^11.31.0",
     "@types/node": "^26.6.6",
     "@types/ws": "^8.18.2",
     "agent-runtime-api": "workspace:*",
@@ -40,11 +39,11 @@
     "https-proxy-agent": "^9.1.0",
     "open": "^11.0.4",
     "smol-toml": "^1.9.1",
-    "tar-stream": "^3.2.2",
+    "tar-stream": "^3.3.0",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.0",
-    "ws": "^8.22.2",
+    "vitest": "^5.1.1",
+    "ws": "^8.23.0",
     "zod": "^4.6.7"
   }
 }

@@ -4,22 +4,33 @@ import { rewriteAuthError } from "../../domain/mappers.js";
 import { tailStart } from "../../domain/replay-tail.js";
 import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
+import { continuesRun } from "../../domain/replay-merge.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
 
 interface LogEntry {
   seq: number;
   line: string;
   bytes: number;
   binary: boolean;
+  filePos?: number;
 }
 
 interface SessionLog {
   generation: string;
+  fileEpoch: string | null;
   entries: LogEntry[];
   nextSeq: number;
   totalBytes: number;
   truncated: boolean;
+  before: string | null;
   metadata: CachedMetadata;
+  persist: "all" | "live";
+  replayPositions: readonly { position: number; line: string }[];
+  replayAt: number;
+  spilled: boolean;
 }
+
+export type FillSource = "file" | "whole";
 
 export type CachedMetadata =
   { cached: true; value: unknown; synthetic: boolean } | { cached: false };
@@ -56,14 +67,37 @@ export interface SessionTranscript {
     opts?: { replayFor?: string },
   ): PageReplay;
   advanceToTail(channel: ClientChannel, sessionId: string): void;
+  continuesBefore(sessionId: string, before: string): void;
+  historyStart(sessionId: string): string | null;
+  historyBefore(sessionId: string, cursor: string): string | null;
+  historyCursor(sessionId: string, before: string): string | null;
+  replayLines(
+    channel: ClientChannel,
+    lines: readonly string[],
+    opts?: { replayFor?: string },
+  ): void;
   cacheMetadata(
     sessionId: string,
     result: unknown,
     opts?: { synthetic?: boolean },
   ): void;
   metadataOf(sessionId: string): CachedMetadata;
-  lines(sessionId: string): { frames: string[]; truncated: boolean };
+  lines(sessionId: string): {
+    frames: string[];
+    truncated: boolean;
+    partial: boolean;
+  };
+  settle(sessionId: string): Promise<void> | null;
+  servedFromFile(sessionId: string): boolean;
+  fillSource(
+    sessionId: string,
+    source: FillSource,
+    positions?: readonly { position: number; line: string }[],
+    older?: boolean,
+    epoch?: string,
+  ): void;
   forget(sessionId: string): void;
+  discard(sessionId: string): void;
   sessionCount(): number;
   dropChannel(channel: ClientChannel): void;
   clear(): void;
@@ -73,10 +107,20 @@ export interface SessionTranscriptDeps {
   logBytesCap: number;
   replayTailEvents: number;
   engagedChannelsFor: (sessionId: string) => Iterable<ClientChannel>;
+  files?: ReplayLogs;
 }
 
 function encodePageCursor(generation: string, seq: number): string {
   return Buffer.from(`${generation}:${seq}`, "utf8").toString("base64url");
+}
+
+const HISTORY_MARK = ":history:";
+export const FILE_CURSOR = "file:";
+
+function encodeHistoryCursor(generation: string, before: string): string {
+  return Buffer.from(`${generation}${HISTORY_MARK}${before}`, "utf8").toString(
+    "base64url",
+  );
 }
 
 function decodePageCursor(
@@ -152,19 +196,39 @@ function withPlatformMeta(
  * range is still in the log — so the caller can put that on the load
  * response. A viewer that does not opt in replays everything the
  * log holds, clipped only by eviction. replayPage serves older ranges on
- * demand without moving any cursor; the cursor embeds the log generation, so
- * a cursor minted before this log was (re)built is refused rather than
- * silently paging from a renumbered position. When a replay carries a
+ * demand without moving any cursor. A cursor that names an entry the replay
+ * log holds names its position in that file under the file's epoch, so it
+ * still pages after the log is forgotten and filled again from the same file,
+ * as an idle session is within seconds; any other cursor embeds the log
+ * generation. Either way, a cursor minted before its file or its log was
+ * (re)built is refused rather than silently paging from a renumbered
+ * position. A log filled from the newest
+ * part of the harness's own history continues before its first entry in
+ * that history: the cut that reaches the log's start carries a history
+ * cursor instead, which the caller pages from the history provider, until an
+ * eviction drops the log's start and with it the continuity. When a replay carries a
  * replayFor token, every replayed frame is stamped with it, letting the
  * requesting client tell its replay apart from live fan-out on the same
  * connection. Every live entry is stamped with the wall-clock time it was
  * appended; a replayed entry keeps whatever time its source supplied and is
- * never given one here.
+ * never given one here. With a files store, every logged line, its inline bytes
+ * included, also goes to the session's replay log, which starts over
+ * under the log's generation whenever the log is (re)built, since a fill
+ * replays the whole history again.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
 ): SessionTranscript {
   const sessionLogs = new Map<string, SessionLog>();
+  const pendingSources = new Map<
+    string,
+    {
+      source: FillSource;
+      positions: readonly { position: number; line: string }[];
+      older: boolean;
+      epoch?: string;
+    }
+  >();
   const channelCursors = new Map<ClientChannel, Map<string, number>>();
 
   function getOrCreateLog(sessionId: string): SessionLog {
@@ -172,27 +236,67 @@ export function createSessionTranscript(
     if (!log) {
       log = {
         generation: randomUUID(),
+        fileEpoch: null,
         entries: [],
         nextSeq: 1,
         totalBytes: 0,
         truncated: false,
+        before: null,
         metadata: { cached: false },
+        persist: "all",
+        replayPositions: [],
+        replayAt: 0,
+        spilled: false,
       };
       sessionLogs.set(sessionId, log);
+      const pending = pendingSources.get(sessionId);
+      pendingSources.delete(sessionId);
+      const source = pending?.source;
+      if (source === "file") {
+        log.replayPositions = pending!.positions;
+        log.spilled = pending!.older;
+      }
+      if (source === "file") {
+        log.persist = "live";
+        log.fileEpoch = pending!.epoch ?? null;
+        deps.files?.resume(sessionId, pending!.epoch);
+      } else if (deps.files) {
+        log.fileEpoch = log.generation;
+        deps.files.start(sessionId, log.generation);
+      }
     }
     return log;
   }
 
-  function appendToLog(sessionId: string, line: string): number {
+  function appendToLog(
+    sessionId: string,
+    line: string,
+    replayed = false,
+  ): number {
     const log = getOrCreateLog(sessionId);
     const bytes = line.length;
     const seq = log.nextSeq++;
-    log.entries.push({
+    const entry: LogEntry = {
       seq,
       line,
       bytes,
       binary: INLINE_BINARY_RE.test(line),
-    });
+    };
+    if (replayed && log.persist === "live") {
+      const next = log.replayPositions[log.replayAt++];
+      if (next?.line === line) entry.filePos = next.position;
+      else log.replayPositions = [];
+    } else {
+      deps.files?.append(
+        sessionId,
+        line,
+        (position) => {
+          entry.filePos = position;
+        },
+        replayed,
+      );
+    }
+    log.entries.push(entry);
     log.totalBytes += bytes;
     while (log.totalBytes > deps.logBytesCap) {
       const heavy = log.entries.find((entry) => entry.binary);
@@ -204,11 +308,63 @@ export function createSessionTranscript(
         continue;
       }
       if (log.entries.length <= 1) break;
-      const evicted = log.entries.shift()!;
+      let evicted = log.entries.shift()!;
       log.totalBytes -= evicted.bytes;
-      log.truncated = true;
+      while (
+        log.entries.length > 1 &&
+        continuesRun(evicted.line, log.entries[0]!.line)
+      ) {
+        evicted = log.entries.shift()!;
+        log.totalBytes -= evicted.bytes;
+      }
+      if (
+        !log.truncated &&
+        (log.before === null || log.before.startsWith(FILE_CURSOR))
+      ) {
+        log.spilled = true;
+        log.before = null;
+      } else {
+        log.truncated = true;
+        log.before = null;
+        log.spilled = false;
+      }
     }
     return seq;
+  }
+
+  function floorOf(sessionId: string, log: SessionLog): string | null {
+    if (log.before !== null) return log.before;
+    if (!log.spilled || deps.files?.isWritable(sessionId) !== true) return null;
+    const position = log.entries[0]?.filePos;
+    return position === undefined ? null : `${FILE_CURSOR}${position}`;
+  }
+
+  function cursorBefore(log: SessionLog, before: string): string {
+    return encodeHistoryCursor(
+      before.startsWith(FILE_CURSOR) && log.fileEpoch !== null
+        ? log.fileEpoch
+        : log.generation,
+      before,
+    );
+  }
+
+  function pageCursor(
+    sessionId: string,
+    log: SessionLog,
+    first: LogEntry,
+  ): string {
+    return first.filePos !== undefined &&
+      log.fileEpoch !== null &&
+      deps.files?.isWritable(sessionId) === true
+      ? encodeHistoryCursor(log.fileEpoch, `${FILE_CURSOR}${first.filePos}`)
+      : encodePageCursor(log.generation, first.seq);
+  }
+
+  function olderThanLog(sessionId: string, log: SessionLog): ReplayClip {
+    const floor = floorOf(sessionId, log);
+    return floor === null
+      ? { clipped: log.truncated || log.spilled }
+      : { clipped: true, older: cursorBefore(log, floor) };
   }
 
   function cursorFor(channel: ClientChannel, sessionId: string): number {
@@ -233,8 +389,9 @@ export function createSessionTranscript(
     sessionId: string,
     line: string,
     shouldSend: (channel: ClientChannel) => boolean,
+    replayed = false,
   ): void {
-    const seq = appendToLog(sessionId, line);
+    const seq = appendToLog(sessionId, line, replayed);
     const out = rewriteAuthError(line);
     for (const channel of deps.engagedChannelsFor(sessionId)) {
       if (!channel.isOpen()) continue;
@@ -265,7 +422,12 @@ export function createSessionTranscript(
     },
 
     appendReplay(sessionId, line) {
-      fanOut(sessionId, line, () => false);
+      fanOut(sessionId, line, () => false, true);
+    },
+
+    fillSource(sessionId, source, positions = [], older = false, epoch) {
+      if (!sessionLogs.has(sessionId))
+        pendingSources.set(sessionId, { source, positions, older, epoch });
     },
 
     catchUp(channel, sessionId, opts) {
@@ -294,10 +456,10 @@ export function createSessionTranscript(
       if (capped) {
         return {
           clipped: true,
-          older: encodePageCursor(log.generation, pending[0]!.seq),
+          older: pageCursor(sessionId, log, pending[0]!),
         };
       }
-      return { clipped: log.truncated };
+      return olderThanLog(sessionId, log);
     },
 
     replayPage(channel, sessionId, cursor, opts) {
@@ -310,7 +472,7 @@ export function createSessionTranscript(
       const page = older.slice(tailStart(older, deps.replayTailEvents));
       const first = page[0];
       if (first === undefined)
-        return { ok: true, clip: { clipped: log.truncated } };
+        return { ok: true, clip: olderThanLog(sessionId, log) };
       for (const entry of page) {
         if (!channel.isOpen()) break;
         channel.send(
@@ -324,11 +486,52 @@ export function createSessionTranscript(
           ok: true,
           clip: {
             clipped: true,
-            older: encodePageCursor(log.generation, first.seq),
+            older: pageCursor(sessionId, log, first),
           },
         };
       }
-      return { ok: true, clip: { clipped: log.truncated } };
+      return { ok: true, clip: olderThanLog(sessionId, log) };
+    },
+
+    continuesBefore(sessionId, before) {
+      const log = sessionLogs.get(sessionId);
+      if (log && !log.truncated) log.before = before;
+    },
+
+    historyStart(sessionId) {
+      const log = sessionLogs.get(sessionId);
+      return log ? floorOf(sessionId, log) : null;
+    },
+
+    historyBefore(sessionId, cursor) {
+      const log = sessionLogs.get(sessionId);
+      if (!log) return null;
+      const text = Buffer.from(cursor, "base64url").toString("utf8");
+      const prefix = `${log.generation}${HISTORY_MARK}`;
+      if (text.startsWith(prefix) && text.length > prefix.length)
+        return text.slice(prefix.length);
+      const inFile = `${log.fileEpoch ?? ""}${HISTORY_MARK}${FILE_CURSOR}`;
+      return log.fileEpoch !== null &&
+        text.startsWith(inFile) &&
+        text.length > inFile.length
+        ? text.slice(inFile.length - FILE_CURSOR.length)
+        : null;
+    },
+
+    historyCursor(sessionId, before) {
+      const log = sessionLogs.get(sessionId);
+      return log ? cursorBefore(log, before) : null;
+    },
+
+    replayLines(channel, lines, opts) {
+      for (const line of lines) {
+        if (!channel.isOpen()) break;
+        channel.send(
+          withPlatformMeta(rewriteAuthError(line), {
+            replayFor: opts?.replayFor,
+          }),
+        );
+      }
     },
 
     advanceToTail(channel, sessionId) {
@@ -348,10 +551,11 @@ export function createSessionTranscript(
 
     lines(sessionId) {
       const log = sessionLogs.get(sessionId);
-      if (!log) return { frames: [], truncated: false };
+      if (!log) return { frames: [], truncated: false, partial: false };
       return {
         frames: log.entries.map((entry) => entry.line),
         truncated: log.truncated,
+        partial: log.before !== null || log.spilled,
       };
     },
 
@@ -359,9 +563,29 @@ export function createSessionTranscript(
       return sessionLogs.get(sessionId)?.metadata ?? { cached: false };
     },
 
+    servedFromFile(sessionId) {
+      return sessionLogs.get(sessionId)?.persist === "live";
+    },
+
+    settle(sessionId) {
+      if (!deps.files?.isWritable(sessionId)) return null;
+      const written = deps.files.flush(sessionId);
+      void deps.files.flush(sessionId, { sync: true });
+      return written;
+    },
+
     forget(sessionId) {
       sessionLogs.delete(sessionId);
+      pendingSources.delete(sessionId);
       for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+      void deps.files?.close(sessionId);
+    },
+
+    discard(sessionId) {
+      sessionLogs.delete(sessionId);
+      pendingSources.delete(sessionId);
+      for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+      void deps.files?.remove(sessionId);
     },
 
     dropChannel(channel) {
@@ -374,7 +598,9 @@ export function createSessionTranscript(
 
     clear() {
       sessionLogs.clear();
+      pendingSources.clear();
       channelCursors.clear();
+      void deps.files?.closeAll();
     },
   };
 }

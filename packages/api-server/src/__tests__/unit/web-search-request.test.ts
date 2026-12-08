@@ -1,7 +1,7 @@
-// TEST_OVERVIEW: how the gate reads a model call's body for web search control. A call that declares a native web search tool, anywhere a `tools` list sits, is a search; Claude Code's own search request names its query, and any other search leaves the query to the model. A body that is not one strict JSON document with unique keys is unreadable, because a provider might read in it a tool this reader did not. The path is read the way a provider routes it, so a spelling trick cannot move a Messages call out of the check.
+// TEST_OVERVIEW: how the gate reads a model call's body for web search control. A call that declares a native web search tool, anywhere a `tools` list sits, is a search; Claude Code's own search request names its query, and any other search leaves the query to the model. A call that asks the provider for a search in another shape, the Responses API's hosted tool or the Chat Completions search options, is a provider search. A body that is not one strict JSON document with unique keys is unreadable, because a provider might read in it a tool this reader did not. The path is read the way a provider routes it, so a spelling trick cannot move a Messages call out of the check.
 import { describe, expect, it } from "vitest";
 import {
-  messagesEndpointOf,
+  modelEndpointOf,
   readWebSearchRequest,
   shownQuery,
 } from "../../modules/approvals/domain/web-search-request.js";
@@ -58,7 +58,7 @@ describe("reading a model call for web search", () => {
     });
   });
 
-  // TEST_SCENARIO: a body that names web search only in text, or declares Responses' hosted search, or a custom tool called web_search, declares no native web search tool.
+  // TEST_SCENARIO: a body that names web search only in text, or declares a custom tool called web_search, declares no web search. Neither does a conversation whose history holds a tool call with a provider search tool in its input: the provider reads its search tools only at the top of the body, and such a history would otherwise be refused on every later turn.
   it("reads no search where none is declared", () => {
     for (const body of [
       JSON.stringify({
@@ -70,14 +70,72 @@ describe("reading a model call for web search", () => {
         ],
         tools: [{ name: "WebSearch", input_schema: {} }],
       }),
-      JSON.stringify({ input: "x", tools: [{ type: "web_search_preview" }] }),
-      JSON.stringify({ tools: [{ type: "web_search" }] }),
       JSON.stringify({
         tools: [{ name: "web_search_20250305", type: "custom" }],
+      }),
+      JSON.stringify({
+        tools: [{ type: "function", name: "web_search", parameters: {} }],
+      }),
+      JSON.stringify({
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "search",
+              parameters: { properties: { web_search_options: {} } },
+            },
+          },
+        ],
+      }),
+      JSON.stringify({ messages: [], web_search_options: null }),
+      JSON.stringify({
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                name: "call_model",
+                input: {
+                  tools: [{ type: "web_search_preview" }],
+                  web_search_options: {},
+                },
+              },
+            ],
+          },
+        ],
       }),
       "",
     ])
       expect(readWebSearchRequest(body)).toEqual({ kind: "none" });
+  });
+
+  // TEST_SCENARIO: the Responses API's hosted search tool, in each of its spellings, and the Chat Completions search options at the top of the body ask the provider for a search that runs inside its reply. Codex declares the first in every model call. Each reads as a provider search, also beside a dated Messages tool, and also when escapes spell it.
+  it("reads a provider search in the Responses and Chat Completions shapes", () => {
+    for (const body of [
+      JSON.stringify({
+        input: "x",
+        tools: [{ type: "web_search", external_web_access: false }],
+      }),
+      JSON.stringify({ input: "x", tools: [{ type: "web_search_preview" }] }),
+      JSON.stringify({
+        input: "x",
+        tools: [{ type: "web_search_preview_2025_03_11" }],
+      }),
+      JSON.stringify({
+        input: "x",
+        tools: [{ type: "web_search_2025_08_26" }],
+      }),
+      JSON.stringify({ messages: [], web_search_options: {} }),
+      JSON.stringify({
+        messages: [],
+        web_search_options: { search_context_size: "low" },
+      }),
+      JSON.stringify({ tools: [SEARCH_TOOL, { type: "web_search" }] }),
+      '{"t\\u006fols":[{"type":"web\\u005fsearch"}]}',
+      '{"web\\u005fsearch_options":{}}',
+    ])
+      expect(readWebSearchRequest(body)).toEqual({ kind: "provider-search" });
   });
 
   // TEST_SCENARIO: escapes spell the same key and type as plain letters, so an escaped tool is still found.
@@ -143,14 +201,23 @@ describe("the Messages endpoint of a path", () => {
       "/V1/MESSAGES",
       "//v1//messages/",
     ])
-      expect(messagesEndpointOf(path), path).toBe("messages");
+      expect(modelEndpointOf(path), path).toBe("messages");
   });
 
   // TEST_SCENARIO: token counting runs no tool, batches run their requests later, and a path that does not decode is read as a Messages path so it refuses rather than passes.
   it("tells the other endpoints apart", () => {
-    expect(messagesEndpointOf("/v1/messages/count_tokens")).toBe("count");
-    expect(messagesEndpointOf("/v1/messages/batches")).toBe("other");
-    expect(messagesEndpointOf("/v1/chat/completions")).toBe("none");
-    expect(messagesEndpointOf("/v1/%E0%A4%A")).toBe("messages");
+    expect(modelEndpointOf("/v1/messages/count_tokens")).toBe("count");
+    expect(modelEndpointOf("/v1/messages/batches")).toBe("other");
+    expect(modelEndpointOf("/v1/files")).toBe("none");
+    expect(modelEndpointOf("/v1/batches/b1/cancel")).toBe("none");
+    for (const path of [
+      "/v1/chat/completions",
+      "/v1/responses",
+      "/v1/responses/compact",
+      "/openai/v1//Respons%65s/?api-version=1",
+    ])
+      expect(modelEndpointOf(path), path).toBe("responses-or-chat");
+    expect(modelEndpointOf("/v1/batches")).toBe("file-batch");
+    expect(modelEndpointOf("/v1/%E0%A4%A")).toBe("messages");
   });
 });

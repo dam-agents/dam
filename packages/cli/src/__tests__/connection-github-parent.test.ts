@@ -1,8 +1,9 @@
-// TEST_OVERVIEW: A GitHub sign-in or GitHub App installation holds the credential, and agents are granted only the connections made from it. `dam connection connect --from <sign-in or installation>` makes another connection next to those it has, with a scope or an explicit --full-access, and takes a free name by default. `dam connection connect github-app` passes the scope or `fullAccess: true` in its create input and reports the connection made with the installation, or the installation alone. A name that a sign-in and a connection share means the connection; the sign-in is reached by its id. `grant` refuses a sign-in or installation and names its connections, `reauth` of a connection signs in again for its sign-in, and `update` of a connection points at the installation that holds its key.
+// TEST_OVERVIEW: A GitHub sign-in or GitHub App installation holds the credential and is connected whole. `dam connection connect github-app` creates the installation, shows what it reaches and how an agent gets it; an agent that asks for one names the repositories and permissions it asks for, which ride to the secret-entry page, and the command says whether that agent was given the installation. `grant` gives an account with everything it reaches and prints what the agent now reaches, so a grant that changes nothing for an agent with a scope is not read as full access. A name that a sign-in and a connection an earlier release made from it share means that connection; the sign-in is reached by its id. `reauth` of such a connection signs in again for its sign-in, and `update` points at the installation that holds its key.
 import { describe, expect, it, vi } from "vitest";
 import type {
   ConnectionTemplateView,
   GitHubAppInstallationProbe,
+  GrantScope,
 } from "api-server-api";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildConnectCommand } from "../modules/connection/commands/connect.js";
@@ -13,11 +14,11 @@ import {
   resolveConnectionRef,
   unresolvedConnectionRef,
 } from "../modules/connection/domain/connection-ref.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   app,
   captureOutput,
+  type ConnectionStubs,
   deps,
   docsChild,
   FULL_SIGN_IN,
@@ -25,10 +26,8 @@ import {
   installation,
   ok,
   output,
-  probe,
   run,
   signIn,
-  slack,
 } from "./connection-commands.js";
 
 captureOutput();
@@ -66,165 +65,6 @@ describe("connection refs", () => {
   });
 });
 
-describe("dam connection connect --from", () => {
-  const connect = (svc: Partial<ConnectionService>) =>
-    buildConnectCommand(
-      deps({
-        list: async () => ok([signIn, fullChild, installation, app, slack]),
-        probeGitHubUserToken: async () => ok(probe),
-        ...svc,
-      }),
-    );
-
-  /** TEST_SCENARIO: --from takes the sign-in by the name it shares with its first connection, and the new connection takes the next free name instead of replacing the one the sign-in has. */
-  it("makes another connection from a sign-in", async () => {
-    const make = vi.fn(async () => ok({ id: "conn-new" }));
-    const out = await run(
-      connect({
-        createFromParent: make,
-        getConnection: async () =>
-          ok({ ...docsChild, id: "conn-new", name: "github-2" }),
-      }),
-      ["--from", "github", "--account", "acme", "--repositories", "web"],
-    );
-    expect(make).toHaveBeenCalledWith({
-      parentId: "conn-signin",
-      name: "github-2",
-      targetId: 11,
-      repositoryIds: "102",
-    });
-    expect(out).toContain(
-      "✓ Created github-2 (conn-new) from the GitHub sign-in github (conn-signin)",
-    );
-    expect(out).toContain("scope: account acme; repos web; all perms");
-  });
-
-  /** TEST_SCENARIO: from an App installation, --full-access is sent as an explicit `fullAccess: true`, and a scope as the repositories and permissions; no account applies there. */
-  it("makes a connection from an installation", async () => {
-    const make = vi.fn(async () => ok({ id: "conn-all" }));
-    const out = await run(
-      connect({
-        createFromParent: make,
-        getConnection: async () =>
-          ok({
-            ...app,
-            id: "conn-all",
-            name: "my-app-all",
-            githubAppScope: undefined,
-            fullAccess: true as const,
-          }),
-      }),
-      [
-        "--from",
-        "conn-inst",
-        "--full-access",
-        "--name",
-        "my-app-all",
-        "--json",
-      ],
-    );
-    expect(make).toHaveBeenCalledWith({
-      parentId: "conn-inst",
-      name: "my-app-all",
-      fullAccess: true,
-    });
-    expect(JSON.parse(out)).toMatchObject({
-      ok: true,
-      id: "conn-all",
-      parentId: "conn-inst",
-      scope: { restricted: false, fullAccess: true },
-    });
-
-    const scoped = vi.fn(async () => ok({ id: "conn-api" }));
-    await run(
-      connect({
-        createFromParent: scoped,
-        getConnection: async () => ok(app),
-      }),
-      ["--from", "my-app", "--repositories", "api"],
-    );
-    expect(scoped).toHaveBeenCalledWith({
-      parentId: "conn-inst",
-      name: "my-app-2",
-      repositories: "api",
-    });
-  });
-
-  /** TEST_SCENARIO: a connection made with --from reaches what the user chose, never everything by default, so a scope or --full-access is required before anything is read. */
-  it("needs a scope or --full-access", async () => {
-    const list = vi.fn();
-    await run(connect({ list }), ["--from", "github"], EXIT_INVALID_INPUT);
-    expect(list).not.toHaveBeenCalled();
-    expect(output.stderr).toContain("or --full-access");
-  });
-
-  /** TEST_SCENARIO: --from given a connection made from a sign-in names that sign-in, so the user doesn't read it as copying the connection's scope. */
-  it("refuses a connection and names its sign-in", async () => {
-    const make = vi.fn();
-    await run(
-      connect({
-        list: async () => ok([signIn, fullChild, docsChild]),
-        createFromParent: make,
-      }),
-      ["--from", "github-docs", "--full-access"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(make).not.toHaveBeenCalled();
-    expect(output.stderr).toContain(
-      "made from the GitHub sign-in github (conn-signin)",
-    );
-    expect(output.stderr).toContain(
-      "dam connection connect --from conn-signin",
-    );
-
-    await run(
-      connect({ createFromParent: make }),
-      ["--from", "slack", "--full-access"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(output.stderr).toContain(
-      "is not a GitHub sign-in or GitHub App installation",
-    );
-  });
-
-  /** TEST_SCENARIO: a --name another connection has is refused before the server is asked, and a provider with --from is refused as ambiguous. */
-  it("refuses a taken name and a provider with --from", async () => {
-    const make = vi.fn();
-    await run(
-      connect({
-        list: async () => ok([signIn, fullChild, docsChild]),
-        createFromParent: make,
-      }),
-      ["--from", "github", "--full-access", "--name", "github-docs"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(output.stderr).toContain("a connection named 'github-docs' exists");
-
-    await run(
-      connect({ createFromParent: make }),
-      ["github", "--from", "github", "--full-access"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(make).not.toHaveBeenCalled();
-  });
-
-  /** TEST_SCENARIO: when the new connection can't be read back after it is made, the output shows what was sent, full access included, and says the read failed. */
-  it("shows what was sent when the connection can't be read back", async () => {
-    const out = await run(
-      connect({
-        createFromParent: async () => ok({ id: "conn-new" }),
-        getConnection: async () => readFailed,
-      }),
-      ["--from", "github", "--full-access"],
-    );
-    expect(out).toContain(`scope: ${FULL_SIGN_IN}`);
-    expect(output.stderr).toContain("note: github-2 has full access");
-    expect(output.stderr).toContain(
-      "couldn't read github-2 back after creating it (socket hang up)",
-    );
-  });
-});
-
 describe("dam connection connect github-app", () => {
   const appTemplate: ConnectionTemplateView = {
     id: "github-app",
@@ -251,79 +91,113 @@ describe("dam connection connect github-app", () => {
     "my-app",
   ];
 
-  const connect = (svc: Partial<ConnectionService>) =>
+  const connect = (svc: ConnectionStubs) =>
     buildConnectCommand(
       deps({
         list: async () => ok([]),
         listTemplates: async () => ok([appTemplate]),
         probeGitHubApp: async () => ok(appProbe),
+        getConnection: async () => ok(installation),
         ...svc,
       }),
     );
 
-  /** TEST_SCENARIO: the scope rides in the create input, and the server makes the installation and its first connection; the output names both. */
-  it("creates the installation with its first connection", async () => {
-    const create = vi.fn(async () => ok({ id: "conn-app" }));
-    const out = await run(
-      connect({ createConnection: create, getConnection: async () => ok(app) }),
-      [...inputs, "--private-key", "k", "--repositories", "api"],
-    );
+  /** TEST_SCENARIO: an installation is created whole, with no scope in the create input. The command shows what it reaches, says no agent holds it, and names the two commands that give it to an agent. */
+  it("creates the installation whole and says how an agent gets it", async () => {
+    const create = vi.fn(async () => ok({ id: "conn-inst" }));
+    const out = await run(connect({ createConnection: create }), [
+      ...inputs,
+      "--private-key",
+      "k",
+    ]);
     expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ repositories: "api" }),
-    );
-    expect(create).toHaveBeenCalledWith(
-      expect.not.objectContaining({ fullAccess: true }),
-    );
-    expect(out).toContain(
-      "✓ Created my-app (conn-app) from the GitHub App installation my-app (conn-inst)",
-    );
-    expect(out).toContain("scope: repos api; perms issues:write");
-  });
-
-  /** TEST_SCENARIO: --full-access is sent as `fullAccess: true` in the create input on the secret-entry page path too, so the page creates the connection the user chose. */
-  it("passes --full-access to the secret-entry page", async () => {
-    const requestSecret = vi.fn(async () =>
-      ok({ requestId: "req-1", url: "https://dam/secret", expiresAt: "" }),
-    );
-    await run(
-      connect({
-        requestSecret,
-        secretRequestStatus: async () =>
-          ok({ status: "saved" as const, connectionId: "conn-app" }),
-        getConnection: async () =>
-          ok({ ...app, githubAppScope: undefined, fullAccess: true as const }),
-      }),
-      [...inputs, "--full-access", "--no-browser"],
-    );
-    expect(requestSecret).toHaveBeenCalledWith({
-      action: "create",
-      connection: expect.objectContaining({ fullAccess: true }),
-    });
-    expect(output.stdout).toContain(
-      "scope: FULL ACCESS — the whole installation, every repository and permission",
-    );
-  });
-
-  /** TEST_SCENARIO: without a scope or --full-access the server keeps the installation alone; the command says so, shows what it reaches and how to make a connection from it. */
-  it("reports the installation alone", async () => {
-    const out = await run(
-      connect({
-        createConnection: async () => ok({ id: "conn-inst" }),
-        getConnection: async () => ok(installation),
-      }),
-      [...inputs, "--private-key", "k"],
+      expect.not.objectContaining({ repositories: expect.anything() }),
     );
     expect(out).toContain(
       "✓ Created the GitHub App installation my-app (conn-inst)",
     );
     expect(out).toContain("It reaches:\nInstallation:");
+    expect(output.stderr).toContain("No agent holds it yet");
     expect(output.stderr).toContain(
-      "dam connection connect --from conn-inst --repositories <names>",
+      "dam connection scope conn-inst --agent <agent> --repositories <names> --permissions <pairs>",
+    );
+    expect(output.stderr).toContain(
+      "dam connection grant <agent> --connection conn-inst   # everything it reaches",
     );
   });
 
-  /** TEST_SCENARIO: when the result can't be read back, the command still tells an installation kept alone from one made with its first connection, from the scope it sent, and says the read failed. */
-  it("falls back to what was sent when it can't read the result", async () => {
+  /** TEST_SCENARIO: an agent asks for an installation and names what it asks for. The repositories and permissions ride to the secret-entry page, where its owner sees them; once the key is saved the command says the agent holds the installation with that scope, and --json carries granted: true. */
+  it("sends what an agent asks for to the page and reports the grant", async () => {
+    const requestSecret = vi.fn(async () =>
+      ok({ requestId: "req-1", url: "https://dam/secret", expiresAt: "" }),
+    );
+    const svc = {
+      requestSecret,
+      secretRequestStatus: async () =>
+        ok({
+          status: "saved" as const,
+          connectionId: "conn-inst",
+          granted: true,
+        }),
+    };
+    const asked = [
+      ...inputs,
+      "--repositories",
+      "api",
+      "--permissions",
+      "contents:read",
+      "--no-browser",
+    ];
+    await run(connect(svc), asked);
+    expect(requestSecret).toHaveBeenCalledWith({
+      action: "create",
+      connection: expect.objectContaining({
+        repositories: "api",
+        permissions: "contents:read",
+      }),
+    });
+    expect(output.stdout).toContain(
+      "✓ Created the GitHub App installation my-app (conn-inst)",
+    );
+    expect(output.stderr).toContain(
+      "The agent that asked for it holds it now, with the scope it asked for.",
+    );
+    expect(output.stderr).not.toContain("No agent holds it yet");
+
+    const json = await run(connect(svc), [...asked, "--json"]);
+    expect(JSON.parse(json)).toMatchObject({
+      ok: true,
+      id: "conn-inst",
+      isParent: true,
+      granted: true,
+    });
+  });
+
+  /** TEST_SCENARIO: an agent asks for an installation and names nothing, or its grant fails. The installation is saved and the agent holds nothing; the command says so and names how its owner gives it, instead of leaving the agent to find out at its first call. */
+  it("says when the agent that asked was given nothing", async () => {
+    await run(
+      connect({
+        requestSecret: async () =>
+          ok({ requestId: "req-1", url: "https://dam/secret", expiresAt: "" }),
+        secretRequestStatus: async () =>
+          ok({
+            status: "saved" as const,
+            connectionId: "conn-inst",
+            granted: false,
+          }),
+      }),
+      [...inputs, "--no-browser"],
+    );
+    expect(output.stderr).toContain(
+      "The agent that asked for it was given nothing.",
+    );
+    expect(output.stderr).toContain(
+      "dam connection scope conn-inst --agent <agent>",
+    );
+  });
+
+  /** TEST_SCENARIO: when the new installation can't be read back, the command still reports it as an installation and says the read failed. */
+  it("reports the installation when it can't be read back", async () => {
     await run(
       connect({
         createConnection: async () => ok({ id: "conn-inst" }),
@@ -334,59 +208,114 @@ describe("dam connection connect github-app", () => {
     expect(output.stdout).toContain(
       "✓ Created the GitHub App installation my-app (conn-inst)",
     );
-    expect(output.stderr).toContain("No connection is made from it yet");
     expect(output.stderr).toContain("couldn't read my-app back");
-
-    await run(
-      connect({
-        createConnection: async () => ok({ id: "conn-app" }),
-        getConnection: async () => readFailed,
-      }),
-      [...inputs, "--private-key", "k", "--repositories", "api"],
-    );
-    expect(output.stdout).toContain(
-      "✓ Created my-app (conn-app) from the GitHub App installation my-app\n" +
-        "  scope: repos api; all perms\n",
-    );
-    expect(output.stderr).toContain("couldn't read my-app back");
+    expect(output.stderr).toContain("No agent holds it yet");
   });
 });
 
 describe("commands on a sign-in and its connections", () => {
+  const SCOUT = "agent-00000000000000aa";
   const agents = {
     list: async () =>
-      ok([
-        {
-          id: "agent-00000000000000aa",
-          name: "scout",
-          channels: [],
-        } as unknown as AgentView,
-      ]),
+      ok([{ id: SCOUT, name: "scout", channels: [] } as unknown as AgentView]),
   };
+  const held = (scope?: GrantScope) => ({
+    connectionId: "conn-signin",
+    grantedAt: "2026-12-01T09:00:00Z",
+    preferred: false,
+    ...(scope && { scope }),
+  });
 
-  /** TEST_SCENARIO: a sign-in is never granted; the command refuses it and names the connections made from it, while the shared name grants the connection. */
-  it("grants a connection, never its sign-in", async () => {
-    const grant = vi.fn(async () => ok(["conn-gh"]));
-    const svc = { list: async () => ok([signIn, fullChild, docsChild]), grant };
-    await run(
-      buildGrantCommand(deps(svc, agents)),
-      ["scout", "--connection", "conn-signin"],
-      EXIT_INVALID_INPUT,
+  /** TEST_SCENARIO: granting a sign-in gives the agent everything it reaches. The command grants the sign-in itself, prints that as full access, and names the command that limits the agent, so full access is never a silent result. */
+  it("gives a sign-in with everything it reaches, and says so", async () => {
+    const existing = {
+      connectionId: "conn-existing",
+      grantedAt: "2026-11-01T09:00:00Z",
+      preferred: false,
+    };
+    const setAgentConnections = vi.fn(async () => ok(undefined));
+    const agentGrants = vi
+      .fn<NonNullable<ConnectionStubs["agentGrants"]>>()
+      .mockResolvedValueOnce(ok([existing]))
+      .mockResolvedValueOnce(ok([existing, held()]));
+    const svc = {
+      list: async () => ok([signIn]),
+      setAgentConnections,
+      agentGrants,
+    };
+    const out = await run(buildGrantCommand(deps(svc, agents)), [
+      "scout",
+      "--connection",
+      "conn-signin",
+    ]);
+    expect(setAgentConnections).toHaveBeenCalledWith({
+      agentId: SCOUT,
+      connectionIds: ["conn-existing", "conn-signin"],
+    });
+    expect(out).toContain(
+      `What scout reaches on GitHub:\n  github (conn-signin): ${FULL_SIGN_IN}\n`,
     );
-    expect(grant).not.toHaveBeenCalled();
     expect(output.stderr).toContain(
-      "is a GitHub sign-in, which is never granted to an agent",
+      "note: scout reaches everything the GitHub sign-in github reaches.",
     );
     expect(output.stderr).toContain(
-      "grant a connection made from it: github (conn-gh), github-docs (conn-docs)",
+      "dam connection scope github --agent scout --account <login> --repositories <names> --permissions <pairs>",
     );
+  });
 
+  /** TEST_SCENARIO: a grant never widens an agent that already holds the sign-in with a scope. The command prints the scope the server still stores, with no note about full access, and --json carries it as grantScopes. */
+  it("prints the scope an agent keeps when it already holds the sign-in", async () => {
+    const scope: GrantScope = {
+      kind: "github-sign-in",
+      scope: {
+        targetId: 11,
+        targetLogin: "acme",
+        repositoryIds: [102],
+        repositoryNames: ["web"],
+      },
+    };
+    const svc = {
+      list: async () => ok([signIn]),
+      agentGrants: async () => ok([held(scope)]),
+    };
+    const out = await run(buildGrantCommand(deps(svc, agents)), [
+      "scout",
+      "--connection",
+      "github",
+    ]);
+    expect(out).toContain(
+      "  github (conn-signin): account acme; repos web; all perms\n",
+    );
+    expect(output.stderr).not.toContain("reaches everything");
+
+    const json = await run(buildGrantCommand(deps(svc, agents)), [
+      "scout",
+      "--connection",
+      "github",
+      "--json",
+    ]);
+    expect(JSON.parse(json)).toMatchObject({
+      ok: true,
+      grantScopes: { "conn-signin": scope },
+    });
+  });
+
+  /** TEST_SCENARIO: while a connection an earlier release made from a sign-in is still there, the name the two share means that connection, and the sign-in is reached by its id. */
+  it("grants the connection a shared name means", async () => {
+    const setAgentConnections = vi.fn(async () => ok(undefined));
+    const svc = {
+      list: async () => ok([signIn, fullChild, docsChild]),
+      setAgentConnections,
+    };
     await run(buildGrantCommand(deps(svc, agents)), [
       "scout",
       "--connection",
       "github",
     ]);
-    expect(grant).toHaveBeenCalledWith("agent-00000000000000aa", ["conn-gh"]);
+    expect(setAgentConnections).toHaveBeenCalledWith({
+      agentId: SCOUT,
+      connectionIds: ["conn-gh"],
+    });
   });
 
   /** TEST_SCENARIO: a connection's token comes from its sign-in, so re-authenticating the connection signs in again for the sign-in, which renews every connection made from it. */

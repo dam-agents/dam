@@ -3,7 +3,8 @@ import {
   agentTarget,
   checkAgentBinding,
   operateAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import { t } from "../../trpc.js";
@@ -15,16 +16,16 @@ import {
 } from "./schemas.js";
 
 export const attentionRouter = t.router({
-  listForOwner: readAgentProcedure
+  listForOwner: readOwnerProcedure
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.attention.listForOwner()),
 
-  listForOwnerPage: readAgentProcedure
+  listForOwnerPage: readOwnerProcedure
     .use(requireWildcardBinding)
     .input(attentionListForOwnerPageInputSchema)
     .query(({ ctx, input }) => ctx.attention.listForOwnerPage(input)),
 
-  sessionsForAgent: readAgentProcedure
+  sessionsForAgent: readBoundAgentProcedure
     .input(attentionSessionsForAgentInputSchema)
     .use(agentPermission("sessions", (input) => agentTarget(input.agentId)))
     .query(({ ctx, input }) => {

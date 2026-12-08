@@ -6,7 +6,7 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
   signedInProcedure,
 } from "../../auth-procedures.js";
 import {
@@ -28,10 +28,10 @@ import {
   agentUpdateInputSchema,
   agentSetCredentialInjectionInputSchema,
   agentSetEnvInputSchema,
-  agentSetSecretRefInputSchema,
   agentSetWhisperInputSchema,
   agentSetWebSearchControlInputSchema,
   agentSleepInputSchema,
+  agentSetDisabledInputSchema,
   agentUpgradeInputSchema,
   agentWakeInputSchema,
   agentRetryWorkspaceInputSchema,
@@ -48,7 +48,7 @@ async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
 }
 
 export const agentsRouter = t.router({
-  list: readAgentProcedure
+  list: readBoundAgentProcedure
     .input(agentListInputSchema)
     .query(async ({ ctx, input }) => {
       const [listed, targets] = await Promise.all([
@@ -71,13 +71,13 @@ export const agentsRouter = t.router({
         );
     }),
 
-  runtimeFleet: readAgentProcedure.query(({ ctx }) =>
+  runtimeFleet: readBoundAgentProcedure.query(({ ctx }) =>
     ctx.agents.runtimeFleet(
       ctx.user.agentIds === "*" ? undefined : ctx.user.agentIds,
     ),
   ),
 
-  get: readAgentProcedure
+  get: readBoundAgentProcedure
     .input(agentGetInputSchema)
     .query(async ({ ctx, input }) => {
       checkAgentBinding(ctx, input.id);
@@ -121,7 +121,7 @@ export const agentsRouter = t.router({
         .exhaustive();
     }),
 
-  backgroundWork: readAgentProcedure
+  backgroundWork: readBoundAgentProcedure
     .input(agentBackgroundWorkInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.id)))
     .query(async ({ ctx, input }) => {
@@ -161,11 +161,6 @@ export const agentsRouter = t.router({
     .use(agentPermission("envVars", (input) => agentTarget(input.id)))
     .mutation(({ ctx, input }) => updated(ctx, input)),
 
-  setSecretRef: manageAgentsProcedure
-    .input(agentSetSecretRefInputSchema)
-    .use(agentPermission("secretRef", (input) => agentTarget(input.id)))
-    .mutation(({ ctx, input }) => updated(ctx, input)),
-
   setCredentialInjection: manageAgentsProcedure
     .input(agentSetCredentialInjectionInputSchema)
     .use(
@@ -201,8 +196,13 @@ export const agentsRouter = t.router({
     .use(agentPermission("lifecycle", (input) => agentTarget(input.id)))
     .mutation(async ({ ctx, input }) => {
       const res = await ctx.agents.wake(input.id);
-      if (!res.ok) throw new TRPCError({ code: "NOT_FOUND" });
-      return toAgentView(res.value);
+      if (res.ok) return toAgentView(res.value);
+      if (res.error.type === "AgentNotFound")
+        throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This agent is disabled; enable it to wake it",
+      });
     }),
 
   retryWorkspace: manageAgentsProcedure
@@ -212,6 +212,15 @@ export const agentsRouter = t.router({
       const agent = await ctx.agents.retryWorkspace(input.id, input.kind);
       if (!agent) throw new TRPCError({ code: "NOT_FOUND" });
       return toAgentView(agent);
+    }),
+
+  setDisabled: manageAgentsProcedure
+    .input(agentSetDisabledInputSchema)
+    .use(agentPermission("lifecycle", (input) => agentTarget(input.id)))
+    .mutation(async ({ ctx, input }) => {
+      const res = await ctx.agents.setDisabled(input.id, input.disabled);
+      if (res.ok) return toAgentView(res.value);
+      throw new TRPCError({ code: "NOT_FOUND" });
     }),
 
   sleep: manageAgentsProcedure
@@ -258,7 +267,11 @@ export const agentsRouter = t.router({
       const res = await ctx.agents.connectSlack(
         input.id,
         input.slackChannelId,
-        { ambient: input.ambient, history: input.history },
+        {
+          ambient: input.ambient,
+          history: input.history,
+          postOnly: input.postOnly,
+        },
         input.customEmoji,
       );
       if (res.ok) return toAgentView(res.value);
@@ -341,6 +354,7 @@ export const agentsRouter = t.router({
       const res = await ctx.agents.bindSlackChannel(
         input.agentId,
         input.flowId,
+        { postOnly: input.postOnly },
       );
       if (res.ok) return res.value;
       switch (res.error.type) {

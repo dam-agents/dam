@@ -1,0 +1,191 @@
+name: build cache
+description: >-
+  Restore or save the build caches shared between build.yml and e2e.yml from
+  one canonical set of paths and keys.
+
+inputs:
+  mode:
+    description: '"restore" or "save".'
+    default: "restore"
+  go:
+    description: '"true" for the Go build, staticcheck, and module cache.'
+    default: "false"
+  pnpm:
+    description: '"true" for the pnpm store.'
+    default: "false"
+  pnpm-verified:
+    description: '"true" for pnpm''s lockfile verification record.'
+    default: "false"
+  maven:
+    description: '"true" for Maven''s local repository.'
+    default: "false"
+  keycloak-theme:
+    description: '"true" for the keycloak-theme mise task artifacts.'
+    default: "false"
+  rust-release:
+    description: '"true" for the vm-runner Rust release cache.'
+    default: "false"
+  vm-runner-deps:
+    description: '"true" for the vm-runner native dependency cache.'
+    default: "false"
+  fallback:
+    description: '"true" to allow prefix restore-keys on rust-release and vm-runner-deps.'
+    default: "false"
+
+outputs:
+  go-hit:
+    value: ${{ steps.go-restore.outputs.cache-hit }}
+  pnpm-hit:
+    value: ${{ steps.pnpm-restore.outputs.cache-hit }}
+  pnpm-verified-hit:
+    value: ${{ steps.pnpm-verified-restore.outputs.cache-hit }}
+  maven-hit:
+    value: ${{ steps.maven-restore.outputs.cache-hit }}
+  rust-release-hit:
+    value: ${{ steps.rust-release-restore.outputs.cache-hit }}
+  vm-runner-deps-hit:
+    value: ${{ steps.vm-runner-deps-restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # Single source of truth for every shared cache key so restore and save
+    # across build.yml and e2e.yml can never drift.
+    - id: keys
+      shell: bash
+      env:
+        CACHE_OS: ${{ runner.os }}
+        CACHE_ARCH: ${{ runner.arch }}
+        CACHE_SHA: ${{ github.sha }}
+        RUST_RELEASE_ENABLED: ${{ inputs.rust-release }}
+        FALLBACK: ${{ inputs.fallback }}
+        GO_HASH: ${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
+        PNPM_HASH: ${{ hashFiles('pnpm-lock.yaml') }}
+        PNPM_VERIFIED_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
+        RUST_RELEASE_HASH: ${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
+        VM_RUNNER_DEPS_HASH: ${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
+      run: |
+        set -euo pipefail
+        {
+          echo "go=go-${CACHE_OS}-check-test-${GO_HASH}"
+          echo "pnpm=pnpm-store-${CACHE_OS}-${PNPM_HASH}"
+          echo "pnpm-verified=pnpm-lockfile-verified-${CACHE_OS}-${PNPM_VERIFIED_HASH}"
+          echo "maven=maven-repo-${CACHE_OS}-${MAVEN_HASH}"
+          echo "keycloak-theme=mise-task-artifacts-${CACHE_OS}-keycloak-theme-${CACHE_SHA}"
+          echo "vm-runner-deps=vm-runner-deps-${CACHE_OS}-${CACHE_ARCH}-${VM_RUNNER_DEPS_HASH}"
+          [ "$FALLBACK" != "true" ] || echo "vm-runner-deps-restore-keys=vm-runner-deps-${CACHE_OS}-${CACHE_ARCH}-"
+        } >> "$GITHUB_OUTPUT"
+        if [ "$RUST_RELEASE_ENABLED" = "true" ]; then
+          rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
+          [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
+          echo "rust-release=rust-release-${CACHE_OS}-${CACHE_ARCH}-${rust}-${RUST_RELEASE_HASH}" >> "$GITHUB_OUTPUT"
+          [ "$FALLBACK" != "true" ] || echo "rust-release-restore-keys=rust-release-${CACHE_OS}-${CACHE_ARCH}-${rust}-" >> "$GITHUB_OUTPUT"
+        fi
+    # Main is the sole writer of every entry below; PR jobs only restore.
+    # jactionlint ignore=cache-poisoning
+    - id: rust-release-restore
+      if: inputs.mode == 'restore' && inputs.rust-release == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          packages/vm-runner/target
+        key: ${{ steps.keys.outputs.rust-release }}
+        restore-keys: ${{ steps.keys.outputs.rust-release-restore-keys }}
+    # jactionlint ignore=cache-poisoning
+    - id: vm-runner-deps-restore
+      if: inputs.mode == 'restore' && inputs.vm-runner-deps == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/platform-vm-runner
+        key: ${{ steps.keys.outputs.vm-runner-deps }}
+        restore-keys: ${{ steps.keys.outputs.vm-runner-deps-restore-keys }}
+    # jactionlint ignore=cache-poisoning
+    - id: keycloak-theme-restore
+      if: inputs.mode == 'restore' && inputs.keycloak-theme == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/mise/task-artifacts
+        key: ${{ steps.keys.outputs.keycloak-theme }}
+        restore-keys: mise-task-artifacts-${{ runner.os }}-keycloak-theme-
+    # jactionlint ignore=cache-poisoning
+    - id: go-restore
+      if: inputs.mode == 'restore' && inputs.go == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/.cache/staticcheck
+          ~/go/pkg/mod
+        key: ${{ steps.keys.outputs.go }}
+        restore-keys: |
+          go-${{ runner.os }}-check-test-
+          go-${{ runner.os }}-
+    # jactionlint ignore=cache-poisoning
+    - id: pnpm-restore
+      if: inputs.mode == 'restore' && inputs.pnpm == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.local/share/pnpm/store
+        key: ${{ steps.keys.outputs.pnpm }}
+        restore-keys: pnpm-store-${{ runner.os }}-
+    # jactionlint ignore=cache-poisoning
+    - id: pnpm-verified-restore
+      if: inputs.mode == 'restore' && inputs.pnpm-verified == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/pnpm/lockfile-verified.jsonl
+        key: ${{ steps.keys.outputs.pnpm-verified }}
+    # jactionlint ignore=cache-poisoning
+    - id: maven-restore
+      if: inputs.mode == 'restore' && inputs.maven == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository
+        key: ${{ steps.keys.outputs.maven }}
+        restore-keys: maven-repo-${{ runner.os }}-
+    - if: inputs.mode == 'save' && inputs.go == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/.cache/staticcheck
+          ~/go/pkg/mod
+        key: ${{ steps.keys.outputs.go }}
+    - if: inputs.mode == 'save' && inputs.pnpm == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.local/share/pnpm/store
+        key: ${{ steps.keys.outputs.pnpm }}
+    - if: inputs.mode == 'save' && inputs.pnpm-verified == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/pnpm/lockfile-verified.jsonl
+        key: ${{ steps.keys.outputs.pnpm-verified }}
+    - if: inputs.mode == 'save' && inputs.maven == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository
+        key: ${{ steps.keys.outputs.maven }}
+    - if: inputs.mode == 'save' && inputs.rust-release == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          packages/vm-runner/target
+        key: ${{ steps.keys.outputs.rust-release }}
+    - if: inputs.mode == 'save' && inputs.vm-runner-deps == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/platform-vm-runner
+        key: ${{ steps.keys.outputs.vm-runner-deps }}
+    - if: inputs.mode == 'save' && inputs.keycloak-theme == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/mise/task-artifacts
+        key: ${{ steps.keys.outputs.keycloak-theme }}

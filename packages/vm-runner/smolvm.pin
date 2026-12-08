@@ -11,11 +11,11 @@
 # (smolvm's libkrun submodule at commit=). The image build rebuilds it from that
 # commit with libkrun.patch applied, and refuses a build whose exported krun_*
 # symbols differ from the release's.
-tag=v1.35.1
-commit=bc58c3ef808e70db10c0ffb2b282c5f565ac6afc
-libkrun-commit=e8fed93d25c340c91cf7e9d2cbbbda06f67c7a7f
-libkrunfw-commit=0fae3853989a7fe5bf9921bc8e0d013e86c630e8
+tag=v1.38.0
+commit=9d51569639976c60ec46d4746f09e9b01816f33a
+libkrun-commit=83f7f594b15ba920a187f72ab6a5b39e5e363bb0
+libkrunfw-commit=216959180aca9b7c56125d48a121ae91f0b77d03
 libkrunfw-kernel-sha256=3c2f44ef6acc021a7ad444d9a2e6ec1ef488ff09368793d0004a6080f69d621e
-sha256-linux-x86_64=1c9377f6ada3c7c6753efada90595d5f44eb7a900ca0e4f8b786815b84fd22be
-sha256-linux-arm64=554a3793009bdace519e46923d5f6466e17c126f4bb2111da874d45ef7e95cce
-sha256-darwin-arm64=962142af8820f2c7dc5a03d755ed1fbecea418201ff24e4bad48d2cdd313de0e
+sha256-linux-x86_64=2023c7b1496aa1884f7a5636efaf4e54ba3aea716fe631cdb3223cf52b5ebb5f
+sha256-linux-arm64=7e6f8972195405ed803c7ce3c6ae60b7a4205df8cd34ed90474ff1b912aaa09a
+sha256-darwin-arm64=896b6697b3c9ff0a24b6dc04eda5c7c04b4e795248a6108c286114c794de409e

@@ -1,24 +1,18 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, vi } from "vitest";
-import type { AgentsService } from "api-server-api";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
 import {
   channelBlocksText,
   checkChannelBlocks,
   type ChannelBlock,
 } from "../../modules/channels/domain/channel-blocks.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import {
-  createFakeSlackGateway,
-  type FakeSlackChannel,
-} from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import type { AcpClient } from "../../core/acp-client.js";
+import type { FakeSlackChannel } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { configureLogger } from "../../core/logger.js";
 import { artifactLinks, type StubArtifact } from "../helpers/artifact-links.js";
 import type { LinkOutboundArtifacts } from "../../modules/channels/infrastructure/outbound-artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const BOUND = "C-BOUND";
 const OWNER_SLACK = "U-OWNER";
 const signed = (t: string, bold = "*") =>
@@ -28,6 +22,7 @@ configureLogger({ level: "error", write: () => {} });
 function harness(opts: {
   boundChannelId: string | null;
   extraBoundChannelIds?: string[];
+  postOnlyChannelIds?: string[];
   channels?: FakeSlackChannel[];
   gatewayDown?: boolean;
   workspace?: string;
@@ -38,75 +33,50 @@ function harness(opts: {
   artifacts?: StubArtifact[];
   linkArtifacts?: LinkOutboundArtifacts;
 }) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels(opts.channels ?? [], opts.workspace ?? "");
-  if (opts.gatewayDown) {
-    gw.start = async () => false;
-  }
-  const acp = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async () => "x",
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  } as unknown as AcpClient;
   const registry = {
     resolveSlackBindings: async () => [],
     resolveSlackChannelsByInstance: async () =>
       opts.boundChannelId
-        ? [opts.boundChannelId, ...(opts.extraBoundChannelIds ?? [])].map(
-            (id) => ({ id, teamId: opts.workspace ?? "" }),
-          )
+        ? [
+            ...[opts.boundChannelId, ...(opts.extraBoundChannelIds ?? [])].map(
+              (id) => ({ id, teamId: opts.workspace ?? "" }),
+            ),
+            ...(opts.postOnlyChannelIds ?? []).map((id) => ({
+              id,
+              teamId: opts.workspace ?? "",
+              postOnly: true as const,
+            })),
+          ]
         : [],
   };
-  const agents = {
-    ensureReady: async () => {},
-  } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async () => null,
-      externalUsersOf: async (_provider: string, sub: string) =>
-        sub === OWNER ? (opts.ownerSlackUsers ?? [OWNER_SLACK]) : [],
-      externalLinksOf: async (_provider: string, sub: string) => {
-        if (opts.identityLinksFail) throw new Error("identity store down");
-        return sub === OWNER
-          ? (
-              opts.ownerSlackLinks ?? [
-                { id: OWNER_SLACK, teamId: opts.workspace ?? "" },
-              ]
-            ).map(({ id, teamId }) => ({ externalUserId: id, teamId }))
-          : [];
-      },
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: registry as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
+  const { gw, worker } = slackWorkerHarness({
+    agentNames: {},
+    deps: {
+      identityLinks: {
+        resolve: async () => null,
+        externalUsersOf: async (_provider: string, sub: string) =>
+          sub === OWNER ? (opts.ownerSlackUsers ?? [OWNER_SLACK]) : [],
+        externalLinksOf: async (_provider: string, sub: string) => {
+          if (opts.identityLinksFail) throw new Error("identity store down");
+          return sub === OWNER
+            ? (
+                opts.ownerSlackLinks ?? [
+                  { id: OWNER_SLACK, teamId: opts.workspace ?? "" },
+                ]
+              ).map(({ id, teamId }) => ({ externalUserId: id, teamId }))
+            : [];
+        },
+      } as never,
+      channelRegistry: registry as never,
+      listWorkspaces: async () => opts.workspaces ?? [],
+      linkArtifacts:
+        opts.linkArtifacts ?? artifactLinks(opts.artifacts ?? [], "http://ui"),
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => opts.workspaces ?? [],
-    emit: () => {},
-    linkArtifacts:
-      opts.linkArtifacts ?? artifactLinks(opts.artifacts ?? [], "http://ui"),
   });
+  gw.setChannels(opts.channels ?? [], opts.workspace ?? "");
+  if (opts.gatewayDown) {
+    gw.start = async () => false;
+  }
 
   return {
     gw,
@@ -246,33 +216,25 @@ describe("slack outbound — cross-workspace reach", () => {
     expect(h.messages()).toMatchObject([{ channel: BOUND }]);
   });
 
-  it("posts into another channel the bot is a member of", async () => {
+  /**
+   * TEST_SCENARIO: A chatId that is not a bound conversation is refused before
+   * Slack is asked anything, whether the bot is in that channel, is not, or
+   * cannot see it at all (#6780). The refusal tells the agent not to post the
+   * message somewhere else instead, and nothing goes out.
+   */
+  it("refuses every channel it is not bound to — bot a member or not, known or not", async () => {
     const h = harness({ boundChannelId: BOUND, channels: workspace });
-    expect(
-      await h.post("update", { conversationId: "C-GENERAL" }),
-    ).toMatchObject({
-      ok: true,
-    });
-    expect(h.messages()).toMatchObject([{ channel: "C-GENERAL" }]);
-  });
-
-  it("refuses a channel the bot is not a member of, pointing at /invite", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
-    const result = await h.post("nope", { conversationId: "C-STAFF" });
-    expect(result).toMatchObject({
-      error: expect.stringContaining("not a member"),
-    });
-    expect((result as { error: string }).error).toContain("/invite");
-    expect(h.gw.readOutbound()).toHaveLength(0);
-  });
-
-  it("refuses an unknown or invisible (private) conversation", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
-    const result = await h.post("nope", { conversationId: "C-NOWHERE" });
-    expect(result).toMatchObject({
-      error: expect.stringContaining("conversation C-NOWHERE not found"),
-    });
-    expect((result as { error: string }).error).toContain("/invite");
+    for (const conversationId of ["C-GENERAL", "C-STAFF", "C-NOWHERE"]) {
+      const result = await h.post("update", { conversationId });
+      expect(result).toMatchObject({
+        error: expect.stringContaining(
+          `${conversationId} is not a conversation you are connected to`,
+        ),
+      });
+      expect((result as { error: string }).error).toContain(
+        "Do not post into another conversation instead",
+      );
+    }
     expect(h.gw.readOutbound()).toHaveLength(0);
   });
 
@@ -293,7 +255,7 @@ describe("slack outbound — cross-workspace reach", () => {
     const h = harness({ boundChannelId: BOUND, channels: workspace });
     const result = await h.post("psst", { conversationId: "UAAA,UBBB" });
     expect(result).toMatchObject({
-      error: expect.stringContaining("not found"),
+      error: expect.stringContaining("not a conversation you are connected to"),
     });
     expect(h.gw.readOutbound()).toHaveLength(0);
   });
@@ -327,7 +289,11 @@ describe("slack outbound — cross-workspace reach", () => {
    * a reader saw a bare file next to the text it belonged to.
    */
   it("attachments follow the resolved target, on the post itself", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: workspace,
+    });
     const result = await h.post("report attached", {
       conversationId: "C-ALERTS",
       attachment: { filename: "report.md", data: Buffer.from("x") },
@@ -377,7 +343,11 @@ describe("slack outbound — cross-workspace reach", () => {
    * completes an upload only once, so the fallback uploads the file again.
    */
   it("a file share Slack refuses with the text falls back to the text, then the file", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: workspace,
+    });
     const share = h.gw.shareFile.bind(h.gw);
     const shared: string[] = [];
     h.gw.shareFile = async (args) => {
@@ -413,7 +383,11 @@ describe("slack outbound — cross-workspace reach", () => {
    * switch holds, and the file after it.
    */
   it("a message that turns link previews off keeps them off, beside its file", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: workspace,
+    });
     await h.post("see https://example.com", {
       conversationId: "C-ALERTS",
       unfurlLinks: false,
@@ -433,7 +407,11 @@ describe("slack outbound — cross-workspace reach", () => {
    * been sent, and the agent would send the whole message a second time.
    */
   it("a failed upload after a delivered text message says the text landed", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: workspace,
+    });
     h.gw.shareFile = async () => {
       throw new Error("upload_error");
     };
@@ -448,13 +426,46 @@ describe("slack outbound — cross-workspace reach", () => {
     expect(h.messages()).toMatchObject([{ channel: "C-ALERTS" }]);
   });
 
-  it("listConversations: bound channel first with its #name, then member channels by name", async () => {
+  /**
+   * TEST_SCENARIO: Slack refuses the file share and names the reason in its own
+   * text beside a code the platform knows. The retry's log line names the code
+   * alone; the agent still reads Slack's text in the result it gets back.
+   */
+  it("logs a refused file share by its code, not Slack's text", async () => {
+    const lines: string[] = [];
+    configureLogger({ level: "warn", write: (line) => lines.push(line) });
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: workspace,
+    });
+    h.gw.shareFile = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "upload_error" },
+      });
+    };
+
+    const result = await h.post("report attached", {
+      conversationId: "C-ALERTS",
+      attachment: { filename: "report.md", data: Buffer.from("x") },
+    });
+    configureLogger({ level: "info" });
+
+    const logged = lines
+      .map((line) => String(JSON.parse(line).msg))
+      .filter((msg) => msg.startsWith("slack.file_post.failed"));
+    expect(logged).toHaveLength(1);
+    expect(lines.join("")).toContain('"code":"upload_error"');
+    expect(lines.join("")).not.toContain("provider-marker");
+    expect(result).toMatchObject({
+      ok: true,
+      attachmentError: expect.stringContaining("provider-marker"),
+    });
+  });
+
+  it("listConversations: the bound channel with its #name, and no channel it is not bound to", async () => {
     const h = harness({ boundChannelId: BOUND, channels: workspace });
-    expect(await h.list()).toEqual([
-      { id: BOUND, title: "#agent-home" },
-      { id: "C-ALERTS", title: "#alerts" },
-      { id: "C-GENERAL", title: "#general" },
-    ]);
+    expect(await h.list()).toEqual([{ id: BOUND, title: "#agent-home" }]);
   });
 
   it("listConversations degrades to the bound channel when discovery fails", async () => {
@@ -463,6 +474,36 @@ describe("slack outbound — cross-workspace reach", () => {
       throw new Error("missing_scope");
     };
     expect(await h.list()).toEqual([{ id: BOUND, title: BOUND }]);
+  });
+
+  /**
+   * TEST_SCENARIO: channel discovery fails with Slack's own sentence beside a
+   * code the platform knows. The operator's line names the step and the code,
+   * so nothing of that sentence reaches it.
+   */
+  it("keeps Slack's text out of a failed discovery line", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    h.gw.listBotChannels = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "missing_scope" },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await h.list();
+    } finally {
+      process.stderr.write = write;
+    }
+
+    expect(written.join("")).toContain(
+      "[slack] listBotChannels failed (missing_scope)",
+    );
+    expect(written.join("")).not.toContain("provider-marker");
   });
 });
 
@@ -651,13 +692,11 @@ describe("slack outbound — an agent bound to several conversations (#3086)", (
     expect(h.messages()).toMatchObject([{ channel: SECOND }]);
   });
 
-  it("listConversations leads with every bound conversation, then the rest", async () => {
+  it("listConversations lists every bound conversation, and only those", async () => {
     const h = multi();
     expect(await h.list()).toEqual([
       { id: BOUND, title: "#agent-home" },
       { id: SECOND, title: "#second-home" },
-      { id: "C-ALERTS", title: "#alerts" },
-      { id: "C-GENERAL", title: "#general" },
     ]);
   });
 });
@@ -719,35 +758,201 @@ describe("slack outbound — which workspace a post goes out under", () => {
   });
 });
 
-describe("slack outbound — reach follows the owner (#4165)", () => {
-  const channels: FakeSlackChannel[] = [
-    ...workspace,
-    {
-      id: "C-THEIRS",
-      name: "their-team",
-      botIsMember: true,
-      members: ["U-SOMEONE"],
-    },
-  ];
+describe("slack outbound — reach is the bound conversations (#6780)", () => {
+  const groupDm: FakeSlackChannel = {
+    id: "G-GROUP",
+    name: "mpdm-owner--someone-1",
+    botIsMember: true,
+    isGroupDirectMessage: true,
+    members: [OWNER_SLACK, "U-SOMEONE"],
+  };
+  const channels: FakeSlackChannel[] = [...workspace, groupDm];
 
   /**
-   * TEST_SCENARIO: The shared bot sits in channels of many teams. An agent
-   * may list and post into only the channels its owner is a member of,
-   * whoever supplied the chatId.
+   * TEST_SCENARIO: The incident behind #6780. The bot and the agent's owner
+   * are both in a channel nobody connected the agent to. The agent must
+   * neither be offered that channel nor be able to post into it — a group DM
+   * it is not bound to likewise — while its bound channel still works.
    */
-  it("lists and posts into a channel only when the owner is in it", async () => {
+  it("neither lists nor posts into a channel the owner is in but nobody bound", async () => {
     const h = harness({ boundChannelId: BOUND, channels });
-    const listed = (await h.list()).map((c) => c.id);
-    expect(listed).toContain("C-GENERAL");
-    expect(listed).not.toContain("C-THEIRS");
+    expect((await h.list()).map((c) => c.id)).toEqual([BOUND]);
 
-    expect(await h.post("hi", { conversationId: "C-GENERAL" })).toMatchObject({
+    for (const conversationId of ["C-GENERAL", groupDm.id]) {
+      expect(await h.post("digest", { conversationId })).toMatchObject({
+        error: expect.stringContaining(
+          "not a conversation you are connected to",
+        ),
+      });
+    }
+    expect(await h.post("digest", { conversationId: BOUND })).toMatchObject({
       ok: true,
     });
-    expect(await h.post("leak", { conversationId: "C-THEIRS" })).toMatchObject({
-      error: expect.stringContaining("owner is not a member"),
+    expect(h.messages()).toMatchObject([{ channel: BOUND }]);
+  });
+});
+
+describe("slack outbound — one approved post outside the bound conversations (#6782)", () => {
+  /**
+   * TEST_SCENARIO: The agent's own post names a channel it is not connected
+   * to. Nothing is posted. Where the bot is a member, the refusal names the
+   * channel so the caller can ask the owner to approve this one post; where
+   * the bot is not a member, no approval could ever be sent, so none is
+   * offered.
+   */
+  it("does not post, and offers an approval only where the bot is a member", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    expect(
+      await h.post("release is out", {
+        byAgent: true,
+        conversationId: "C-GENERAL",
+      }),
+    ).toMatchObject({
+      error: expect.stringContaining("not a conversation you are connected to"),
+      outside: { conversationId: "C-GENERAL", label: "#general" },
     });
-    expect(h.messages()).toMatchObject([{ channel: "C-GENERAL" }]);
+    const notMember = await h.post("release is out", {
+      byAgent: true,
+      conversationId: "C-STAFF",
+    });
+    expect(notMember).toMatchObject({
+      error: expect.stringContaining("invite it to the channel first"),
+    });
+    expect(notMember).not.toHaveProperty("outside");
+    expect(h.gw.readOutbound()).toHaveLength(0);
+  });
+
+  /**
+   * TEST_SCENARIO: The owner approved the post, so the platform sends it into
+   * the unconnected channel. The message says the agent is not connected
+   * there and that its owner approved this one post, so the people in the
+   * channel can tell why it appeared.
+   */
+  it("posts an approved message there, with a line that says the owner approved it", async () => {
+    const h = harness({ boundChannelId: BOUND, channels: workspace });
+    expect(
+      await h.post("release is out", {
+        approvedOutside: { conversationId: "C-GENERAL", teamId: "" },
+      }),
+    ).toMatchObject({ ok: true, conversationId: "C-GENERAL" });
+    const [message] = h.messages();
+    expect(message).toMatchObject({ channel: "C-GENERAL" });
+    expect(JSON.stringify(message)).toContain("release is out");
+    expect(JSON.stringify(message)).toContain(
+      "Its owner approved this one post",
+    );
+  });
+});
+
+describe("slack outbound — a refused post never lands somewhere else (#6782)", () => {
+  /**
+   * TEST_SCENARIO: The incident behind #6780, with the new approval path.
+   * Slack refuses the digest in the agent's own channel. The agent then tries
+   * the same text in another bound channel and in a channel it is not
+   * connected to. Neither gets it, and no approval is offered for the
+   * unconnected one: a pending approval there would hold the text back from
+   * its own channel. The same text into its own channel is still allowed.
+   */
+  it("refuses the same text in a bound and in an unconnected channel after Slack refused it", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      extraBoundChannelIds: ["C-ALERTS"],
+      channels: [
+        ...workspace,
+        { id: "C-ALERTS", name: "alerts", botIsMember: true },
+      ],
+    });
+    const send = h.gw.postMessage;
+    h.gw.postMessage = async () => {
+      throw Object.assign(new Error("An API error occurred: not_in_channel"), {
+        data: { error: "not_in_channel" },
+      });
+    };
+    expect(
+      await h.post("daily digest", { byAgent: true, conversationId: BOUND }),
+    ).toMatchObject({ refused: "not_in_channel" });
+    h.gw.postMessage = send;
+
+    for (const conversationId of ["C-ALERTS", "C-GENERAL"]) {
+      const result = await h.post("daily digest", {
+        byAgent: true,
+        conversationId,
+      });
+      expect(result).toMatchObject({
+        error: expect.stringContaining(`was meant for ${BOUND}`),
+      });
+      expect(result).not.toHaveProperty("outside");
+    }
+    expect(h.messages()).toEqual([]);
+
+    expect(
+      await h.post("daily digest", { byAgent: true, conversationId: BOUND }),
+    ).toMatchObject({ ok: true, conversationId: BOUND });
+  });
+});
+
+describe("slack outbound — a post-only conversation (#6782)", () => {
+  const ANNOUNCE = "C-GENERAL";
+
+  /**
+   * TEST_SCENARIO: An agent with a home channel and a post-only channel. A
+   * post that names no chat goes home, never to the post-only channel, so an
+   * unattended run does not announce by accident; the post-only channel
+   * takes a post that names it, and the agent's list marks it.
+   */
+  it("is never the default target, and takes a post that names it", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      postOnlyChannelIds: [ANNOUNCE],
+      channels: workspace,
+    });
+    expect(await h.post("digest", { byAgent: true })).toMatchObject({
+      ok: true,
+      conversationId: BOUND,
+    });
+    expect(
+      await h.post("we shipped", { byAgent: true, conversationId: ANNOUNCE }),
+    ).toMatchObject({ ok: true, conversationId: ANNOUNCE });
+    expect(await h.list()).toEqual([
+      { id: BOUND, title: "#agent-home" },
+      { id: ANNOUNCE, title: "#general (post-only: post and edit_post)" },
+    ]);
+  });
+
+  /**
+   * TEST_SCENARIO: Nobody in a post-only channel can reach the agent, so the
+   * agent does not take part there either: a reply, a reaction and a thread
+   * are refused, and nothing goes out.
+   */
+  it("refuses a reply, a reaction and a thread there", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      postOnlyChannelIds: [ANNOUNCE],
+      channels: workspace,
+    });
+    await h.worker.start("agent-1");
+    const refusals = [
+      await h.worker.reply("agent-1", {
+        text: "thanks",
+        threadTs: "1700000000.000100",
+        conversationId: ANNOUNCE,
+      }),
+      await h.worker.react("agent-1", {
+        emoji: "eyes",
+        messageTs: "1700000000.000100",
+        conversationId: ANNOUNCE,
+      }),
+      await h.worker.startThread("agent-1", {
+        sessionId: "s-1",
+        conversationId: ANNOUNCE,
+        text: "who is in?",
+      }),
+    ];
+    for (const refusal of refusals)
+      expect(refusal).toMatchObject({
+        error: expect.stringContaining("is a post-only conversation"),
+      });
+    expect(h.gw.readOutbound()).toHaveLength(0);
   });
 });
 

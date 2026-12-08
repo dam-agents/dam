@@ -1,44 +1,65 @@
 # Owner model catalog
 
-Last verified: 2026-11-16
+Last verified: 2026-12-07
 
-## Overview
+The **owner catalog** lists the models of every model provider Connection an owner holds, with no agent involved.
+The api-server keeps it beside each agent's own catalog.
+It feeds every model picker that is not bound to one agent's grants, such as Settings › Profiles.
+A chat picker also uses it to offer the owner's providers that the agent does not hold yet.
 
-The api-server keeps an **owner catalog** beside each agent's catalog: every model provider Connection the owner holds, listed from that Connection's env pins and its stored credential, with no agent involved.
-It is the read behind every routed picker: Settings › Profiles lists every provider the owner holds, and an agent's picker (`connections.agentCatalog`) lists the agent's granted providers.
-A chat picker also asks for the owner's other providers, which it lists like the agent's own; picking one of their models, or a profile on one, asks to connect that provider to the agent, warning that the agent can then use all of its models, and grants it before the pick applies, with the picker still open on the screen it was on.
+## How it works
 
-## Listing without an agent
+### Listing without an agent
 
-A provider Connection's env pins are plain URLs in its Contributions, and its credential is in the secret store.
-The api-server already calls provider endpoints with that credential for the key check and the balance lookup; credential injection through the egress gateway is only how a sandbox's traffic gets the key.
-The catalog uses the same listing specs, discovery parser and metadata layers as the [per-agent model catalog](harness-config.md#the-model-catalog), and sends each credential the way its provider expects, Bob's `Apikey` scheme included.
-The IBM LiteLLM and CurveBender proxies are listed from LiteLLM's model info (`/v1/model/info`), which gives each model's context window, reasoning and vision, so a model newer than the vendored price table still runs with its real limits.
-When model info fails, by a refusal, a timeout or an empty list, the proxy is listed from `/v1/models`, with the table's metadata; the CurveBender deployment always lists that way, because its shared key reaches only an exact list of paths.
-Harness fit comes from the shipped harness catalog, and a model known to hold under 32k is left out of the harnesses it would otherwise fit.
-A Bedrock Connection lists Claude Code's native tier names, and, for Pi, the inference profiles of the Connection's region, read from the Connection's control-plane URL with its key.
-A model is named the plain `<alias>/<id>` a session stores; the runtime renders a harness's own spelling when it starts.
-No model menu of the web UI, and no `dam agent models` listing, offers an **internal** model, one the catalog keeps for the platform's own calls: CurveBender's Nemotron, which runs the auto-mode classifier and Bob's `security` check.
-The agent's catalog and each harness's own model list keep it, so a session, profile or schedule that already names one keeps running on it and shows its name.
+A provider Connection holds its endpoint addresses and its stored credential.
+The api-server calls the provider's listing endpoint with that credential itself, as it already does for the key check and the balance lookup.
+Those calls follow the outbound address and redirect rules on [Connections](connections.md#guarantees).
+The credential stays in the api-server for the length of the call and is never returned.
+Credential injection at the gateway is only how a machine's traffic gets the key.
 
-## Shipped harness capabilities
+The owner catalog uses the same listing rules, parser and metadata as the [per-agent model catalog](harness-config.md).
+A LiteLLM-based proxy is listed from LiteLLM's model info, which gives each model's context window, reasoning and vision.
+So a model newer than the vendored price table still runs with its real limits.
+When model info fails, the proxy is listed from the plain model list, with the price table's metadata.
+Harness fit comes from the shipped harness catalog, and a model known to hold too small a context is left out of the harnesses it would otherwise fit.
+A model is named the plain `<alias>/<id>` a session stores; the runtime renders each harness's own spelling when it starts.
 
-The response also carries the harness capabilities the runtime advertises on `hello`: the `harness-config` settings catalog, its session-setting ids and its derived start modes, plus the templates each harness runs natively and their tier names.
-The source stays the agent runtime manifests.
-The api-server image build copies each one under its harness name, and the api-server parses only the `modelRouter` and `harness-config` facts it needs ([runtime delivery](runtime-delivery.md#the-manifest)).
+An **internal model** is one the catalog keeps for the platform's own calls, such as the model that runs the auto-mode classifier.
+No model menu and no `dam agent models` listing offers it.
+A session, profile or schedule that already names one keeps running on it.
+
+### Picking a provider the agent does not hold
+
+A chat picker lists the owner's other providers like the agent's own.
+Picking one of their models, or a profile on one, asks to connect that provider to the agent.
+The prompt warns that the agent can then use all of the provider's models.
+The provider is granted before the pick applies.
+
+### Shipped harness capabilities
+
+The catalog also carries what each harness can be set to: its settings catalog, its session settings and its derived start modes.
+The api-server reads these from the agent runtime manifests copied into its image ([runtime delivery](runtime-delivery.md)).
 A manifest the image lacks leaves that harness without capabilities rather than failing the catalog.
-This is what lets Settings › Profiles offer effort, mode and Bedrock tiers with no agent.
-A harness whose feature flag is off is left out of the list, as it is of an agent's harness-config status, since the flag decides what is offered; the agent's own catalog keeps it, so a session that names it still runs ([features](features.md)).
+This is what lets Settings › Profiles offer effort, mode and tier choices with no agent.
+A harness whose feature flag is off is left out of the list ([features](features.md)).
 
-## Cost and freshness
+### Cost and freshness
 
-A good listing is kept in memory for thirty minutes; a failed one keeps the Connection's last good list, marked unavailable, and is retried after ten seconds.
-The first read of a Connection waits for its listing; later stale reads return what is kept and refresh behind the answer.
+A listing is kept in memory for a while and refreshed behind the answer when it goes stale.
+A failed listing keeps the Connection's last good list, marked unavailable.
 Nothing polls: the api-server lists only what a request asks for.
-The kept lists are shared by every owner and keyed by Connection, so a deleted Connection's list stays until the process restarts.
 
-## Auth
+## Guarantees
 
-Only a principal unrestricted across the owner's agents reads the owner-wide catalog; an agent-bound API key is refused, since it spans every Connection the owner holds.
-An agent's catalog takes the agent permission check, so an Agent Editor reads the owner's; it holds the providers not granted to the agent only for an unrestricted principal, so an editor and a bound key see the agent's grants alone.
-The credential stays in the api-server for the length of the listing and is never returned.
+- Only a principal unrestricted across the owner's agents reads the owner-wide catalog.
+  An agent-bound API key is refused.
+- An Agent Editor and an agent-bound key see only the providers granted to the agent.
+- A provider's credential is never returned by a listing.
+- An internal model is never offered in a model menu.
+
+## Related
+
+- [harness-config](harness-config.md): the per-agent model catalog and session settings.
+- [profiles](profiles.md): the profiles Settings builds from this catalog.
+- [agent-editors](agent-editors.md): what an editor may read.
+- [connections](connections.md): provider Connections and their grants.

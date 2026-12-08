@@ -24,7 +24,10 @@ import {
   inheritanceOf,
 } from "../../modules/agents/index.js";
 import type { KitUpdateReporter } from "../../modules/starter-kits/services/kit-update-reporter.js";
-import type { SatellitesComposition } from "../../modules/satellites/index.js";
+import {
+  createAgentFileChannelRoutes,
+  type SatellitesComposition,
+} from "../../modules/satellites/index.js";
 import type { K8sClient } from "../../modules/agents/infrastructure/k8s.js";
 import { ANN_SWEEPABLE } from "../../modules/agents/infrastructure/labels.js";
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
@@ -57,7 +60,10 @@ import type { SkillSourceSeed } from "../../modules/skills/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
+import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import { mountAgentKbRoutes } from "./kb-endpoint.js";
+import { resolveAgent } from "./agent-auth.js";
 import { mountRuntimeTrpc } from "./runtime-trpc.js";
 import { mountInvocationRoutes } from "./invocation-endpoints.js";
 import {
@@ -85,7 +91,7 @@ import type {
   CaseStudyInspectionService,
   CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import type { AgentTelemetryService } from "../../modules/metrics/index.js";
+import type { AgentTelemetryService } from "../../modules/telemetry/index.js";
 import { composeFeaturesForOwner } from "../../modules/features/index.js";
 import { createChatFormPreferencesReader } from "../../modules/chat-forms/index.js";
 import type { EnvironmentsServiceImpl } from "../../modules/environments/index.js";
@@ -139,6 +145,11 @@ export interface HarnessApiServerAppDeps {
     agentId: string,
   ) => AgentSecretRequests;
   egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
+  outsidePostRequestsFor: (
+    owner: string,
+    agentId: string,
+  ) => OutsidePostRequests;
+  webSearchFor?: (agentId: string) => Promise<AgentWebSearch | null>;
 }
 
 export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
@@ -207,6 +218,9 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
       pinDriver: async (driverAgentId) => {
         await agentsRepo.setInvocationPin(driverAgentId);
       },
+      pinTarget: async (targetAgentId) => {
+        await agentsRepo.setInvocationPin(targetAgentId);
+      },
       parkTarget: async (agentId) => {
         await agentsRepo.patchAnnotations(agentId, { [ANN_SWEEPABLE]: null });
         await agentsServiceFor(owner).update({
@@ -252,11 +266,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
       namespace: config.namespace,
       store: artifacts,
       ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      workspace: {
-        agentHome: config.agentHome,
-        agentWorkDir: config.agentWorkDir,
-      },
-      objectStoreConfigured: Boolean(config.objectStorageEndpoint),
       publishLimits,
     });
 
@@ -306,10 +315,20 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
   const readChatFormPreferences = createChatFormPreferencesReader(db);
   const readsChannelHistory = hasSlackChannelHistory(db);
   const app = new Hono();
+  app.route(
+    "/",
+    createAgentFileChannelRoutes({
+      ownerOf: async (agentId) =>
+        (await resolveAgent((id) => deps.agentStateCache.get(id), agentId))
+          ?.owner ?? null,
+      repo: deps.satellitesBoot.repo,
+      fileChannel: deps.satellitesBoot.fileChannel,
+    }),
+  );
   app.use(limitRequestBody(MAX_AGENT_REQUEST_BODY_BYTES));
   mountMcpRoutes(app, {
     channelManager,
-    k8s: k8sClient,
+    namespace: config.namespace,
     readAgent: (id) => deps.agentStateCache.get(id),
     composeSkills,
     schedulesServiceFor: (owner) =>
@@ -334,11 +353,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     caseStudyInspection,
     carriesInspectorRole,
     readsChannelHistory,
-    chatFormPreferences: (owner, agentId) =>
-      readChatFormPreferences(
-        agentId,
-        async () => (await featureFlagsFor(owner))["chat-forms"],
-      ),
+    chatFormPreferences: readChatFormPreferences,
     agentImage: createAgentImageReader((id) => deps.agentStateCache.get(id)),
     environments: async (owner, agentId) => {
       const manage = Boolean((await featureFlagsFor(owner)).environments);
@@ -352,13 +367,20 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     agentTelemetry,
     spendStatusFor,
     satelliteOps: deps.satellitesBoot.agentOps,
+    satelliteMounts: {
+      filesFor: (agentId, owner) =>
+        deps.satellitesBoot.repo.grantedFilesSatellites(agentId, owner),
+      isPresent: (agentId) =>
+        deps.satellitesBoot.fileChannel.isPresent(agentId),
+    },
     satelliteWaitDeadlineMs: config.satelliteWaitDeadlineMs,
     sessionMessages: deps.sessionMessages,
     agentSecretRequestsFor: deps.agentSecretRequestsFor,
     egressProposalsFor: deps.egressProposalsFor,
+    outsidePostRequestsFor: deps.outsidePostRequestsFor,
+    ...(deps.webSearchFor ? { webSearchFor: deps.webSearchFor } : {}),
   });
   mountAgentKbRoutes(app, {
-    k8s: k8sClient,
     readAgent: (id) => deps.agentStateCache.get(id),
     kbMcp,
     connections: connectionsRepo,
@@ -372,7 +394,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     ...driverOpsDeps,
   });
   mountRuntimeTrpc(app, {
-    k8s: k8sClient,
     readAgent: (id) => deps.agentStateCache.get(id),
     hello: runtimeHello,
     sessionDirectory,

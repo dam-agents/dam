@@ -42,6 +42,12 @@ const NO_MARKS = {
   skip: async () => {},
   nudge: async () => false,
 };
+const NO_KIT_SEED = {
+  supports: async () => true,
+  send: async () => "kit-seed:none",
+  answer: async () => ({ state: "seeded" as const }),
+  abandon: async () => {},
+};
 const NO_LINKS: LinkedKits = {
   read: async () => {
     throw new Error("no linked kit in this test");
@@ -88,6 +94,7 @@ function fakeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     state: "starting",
     effectiveHibernationTimeoutMin: 30,
     stopRequested: false,
+    disabled: false,
     overBudget: false,
     podRestarts: 0,
     contributionFailures: [],
@@ -185,6 +192,13 @@ function makeHarness(
         return { ok: true, value: fakeAgent(agentId) } as never;
       },
       async announceSlackConnect() {},
+      async update() {
+        return null;
+      },
+      async disconnectSlack() {
+        return null;
+      },
+      async ensureReady() {},
     },
     schedules: {
       async createCron(input) {
@@ -225,6 +239,7 @@ function makeHarness(
       async getAgentConnections(agentId: string) {
         return { agentId, connections: agentGrants };
       },
+      async updateAgentConnections() {},
     },
     skills: {
       async applyEntries(input) {
@@ -260,6 +275,9 @@ function makeHarness(
     },
     kitUpstream: NO_UPSTREAM,
     kitUpdateMarks: NO_MARKS,
+    stampKit: async () => {},
+    kitClaim: { claim: async () => true, release: async () => {} },
+    kitSeed: NO_KIT_SEED,
     linkedKits,
     sessionPair: async () => undefined,
     runtimeMutator: {
@@ -364,6 +382,91 @@ describe("starter kits: apply", () => {
     ]);
     expect(calls.woken).toEqual(["agent-1"]);
     expect(calls.deleted).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a kit's page carries the digest of the resolution it showed, and the apply that names it sets up that same resolution.
+  it("applies the resolution its apply names by digest", async () => {
+    const { service, calls } = makeHarness(LOADED);
+    const shown = await service.get("platform", "code-reviewer");
+    expect(shown?.reviewedDigest).toMatch(/^[0-9a-f]{64}$/);
+
+    await service.apply({ ...APPLY, reviewedDigest: shown!.reviewedDigest! });
+
+    expect(calls.created).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: a catalog refresh re-resolves a kit's external seed at an unchanged kit commit. An apply that names the resolution a person reviewed is refused, and creates no agent.
+  it("refuses an apply whose kit changed after it was reviewed", async () => {
+    const row: LoadedKit = {
+      ...LOADED,
+      kit: kit({
+        seed: {
+          url: "https://github.com/acme/code-guardian",
+          ref: "v1.4.0",
+          commit: "a".repeat(40),
+          into: "work",
+        },
+      }),
+    };
+    const { service, calls } = makeHarness(row);
+    const shown = await service.get("platform", "code-reviewer");
+    row.kit = {
+      ...row.kit,
+      seed: { ...row.kit.seed!, commit: "b".repeat(40) },
+    };
+
+    await expect(
+      service.apply({ ...APPLY, reviewedDigest: shown!.reviewedDigest! }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.created).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a kit's catalog row can move to a new version with its seed held fixed; an apply that names the resolution a person reviewed is refused then too, so the digest is not the seed commit alone.
+  it("refuses an apply whose kit version moved after it was reviewed", async () => {
+    const row: LoadedKit = { ...LOADED };
+    const { service, calls } = makeHarness(row);
+    const shown = await service.get("platform", "code-reviewer");
+    row.version = "def456";
+
+    await expect(
+      service.apply({ ...APPLY, reviewedDigest: shown!.reviewedDigest! }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.created).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a kit read from a link pins its own commit, and its external seed re-resolves at that commit; an apply whose seed moved since the page was read is refused.
+  it("refuses a linked kit whose seed moved after it was reviewed", async () => {
+    const linked = (seedCommit: string): LinkedKit => ({
+      catalog: "link",
+      version: "c".repeat(40),
+      source: "link",
+      kit: kit({
+        seed: {
+          url: "https://github.com/acme/code-guardian",
+          ref: "main",
+          commit: seedCommit,
+          into: "work",
+        },
+      }),
+      skillsInKit: [],
+      link: { url: "https://github.com/acme/shared-kit" },
+    });
+    const reads = [linked("a".repeat(40)), linked("b".repeat(40))];
+    const { service, calls } = makeHarness(null, null, [], {
+      read: async () => reads.shift()!,
+    });
+    const url = "https://github.com/acme/shared-kit";
+    const shown = await service.inspect(url);
+
+    await expect(
+      service.apply({
+        ...APPLY,
+        catalog: "link",
+        link: { url, commit: shown.version },
+        reviewedDigest: shown.reviewedDigest!,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.created).toEqual([]);
   });
 
   it("records the applied kit as usage activity", async () => {
@@ -698,6 +801,9 @@ describe("starter kits: apply", () => {
           throw new Error("nope");
         },
         announceSlackConnect: async () => {},
+        update: async () => null,
+        disconnectSlack: async () => null,
+        ensureReady: async () => {},
       },
       schedules: {
         createCron: async () => {
@@ -716,6 +822,7 @@ describe("starter kits: apply", () => {
           agentId,
           connections: [],
         }),
+        updateAgentConnections: async () => {},
       },
       skills: {
         applyEntries: async () => ({ installed: [], added: 0, skipped: [] }),
@@ -726,6 +833,9 @@ describe("starter kits: apply", () => {
       egressRules: { seed: async () => {} },
       kitUpstream: NO_UPSTREAM,
       kitUpdateMarks: NO_MARKS,
+      stampKit: async () => {},
+      kitClaim: { claim: async () => true, release: async () => {} },
+      kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
       sessionPair: async () => undefined,
       runtimeMutator: {
@@ -819,6 +929,9 @@ describe("starter kits: apply", () => {
         list: async () => [],
         connectSlack: async () => ({}) as never,
         announceSlackConnect: async () => {},
+        update: async () => null,
+        disconnectSlack: async () => null,
+        ensureReady: async () => {},
       },
       schedules: {
         createCron: async (input) =>
@@ -835,6 +948,7 @@ describe("starter kits: apply", () => {
           agentId,
           connections: [],
         }),
+        updateAgentConnections: async () => {},
       },
       skills: {
         applyEntries: async () => {
@@ -847,6 +961,9 @@ describe("starter kits: apply", () => {
       egressRules: { seed: async () => {} },
       kitUpstream: NO_UPSTREAM,
       kitUpdateMarks: NO_MARKS,
+      stampKit: async () => {},
+      kitClaim: { claim: async () => true, release: async () => {} },
+      kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
       sessionPair: async () => undefined,
       runtimeMutator: {
@@ -928,6 +1045,9 @@ describe("starter kits: onboarding turn", () => {
           throw new Error("unreachable");
         },
         announceSlackConnect: async () => {},
+        update: async () => null,
+        disconnectSlack: async () => null,
+        ensureReady: async () => {},
       },
       schedules: {
         createCron: async (input) =>
@@ -941,6 +1061,7 @@ describe("starter kits: onboarding turn", () => {
         listConnections: async () => [connection("c-gh", "github-pat")],
         listTemplates: async () => TEMPLATES,
         getAgentConnections: async () => ({ connections: [] }) as never,
+        updateAgentConnections: async () => {},
       },
       skills: {
         applyEntries: async () => ({ applied: [], skipped: [] }) as never,
@@ -951,6 +1072,9 @@ describe("starter kits: onboarding turn", () => {
       egressRules: { seed: async () => {} },
       kitUpstream: NO_UPSTREAM,
       kitUpdateMarks: NO_MARKS,
+      stampKit: async () => {},
+      kitClaim: { claim: async () => true, release: async () => {} },
+      kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
       sessionPair: async () => undefined,
       runtimeMutator: {

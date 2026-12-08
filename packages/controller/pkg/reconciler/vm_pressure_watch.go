@@ -6,9 +6,6 @@ import (
 	"log/slog"
 	"time"
 
-	"k8s.io/apimachinery/pkg/labels"
-
-	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
@@ -105,16 +102,10 @@ func (r *AgentReconciler) pressurePass(ctx context.Context, owner string, p vmru
 	if r.agentCache == nil {
 		return
 	}
-	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
+	agents, err := r.ownerAgents(ctx, owner, true)
 	if err != nil {
 		slog.WarnContext(ctx, "vm memory: listing the owner's agents under pressure", "owner", owner, "error", err)
 		return
-	}
-	var agents []*apiv1.Agent
-	for _, obj := range items {
-		if a, err := FromCacheObject[apiv1.Agent](obj); err == nil {
-			agents = append(agents, a)
-		}
 	}
 	if name, ok := r.ownerMemoryPass(ctx, owner, agents, &p); ok && r.requeue != nil {
 		r.requeue(name, 0)

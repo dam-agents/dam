@@ -1,3 +1,4 @@
+import { Filter } from "@carbon/icons-react";
 import type { ReactNode } from "react";
 
 import { SectionLabel } from "@/components/ui/section-label";
@@ -6,24 +7,26 @@ import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
-import { SidebarAgentSessions } from "../../sessions/components/sidebar-agent-sessions.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
+import { useAgentSessionFilters } from "../../sessions/lib/agent-session-filters.js";
+import { shownSessionId } from "../../sessions/lib/shown-session.js";
+import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open.js";
 import { useSidebarSharedAgents } from "../hooks/use-sidebar-agents.js";
 import { holds } from "../lib/agent-permissions.js";
-import { AgentAvatar } from "./avatar/agent-avatar.js";
-import { SidebarSessionActions } from "./sidebar-agent-actions.js";
-
-const NO_PREVIEW: never[] = [];
-const noConversation = () => undefined;
+import { AgentAvatar, avatarMood } from "./avatar/agent-avatar.js";
+import { SidebarAgentActions } from "./sidebar-agent-actions.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The legacy sidebar's Shared with me section: the
- * Agents another person owns and named this person an Agent Editor of. It
- * sits below the person's own agents, so they always know whose agent they
- * are on, and is hidden while nothing is shared. A row the person may use
- * sessions on opens to the agent's Sessions, read from the agent itself, as
- * the attention record that previews the person's own agents holds none of
- * them; any other row opens the agent's settings.
+ * UNIT_BOUNDARY_DESCRIPTION: the sidebar's Shared with me section: the
+ * Agents another person owns and named this person an Agent Editor of. In
+ * All agents it sits below the person's own agents, so they always know
+ * whose agent they are on, and is hidden while nothing is shared. A row the
+ * person may use sessions on narrows the sidebar to that Agent and opens its
+ * new chat, as an own Agent does; any other row opens the agent's settings.
+ * A disabled Agent keeps its row, with the grey avatar Home gives one: a
+ * click opens its disabled chat without narrowing the sidebar, since its
+ * Sessions are on the stopped machine. In an agent view it shows only the
+ * selected Agent, when that one is shared.
  */
 export function SidebarSharedAgents({
   stickyHeaderClassName,
@@ -32,19 +35,51 @@ export function SidebarSharedAgents({
   stickyHeaderClassName: string;
   onNavigate?: () => void;
 }) {
-  const { shared, active, folded, openAgentId, sessionOpen, isOpen } =
-    useSidebarSharedAgents();
+  const { shared, openAgentId, sidebarAgent } = useSidebarSharedAgents();
   const openAgentSettings = useStore((s) => s.openAgentSettings);
-  const setAgentOpen = useStore((s) => s.setSidebarAgentOpen);
-  const showFolded = useStore((s) => s.sidebarShowHibernating);
-  const setShowFolded = useStore((s) => s.setSidebarShowHibernating);
+  const setSidebarAgent = useStore((s) => s.setSidebarAgent);
+  const selectAgent = useStore((s) => s.selectAgent);
+  const sessionOpen = useStore((s) => s.view === "chat" && !!shownSessionId(s));
   const startSession = useStartSession();
-  if (shared.length === 0) return null;
-  const shown = showFolded ? shared : active;
+  const agentFilters = useAgentSessionFilters();
   const navigate = (go: () => void) => () => {
     go();
     onNavigate?.();
   };
+
+  const openFor = (agent: AgentView) => {
+    if (!holds(agent.access, "sessions"))
+      return () => openAgentSettings(agent.id);
+    if (agent.disabled) return () => selectAgent(agent.id);
+    return () => {
+      setSidebarAgent(agent.id);
+      startSession(agent.id);
+    };
+  };
+  const row = (agent: AgentView) => {
+    const narrows = holds(agent.access, "sessions") && !agent.disabled;
+    return (
+      <SharedAgentRow
+        key={agent.id}
+        agent={agent}
+        current={agent.id === openAgentId && !sessionOpen}
+        selected={narrows && agent.id === sidebarAgent}
+        filtered={narrows && agentFilters.has(agent.id)}
+        onSelect={navigate(openFor(agent))}
+        actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
+      />
+    );
+  };
+
+  if (sidebarAgent !== null) {
+    const viewed = shared.find((agent) => agent.id === sidebarAgent);
+    return viewed ? (
+      <ul className="flex flex-col gap-px" data-testid="sidebar-shared-agents">
+        {row(viewed)}
+      </ul>
+    ) : null;
+  }
+  if (shared.length === 0) return null;
 
   return (
     <section
@@ -60,94 +95,46 @@ export function SidebarSharedAgents({
       >
         <SectionLabel>Shared with me</SectionLabel>
       </div>
-      <ul className="flex flex-col gap-px">
-        {shown.map((agent) => {
-          const current = agent.id === openAgentId;
-          const configure = navigate(() => openAgentSettings(agent.id));
-          if (!holds(agent.access, "sessions"))
-            return (
-              <SharedAgentRow
-                key={agent.id}
-                agent={agent}
-                current={current}
-                onSelect={configure}
-              />
-            );
-          const open = isOpen(agent.id);
-          return (
-            <SharedAgentRow
-              key={agent.id}
-              agent={agent}
-              current={current && !sessionOpen}
-              open={open}
-              onSelect={() => setAgentOpen(agent.id, !open)}
-              actions={
-                <SidebarSessionActions
-                  onNewSession={navigate(() => startSession(agent.id))}
-                  onConfigure={configure}
-                />
-              }
-            >
-              {open && (
-                <SidebarAgentSessions
-                  agentId={agent.id}
-                  open={current}
-                  preview={NO_PREVIEW}
-                  previewComplete={false}
-                  conversationOf={noConversation}
-                  onNavigate={onNavigate}
-                />
-              )}
-            </SharedAgentRow>
-          );
-        })}
-      </ul>
-      {folded.length > 0 && (
-        <button
-          type="button"
-          onClick={() => setShowFolded(!showFolded)}
-          aria-expanded={showFolded}
-          className="mt-px flex h-[30px] w-full items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          {showFolded ? "Show less" : `See all (${folded.length} more)`}
-        </button>
-      )}
+      <ul className="flex flex-col gap-px">{shared.map(row)}</ul>
     </section>
   );
 }
 
+const ACTIONS_PADDING =
+  "group-hover/agent:pr-[34px] group-focus-within/agent:pr-[34px] group-has-[[data-state=open]]/agent:pr-[34px]";
+
 function SharedAgentRow({
   agent,
   current,
-  open,
+  selected = false,
+  filtered = false,
   onSelect,
   actions,
-  children,
 }: {
   agent: AgentView;
   current: boolean;
-  open?: boolean;
+  selected?: boolean;
+  filtered?: boolean;
   onSelect: () => void;
-  actions?: ReactNode;
-  children?: ReactNode;
+  actions: ReactNode;
 }) {
+  useAutoWakeOnSidebarOpen(agent, selected);
   return (
     <li data-testid="sidebar-shared-agent" data-agent-id={agent.id}>
       <div
         className={cn(
           "group/agent relative flex items-center rounded-lg transition-colors",
-          current ? "bg-muted" : "hover:bg-muted",
+          current || selected ? "bg-muted" : "hover:bg-muted",
         )}
       >
         <div
           {...clickableProps(onSelect)}
           aria-current={current ? "page" : undefined}
-          aria-expanded={open}
           data-testid="sidebar-shared-agent-row"
           className={cn(
             "flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg pr-2 pl-3 text-left select-none",
-            actions && "group-hover/agent:pr-15",
-            open
+            ACTIONS_PADDING,
+            selected
               ? "text-foreground"
               : "text-foreground/90 hover:text-foreground",
           )}
@@ -155,6 +142,7 @@ function SharedAgentRow({
           <AgentAvatar
             name={agent.name}
             avatar={agent.avatar}
+            mood={avatarMood(undefined, agent)}
             size={24}
             className="shrink-0"
           />
@@ -163,15 +151,27 @@ function SharedAgentRow({
             className="min-w-0 flex-1 truncate text-sm font-medium"
           >
             {agent.name}
+            {agent.disabled && <span className="sr-only"> (disabled)</span>}
           </span>
+          {filtered && (
+            <span
+              data-testid="sidebar-agent-filtered"
+              title="Sessions filtered"
+              className={cn(
+                "flex size-4 shrink-0 items-center justify-center text-primary",
+                !selected &&
+                  "group-hover/agent:hidden group-focus-within/agent:hidden group-has-[[data-state=open]]/agent:hidden",
+              )}
+            >
+              <Filter size={12} aria-hidden />
+              <span className="sr-only">(sessions filtered)</span>
+            </span>
+          )}
         </div>
-        {actions && (
-          <div className="pointer-events-none absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/agent:pointer-events-auto group-focus-within/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100">
-            {actions}
-          </div>
-        )}
+        <div className="pointer-events-none absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/agent:pointer-events-auto group-focus-within/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100 group-has-[[data-state=open]]/agent:pointer-events-auto group-has-[[data-state=open]]/agent:opacity-100">
+          {actions}
+        </div>
       </div>
-      {children}
     </li>
   );
 }

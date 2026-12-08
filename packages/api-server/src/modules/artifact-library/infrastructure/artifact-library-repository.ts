@@ -54,22 +54,6 @@ export interface FolderRow {
   updatedAt: Date;
 }
 
-const TOUCH_LIMIT_DEFAULT = 200;
-const TOUCH_LIMIT_MAX = 200;
-
-function clampTouchLimit(limit: number | undefined): number {
-  if (limit === undefined) return TOUCH_LIMIT_DEFAULT;
-  return Math.min(Math.max(1, Math.trunc(limit)), TOUCH_LIMIT_MAX);
-}
-
-export interface TouchRow {
-  artifactId: string;
-  version: number;
-  agentId: string;
-  sessionId: string;
-  touchedAt: Date;
-}
-
 export interface VersionRow {
   artifactId: string;
   version: number;
@@ -128,6 +112,7 @@ export interface ArtifactLibraryRepository {
   ): Promise<ArtifactRow>;
   getArtifact(id: string, owner: string): Promise<ArtifactRow | null>;
   getArtifactBySlug(slug: string): Promise<ArtifactRow | null>;
+  getAgentOf(id: string): Promise<{ agentId: string | null } | null>;
   listArtifacts(query: ArtifactListQuery): Promise<ArtifactRow[]>;
   listSharedInFolder(folderId: string): Promise<ArtifactRow[]>;
   countSharedInFolder(folderId: string): Promise<number>;
@@ -147,12 +132,6 @@ export interface ArtifactLibraryRepository {
     owner: string;
     sessionId: string;
   }): Promise<boolean>;
-  listTouches(query: {
-    owner: string;
-    agentId: string;
-    sessionIds: readonly string[];
-    limit?: number;
-  }): Promise<(TouchRow & { fileName: string })[]>;
 
   advanceVersion(
     id: string,
@@ -297,6 +276,15 @@ export function createArtifactLibraryRepository(
       return row ?? null;
     },
 
+    async getAgentOf(id) {
+      const [row] = await db
+        .select({ agentId: artifactsTable.agentId })
+        .from(artifactsTable)
+        .where(eq(artifactsTable.id, id))
+        .limit(1);
+      return row ?? null;
+    },
+
     async getArtifactBySlug(slug) {
       const [row] = await db
         .select(artifactColumns)
@@ -424,46 +412,6 @@ export function createArtifactLibraryRepository(
         )
         .returning({ artifactId: versionsTable.artifactId });
       return updated.length > 0;
-    },
-
-    async listTouches({ owner, agentId, sessionIds, limit }) {
-      if (sessionIds.length === 0) return [];
-      const rows = await db
-        .select({
-          artifactId: versionsTable.artifactId,
-          version: versionsTable.version,
-          sessionId: versionsTable.sessionId,
-          touchedAt: versionsTable.createdAt,
-          fileName: artifactsTable.fileName,
-        })
-        .from(versionsTable)
-        .innerJoin(
-          artifactsTable,
-          eq(artifactsTable.id, versionsTable.artifactId),
-        )
-        .where(
-          and(
-            eq(artifactsTable.owner, owner),
-            eq(artifactsTable.agentId, agentId),
-            inArray(versionsTable.sessionId, [...sessionIds]),
-          ),
-        )
-        .orderBy(desc(versionsTable.createdAt))
-        .limit(clampTouchLimit(limit));
-      return rows.flatMap((row) =>
-        row.sessionId === null
-          ? []
-          : [
-              {
-                artifactId: row.artifactId,
-                version: row.version,
-                agentId,
-                sessionId: row.sessionId,
-                touchedAt: row.touchedAt,
-                fileName: row.fileName,
-              },
-            ],
-      );
     },
 
     async advanceVersion(id, owner, expectedVersion, patch, author) {

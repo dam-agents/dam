@@ -80,7 +80,7 @@ function TextPart({
   }
   if (hasRendererBlocks(text)) return <A2uiUserText text={text} />;
   return (
-    <span className="whitespace-pre-wrap break-words">
+    <span className="whitespace-pre-wrap wrap-anywhere">
       {text}
       {showCursor && (
         <span className="inline-block w-[7px] h-4 bg-accent ml-0.5 align-text-bottom anim-blink rounded-sm" />
@@ -136,9 +136,11 @@ export function ChatMessagePart({
       return <PermissionVerdictLine verdict={part} />;
     case "file":
       return (
-        <div className="inline-flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2">
+        <div className="inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-muted px-3 py-2">
           <Document size={14} className="text-muted-foreground shrink-0" />
-          <span className="text-xs text-muted-foreground">{part.name}</span>
+          <span className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+            {part.name}
+          </span>
           {part.size !== undefined && (
             <span className="text-[10px] text-muted-foreground">
               {formatBytes(part.size)}

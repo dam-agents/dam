@@ -1,0 +1,76 @@
+{
+  "title": "A tool call to a Satellite",
+  "desc": "The satellite worker long-polls the api-server over outbound HTTPS. An agent calls a Satellite's tool on its platform MCP server. The api-server checks that the Snapshot offers the tool and has room, stores a Job in Postgres, and answers with the result if it is quick or the job reference otherwise. The worker claims the Job, calls the tool, renews its lease while the tool runs, and reports the outcome. The api-server records it and wakes the agent with it.",
+  "participants": [
+    {
+      "id": "agent",
+      "title": "Agent",
+      "text": "Its harness",
+      "kind": "workspace",
+      "external": true
+    },
+    {
+      "id": "api",
+      "title": "api-server",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/satellites/mcp-tools.ts#export function registerSatelliteTools("
+    },
+    {
+      "id": "pg",
+      "title": "Postgres",
+      "kind": "control",
+      "external": true
+    },
+    {
+      "id": "worker",
+      "title": "Satellite worker",
+      "text": "On the user's machine",
+      "kind": "neutral",
+      "code": "packages/cli/src/modules/satellite/services/worker.ts#export function createWorker("
+    },
+    {
+      "id": "tool",
+      "title": "The tool",
+      "text": "MCP server or command",
+      "kind": "neutral",
+      "external": true
+    }
+  ],
+  "messages": [
+    {
+      "from": "worker",
+      "to": "api",
+      "label": "claim",
+      "sub": "long-poll, outbound HTTPS",
+      "code": "packages/api-server-api/src/modules/satellites/router.ts#claimFenced: serveSatellitesProcedure"
+    },
+    { "from": "agent", "to": "api", "label": "gpu_box__run" },
+    {
+      "note": ["offers the tool?", "room left?"],
+      "over": "api"
+    },
+    {
+      "from": "api",
+      "to": "pg",
+      "label": "insert the Job",
+      "code": "packages/api-server/src/modules/satellites/domain/admission.ts#export function admit("
+    },
+    { "from": "api", "to": "agent", "label": "result, or gpu-box#7", "dashed": true },
+    { "from": "api", "to": "worker", "label": "the Job", "dashed": true },
+    { "from": "worker", "to": "tool", "label": "call" },
+    { "from": "worker", "to": "api", "label": "heartbeat", "sub": "renews the lease" },
+    { "from": "tool", "to": "worker", "label": "result", "dashed": true },
+    {
+      "from": "worker",
+      "to": "api",
+      "label": "report",
+      "code": "packages/api-server-api/src/modules/satellites/router.ts#reportFenced: serveSatellitesProcedure"
+    },
+    {
+      "from": "api",
+      "to": "agent",
+      "label": "wake with the outcome",
+      "code": "packages/api-server/src/modules/satellites/services/outcome-delivery.ts#export function createOutcomeDelivery("
+    }
+  ]
+}

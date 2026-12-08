@@ -3,14 +3,17 @@ import { SessionMode, SessionType } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
+  CHANNEL_TYPES,
   channelTypeOfSession,
   defaultActivityFilters,
   isFiltered,
+  sessionChannelTypesFor,
 } from "../../modules/home/lib/activity-filter.js";
 import {
   filterActivitySessions,
   toActivitySessions,
 } from "../../modules/home/lib/activity-sessions.js";
+import { approvalsBannerCopy } from "../../modules/home/lib/approval-copy.js";
 import {
   type FeedItem,
   sortFeedItems,
@@ -129,14 +132,25 @@ describe("the activity filters", () => {
     expect(byId["chat"]).toBe("chat");
   });
 
-  // TEST_SCENARIO: a session an artifact's prompt opened is filed as an artifact session, not a chat, so it can be filtered on its own.
-  it("files an artifact prompt's session under artifact", () => {
+  // TEST_SCENARIO: a session an artifact's prompt opened is filed under Chat, since the filter has no artifact type users would recognize.
+  it("files an artifact prompt's session under chat", () => {
     expect(
       channelTypeOfSession({
         type: SessionType.Artifact,
         mode: SessionMode.Chat,
       }),
-    ).toBe("artifact");
+    ).toBe("chat");
+    expect(CHANNEL_TYPES).not.toContain("artifact");
+  });
+
+  // TEST_SCENARIO: narrowing to Chat asks the runtime for its artifact sessions too, so they stay in the list under Chat.
+  it("asks the runtime for artifact sessions with Chat", () => {
+    expect(sessionChannelTypesFor(["chat", "slack"])).toEqual([
+      "chat",
+      "artifact",
+      "slack",
+    ]);
+    expect(sessionChannelTypesFor(["slack"])).toEqual(["slack"]);
   });
 
   // TEST_SCENARIO: unchecking a type hides only that type, and the default set hides nothing.
@@ -153,18 +167,39 @@ describe("the activity filters", () => {
     expect(ids(filterActivitySessions(items, onlySchedule))).toEqual(["sched"]);
   });
 
-  // TEST_SCENARIO: the state filter is separate from the type filter, and every state keeps different sessions. "Needs attention" keeps the sessions with an approval waiting on the user, read or not. "Unread" keeps only sessions with activity newer than the seen watermark, so a session the user already read is not in the unread pile, and no two states may resolve to the same list, which is how a filter stops meaning anything.
+  // TEST_SCENARIO: the state filter is separate from the type filter, and every state keeps different sessions. "Unread" keeps only sessions with activity newer than the seen watermark, so a session the user already read is not in the unread pile, and no two states may resolve to the same list, which is how a filter stops meaning anything.
   it("gives each state its own sessions", () => {
     const base = defaultActivityFilters();
-    const byState = (
-      state: "any" | "needs-attention" | "in-progress" | "unread",
-    ) => ids(filterActivitySessions(items, { ...base, state }));
+    const byState = (state: "any" | "in-progress" | "unread") =>
+      ids(filterActivitySessions(items, { ...base, state }));
 
-    expect(byState("needs-attention")).toEqual(["seen"]);
     expect(byState("in-progress")).toEqual(["run"]);
     expect(byState("unread")).toEqual(["chat", "sched", "slack"]);
     expect(byState("any")).toHaveLength(items.length);
     expect(byState("unread")).not.toEqual(byState("in-progress"));
-    expect(byState("needs-attention")).not.toEqual(byState("unread"));
+  });
+});
+
+describe("approvals banner copy", () => {
+  it("TEST_SCENARIO: counts agents, not approvals, in the detail line", () => {
+    const approvals = ["a", "a", "a", "b", "b"].map((agentId) => ({ agentId }));
+    expect(approvalsBannerCopy(approvals)).toEqual({
+      title: "5 approvals waiting",
+      detail: "2 agents need your decision",
+    });
+  });
+
+  it("TEST_SCENARIO: one agent with several approvals is one agent", () => {
+    expect(approvalsBannerCopy([{ agentId: "a" }, { agentId: "a" }])).toEqual({
+      title: "2 approvals waiting",
+      detail: "An agent needs your decision",
+    });
+  });
+
+  it("TEST_SCENARIO: a single approval reads in the singular", () => {
+    expect(approvalsBannerCopy([{ agentId: "a" }])).toEqual({
+      title: "1 approval waiting",
+      detail: "An agent needs your decision",
+    });
   });
 });

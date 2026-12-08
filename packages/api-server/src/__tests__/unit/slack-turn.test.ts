@@ -1,14 +1,11 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { configureLogger } from "../../core/logger.js";
 import { describe, it, expect, vi } from "vitest";
 import { slackThreadKey, type AgentsService } from "api-server-api";
 import {
-  createSlackWorker,
   TURN_LINGER_MS,
   undeliveredNudge,
   type SlackWorkerDeps,
 } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import {
   AcpModelCallFailedError,
   AcpModelRefusedError,
@@ -17,21 +14,16 @@ import {
   type PromptUpdate,
   type SendPromptOpts,
 } from "../../core/acp-client.js";
-import {
-  EventType,
-  type ChannelTurnRelayed,
-  type DomainEvent,
-} from "../../events.js";
+import { EventType, type ChannelTurnRelayed } from "../../events.js";
 import {
   AgentWakeTimeoutError,
   type PodRestartState,
 } from "../../modules/agents/index.js";
 import type { ChannelTurnAttendance } from "../../core/turn-attendance.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
-
-const OWNER = "kc|owner-1";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 type SendPromptFn = (
   prompt: string | Array<unknown>,
@@ -45,6 +37,7 @@ function scripted(updates: PromptUpdate[], response: string): SendPromptFn {
   };
 }
 
+const MARKER = "provider-marker";
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const signed = (t: string) => `:robot_face: *agent-1*\n\n${t}`;
 
@@ -62,23 +55,8 @@ function harness(opts: {
   holdTurn?: boolean;
   readPodRestarts?: SlackWorkerDeps["readPodRestarts"];
 }) {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const held: Array<() => void> = [];
   const respond = opts.sendPrompt ?? scripted([], "the answer");
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: opts.listSessions ?? (async () => []),
-    sendPrompt: opts.holdTurn
-      ? async (prompt, sendOpts) => {
-          const response = await respond(prompt, sendOpts);
-          await new Promise<void>((release) => held.push(release));
-          return response;
-        }
-      : respond,
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: opts.turnStatus ?? (async () => "unknown" as const),
-  };
   const agents = {
     ensureReady: opts.ensureReady ?? (async () => {}),
     ...(opts.agentName !== undefined
@@ -86,55 +64,48 @@ function harness(opts: {
       : {}),
   } as unknown as AgentsService;
 
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async (_provider: string, slackUserId: string) =>
-        opts.linkedUser ? opts.linkedUser(slackUserId) : OWNER,
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: opts.ambient === true,
-          isDefault: true,
-        },
-      ],
-      resolveSlackChannelsByInstance: async () => [
-        { id: opts.boundChannel?.() ?? "C1", teamId: "" },
-      ],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
+  const { gw, events, worker } = slackWorkerHarness({
+    ambient: opts.ambient === true,
+    makeAcp: (base) => ({
+      ...base,
+      listSessions: opts.listSessions ?? base.listSessions,
+      sendPrompt: opts.holdTurn
+        ? async (prompt, sendOpts) => {
+            const response = await respond(prompt, sendOpts);
+            await new Promise<void>((release) => held.push(release));
+            return response;
+          }
+        : respond,
+      turnStatus: opts.turnStatus ?? base.turnStatus,
+    }),
+    deps: {
+      agents: () => agents,
+      identityLinks: {
+        resolve: async (_provider: string, slackUserId: string) =>
+          opts.linkedUser ? opts.linkedUser(slackUserId) : OWNER,
+      } as never,
+      channelRegistry: {
+        resolveSlackBindings: async () => [
+          {
+            instanceName: "agent-1",
+            owner: OWNER,
+            ambient: opts.ambient === true,
+            isDefault: true,
+          },
+        ],
+        resolveSlackChannelsByInstance: async () => [
+          { id: opts.boundChannel?.() ?? "C1", teamId: "" },
+        ],
+      } as never,
+      ...(opts.attendance ? { attendance: opts.attendance } : {}),
+      wakeWait: {
+        patienceMs: opts.wakePatienceMs ?? 60_000,
+        sleep: async () => {},
+      },
+      ...(opts.readPodRestarts
+        ? { readPodRestarts: opts.readPodRestarts }
+        : {}),
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: opts.attendance ?? stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
-    settleMs: 0,
-    wakeWait: {
-      patienceMs: opts.wakePatienceMs ?? 60_000,
-      sleep: async () => {},
-    },
-    ...(opts.readPodRestarts ? { readPodRestarts: opts.readPodRestarts } : {}),
   });
 
   return {
@@ -448,7 +419,7 @@ describe("slack reply / react tools", () => {
       elements: [
         {
           type: "mrkdwn",
-          text: ":robot_face: <http://ui/a/agent-1?s=sess-42|Sent by an agent>",
+          text: ":robot_face: <http://ui/a/agent-1?s=sess-42|Sent by an agent> · Run `/dam` to see every agent here or whisper to one",
         },
       ],
     });
@@ -467,7 +438,7 @@ describe("slack reply / react tools", () => {
       elements: [
         {
           type: "mrkdwn",
-          text: ":robot_face: <http://ui/a/agent-1|Sent by an agent>",
+          text: ":robot_face: <http://ui/a/agent-1|Sent by an agent> · Run `/dam` to see every agent here or whisper to one",
         },
       ],
     });
@@ -591,6 +562,66 @@ describe("slack reply / react tools", () => {
         'your owner with stated reason: "Don\'t share that here.". Do not ' +
         "reply to this message, this is a notice only.</notice>",
     });
+  });
+
+  /**
+   * TEST_SCENARIO: Slack refuses the delete, and its own error names the post
+   * and the call behind it. The owner reads a line of this platform's own, so
+   * nothing Slack said reaches the channel.
+   */
+  it("keeps Slack's own text out of a refused delete", async () => {
+    const h = harness({
+      holdTurn: true,
+      linkedUser: (id) => (id === "U-OWNER" ? OWNER : null),
+    });
+    await h.mention();
+    await tick();
+    const posts = vi.spyOn(h.gw, "postMessage");
+    await h.worker.reply("agent-1", { text: "here you go" });
+    h.finishTurns();
+    await tick();
+    const posted = (await posts.mock.results[0]!.value) as { ts: string };
+    const sent = posts.mock.calls[0]![0];
+    h.gw.setMessage("C1", {
+      ts: posted.ts,
+      user: "U-BOT",
+      threadTs: "1.1",
+      text: "here you go",
+      ...(sent.blocks ? { blocks: sent.blocks } : {}),
+      ...(sent.metadata ? { metadata: sent.metadata } : {}),
+    });
+    const link = await h.gw.getPermalink("C1", posted.ts, "");
+    const modals = vi.spyOn(h.gw, "openModal");
+
+    expect(
+      await h.gw.fireCommand({
+        text: `delete ${link}`,
+        userId: "U-OWNER",
+        channelId: "C1",
+      }),
+    ).toBe("");
+
+    const view = modals.mock.calls[0]![0].view as { private_metadata: string };
+    vi.spyOn(h.gw, "deleteMessage").mockRejectedValue(
+      Object.assign(new Error(`An API error occurred: ${MARKER}`), {
+        data: { error: MARKER },
+      }),
+    );
+    await h.gw.fireViewSubmission({
+      callbackId: "agent_post_delete_confirm",
+      privateMetadata: view.private_metadata,
+      userId: "U-OWNER",
+      teamId: "",
+      inputs: { reason: "" },
+    });
+    await tick();
+
+    const told = h
+      .records()
+      .flatMap((r) => (r.kind === "ephemeral" ? [r.text] : []))
+      .at(-1);
+    expect(told).toContain("Couldn't delete the post.");
+    expect(told).not.toContain(MARKER);
   });
 
   it("reply errors when there is no active thread and none is given", async () => {
@@ -1159,6 +1190,7 @@ describe("slack turn — contract framing and attendance", () => {
             open--;
           };
         },
+        releaseAddressed: async () => {},
       } satisfies ChannelTurnAttendance,
     };
   }

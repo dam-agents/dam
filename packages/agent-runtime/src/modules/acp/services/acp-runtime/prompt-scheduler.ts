@@ -112,13 +112,15 @@ export interface PromptScheduler {
   isRunTurn(sessionId: string): boolean;
   hasWork(sessionId: string): boolean;
   anyWork(): boolean;
+  waitingWork(): { queuedPrompts: number; steers: number; settings: number };
   activeTurnCount(): number;
   activeTurnSince(): number | null;
   onEngaged(sessionId: string): void;
   onSessionReady(sessionId: string): void;
   onDetached(sessionId: string): void;
-  refuseQueue(sessionId: string, message: string): void;
+  refuseQueue(sessionId: string, message: string, data?: unknown): void;
   snapshot(sessionId: string): QueuedPrompt[];
+  listing(sessionId: string): QueuedPrompt[];
   update(
     sessionId: string,
     promptId: string,
@@ -174,9 +176,11 @@ export interface PromptSchedulerDeps {
  * with a structured error) and promoted when the turn ahead of it ends. The
  * scheduler tells the sender each prompt's fate itself — accepted, queued,
  * started — over the sender's own channel, and answers the runtime's
- * busy/idle questions about turn state. Every change to a queue is announced
- * over onQueueChanged and snapshot lists it, so every viewer sees the same
- * queue the scheduler holds.
+ * busy/idle questions about turn state. Every change to a queue or to a steer
+ * in flight is announced over onQueueChanged. listing lists the steer in
+ * flight, marked steering and not editable, ahead of the queue, so every
+ * viewer sees each prompt the scheduler holds until the harness takes it;
+ * snapshot lists the queue alone, which is what still waits to start.
  * A steerable prompt that arrives while a turn runs and nothing waits ahead of
  * it is steered into that turn instead of queued, when the harness steers; so
  * is the queue, whenever a turn is running and no steer is out. Steerable
@@ -196,7 +200,10 @@ export interface PromptSchedulerDeps {
  * timer; so is one the user asks to send now (steerNow), with
  * every prompt queued before it, accepting the cut. The steer is a round
  * trip: while it is out, the queue holds, so a turn ending in that window
- * cannot start a later prompt ahead of it. Injected, each prompt of the batch
+ * cannot start a later prompt ahead of it. A prompt steered as it arrives is
+ * accepted as queued when its steer starts, as one that waits for a steer
+ * point is, so its sender never waits on the harness to learn that the
+ * runtime has it. Injected, each prompt of the batch
  * is part of the running turn and its sender is answered when that turn ends;
  * refused, the batch goes back to the head of the queue in order and waits for
  * the next turn. Either way each prompt reaches the harness once. A steer by
@@ -221,9 +228,10 @@ export interface PromptSchedulerDeps {
  * discarded anywhere without its prompts being written down first. Nothing
  * outside this module ever removes a queue itself. refuseQueue answers each
  * sender with an error too, so the reason reaches the client that is still
- * there to hear it, and writes the prompts down all the same: the session a
- * refused prompt started in is often removed as never stored, and the record
- * is what brings the text back.
+ * there to hear it, with the machine-readable data the caller gives, and
+ * writes the prompts down all the same: the session a refused prompt started
+ * in is often removed as never stored, and the record is what brings the text
+ * back.
  * A setting change for a session (its model or mode) waits in the same place
  * but is not a turn: it applies to the session's next turn, so it waits for
  * the turn in flight to end and for the session to be loaded back into the
@@ -247,12 +255,11 @@ export function createPromptScheduler(
       startedAt: number;
     }
   >();
-  const steering = new Map<string, PromptSubmission>();
-  const steeringBatches = new WeakMap<PromptSubmission, PromptSubmission[]>();
+  const steering = new Map<string, PromptSubmission[]>();
   const steerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const queues = new Map<string, PromptSubmission[]>();
   const pendingSettings = new Map<string, PromptSubmission[]>();
-  const settingsInFlight = new Map<string, Map<number, PromptSubmission>>();
+  const settingsInFlight = new Map<string, PromptSubmission>();
   const steerWaitMs = deps.steerWaitMs ?? DEFAULT_STEER_WAIT_MS;
 
   function clearSteerTimer(sessionId: string): void {
@@ -327,10 +334,14 @@ export function createPromptScheduler(
     answerSteerOnly(stranded, strandedAnswer(sessionId));
   }
 
-  function refuseSettings(sessionId: string, message: string): void {
+  function refuseSettings(
+    sessionId: string,
+    message: string,
+    data?: unknown,
+  ): void {
     const settings = pendingSettings.get(sessionId);
     pendingSettings.delete(sessionId);
-    for (const entry of settings ?? []) refuse(entry, message);
+    for (const entry of settings ?? []) refuse(entry, message, data);
   }
 
   const sessionLoaded = (entry: PromptSubmission): boolean =>
@@ -360,11 +371,7 @@ export function createPromptScheduler(
 
   function sendSetting(entry: PromptSubmission): boolean {
     if (!deps.sendToAgent(entry.frame)) return false;
-    const inFlight =
-      settingsInFlight.get(entry.sessionId) ??
-      new Map<number, PromptSubmission>();
-    inFlight.set(entry.outboundId, entry);
-    settingsInFlight.set(entry.sessionId, inFlight);
+    settingsInFlight.set(entry.sessionId, entry);
     return true;
   }
 
@@ -377,12 +384,7 @@ export function createPromptScheduler(
     const inFlight = steering.get(sessionId);
     steering.delete(sessionId);
     const inFlightOrdinary =
-      inFlight === undefined
-        ? []
-        : answerSteerOnly(
-            steeringBatches.get(inFlight) ?? [inFlight],
-            "noRunningTurn",
-          );
+      inFlight === undefined ? [] : answerSteerOnly(inFlight, "noRunningTurn");
     const queued = queues.get(sessionId);
     const dropped = [
       ...(inFlightOrdinary.length === 0 ? [] : [leadOf(inFlightOrdinary)]),
@@ -510,13 +512,14 @@ export function createPromptScheduler(
 
   function beginSteer(batch: PromptSubmission[]): void {
     const entry = leadOf(batch);
-    steeringBatches.set(entry, batch);
-    steering.set(entry.sessionId, entry);
+    const sessionId = entry.sessionId;
+    steering.set(sessionId, batch);
+    deps.onQueueChanged?.(sessionId);
     const steer = deps.steer;
     if (steer === undefined) return;
     steer(entry, batch).then(
-      (outcome) => settleSteer(entry, outcome),
-      () => settleSteer(entry, "refused"),
+      (outcome) => settleSteer(sessionId, batch, outcome),
+      () => settleSteer(sessionId, batch, "refused"),
     );
   }
 
@@ -529,7 +532,6 @@ export function createPromptScheduler(
     if (canSteerNow(head)) {
       const batch = takeBatch(queue, "steer");
       if (queue.length === 0) queues.delete(sessionId);
-      deps.onQueueChanged?.(sessionId);
       beginSteer(batch);
       return;
     }
@@ -550,11 +552,13 @@ export function createPromptScheduler(
     );
   }
 
-  function settleSteer(entry: PromptSubmission, outcome: SteerOutcome): void {
-    const sessionId = entry.sessionId;
-    if (steering.get(sessionId) !== entry) return;
+  function settleSteer(
+    sessionId: string,
+    batch: PromptSubmission[],
+    outcome: SteerOutcome,
+  ): void {
+    if (steering.get(sessionId) !== batch) return;
     steering.delete(sessionId);
-    const batch = steeringBatches.get(entry) ?? [entry];
     if (outcome === "refused") {
       const ordinary = answerSteerOnly(batch, "noRunningTurn");
       for (const member of [...ordinary].reverse()) {
@@ -562,10 +566,12 @@ export function createPromptScheduler(
         enqueue(member, true);
       }
       for (const member of ordinary) notifyAccepted(member, true);
+      deps.onQueueChanged?.(sessionId);
       maybeStartNext(sessionId);
       return;
     }
     for (const member of batch) joinTurn(sessionId, member);
+    deps.onQueueChanged?.(sessionId);
     if (!activeTurns.has(sessionId)) maybeStartNext(sessionId);
     else steerFromQueue(sessionId);
   }
@@ -616,6 +622,25 @@ export function createPromptScheduler(
     steerFromQueue(sessionId);
   }
 
+  function listed(entry: PromptSubmission): QueuedPrompt {
+    return {
+      promptId: entry.promptId,
+      blocks: entry.blocks ?? [],
+      queuedAt: entry.queuedAt ?? "",
+      editable: entry.editable === true && entry.promptId !== null,
+      ...(entry.sender !== undefined && { sender: entry.sender }),
+    };
+  }
+
+  function queueOf(sessionId: string): QueuedPrompt[] {
+    const queue = queues.get(sessionId) ?? [];
+    const starting = nothingAhead(sessionId) ? firstBatchSize(queue) : 0;
+    return queue.map((entry, i) => ({
+      ...listed(entry),
+      ...(i < starting && { starting: true }),
+    }));
+  }
+
   function submitSteerOnly(
     submission: PromptSubmission,
     steerOnly: SteerOnly,
@@ -638,7 +663,11 @@ export function createPromptScheduler(
     return "queued";
   }
 
-  function refuse(entry: PromptSubmission, message?: string): void {
+  function refuse(
+    entry: PromptSubmission,
+    message?: string,
+    data?: unknown,
+  ): void {
     if (entry.originalId === null) return;
     sendToChannel(
       entry.channel,
@@ -652,7 +681,7 @@ export function createPromptScheduler(
                 message: `${PROMPT_QUEUE_FULL_MESSAGE} for session ${entry.sessionId}`,
                 data: { code: PROMPT_QUEUE_FULL_CODE },
               }
-            : { code: -32000, message },
+            : { code: -32000, message, ...(data !== undefined && { data }) },
       }),
     );
   }
@@ -663,6 +692,8 @@ export function createPromptScheduler(
         return submitSteerOnly(submission, submission.steerOnly);
       const sessionId = submission.sessionId;
       if (!queues.get(sessionId)?.length && canSteerNow(submission)) {
+        submission.queuedAt = new Date().toISOString();
+        notifyAccepted(submission, true);
         beginSteer([submission]);
         return "steering";
       }
@@ -723,8 +754,9 @@ export function createPromptScheduler(
       const roleOf = deps.modeRoleOf;
       if (roleOf === undefined) return [];
       const work: ModeWork[] = [];
-      for (const entry of settingsInFlight.get(sessionId)?.values() ?? []) {
-        const role = roleOf(entry);
+      const inFlight = settingsInFlight.get(sessionId);
+      if (inFlight !== undefined) {
+        const role = roleOf(inFlight);
         if (role !== null) work.push({ role, sent: true });
       }
       for (const entry of pendingSettings.get(sessionId) ?? []) {
@@ -747,8 +779,8 @@ export function createPromptScheduler(
 
     onSettingResponse(sessionId, outboundId) {
       const inFlight = settingsInFlight.get(sessionId);
-      if (!inFlight?.delete(outboundId)) return;
-      if (inFlight.size === 0) settingsInFlight.delete(sessionId);
+      if (inFlight === undefined || inFlight.outboundId !== outboundId) return;
+      settingsInFlight.delete(sessionId);
       maybeStartNext(sessionId);
     },
 
@@ -815,6 +847,14 @@ export function createPromptScheduler(
       );
     },
 
+    waitingWork() {
+      let queuedPrompts = 0;
+      for (const queue of queues.values()) queuedPrompts += queue.length;
+      let settings = settingsInFlight.size;
+      for (const queued of pendingSettings.values()) settings += queued.length;
+      return { queuedPrompts, steers: steering.size, settings };
+    },
+
     activeTurnCount() {
       return activeTurns.size;
     },
@@ -836,16 +876,16 @@ export function createPromptScheduler(
       maybeStartNext(sessionId);
     },
 
-    refuseQueue(sessionId, message) {
+    refuseQueue(sessionId, message, data) {
       clearSteerTimer(sessionId);
-      refuseSettings(sessionId, message);
+      refuseSettings(sessionId, message, data);
       const queue = queues.get(sessionId);
       if (queue === undefined) return;
       queues.delete(sessionId);
       deps.onQueueChanged?.(sessionId);
       const dropped = answerSteerOnly(queue, "noRunningTurn");
       if (dropped.length === 0) return;
-      for (const entry of dropped) refuse(entry, message);
+      for (const entry of dropped) refuse(entry, message, data);
       deps.onQueueDropped(sessionId, dropped, "harness-refused");
     },
 
@@ -901,8 +941,8 @@ export function createPromptScheduler(
     },
 
     resolveSteer(sessionId, outcome) {
-      const inFlight = steering.get(sessionId);
-      if (inFlight !== undefined) settleSteer(inFlight, outcome);
+      const batch = steering.get(sessionId);
+      if (batch !== undefined) settleSteer(sessionId, batch, outcome);
     },
 
     withdraw(channel) {
@@ -926,17 +966,17 @@ export function createPromptScheduler(
       steerFromQueue(sessionId);
     },
 
-    snapshot(sessionId) {
-      const queue = queues.get(sessionId) ?? [];
-      const starting = nothingAhead(sessionId) ? firstBatchSize(queue) : 0;
-      return queue.map((entry, i) => ({
-        promptId: entry.promptId,
-        blocks: entry.blocks ?? [],
-        queuedAt: entry.queuedAt ?? "",
-        editable: entry.editable === true && entry.promptId !== null,
-        ...(i < starting && { starting: true }),
-        ...(entry.sender !== undefined && { sender: entry.sender }),
-      }));
+    snapshot: queueOf,
+
+    listing(sessionId) {
+      return [
+        ...(steering.get(sessionId) ?? []).map((entry) => ({
+          ...listed(entry),
+          editable: false,
+          steering: true,
+        })),
+        ...queueOf(sessionId),
+      ];
     },
 
     onDetached(sessionId) {

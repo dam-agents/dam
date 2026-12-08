@@ -35,6 +35,7 @@ import {
   sessionOf,
   sessionOfRunningTurn,
   type ModelRouter,
+  type SessionModelChoice,
 } from "../../modules/model-router/index.js";
 
 const seen: {
@@ -45,6 +46,7 @@ const seen: {
 let upstream: Server;
 let upstreamBase = "";
 let router: ModelRouter;
+const sessionModels = new Map<string, SessionModelChoice>();
 
 const HARNESSES: Record<string, ModelRouterBinding> = {
   "claude-code": {
@@ -57,7 +59,6 @@ const HARNESSES: Record<string, ModelRouterBinding> = {
   bob: {
     dialects: ["openai-chat"],
     modelFromSession: true,
-    tierAliases: ["premium-ide", "explorer", "fast", "premium", "ultra"],
   },
 };
 
@@ -237,6 +238,7 @@ beforeAll(async () => {
     envState,
     harnesses: HARNESSES,
     defaultHarness: "claude-code",
+    sessionModelOf: (sessionId) => sessionModels.get(sessionId) ?? null,
     port: 0,
     log: () => {},
   });
@@ -712,7 +714,7 @@ describe("session handles", () => {
    * whichever provider happens to list that name. */
   it("runs Bob's and Codex's calls on the session's model and its subagents on the subagent model", async () => {
     seen.length = 0;
-    router.setSessionModel("bob-s1", {
+    sessionModels.set("bob-s1", {
       model: "cb/rits/zai-org/glm-5-3",
       subagentModel: "ibm/gpt-5.5",
     });
@@ -741,9 +743,9 @@ describe("session handles", () => {
       path: "/ibm/v1/chat/completions",
       body: { model: "gpt-5.5" },
     });
-    router.clearSessionModel("bob-s1");
+    sessionModels.delete("bob-s1");
 
-    router.setSessionModel("codex-s1", { model: "cb/rits/zai-org/glm-5-3" });
+    sessionModels.set("codex-s1", { model: "cb/rits/zai-org/glm-5-3" });
     const builtin = await post(
       "/v1/responses",
       { model: "gpt-5.6-luna", input: [] },
@@ -759,7 +761,7 @@ describe("session handles", () => {
       body: { model: "rits/zai-org/glm-5-3" },
     });
     // TEST_SCENARIO: a Codex subagent thread asks for the session's own model by its qualified name; with a subagent model set, the thread goes there and the main thread stays.
-    router.setSessionModel("codex-s1", {
+    sessionModels.set("codex-s1", {
       model: "cb/rits/zai-org/glm-5-3",
       subagentModel: "ibm/gpt-5.5",
     });
@@ -786,13 +788,13 @@ describe("session handles", () => {
       },
     );
     expect(seen.at(-1)).toMatchObject({ path: "/cb/v1/responses" });
-    router.clearSessionModel("codex-s1");
+    sessionModels.delete("codex-s1");
     // TEST_SCENARIO: a session on the harness's default model has no model of its own, yet its subagent model still applies; main calls keep the body's own model.
-    router.setSessionModel("bob-s2", {
+    sessionModels.set("bob-s2", {
       model: null,
       subagentModel: "ibm/gpt-5.5",
     });
-    router.setSessionModel("codex-s2", {
+    sessionModels.set("codex-s2", {
       model: null,
       subagentModel: "ibm/gpt-5.5",
     });
@@ -828,8 +830,8 @@ describe("session handles", () => {
       path: "/ibm/v1/responses",
       body: { model: "gpt-5.5" },
     });
-    router.clearSessionModel("bob-s2");
-    router.clearSessionModel("codex-s2");
+    sessionModels.delete("bob-s2");
+    sessionModels.delete("codex-s2");
     const unset = await post(
       "/inference/v1/chat/completions",
       { model: "ibm/gpt-5.5", messages: [] },
@@ -1155,16 +1157,29 @@ describe("replay rules", () => {
     ).toEqual({ max_tokens: 1000 });
   });
 
-  /** TEST_SCENARIO: A streamed chat completion without stream_options gets
-   * include_usage so the final chunk carries the usage the spend records
-   * need; a body that sets its own stream_options is left alone. */
+  /** TEST_SCENARIO: A streamed chat completion gets include_usage so the
+   * final chunk carries the usage the spend records need, also over a false
+   * the client sent; its other stream_options pass unchanged, and a body
+   * that already asks for the usage is left alone. */
   it("asks for the usage chunk on streamed chat completions", () => {
     expect(ensureStreamUsage({ stream: true }, "openai-chat")).toEqual({
       stream: true,
       stream_options: { include_usage: true },
     });
-    const own = { stream: true, stream_options: { include_usage: false } };
-    expect(ensureStreamUsage(own, "openai-chat")).toBe(own);
+    expect(
+      ensureStreamUsage(
+        {
+          stream: true,
+          stream_options: { include_usage: false, include_obfuscation: false },
+        },
+        "openai-chat",
+      ),
+    ).toEqual({
+      stream: true,
+      stream_options: { include_usage: true, include_obfuscation: false },
+    });
+    const asked = { stream: true, stream_options: { include_usage: true } };
+    expect(ensureStreamUsage(asked, "openai-chat")).toBe(asked);
     expect(ensureStreamUsage({ stream: true }, "openai-responses")).toEqual({
       stream: true,
     });

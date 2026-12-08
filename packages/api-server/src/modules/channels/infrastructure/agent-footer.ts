@@ -1,5 +1,6 @@
 import { OUTBOUND_TOOL_PREFIX } from "../../../core/platform-mcp.js";
 import { promptSafeName } from "../inbound-file.js";
+import { escapeLinkLabel } from "../domain/channel-blocks.js";
 
 import type {
   SlackBlock,
@@ -20,22 +21,17 @@ export interface AgentFooter {
   emoji?: string;
   sessionId?: string;
   ambientRound?: boolean;
+  hint?: string;
 }
 
 const AMBIENT_ROUND_PARAM = "via=ambient";
 
-function escapeLinkLabel(name: string): string {
-  return name
-    .replace(/[|\r\n]+/g, " ")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 export function agentFooterLabel(agentName?: string): string {
   return `Sent by ${agentName?.trim() || "an agent"}`;
+}
+
+export function commandMenuHint(brandShort: string): string {
+  return `Run \`/${brandShort}\` to see every agent here or whisper to one`;
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: the address that opens one of an agent's sessions in the web chat, through the public agent page, which signs a visitor in first. */
@@ -55,7 +51,8 @@ export function agentFooterMrkdwn(footer: AgentFooter): string {
   ];
   const query = params.length > 0 ? `?${params.join("&")}` : "";
   const emoji = footer.emoji ? `${footer.emoji} ` : "";
-  return `${emoji}<${footer.uiBaseUrl}${PUBLIC_AGENT_PATH}${footer.agentId}${query}|${label || footer.agentId}>`;
+  const hint = footer.hint ? ` · ${footer.hint}` : "";
+  return `${emoji}<${footer.uiBaseUrl}${PUBLIC_AGENT_PATH}${footer.agentId}${query}|${label || footer.agentId}>${hint}`;
 }
 
 export function agentContextBlock(footer: AgentFooter): SlackBlock {
@@ -128,6 +125,13 @@ export function footerMarksAmbientRound(message: SlackMessage): boolean {
   return footerTexts(message).some((text) =>
     FOOTER_AMBIENT_ROUND_RE.test(text),
   );
+}
+
+export function footerCarriesHint(
+  message: SlackMessage,
+  hint: string,
+): boolean {
+  return footerTexts(message).some((text) => text.endsWith(` · ${hint}`));
 }
 
 export function footerSessionId(message: SlackMessage): string | null {

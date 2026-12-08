@@ -37,10 +37,7 @@ import type {
   ChannelManager,
   ChannelAttachment,
 } from "./../../modules/channels/services/channel-manager.js";
-import type {
-  K8sClient,
-  KubeObject,
-} from "../../modules/agents/infrastructure/k8s.js";
+import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { agentServiceClient } from "../../core/agent-service-client.js";
 import type {
   SubAgentAwaitMarks,
@@ -99,17 +96,18 @@ import {
 import {
   registerAgentTelemetryTools,
   type AgentTelemetryService,
-} from "../../modules/metrics/index.js";
-import {
-  DEFAULT_SATELLITE_WAIT_MS,
-  registerSatelliteTools,
-} from "../../modules/satellites/index.js";
+} from "../../modules/telemetry/index.js";
+import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
 import { registerChatFormTools } from "../../modules/chat-forms/index.js";
 import { registerConnectionSecretTool } from "../../modules/connections/mcp-tools.js";
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import { registerEgressProposalTool } from "../../modules/approvals/mcp-tools.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
+import { outsidePostAnswer } from "./outside-post-answer.js";
+import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
+import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import type { ChatFormPreferences } from "api-server-api/chat-forms";
 
 function resolveWorkspacePath(input: string): string {
@@ -160,6 +158,20 @@ function namePost(
     : sent;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what a failed send records in its audit line:
+ * the error the agent was given, and Slack's own error code
+ * (`not_in_channel`, `channel_not_found`, …) when Slack refused the call — the
+ * one way to tell afterwards why a post did not go out. */
+function sendFailureAudit(
+  result: { ok: true } | { error: string; refused?: string },
+): { error?: string; slackError?: string } {
+  if (!("error" in result)) return {};
+  return {
+    error: result.error,
+    ...(result.refused ? { slackError: result.refused } : {}),
+  };
+}
+
 function attachmentFailureText(
   sent: string,
   repost: string,
@@ -204,7 +216,7 @@ const SESSION_LOOKUP_TIMEOUT_MS = 2_000;
 export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
-  k8s: K8sClient;
+  namespace: string;
   skills: SkillsService;
   schedules: SchedulesService;
   markOnboardingComplete: ((agentId: string) => Promise<void>) | null;
@@ -233,9 +245,9 @@ export interface McpSessionDeps {
   keptSubAgents?: boolean;
   subAgent?: boolean;
   agentTelemetry: AgentTelemetryService;
-  spendStatus?: () => Promise<SpendStatus>;
+  spendStatus: () => Promise<SpendStatus>;
   sessionRef?: string;
-  sessionMessages?: SessionMessages;
+  sessionMessages: SessionMessages;
   chatForms?: ChatFormPreferences | null;
   readsChannelHistory?: boolean;
   satellites?: {
@@ -243,8 +255,11 @@ export interface McpSessionDeps {
     granted: SatelliteView[];
     waitDeadlineMs: number;
   } | null;
-  secretRequests?: AgentSecretRequests;
-  egressProposals?: EgressProposals;
+  mountInstructions?: string | null;
+  secretRequests: AgentSecretRequests;
+  egressProposals: EgressProposals;
+  outsidePostRequests?: OutsidePostRequests;
+  webSearch?: AgentWebSearch | null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the tools read an attachment from the Agent's home and ask its runtime about Sessions, so the budget covers a large file's read rather than a bare round trip.
@@ -255,6 +270,28 @@ const SESSION_SETTINGS_INSTRUCTIONS =
 
 const KB_SHARE_INSTRUCTIONS =
   "This agent is a knowledge base. Knowledge base sharing is paused while it is redesigned: do not offer to share this knowledge base and do not start a new share. If it is already shared, call refresh_knowledge_base_share after substantial edits and get_share_status to check it. The share link is never available to you.";
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What a session is told about the file Satellites it
+ * can mount. It is built from the grants alone, so it names a mount only when
+ * one is granted, and only when the mount server has been seen within its
+ * presence window: an Agent on a machine that has not booted the server would
+ * otherwise be told about a directory that is not there. The three errors are
+ * the ones an Agent will meet and cannot read from its own tools.
+ */
+export function satelliteMountInstructions(
+  mounts: readonly { name: string; writable: boolean }[],
+  present: boolean,
+): string | null {
+  if (!present || mounts.length === 0) return null;
+  const named = mounts
+    .map(
+      (mount) =>
+        `/mnt/sat/${mount.name} (${mount.writable ? "writable" : "read-only"})`,
+    )
+    .join(", ");
+  return `Your machine mounts the files of ${mounts.length === 1 ? "this satellite" : "these satellites"} as ordinary directories: ${named}. Read and walk them with your own tools. A mount error is about the machine, not your path: "Host is down" means its worker is offline or shutting down and nothing under it can be reached until it returns; "Stale file handle" means the file you opened was replaced or removed on the machine, so list the directory again and reopen it; "Operation not permitted" and "Permission denied" are one answer for the same refusal — the kernel may report either of them for what the mount refuses: a link that leaves the satellite's root, a hard link, a FIFO, a socket or a device you try to create, the contents of a file that has a second hard link, a chown, an extended attribute — and no retry changes it.`;
+}
 
 const ISO_DATE_OR_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
@@ -318,11 +355,12 @@ export function createMcpSession(
       instructions: [
         SESSION_SETTINGS_INSTRUCTIONS,
         ...(deps.kbShares ? [KB_SHARE_INSTRUCTIONS] : []),
+        ...(deps.mountInstructions ? [deps.mountInstructions] : []),
       ].join("\n\n"),
     },
   );
 
-  const runtimeClient = agentServiceClient(agentId, deps.k8s.namespace, {
+  const runtimeClient = agentServiceClient(agentId, deps.namespace, {
     timeoutMs: MCP_RUNTIME_TIMEOUT_MS,
   });
 
@@ -431,7 +469,7 @@ export function createMcpSession(
 
   server.tool(
     "describe_channel",
-    "Describe a channel on this agent. Returns { chats: [{ id, title }] } listing reachable chats — on Slack the agent's bound channel first, then every other channel both the bot and the agent's owner are members of; on Telegram the bound conversations. Use the id as chatId in post or start_thread.",
+    "Describe a channel on this agent. Returns { chats: [{ id, title }] } listing the conversations this agent is connected to, the only ones it may post into (a Slack direct message aside, see post). Use the id as chatId in post or start_thread. A conversation marked post-only takes only post and edit_post: nobody there can reach you, and it is never the default chat, so name it by its id. A post into any other Slack conversation is not made: it waits for your owner's approval, also when the bot or your owner is in that conversation (see post).",
     { channel: z.enum([ChannelType.Slack, ChannelType.Telegram]) },
     async ({ channel }) => {
       const chats = await deps.channelManager.listConversations(
@@ -462,7 +500,7 @@ export function createMcpSession(
             "The person who clicks a button gets a private note that the click was passed to you. The same click by the same person with the same field values is not passed on again for a minute, or until you edit the post.",
             "An interaction goes where a message in that thread goes. To get it in this session, ask with start_thread; an interaction with a plain post opens a new session, as a tagged reply under it does.",
             "Anyone who sees the post may act on it. You decide whose answer counts.",
-            "Buttons without a url and fields work in Slack only. In Telegram they show in the text, and the person answers by typing. A private answer to a whisper takes link buttons only.",
+            "Buttons without a url and fields work in Slack only. In Telegram they show in the text, and the person answers by typing.",
             "The platform writes its own action_id on every button and field, drops the value of a button with a url, and gives each field's value back under the action_id you wrote. Give each field of a post its own action_id: a repeated one gets a number added, and a field with none is named by its type and position.",
             "A message holds at most 50 blocks: its text, your blocks with the blocks nested in them, and the footer.",
             "Slack checks the blocks. When it refuses them, nothing is sent and you get Slack's own error: fix the blocks, or send the message as text.",
@@ -530,6 +568,14 @@ export function createMcpSession(
     if (loaded && "error" in loaded) return errorResult(loaded.error);
     const resolved = loaded?.resolved;
     const attachmentAudit = loaded?.audit;
+    const waiting =
+      channel === ChannelType.Slack && text.trim() !== ""
+        ? await deps.outsidePostRequests?.waitingFor(text)
+        : null;
+    if (waiting && waiting.conversationId !== chatId)
+      return errorResult(
+        `Not posted. This same message waits for your owner's approval to be posted into ${waiting.conversationId}, so it is not posted into another conversation instead. Say that the post waits for approval.`,
+      );
     const result = await deps.channelManager.postMessage(
       agentId,
       channel,
@@ -567,9 +613,27 @@ export function createMcpSession(
         hasCard: card !== undefined,
         ...(unfurlLinks !== undefined ? { unfurlLinks } : {}),
         ...(unfurlMedia !== undefined ? { unfurlMedia } : {}),
+        ...sendFailureAudit(result),
       },
     });
-    if ("error" in result) return errorResult(result.error);
+    if ("error" in result) {
+      const outside = "outside" in result ? result.outside : undefined;
+      if (!outside || !deps.outsidePostRequests)
+        return errorResult(result.error);
+      if (resolved || card)
+        return errorResult(
+          `${outside.label ?? outside.conversationId} is not a conversation ` +
+            "you are connected to. Your owner can approve one post there, " +
+            "but only a post of plain text: send it again without the " +
+            "attachment and without blocks, or say that you could not post it",
+        );
+      return errorResult(
+        outsidePostAnswer(
+          outside,
+          await deps.outsidePostRequests.request({ ...outside, text }),
+        ),
+      );
+    }
     const sent = namePost("Message sent", result);
     const answers = POST_ANSWERS[channel];
     if (attachmentError)
@@ -580,7 +644,7 @@ export function createMcpSession(
   };
 
   const POST_DESCRIPTION =
-    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
+    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). A Slack post into a conversation you are not connected to is not made: it waits for your owner's approval, and the platform posts it for you if they approve. Ask for such a post only when a person asked you to post there; never post there, or anywhere else, because your own conversation could not be reached. Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
 
   server.tool("post", POST_DESCRIPTION, postInput, postMessage);
 
@@ -913,7 +977,7 @@ export function createMcpSession(
 
   server.tool(
     "reply",
-    `Reply in Slack: post a message into the thread of the Slack conversation you are currently answering. This is how you respond — plain text you write is not delivered to Slack, only this tool is. Set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file to the reply by setting attachment.path (leave text empty to post the file alone) — accepts an absolute path on the agent's machine (e.g. ${agentHome}/work/report.md) or a path relative to your workspace (e.g. report.md); it lands in the same thread. 50 MB cap. The result names the reply's chatId and ts: pass them to react as chatId and messageTs, or to edit_post to change the reply later. A private reply to a whisper names no ts, since only its sender sees it, and a reply with an attachment rarely comes back without one, when Slack is slow to record the file's message. It also answers in a thread you started with start_thread: pass that thread's chatId and threadTs. Use post instead for a new top-level or cross-channel post.`,
+    `Reply in Slack: post a message into the thread of the Slack conversation you are currently answering. This is how you respond — plain text you write is not delivered to Slack, only this tool is. Set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file to the reply by setting attachment.path (leave text empty to post the file alone) — accepts an absolute path on the agent's machine (e.g. ${agentHome}/work/report.md) or a path relative to your workspace (e.g. report.md); it lands in the same thread. 50 MB cap. The result names the reply's chatId and ts: pass them to react as chatId and messageTs, or to edit_post to change the reply later. A reply with an attachment rarely comes back without a ts, when Slack is slow to record the file's message. It also answers in a thread you started with start_thread: pass that thread's chatId and threadTs. Use post instead for a new top-level or cross-channel post.`,
     {
       text: z
         .string()
@@ -1009,6 +1073,7 @@ export function createMcpSession(
           hasAttachment: loaded !== undefined,
           ...(loaded ? { attachment: loaded.audit } : {}),
           ...(attachmentError ? { attachmentError } : {}),
+          ...sendFailureAudit(result),
         },
       });
       if ("error" in result) return errorResult(result.error);
@@ -1060,6 +1125,7 @@ export function createMcpSession(
         detail: {
           action: "react",
           emoji: emoji.trim().replace(/^:+|:+$/g, ""),
+          ...("error" in result ? { error: result.error } : {}),
         },
       });
       if ("error" in result) return errorResult(result.error);
@@ -1069,7 +1135,7 @@ export function createMcpSession(
 
   server.tool(
     "edit_post",
-    "Change a post you made earlier, in place: keep one post up to date while a long task runs, or fix a mistake in a post you already sent, instead of posting again. Pass the chatId and ts that reply, post or start_thread returned for the post (for a thread you started, its threadTs is the ts), and the whole new text and blocks: the post then shows exactly what you pass, so repeat what should stay. A post that carries a file keeps it unless you pass attachment: on Slack that file then replaces the post's file, for example an updated chart in place of the old one. You can change only your own posts, never another agent's or a person's, and not a private answer to a whisper. An edit notifies no one, so when people must see the final state, also reply. Edits are limited to a few a minute; one refused for coming too fast says how long to wait.",
+    "Change a post you made earlier, in place: keep one post up to date while a long task runs, or fix a mistake in a post you already sent, instead of posting again. Pass the chatId and ts that reply, post or start_thread returned for the post (for a thread you started, its threadTs is the ts), and the whole new text and blocks: the post then shows exactly what you pass, so repeat what should stay. A post that carries a file keeps it unless you pass attachment: on Slack that file then replaces the post's file, for example an updated chart in place of the old one. You can change only your own posts, never another agent's or a person's. An edit notifies no one, so when people must see the final state, also reply. Edits are limited to a few a minute; one refused for coming too fast says how long to wait.",
     {
       channel: z.enum([ChannelType.Slack, ChannelType.Telegram]),
       chatId: z
@@ -1757,21 +1823,19 @@ export function createMcpSession(
       ),
   });
 
-  const sessionMessages = deps.sessionMessages;
-  if (sessionMessages)
-    registerSessionMessageTools(server, {
-      listSessions: async (query) =>
-        (
-          await runtimeClient.sessions.list.query(query, {
-            signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
-          })
-        ).sessions,
-      callerSessionId,
-      acceptsSessionMessages: () => sessionMessages.accepts(agentId),
-      send: async (payload) => {
-        await sessionMessages.send(agentId, payload);
-      },
-    });
+  registerSessionMessageTools(server, {
+    listSessions: async (query) =>
+      (
+        await runtimeClient.sessions.list.query(query, {
+          signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
+        })
+      ).sessions,
+    callerSessionId,
+    acceptsSessionMessages: () => deps.sessionMessages.accepts(agentId),
+    send: async (payload) => {
+      await deps.sessionMessages.send(agentId, payload);
+    },
+  });
 
   // UNIT_BOUNDARY_DESCRIPTION: the run the reporting session is working on, so the result lands on that run of a sub-agent that may run several, and the session, which a later run may continue; null when the session or its runtime cannot say, and the result is then taken for the sub-agent's latest run.
   const reportingRun = async (): Promise<{
@@ -1850,8 +1914,7 @@ export function createMcpSession(
       },
     );
 
-  if (deps.spendStatus)
-    registerSpendLimitsTool(server, { status: deps.spendStatus });
+  registerSpendLimitsTool(server, { status: deps.spendStatus });
 
   registerSubAgentTools(server, {
     kept: deps.keptSubAgents ?? false,
@@ -1912,11 +1975,26 @@ export function createMcpSession(
 
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
 
-  if (deps.secretRequests)
-    registerConnectionSecretTool(server, { requests: deps.secretRequests });
+  registerConnectionSecretTool(server, { requests: deps.secretRequests });
 
-  if (deps.egressProposals)
-    registerEgressProposalTool(server, { proposals: deps.egressProposals });
+  registerEgressProposalTool(server, { proposals: deps.egressProposals });
+
+  if (deps.webSearch)
+    registerWebSearchTool(server, {
+      webSearch: deps.webSearch,
+      sessionId: async () => {
+        const ref = deps.sessionRef;
+        if (!ref) return null;
+        const { sessionId } = await runtimeClient.sessions.byRef.query(
+          { ref },
+          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
+        );
+        if (sessionId === null)
+          throw new Error("the runtime knows no Session for this reference");
+        return sessionId;
+      },
+      ...(deps.requestSignal ? { requestSignal: deps.requestSignal } : {}),
+    });
 
   if (deps.environments)
     registerEnvironmentTools(server, {
@@ -1955,7 +2033,7 @@ function localTime(iso: string, timeZone: string): string {
 
 export interface MountMcpDeps {
   channelManager: ChannelManager;
-  k8s: K8sClient;
+  namespace: string;
   readAgent: (id: string) => Promise<KubeObject | null>;
   composeSkills: (owner: string) => SkillsService;
   schedulesServiceFor: (owner: string) => SchedulesService;
@@ -1975,10 +2053,7 @@ export interface MountMcpDeps {
   caseStudyInspection: CaseStudyInspectionService;
   carriesInspectorRole: (sub: string) => Promise<boolean>;
   readsChannelHistory: (agentId: string) => Promise<boolean>;
-  chatFormPreferences: (
-    owner: string,
-    agentId: string,
-  ) => Promise<ChatFormPreferences | null>;
+  chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
   environments: (
     owner: string,
@@ -1987,15 +2062,49 @@ export interface MountMcpDeps {
   // UNIT_BOUNDARY_DESCRIPTION: whether the owner's agents see the kept sub-agent tools and options, which come with the Environments feature.
   keptSubAgents: (owner: string) => Promise<boolean>;
   agentTelemetry: AgentTelemetryService;
-  spendStatusFor?: (agentId: string, owner: string) => Promise<SpendStatus>;
-  satelliteOps?: SatelliteAgentOpsImpl;
-  satelliteWaitDeadlineMs?: number;
-  sessionMessages?: SessionMessages;
-  agentSecretRequestsFor?: (
+  spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
+  satelliteOps: SatelliteAgentOpsImpl;
+  satelliteMounts: {
+    filesFor: (
+      agentId: string,
+      owner: string,
+    ) => Promise<{ name: string; writable: boolean; online: boolean }[]>;
+    isPresent: (agentId: string) => Promise<boolean>;
+  };
+  satelliteWaitDeadlineMs: number;
+  sessionMessages: SessionMessages;
+  agentSecretRequestsFor: (
     owner: string,
     agentId: string,
   ) => AgentSecretRequests;
-  egressProposalsFor?: (owner: string, agentId: string) => EgressProposals;
+  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
+  outsidePostRequestsFor?: (
+    owner: string,
+    agentId: string,
+  ) => OutsidePostRequests;
+  // UNIT_BOUNDARY_DESCRIPTION: the agent's platform search, or null when the agent gets no search tool: its web search control is off. An install with no search key leaves this out.
+  webSearchFor?: (agentId: string) => Promise<AgentWebSearch | null>;
+}
+
+async function mountInstructionsFor(
+  agentId: string,
+  owner: string,
+  deps: MountMcpDeps,
+): Promise<string | null> {
+  try {
+    const files = await deps.satelliteMounts.filesFor(agentId, owner);
+    if (files.length === 0) return null;
+    return satelliteMountInstructions(
+      files,
+      await deps.satelliteMounts.isPresent(agentId),
+    );
+  } catch (err) {
+    console.error(
+      `[satellites] could not read ${agentId}'s file mounts; serving the session without them`,
+      err,
+    );
+    return null;
+  }
 }
 
 export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
@@ -2026,6 +2135,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       grantedSatellites,
       environments,
       keptSubAgents,
+      webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
       deps.readsChannelHistory(agentId).catch((err: unknown) => {
@@ -2035,24 +2145,20 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return false;
       }),
-      deps
-        .chatFormPreferences(verified.owner, agentId)
-        .catch((err: unknown) => {
-          console.error(
-            `[chat-forms] could not read ${agentId}'s chat form settings; serving the session without check_chat_form`,
-            err,
-          );
-          return null;
-        }),
-      Promise.resolve(deps.satelliteOps?.granted(agentId) ?? []).catch(
-        (err: unknown) => {
-          console.error(
-            `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
-            err,
-          );
-          return [];
-        },
-      ),
+      deps.chatFormPreferences(agentId).catch((err: unknown) => {
+        console.error(
+          `[chat-forms] could not read ${agentId}'s chat form settings; serving the session without check_chat_form`,
+          err,
+        );
+        return null;
+      }),
+      deps.satelliteOps.granted(agentId).catch((err: unknown) => {
+        console.error(
+          `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
+          err,
+        );
+        return [];
+      }),
       deps.environments(verified.owner, agentId).catch((err: unknown) => {
         console.error(
           `[environments] could not tell whether ${agentId} may own Environments; serving the session without them`,
@@ -2067,17 +2173,26 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return false;
       }),
+      Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
+        (err: unknown) => {
+          console.error(
+            `[web-search] could not read ${agentId}'s web search control; serving the session without web_search`,
+            err,
+          );
+          return null;
+        },
+      ),
     ]);
     const sessionRef = c.req.header(SESSION_REF_HEADER);
-    const { spendStatusFor } = deps;
+    const mounts = await mountInstructionsFor(agentId, verified.owner, deps);
     const session = createMcpSession(agentId, {
       owner: verified.owner,
       ...(sessionRef ? { sessionRef } : {}),
-      ...(deps.sessionMessages && { sessionMessages: deps.sessionMessages }),
+      sessionMessages: deps.sessionMessages,
       chatForms,
       readsChannelHistory,
       channelManager: deps.channelManager,
-      k8s: deps.k8s,
+      namespace: deps.namespace,
       skills,
       schedules,
       markOnboardingComplete: verified.onboardingPending
@@ -2114,22 +2229,23 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       environments,
       keptSubAgents,
       agentTelemetry: deps.agentTelemetry,
-      ...(spendStatusFor
-        ? { spendStatus: () => spendStatusFor(agentId, verified.owner) }
-        : {}),
-      ...(deps.agentSecretRequestsFor && {
-        secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
+      spendStatus: () => deps.spendStatusFor(agentId, verified.owner),
+      secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
+      egressProposals: deps.egressProposalsFor(verified.owner, agentId),
+      ...(deps.outsidePostRequestsFor && {
+        outsidePostRequests: deps.outsidePostRequestsFor(
+          verified.owner,
+          agentId,
+        ),
       }),
-      ...(deps.egressProposalsFor && {
-        egressProposals: deps.egressProposalsFor(verified.owner, agentId),
-      }),
+      mountInstructions: mounts,
+      webSearch,
       satellites:
-        deps.satelliteOps && grantedSatellites.length > 0
+        grantedSatellites.length > 0
           ? {
               ops: deps.satelliteOps,
               granted: grantedSatellites,
-              waitDeadlineMs:
-                deps.satelliteWaitDeadlineMs ?? DEFAULT_SATELLITE_WAIT_MS,
+              waitDeadlineMs: deps.satelliteWaitDeadlineMs,
             }
           : null,
     });

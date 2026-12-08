@@ -8,10 +8,16 @@ import { createOAuthEngine } from "../../modules/connections/infrastructure/oaut
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import { connectionRefreshLockKey } from "../../modules/connections/services/oauth-refresh.js";
-import type { OAuthFlowService } from "../../modules/connections/services/oauth-flow.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { configureLogger } from "../../core/logger.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
+import {
+  fakeMcpToolLister,
+  memorySecretStore,
+  noConnectionsParent,
+  type StoredSecret,
+  unused,
+} from "../helpers/connections-service.js";
 
 /**
  * TEST_OVERVIEW: the consumer side of a shared knowledge base outliving the
@@ -56,16 +62,15 @@ interface FakeShare {
   agentId?: string;
 }
 
-function makeRepoFake() {
+function makeService(
+  share: { name: string | null; secret?: string; agentId?: string } | null,
+  opts: { onLock?: () => void } = {},
+) {
   const rows = new Map<string, Connection>();
-  const repo: ConnectionsRepository = {
-    insert: async (input) => {
-      rows.set(input.id, { ...input });
-    },
+  const repo = unused<ConnectionsRepository>({
+    insert: async (input) => void rows.set(input.id, { ...input }),
     listByOwner: async (ownerId) =>
       [...rows.values()].filter((c) => c.ownerId === ownerId),
-    listChildren: async (parentId) =>
-      [...rows.values()].filter((c) => c.parentId === parentId),
     listByOwnerOldestFirst: async (ownerId) =>
       [...rows.values()].filter((c) => c.ownerId === ownerId),
     get: async (id, ownerId) => {
@@ -73,104 +78,50 @@ function makeRepoFake() {
       return c && c.ownerId === ownerId ? c : null;
     },
     getById: async (id) => rows.get(id) ?? null,
-    listDue: async () => [],
     updateAuth: async (id, auth) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, auth });
     },
+    updateContributions: async () => {},
     adoptDamKey: async () => {},
     mergeInputs: async (id, patch) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, inputs: { ...c.inputs, ...patch } });
     },
-    updateContributions: async () => {},
-    delete: async (id) => {
-      rows.delete(id);
-    },
-    grant: async () => {},
-    revoke: async () => {},
-    setPreferred: async () => {},
-    listAgentGrants: async () => [],
-    listConnectionsForAgent: async () => [],
     listAgentsForConnection: async () => [],
-    revokeAllForAgent: async () => {},
-    listDistinctGrantAgentIds: async () => [],
-    updateName: async () => {},
-    listOwnersOfTemplate: async () => [],
-  };
-  return { repo, rows };
-}
-
-function makeSecretStoreFake(): {
-  store: SecretStore;
-  stored: Map<string, Record<string, string>>;
-} {
-  const stored = new Map<string, Record<string, string>>();
-  let minted = 0;
-  const store: SecretStore = {
-    storeId: "test",
-    mintRef: (meta) => ({
-      storeId: "test",
-      path: `secret-${meta.purpose}-${(minted += 1)}`,
-      field: "",
-    }),
-    put: async (ref, fields) => {
-      stored.set(ref.path, { ...fields });
-    },
-    putFields: async (ref, fields) => {
-      stored.set(ref.path, { ...(stored.get(ref.path) ?? {}), ...fields });
-    },
-    get: async (ref) => stored.get(ref.path) ?? null,
-    getField: async (ref) => stored.get(ref.path)?.[ref.field] ?? null,
-    delete: async (ref) => {
-      stored.delete(ref.path);
-    },
-  };
-  return { store, stored };
-}
-
-function makeService(
-  share: { name: string | null; secret?: string; agentId?: string } | null,
-  opts: { onLock?: () => void } = {},
-) {
-  const { repo, rows } = makeRepoFake();
-  const { store: secretStore, stored: secrets } = makeSecretStoreFake();
+  });
+  const secrets = new Map<string, StoredSecret>();
+  const baseStore = memorySecretStore(secrets);
+  const secretStore = unused<SecretStore>({
+    ...baseStore,
+    put: async (ref, fields, meta) => baseStore.put(ref, { ...fields }, meta),
+  });
   const shares = new Map<string, FakeShare>();
   if (share) shares.set(SHARE_ID, { secret: SECRET, ...share });
   const state = { shares, resolveCalls: 0 };
   const lockKeys: string[] = [];
-  const oauthFlow: OAuthFlowService = {
-    startOAuth: async () => {
-      throw new Error("not used");
-    },
-    completeOAuth: async () => {
-      throw new Error("not used");
-    },
-  };
   const svc = createConnectionsService({
-    damConnectionOffered: async () => true,
+    parentOf: noConnectionsParent,
+    mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo,
     secretStore,
-    fanOut: { apply: async () => {} },
-    oauthFlow,
+    fanOut: {
+      project: async () => {},
+      publish: async () => {},
+      apply: async () => {},
+    },
+    oauthFlow: unused(),
     oauthEngine: createOAuthEngine({
       pendingStore: createMemoryTtlStore(600_000),
     }),
     githubAppEngine: createGitHubAppEngine(),
-    s3CredentialProbe: {
-      probe: async () => {
-        throw new Error("Unexpected dependency: s3CredentialProbe");
-      },
-    },
-    providerBalance: {
-      lookup: async () => {
-        throw new Error("Unexpected dependency: providerBalance");
-      },
-    },
+    s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
+    providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: { probe: async () => ({ ok: true }) },
     oauthCallbackUrl: "https://cb.example/oauth/callback",
@@ -282,7 +233,7 @@ describe("shared knowledge base connection naming", () => {
     expect(row?.auth.kind === "header" ? row.auth.headerName : null).toBe(
       `x-kb-token-${RESHARE_ID}`,
     );
-    expect([...secrets.values()].map((fields) => fields["value"])).toEqual([
+    expect([...secrets.values()].map((s) => s.fields["value"])).toEqual([
       RESHARE_SECRET,
     ]);
   });

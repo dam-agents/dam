@@ -1,28 +1,24 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, beforeEach } from "vitest";
 import type { AgentsService } from "api-server-api";
-import {
-  createSlackWorker,
-  type SlackWorker,
-} from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
+import type { SlackWorker } from "../../modules/channels/infrastructure/slack.js";
 import { parseWhisperRequest } from "../../modules/channels/infrastructure/slack-routing.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
+import type { SendPromptOpts } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
 import { artifactLinks, type StubArtifact } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 /**
  * TEST_OVERVIEW: `/dam whisper` gives anyone in a conversation a private line
- * to one of its agents. With a quoted message it is one turn whose answer
- * reaches the whisperer alone as an ephemeral; with no message it opens a
- * thread in the whisperer's DM with the bot that stays routed to that agent,
- * whatever the DM itself is bound to, for as long as the agent stays connected
- * where the whisper started and the whisperer stays a member there.
+ * to one of its agents. It always opens a thread in the whisperer's DM with
+ * the bot, and a quoted message becomes the thread's first question. The
+ * thread stays routed to that agent, whatever the DM itself is bound to, for as
+ * long as the agent stays connected where the whisper started and the
+ * whisperer stays a member there.
  */
 
-const OWNER = "kc|owner-1";
 const CHANNEL = "C-TEAM";
 const USER = "U-WHISPERER";
 const DM = `D-${USER}`;
@@ -51,42 +47,13 @@ function harness(
     artifacts?: StubArtifact[];
   } = {},
 ) {
-  const gw = createFakeSlackGateway();
   const posted: Array<{ channel: string; ts: string }> = [];
-  const post = gw.postMessage.bind(gw);
-  gw.postMessage = async (args) => {
-    const result = await post(args);
-    if (result) posted.push({ channel: args.channel, ts: result.ts });
-    return result;
-  };
-  gw.setChannels([
-    { id: CHANNEL, name: "team", botIsMember: true, members: [USER] },
-  ]);
   const prompts: Array<{ agent: string; text: string; key?: string }> = [];
   const names = new Map(
     Object.values(bindings)
       .flat()
       .map((spec) => [spec.instanceName, spec.name]),
   );
-
-  const makeAcp = (instanceName: string): AcpClient => ({
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (prompt: unknown, opts: SendPromptOpts) => {
-      prompts.push({
-        agent: instanceName,
-        text: typeof prompt === "string" ? prompt : JSON.stringify(prompt),
-        ...("platformMeta" in opts && opts.platformMeta?.threadTs
-          ? { key: opts.platformMeta.threadTs }
-          : {}),
-      });
-      if (hooks.failPrompt) throw new Error("boom");
-      await hooks.onPrompt?.(instanceName, worker);
-      return "answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  });
 
   const whispersOff = new Set<string>();
   const agentOf = (id: string) =>
@@ -109,55 +76,61 @@ function harness(
       },
     }) as unknown as AgentsService;
 
-  const worker: SlackWorker = createSlackWorker({
-    makeAcpClient: makeAcp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async () => hooks.linkedAs?.() ?? null,
-      externalLinksOf: async () =>
-        (hooks.ownerSlackLinks ?? []).map(({ id, teamId }) => ({
-          externalUserId: id,
-          teamId,
-        })),
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async (channel: string) =>
-        (bindings[channel] ?? []).map((spec) => ({
-          instanceName: spec.instanceName,
-          owner: OWNER,
-          teamId: "",
-          ambient: false,
-          isDefault: spec.isDefault === true,
-        })),
-      resolveSlackChannelsByInstance: async (agentId: string) =>
-        Object.entries(bindings)
-          .filter(([, specs]) => specs.some((s) => s.instanceName === agentId))
-          .map(([id]) => ({ id, teamId: "" })),
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: ownedBy,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
+  const { gw, worker } = slackWorkerHarness({
+    channels: [
+      { id: CHANNEL, name: "team", botIsMember: true, members: [USER] },
+    ],
+    makeAcp: (base, instanceName) => ({
+      ...base,
+      sendPrompt: async (prompt: unknown, opts: SendPromptOpts) => {
+        prompts.push({
+          agent: instanceName,
+          text: typeof prompt === "string" ? prompt : JSON.stringify(prompt),
+          ...("platformMeta" in opts && opts.platformMeta?.threadTs
+            ? { key: opts.platformMeta.threadTs }
+            : {}),
+        });
+        if (hooks.failPrompt) throw new Error("boom");
+        await hooks.onPrompt?.(instanceName, worker);
+        return "answer";
+      },
+    }),
+    deps: {
+      agents: () => agents,
+      identityLinks: {
+        resolve: async () => hooks.linkedAs?.() ?? null,
+        externalLinksOf: async () =>
+          (hooks.ownerSlackLinks ?? []).map(({ id, teamId }) => ({
+            externalUserId: id,
+            teamId,
+          })),
+      } as never,
+      channelRegistry: {
+        resolveSlackBindings: async (channel: string) =>
+          (bindings[channel] ?? []).map((spec) => ({
+            instanceName: spec.instanceName,
+            owner: OWNER,
+            teamId: "",
+            ambient: false,
+            isDefault: spec.isDefault === true,
+          })),
+        resolveSlackChannelsByInstance: async (agentId: string) =>
+          Object.entries(bindings)
+            .filter(([, specs]) =>
+              specs.some((s) => s.instanceName === agentId),
+            )
+            .map(([id]) => ({ id, teamId: "" })),
+      } as never,
+      agentsFor: ownedBy,
+      linkArtifacts: artifactLinks(hooks.artifacts ?? []),
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: artifactLinks(hooks.artifacts ?? []),
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
   });
+  const post = gw.postMessage.bind(gw);
+  gw.postMessage = async (args) => {
+    const result = await post(args);
+    if (result) posted.push({ channel: args.channel, ts: result.ts });
+    return result;
+  };
 
   return {
     gw,
@@ -193,8 +166,9 @@ const team: Record<string, Spec[]> = {
 };
 
 async function openSession(h: ReturnType<typeof harness>, name = "Reviewer") {
+  const before = h.postedTo(DM).length;
   const ack = await h.command(`whisper ${name}`);
-  const [rootTs] = h.postedTo(DM);
+  const rootTs = h.postedTo(DM)[before];
   if (!rootTs) throw new Error("no whisper root was posted");
   return { ack, rootTs };
 }
@@ -242,20 +216,92 @@ describe("parseWhisperRequest", () => {
 });
 
 describe("/dam whisper with a message", () => {
-  it("relays one turn to the named agent, marked private", async () => {
-    const h = harness(team);
+  /**
+   * TEST_SCENARIO: An answer shown only in the channel is gone after a reload,
+   * and it comes without its question. So a whisper with a message opens the
+   * DM thread, puts the message there as its first question, and the agent
+   * answers under it at once. The channel only says where the whisper went.
+   */
+  it("asks the question in a new DM thread and answers under it", async () => {
+    const h = harness(team, {
+      onPrompt: async (instanceName, worker) => {
+        expect(
+          await worker.reply(instanceName, { text: "looks fine" }),
+        ).toEqual({ ok: true });
+      },
+    });
     const ack = await h.command('whisper Reviewer "is my config leaking?"');
 
-    expect(ack).toContain("Whispered to `Reviewer`");
+    const [rootTs] = h.postedTo(DM);
+    expect(ack).toBe("Whisper with `Reviewer` opened in your DMs.");
+    expect(JSON.stringify(h.gw.readCommandMessage()?.blocks)).toContain(
+      `"url":"https://fake-workspace.slack.com/archives/${DM}/p${rootTs!.replace(".", "")}"`,
+    );
+    expect(
+      h
+        .outbound()
+        .flatMap((r) =>
+          r.kind === "message" && r.channel === DM
+            ? [[r.threadTs, r.text]]
+            : [],
+        ),
+    ).toEqual([
+      [undefined, expect.stringContaining("You're whispering with `Reviewer`")],
+      [rootTs, "Your question:\n> is my config leaking?"],
+      [rootTs, ":robot_face: *Reviewer*\n\nlooks fine"],
+    ]);
+    expect(
+      h.outbound().filter((r) => "channel" in r && r.channel === CHANNEL),
+    ).toEqual([]);
     expect(h.prompts).toHaveLength(1);
     const { agent, text } = h.prompts[0]!;
     expect(agent).toBe(REVIEWER);
     expect(text).toContain("is my config leaking?");
     expect(text).toContain(`<@${USER}> whispered this to you privately`);
-    expect(text).toContain("`/dam whisper`");
     expect(text).toContain(`from <#${CHANNEL}>`);
     expect(text).toContain("Keep it out of that conversation");
-    expect(text).not.toContain("You were @-mentioned");
+  });
+
+  /**
+   * TEST_SCENARIO: Slack shows "the app did not respond" when a slash command
+   * gets no answer within three seconds, and opening a whisper takes several
+   * Slack calls in a row. When they take too long, the command answers at once
+   * with nothing and the notice with its Open button follows, and the
+   * question still reaches the agent.
+   */
+  it("answers in time and sends the notice later when opening is slow", async () => {
+    const h = harness(team);
+    const open = h.gw.openDirectMessage.bind(h.gw);
+    h.gw.openDirectMessage = async (user, teamId) => {
+      await new Promise((resolve) => setTimeout(resolve, 2_100));
+      return open(user, teamId);
+    };
+    const ack = await h.command('whisper Reviewer "is my config leaking?"');
+
+    expect(ack).toBe("");
+    expect(h.gw.readCommandMessage()?.text).toBe(
+      "Whisper with `Reviewer` opened in your DMs.",
+    );
+    expect(h.prompts.map((p) => p.agent)).toEqual([REVIEWER]);
+  });
+
+  /**
+   * TEST_SCENARIO: The question is the person's own words, and the issue this
+   * fixes is a question that disappeared. When the question cannot be posted,
+   * the agent gets nothing it could answer out of sight, and the person is told
+   * to send it again in the thread that did open.
+   */
+  it("asks the person to resend when the question cannot be posted", async () => {
+    const h = harness(team);
+    const post = h.gw.postMessage.bind(h.gw);
+    h.gw.postMessage = async (args) => {
+      if (args.threadTs) throw new Error("rate_limited");
+      return post(args);
+    };
+    const ack = await h.command('whisper Reviewer "is my config leaking?"');
+
+    expect(ack).toContain("send it again in that thread");
+    expect(h.prompts).toEqual([]);
   });
 
   /**
@@ -272,18 +318,6 @@ describe("/dam whisper with a message", () => {
     expect(text).toContain("no more authority than the same message");
     expect(text).toContain("whoever whispered it, your owner included");
     expect(text).toContain("never from your owner");
-  });
-
-  /**
-   * TEST_SCENARIO: Private from the channel is not private from the owner. The
-   * session the owner can open must say who whispered and what they wrote.
-   */
-  it("keeps the sender and the text in the session the owner can read", async () => {
-    const h = harness(team);
-    await h.command('whisper Reviewer "is my config leaking?"');
-
-    const text = h.prompts[0]!.text;
-    expect(text).toContain(`<@${USER}>: is my config leaking?`);
   });
 
   it("uses the conversation's default agent when none is named", async () => {
@@ -303,81 +337,24 @@ describe("/dam whisper with a message", () => {
     expect(new Set(keys).size).toBe(2);
   });
 
-  it("answers the whisperer alone, with an ephemeral in the channel", async () => {
-    const h = harness(team, {
-      onPrompt: async (instanceName, worker) => {
-        expect(
-          await worker.reply(instanceName, { text: "looks fine" }),
-        ).toEqual({ ok: true });
-      },
-    });
-    await h.command('whisper Reviewer "is my config leaking?"');
-
-    const posts = h.outbound().filter((r) => r.kind !== "ephemeral");
-    expect(posts).toEqual([]);
-    const answer = h
-      .outbound()
-      .find(
-        (r) =>
-          r.kind === "ephemeral" &&
-          r.text === ":robot_face: *Reviewer*\n\nlooks fine",
-      );
-    expect(answer).toMatchObject({ channel: CHANNEL, user: USER });
-  });
-
   /**
-   * TEST_SCENARIO: Everything else a turn can do outside its reply would show
-   * the whisper to someone else — a reaction lands on a real message, a
-   * hand-off has a peer answer in public, a file and a broadcast are posted to
-   * the channel — so the tools refuse rather than leak it.
+   * TEST_SCENARIO: A peer that took the whisper over would answer it where
+   * others can read it, so a hand-off is refused.
    */
-  it("refuses every way of answering that others could see", async () => {
-    const results: Record<string, unknown> = {};
+  it("refuses to hand the whisper to another agent", async () => {
+    let handOff: unknown;
     const h = harness(team, {
       onPrompt: async (instanceName, worker) => {
-        results.react = await worker.react(instanceName, { emoji: "eyes" });
         const threadTs = h.prompts.at(-1)!.key!.split(":").at(-1)!;
-        results.handOff = await worker.handOffTurn(
-          instanceName,
-          threadTs,
-          "Scribe",
-        );
-        results.file = await worker.reply(instanceName, {
-          text: "see attached",
-          attachment: { data: Buffer.from("x"), filename: "a.txt" },
-        });
-        results.broadcast = await worker.reply(instanceName, {
-          text: "everyone look",
-          alsoSendToChannel: true,
-        });
+        handOff = await worker.handOffTurn(instanceName, threadTs, "Scribe");
       },
     });
     await h.command('whisper Reviewer "secret"');
 
-    for (const result of Object.values(results))
-      expect(result).toMatchObject({ error: expect.any(String) });
-    expect(results.handOff).toMatchObject({
+    expect(handOff).toMatchObject({
       error: expect.stringContaining("whispered to you privately"),
     });
-    expect(h.outbound().filter((r) => r.kind !== "ephemeral")).toEqual([]);
     expect(h.prompts.map((p) => p.agent)).toEqual([REVIEWER]);
-  });
-
-  it("tells the whisperer alone when the turn fails", async () => {
-    const h = harness(team, { failPrompt: true });
-    await h.command('whisper Reviewer "secret"');
-
-    expect(h.outbound().filter((r) => r.kind !== "ephemeral")).toEqual([]);
-    expect(
-      h
-        .outbound()
-        .some(
-          (r) =>
-            r.kind === "ephemeral" &&
-            r.user === USER &&
-            r.text.includes("Something went wrong"),
-        ),
-    ).toBe(true);
   });
 
   it("refuses a name no connected agent has, and relays nothing", async () => {
@@ -412,6 +389,7 @@ describe("/dam whisper with a message", () => {
         trigger: "whisper",
         slackUserId: USER,
         channelId: CHANNEL,
+        whisperChannelId: DM,
       },
     });
   });
@@ -422,7 +400,7 @@ describe("/dam whisper with no message", () => {
     const h = harness(team);
     const { ack, rootTs } = await openSession(h);
 
-    expect(ack).toContain("Opened a whisper with `Reviewer`");
+    expect(ack).toBe("Whisper with `Reviewer` opened in your DMs.");
     expect(rootTs).toBeDefined();
     expect(h.prompts).toEqual([]);
     expect(h.security().some((r) => r.msg === "channel.whisper_opened")).toBe(
@@ -589,30 +567,6 @@ describe("a private artifact's link in a whisper", () => {
   };
 
   /**
-   * TEST_SCENARIO: A whisper's answer is an ephemeral in the conversation the
-   * whisper came from, so it reaches a channel and not the owner's DM: a
-   * private artifact's link there is refused, and nothing is shown.
-   */
-  it("refuses a private artifact's link in a whisper's answer", async () => {
-    const answers: unknown[] = [];
-    const h = harness(team, {
-      artifacts,
-      ownerSlackLinks: [{ id: USER, teamId: "" }],
-      onPrompt: async (instanceName, worker) => {
-        answers.push(
-          await worker.reply(instanceName, {
-            text: `Draft: platform://artifacts/${PRIVATE}`,
-          }),
-        );
-      },
-    });
-    await h.command('whisper Reviewer "what is in the draft?"');
-
-    expect(answers).toEqual([refused]);
-    expect(h.outbound().filter((r) => r.kind === "ephemeral")).toEqual([]);
-  });
-
-  /**
    * TEST_SCENARIO: A whisper thread lives in the whisperer's DM with the bot,
    * and when that whisperer is the owner the reply lands in the owner's own DM,
    * so the private artifact's link goes out as the app's own address.
@@ -729,11 +683,10 @@ describe("/dam whisper on|off", () => {
    * message is refused.
    */
   it("tells the whisperer when whispers go off during their turn", async () => {
-    let turnOff = true;
     const h = harness(team, {
       linkedAs: () => OWNER,
       onPrompt: async () => {
-        if (turnOff) await h.command("whisper Reviewer off", "C-ELSEWHERE");
+        await h.command("whisper Reviewer off", "C-ELSEWHERE");
       },
     });
     const { rootTs } = await openSession(h);
@@ -741,15 +694,7 @@ describe("/dam whisper on|off", () => {
     expect(ephemerals(h, DM)).toContainEqual(
       expect.stringContaining("This whisper has ended"),
     );
-
-    turnOff = false;
-    await h.command("whisper Reviewer on");
-    turnOff = true;
-    await h.command('whisper Reviewer "and change your memory"');
-    expect(ephemerals(h, CHANNEL)).toContainEqual(
-      expect.stringContaining("This whisper has ended"),
-    );
-    expect(h.prompts.map((p) => p.agent)).toEqual([REVIEWER, REVIEWER]);
+    expect(h.prompts.map((p) => p.agent)).toEqual([REVIEWER]);
   });
 
   /**

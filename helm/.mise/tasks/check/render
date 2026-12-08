@@ -33,32 +33,19 @@ helm template platform . "${COMMON[@]}" \
   --set 'controller.agent.base.imagePullSecrets[1]=fallback' \
   --set agentNamespace=platform-agents \
   | "${KUBECONFORM[@]}" "$@"
-# The runners' serving certificates come from their own CA, so the chart renders
-# its issuers, and the controller's right to request Certificates, with the
-# envoyMitm path off.
-helm template platform . "${COMMON[@]}" \
-  --set virtualization.imageCache.dnsPolicy=ClusterFirst \
-  --set controller.envoyMitm.enabled=false \
-  | "${KUBECONFORM[@]}" "$@"
 # A runner with no node image cache has no image to boot, and a VMM seccomp
 # mode smolvm would read as no filter installs none: each fails the render.
 # So does a cache root that is not a path on the node, or one whose derived
 # directory lands in the release directory — however the path is spelled, since
 # `a//b`, `a/./b` and `a/x/../b` are the same directory — a range the API
 # server or the controller's own parser refuses, a leading zero in the prefix
-# included, a port the API server would reject the whole cache policy on, and a
-# legacy window over a directory this install's own cache shares.
+# included, and a port the API server would reject the whole cache policy on.
 for refused in 'virtualization.imageCache.hostPath=' \
   'virtualization.imageCache.hostPath=var/lib/platform-images' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases/platform-agents' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases//platform-agents' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases/./platform-agents' \
   'virtualization.imageCache.hostPath=/var/lib/platform-runner-releases/x/../platform-agents' \
-  'virtualization.imageCache.legacyPath=var/lib/platform-images' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images/default' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images/default/platform' \
-  'virtualization.imageCache.legacyPath=/var/lib/platform-images/default/platform/old' \
   'virtualization.imageCache.egressCidrs[0]=not-a-cidr' \
   'virtualization.imageCache.egressCidrs[0]=0.0.0.0/0' \
   'virtualization.imageCache.egressCidrs[0]=1.2.3.4/33' \
@@ -87,9 +74,12 @@ for refused in 'virtualization.imageCache.hostPath=' \
   'controller.gatewayEgress.extraCidrs[0]=::/00' \
   'virtualization.imageCache.peers[0].namespace=registry,virtualization.imageCache.peers[0].podLabels=app=registry,virtualization.imageCache.peers[0].ports[0]=443' \
   'controller.gatewayEgress.extraCidrs[0]=2001:::1/64' \
-  'virtualization.runner.seccomp=permissive'; do
+  'virtualization.runner.seccomp=permissive' \
+  'virtualization.imageCache.minFreePercent=100' \
+  'virtualization.imageCache.minFreePercent=-1' \
+  'virtualization.imageCache.minFreePercent=null'; do
   if helm template platform . "${COMMON[@]}" --set "$refused" >/dev/null 2>&1; then
-    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry or no seccomp filter" >&2
+    echo "a render setting $refused succeeded, but it leaves the runners no image cache, no reachable registry, no seccomp filter or no disk reserve the service starts with" >&2
     exit 1
   fi
 done
@@ -179,6 +169,15 @@ jq -e -s '
   | ($pods | map(.volumes[]) | map(select(.name == "image-cache")) | .[0].hostPath.path) as $cacheDir
   | $cacheDir == "/var/lib/platform-images/default/platform" and $runnerDir == $cacheDir' <<<"$cache" >/dev/null ||
   { echo "the cache directory is not this install's own root subdirectory, or a runner is pointed at another: $cache" >&2; exit 1; }
+# A DaemonSet pod that is replaced frees its slot first, and on a node at its pod
+# limit a Pending runner pod takes it unless the DaemonSet's class is above the
+# runners': the stager's upgrade failed that way. So every DaemonSet runs at
+# the node-critical class, and there are the two this render expects.
+jq -e -s '
+  map(select(.kind == "DaemonSet")) as $ds
+  | ($ds | map(.metadata.name) | sort) == ["platform-vm-image-cache", "platform-vm-runner-releases"]
+  and all($ds[]; .spec.template.spec.priorityClassName == "system-node-critical")' <<<"$cache" >/dev/null ||
+  { echo "a DaemonSet runs below the node-critical class, or the chart renders another DaemonSet this check does not know" >&2; exit 1; }
 # One segment each for namespace and release name, so the two installs a dash
 # join would merge keep their own directories: namespace `a-b` with release `c`
 # and namespace `a` with release `b-c` both derived `a-b-c`.
@@ -191,37 +190,6 @@ dashed=$(collide_dir a-b c)
 sliced=$(collide_dir a b-c)
 [ "$dashed" = "/var/lib/platform-images/a-b/c" ] && [ "$sliced" = "/var/lib/platform-images/a/b-c" ] ||
   { echo "the derived cache directory is not one segment per namespace and release name: $dashed, $sliced" >&2; exit 1; }
-# Moving that directory strands the runner of a busy owner for up to
-# runner.rollout.idleWait: it goes on mounting and dialing the directory the
-# previous release gave it. With the window open, a second cache service
-# answers on that socket out of that directory — preloading nothing, so the
-# window costs no second copy of the harness images — while the install serves
-# its own and every runner is pointed at it.
-window=$(helm template platform . "${COMMON[@]}" \
-  --set virtualization.imageCache.hostPath=/var/lib/vm-images \
-  --set virtualization.imageCache.legacyPath=/var/lib/platform-images | yq -o=json)
-jq -e -s '
-  (map(select(.kind == "DaemonSet"))[0].spec.template.spec) as $pod
-  | ($pod.containers | map(select(.name == "vm-image-cache"))[0]) as $own
-  | ($pod.containers | map(select(.name == "vm-image-cache-legacy"))[0]) as $legacy
-  | ($pod.volumes | map(select(.name == "image-cache"))[0].hostPath.path) as $ownerDir
-  | ($pod.volumes | map(select(.name == "image-cache-legacy"))[0].hostPath.path) as $legacyDir
-  | ($pod.volumes | map(select(.name == "image-cache-legacy"))[0].hostPath.type) as $legacyType
-  | ($pod.containers | map(.volumeMounts) | add | map(select(.name == "image-cache-legacy"))[0]) as $legacyMount
-  | (map(select(.kind == "Deployment")) | map(.spec.template.spec.containers)
-      | add | map(.env // []) | add | map(select(.name == "AGENT_VM")) | .[0].value | fromjson
-      | .runner.imageCacheHostPath) as $runnerDir
-  | $ownerDir == "/var/lib/vm-images/default/platform"
-  and $legacyDir == "/var/lib/platform-images" and $legacyType == "DirectoryOrCreate"
-  and $runnerDir == $ownerDir
-  and ($own.args | index("--socket=/var/lib/platform/images/.cache.sock")) != null
-  and ($own.args | index("--image-dir=/var/lib/platform/images")) != null
-  and ($legacy.args | index("--socket=/var/lib/platform/images-legacy/.cache.sock")) != null
-  and ($legacy.args | index("--image-dir=/var/lib/platform/images-legacy")) != null
-  and ([$legacy.args[] | select(startswith("--images="))] | length) == 0
-  and $legacyMount.mountPath == "/var/lib/platform/images-legacy" and ($legacyMount.readOnly // false) == false
-  and $legacy.securityContext == $own.securityContext' <<<"$window" >/dev/null ||
-  { echo "the upgrade window does not keep a cache service on the directory an unrolled runner still dials: $window" >&2; exit 1; }
 # An unquoted `seccomp: off` in a values file arrives as a boolean, and must
 # still mean no filter rather than the default.
 seccomp=$(helm template platform . "${COMMON[@]}" --set virtualization.runner.seccomp=false)
@@ -254,57 +222,12 @@ if helm template platform . "${COMMON[@]}" \
   echo "a render with runner pods and no releaseHostPath succeeded, but no runner could take a new release" >&2
   exit 1
 fi
-# Virtualization keys the chart no longer reads fail the render rather than
-# being dropped without a word.
-for removed in 'virtualization.imageCache.preload.enabled=false' \
-  'virtualization.runner.releaseSameRuntimeOnly=true' \
-  'virtualization.runner.dnsPolicy=Default' \
-  'virtualization.runner.dnsCidrs[0]=10.0.2.3/32' \
-  'virtualization.runner.clusterDns.namespace=kube-system' \
-  'virtualization.runner.imageArchiveHostPath=/var/lib/platform-vm-images' \
-  'virtualization.runner.egressCidrs[0]=0.0.0.0/0' \
-  'virtualization.runner.egressExceptCidrs[0]=10.0.0.0/8' \
-  'virtualization.runner.ingressCidrs[0]=10.0.0.0/8' \
-  'virtualization.runner.canaryImage=quay.io/x/vm-runner:canary'; do
-  if helm template platform . "${COMMON[@]}" --set "$removed" >/dev/null 2>&1; then
-    echo "a render setting $removed succeeded, but the chart no longer reads it" >&2
-    exit 1
-  fi
-done
-# The Templates were renamed from `agentTemplates` with no alias. An install
-# that kept the old key renders no Template it declares and no pull Secret one
-# of them brings, and the Agents created from those Templates still name that
-# Secret — so the render fails, naming the key, rather than leave the install
-# with silently fewer Templates than its values declare.
-if out=$(helm template platform . "${COMMON[@]}" --set agentTemplates.default.enabled=true 2>&1 >/dev/null); then
-  echo "a render setting agentTemplates succeeded, but the chart reads only harnessTemplates" >&2
-  exit 1
-fi
-case "$out" in
-  *'agentTemplates is no longer read'*) ;;
-  *) echo "a render setting agentTemplates failed for another reason: $out" >&2; exit 1 ;;
-esac
-# The chart-wide defaults were renamed from `controller.agent.templateDefaults`
-# with no alias. An install that kept the old key renders the chart's own
-# defaults instead of its own, so every Agent built from a harness template
-# silently takes the wrong disk size, mounts and env — the render fails, naming
-# the key, rather than leave the install on defaults nobody chose.
-if out=$(helm template platform . "${COMMON[@]}" --set controller.agent.templateDefaults.storageSize=5Gi 2>&1 >/dev/null); then
-  echo "a render setting controller.agent.templateDefaults succeeded, but the chart reads only harnessTemplateDefaults" >&2
-  exit 1
-fi
-case "$out" in
-  *'controller.agent.templateDefaults is no longer read'*) ;;
-  *) echo "a render setting controller.agent.templateDefaults failed for another reason: $out" >&2; exit 1 ;;
-esac
 # The controller decodes AGENT_BASE, AGENT_HARNESS_TEMPLATE_DEFAULTS,
 # GATEWAY_EGRESS and the AGENT_VM dict the chart assembles, and exits on a key
 # its structs do not declare: an install that kept one renders fine and then
-# crash-loops — prod still set the agent pod fields #5802 removed. The render
-# fails instead, naming the key: the pod fields with the container backend they
-# went with, so an operator deletes them rather than looks for a new name, and
-# every other unknown key, typo and nested block included — inside the
-# Kubernetes shapes too, which the decoder reads rather than the API server.
+# crash-loops. The render fails instead, naming every unknown key, typo and
+# nested block included — inside the Kubernetes shapes too, which the decoder
+# reads rather than the API server.
 refused_key() {
   if out=$(helm template platform . "${COMMON[@]}" --set "$2" 2>&1 >/dev/null); then
     echo "a render setting $2 succeeded, but the controller refuses $1 at startup" >&2
@@ -314,15 +237,7 @@ refused_key() {
     *"$1 is not a key the controller reads"*) ;;
     *) echo "a render setting $2 did not name $1: $out" >&2; exit 1 ;;
   esac
-  if [ -n "${3:-}" ] && ! grep -qF -- "$3" <<<"$out"; then
-    echo "a render setting $2 did not say $3: $out" >&2
-    exit 1
-  fi
 }
-refused_key controller.agent.base.runtimeClassName controller.agent.base.runtimeClassName=runc 'container backend'
-refused_key controller.agent.base.iptablesInit controller.agent.base.iptablesInit.enabled=true 'container backend'
-refused_key controller.agent.base.npGateInit controller.agent.base.npGateInit.image=busybox 'container backend'
-refused_key controller.agent.base.storageClass controller.agent.base.storageClass=fast 'container backend'
 refused_key controller.agent.base.agentHome controller.agent.base.agentHome=/home/agent
 refused_key controller.agent.harnessTemplateDefaults.agentHome controller.agent.harnessTemplateDefaults.agentHome=/home/agent
 refused_key 'controller.agent.harnessTemplateDefaults.mounts[0].persistMode' controller.agent.harnessTemplateDefaults.mounts[0].persistMode=ro
@@ -489,7 +404,8 @@ helm template platform . "${COMMON[@]}" \
 helm template platform . "${COMMON[@]}" \
   --set apiServer.slackBotToken=t --set apiServer.slackAppToken=t \
   --set apiServer.slackClientId=c --set apiServer.slackClientSecret=s \
-  --set apiServer.telegramBotToken=t --set apiServer.imgbbApiKey=k \
+  --set apiServer.telegramBotToken=t \
+  --set apiServer.webSearch.apiKey=k \
   --set apiServer.oauthAppDefaults.github.clientId=c --set apiServer.oauthAppDefaults.github.clientSecret=s \
   --set apiServer.oauthAppDefaults.githubEnterprise.host=github.example.com \
   --set apiServer.oauthAppDefaults.githubEnterprise.clientId=c --set apiServer.oauthAppDefaults.githubEnterprise.clientSecret=s \
@@ -557,6 +473,21 @@ runner_unavailable=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" 
   jq -e '.for == "15m" and .labels.severity == "critical" and (.annotations.description | test("reason=RunnerUnavailable"))' <<<"$runner_unavailable" >/dev/null &&
     jq -r '.expr' <<<"$runner_unavailable" | grep -Fq 'sum by (namespace) (max_over_time(platform_vm_runner_unavailable{namespace="platform-a"}[5m])) > 0'
 } || { echo "VMRunnerUnavailable does not outlast a roll, count one installation, stay critical, or name the Event that finds the owner: $runner_unavailable" >&2; exit 1; }
+# The telemetry alerts read the collector's own counters, which its self-scrape
+# feeds to the Prometheus export alone: in the store-bound pipeline they would
+# be stored as telemetry. Every telemetry rule reads one installation only.
+collector=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" \
+  --show-only templates/clickstack/collector-config.yaml | yq '.data["config.yaml"]' | yq -o=json '.service')
+jq -e '(.pipelines["metrics/vm-pool"].receivers | index("prometheus/self") != null)
+  and ([.pipelines | to_entries[] | select(.key != "metrics/vm-pool") | .value.receivers[]] | index("prometheus/self") == null)
+  and .telemetry.resource["service.name"] == "platform-collector"' <<<"$collector" >/dev/null ||
+  { echo "the collector's own counters do not reach the Prometheus export alone, under the name its filter admits: $collector" >&2; exit 1; }
+telemetry_exprs=$(helm template platform . "${COMMON[@]}" "${MONITORING[@]}" --namespace platform-a \
+  --api-versions monitoring.coreos.com/v1/PrometheusRule \
+  --show-only templates/monitoring/prometheusrule.yaml |
+  yq -o=json '[.spec.groups[] | select(.name == "platform-telemetry") | .rules[].expr]')
+jq -e 'length == 4 and all(test("namespace=\"platform-a\""))' <<<"$telemetry_exprs" >/dev/null ||
+  { echo "a telemetry alert does not read the installation's own namespace alone: $telemetry_exprs" >&2; exit 1; }
 # The controller watches nodes for readiness, so its read-only node role must
 # let it watch as well as list: with list alone the watch fails, and the cache
 # is then refreshed only when the reflector relists after a failed watch.
@@ -568,7 +499,132 @@ nodes_verbs=$(helm template platform . "${COMMON[@]}" \
     | .rules[] | select(.resources == ["nodes"]) | .verbs[]]')
 jq -e 'index("list") != null and index("watch") != null' <<<"$nodes_verbs" >/dev/null \
   || { echo "the controller's node ClusterRole does not let it watch nodes: $nodes_verbs" >&2; exit 1; }
-
+# The controller works in two namespaces: the agent namespace, where the fleet
+# lives, and the release namespace, where each Agent's ext-authz Service and its
+# AuthorizationPolicy sit. Each gets a Role and RoleBinding. A ClusterRole keeps
+# only what no namespace boundary can give: the node read, and either two CRD
+# schemas or the SelfSubjectAccessReview. A ClusterRoleBinding to a role
+# naming a namespaced resource would give it in every namespace, which is what
+# this check exists to catch.
+controller_sa=$(helm template platform . "${COMMON[@]}" --show-only templates/controller/rbac.yaml |
+  yq -r 'select(.kind == "ServiceAccount") | .metadata.name')
+controller_binds() {
+  helm template platform . "${COMMON[@]}" "$@" | yq -o=json '.' | jq -s -c --arg rel default --arg sa "$controller_sa" '
+    . as $docs
+    | [ $docs[] | select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding")
+        | . as $b
+        | (if $b.kind == "RoleBinding" then ($b.metadata.namespace // $rel) else "" end) as $bns
+        | select([ $b.subjects[]?
+            | select(if .kind == "ServiceAccount" then .name == $sa and ((.namespace // $bns) == $rel)
+                     elif .kind == "User" then .name == ("system:serviceaccount:" + $rel + ":" + $sa)
+                     elif .kind == "Group" then (.name | test("^system:(authenticated$|serviceaccounts$|serviceaccounts:" + $rel + "$)"))
+                     else true end) ] | any)
+        | {kind: $b.roleRef.kind, name: $b.roleRef.name,
+           scope: (if $b.kind == "ClusterRoleBinding" then "*" else $bns end)} ] as $binds
+    | [ $binds[] | . as $b
+        | [ $docs[] | select(.kind == $b.kind and .metadata.name == $b.name
+            and ($b.kind == "ClusterRole" or .metadata.namespace == $b.scope)) ] as $role
+        | {ref: $b,
+           unresolved: ($role | length) == 0 or any($role[]; .aggregationRule != null),
+           rules: ($role | map(.rules // []) | add // [])
+             | map({apiGroups: .apiGroups, resources: .resources, verbs: (.verbs | sort),
+                    resourceNames: (.resourceNames // [])})} ]
+    | {unresolved: [ .[] | select(.unresolved) | .ref ],
+       bindings: $binds,
+       grants: [ .[] | . as $b | $b.rules[] | . + {scope: $b.ref.scope} ]}'
+}
+nodes_rule='{"apiGroups":[""],"resources":["nodes"],"verbs":["list","watch"],"resourceNames":[]}'
+crd_rule='{"apiGroups":["apiextensions.k8s.io"],"resources":["customresourcedefinitions"],"verbs":["get"],"resourceNames":["agents.agent-platform.ai","userbudgets.agent-platform.ai"]}'
+ssar_rule='{"apiGroups":["authorization.k8s.io"],"resources":["selfsubjectaccessreviews"],"verbs":["create"],"resourceNames":[]}'
+PG=(--set agentStore.authority=postgres --set agentStore.cutover.acknowledged=true)
+CONTRACT=(--set agentStore.authority=contract --set agentStore.cutover.acknowledged=true --set agentStore.contract.emptyArchive=true)
+# What a namespace's role must let the controller do. The informers are the ones
+# it waits for before it reconciles anything, so a missing list or watch stops
+# the controller rather than one reconcile.
+informer() {
+  jq -e --argjson want "$1" 'any(.[];
+    .apiGroups == $want.apiGroups and .resources == $want.resources
+    and ($want.verbs - .verbs | length) == 0 and (.resourceNames | length) == 0)' <<<"$2" >/dev/null
+}
+informer_rules=(
+  '{"apiGroups":[""],"resources":["pods"],"verbs":["list","watch"],"resourceNames":[]}'
+  '{"apiGroups":["apps"],"resources":["statefulsets"],"verbs":["list","watch"],"resourceNames":[]}'
+  '{"apiGroups":["apps"],"resources":["deployments"],"verbs":["list","watch"],"resourceNames":[]}'
+  '{"apiGroups":[""],"resources":["secrets"],"verbs":["list","watch"],"resourceNames":[]}'
+)
+controller_mode_ok() {
+  local label=$1 crd=$2 ssar=$3
+  shift 3
+  local binds grants fleet
+  binds=$(controller_binds "$@")
+  [ "$(jq -c '.unresolved' <<<"$binds")" = "[]" ] ||
+    { echo "$label: a binding of the controller's ServiceAccount names a role the render does not hold: $(jq -c '.unresolved' <<<"$binds")" >&2; exit 1; }
+  grants=$(jq -c '.grants' <<<"$binds")
+  local want
+  want=$(jq -nc --argjson a "$nodes_rule" --argjson b "$([ "$crd" = 1 ] && echo "$crd_rule" || echo "$ssar_rule")" '[$a, $b] | sort_by(tostring)')
+  [ "$(jq -c '[ .[] | select(.scope == "*") ] | map({apiGroups, resources, verbs, resourceNames}) | sort_by(tostring)' <<<"$grants")" = "$want" ] ||
+    { echo "$label: the controller's cluster-wide grants are not the reads no namespace boundary gives: $(jq -c '[ .[] | select(.scope == "*") ]' <<<"$grants")" >&2; exit 1; }
+  [ "$(jq -c '[ .[] | .scope | select(. != "*" and . != "default" and . != "platform-agents") ] | unique' <<<"$grants")" = "[]" ] ||
+    { echo "$label: the controller holds a grant in a namespace it does not work in: $(jq -c '[ .] | map(.scope) | unique' <<<"$grants")" >&2; exit 1; }
+  [ "$(jq -c '[ .bindings[] | select(.scope != "*") ] | sort_by(.scope)' <<<"$binds")" = "[{\"kind\":\"Role\",\"name\":\"$controller_sa\",\"scope\":\"default\"},{\"kind\":\"Role\",\"name\":\"$controller_sa\",\"scope\":\"platform-agents\"}]" ] ||
+    { echo "$label: the controller's namespaced bindings are not one per namespace it works in: $(jq -c '.bindings' <<<"$binds")" >&2; exit 1; }
+  extauthz='[{"apiGroups":[""],"resources":["services"],"verbs":["get","list","create","update","delete"],"resourceNames":[]},{"apiGroups":["security.istio.io"],"resources":["authorizationpolicies"],"verbs":["get","list","create","update","delete"],"resourceNames":[]}]'
+  [ "$(jq -c --arg scope default '[ .[] | select(.scope == $scope) ] | map({apiGroups, resources, verbs: (.verbs | sort), resourceNames}) | sort_by(tostring)' <<<"$grants")" = "$(jq -c 'map(.verbs |= sort) | sort_by(tostring)' <<<"$extauthz")" ] ||
+    { echo "$label: the controller's release-namespace role is not the ext-authz Service and its policy" >&2; exit 1; }
+  fleet=$(jq -c --arg scope platform-agents '[ .[] | select(.scope == $scope) ]' <<<"$grants")
+  for one in "${informer_rules[@]}"; do
+    informer "$one" "$fleet" || { echo "$label: the controller cannot start an informer it waits for: $one; it holds $fleet" >&2; exit 1; }
+  done
+  if [ "$crd" = 1 ]; then
+    for one in \
+      '{"apiGroups":["agent-platform.ai"],"resources":["agents"],"verbs":["list","watch"],"resourceNames":[]}' \
+      '{"apiGroups":["agent-platform.ai"],"resources":["userbudgets"],"verbs":["list","watch"],"resourceNames":[]}'; do
+      informer "$one" "$fleet" ||
+        { echo "$label: the controller cannot start an informer it reconciles with: $one" >&2; exit 1; }
+    done
+  fi
+  jq -e '
+    any(.[]; .apiGroups == [""] and .resources == ["secrets"] and (.verbs | index("create")))
+    and any(.[]; .apiGroups == ["apps"] and .resources == ["deployments"] and (.verbs | index("delete")))
+    and any(.[]; .apiGroups == [""] and .resources == ["configmaps"] and (.verbs | index("get")))
+    and ([ .[] | select(.resources | any(. == "customresourcedefinitions" or . == "nodes"
+        or . == "selfsubjectaccessreviews")) ] | length) == 0' <<<"$fleet" >/dev/null ||
+    { echo "$label: the controller's agent-namespace role is not the fleet, or it carries a cluster-wide resource: $fleet" >&2; exit 1; }
+  # The CRD schema role is rendered in every mode, so an apply-only upgrade
+  # replaces its old rule instead of keeping it.
+  local schema
+  schema=$(helm template platform . "${COMMON[@]}" "$@" --show-only templates/controller/rbac.yaml |
+    yq -o=json 'select(.kind == "ClusterRole" and (.metadata.name | test("-crd-read$"))) | {"has": has("rules"), "rules": (.rules // [])}' |
+    jq -s -c .)
+  [ "$schema" = "[{\"has\":true,\"rules\":$([ "$crd" = 1 ] && echo "[$(jq -nc --argjson r "$crd_rule" '$r | {apiGroups, resources, verbs, resourceNames}')]" || echo "[]")}]" ] ||
+    { echo "$label: the controller's CRD schema role is not the read the mode needs, or omits its rules entirely: $schema" >&2; exit 1; }
+}
+controller_mode_ok crd 1 0
+controller_mode_ok postgres 0 1 "${PG[@]}"
+controller_mode_ok contract 0 1 "${CONTRACT[@]}"
+# The two namespaces are the chart's to keep apart: a render that makes them one
+# fails before it reaches these roles, so no install can inherit the fleet rules
+# in the release namespace.
+if helm template platform . "${COMMON[@]}" --set agentNamespace=default >/dev/null 2>&1; then
+  echo "a render with one namespace for both succeeded, but the controller's roles would then share their name" >&2
+  exit 1
+fi
+# The cluster-wide fleet role an apply-only upgrade inherited keeps its name and
+# says, explicitly, that it has no rule: a missing field would leave the old
+# rules in place under `kubectl apply`. The name is the one the chart rendered
+# before this change, so a rename would leave the old grants behind.
+controller_tombstone() {
+  local name=$1
+  shift
+  helm template platform . "${COMMON[@]}" "$@" --show-only templates/controller/rbac.yaml |
+    yq -o=json 'select(.kind == "ClusterRole") | {"name": .metadata.name, "has": has("rules"), "rules": (.rules // [])}' |
+    jq -s -c --arg name "$name" '[ .[] | select(.name == $name) | {name: .name, has: .has, rules: .rules} ]'
+}
+[ "$(controller_tombstone platform-controller)" = '[{"name":"platform-controller","has":true,"rules":[]}]' ] &&
+  [ "$(controller_tombstone platform-controller "${PG[@]}")" = '[{"name":"platform-controller","has":true,"rules":[]}]' ] &&
+  [ "$(controller_tombstone platform-controller "${CONTRACT[@]}")" = '[{"name":"platform-controller","has":true,"rules":[]}]' ] &&
+  [ "$(controller_tombstone acme-controller --set fullnameOverride=acme)" = '[{"name":"acme-controller","has":true,"rules":[]}]' ] ||
+  { echo "the controller's old cluster-wide role is not the empty one an apply-only upgrade replaces" >&2; exit 1; }
 # A PriorityClass's value is immutable, so a chart that rendered the same class
 # name under a different `runner.priority` would fail every upgrade that
 # changes it, and every rollback between two such releases.
@@ -868,6 +924,83 @@ jq -e --arg marker "$marker" '
   and any(.[]; .verbs == ["create"])
   and any(.[]; .resourceNames == [$marker] and (.verbs | index("update")))' <<<"$switched_pinned" >/dev/null ||
   { echo "the switch render's configmaps grant does not both create the marker and pin its name: $switched_pinned" >&2; exit 1; }
+# The api-server reaches Secrets in the agent namespace alone, through the one
+# role it holds there: it learns most names at runtime, lists others by label and
+# cannot pin `create`, so that grant names the namespace rather than
+# resourceNames, and the release namespace — which holds the stores' passwords —
+# grants it nothing. The check resolves every binding that covers the deployed
+# ServiceAccount to the rules it grants, so a grant in another template, a
+# binding to a cluster role, a wildcard, a group binding or a binding that does
+# not resolve cannot slip past it.
+apiserver_grants() {
+  local rel=$1 ns=$2
+  shift 2
+  local out
+  out=$(helm template platform . "${COMMON[@]}" --namespace "$rel" "$@" | yq -o=json '.' | jq -s -c --arg rel "$rel" '
+    . as $docs
+    | ([ $docs[] | select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "apiserver")
+         | .spec.template.spec.serviceAccountName ] | first) as $sa
+    | ([ $docs[] | select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding")
+         | . as $b
+         | (if $b.kind == "RoleBinding" then ($b.metadata.namespace // $rel) else "" end) as $bns
+         | select([ $b.subjects[]?
+             | select(if .kind == "ServiceAccount"
+                 then .name == $sa and ((.namespace // $bns) == $rel)
+               elif .kind == "User"
+                 then .name == ("system:serviceaccount:" + $rel + ":" + $sa)
+               elif .kind == "Group"
+                 then (.name | test("^system:(authenticated$|serviceaccounts$|serviceaccounts:)"))
+               else true end) ] | any)
+         | {binding: $b, namespace: (if $b.kind == "ClusterRoleBinding" then "*" else $bns end)} ]) as $binds
+    | [ $binds[] | . as $b
+        | (if $b.binding.roleRef.kind == "ClusterRole"
+           then {kind: "ClusterRole", name: $b.binding.roleRef.name, scope: $b.namespace}
+           else {kind: $b.binding.roleRef.kind, name: $b.binding.roleRef.name, scope: $b.namespace} end) as $ref
+        | [ $docs[] | select(.kind == $ref.kind and .metadata.name == $ref.name
+            and ($ref.kind == "ClusterRole" or .metadata.namespace == $ref.scope)) ] as $role
+        | {ref: $ref,
+           unresolved: ($role | length) == 0 or any($role[]; .aggregationRule != null),
+           rules: ($role | map(.rules // []) | add // [])} ]
+    | {unresolved: [ .[] | select(.unresolved) | .ref ],
+       secrets: [ .[] | . as $b | $b.rules[]
+         | select(((.apiGroups // []) | any(. == "" or . == "*"))
+             and ((.resources // []) | any(. == "secrets" or . == "*")))
+         | {scope: $b.ref.scope, apiGroups: .apiGroups, resources: .resources,
+            verbs: (.verbs | sort), resourceNames: (.resourceNames // [])} ]}')
+  jq -e --arg ns "$ns" '
+    .unresolved == []
+    and .secrets == [{scope: $ns, apiGroups: [""], resources: ["secrets"],
+                      verbs: ["create", "delete", "get", "list", "update"], resourceNames: []}]' <<<"$out" >/dev/null ||
+    { echo "the api-server's Secret grants are not the one runtime-minted role in the agent namespace: $out" >&2; exit 1; }
+}
+apiserver_grants default platform-agents
+apiserver_grants default platform-agents --set agentStore.authority=postgres --set agentStore.cutover.acknowledged=true
+apiserver_grants default platform-agents --set agentStore.authority=contract --set agentStore.cutover.acknowledged=true --set agentStore.contract.emptyArchive=true
+apiserver_grants other other-agents --set agentNamespace=other-agents
+# The Role an apply-only upgrade inherited keeps its name and carries no rule,
+# since that path prunes nothing: the release replaces it rather than leaving
+# the grants it used to hold.
+sa=$(helm template platform . "${COMMON[@]}" --show-only templates/apiserver/rbac.yaml | yq -r 'select(.kind == "ServiceAccount") | .metadata.name')
+release_roles=$(helm template platform . "${COMMON[@]}" --show-only templates/apiserver/rbac.yaml |
+  yq -o=json 'select(.kind == "Role") | {"name": .metadata.name, "namespace": .metadata.namespace, "rules": (.rules // [])}' |
+  jq -s -c '[ .[] | select(.namespace == "default") | {name: .name, rules: .rules} ]')
+[ "$release_roles" = "[{\"name\":\"$sa\",\"rules\":[]}]" ] ||
+  { echo "the api-server's release-namespace role is not the empty one an apply-only upgrade replaces: $release_roles" >&2; exit 1; }
+# The release namespace holds the stores' passwords, so the two namespaces are
+# the chart's to keep apart: one namespace would put the stores inside the
+# api-server's role.
+for shared in '--set agentNamespace=default' '--set agentNamespace=' '--set agentNamespace=null' \
+  '--set agentNamespace=Platform-Agents'; do
+  # shellcheck disable=SC2086
+  if helm template platform . "${COMMON[@]}" $shared >/dev/null 2>&1; then
+    echo "a render with $shared succeeded, but the api-server's role would reach the release namespace's Secrets" >&2
+    exit 1
+  fi
+done
+if helm template platform . "${COMMON[@]}" --namespace other --set agentNamespace=other >/dev/null 2>&1; then
+  echo "a render into another release namespace with the same agent namespace succeeded" >&2
+  exit 1
+fi
 # The controller's role is created by the same SQL that creates the app roles,
 # and that SQL refuses to leave any of them a superuser.
 roles=$(helm template platform . "${COMMON[@]}" --show-only templates/postgres.yaml |
@@ -907,7 +1040,7 @@ contract=$(helm template platform . "${COMMON[@]}" \
 jq -e -s '
   (map(select(.kind == "Role" or .kind == "ClusterRole")) | map(.rules // []) | add
     | map(select((.apiGroups // []) | index("agent-platform.ai"))) | length) == 0
-  and (map(select(.kind == "ClusterRole" and (.metadata.name | endswith("-crd-read")))) | length) == 0
+  and (map(select(.kind == "ClusterRole" and (.metadata.name | endswith("-crd-read"))) | (.rules // []) | length) | add // 0) == 0
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "controller")) | length) > 0
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "apiserver"))[0]
     | .spec.strategy.type == "RollingUpdate")
@@ -967,3 +1100,160 @@ jq -e --arg principal "cluster.local/ns/default/sa/apiserver-waypoint" --arg age
   and $ext[0].from[0].source.notNamespaces == [$agents]
   and $ext[0].from[0].source.notPrincipals == [$principal]' <<<"$pod_deny" >/dev/null ||
   { echo "the api-server pod-DENY on ext-authz is not the one-source upgrade bridge: $pod_deny" >&2; exit 1; }
+# The bundled stores run with the runtime's syscall filter and no way to gain a
+# privilege. The three whose images already run as their own user drop every
+# capability; SeaweedFS keeps the two its entrypoint needs to become that user.
+bundled_sc=$(helm template platform . "${COMMON[@]}" | yq -o=json '.' | jq -s -c .)
+jq -e '
+  def containers: (.spec.template.spec.containers + (.spec.template.spec.initContainers // []));
+  def filtered: .spec.template.spec.securityContext.seccompProfile.type == "RuntimeDefault"
+    and all(containers[]; .securityContext.allowPrivilegeEscalation == false
+      and ((.securityContext.seccompProfile // {}) | .type // "RuntimeDefault") == "RuntimeDefault");
+  [ .[] | select(.kind == "StatefulSet" or .kind == "Deployment") ] as $all
+  | [ $all[] | select(.metadata.name == "platform-postgres" or .metadata.name == "platform-redis"
+      or .metadata.name == "platform-keycloak") ] as $dropped
+  | [ $all[] | select(.metadata.name == "platform-seaweedfs") ] as $kept
+  | ($dropped | length) == 3
+    and ($kept | length) == 1
+    and all($dropped[]; filtered
+      and all(containers[]; .securityContext.capabilities == {"drop": ["ALL"]}))
+    and all($kept[]; filtered
+      and all(containers[]; (.securityContext.capabilities // null) == null))' <<<"$bundled_sc" >/dev/null ||
+  { echo "a bundled store runs without the runtime's syscall filter, or may gain a capability" >&2; exit 1; }
+
+# An image whose tag can move is pinned by digest: the third-party mirror
+# (SeaweedFS) and the ClickStack subchart's store images, which this project
+# re-pushes under mutable tags. A tag alone could name another build tomorrow,
+# on a node that pulls it for the first time. The images this project builds are
+# named by a content tag instead (see `@ci-pin` and `image:pin-tags`), and the
+# app's image keeps a plain tag because the subchart reads that field as the
+# app's version.
+# The alert task is on for this render, so a version-shaped value that a digest
+# would break is caught here too.
+pinned_images=$(helm template rel . "${COMMON[@]}" --set clickstack.enabled=true \
+  --set clickstack.clickstack.tasks.enabled=true | yq -o=json '.' | jq -s -c '
+  [ .[] | select(.kind == "StatefulSet" and .metadata.name == "rel-platform-seaweedfs")
+      | {name: .metadata.name,
+         images: [ .spec.template.spec.containers[] | select(.name == "seaweedfs") | .image ]} ]
+  + [ .[] | select(.kind == "Deployment" and .metadata.name == "rel-platform-clickstack-collector")
+      | {name: .metadata.name,
+         images: [ (.spec.template.spec.containers[] | select(.name == "collector") | .image),
+                   (.spec.template.spec.initContainers[] | select(.name == "wait-for-clickhouse") | .image) ]} ]
+  + [ .[] | select(.kind == "Deployment" and .metadata.name == "rel-clickstack-app")
+      | {name: .metadata.name,
+         images: [ .spec.template.spec.initContainers[] | select(.name == "wait-for-mongodb") | .image ]} ]
+  + [ .[] | select(.kind == "ClickHouseCluster")
+      | {name: .metadata.name,
+         images: [ .spec.containerTemplate.image.repository + ":" + (.spec.containerTemplate.image.tag // "") ]} ]
+  + [ .[] | select(.kind == "KeeperCluster")
+      | {name: .metadata.name,
+         images: [ .spec.containerTemplate.image.repository + ":" + (.spec.containerTemplate.image.tag // "") ]} ]')
+jq -e '
+  ([ .[].name ] | sort) == ["rel-clickstack-app", "rel-clickstack-clickhouse",
+    "rel-clickstack-keeper", "rel-platform-clickstack-collector", "rel-platform-seaweedfs"]
+  and all(.[]; all(.images[]; test("@sha256:[0-9a-f]{64}$")))' \
+  <<<"$pinned_images" >/dev/null ||
+  { echo "an image whose tag can move is named by tag alone: $pinned_images" >&2; exit 1; }
+
+# The bundled Redis authenticates its server from a file and its probes from an
+# environment variable, so no argument of either process carries the password.
+# The password is generated per render, so the assertions read it from the
+# Secret in the same command that reads the manifest.
+redis_render=$(helm template platform . "${COMMON[@]}" | yq -o=json '.' | jq -s -c .)
+jq -e '
+  . as $all
+  | ([ $all[] | select(.kind == "Secret" and .metadata.name == "platform-redis-auth") ]) as $auth
+  | ($auth[0].data.password | @base64d) as $pw
+  | ($auth[0].data["valkey.conf"] | @base64d) as $conf
+  | ([ $all[] | select(.kind == "StatefulSet" and .metadata.name == "platform-redis") ][0]
+      .spec.template.spec) as $pod
+  | ($auth | length) == 1
+    and ($pw | length) > 0
+    and ([ $all[] | select(.metadata.name != "platform-redis-auth" or .kind != "Secret") ]
+      | tostring
+      | (contains($pw) | not)
+        and (contains($pw | @base64) | not)
+        and (contains($auth[0].data["valkey.conf"]) | not))
+    and $conf == ("appendonly yes\nappendfsync everysec\nrequirepass " + ($pw | @json) + "\n")
+    and ($pod.containers | length) == 1
+    and ($pod.containers[0].command == ["valkey-server"])
+    and ($pod.containers[0].args == ["/etc/valkey/valkey.conf"])
+    and ([ $pod.containers[0].env[]? | select(.name == "REDISCLI_AUTH")
+      | .valueFrom.secretKeyRef ] == [{"name": "platform-redis-auth", "key": "password"}])
+    and ([ $pod.containers[0].volumeMounts[]? | select(.name == "config")
+      | {mountPath: .mountPath, readOnly: .readOnly} ] == [{"mountPath": "/etc/valkey", "readOnly": true}])
+    and ([ $pod.volumes[]? | select(.name == "config") | .secret
+      | {secretName: .secretName, defaultMode: .defaultMode, items: .items} ]
+      == [{"secretName": "platform-redis-auth", "defaultMode": 292,
+           "items": [{"key": "valkey.conf", "path": "valkey.conf"}]}])
+    and [ $pod.containers[0].readinessProbe.exec.command, $pod.containers[0].livenessProbe.exec.command ]
+      == [["valkey-cli", "-e", "ping"], ["valkey-cli", "-e", "ping"]]' <<<"$redis_render" >/dev/null ||
+  { echo "the bundled Redis carries its password outside its Secret, in a process argument, or without the probes' check of it" >&2; exit 1; }
+# No probe means no credential for one: a render with probes off carries none,
+# and still renders the one Redis container the assertions above are about.
+redis_no_probes=$(helm template platform . "${COMMON[@]}" --set probes.enabled=false | yq -o=json '.' | jq -s -c .) ||
+  { echo "a render with probes off failed" >&2; exit 1; }
+jq -e '
+  [ .[] | select(.kind == "StatefulSet" and .metadata.name == "platform-redis") ] as $sets
+  | ($sets | length) == 1
+  and ($sets[0].spec.template.spec.containers | length) == 1
+  and ($sets[0].spec.template.spec.containers[0] as $c
+    | ([ $c.env[]? | select(.name == "REDISCLI_AUTH") ] | length) == 0
+      and ($c.readinessProbe == null) and ($c.livenessProbe == null))' \
+  <<<"$redis_no_probes" >/dev/null ||
+  { echo "a render without probes still hands Redis a credential nothing reads" >&2; exit 1; }
+# The stores' policy selects the pods the operators create, which they label
+# after the custom resources the subchart names, and admits ambient's kubelet
+# probe address; the ClickHouseCluster reads its `default` user's password from
+# the Secret this chart generates.
+stores=$(helm template rel . "${COMMON[@]}" --set clickstack.enabled=true | yq -o=json)
+jq -e -s '
+  (map(select(.kind == "ClickHouseCluster"))[0]) as $ch
+  | (map(select(.kind == "KeeperCluster"))[0].metadata.name) as $keeper
+  | (map(select(.kind == "MongoDBCommunity"))[0].metadata.name) as $mongo
+  | (map(select(.kind == "NetworkPolicy" and .metadata.name == "rel-platform-clickstack-stores-ingress"))[0].spec.podSelector.matchExpressions[0].values) as $apps
+  | $ch.spec.settings.defaultUserPassword.secret.name as $secret
+  | (map(select(.kind == "NetworkPolicy" and .metadata.name == "rel-platform-clickstack-stores-ingress"))[0].spec.ingress) as $from
+  | $apps == [$ch.metadata.name + "-clickhouse", $keeper + "-keeper", $mongo + "-svc"]
+  and any($from[]; any(.from[]; .ipBlock.cidr == "169.254.7.127/32"))
+  and any(.[]; .kind == "Secret" and .metadata.name == $secret and (.data.password | length) > 0)' <<<"$stores" >/dev/null ||
+  { echo "the stores' NetworkPolicy misses an operator-created pod or the kubelet probe address, or the ClickHouse default user's Secret is not the one the chart renders" >&2; exit 1; }
+# A name override would part the stores from the Secret and the policy, and two
+# password sources would make the operator refuse the cluster: both fail the
+# render. An install with its own ConfigMap source renders no generated Secret.
+for refused in 'clickstack.fullnameOverride=stores' 'clickstack.nameOverride=stores' \
+  'clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.name=pw,clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.key=password'; do
+  helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set "$refused" >/dev/null 2>&1 &&
+    { echo "a render setting $refused succeeded, but the ClickHouse default user's password would not resolve" >&2; exit 1; }
+done
+own=$(helm template platform . "${COMMON[@]}" --set clickstack.enabled=true \
+  --set clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.secret=null \
+  --set clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.name=pw \
+  --set clickstack.clickhouse.cluster.spec.settings.defaultUserPassword.configMap.key=password | yq -o=json)
+jq -e -s 'all(.[]; (.metadata.name // "") | endswith("-clickhouse-default-user") | not)
+  and (map(select(.kind == "ClickHouseCluster"))[0].spec.settings.defaultUserPassword.secret == null)' <<<"$own" >/dev/null ||
+  { echo "an install with its own ConfigMap password source still renders the generated Secret or its reference" >&2; exit 1; }
+# `idleScaleDown: 0` turns scale to zero off. YAML reads it as a number, which
+# `default` treats as unset, and the controller refuses an empty duration at
+# startup, so it has to reach the controller as "0".
+# The render is read into a variable before it is searched: `grep -q` stops at
+# the first match, and helm still writing into the closed pipe then fails the
+# pipeline under pipefail.
+for off in "--set virtualization.runner.idleScaleDown=0" "--set-string virtualization.runner.idleScaleDown=0"; do
+  # shellcheck disable=SC2086
+  rendered=$(helm template platform . "${COMMON[@]}" $off)
+  grep -q '\\"idleScaleDown\\":\\"0\\"' <<<"$rendered" ||
+    { echo "$off did not render idleScaleDown as \"0\": $(grep -o 'idleScaleDown[^,]*' <<<"$rendered" | head -1)" >&2; exit 1; }
+done
+# The collector refuses to start without a positive queue size, so the render
+# refuses it first; and the collector reads its configuration only at start,
+# so a configuration change rolls its pod.
+helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set clickstack.collector.sendingQueueBytes=0 >/dev/null 2>&1 &&
+  { echo "a render with clickstack.collector.sendingQueueBytes=0 succeeded, but the collector would not start" >&2; exit 1; }
+collector_checksum() {
+  helm template platform . "${COMMON[@]}" --set clickstack.enabled=true "$@" --show-only templates/clickstack/collector.yaml \
+    | yq 'select(.kind == "Deployment") | .spec.template.metadata.annotations["checksum/config"]'
+}
+base=$(collector_checksum)
+[ "$base" != null ] && [ "$base" != "$(collector_checksum --set clickstack.collector.sendingQueueBytes=1048576)" ] ||
+  { echo "the collector's checksum/config follows something other than its configuration" >&2; exit 1; }

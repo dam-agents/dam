@@ -7,6 +7,7 @@ import {
 import type {
   EventReportInput,
   ContributionKind,
+  HelloResult,
   HarnessConfigCurrent,
   HarnessConfigService,
   Plugin,
@@ -39,6 +40,8 @@ import {
 import { createInvocationCancelPlugin } from "./drivers/invocation-cancel-plugin.js";
 import { createSessionMessagePlugin } from "./drivers/session-message-plugin.js";
 import { createPrecheckRunner } from "./infrastructure/precheck-runner.js";
+import { createKitSeedPlugin } from "./drivers/kit-seed-plugin.js";
+import { createGitRunner } from "../git/protocol-client.js";
 import { createWorkspaceSeedPlugin } from "./drivers/workspace-seed-plugin.js";
 import { createWorkspaceCommandPlugin } from "./drivers/workspace-command-plugin.js";
 import { createAgentInstructionsPlugin } from "./drivers/agent-instructions-plugin.js";
@@ -89,7 +92,7 @@ export interface RuntimeChannelComposition {
   writeModelWindows(): Promise<void>;
   sessionDirectory: SessionDirectoryReporter;
   triggerStateStore: TriggerStateStore;
-  helloOnBoot(opts: { agentRuntimeVersion: string }): Promise<void>;
+  helloOnBoot(opts: { agentRuntimeVersion: string }): Promise<HelloResult>;
 }
 
 export interface ComposeRuntimeChannelOpts {
@@ -209,6 +212,14 @@ export async function composeRuntimeChannel(
   );
   registry.register(
     createWorkspaceCommandPlugin({ workDir: opts.workDir, spawnEnv, log }),
+  );
+  registry.register(
+    createKitSeedPlugin({
+      workDir: opts.workDir,
+      git: createGitRunner(spawnEnv),
+      reporter,
+      log,
+    }),
   );
 
   registry.register(createAgentInstructionsPlugin({ log }));
@@ -446,7 +457,7 @@ export async function composeRuntimeChannel(
           `[runtime] hello → local v=${local.lastAppliedVersion} hash=${(local.lastAppliedHash ?? "<none>").slice(0, 8)} capabilities={contributions:${contributionKinds.join("|")}, events:${eventKinds.join("|")}}`,
         );
         try {
-          await harnessClient.runtime.v1.hello.mutate({
+          const hello = await harnessClient.runtime.v1.hello.mutate({
             lastAppliedVersion: local.lastAppliedVersion || undefined,
             lastAppliedHash: local.lastAppliedHash ?? undefined,
             protocolVersion: "v1",
@@ -456,7 +467,7 @@ export async function composeRuntimeChannel(
             harnessConfigCurrentByHarness,
           });
           sessionDirectory.report();
-          return;
+          return hello;
         } catch (err) {
           log(`[runtime] hello failed: ${(err as Error).message}`);
         }

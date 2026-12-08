@@ -2,14 +2,12 @@ import type { z } from "zod";
 import type {
   telemetryExportSignalSchema,
   telemetryInvocationTurnsInputSchema,
-  telemetryLogsInputSchema,
   telemetryTurnInputSchema,
   telemetryTurnsInputSchema,
 } from "./schemas.js";
 
 export type TelemetryTurnsQuery = z.infer<typeof telemetryTurnsInputSchema>;
 export type TelemetryTurnQuery = z.infer<typeof telemetryTurnInputSchema>;
-export type TelemetryLogsQuery = z.infer<typeof telemetryLogsInputSchema>;
 export type TelemetryInvocationTurnsQuery = z.infer<
   typeof telemetryInvocationTurnsInputSchema
 >;
@@ -97,22 +95,16 @@ export interface TelemetryTurn {
   turn: TurnDetail;
 }
 
-export interface TelemetryLogs {
-  available: true;
-  records: TelemetryLog[];
-  truncated: boolean;
-}
-
 export interface TelemetryInvocationTurns {
   available: true;
   turns: Record<string, TurnSummary>;
+  truncatedIds?: readonly string[];
 }
 
 export type TelemetryTurnsResult = TelemetryTurns | TelemetryUnavailable;
 export type TelemetryInvocationTurnsResult =
   TelemetryInvocationTurns | TelemetryUnavailable;
 export type TelemetryTurnResult = TelemetryTurn | TelemetryUnavailable;
-export type TelemetryLogsResult = TelemetryLogs | TelemetryUnavailable;
 
 export interface TelemetryService {
   turns(query: TelemetryTurnsQuery): Promise<TelemetryTurnsResult>;
@@ -120,5 +112,4 @@ export interface TelemetryService {
   invocationTurns(
     query: TelemetryInvocationTurnsQuery,
   ): Promise<TelemetryInvocationTurnsResult>;
-  logs(query: TelemetryLogsQuery): Promise<TelemetryLogsResult>;
 }

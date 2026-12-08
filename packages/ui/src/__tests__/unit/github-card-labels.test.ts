@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the words on a GitHub sign-in's or App installation's card. A connection made from one reads by what it reaches — the account and repositories, or that it reaches everything — with its permission count and its own name below; any other connection keeps its own name. A card's title is the GitHub login of a sign-in, or the app of an installation, and two sign-ins of one login also name their app, or their own name when the app is the same too. A broken sign-in or installation names what is wrong, its one fix, and what its connections wait for; a connection GitHub refused on its own is fixed by choosing its access again.
+// TEST_OVERVIEW: the words on a GitHub sign-in's or App installation's card. A connection made from one reads by what it reaches — the account and repositories, or that it reaches everything — with its permission count and its own name below; any other connection keeps its own name. A card's title is the GitHub login of a sign-in, or the app of an installation, and two sign-ins of one login also name their app, or their own name when the app is the same too. A broken sign-in or installation names what is wrong, its one fix, and what its connections wait for; a connection an earlier release made that GitHub refused is fixed by the grant that replaces it.
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,6 @@ vi.mock("../../brand.js", () => ({ getBrand: () => ({ name: "Acme" }) }));
 
 const {
   childCardLabel,
-  childRepair,
   parentCardLead,
   parentCardTitles,
   parentRepair,
@@ -268,16 +267,5 @@ describe("a broken card", () => {
 
   it("is no repair while active", () => {
     expect(parentRepair(connection("s"), { onReauthenticate: run })).toBeNull();
-  });
-
-  // TEST_SCENARIO: a connection GitHub refused while its sign-in still works is fixed on its own row, by choosing its access again.
-  it("offers a refused connection to choose its access again", () => {
-    expect(
-      childRepair(connection("c", { status: "expired" }), {
-        onEditScope: run,
-        onReauthenticate: () => {},
-      }),
-    ).toEqual({ label: "Choose access again", run });
-    expect(childRepair(connection("c"), { onEditScope: run })).toBeNull();
   });
 });

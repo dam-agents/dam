@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 
 import { getBrand } from "./brand.js";
-import { ConnectionBanner } from "./components/connection-banner.js";
 import { DialogOverlay } from "./components/dialog-overlay.js";
 import { useAppViewport } from "./hooks/use-app-viewport.js";
 import { useIsDesktop } from "./hooks/use-is-desktop.js";
@@ -12,6 +11,7 @@ import { cn } from "./lib/utils.js";
 import { useAgent } from "./modules/agents/api/queries.js";
 import { useAgentCrashToasts } from "./modules/agents/hooks/use-agent-crash-toasts.js";
 import { useLandInAssistantChat } from "./modules/agents/hooks/use-land-in-assistant-chat.js";
+import { useOwnerActivity } from "./modules/agents/hooks/use-owner-activity.js";
 import { useSyncRestartingAgents } from "./modules/agents/hooks/use-restart-agent.js";
 import { useArtifact } from "./modules/artifacts/api/queries.js";
 import { ArtifactPageView } from "./modules/artifacts/views/artifact-page-view.js";
@@ -26,6 +26,7 @@ import {
   ClassicPageActions,
   ClassicPagePanels,
 } from "./modules/platform/components/classic-page-panels.js";
+import { ConnectionBanner } from "./modules/platform/components/connection-banner.js";
 import { AppTopBar } from "./modules/platform/components/sidebar/app-top-bar.js";
 import { MobileNavDrawer } from "./modules/platform/components/sidebar/mobile-nav-drawer.js";
 import { Sidebar } from "./modules/platform/components/sidebar/sidebar.js";
@@ -37,10 +38,8 @@ import { NotFoundView } from "./modules/platform/views/not-found-view.js";
 import { ProviderOutageBanner } from "./modules/provider-status/components/provider-outage-banner.js";
 import { AgentSettingsHost } from "./modules/sandboxes/components/agent-settings-host.js";
 import { useAgentSession } from "./modules/sessions/api/queries.js";
-import {
-  AppSidePanelButtons,
-  AppSidePanelHost,
-} from "./modules/sessions/components/app-side-panel.js";
+import { AppSidePanelHost } from "./modules/sessions/components/app-side-panel.js";
+import { ApprovalsBellButton } from "./modules/sessions/components/approvals-bell-button.js";
 import { ChatRoute } from "./modules/sessions/views/chat-route.js";
 import { SettingsView } from "./modules/settings/views/settings-view.js";
 import { SlackBindView } from "./modules/slack/views/slack-bind-view.js";
@@ -182,6 +181,7 @@ function MainApp() {
   useAgentCrashToasts();
   useLandInAssistantChat();
   useApprovalToasts();
+  useOwnerActivity();
 
   useEffect(() => {
     const path = window.location.pathname;
@@ -189,6 +189,10 @@ function MainApp() {
     const params = new URLSearchParams(window.location.search);
     const oauthResult = params.get("oauth");
     if (!oauthResult) return;
+    /* UNIT_BOUNDARY_DESCRIPTION: a sign-in that came back with a ticket is not
+     * finished yet, so it says nothing and leaves the link for the finish that
+     * follows; that finish rewrites the link once it has an answer. */
+    if (params.get("ticket")) return;
     window.history.replaceState({}, "", window.location.pathname);
     if (oauthResult === "error") {
       emitToast({
@@ -239,9 +243,7 @@ function MainApp() {
             tabIndex={-1}
             className="flex flex-1 min-w-0 flex-col overflow-y-auto [scrollbar-gutter:stable] outline-none"
           >
-            {!desktop && (
-              <AppTopBar actions={<AppSidePanelButtons withArtifacts />} />
-            )}
+            {!desktop && <AppTopBar actions={<ApprovalsBellButton />} />}
             <ClassicPageActions />
             <div
               className={cn(

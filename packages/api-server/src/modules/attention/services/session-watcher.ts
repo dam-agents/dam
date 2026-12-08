@@ -1,4 +1,4 @@
-import type { Session, RuntimeFeatures } from "agent-runtime-api";
+import type { Session } from "agent-runtime-api";
 
 import { emit, EventType } from "../../../events.js";
 import type { InfraAgent } from "../../agents/infrastructure/agent-mappers.js";
@@ -11,13 +11,21 @@ import type {
 } from "../infrastructure/session-watch-client.js";
 
 const RECONCILE_BACKSTOP_MS = 60_000;
+const RECONCILE_COALESCE_MS = 250;
 const CAPTURE_DEBOUNCE_MS = 250;
 const CAPTURE_RETRY_MS = 15_000;
-const COMPAT_POLL_MS = 15_000;
+const REHOLD_BASE_MS = 1_000;
 
 export interface SessionWatcher {
   start(): void;
   stop(): void;
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: Notices are coalesced into one re-list per
+   * window: a new leader's agent watch replays every Agent as a change, and a
+   * re-list per notice parses the whole fleet each time, so the replay costs
+   * the square of the fleet on the event loop. The re-list reads the full
+   * state, so a coalesced notice is never lost.
+   */
   agentsChanged(): void;
 }
 
@@ -25,7 +33,6 @@ interface Held {
   ownerSub: string;
   close(): void;
   read(): Promise<WatchedSessionList>;
-  poll: ReturnType<typeof setInterval> | null;
   debounce: ReturnType<typeof setTimeout> | null;
   /**
    * UNIT_BOUNDARY_DESCRIPTION: Re-arms a capture the runtime read or the database
@@ -51,6 +58,11 @@ interface Held {
    */
   busy: boolean;
   repeat: boolean;
+}
+
+interface Reconnect {
+  attempts: number;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 function toDate(value: string | null | undefined): Date | null {
@@ -86,18 +98,18 @@ function toRow(
 export function createSessionWatcher(deps: {
   listAgents: () => Promise<InfraAgent[]>;
   onTurnEnded: (agentId: string, sessionId: string) => void;
-  runtimeFeaturesFor: (
-    agentIds: string[],
-  ) => Promise<Map<string, RuntimeFeatures>>;
+  onSessionsGone?: (agentId: string, sessionIds: readonly string[]) => void;
   sessions: SessionWatchClient;
   repo: AttentionRepository;
   log: (message: string) => void;
 }): SessionWatcher {
   const held = new Map<string, Held>();
+  const reconnects = new Map<string, Reconnect>();
   let backstop: ReturnType<typeof setInterval> | null = null;
   let running = false;
   let reconciling = false;
   let again = false;
+  let due: ReturnType<typeof setTimeout> | null = null;
 
   async function capture(agentId: string): Promise<void> {
     const entry = held.get(agentId);
@@ -126,8 +138,9 @@ export function createSessionWatcher(deps: {
   }
 
   async function captureOnce(agentId: string, entry: Held): Promise<void> {
+    const mine = () => held.get(agentId) === entry;
     const { sessions, incomplete } = await entry.read();
-    if (held.get(agentId) !== entry) return;
+    if (!mine()) return;
 
     let wrote = false;
     try {
@@ -137,9 +150,10 @@ export function createSessionWatcher(deps: {
           row,
         ]),
       );
-      if (held.get(agentId) !== entry) return;
+      if (!mine()) return;
 
       for (const session of sessions) {
+        if (!mine()) return;
         const next = toRow(agentId, entry.ownerSub, session);
         const current = entry.known.get(next.sessionId);
         if (current && sameRecord(current, next)) continue;
@@ -155,8 +169,13 @@ export function createSessionWatcher(deps: {
         ? []
         : [...entry.known.keys()].filter((sessionId) => !listed.has(sessionId));
       if (gone.length > 0) {
+        if (!mine()) return;
+        await deps.repo.deleteSessionDismissals(agentId, gone);
+        if (!mine()) return;
         await deps.repo.deleteSessions(agentId, gone);
+        if (!mine()) return;
         for (const sessionId of gone) entry.known.delete(sessionId);
+        deps.onSessionsGone?.(agentId, gone);
         wrote = true;
       }
     } finally {
@@ -195,25 +214,47 @@ export function createSessionWatcher(deps: {
     entry.retry = null;
   }
 
+  function clearReconnect(agentId: string): void {
+    const reconnect = reconnects.get(agentId);
+    if (!reconnect) return;
+    if (reconnect.timer) clearTimeout(reconnect.timer);
+    reconnects.delete(agentId);
+  }
+
+  function reholdLater(agent: InfraAgent, entry: Held): void {
+    if (held.get(agent.id) !== entry) return;
+    release(agent.id);
+    const attempts = (reconnects.get(agent.id)?.attempts ?? 0) + 1;
+    const delay = Math.min(
+      REHOLD_BASE_MS * 2 ** (attempts - 1),
+      RECONCILE_BACKSTOP_MS,
+    );
+    deps.log(`${agent.id} ended its live watch, re-holding it in ${delay} ms`);
+    const timer = setTimeout(() => {
+      const reconnect = reconnects.get(agent.id);
+      if (reconnect) reconnect.timer = null;
+      reconcileSoon();
+    }, delay);
+    timer.unref?.();
+    reconnects.set(agent.id, { attempts, timer });
+  }
+
   function release(agentId: string): void {
     const entry = held.get(agentId);
     if (!entry) return;
     entry.close();
-    if (entry.poll) clearInterval(entry.poll);
     if (entry.debounce) clearTimeout(entry.debounce);
     clearRetry(entry);
     held.delete(agentId);
   }
 
-  function hold(agent: InfraAgent, live: boolean): void {
+  function hold(agent: InfraAgent): void {
     const ownerSub = agent.owner;
     if (!ownerSub) return;
-    const reads = new AbortController();
     const entry: Held = {
       ownerSub,
-      close: () => reads.abort(),
-      read: () => deps.sessions.listSessions(agent.id, reads.signal),
-      poll: null,
+      close: () => {},
+      read: () => Promise.resolve({ sessions: [], incomplete: false }),
       debounce: null,
       retry: null,
       known: null,
@@ -221,17 +262,16 @@ export function createSessionWatcher(deps: {
       repeat: false,
     };
     held.set(agent.id, entry);
-    if (live) {
-      const subscription = deps.sessions.watchAgent(agent.id, () =>
-        scheduleCapture(agent.id),
-      );
-      entry.close = () => subscription.close();
-      entry.read = () => subscription.listSessions();
-    } else {
-      deps.log(`${agent.id} has no live updates, polling its sessions`);
-      entry.poll = setInterval(() => void capture(agent.id), COMPAT_POLL_MS);
-      entry.poll.unref?.();
-    }
+    const subscription = deps.sessions.watchAgent(
+      agent.id,
+      () => {
+        clearReconnect(agent.id);
+        scheduleCapture(agent.id);
+      },
+      () => reholdLater(agent, entry),
+    );
+    entry.close = () => subscription.close();
+    entry.read = () => subscription.listSessions();
     void capture(agent.id);
   }
 
@@ -247,17 +287,14 @@ export function createSessionWatcher(deps: {
       if (!running) return;
       const wanted = new Map(agents.map((agent) => [agent.id, agent]));
 
-      for (const agentId of [...held.keys()]) {
-        if (!wanted.has(agentId)) release(agentId);
+      for (const agentId of new Set([...held.keys(), ...reconnects.keys()])) {
+        if (wanted.has(agentId)) continue;
+        release(agentId);
+        clearReconnect(agentId);
       }
-      const fresh = agents.filter((agent) => !held.has(agent.id));
-      if (fresh.length === 0) return;
-
-      const features = await deps.runtimeFeaturesFor(fresh.map((a) => a.id));
-      if (!running) return;
-      for (const agent of fresh) {
-        if (held.has(agent.id)) continue;
-        hold(agent, features.get(agent.id)?.liveUpdates === true);
+      for (const agent of agents) {
+        if (held.has(agent.id) || reconnects.get(agent.id)?.timer) continue;
+        hold(agent);
       }
     } catch (error) {
       deps.log(`reconcile failed: ${(error as Error).message}`);
@@ -268,6 +305,15 @@ export function createSessionWatcher(deps: {
         void reconcile();
       }
     }
+  }
+
+  function reconcileSoon(): void {
+    if (!running || due) return;
+    due = setTimeout(() => {
+      due = null;
+      void reconcile();
+    }, RECONCILE_COALESCE_MS);
+    due.unref?.();
   }
 
   return {
@@ -282,11 +328,12 @@ export function createSessionWatcher(deps: {
       running = false;
       if (backstop) clearInterval(backstop);
       backstop = null;
+      if (due) clearTimeout(due);
+      due = null;
       again = false;
+      for (const agentId of [...reconnects.keys()]) clearReconnect(agentId);
       for (const agentId of [...held.keys()]) release(agentId);
     },
-    agentsChanged() {
-      if (running) void reconcile();
-    },
+    agentsChanged: reconcileSoon,
   };
 }

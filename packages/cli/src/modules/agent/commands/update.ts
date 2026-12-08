@@ -7,14 +7,14 @@ import {
   type SessionDefaultsView,
   type SessionPair,
 } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import { resolveConnectionRef } from "../../connection/index.js";
+import { resolveConnectionRef } from "../../connection/domain/connection-ref.js";
 import type { AgentService } from "../services/agent-service.js";
+import { readAgentModels } from "../services/agent-models-service.js";
 import {
-  readAgentModels,
-  type AgentModelsService,
-} from "../services/agent-models-service.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   exitOnServiceError,
   printServiceError,
@@ -27,7 +27,6 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
 import { renderAvatar } from "../domain/agent-avatar.js";
 import type { AgentView } from "../domain/agent-view.js";
 import { resolveAgentOrExit } from "./errors.js";
@@ -98,13 +97,11 @@ export function nextDefault(
   };
 }
 
-export function buildUpdateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createAgentModelsService: (host: string) => AgentModelsService;
-  createAvatarUploader: (host: string) => AvatarUploader;
-}): Command {
+export function buildUpdateCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   const cmd = new Command("update")
     .description(
       "Change an Agent's name and avatar, which model providers it may use, and the harness and model its sessions start on",
@@ -176,7 +173,6 @@ export function buildUpdateCommand(deps: {
       "after",
       "\nExamples:\n" +
         '  dam agent update my-agent --name "Release helper" --avatar compass\n' +
-        "  dam agent update my-agent --avatar-file ./logo.png\n" +
         "  dam agent update my-agent --model ibm/gpt-5.5\n" +
         "  dam agent update my-agent --harness codex --model openai/gpt-5.5 --setting effort=high\n" +
         '  dam agent update my-agent --provider "My provider" --remove-provider conn-123\n' +
@@ -207,7 +203,6 @@ export function buildUpdateCommand(deps: {
       const identityGiven =
         opts.name !== undefined ||
         opts.avatar !== undefined ||
-        opts.avatarFile !== undefined ||
         opts.avatarDefault === true;
       if (opts.sameAsChat && opts.kind === "chat")
         invalid("--same-as-chat needs --kind channel or --kind scheduled");
@@ -226,18 +221,17 @@ export function buildUpdateCommand(deps: {
         opts.toolApproval === undefined
       )
         invalid(
-          "nothing to change: pass --name, --avatar, --avatar-file, --avatar-default, --provider, --remove-provider, --profile, --harness, --model, --setting, --same-as-chat or --tool-approval",
+          "nothing to change: pass --name, --avatar, --avatar-default, --provider, --remove-provider, --profile, --harness, --model, --setting, --same-as-chat or --tool-approval",
         );
 
       const host = await resolveActiveHost(deps, opts.server);
       const agentService = deps.createAgentService(host);
       let agent = await resolveAgentOrExit(agentService, ref, host);
-      const svc = deps.createAgentModelsService(host);
+      const trpc = deps.buildTrpc(host);
 
       if (identityGiven)
         agent = await updateIdentityOrExit(agent, opts, {
           agentService,
-          uploader: deps.createAvatarUploader(host),
           host,
         });
 
@@ -247,7 +241,7 @@ export function buildUpdateCommand(deps: {
         connections: readonly ConnectionView[];
       } | null = null;
       if (providersGiven) {
-        const all = await svc.connections();
+        const all = await trpcCall(() => trpc.connections.list.query());
         exitOnServiceError(all, host);
         const idsOf = (refs: readonly string[]): string[] =>
           refs.map((r) => {
@@ -264,11 +258,18 @@ export function buildUpdateCommand(deps: {
           });
         const revoke = idsOf(opts.removeProvider);
         const before =
-          revoke.length > 0 ? await svc.savedDefaults(agent.id) : null;
-        const updated = await svc.updateProviders(agent.id, {
-          grant: idsOf(opts.provider),
-          revoke,
-        });
+          revoke.length > 0
+            ? await trpcCall(() =>
+                trpc.harnessConfig.sessionDefaults.query({ agentId: agent.id }),
+              )
+            : null;
+        const updated = await trpcCall(() =>
+          trpc.connections.updateAgentConnections.mutate({
+            agentId: agent.id,
+            grant: idsOf(opts.provider),
+            revoke,
+          }),
+        );
         exitOnServiceError(updated, host);
         if (before && !before.ok)
           process.stderr.write(
@@ -283,33 +284,43 @@ export function buildUpdateCommand(deps: {
       }
 
       if (opts.profile !== undefined) {
-        const all = await svc.profiles();
+        const all = await trpcCall(() => trpc.profiles.list.query());
         exitOnServiceError(all, host);
         const profile = all.value.find(
           (p) => p.id === opts.profile || p.name === opts.profile,
         );
         if (!profile) invalid(`unknown profile: ${opts.profile}`);
-        const set = await svc.rememberDefault(
-          agent.id,
-          "chat",
-          {
+        const set = await trpcCall(() =>
+          trpc.harnessConfig.rememberSessionPair.mutate({
+            agentId: agent.id,
+            kind: "chat",
             harness: profile.harness,
             provider: null,
             model: profile.model,
             ...(Object.keys(profile.settings).length > 0 && {
               settings: profile.settings,
             }),
-          },
-          { profileId: profile.id },
+            profileId: profile.id,
+          }),
         );
         exitOnServiceError(set, host);
       } else if (opts.sameAsChat && opts.kind !== "chat") {
-        const cleared = await svc.clearDefault(agent.id, opts.kind);
+        const kind = opts.kind;
+        const cleared = await trpcCall(() =>
+          trpc.harnessConfig.clearSessionDefault.mutate({
+            agentId: agent.id,
+            kind,
+          }),
+        );
         exitOnServiceError(cleared, host);
       } else if (pairGiven) {
         const [saved, status] = await Promise.all([
-          svc.savedDefaults(agent.id),
-          svc.status(agent.id),
+          trpcCall(() =>
+            trpc.harnessConfig.sessionDefaults.query({ agentId: agent.id }),
+          ),
+          trpcCall(() =>
+            trpc.harnessConfig.status.query({ agentId: agent.id }),
+          ),
         ]);
         exitOnServiceError(saved, host);
         exitOnServiceError(status, host);
@@ -319,14 +330,24 @@ export function buildUpdateCommand(deps: {
           invalid(
             "the agent has not reported its harnesses yet; pass --harness, or wake it (`dam agent restart`) and try again",
           );
-        const remembered = await svc.rememberDefault(agent.id, opts.kind, pair);
+        const remembered = await trpcCall(() =>
+          trpc.harnessConfig.rememberSessionPair.mutate({
+            agentId: agent.id,
+            kind: opts.kind,
+            ...pair,
+          }),
+        );
         exitOnServiceError(remembered, host);
       }
 
       if (opts.toolApproval !== undefined) {
-        const set = await svc.setToolApproval(
-          agent.id,
-          opts.toolApproval === TOOL_APPROVAL_UNSET ? null : opts.toolApproval,
+        const toolApproval =
+          opts.toolApproval === TOOL_APPROVAL_UNSET ? null : opts.toolApproval;
+        const set = await trpcCall(() =>
+          trpc.harnessConfig.setToolApproval.mutate({
+            agentId: agent.id,
+            toolApproval,
+          }),
         );
         exitOnServiceError(set, host);
       }
@@ -339,7 +360,7 @@ export function buildUpdateCommand(deps: {
             : [],
       );
       const defaultMoves = revoked
-        ? await moveDefaultsOffRevoked(svc, agent.id, {
+        ? await moveDefaultsOffRevoked(trpc, agent.id, {
             before: revoked.before,
             revoked: revoked.ids,
             connections: revoked.connections,
@@ -351,7 +372,7 @@ export function buildUpdateCommand(deps: {
           renderMove(move, agent.name, revoked?.connections ?? []),
         );
 
-      const models = await readAgentModels(svc, agent.id);
+      const models = await readAgentModels(trpc, agent.id);
       if (opts.json) {
         process.stdout.write(
           `${JSON.stringify({ ...models, ...(revoked && { defaultMoves }), agent })}\n`,
@@ -389,7 +410,7 @@ function renderMove(
 async function updateIdentityOrExit(
   agent: AgentView,
   opts: UpdateOpts,
-  deps: { agentService: AgentService; uploader: AvatarUploader; host: string },
+  deps: { agentService: AgentService; host: string },
 ): Promise<AgentView> {
   const avatar = await avatarFromFlagsOrExit(opts, {
     ...deps,

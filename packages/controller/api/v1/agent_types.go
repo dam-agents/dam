@@ -4,6 +4,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// DerivedCredential is the derived credential of a connection that one
+// agent's scoped grant uses.
+type DerivedCredential struct {
+	// ConnectionID is the granted connection.
+	ConnectionID string `json:"connectionId"`
+	// Key names the connection's derived credential that matches the grant's scope.
+	Key string `json:"key"`
+}
+
 // AgentSpec is the desired state of an Agent — the sole durable per-agent
 // resource after Instance was collapsed into Agent. The api-server is the
 // sole writer.
@@ -27,7 +36,7 @@ type AgentSpec struct {
 	// Description is an optional human-readable description.
 	// +optional
 	Description string `json:"description,omitempty"`
-	// Avatar is the agent's chosen avatar: a character name, "emoji:<emoji>" or "image:<sha256>"; unset means a character picked from its owner and name.
+	// Avatar is the agent's chosen avatar, one of the built-in characters. Unset, or a value no character names, means a character picked from its owner and name.
 	// +optional
 	Avatar string `json:"avatar,omitempty"`
 	// WhispersOff stops people in the conversations the agent is connected to from whispering to it privately; unset means whispers are on.
@@ -119,11 +128,13 @@ type AgentSpec struct {
 	SecretRef string `json:"secretRef,omitempty"`
 
 	// ImagePullSecretRef names a kubernetes.io/dockerconfigjson Secret the
-	// kubelet uses to pull the agent image from a private registry. Unlike
-	// SecretRef it is never projected into the agent container — only the
-	// kubelet consumes it at pod creation, so an ephemeral executor pod can pull
-	// with it without ever seeing it. When set it takes precedence over the
-	// install-wide default pull secret, which is retained as a fallback.
+	// controller reads to fetch the agent image from a private registry. The
+	// image cache does the fetch for the runner, so the credential never enters
+	// the machine. Unlike SecretRef it is never projected into the agent's
+	// environment. When set it takes precedence over the install-wide default
+	// pull secrets, which are retained as a fallback. It is used only for a
+	// Secret carrying this Agent's owner label, or with no owner label, which
+	// marks the install's own.
 	// +optional
 	ImagePullSecretRef string `json:"imagePullSecretRef,omitempty"`
 
@@ -136,6 +147,13 @@ type AgentSpec struct {
 	// GrantedConnectionIDs are the connection IDs granted to this agent.
 	// +optional
 	GrantedConnectionIDs []string `json:"grantedConnectionIds,omitempty"`
+	// DerivedCredentials name, for a granted connection whose grant has a
+	// scope of its own, the derived credential of that connection that
+	// matches the scope. The gateway sends exactly that credential's Secret
+	// for the connection, and never the connection's own, even while the
+	// derived Secret is missing.
+	// +optional
+	DerivedCredentials []DerivedCredential `json:"derivedCredentials,omitempty"`
 
 	// L7Hosts are hosts promoted onto the gateway's TLS-terminating (L7)
 	// interception chain without a credential, so path/method/port egress
@@ -168,12 +186,12 @@ type AgentSpec struct {
 	// does not drive; it is service-only input, like the pre-minted id.
 	// +optional
 	TelemetryAttributionID string `json:"telemetryAttributionId,omitempty"`
-	// RequireConnectionAddress makes the agent's gateway inject a Connection's
-	// credential only into a request that names that Connection, by its token
-	// placeholder or its path prefix. Every other request goes upstream with
-	// the credential it already carries. For an agent that runs a nested
-	// platform, whose own gateways send credentials the outer gateway must
-	// not replace.
+	// RequireConnectionAddress tells the platform to offer the agent a browser
+	// panel, which only such an agent has. It does not change what the gateway
+	// injects: a Connection's credential is added only to a request that names
+	// that Connection, by its token placeholder or its path prefix, on every
+	// agent, so a request that names none goes upstream with the credential it
+	// already carries.
 	// +optional
 	RequireConnectionAddress bool `json:"requireConnectionAddress,omitempty"`
 	// WebSearchControl makes the agent's gateway read the whole body of every
@@ -232,22 +250,15 @@ const (
 	// ConditionReconciled reports whether the controller accepted and rendered
 	// the spec; its message carries the last reconcile error, if any.
 	ConditionReconciled = "Reconciled"
-	// ConditionRuntimeMigrating reports a runtime migration from the
-	// container backend to the vm backend. It is absent when none runs.
-	// True while the migration is under way, its reason naming the phase;
-	// False with ReasonRuntimeMigrationFailed once it gave up. The api-server
-	// switches the Backend when the reason is ReasonRuntimeMigrationVerified.
-	ConditionRuntimeMigrating = "RuntimeMigrating"
 	// ConditionNestedVirtualization is present only on an Agent that asks for
 	// spec.backend.vm.nestedVirtualization, and says whether its machine got it.
 	ConditionNestedVirtualization = "NestedVirtualization"
-	// ConditionStartFailed is present only while the pod or machine that runs
-	// the spec its observedGeneration names keeps failing after it started:
-	// its container keeps exiting (ReasonCrashLoop), or it runs without
-	// becoming ready (ReasonNeverReady); or while admission refuses the agent
-	// StatefulSet that spec's image (ReasonAdmissionDenied). AgentPodReady's
-	// termination cause can come from the pod a roll replaces; this condition
-	// never does, so the api-server can roll an image update back on it.
+	// ConditionStartFailed is present only while the machine that runs the spec
+	// its observedGeneration names keeps failing after it started: its guest
+	// keeps exiting (ReasonCrashLoop), or it runs without becoming ready
+	// (ReasonNeverReady). AgentPodReady's termination cause can come from the
+	// pod a roll replaces; this condition never does, so the api-server can
+	// roll an image update back on it.
 	ConditionStartFailed = "StartFailed"
 	// ConditionRunnerCapacity is present only on a vm agent whose owner's
 	// runner pod the node cannot give what the owner's pool asks of it: an
@@ -273,31 +284,6 @@ const (
 	// ReasonNeverReady: the current pod's agent container, or the machine,
 	// has run for ten minutes on this spec without becoming ready.
 	ReasonNeverReady = "NeverReady"
-	// ReasonAdmissionDenied: an admission webhook or policy refused the agent
-	// StatefulSet with this spec's image, so the old pod keeps running.
-	ReasonAdmissionDenied = "AdmissionDenied"
-)
-
-// Reasons on ConditionRuntimeMigrating. Until Verified the container spec is
-// still the Agent's spec, so the migration can be aborted back to it.
-const (
-	// ReasonRuntimeMigrationRequested: the owner's runner and a stopped
-	// machine are being made while the container keeps running (preflight).
-	ReasonRuntimeMigrationRequested = "Requested"
-	// ReasonRuntimeMigrationStopping: preflight passed; the container is
-	// being stopped so its volumes can be copied.
-	ReasonRuntimeMigrationStopping = "Stopping"
-	// ReasonRuntimeMigrationCopying: the copy Job is streaming the volumes to
-	// the runner as the machine's seed.
-	ReasonRuntimeMigrationCopying = "Copying"
-	// ReasonRuntimeMigrationBooting: the machine boots from the seed.
-	ReasonRuntimeMigrationBooting = "Booting"
-	// ReasonRuntimeMigrationVerified: the guest answered after booting from
-	// the seed. The migration can no longer be aborted.
-	ReasonRuntimeMigrationVerified = "Verified"
-	// ReasonRuntimeMigrationFailed: the copy attempts or the time budget ran
-	// out. Terminal until an operator retries or aborts.
-	ReasonRuntimeMigrationFailed = "Failed"
 )
 
 // ReasonHibernated is stamped on the readiness conditions when the idle checker
@@ -319,6 +305,13 @@ const ReasonContainerBackendRemoved = "ContainerBackendRemoved"
 // runner answers a stop before the guest has powered off, so the agent is not
 // yet Hibernated; the api-server reads it as hibernating, not as starting.
 const ReasonMachineStopping = "MachineStopping"
+
+// ReasonMachineRestarting is stamped on AgentPodReady of a vm agent whose
+// machine the runner is restarting, onto a new spec or because its guest
+// stopped answering. The old guest can keep answering its health check until
+// the runner stops it, so the api-server's relays wait for Ready on such an
+// agent instead of trusting that answer.
+const ReasonMachineRestarting = "MachineRestarting"
 
 // ReasonOverBudget is stamped on Ready when the agent wants to run but its
 // start would push the owner's summed Sizes (`spec.resources.limits`) past
@@ -480,7 +473,7 @@ type ResourceSpec struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=agt
 // +kubebuilder:metadata:annotations=helm.sh/resource-policy=keep
-// +kubebuilder:metadata:annotations=agent-platform.ai/crd-schema-generation=22
+// +kubebuilder:metadata:annotations=agent-platform.ai/crd-schema-generation=23
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.image`,priority=1

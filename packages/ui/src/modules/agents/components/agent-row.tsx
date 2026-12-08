@@ -1,33 +1,14 @@
-import { Chemistry, Gift, Tools } from "@carbon/icons-react";
-import { isStartRefusal } from "api-server-api";
+import { Chemistry } from "@carbon/icons-react";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 
-import { StatusBadge } from "../../../components/status-indicator.js";
 import type { AgentView } from "../../../types.js";
-import { AgentChannelChips } from "../../sandboxes/components/channels/agent-channel-chips.js";
-import { useKeptWorkCount } from "../../sessions/api/background-work.js";
 import { KitUpdateTag } from "../../starter-kits/components/kit-update-tag.js";
-import { OnboardingTag } from "../../starter-kits/components/onboarding-tag.js";
-import { statusTone } from "../lib/status-tone.js";
-import { agentKindBadge, starterKitBadge } from "../utils/agent-kind.js";
 import type { AgentDisplay } from "../utils/agent-resolver.js";
 import type { AgentUsage } from "../utils/sandbox-subtitle.js";
-import { AgentAvatar } from "./avatar/agent-avatar.js";
-import {
-  agentFailures,
-  ContributionFailuresBadge,
-} from "./contribution-failures-badge.js";
-import { GatewayFailureBadge } from "./gateway-failure-badge.js";
-import { UnsupportedContributionsBadge } from "./unsupported-contributions-badge.js";
+import { AgentActionsMenu } from "./agent-actions-menu.js";
+import { AgentSummary } from "./agent-summary.js";
 import { UpdateAvailableAction } from "./update-available-action.js";
-import { UsagePairs } from "./usage-pairs.js";
-
-const SECOND_LINE_ITEM =
-  "rounded-none border-0 bg-transparent p-0 text-sm tracking-normal text-muted-foreground dark:text-muted-foreground";
 
 interface Props {
   agent: AgentView;
@@ -39,8 +20,6 @@ interface Props {
   updateBusy: boolean;
   onSelect: () => void;
   onUpdate: () => void;
-  onConfigure: () => void;
-  configureLabel: string;
 }
 
 export function AgentRow({
@@ -53,27 +32,19 @@ export function AgentRow({
   updateBusy,
   onSelect,
   onUpdate,
-  onConfigure,
-  configureLabel,
 }: Props) {
-  const kindBadge = agentKindBadge(agent);
-  const kitBadge = starterKitBadge(agent);
-  const keptWork = useKeptWorkCount(agent.id);
-  const statusNote = agent.overBudgetMessage ?? undefined;
   return (
     <Card
       data-testid="agent-row"
       onClick={onSelect}
       className="group flex cursor-pointer items-center justify-between gap-3 border border-border p-4 anim-in transition-colors hover:not-has-[button:not([data-row-main]):hover]:bg-muted/40"
     >
-      <AgentAvatar
-        name={agent.name}
-        avatar={agent.avatar}
-        size={64}
-        className="mr-1 self-start"
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+      <AgentSummary
+        agent={agent}
+        display={display}
+        usage={usage}
+        working={working}
+        title={
           <h2 className="w-full min-w-0 truncate text-base font-medium text-foreground transition-colors md:w-auto [.group:hover:not(:has(button:not([data-row-main]):hover))_&]:text-primary">
             <button
               type="button"
@@ -83,52 +54,9 @@ export function AgentRow({
               {agent.name}
             </button>
           </h2>
-          {kindBadge && (
-            <Badge variant={kindBadge.variant} className="shrink-0">
-              {kindBadge.label}
-            </Badge>
-          )}
-          <KitUpdateTag agentId={agent.id} />
-          <ContributionFailuresBadge failures={agentFailures(agent)} />
-          <GatewayFailureBadge agent={agent} />
-          <UnsupportedContributionsBadge agent={agent} />
-        </div>
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground [&>*+*]:before:mr-1.5 [&>*+*]:before:content-['·'_/_'']">
-          <span
-            title={statusNote}
-            {...(statusNote
-              ? {
-                  tabIndex: 0,
-                  role: "note",
-                  "aria-label": statusNote,
-                }
-              : {})}
-          >
-            <StatusBadge
-              state={display.state}
-              working={working}
-              keptWork={keptWork}
-              refused={isStartRefusal(agent.podTerminationCode)}
-              className={cn(
-                SECOND_LINE_ITEM,
-                statusTone(display.state, working, keptWork),
-              )}
-            />
-          </span>
-          <OnboardingTag agent={agent} className={SECOND_LINE_ITEM} />
-          {kitBadge && (
-            <span
-              className="flex min-w-0 items-center gap-1"
-              title={kitBadge.title}
-              aria-label={`From the ${kitBadge.label} starter kit`}
-            >
-              <Gift size={14} className="shrink-0" aria-hidden />
-              <span className="truncate">{kitBadge.label}</span>
-            </span>
-          )}
-          {usage && <UsagePairs usage={usage} />}
-        </div>
-        <AgentChannelChips agent={agent} className="mt-2" />
+        }
+        nameTags={<KitUpdateTag agentId={agent.id} onOpenAgent={onSelect} />}
+      >
         {temporaryCount !== undefined && temporaryCount > 0 && (
           <p className="mt-2 flex items-center gap-1.5 border-t border-border pt-2 text-xs text-muted-foreground">
             <Chemistry size={12} className="shrink-0 text-accent" />
@@ -141,7 +69,7 @@ export function AgentRow({
             </span>
           </p>
         )}
-      </div>
+      </AgentSummary>
       <div className="flex shrink-0 items-center gap-1">
         <UpdateAvailableAction
           agent={agent}
@@ -149,19 +77,7 @@ export function AgentRow({
           busy={updateBusy}
           onUpdate={onUpdate}
         />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={configureLabel}
-          tooltip={configureLabel}
-          className="shrink-0 text-muted-foreground"
-          onClick={(e) => {
-            e.stopPropagation();
-            onConfigure();
-          }}
-        >
-          <Tools size={16} />
-        </Button>
+        <AgentActionsMenu agent={agent} />
       </div>
     </Card>
   );

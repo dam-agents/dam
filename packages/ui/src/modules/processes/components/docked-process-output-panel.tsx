@@ -2,6 +2,7 @@ import { ArrowLeft } from "@carbon/icons-react";
 import { PROCESS_OUTPUT_MAX_BYTES } from "agent-runtime-api";
 import { useMemo, useRef } from "react";
 
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
@@ -36,7 +37,7 @@ export function DockedProcessOutputPanel({ agentId, outputKey }: Props) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pl-2 pr-4">
+      <DockedPanelHeader className="pl-2">
         <Button
           variant="ghost"
           size="icon-sm"
@@ -72,8 +73,8 @@ export function DockedProcessOutputPanel({ agentId, outputKey }: Props) {
             {listed.status}
           </span>
         )}
-        <SidePanelCloseButton />
-      </div>
+        <SidePanelCloseButton onClose={() => setDock(null)} />
+      </DockedPanelHeader>
       {listed ? (
         <OutputBody
           agentId={agentId}

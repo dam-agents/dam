@@ -13,15 +13,11 @@ import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
+import {
+  fakeMcpToolLister,
+  noConnectionsParent,
+  unused,
+} from "../helpers/connections-service.js";
 
 const harness = (
   name: HarnessView["name"],
@@ -85,7 +81,8 @@ function makeService(
   } | null>,
 ) {
   return createConnectionsService({
-    damConnectionOffered: async () => true,
+    parentOf: noConnectionsParent,
+    mcpToolLister: fakeMcpToolLister(),
     ...(newAgentProvider && { newAgentProvider }),
     harnesses: { default: defaultHarness, harnesses: CATALOG },
     isOwnedAgent: async () => true,
@@ -103,6 +100,7 @@ function makeService(
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     credentialProbe: unused(),
     providerKeyProbe: unused(),

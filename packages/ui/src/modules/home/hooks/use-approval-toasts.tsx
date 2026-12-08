@@ -2,7 +2,8 @@ import { Warning } from "@carbon/icons-react";
 import { useEffect, useRef } from "react";
 import { toast as sonner } from "sonner";
 
-import { useOpenSidePanel } from "../../sessions/hooks/use-open-side-panel.js";
+import { isMobile } from "../../../lib/breakpoints.js";
+import { useStore } from "../../../store.js";
 import { useFeed } from "../api/queries.js";
 import {
   ALL_AGENTS_SUBJECT,
@@ -34,7 +35,10 @@ function fireApprovalToast(
         </div>
         <p className="min-w-0 flex-1 text-sm leading-snug">
           <span className="font-semibold text-foreground">{agentName}</span>
-          <span className="text-foreground"> {headline.toLowerCase()}</span>
+          <span className="text-foreground">
+            {" "}
+            {headline.charAt(0).toLowerCase() + headline.slice(1)}
+          </span>
         </p>
       </button>
     ),
@@ -44,7 +48,8 @@ function fireApprovalToast(
 
 export function useApprovalToasts(): void {
   const { items, agents, loadingFeed } = useFeed();
-  const openSidePanel = useOpenSidePanel();
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
+  const setMobileScreen = useStore((s) => s.setMobileScreen);
   const seen = useRef<ReadonlySet<string> | null>(null);
 
   useEffect(() => {
@@ -71,8 +76,11 @@ export function useApprovalToasts(): void {
           : (approvalSubjectName(item.approval, (id) => names.get(id)) ??
               "An agent"),
         approvalHeadline(item.approval),
-        () => openSidePanel("approvals"),
+        () => {
+          setApprovalsOpen(true);
+          if (isMobile()) setMobileScreen("files");
+        },
       );
     }
-  }, [items, agents, loadingFeed, openSidePanel]);
+  }, [items, agents, loadingFeed, setApprovalsOpen, setMobileScreen]);
 }

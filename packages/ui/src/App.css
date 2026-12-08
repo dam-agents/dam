@@ -294,9 +294,6 @@
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-.safe-top {
-  padding-top: env(safe-area-inset-top, 0px);
-}
 
 /* ── App frame: on touch devices it follows the visible viewport, so the keyboard does not push it off screen ── */
 .app-frame {
@@ -342,58 +339,6 @@
     opacity: 0;
   }
 }
-@keyframes slide {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(400%);
-  }
-}
-@keyframes slide-in-right {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-@keyframes blob-float-1 {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(30px, -40px) scale(1.05);
-  }
-  66% {
-    transform: translate(-20px, 20px) scale(0.95);
-  }
-}
-@keyframes blob-float-2 {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(-40px, 30px) scale(0.95);
-  }
-  66% {
-    transform: translate(20px, -30px) scale(1.05);
-  }
-}
-@keyframes blob-float-3 {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(20px, 40px) scale(1.05);
-  }
-  66% {
-    transform: translate(-30px, -20px) scale(0.95);
-  }
-}
 
 .anim-in {
   animation: fade-in 0.2s ease-out both;
@@ -406,12 +351,6 @@
 }
 .anim-blink {
   animation: blink 1s step-end infinite;
-}
-.anim-slide {
-  animation: slide 1s ease-in-out infinite;
-}
-.anim-slide-in-right {
-  animation: slide-in-right 0.25s ease-out both;
 }
 
 @keyframes dot-jump {
@@ -441,51 +380,6 @@
 }
 .working-dots-slow > span:nth-child(3) {
   animation-delay: 0.8s;
-}
-
-/* ── Blob background ── */
-.blob {
-  position: fixed;
-  border-radius: 50%;
-  filter: blur(80px);
-  pointer-events: none;
-  z-index: 0;
-}
-.blob-1 {
-  width: 500px;
-  height: 500px;
-  background: var(--c-accent);
-  opacity: 0.08;
-  top: -100px;
-  right: -50px;
-  animation: blob-float-1 14s ease-in-out infinite;
-}
-.blob-2 {
-  width: 400px;
-  height: 400px;
-  background: var(--c-accent-hover);
-  opacity: 0.06;
-  bottom: -80px;
-  left: -60px;
-  animation: blob-float-2 16s ease-in-out infinite;
-}
-.blob-3 {
-  width: 300px;
-  height: 300px;
-  background: var(--c-accent);
-  opacity: 0.07;
-  top: 40%;
-  right: 20%;
-  animation: blob-float-3 12s ease-in-out infinite;
-}
-.dark .blob-1 {
-  opacity: 0.05;
-}
-.dark .blob-2 {
-  opacity: 0.04;
-}
-.dark .blob-3 {
-  opacity: 0.04;
 }
 
 /* ── Markdown / Prose ── */

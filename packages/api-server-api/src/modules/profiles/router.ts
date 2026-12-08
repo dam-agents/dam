@@ -5,7 +5,8 @@ import {
   agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
-  readAgentProcedure,
+  readBoundAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import type { ApiContext } from "../../context.js";
@@ -21,7 +22,7 @@ import {
 } from "./schemas.js";
 
 export const profilesRouter = t.router({
-  list: readAgentProcedure
+  list: readOwnerProcedure
     .input(profileListInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
     .output(profileViewSchema.array())
@@ -30,7 +31,7 @@ export const profilesRouter = t.router({
       return ctx.profiles.list(input);
     }),
 
-  usage: readAgentProcedure
+  usage: readBoundAgentProcedure
     .input(profileIdInputSchema)
     .use(agentPermission("view", (input) => agentTarget(input.agentId)))
     .output(profileUsageSchema)
@@ -55,7 +56,7 @@ export const profilesRouter = t.router({
       return ctx.profiles.update(input);
     }),
 
-  newAgentDefault: readAgentProcedure
+  newAgentDefault: readOwnerProcedure
     .use(requireWildcardBinding)
     .output(newAgentDefaultSchema)
     .query(({ ctx }) => ctx.profiles.newAgentDefault()),

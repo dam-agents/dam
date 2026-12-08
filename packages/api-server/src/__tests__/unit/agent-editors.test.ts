@@ -2,21 +2,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_PERMISSIONS } from "api-server-api";
 import type { Subscription } from "rxjs";
-import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 import type { AgentEditorsRepository } from "../../modules/agents/infrastructure/agent-editors-repository.js";
 import { events$, EventType, type DomainEvent } from "../../events.js";
-
-type AgentsDeps = Parameters<typeof createAgentsService>[0];
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
+import {
+  stubAgentsService,
+  unused,
+  type AgentsDeps,
+} from "../helpers/agents-service-stub.js";
 
 const infra = (id: string, owner: string) =>
   parseInfraAgent({
@@ -87,7 +80,7 @@ function serviceFor(
   caller: { sub: string; editorEmail: string | null },
   editors: AgentEditorsRepository,
 ) {
-  return createAgentsService({
+  return stubAgentsService(undefined, {
     owner: caller.sub,
     actor: caller.sub,
     editorEmail: caller.editorEmail,
@@ -111,25 +104,8 @@ function serviceFor(
       },
       statusMany: async () => new Map(),
     }),
-    registrySecretPort: unused(),
-    secretRefs: unused(),
-    agentDefaultLimits: { cpu: "1", memory: "1Gi" },
-    agentIdleTimeoutMinutes: 5,
-    cleanupHooks: [],
-    readTemplateSpec: async () => null,
     runtimeMutator: unused(),
-    agentServiceStatus: unused(),
-    listChannelsByOwner: async () => new Map(),
-    listChannelsByAgent: async () => [],
-    deleteChannelByType: async () => {},
-    deleteSlackChannelByAgent: async () => false,
-    deleteChannelsByAgentIds: async () => {},
-    unitOfWork: unused(),
-    channelsTxRepo: unused(),
-    resolveSlackWorkspace: async () => ({ kind: "unknown" }),
-    findSlackBindings: async () => [],
-    onboardingChecklists: { readMany: async () => new Map() },
-  });
+  }).agents;
 }
 
 const ALICE = { sub: "alice", editorEmail: "alice@example.com" };

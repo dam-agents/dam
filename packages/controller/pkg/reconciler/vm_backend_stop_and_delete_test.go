@@ -14,7 +14,10 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
@@ -31,6 +34,41 @@ func TestVMBackendStopsTheMachineOnHardStop(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.False(t, node.spec("my-agent").Running)
 	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
+}
+
+// TEST_SCENARIO: a Sleep stops the machine without the credentials a start needs: the leaf Secret is not issuing, and the machine still comes down and the pass settles as hibernated.
+func TestASleepStopsTheMachineWithoutTheLeafSecret(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.True(t, node.spec("my-agent").Running)
+
+	require.NoError(t, r.client.CoreV1().Secrets("test-agents").Delete(ctx, EnvoyLeafSecretName("my-agent"), metav1.DeleteOptions{}))
+	agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+	reconcileErr := r.Reconcile(ctx, agent)
+	assert.False(t, node.spec("my-agent").Running, "the machine stops although the leaf Secret a start reads is missing")
+	require.NoError(t, reconcileErr)
+}
+
+// TEST_SCENARIO: a Sleep that arrives before the machine's first boot, while the Agent's pull Secret cannot be read, asks the runner for the stop alone: a spec that names an image makes the runner's own plan create the machine, pulling a private image without the auth that could not be read.
+func TestASleepBeforeTheFirstBootSendsABareStop(t *testing.T) {
+	agent := vmAgentCR()
+	agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+	agent.Spec.ImagePullSecretRef = "unreadable-pull-secret"
+	r, node, _ := setupVMReconciler(t, agent)
+	r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() == "unreadable-pull-secret" {
+			return true, nil, errors.New("the pull Secret cannot be read")
+		}
+		return false, nil, nil
+	})
+
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	ensures := node.ensures()
+	require.NotEmpty(t, ensures)
+	assert.False(t, ensures[0].Running)
+	assert.Empty(t, ensures[0].Image, "a stop sends no image, so the runner's plan cannot create the machine")
 }
 
 // TEST_SCENARIO: deleting the Agent deletes the machine and its disk on the node — the only place a vm agent's workspace lives.
@@ -53,13 +91,10 @@ func TestADeleteNeverRemovesWhatAnAgentCreatedSinceOwns(t *testing.T) {
 		"the Agent the cleanup is for is still there, so the cleanup waits")
 	assert.Empty(t, node.deleted)
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	recreated := vmAgentCR()
 	recreated.UID = "agent-uid-2"
-	u, err := agentToUnstructured(recreated)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, recreated)
 
 	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), "agent-uid"))
 	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
@@ -101,13 +136,10 @@ func TestAHungRunnerHoldsUpNoOtherOwnersReconcile(t *testing.T) {
 	woken := vmAgentCR()
 	woken.Name = "woken-agent"
 	woken.Labels = map[string]string{envoyOwnerLabel: "owner-b"}
-	u, err := agentToUnstructured(woken)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, woken)
 	leaf := leafSecret()
 	leaf.Name = EnvoyLeafSecretName(woken.Name)
-	_, err = r.client.CoreV1().Secrets("test-agents").Create(ctx, leaf, metav1.CreateOptions{})
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, leaf, metav1.CreateOptions{})
 	require.NoError(t, err)
 	pod := readyRunnerPod()
 	pod.Name, pod.Labels = r.runnerName("owner-b")+"-pinned", vmRunnerSelector("owner-b")
@@ -195,15 +227,13 @@ func TestOrphanSweepKeepsARunnerThatStillHoldsAMachine(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NotEmpty(t, node.specs, "the machine exists on the runner")
 
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	unstructured.RemoveNestedField(stored.Object, "spec", "backend")
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editAgent(t, r.dynamic, "my-agent", func(u *unstructured.Unstructured) {
+		unstructured.RemoveNestedField(u.Object, "spec", "backend")
+	})
 
 	r.ReconcileOrphanMachines(ctx)
 
-	_, err = r.client.CoreV1().PersistentVolumeClaims("test-agents").
+	_, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").
 		Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err, "the runner's disk survives a sweep that raced a machine")
 }
@@ -220,15 +250,12 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 	foreign := vmAgentCR()
 	foreign.Name = "someone-elses"
 	foreign.Labels = map[string]string{envoyOwnerLabel: "another-owner"}
-	u, err := agentToUnstructured(foreign)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Create(ctx, u, metav1.CreateOptions{})
-	require.NoError(t, err)
+	createAgents(t, r, foreign)
 
 	r.ReconcileOrphanMachines(ctx)
 	assert.Empty(t, node.deleted, "a machine one sweep finds unclaimed waits the grace")
 
-	r.orphanMachines.Store(testOwner+"/someone-elses", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/someone-elses", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 
 	assert.Equal(t, []string{"someone-elses"}, node.deleted,

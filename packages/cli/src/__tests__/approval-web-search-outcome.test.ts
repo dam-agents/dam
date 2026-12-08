@@ -20,6 +20,7 @@ afterEach(() => vi.restoreAllMocks());
 const wording = {
   pastTense: "Approved",
   onceLine: "Approved this call only.",
+  slackPostLine: "Approved — the message was posted.",
   webSearchRuleLine:
     "every later web search of the agent goes ahead without asking.",
   expiredEffect: "the next request of this shape passes.",

@@ -1,3 +1,4 @@
+import { isAvatarCharacter } from "./avatar/svg.js";
 import type { Agent, AgentWithAccess } from "./types.js";
 
 /**
@@ -31,7 +32,7 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
     image: agent.spec.image,
     harness: agent.spec.harness,
     description: agent.spec.description,
-    avatar: agent.spec.avatar ?? null,
+    avatar: isAvatarCharacter(agent.spec.avatar) ? agent.spec.avatar : null,
     env: agent.spec.env,
     hibernationTimeoutMin: agent.effectiveHibernationTimeoutMin,
     requireConnectionAddress: agent.spec.requireConnectionAddress === true,
@@ -42,6 +43,9 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
     state: agent.state,
     error: agent.error,
     stopRequested: agent.stopRequested,
+    disabled: agent.disabled,
+    disabledAt: agent.disabledAt,
+    disabledBy: agent.disabledBy,
     overBudget: agent.overBudget,
     overBudgetMessage: agent.overBudgetMessage,
     startWaitMessage: agent.startWaitMessage,

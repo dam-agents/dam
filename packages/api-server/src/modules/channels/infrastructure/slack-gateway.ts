@@ -73,7 +73,10 @@ export interface SlackMessageEditedEvent {
   files?: SlackImageFile[];
 }
 
-export type SlackAck = (response?: { text: string }) => Promise<void>;
+export type SlackAck = (response?: {
+  text: string;
+  blocks?: SlackBlock[];
+}) => Promise<void>;
 
 export type SlackRespond = (
   text: string,
@@ -124,6 +127,13 @@ export type SlackReplaceMessage = (
   message: SlackMessageReplacement | null,
 ) => Promise<void>;
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Answers the person who clicked a button with a
+ * message only they see, through the response URL Slack sends with the
+ * click, and leaves the clicked message as it is.
+ */
+export type SlackPrivateReply = (text: string) => Promise<void>;
+
 export type SlackTokenResolver = (
   teamId: SlackWorkspace,
 ) => Promise<string | null>;
@@ -142,6 +152,20 @@ export interface SlackSessionStoppedEvent {
   teamId: SlackWorkspace;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Someone opened the app's Home tab in a workspace.
+ * Slack sends it for the Messages tab too, which is not this page, so the
+ * adapter passes only the Home tab on. `channel` is the conversation Slack
+ * names for that open: the IM with the app, which saves a `conversations.open`
+ * on a page that needs no DM. Slack omits it for some clients, so it is a hint
+ * and never a requirement.
+ */
+export interface SlackHomeOpenedEvent {
+  teamId: SlackWorkspace;
+  userId: string;
+  channel?: string;
+}
+
 export interface SlackGatewayHandlers {
   onMention: (event: SlackMentionEvent) => Promise<void>;
   onCommand: (
@@ -157,7 +181,9 @@ export interface SlackGatewayHandlers {
   onMessageAction: (
     event: SlackMessageAction,
     replace: SlackReplaceMessage,
+    reply: SlackPrivateReply,
   ) => Promise<void>;
+  onHomeOpened: (event: SlackHomeOpenedEvent) => Promise<void>;
   onSessionStopped: (event: SlackSessionStoppedEvent) => Promise<void>;
 }
 
@@ -372,6 +398,15 @@ export interface SlackGateway {
   start(handlers: SlackGatewayHandlers): Promise<boolean>;
   stop(): Promise<void>;
   postMessage(args: SlackPostMessage): Promise<{ ts: string } | null>;
+  /** UNIT_BOUNDARY_DESCRIPTION: draw one person's Home tab. Only they see it,
+   *  it replaces whatever it showed before, and Slack answers `not_enabled`
+   *  when the app has no Home tab — the refusal that turns the whole page off
+   *  for an install. */
+  publishHome(args: {
+    teamId: SlackWorkspace;
+    userId: string;
+    view: SlackBlock;
+  }): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: replace the text, blocks and metadata of a
    *  message this bot posted, and its files when fileIds is set. Slack keeps
    *  the message's send time, its thread, and its sender name and icon; a

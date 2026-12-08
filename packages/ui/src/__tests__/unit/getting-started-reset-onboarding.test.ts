@@ -1,10 +1,9 @@
 // TEST_OVERVIEW: the one onboarding reset, offered by the card at the bottom of
-// TEST_OVERVIEW: Settings › Experimental features: it asks first, and only its
-// TEST_OVERVIEW: confirmation changes anything — the reset, the fresh answers, and,
-// TEST_OVERVIEW: for a person the assistant is on for, the released one-shot and the
-// TEST_OVERVIEW: entry route, so they are routed by the same first-open logic a new
-// TEST_OVERVIEW: person is. A person the assistant is off for keeps where they are.
-// TEST_OVERVIEW: Cancel leaves every one of them alone.
+// TEST_OVERVIEW: Settings › Internal features: it asks first, and only its
+// TEST_OVERVIEW: confirmation changes anything — the reset, the fresh answers, the
+// TEST_OVERVIEW: released one-shot and the entry route, so the person is routed by
+// TEST_OVERVIEW: the same first-open logic a new person is. Cancel leaves every one
+// TEST_OVERVIEW: of them alone.
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,12 +12,11 @@ import {
   runResetOnboarding,
 } from "../../modules/getting-started/lib/reset-onboarding.js";
 
-function world(confirmed: boolean, onboard = true) {
+function world(confirmed: boolean) {
   const steps: string[] = [];
   return {
     steps,
     deps: {
-      onboard,
       confirm: async (
         _body: string,
         title: string,
@@ -44,7 +42,7 @@ function world(confirmed: boolean, onboard = true) {
 }
 
 describe("restarting a person's onboarding", () => {
-  // TEST_SCENARIO: the person confirms and the assistant is on for them: the reset runs, the answers are fetched again, the one-shot is released and only then does the app go to its entry route, in that order.
+  // TEST_SCENARIO: the person confirms: the reset runs, the answers are fetched again, the one-shot is released and only then does the app go to its entry route, in that order.
   it("resets, refreshes, releases the landing, then goes home", async () => {
     const w = world(true);
     expect(await runResetOnboarding(w.deps)).toBe(true);
@@ -54,17 +52,6 @@ describe("restarting a person's onboarding", () => {
       "refresh",
       "release",
       "home",
-    ]);
-  });
-
-  // TEST_SCENARIO: the assistant is off for the person, so the checklist and its avatars start over and nothing takes them anywhere: there is no first open to be routed to.
-  it("resets without routing a person the assistant is off for", async () => {
-    const w = world(true, false);
-    expect(await runResetOnboarding(w.deps)).toBe(true);
-    expect(w.steps).toEqual([
-      `confirm:${RESET_ONBOARDING_TITLE}:Restart`,
-      "reset",
-      "refresh",
     ]);
   });
 

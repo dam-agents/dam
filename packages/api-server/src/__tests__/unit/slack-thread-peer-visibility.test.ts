@@ -1,20 +1,15 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
 import { SessionType, slackThreadKey } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
 import { agentContextBlock } from "../../modules/channels/infrastructure/agent-footer.js";
-import type { AcpClient, AcpSessionInfo } from "../../core/acp-client.js";
+import type { AcpSessionInfo } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 configureLogger({ level: "error", write: () => {} });
-
-const OWNER = "kc|owner-1";
 const FOOTER_LABEL = "Sent by an agent";
 const CHANNEL = "C1";
 const THREAD_TS = "1.0";
@@ -36,115 +31,77 @@ const OLD_WORDS = "deploy looks broken";
  * agent's own last turn, attributed, and nothing it has already seen.
  */
 function harness(existingSessions: AcpSessionInfo[] = [], soleAgent = false) {
-  const gw = createFakeSlackGateway();
   const prompts: Array<{ resumed: boolean; text: string }> = [];
   const created: AcpSessionInfo[] = [];
-
   const failSends = { count: 0 };
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [...existingSessions, ...created],
-    sendPrompt: async (prompt: string | ContentBlock[], opts) => {
-      if (failSends.count > 0) {
-        failSends.count -= 1;
-        throw new Error("acp prompt failed");
-      }
-      const text =
-        typeof prompt === "string"
-          ? prompt
-          : prompt.map((b) => ("text" in b ? String(b.text) : "")).join("\n");
-      prompts.push({ resumed: "resumeSessionId" in opts, text });
-      if ("platformMeta" in opts && opts.platformMeta) {
-        created.push({
-          sessionId: `s-${created.length + 1}`,
-          platform: opts.platformMeta,
-        } as AcpSessionInfo);
-      }
-      return "the answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-
-  const AGENT_NAMES: Record<string, string> = {
-    [SELF]: "Helper",
-    [PEER]: "Ops",
-  };
-  const agents = {
-    ensureReady: async () => {},
-    get: async (id: string) =>
-      AGENT_NAMES[id] ? { id, name: AGENT_NAMES[id] } : null,
-  } as unknown as AgentsService;
-
   const failThreadReads = { count: 0 };
-  const gateway = {
-    ...gw,
-    getThreadReplies: async (
-      args: Parameters<typeof gw.getThreadReplies>[0],
-    ) => {
-      if (failThreadReads.count > 0) {
-        failThreadReads.count -= 1;
-        throw new Error("slack conversations.replies unavailable");
-      }
-      return gw.getThreadReplies(args);
-    },
-  };
 
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gateway,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () =>
-        soleAgent
-          ? [
-              {
-                instanceName: SELF,
-                owner: OWNER,
-                ambient: false,
-                isDefault: true,
-              },
-            ]
-          : [
-              {
-                instanceName: SELF,
-                owner: OWNER,
-                ambient: false,
-                isDefault: true,
-              },
-              {
-                instanceName: PEER,
-                owner: OWNER,
-                ambient: false,
-                isDefault: false,
-              },
-            ],
-      resolveSlackChannelsByInstance: async () => [{ id: CHANNEL, teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
+  const { gw, worker } = slackWorkerHarness({
+    boundChannelId: CHANNEL,
+    agentNames: { [SELF]: "Helper", [PEER]: "Ops" },
+    makeAcp: (base) => ({
+      ...base,
+      listSessions: async () => [...existingSessions, ...created],
+      sendPrompt: async (prompt: string | ContentBlock[], opts) => {
+        if (failSends.count > 0) {
+          failSends.count -= 1;
+          throw new Error("acp prompt failed");
+        }
+        const text =
+          typeof prompt === "string"
+            ? prompt
+            : prompt.map((b) => ("text" in b ? String(b.text) : "")).join("\n");
+        prompts.push({ resumed: "resumeSessionId" in opts, text });
+        if ("platformMeta" in opts && opts.platformMeta) {
+          created.push({
+            sessionId: `s-${created.length + 1}`,
+            platform: opts.platformMeta,
+          } as AcpSessionInfo);
+        }
+        return "the answer";
+      },
+    }),
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async () =>
+          soleAgent
+            ? [
+                {
+                  instanceName: SELF,
+                  owner: OWNER,
+                  ambient: false,
+                  isDefault: true,
+                },
+              ]
+            : [
+                {
+                  instanceName: SELF,
+                  owner: OWNER,
+                  ambient: false,
+                  isDefault: true,
+                },
+                {
+                  instanceName: PEER,
+                  owner: OWNER,
+                  ambient: false,
+                  isDefault: false,
+                },
+              ],
+        resolveSlackChannelsByInstance: async () => [
+          { id: CHANNEL, teamId: "" },
+        ],
+      } as never,
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
   });
+
+  const readReplies = gw.getThreadReplies.bind(gw);
+  gw.getThreadReplies = async (args) => {
+    if (failThreadReads.count > 0) {
+      failThreadReads.count -= 1;
+      throw new Error("slack conversations.replies unavailable");
+    }
+    return readReplies(args);
+  };
 
   return { gw, prompts, worker, failThreadReads, failSends };
 }

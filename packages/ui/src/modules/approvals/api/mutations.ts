@@ -1,11 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 
 import { trpc } from "../../../trpc.js";
-import { egressRulesKeys } from "../../egress-rules/api/queries.js";
-import { approvalsKeys } from "./queries.js";
 
 // UNIT_BOUNDARY_DESCRIPTION: a verdict can write a network rule, and approving a rule for all of an agent's sub-agents and Environments also turns on that agent's switch for their network access, so the agent's rules and that switch are read again too, not left at their cached value.
-const AFTER_VERDICT = [approvalsKeys.all, egressRulesKeys.all];
+const AFTER_VERDICT = [trpc.approvals.pathKey(), trpc.egressRules.pathKey()];
 
 // UNIT_BOUNDARY_DESCRIPTION: an always or never answer to a held web search writes the agent's web search rule, so the rule shown in its network settings is read again too.
 const AFTER_PERMANENT_VERDICT = [...AFTER_VERDICT, trpc.webSearch.pathKey()];
@@ -14,7 +12,11 @@ export function useApproveOnce() {
   return useMutation({
     ...trpc.approvals.approveOnce.mutationOptions(),
     meta: {
-      invalidates: [...AFTER_VERDICT, trpc.spend.status.queryKey()],
+      invalidates: [
+        ...AFTER_VERDICT,
+        trpc.spend.status.queryKey(),
+        trpc.spend.stopped.queryKey(),
+      ],
       errorToast: "Couldn't approve",
     },
   });
@@ -64,7 +66,7 @@ export function useDismissApproval() {
   return useMutation({
     ...trpc.approvals.dismiss.mutationOptions(),
     meta: {
-      invalidates: [approvalsKeys.all],
+      invalidates: [trpc.approvals.pathKey()],
       errorToast: "Couldn't dismiss",
     },
   });
@@ -74,7 +76,7 @@ export function useDismissApprovals() {
   return useMutation({
     ...trpc.approvals.dismissMany.mutationOptions(),
     meta: {
-      invalidates: [approvalsKeys.all],
+      invalidates: [trpc.approvals.pathKey()],
       errorToast: "Couldn't deny the requests",
     },
   });

@@ -25,6 +25,7 @@ import {
 } from "./services/scheduler-runner.js";
 import type { SpendHoldGate } from "../spend/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
+import type { TriggerDeliveryReader } from "./domain/trigger-delivery.js";
 import { startResumeHeldOnceSaga } from "./sagas/resume-held-once.js";
 import type { FirePair, RunBoundary } from "../harness-config/index.js";
 import type { ProfileResolver } from "../profiles/index.js";
@@ -60,7 +61,6 @@ export interface ComposeSchedulesAtBootOpts {
   runtimeMutator: RuntimeMutator;
   wakeAgent: (agentId: string) => Promise<AgentActivityStamp | null>;
   ensureDefault: (agentId: string) => Promise<AgentActivityStamp | null>;
-  defaultPendingAfterMove: (agentId: string) => Promise<boolean>;
   scheduleModelFor: (
     agentId: string,
     model: string,
@@ -72,6 +72,8 @@ export interface ComposeSchedulesAtBootOpts {
   redis: Redis;
   onboardingPending?: (agentId: string) => Promise<boolean>;
   spendHold?: SpendHoldGate;
+  triggerDelivery: TriggerDeliveryReader;
+  agentDisabled: (agentId: string) => Promise<boolean>;
 }
 
 export function composeSchedulesAtBoot(
@@ -88,7 +90,6 @@ export function composeSchedulesAtBoot(
     runtimeMutator: opts.runtimeMutator,
     wakeAgent: opts.wakeAgent,
     ensureDefault: opts.ensureDefault,
-    defaultPendingAfterMove: opts.defaultPendingAfterMove,
     scheduleModelFor: opts.scheduleModelFor,
     restoreActivity: opts.restoreActivity,
     activityStamps: createRedisTtlStore<AgentActivityStamp>(
@@ -103,6 +104,8 @@ export function composeSchedulesAtBoot(
       ? { validateSessionChoices: opts.validateSessionChoices }
       : {}),
     ...(opts.spendHold ? { spendHold: opts.spendHold } : {}),
+    triggerDelivery: opts.triggerDelivery,
+    agentDisabled: opts.agentDisabled,
     log,
   });
   const worker = startScheduleWorker({

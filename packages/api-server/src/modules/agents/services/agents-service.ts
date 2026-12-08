@@ -1,4 +1,4 @@
-import { avatarCharacter } from "api-server-api/avatar/svg";
+import { avatarCharacter, isAvatarCharacter } from "api-server-api/avatar/svg";
 import {
   DEFAULT_TEMPLATE_ID,
   RETIRED_TEMPLATE_HARNESS,
@@ -35,7 +35,9 @@ import {
   type TemplateUpdate,
   type UpgradeAgentError,
   type SessionChoiceSlots,
+  type GrantScope,
   ChannelType,
+  isSlackDirectMessageId,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { match } from "ts-pattern";
@@ -90,8 +92,8 @@ import {
 } from "../domain/agent-instructions.js";
 import type { ReadTemplateSpec } from "../../templates/index.js";
 import { ok, err, type Result } from "../../../core/result.js";
-import { runtimeFeaturesOf, type RuntimeFeatures } from "agent-runtime-api";
-import type { UnitOfWork, Tx } from "../../../core/unit-of-work.js";
+import type { DbTx } from "db";
+import type { UnitOfWork } from "../../../core/unit-of-work.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
 
@@ -100,7 +102,6 @@ export interface ContributionsStatus {
   failures: DriverFailure[];
   preparingWorkspace: boolean;
   workspaceFailures: WorkspaceFailure[];
-  features: RuntimeFeatures;
   unsupportedKinds: ContributionKind[];
 }
 
@@ -380,30 +381,128 @@ export interface SlackBindingPort {
     slackUserId: string;
     keycloakSub: string;
     channelTitle?: string;
+    onboard?: boolean;
   } | null>;
   consumeFlow(flowId: string): Promise<void>;
+  isAssistant(agentId: string): Promise<boolean>;
+  ownsSlackAccount(
+    keycloakSub: string,
+    teamId: string,
+    slackUserId: string,
+  ): Promise<boolean>;
+  welcome(agentId: string, teamId: string, dmChannelId: string): Promise<void>;
   postMessage(
     agentId: string,
     slackChannelId: string,
     text: string,
   ): Promise<{ ok: true } | { error: string }>;
+  brand: { name: string; short: string };
 }
+
+type ConversationDefault =
+  { isDefault: true } | { isDefault: false; defaultName: string | null };
+
+type ConversationDefaultReader = (
+  agentId: string,
+  slackChannelId: string,
+) => Promise<ConversationDefault>;
 
 function slackConnectNotice(notice: {
   agentName: string;
   slackChannelId: string;
-  alreadyHere: number;
   connectedBy: string;
+  conversationDefault: ConversationDefault;
+  brand: { name: string; short: string };
+  postOnly?: boolean;
 }): string {
-  const { agentName } = notice;
+  const { agentName, brand, conversationDefault } = notice;
+  const name = `**${agentName}**`;
+  if (notice.postOnly)
+    return `${name}, owned by <@${notice.connectedBy}>, can now post here. It only posts: it does not read this conversation, and messages here do not reach it.`;
   if (notice.slackChannelId.startsWith("D"))
-    return `This DM is now connected to ${agentName}. Message it here; run the unbind command to disconnect.`;
-  const connected = `This channel is now connected to ${agentName} owned by <@${notice.connectedBy}>`;
-  if (notice.alreadyHere === 0)
-    return `${connected}. Everyone here can use it; run the unbind command to disconnect.`;
-  const alongside =
-    notice.alreadyHere === 1 ? "one agent" : `${notice.alreadyHere} agents`;
-  return `${connected}, alongside ${alongside} already here. Start a mention with an agent's name to reach that one; a mention with no name goes to the channel's default agent. Run the unbind command to disconnect.`;
+    return conversationDefault.isDefault
+      ? `This DM is now connected to ${name}. Message it here, no mention needed.`
+      : `This DM is now connected to ${name}. Start your message with ${agentName} to reach it.`;
+  const connected = `This channel is now connected to ${name}, owned by <@${notice.connectedBy}>. Everyone here can use it.`;
+  if (conversationDefault.isDefault)
+    return [connected, `Send \`@${brand.name}\` to talk to it.`].join("\n\n");
+  const unnamed = conversationDefault.defaultName
+    ? ` \`@${brand.name}\` with no name goes to ${conversationDefault.defaultName}, the default agent here.`
+    : "";
+  return [
+    connected,
+    `Send \`@${brand.name} ${agentName}\` to talk to it.${unnamed}`,
+  ].join("\n\n");
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a conversation is told when a connected
+ * Agent turns post-only or back. The people there were told one thing when it
+ * was connected, and the change makes that untrue: they can no longer talk to
+ * it, or they now can. When the Agent held the conversation's default, the
+ * notice also says who answers a plain mention now. */
+function slackModeChangeNotice(notice: {
+  agentName: string;
+  postOnly: boolean;
+  gaveUpDefault: boolean;
+  conversationDefault: ConversationDefault;
+  brand: { name: string; short: string };
+}): string {
+  const { agentName, brand, conversationDefault } = notice;
+  const name = `**${agentName}**`;
+  if (!notice.postOnly)
+    return [
+      `${name} can now be talked to here. Everyone here can use it.`,
+      conversationDefault.isDefault
+        ? `Send \`@${brand.name}\` to talk to it.`
+        : `Send \`@${brand.name} ${agentName}\` to talk to it.`,
+    ].join("\n\n");
+  const onlyPosts = `${name} now only posts here. It does not read this conversation, and messages here do not reach it.`;
+  if (!notice.gaveUpDefault) return onlyPosts;
+  const takenBy = conversationDefault.isDefault
+    ? null
+    : conversationDefault.defaultName;
+  return [
+    onlyPosts,
+    takenBy
+      ? `It was the default agent here. \`@${brand.name}\` with no name now goes to ${takenBy}.`
+      : `It was the default agent here, so \`@${brand.name}\` with no name now reaches no one until an agent's owner runs \`/${brand.short} default <agent>\`.`,
+  ].join("\n\n");
+}
+
+async function announceSlackModeChange(
+  binding: SlackBindingPort,
+  actor: string | null,
+  change: {
+    agentId: string;
+    agentName: string;
+    slackChannelId: string;
+    postOnly: boolean;
+    gaveUpDefault: boolean;
+    conversationDefault: ConversationDefault;
+  },
+): Promise<void> {
+  let failure: string;
+  try {
+    const post = await binding.postMessage(
+      change.agentId,
+      change.slackChannelId,
+      slackModeChangeNotice({ ...change, brand: binding.brand }),
+    );
+    if (!("error" in post)) return;
+    failure = post.error;
+  } catch (e) {
+    failure = e instanceof Error ? e.message : String(e);
+  }
+  securityLog("warn", "channel.mode_change.notify_failed", {
+    category: "channel",
+    actor,
+    actorKind: "user",
+    surface: "slack",
+    agentId: change.agentId,
+    result: "failure",
+    reason: failure,
+    detail: { slackChannelId: change.slackChannelId },
+  });
 }
 
 async function announceSlackConnect(
@@ -413,16 +512,25 @@ async function announceSlackConnect(
     agentId: string;
     agentName: string;
     slackChannelId: string;
-    alreadyHere: number;
     connectedBy: string;
+    postOnly?: boolean;
   },
+  readDefault: ConversationDefaultReader,
 ): Promise<void> {
   let failure: string;
   try {
+    const conversationDefault = await readDefault(
+      notice.agentId,
+      notice.slackChannelId,
+    );
     const post = await binding.postMessage(
       notice.agentId,
       notice.slackChannelId,
-      slackConnectNotice(notice),
+      slackConnectNotice({
+        ...notice,
+        conversationDefault,
+        brand: binding.brand,
+      }),
     );
     if (!("error" in post)) return;
     failure = post.error;
@@ -447,17 +555,21 @@ export function executeSlackBind(deps: {
   findChannelBindings: (
     slackChannelId: string,
   ) => Promise<{ agentId: string }[]>;
+  readDefault: ConversationDefaultReader;
   connectShared: (
     agentId: string,
     slackChannelId: string,
     teamId: string,
+    postOnly: boolean,
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
 }) {
   return async (
     agentId: string,
     flowId: string,
+    modes?: Pick<SlackBindingModes, "postOnly">,
   ): Promise<BindSlackChannelResult> => {
+    const postOnly = modes?.postOnly === true;
     const flow = await deps.binding.peekFlow(flowId);
     if (!flow) return err({ type: "FlowInvalid" as const });
 
@@ -484,6 +596,7 @@ export function executeSlackBind(deps: {
       agentId,
       flow.slackChannelId,
       flow.teamId,
+      postOnly,
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -514,16 +627,46 @@ export function executeSlackBind(deps: {
       detail: {
         slackChannelId: flow.slackChannelId,
         slackUserId: flow.slackUserId,
+        postOnly,
       },
     });
 
-    await announceSlackConnect(deps.binding, deps.owner ?? null, {
-      agentId,
-      agentName: agent.name,
-      slackChannelId: flow.slackChannelId,
-      alreadyHere: existing.length,
-      connectedBy: flow.slackUserId,
-    });
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM's "Get started" that connected the
+     * person's assistant ends in its greeting rather than the connect notice;
+     * another Agent picked on the same link gets the ordinary notice. The
+     * greeting is best effort: the binding stands either way. */
+    if (
+      flow.onboard &&
+      isSlackDirectMessageId(flow.slackChannelId) &&
+      (await deps.binding.isAssistant(agentId))
+    )
+      await deps.binding
+        .welcome(agentId, flow.teamId, flow.slackChannelId)
+        .catch((e: unknown) =>
+          securityLog("warn", "channel.chat_bound.notify_failed", {
+            category: "channel",
+            actor: deps.owner ?? null,
+            actorKind: "user",
+            surface: "slack",
+            agentId,
+            result: "failure",
+            reason: e instanceof Error ? e.message : String(e),
+            detail: { slackChannelId: flow.slackChannelId },
+          }),
+        );
+    else
+      await announceSlackConnect(
+        deps.binding,
+        deps.owner ?? null,
+        {
+          agentId,
+          agentName: agent.name,
+          slackChannelId: flow.slackChannelId,
+          connectedBy: flow.slackUserId,
+          postOnly,
+        },
+        deps.readDefault,
+      );
 
     return ok({
       slackChannelId: flow.slackChannelId,
@@ -607,6 +750,8 @@ export function createAgentsService(deps: {
   agentIdleTimeoutMinutes: number;
   owner: string | undefined;
   actor: string | undefined;
+  /** UNIT_BOUNDARY_DESCRIPTION: who the actor is for the security log: a person, or the platform's own sweep acting for the owner, so a delete the platform made never reads as one the owner made. */
+  actorKind?: "user" | "system";
   readTemplateSpec: ReadTemplateSpec;
   lastHelloAt?: (agentId: string) => Promise<Date | null>;
   presetSeeder?: PresetSeeder;
@@ -641,7 +786,6 @@ export function createAgentsService(deps: {
     resolveSpecGrants(sel: {
       connectionIds: string[];
       providerConnectionId?: string;
-      platform?: boolean;
     }): Promise<{ grantedConnectionIds: string[] }>;
     defaultProviders(
       connectionIds: string[],
@@ -656,8 +800,21 @@ export function createAgentsService(deps: {
     }>;
     applyAfterCreate(
       agentId: string,
-      sel: { connectionIds: string[]; platform?: boolean },
+      sel: {
+        connectionIds: string[];
+        scopes?: ReadonlyMap<string, GrantScope>;
+        asOwner?: ReadonlySet<string>;
+      },
     ): Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child of the launching Agent carries on its grants of these Connections: the launcher's own scopes, and the child's own scope on the DAM Connection whichever way the launcher holds it, so a launcher that acts as its owner never passes that on. */
+    inherited(
+      parentAgentId: string,
+      connectionIds: readonly string[],
+    ): Promise<Map<string, GrantScope>>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
+    platformConnection(): Promise<string | null>;
+    /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
+    accounts(connectionIds: readonly string[]): Promise<string[]>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
@@ -686,20 +843,29 @@ export function createAgentsService(deps: {
     agentId: string,
     slackChannelId: string,
   ) => Promise<boolean>;
-  deleteChannelsByAgentIds: (agentIds: string[]) => Promise<void>;
+  forgetSlackThreads: (
+    agentId: string,
+    slackChannelId: string,
+    teamId: string,
+  ) => Promise<number>;
+  forgetAllSlackThreads: (agentId: string) => Promise<void>;
   unitOfWork: UnitOfWork;
   channelsTxRepo: {
     upsertChannel: (
-      tx: Tx,
+      tx: DbTx,
       agentId: string,
       channel: ChannelConfig,
     ) => Promise<void>;
-    listByAgent: (tx: Tx, agentId: string) => Promise<ChannelConfig[]>;
+    listByAgent: (tx: DbTx, agentId: string) => Promise<ChannelConfig[]>;
     claimDefaultIfVacant: (
-      tx: Tx,
+      tx: DbTx,
       agentId: string,
       slackChannelId: string,
     ) => Promise<boolean>;
+    handDefaultToFirstReachable?: (
+      tx: DbTx,
+      slackChannelId: string,
+    ) => Promise<string | null>;
   };
   resolveSlackWorkspace: (
     slackChannelId: string,
@@ -722,6 +888,7 @@ export function createAgentsService(deps: {
       ambient: boolean;
       history: boolean;
       isDefault: boolean;
+      postOnly: boolean;
     }[]
   >;
   telegramBinding?: TelegramBindingPort;
@@ -893,7 +1060,6 @@ export function createAgentsService(deps: {
         failures: [],
         preparingWorkspace: false,
         workspaceFailures: [],
-        features: runtimeFeaturesOf(null),
         unsupportedKinds: [],
       };
     }
@@ -1015,7 +1181,6 @@ export function createAgentsService(deps: {
       deps.agentIdleTimeoutMinutes,
       status.preparingWorkspace,
       templateUpdate,
-      status.features,
       status.unsupportedKinds,
       status.workspaceFailures,
       checklists.get(infra.id),
@@ -1036,12 +1201,41 @@ export function createAgentsService(deps: {
     return false;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: who a disable names: "owner" when the Agent's owner acts, otherwise the Agent Editor's email. An email that cannot be read leaves the disable unnamed rather than refusing it. */
+  async function disabledByOf(
+    owner: string | undefined,
+  ): Promise<string | null> {
+    const actor = deps.actor ?? deps.owner;
+    if (!actor || actor === owner) return "owner";
+    return deps.resolveUserEmail(actor).catch(() => null);
+  }
+
   async function namedAgent(
     id: string,
   ): Promise<{ id: string; name: string } | null> {
     const infra = await deps.repo.get(id, deps.owner);
     return infra ? { id: infra.id, name: infra.name } : null;
   }
+
+  const readConversationDefault: ConversationDefaultReader = async (
+    agentId,
+    slackChannelId,
+  ) => {
+    try {
+      const holder = (await deps.findSlackBindings(slackChannelId)).find(
+        (b) => b.isDefault,
+      );
+      if (holder?.agentId === agentId) return { isDefault: true };
+      const named = holder ? await deps.repo.get(holder.agentId) : null;
+      return { isDefault: false, defaultName: named?.name ?? null };
+    } catch (err) {
+      getLogger().warn(
+        { err, agentId, slackChannelId },
+        "agents: could not read the conversation's default agent; the connect notice names the agent's own mention, which reaches it either way",
+      );
+      return { isDefault: false, defaultName: null };
+    }
+  };
 
   const unresolvedWorkspace = (workspace: {
     kind: "unknown" | "unreachable" | "none";
@@ -1105,8 +1299,13 @@ export function createAgentsService(deps: {
     if (workspace.kind !== "resolved")
       return err(unresolvedWorkspace(workspace));
 
-    const requestedAmbient = modes.ambient ?? existing?.ambient ?? false;
-    const requestedHistory = modes.history ?? existing?.history ?? false;
+    const requestedPostOnly = modes.postOnly ?? existing?.postOnly ?? false;
+    const requestedAmbient =
+      !requestedPostOnly && (modes.ambient ?? existing?.ambient ?? false);
+    const requestedHistory =
+      !requestedPostOnly && (modes.history ?? existing?.history ?? false);
+    const becomesReachable =
+      !requestedPostOnly && (!existing || existing.postOnly);
 
     const txResult = await deps.unitOfWork(async (tx) => {
       try {
@@ -1116,6 +1315,7 @@ export function createAgentsService(deps: {
           ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
           ...(requestedAmbient ? { ambient: true } : {}),
           ...(requestedHistory ? { history: true } : {}),
+          ...(requestedPostOnly ? { postOnly: true } : {}),
           ...(customEmoji !== undefined ? { customEmoji } : {}),
         });
       } catch (e) {
@@ -1124,18 +1324,33 @@ export function createAgentsService(deps: {
         }
         throw e;
       }
-      const claimedDefault = existing
-        ? false
-        : await deps.channelsTxRepo.claimDefaultIfVacant(
-            tx,
-            id,
-            slackChannelId,
-          );
+      const claimedDefault = becomesReachable
+        ? await deps.channelsTxRepo.claimDefaultIfVacant(tx, id, slackChannelId)
+        : false;
+      const defaultTakenBy =
+        requestedPostOnly && existing?.isDefault
+          ? ((await deps.channelsTxRepo.handDefaultToFirstReachable?.(
+              tx,
+              slackChannelId,
+            )) ?? null)
+          : null;
       const channels = await deps.channelsTxRepo.listByAgent(tx, id);
-      return ok({ channels, claimedDefault });
+      return ok({ channels, claimedDefault, defaultTakenBy });
     });
 
     if (!txResult.ok) return txResult;
+
+    if (txResult.value.defaultTakenBy) {
+      securityLog("info", "channel.default_changed", {
+        category: "authz-list",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        surface: "slack",
+        agentId: txResult.value.defaultTakenBy,
+        result: "success",
+        detail: { slackChannelId, basis: "holder-turned-post-only" },
+      });
+    }
 
     if (txResult.value.claimedDefault) {
       securityLog("info", "channel.default_changed", {
@@ -1182,6 +1397,28 @@ export function createAgentsService(deps: {
       });
     }
 
+    const wasPostOnly = existing?.postOnly === true;
+    if (wasPostOnly !== requestedPostOnly) {
+      securityLog("info", "channel.post_only_toggled", {
+        category: "authz-list",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        surface: "slack",
+        agentId: id,
+        result: "success",
+        detail: { slackChannelId, postOnly: requestedPostOnly },
+      });
+    }
+    if (existing && wasPostOnly !== requestedPostOnly && deps.slackBinding)
+      void announceSlackModeChange(deps.slackBinding, deps.actor ?? null, {
+        agentId: id,
+        agentName: infra.name,
+        slackChannelId,
+        postOnly: requestedPostOnly,
+        gaveUpDefault: requestedPostOnly && existing.isDefault,
+        conversationDefault: await readConversationDefault(id, slackChannelId),
+      });
+
     const boundChannels = txResult.value.channels;
     const [status, channelLabels, templateUpdate] = await Promise.all([
       safeStatus(id),
@@ -1196,7 +1433,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         status.preparingWorkspace,
         templateUpdate,
-        status.features,
         status.unsupportedKinds,
         status.workspaceFailures,
         (await deps.onboardingChecklists.readMany([id])).get(id),
@@ -1211,19 +1447,6 @@ export function createAgentsService(deps: {
     ]);
 
     const infraIds = new Set(infraAgents.map((a) => a.id));
-    const orphans = [...channelMap.keys()].filter((id) => !infraIds.has(id));
-    if (orphans.length > 0) {
-      securityLog("warn", "agent.channels.orphan_purge", {
-        category: "authz-list",
-        actor: deps.actor ?? null,
-        actorKind: "user",
-        detail: { agentIds: orphans },
-      });
-      await deps.deleteChannelsByAgentIds(orphans);
-      for (const id of orphans) {
-        channelMap.delete(id);
-      }
-    }
 
     const [failuresMap, envMap, channelLabels, checklistMap] =
       await Promise.all([
@@ -1231,7 +1454,7 @@ export function createAgentsService(deps: {
           .statusMany([...infraIds])
           .catch(() => new Map<string, ContributionsStatus>()),
         deps.agentEnvRepo.listMany([...infraIds]),
-        slackChannelNotes([...channelMap.values()]),
+        slackChannelNotes(infraAgents.map((a) => channelMap.get(a.id) ?? [])),
         deps.onboardingChecklists.readMany([...infraIds]),
       ]);
 
@@ -1264,7 +1487,6 @@ export function createAgentsService(deps: {
               infra.imageUpdateRefused,
             )
           : undefined,
-        status?.features ?? runtimeFeaturesOf(null),
         status?.unsupportedKinds ?? [],
         status?.workspaceFailures ?? [],
         checklistMap.get(infra.id),
@@ -1448,6 +1670,10 @@ export function createAgentsService(deps: {
       return project(infra);
     },
 
+    isOwned(id) {
+      return deps.repo.isOwnedBy(id, deps.owner ?? "");
+    },
+
     backgroundWork: executeBackgroundWorkRead({
       getAgent: (id) => deps.repo.get(id, deps.owner),
       agentServiceStatus: deps.agentServiceStatus,
@@ -1599,8 +1825,6 @@ export function createAgentsService(deps: {
           ]),
         ),
         providerConnectionId,
-        /* UNIT_BOUNDARY_DESCRIPTION: a create the platform makes for the person, not one they asked for, so a grant it carries is not held to the flag that offers that Connection to people. */
-        ...(input.platformGrants ? { platform: true as const } : {}),
       };
       if (input.providerConnectionId && !deps.grantProvisioner) {
         throw new TRPCError({
@@ -1608,11 +1832,57 @@ export function createAgentsService(deps: {
           message: "provider validation is unavailable",
         });
       }
+      /* UNIT_BOUNDARY_DESCRIPTION: the grants a new Agent starts with that name a credential of their own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. That credential can only be issued once the Agent exists, so the Agent is created without those grants and they are written after, each with its credential: the Agent is never granted a Connection's own, wider credential, not even for a moment. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
+      const scopes = new Map<string, GrantScope>();
+      const deferred = new Set<string>();
+      const asOwner = new Set<string>(
+        input.platformAsOwner && launcher === undefined
+          ? grantSel.connectionIds
+          : [],
+      );
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        const granted = new Set(grantSel.connectionIds);
+        for (const [id, scope] of Object.entries(input.connectionScopes ?? {}))
+          if (granted.has(id)) scopes.set(id, scope);
+        if (launcher !== undefined) {
+          const inherited = await deps.grantProvisioner.inherited(
+            launcher,
+            grantSel.connectionIds,
+          );
+          for (const [id, scope] of inherited) scopes.set(id, scope);
+        }
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections holds it only when its parent does, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      const platform =
+        deps.grantProvisioner && input.environmentOf === undefined
+          ? await deps.grantProvisioner.platformConnection()
+          : null;
+      let platformDefaulted = false;
+      if (
+        platform !== null &&
+        !asOwner.has(platform) &&
+        !scopes.has(platform)
+      ) {
+        if (grantSel.connectionIds.includes(platform)) {
+          scopes.set(platform, { kind: "platform", reach: "own" });
+        } else if (input.inheritance?.connectionsFrom !== "parent") {
+          grantSel.connectionIds.push(platform);
+          scopes.set(platform, { kind: "platform", reach: "own" });
+          platformDefaulted = true;
+        }
+      }
       const hasInitialGrants = grantSel.connectionIds.length > 0;
       if (deps.grantProvisioner && hasInitialGrants) {
+        for (const id of scopes.keys()) deferred.add(id);
+        for (const id of await deps.grantProvisioner.accounts(
+          grantSel.connectionIds,
+        ))
+          deferred.add(id);
         const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        if (g.grantedConnectionIds.length)
-          spec.grantedConnectionIds = g.grantedConnectionIds;
+        const atCreate = g.grantedConnectionIds.filter(
+          (id) => !deferred.has(id),
+        );
+        if (atCreate.length) spec.grantedConnectionIds = atCreate;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;
@@ -1738,7 +2008,25 @@ export function createAgentsService(deps: {
       if (input.inheritance)
         await deps.inheritance?.record(infra.id, input.inheritance);
       if (deps.grantProvisioner && hasInitialGrants) {
-        await deps.grantProvisioner.applyAfterCreate(infra.id, grantSel);
+        const apply = (connectionIds: string[]) =>
+          deps.grantProvisioner!.applyAfterCreate(infra.id, {
+            ...grantSel,
+            connectionIds,
+            ...(scopes.size > 0 ? { scopes } : {}),
+            ...(asOwner.size > 0 ? { asOwner } : {}),
+          });
+        try {
+          await apply(grantSel.connectionIds);
+        } catch (err) {
+          /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection an Agent gets without asking must not cost the create: when the set fails with it, the Connections the create named are applied without it, and a failure of those is the create's own. */
+          if (!platformDefaulted) throw err;
+          getLogger().warn(
+            { err, agentId: infra.id },
+            "agents: a new agent did not get the platform connection as itself",
+          );
+          const named = grantSel.connectionIds.filter((id) => id !== platform);
+          if (named.length > 0) await apply(named);
+        }
       }
 
       let startModel: string | null = startsOnDefault?.model ?? null;
@@ -1779,7 +2067,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         false,
         undefined,
-        runtimeFeaturesOf(null),
         [],
         [],
       );
@@ -1848,7 +2135,10 @@ export function createAgentsService(deps: {
         if (input.name !== undefined && input.name !== current.name) {
           renamed = true;
           await assertNameFree(input.name, current.owner, input.id);
-          if (input.avatar === undefined && !current.spec.avatar)
+          if (
+            input.avatar === undefined &&
+            !isAvatarCharacter(current.spec.avatar)
+          )
             keptAvatar = avatarCharacter(
               undefined,
               current.owner ?? "",
@@ -1946,7 +2236,7 @@ export function createAgentsService(deps: {
           securityLog("warn", "agent.delete.cleanup_failed", {
             category: "resource",
             actor: deps.actor ?? null,
-            actorKind: "user",
+            actorKind: deps.actorKind ?? "user",
             agentId: id,
             result: "failure",
             reason: err instanceof Error ? err.message : "unknown",
@@ -1956,7 +2246,7 @@ export function createAgentsService(deps: {
       securityLog("info", "agent.delete", {
         category: "resource",
         actor: deps.actor ?? null,
-        actorKind: "user",
+        actorKind: deps.actorKind ?? "user",
         agentId: id,
         result: "success",
       });
@@ -2015,6 +2305,33 @@ export function createAgentsService(deps: {
         detail: { kind },
       });
       return project((await deps.repo.get(id)) ?? infra);
+    },
+
+    async setDisabled(id, disabled) {
+      if (!(await ownsOrDeny(id, "agent.setDisabled")))
+        return err({ type: "AgentNotFound" });
+      const current = await deps.repo.get(id, deps.owner);
+      if (!current) return err({ type: "AgentNotFound" });
+      if (current.disabled === disabled) return ok(await project(current));
+      const infra = await deps.repo.setDisabled(
+        id,
+        disabled,
+        disabled ? await disabledByOf(current.owner) : null,
+      );
+      if (!infra) return err({ type: "AgentNotFound" });
+      securityLog("info", disabled ? "agent.disable" : "agent.enable", {
+        category: "privileged",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        agentId: id,
+        result: "success",
+      });
+      emit({
+        type: EventType.AgentUpdated,
+        agentId: id,
+        ...(deps.owner ? { ownerSub: deps.owner } : {}),
+      });
+      return ok(await project(infra));
     },
 
     async sleep(id) {
@@ -2130,13 +2447,18 @@ export function createAgentsService(deps: {
         customEmoji,
       );
       if (connected.ok && !options?.quiet && deps.slackBinding)
-        void announceSlackConnect(deps.slackBinding, deps.actor ?? null, {
-          agentId: id,
-          agentName: connected.value.name,
-          slackChannelId,
-          alreadyHere: bindings.length,
-          connectedBy: connector.value,
-        });
+        void announceSlackConnect(
+          deps.slackBinding,
+          deps.actor ?? null,
+          {
+            agentId: id,
+            agentName: connected.value.name,
+            slackChannelId,
+            connectedBy: connector.value,
+            postOnly: modes?.postOnly === true,
+          },
+          readConversationDefault,
+        );
       return connected;
     },
 
@@ -2154,13 +2476,18 @@ export function createAgentsService(deps: {
           own.teamId,
         );
         if (connector.ok) {
-          void announceSlackConnect(binding, deps.actor ?? null, {
-            agentId: id,
-            agentName: agent.name,
-            slackChannelId,
-            alreadyHere: bindings.length - 1,
-            connectedBy: connector.value,
-          });
+          void announceSlackConnect(
+            binding,
+            deps.actor ?? null,
+            {
+              agentId: id,
+              agentName: agent.name,
+              slackChannelId,
+              connectedBy: connector.value,
+              postOnly: own.postOnly,
+            },
+            readConversationDefault,
+          );
           return;
         }
         reason = connector.error.type;
@@ -2185,6 +2512,12 @@ export function createAgentsService(deps: {
 
       if (slackChannelId === undefined) {
         await deps.deleteChannelByType(id, ChannelType.Slack);
+        await deps.forgetAllSlackThreads(id).catch((err: unknown) => {
+          getLogger().warn(
+            { agentId: id, error: (err as Error).message },
+            "agents.slack_threads.forget_all_failed",
+          );
+        });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,
@@ -2193,8 +2526,21 @@ export function createAgentsService(deps: {
         return project(infra);
       }
 
+      const bindings = (await deps.findSlackBindings(slackChannelId)).filter(
+        (b) => b.agentId === id,
+      );
       const released = await deps.deleteSlackChannelByAgent(id, slackChannelId);
       if (released) {
+        for (const { teamId } of bindings)
+          await deps
+            .forgetSlackThreads(id, slackChannelId, teamId)
+            .catch((err: unknown) => {
+              getLogger().warn(
+                { agentId: id, slackChannelId, error: (err as Error).message },
+                "agents.slack_threads.forget_failed",
+              );
+              return 0;
+            });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,
@@ -2250,6 +2596,16 @@ export function createAgentsService(deps: {
       const flow = await binding.peekFlow(flowId);
       if (!flow) return null;
       if (!deps.owner || flow.keycloakSub !== deps.owner) return null;
+      if (flow.onboard)
+        return {
+          slackChannelId: flow.slackChannelId,
+          onboard: true,
+          sameAccount: await binding.ownsSlackAccount(
+            deps.owner,
+            flow.teamId,
+            flow.slackUserId,
+          ),
+        };
       if (flow.channelTitle)
         return {
           slackChannelId: flow.slackChannelId,
@@ -2286,17 +2642,23 @@ export function createAgentsService(deps: {
       };
     },
 
-    async bindSlackChannel(agentId, flowId) {
+    async bindSlackChannel(agentId, flowId, modes) {
       const binding = deps.slackBinding;
       if (!binding) return err({ type: "FlowInvalid" as const });
       return executeSlackBind({
         owner: deps.owner,
         getAgent: namedAgent,
         findChannelBindings: deps.findSlackBindings,
-        connectShared: (id, slackChannelId, teamId) =>
-          connectSlackImpl(id, slackChannelId, {}, teamId),
+        readDefault: readConversationDefault,
+        connectShared: (id, slackChannelId, teamId, postOnly) =>
+          connectSlackImpl(
+            id,
+            slackChannelId,
+            postOnly ? { postOnly: true } : {},
+            teamId,
+          ),
         binding,
-      })(agentId, flowId);
+      })(agentId, flowId, modes);
     },
   };
 }

@@ -9,7 +9,7 @@ import { TooltipProvider } from "../../components/ui/tooltip.js";
 
 const state = vi.hoisted(() => ({
   read: {} as { data?: unknown; error?: unknown },
-  openFileDirty: false,
+  dockDirty: false,
   setDock: vi.fn(),
   readFile: vi.fn(),
 }));
@@ -19,11 +19,11 @@ vi.mock("../../store.js", () => ({
     select({
       selectedAgent: "agent-a",
       dock: { kind: "file", path: "qa-qft-20mb.bin" },
-      openFileDirty: state.openFileDirty,
+      dockDirty: state.dockDirty,
       setDock: state.setDock,
-      setOpenFileEdit: vi.fn(),
-      setSidePanelTab: vi.fn(),
-      setFilesSectionOpen: vi.fn(),
+      setDockEdit: vi.fn(),
+      setApprovalsOpen: vi.fn(),
+      setAgentSection: vi.fn(),
       setMobileScreen: vi.fn(),
       confirmDockDiscard: async () => true,
       showConfirm: async () => true,
@@ -63,7 +63,7 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.replaceChildren();
   state.read = {};
-  state.openFileDirty = false;
+  state.dockDirty = false;
   state.setDock.mockClear();
   state.readFile.mockReset();
 });
@@ -158,7 +158,7 @@ describe("the file panel while the file is being read", () => {
 
   // TEST_SCENARIO: the same deletion while a draft is open keeps the editor on screen, because the draft outranks the message and is lost if the viewer unmounts.
   it("keeps a draft on screen when the file is gone", async () => {
-    state.openFileDirty = true;
+    state.dockDirty = true;
     state.read = {
       data: { path: "qa-qft-20mb.bin", content: "old", binary: true },
       error: notFound(),

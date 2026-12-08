@@ -33,6 +33,17 @@ export function isWildcardEgressRule(rule: {
   return rule.verdict === "allow" && rule.host.trim().startsWith("*");
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: why a rule for every host (`*`) cannot also name a method or a path: the gateway reaches that host over a chain that keeps TLS, so its check carries the server name and no request, and the api-server fills the method and path with `*`. Such a rule would be saved as policy and never decide one request.
+export function wildcardHostNarrowingError(rule: {
+  host: string;
+  method: string;
+  pathPattern: string;
+}): string | undefined {
+  if (rule.host.trim() !== "*") return undefined;
+  if (rule.method === "*" && rule.pathPattern === "*") return undefined;
+  return "a rule for every host (*) cannot narrow by method or path: the gateway checks that host by name only, so name the hosts the rule should cover";
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: what a wildcard host reaches, in words a person who has never written a rule reads the same way everywhere it is shown: `*` is any host, and `*.example.net` is every subdomain of example.net.
 export function wildcardHostReach(host: string): string {
   const pattern = host.trim();

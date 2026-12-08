@@ -86,7 +86,6 @@ export type LoginError =
 export type PreflightReason =
   | "compat"
   | "server-unreachable"
-  | "missing-cli-client-id"
   | "missing-device-endpoint"
   | "discovery-failed";
 
@@ -169,8 +168,6 @@ function describeAuthConfigError(e: AuthConfigProbeError): {
   detail: string;
 } {
   switch (e.code) {
-    case "missing-cli-client-id":
-      return { reason: "missing-cli-client-id", detail: e.message };
     case "network":
     case "non-ok-status":
       return { reason: "server-unreachable", detail: e.message };

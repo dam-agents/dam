@@ -83,6 +83,7 @@ vi.mock("@/components/ui/tooltip", () => ({
 }));
 
 vi.mock("../../modules/agents/api/harness-config.js", () => ({
+  useResolvedHarnessConfig: () => ({ hasRun: true }),
   useHarnessConfigStatus: () => ({
     data: {
       modelRouter: state.routed,
@@ -130,9 +131,7 @@ vi.mock("../../modules/sessions/api/session-pair.js", () => ({
 }));
 
 vi.mock("../../modules/schedules/api/session-model.js", () => ({
-  useHasHarnessDefault: () => false,
   useScheduleDefault: () => ({ data: state.fallback }),
-  useSessionModelChoices: () => [],
 }));
 
 const profile = (

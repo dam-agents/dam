@@ -1,15 +1,11 @@
 // TEST_OVERVIEW: A user's agent does with starter kits from the CLI what the web app's kit pages do. `dam kit list` lists each kit with the Kit Ref the other commands take, its name and description. `dam kit show` lists what a kit sets up and each thing it needs, marked required or suggested, with the `dam` command that sets it up, and refuses a kit it cannot find with an error that names it and points at `dam kit list`. `dam agent create --kit` applies the kit through starterKits.create with the connections the web app would grant and lists the setup that is left. `dam agent get` names the kit an agent came from and its update state, and `dam kit update` starts the update as the web app's Update button does.
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { TRPCError } from "@trpc/server";
-import { appRouter } from "api-server-api/router";
 import {
   ALL_SCOPES,
   type Agent,
-  type ApiContext,
   type ConnectionTemplateView,
   type ConnectionView,
   type KitUpdateStatus,
@@ -17,8 +13,12 @@ import {
   type StarterKitView,
 } from "api-server-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type FakeApiServer,
+  makeAgent,
+  startFakeApiServer,
+} from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
 
 const KIT_COMMIT = "a".repeat(40);
 const LATEST_COMMIT = "b".repeat(40);
@@ -99,28 +99,12 @@ const CONNECTIONS = [
   { id: "conn-ibm", name: "IBM proxy", templateId: "ibm-litellm" },
 ] as ConnectionView[];
 
-function agent(over: Partial<Agent>): Agent {
-  return {
-    id: "agent-0000000000000001",
-    name: "desk",
-    spec: { name: "desk", image: "" },
-    state: "starting",
-    effectiveHibernationTimeoutMin: 60,
-    features: { liveUpdates: true },
-    stopRequested: false,
-    overBudget: false,
-    podRestarts: 0,
-    contributionFailures: [],
-    unsupportedContributionKinds: [],
-    workspaceFailures: [],
-    channels: [],
-    ...over,
-  };
-}
+const agent = (over: Partial<Agent>) =>
+  makeAgent({ name: "desk", state: "starting", ...over });
 
 describe("dam kit and dam agent create --kit (integration)", () => {
   let home: string;
-  let server: Server;
+  let fixture: FakeApiServer | undefined;
   let host: string;
   let agents: Agent[];
   let applied: StarterKitApplyInput[];
@@ -142,108 +126,85 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     defaultProvider = undefined;
     owned = CONNECTIONS;
 
-    const apiContext = {
-      user: {
-        sub: "fixture-user",
-        get scopes() {
-          return scopes;
-        },
-        agentIds: "*",
-      },
-      actOnAgent: async () => ({ ok: true, ctx: apiContext }),
-      terms: { isAccepted: async () => true },
-      invocationsQuery: { listTargets: async () => [] },
-      agents: ownedAgents({
+    fixture = await startFakeApiServer({
+      agents: {
         list: async () => agents,
         get: async (id: string) => agents.find((a) => a.id === id) ?? null,
-      }),
-      connections: {
-        listTemplates: async () => TEMPLATES,
-        listAndReconcileConnections: async () => owned,
-        getAgentConnections: async (agentId: string) => ({
-          agentId,
-          connections: [],
-        }),
       },
-      starterKits: {
-        list: async () => [RESEARCH, PLAIN],
-        inspect: async (url: string) => {
-          const found = inspected[url];
-          if (found) return found;
-          throw new TRPCError({ code: "BAD_GATEWAY", message: "not a kit" });
+      ctx: {
+        user: {
+          sub: "fixture-user",
+          get scopes() {
+            return scopes;
+          },
+          agentIds: "*",
         },
-        apply: async (input: StarterKitApplyInput) => {
-          applied.push(input);
-          const created = agent({
-            name: input.name,
-            spec: { name: input.name, image: "" },
-            starterKit: `${input.catalog}/${input.kitId}@${KIT_COMMIT}`,
-          });
-          agents.push(created);
-          return {
-            agent: defaultProvider ? { ...created, defaultProvider } : created,
-            skills: null,
-            skillsError: null,
-          };
-        },
-        updates: async () => updates,
-        updateChanges: async () => null,
-        startUpdate: async (agentId: string) => {
-          started.push(agentId);
-          return {
+        connections: {
+          listTemplates: async () => TEMPLATES,
+          listAndReconcileConnections: async () => owned,
+          getAgentConnections: async (agentId: string) => ({
             agentId,
-            state: "pending",
-            current: KIT_COMMIT,
-            latest: LATEST_COMMIT,
-            pending: {
-              targetCommit: LATEST_COMMIT,
-              startedAt: new Date(0).toISOString(),
-            },
-          };
+            connections: [],
+          }),
         },
-        skipUpdate: async () => {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "no kit update to skip: up-to-date",
-          });
+        starterKits: {
+          list: async () => [RESEARCH, PLAIN],
+          inspect: async (url: string) => {
+            const found = inspected[url];
+            if (found) return found;
+            throw new TRPCError({ code: "BAD_GATEWAY", message: "not a kit" });
+          },
+          apply: async (input: StarterKitApplyInput) => {
+            applied.push(input);
+            const created = agent({
+              name: input.name,
+              spec: { name: input.name, image: "" },
+              starterKit: `${input.catalog}/${input.kitId}@${KIT_COMMIT}`,
+            });
+            agents.push(created);
+            return {
+              agent: defaultProvider
+                ? { ...created, defaultProvider }
+                : created,
+              skills: null,
+              skillsError: null,
+            };
+          },
+          updates: async () => updates,
+          updateChanges: async () => null,
+          startUpdate: async (agentId: string) => {
+            started.push(agentId);
+            return {
+              agentId,
+              state: "pending",
+              current: KIT_COMMIT,
+              latest: LATEST_COMMIT,
+              pending: {
+                targetCommit: LATEST_COMMIT,
+                startedAt: new Date(0).toISOString(),
+              },
+            };
+          },
+          skipUpdate: async () => {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "no kit update to skip: up-to-date",
+            });
+          },
         },
       },
-    } as unknown as ApiContext;
-
-    server = createServer(async (req, res) => {
-      if (req.url === "/api/version") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ serverVersion: "0.0.1", minClientVersion: "0.0.0" }),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = Buffer.concat(chunks);
-      const response = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: { "content-type": "application/json" },
-          body: body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => apiContext,
-        onError: () => {},
-      });
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
+      onError: () => {},
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    host = `http://127.0.0.1:${address.port}`;
+    host = fixture.url;
   });
 
   afterEach(async () => {
-    await new Promise<void>((done) => server.close(() => done()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   function dam(...args: string[]) {

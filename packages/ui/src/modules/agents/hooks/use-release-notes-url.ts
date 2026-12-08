@@ -1,5 +1,5 @@
 import type { TemplateView } from "../../../types.js";
-import { useTemplates } from "../../templates/api/queries.js";
+import { useTemplates } from "../api/templates.js";
 
 export function releaseNotesUrl(
   templates: TemplateView[] | undefined,

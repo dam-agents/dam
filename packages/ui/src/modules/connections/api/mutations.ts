@@ -145,40 +145,10 @@ export function useProbeClusterCa() {
   });
 }
 
-export function useProbeGitHubAppInstallation() {
-  return useMutation({
-    ...trpc.connections.probeGitHubAppInstallation.mutationOptions(),
-    meta: { suppressErrorToast: true },
-  });
-}
-
 export function useProbeGitHubAppInstallationForConnection() {
   return useMutation({
     ...trpc.connections.probeGitHubAppInstallationForConnection.mutationOptions(),
     meta: { suppressErrorToast: true },
-  });
-}
-
-export function useUpdateGitHubAppScope() {
-  return useMutation({
-    ...trpc.connections.updateGitHubAppScope.mutationOptions(),
-    meta: {
-      invalidates: [
-        trpc.connections.list.queryKey(),
-        trpc.connections.getAgentConnections.queryKey(),
-      ],
-      suppressErrorToast: true,
-    },
-  });
-}
-
-export function useCreateConnectionFromParent() {
-  return useMutation({
-    ...trpc.connections.createFromParent.mutationOptions(),
-    meta: {
-      invalidates: [trpc.connections.list.queryKey()],
-      suppressErrorToast: true,
-    },
   });
 }
 
@@ -189,14 +159,35 @@ export function useProbeGitHubUserToken() {
   });
 }
 
-export function useUpdateGitHubUserTokenScope() {
+export function useRefreshConnectionTools() {
   return useMutation({
-    ...trpc.connections.updateGitHubUserTokenScope.mutationOptions(),
+    ...trpc.connections.refreshTools.mutationOptions(),
     meta: {
       invalidates: [
         trpc.connections.list.queryKey(),
         trpc.connections.getAgentConnections.queryKey(),
       ],
+      suppressErrorToast: true,
+    },
+  });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: sets or clears one Agent's own scope on its grant of a Connection. The server lets only the signed-in owner do it; the Agent's grants are read again before the mutation settles, so the row shows what was stored. */
+export function useSetGrantScope() {
+  return useMutation({
+    ...trpc.connections.setGrantScope.mutationOptions(),
+    meta: {
+      invalidates: [trpc.connections.getAgentConnections.queryKey()],
+      suppressErrorToast: true,
+    },
+  });
+}
+
+export function useSetGrantToolAccess() {
+  return useMutation({
+    ...trpc.connections.setGrantToolAccess.mutationOptions(),
+    meta: {
+      invalidates: [trpc.connections.getAgentConnections.queryKey()],
       suppressErrorToast: true,
     },
   });

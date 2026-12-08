@@ -35,6 +35,7 @@ import { processClassifierName } from "../domain/harness-env.js";
 import {
   isAuxiliaryCall,
   isSideCall,
+  requestClassOf,
   SESSION_HEADER,
   type SessionHandle,
 } from "../domain/session-of.js";
@@ -81,6 +82,7 @@ export interface ModelCallRecord {
   dialect: ModelDialect;
   harness: string;
   session: string | null;
+  requestClass: string | null;
   stream: boolean;
   status: number;
   startedAt: string;
@@ -154,8 +156,6 @@ export interface ModelRefusal {
 export interface ModelRouter {
   readonly port: number;
   readonly baseUrl: string;
-  setSessionModel(sessionId: string, choice: SessionModelChoice): void;
-  clearSessionModel(sessionId: string): void;
   listen(): Promise<void>;
   close(): Promise<void>;
 }
@@ -262,11 +262,10 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
   const doFetch = deps.fetchImpl ?? globalThis.fetch;
   const wantPort = deps.port ?? MODEL_ROUTER_DEFAULT_PORT;
   let port = wantPort;
-  const sessionModels = new Map<string, SessionModelChoice>();
   const textOnlyModels = new Set<string>();
   const foreignThinking = new Map<string, number>();
   const choiceOf = (sessionId: string): SessionModelChoice | null =>
-    sessionModels.get(sessionId) ?? deps.sessionModelOf?.(sessionId) ?? null;
+    deps.sessionModelOf?.(sessionId) ?? null;
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: a subagent's call runs on the session's
@@ -299,12 +298,13 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     const choice = choiceOf(handle.parentSessionId ?? handle.sessionId);
     if (handle.parentSessionId && choice?.subagentModel)
       return choice.subagentModel;
-    const tier =
-      binding?.tierAliases?.includes(requested) === true ||
-      (binding?.bareNamesFromSession === true &&
-        parseQualifiedModel(requested) === null);
     if (!choice?.model) return requested;
-    if (binding?.modelFromSession || tier) return choice.model;
+    if (
+      binding?.modelFromSession ||
+      (binding?.bareNamesFromSession === true &&
+        parseQualifiedModel(requested) === null)
+    )
+      return choice.model;
     if (!binding?.claudeTiers || !side) return requested;
     const providers = deps.catalog.providers();
     const classifier = auxiliary
@@ -479,6 +479,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
         dialect,
         harness,
         session: booked,
+        requestClass: requestClassOf(req),
         stream,
         status,
         startedAt: startedAt.toISOString(),
@@ -502,11 +503,12 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       null;
     let upstreamStatus = 499;
     let upstreamBroke = false;
-    const brokeUpstream = (reason: string): void => {
+    const brokeUpstream = (err: Error): void => {
       if (ac.signal.aborted || upstreamBroke) return;
       upstreamBroke = true;
+      const cause = err.cause instanceof Error ? `: ${err.cause.message}` : "";
       deps.log(
-        `[model-router] ${harness} ${entry.alias}/${entry.upstreamId} (${dialect}): upstream stream broke (${reason})`,
+        `[model-router] ${harness} ${entry.alias}/${entry.upstreamId} (${dialect}): upstream stream broke (${err.message}${cause})`,
       );
     };
     res.on("close", () => {
@@ -641,7 +643,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       onceSent(() => record(upstream.status, scanner.usage()));
       const source = Readable.fromWeb(upstream.body as never);
       source.on("error", (err: Error) => {
-        brokeUpstream(err.message);
+        brokeUpstream(err);
         res.destroy();
       });
       source
@@ -654,7 +656,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     try {
       text = await upstream.text();
     } catch (err) {
-      brokeUpstream((err as Error).message);
+      brokeUpstream(err as Error);
       res.destroy();
       return;
     }
@@ -748,6 +750,7 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
         dialect: "anthropic-messages",
         harness,
         session: booked,
+        requestClass: requestClassOf(req),
         stream: route.path.endsWith("stream"),
         status,
         startedAt: startedAt.toISOString(),
@@ -907,12 +910,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     },
     get baseUrl() {
       return `http://127.0.0.1:${port}`;
-    },
-    setSessionModel: (sessionId, choice) => {
-      sessionModels.set(sessionId, choice);
-    },
-    clearSessionModel: (sessionId) => {
-      sessionModels.delete(sessionId);
     },
     async listen() {
       server.listen(wantPort, "127.0.0.1");

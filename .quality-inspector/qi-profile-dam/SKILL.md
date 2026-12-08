@@ -33,12 +33,18 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **The navigation rail** — expanded by default, with labels; its header carries the install's brand mark, which opens Home, and a *Collapse navigation* chevron beside it.
   Collapsed, the header carries only an *Expand navigation* chevron, always drawn rather than swapped in on hover, and no brand mark or brand text.
   This change opens the rail expanded once in every browser, whatever the person had collapsed before, and their next collapse sticks for that browser.
-  In the chat's header the agent's avatar, name and state dot open the agent menu: *Rename* (a dialog), *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them, *Git Changes* once the agent has a repository, *Add editors* and *Agent settings*.
+  While an item is docked on the right of a chat (an artifact, a file, the browser, processes, Git changes), the rail shows collapsed without storing it, and closing the item brings back the rail as it was; *Expand navigation* keeps it expanded until that item closes.
+  In the chat's header the agent's avatar and name open the agent menu: *Rename* (a dialog), *Add editors* and *Add to Slack channel* / *Add to Telegram chat* where the installation has them, a divider, *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them and *Git Changes* once the agent has a repository, a divider, then *Agent settings*, *Disable* (*Enable* on a disabled agent) and *Delete*; an item the viewer may not use is hidden.
+  An agent's row in the sidebar and an agent card on Home have an **Agent actions** ⋮ menu: *Rename*, *Add editors*, *Add to Slack channel* and *Add to Telegram chat* where the installation has them, a divider, then *Agent settings*, *Disable* (*Enable* on a disabled agent) and *Delete*, or *Leave* for an agent editor; an item the viewer may not use is hidden.
+  *Disable* asks to confirm (“Disable “name”?”), then a toast says where the agent went, with *Undo*; a disabled agent leaves its owner's sidebar and sits on Home under a folding **Disabled** heading, its card white and its avatar grey; for an agent editor it stays in the sidebar under **Shared with me**, its avatar grey, and a click opens its disabled chat without narrowing the sidebar.
+  Its chat has no input box: in its place a bar says who disabled it and when, with an *Enable* button.
+  Opening one of its sessions, or disabling it while a session is open, shows that disabled chat instead of the session.
+  That chat drops the file tree, browser, processes, Git Changes and the new-session cards, and the settings' *Manage* list has *Disable agent* / *Enable agent* too.
   Files and Artifacts start closed for an account that never opened them, and each stays as the account last left it; the processes and the running count (*N running*) open in a panel beside the conversation.
   The notifications bell sits in a thin strip across the top of the chat.
   A new chat's empty message box shows example prompts one after another, with a *Tab* hint; Tab puts the one showing in the box, and the box's placeholder (its accessible name) is still *Message…*.
   The settings dialog's banner shows the agent's avatar, which opens the avatar picker, and its name; its General section starts with the agent's rename and avatar picker.
-  The agent menu's *Agent settings*, and every wrench, *Agent settings* — an agent's row in the sidebar, an agent card on Home — open the same dialog over whatever is on screen, with no chat needed behind it.
+  The agent menu's *Agent settings*, and *Agent settings* in the **Agent actions** ⋮ menu of an agent's row in the sidebar and of an agent card on Home, open the same dialog over whatever is on screen, with no chat needed behind it.
   The agent's name above a reply, the empty chat's avatar, the assistant greeting's name and the model picker's *Manage providers* open the same dialog; there is no agent settings page, and the dialog has no link to one.
   An old agent link, `/sandboxes/<agent id>/<section>` as in a Slack message, opens the agent's chat with the dialog on that section.
   The dialog lists every section as a title with its summary under it; a section that needs attention has a small orange dot.
@@ -47,6 +53,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Each of the three opens a list with *Back* and *Manage* (the same section of the agent's settings): a skill's switch installs or removes it while the agent runs, a recurring schedule's switch pauses or resumes it (a one-time task has none), and the Connections list shows the connections the agent holds, one card per service, each with its ⋯ menu; *Add connection* grants more.
   A schedule's ⋮ menu offers *Run now*, *Edit schedule* and *Delete schedule*, as on the Schedules section.
   *Add source*, *Create schedule* and *Add connection* open the usual dialogs; *Or, describe to create* (skills and schedules) leaves *Create a skill that...* or *Every morning at 9am...* in the box in place of any draft, and sends nothing.
+- **Ask <assistant>** — the link under a failure that asks the account's assistant about it, labelled with the install's assistant name (*Ask Dammy*).
+  It shows on the error card under a reply whose turn failed, on a crash notice about one agent (out of memory, storage full, stopped answering), on the overlay that says an agent hit an error or is over budget, and on a schedule card whose last result is *Failed* or *Missed* — not on a held, pending or succeeded one, not on a sleeping agent's overlay, and not on the provider-failure card.
+  It is there only for the agent's owner, only when the account has an assistant, and never in the assistant's own chat.
+  Choosing it opens a new chat with the assistant with the agent, the session or schedule, the time and the first line of the error already in the message box, and sends nothing.
+  A crash notice carrying the link stays until it is closed, so *Tab* reaches the link and *Enter* opens the chat as a click does.
 - **Starter kit** — a ready setup an agent is created from (connections, schedules, size).
   Its tile and its modal say who publishes it: "By" the brand, with a check mark, for the platform team's kits, or "By" a named user, linked from the modal.
 - **Connection** — a stored credential (model provider, GitHub, Slack…) granted to agents.
@@ -56,18 +67,62 @@ Builds published before these accounts were added have only `qa-owner`; there an
   While waiting for an agent to stop, watch only that list: opening its chat starts it.
 - **Artifact** — a work product an agent or user publishes, shareable by link.
 - **Settings** — API keys, providers, connections, appearance, usage, schedules, about.
-- **DAM connection** — the connection that lets an agent act as its owner on the install; an account's own, made from an agent's Connections page once the experimental feature `damConnection` is on for it.
-  Turning that switch off leaves every connection and grant working and only stops new ones being offered.
+- **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
+  *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
+  *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
+  The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
+- **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
+  On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
+  On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.
+  The row has no *Change* button, and the app has no way to change how an agent acts.
+  An agent that acts as itself does not raise the "can act as you" warnings on its Connections, People or channel binding.
 - **Home** — what changed since the user last looked; agents, usage, spend.
-- **Assistant** — an ordinary agent the platform makes for a person when the install offers it: it is created under the install's assistant name (Dammy by default) and tracked from then on by a small record per account, so it appears in the agent list and the sidebar like any other agent and can be renamed, shared, bound to a channel and deleted as any other agent can.
+- **Tool-call approval** — an agent's call of an MCP connection's tool whose rule for that agent is *Ask* (the rules are set per agent in the *Tool access* dialog, see the Slack Account below).
+  A tool set to *Allow* passes at once, with no card; a tool set to *Block* is refused at once, and the agent's reply says the tool is blocked for this agent on that connection.
+  It waits in the approvals bell and on Home as a card, in a toast headed *Wants to <action>* (such as *Wants to send a Slack message*) or *Wants to use <tool> on <connection>*, and, with `chat-network-approvals` on, as the same card in every open conversation of the agent.
+- **Owner request in Slack** — the experimental feature `slack-owner-requests`, off by default: the owner turns it on with `/dam approvals on` (or the *Owner requests in Slack* switch in Experimental features) and needs a Slack link made with `/dam login`; a link from the DM Bridge's email pairing gets no card and no `/dam approvals` list, and its clicks answer nothing; `/dam approvals` and `/dam approvals on` from it say to run `/dam login` once.
+  Without the feature, everything is as before: a Slack-turn request is refused at once and waits in the app, and no card goes out.
+  With it, when a person's Slack mention or DM makes an agent need its owner's approval, the request waits instead of being refused: the owner gets a card in their DM with the app, in the workspace of that thread only, and the thread shows a line that the agent asked its owner, with *Don't wait*; the line changes when the agent's tool gives up, and at once after *Don't wait*.
+  Once every request of that thread settled (the requests that came while its turn was open), the line names the outcome: *<owner> allowed the step.*, *<owner> denied the step.
+  <agent> went on without it.*, *No answer came.
+  <agent> went on without the step.* or *<owner> answered some steps.
+  <agent> went on without the rest.*; after Stop it reads *The wait ended.*
+  When an editor answered in the web instead of the owner, the line names nobody: *The step was allowed.*, *The step was denied.
+  <agent> went on without it.* or *Some steps were answered.
+  <agent> went on without the rest.*
+  A row of the turn card says who waits (*@person waits in the thread for your answer.*, or *A person waits in a thread for your answer.* when the card names several threads), and once nobody waits *<agent> went on without it.
+  You can answer until …* or, after *Don't wait*, *@person chose not to wait.
+  You can answer until …*.
+  An owner with no `/dam login` link in the thread's workspace has the request refused at once, and the agent says to run `/dam login` there.
+  A held MCP tool call reaches a linked owner as a row or a card with *Allow once* and *Deny*; a Slack post shows the web's title (*<Agent> wants to post in #channel*) and the message as a code block above the arguments.
+  A held network request or web search reaches a linked owner as a row of the turn card or of the background card, where one row holds every request to one host and its *Allow once* and *Deny* answer only the waiting paths the row lists; *Always deny…* and a path rule that restarts the agent's network access ask to confirm.
+  A note after a click on a card (*Already answered.*, *That didn't work.
+  Try again.*, a rule that says the opposite, *Pick an option or write an answer.*) shows as a line in the card until the card is drawn again; in the `/dam approvals` list it stays private.
+  A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts one reply in each thread that held the request: *@person <owner> allowed the step that <agent> asked for.
+  To try again, mention @DAM <agent> in this thread before <time>.
+  After that time, the step needs a new approval.* (no time after a rule, and no owner name when an editor allowed it); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
+  A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
+  A sub-agent's `ask_owner` question reaches the owner the same way, as a card with the options as a radio list, *Other*, a text field and *Send answer*; a Driver's network rule for a one-off sub-agent's launch is a row of the Driver's background card.
+  A harness's permission prompt in a run nobody watches (Bob asks before a write into `~/.bob`, also on Auto) is a row of the agent's background card after a minute, with the call's input, *Answer by …* and a button for each option the harness offered (*Allow once*, *Always allow*, *Deny*, *Always deny*).
+  On a person's Slack mention or DM, with the feature on, such a prompt is a row of the turn card at once, with the same buttons, and the thread shows the line: no answer within the hold window reads *Expired: the call was refused*, Stop reads *The turn was stopped*, and *Don't wait* refuses the call at once and reads *The person who asked went on without it*; *Allow all once* never covers it.
+  On any other Slack turn, or without the feature, the prompt is refused at once, and a prompt about the platform's own tools is still allowed with no row.
+  `/dam approvals` lists, privately, every request that waits for the caller as an owner, with each card's buttons or form (*Nothing waits for you.* when none does; the command menu offers it as *Your approvals* only with the feature on), and works with the feature off too; `/dam approvals off` turns the feature off, so a Slack-turn request is refused at once, and `/dam approvals on` turns it back on.
+  The card's title says who wants to do what where: *<Agent> wants to post in <#channel>*, *… reply in a thread in …*, *… schedule a post in …*, *… save a draft in …*, *… send a direct message to <name>*, and for any other tool *<Agent> wants to use <tool>*.
+  Under the title is *As you, <account>* or *On <connection>, as you*, and beside it a *Refused in m:ss* countdown.
+  A Slack message shows stamps (*Goes out now*, *Goes out <time>*, *Saved as a draft, not sent*, *In a thread*, *Also sent to the conversation*) and the text with Slack's formatting under the sender's name; HTML in a message shows as text.
+  A link whose label is not its own address shows the real address after the label in brackets (the whole address up to 40 characters, else the host; the email address for a mailto link); a mention or channel reference shows the id from the message (*@U04PETRA*, *#C123*), never the label written beside it, while *@here* and the like stay.
+  Any other tool shows its arguments as names and values; arguments larger than 64 KiB show as cut JSON with *The arguments were cut: …*.
+  The buttons are *Allow once* / *Deny* on every card, as on every other approval, and only the title names the action; the next call asks again.
+  *Details* opens the connection and the tool, the raw arguments and the note that the answer counts for this call only.
+  After the answer the card says what happened, such as *Posted in #launch-team as you*, or that it was not posted and the agent was told.
+  The same call sent again while one waits shows as one card with a request count.
+- **Assistant** — an ordinary agent the platform makes for every account: it is created under the install's assistant name (Dammy by default) at the account's first signed-in request, and tracked from then on by a small record per account, so it appears in the agent list and the sidebar like any other agent and can be renamed, shared, bound to a channel and deleted as any other agent can.
   The record, not the name, is what makes it the assistant: renaming it keeps it one, and an agent the account makes under the same name is never it — that agent only stops a new one being created, and never opens on the greeting.
-  It is the experimental feature `dambledore`, and the one feature **on by default**: an account that stored nothing has it on, so a fresh account and an existing one both get Dammy at their next request, and the switch under Settings → Experimental features (its row is labelled with the install's assistant name and described as *An assistant that can control DAM for you.*) is how they decline.
-  Switching it on after turning it off makes Dammy, unless the account already has an agent under that exact name, matched case-sensitively: the name belongs to whoever holds it, so nothing is made beside it.
-  Deleting the Dammy the platform made and switching the feature off and on again makes a new one, unused; renaming it does not, since the record still names it, and the renamed assistant keeps its greeting while it has never been used.
+  Every account has it: the assistant is not a feature and has no switch anywhere, so a fresh account and an existing one both get Dammy at their next request, and deleting it is the only way to be without one.
+  Deleting the Dammy the platform made and confirming the *Onboarding progress* reset makes a new one, unused, unless the account already has an agent under that exact name, matched case-sensitively: the name belongs to whoever holds it, so nothing is made beside it.
+  Renaming it does not make a new one, since the record still names it, and the renamed assistant keeps its greeting while it has never been used.
   There is never a numbered second name like "Dammy 2", and no agent is ever renamed to free the name.
-  With `on` the install pins it (no switch): a fresh account gets one at its next request, once, so deleting it there is not undone by a reload — the reset is the way to ask again.
-  With `off`, nobody does.
-  Turning its switch off deletes nothing — the agent stays in the list — and only hides what the next bullets describe.
+  Deleting it is not undone by a reload: a request never makes another once the record names one, so the reset is the way to ask again.
   An assistant that has never sent anything opens its chat with a **greeting** in its own voice — the person's first name, its name and the install's brand, e.g. *Hi Jenna!
   I'm Dammy, your personal DAM agent.* — and under it five labelled **ideas**: *Artifact:*, *Schedule:*, *Knowledge base:*, *Skill:* and *DAM:*.
   A click on an idea fills the message box and sends nothing; the empty box itself hints *Message* and the assistant's name, never an idea's text.
@@ -77,12 +132,12 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Where the install has the shared CurveBender, its notice appears in the assistant's chat exactly as in any other agent's.
   The assistant marks **the person's first result** itself once it has actually got them one — a schedule set, an artifact made, a knowledge base saved — and that is what finishes their onboarding: the Get started checklist then counts the task for a schedule or an artifact as done, and the record keeps the kind, what it was and when.
   A knowledge base finishes no checklist item, because the checklist has none for one; the result is recorded all the same.
-  Experimental features ends with one **Onboarding progress** card — *Restarts your onboarding.
+  The Internal features page (`/settings/internal`, which no menu lists) ends with one **Onboarding progress** card — *Restarts your onboarding.
   Nothing in your account is deleted.* — and one button, the only onboarding reset there is: it asks first, locks every avatar again and starts the Get started checklist over, the assistant's own create task counting as done once its celebration has been dismissed — wait for it and click *Nice* before asserting the checklist, since until then the task is unlocked but unseen.
-  For an account the assistant is on for it also gives them a first open in it: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
-  For an account it is off for the card does the checklist alone and leaves the account where it is.
-  The assistant can also run a weekly **security check** of the account's whole setup: the experimental feature `security-check`, off by default, whose row under Settings → Experimental features is labelled *Security check* and says each check spends the model budget.
-  Switching it on adds an ordinary schedule named *Security check* to the assistant's schedules, and switching it off removes that schedule; an account with no assistant gets an error and the switch stays off.
+  The reset also gives the account a first open in its assistant: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
+  The assistant can also run a weekly **security check** of the account's whole setup: the internal feature `security-check`, off by default, whose row on the Internal features page (`/settings/internal`) is labelled *Security advisory* and says that the assistant looks for security problems once a week, and that the person chooses how much it checks in the assistant's settings.
+  Switching it on adds an ordinary schedule named *Security advisory* to the assistant's schedules, and switching it off removes that schedule; an account with no assistant gets an error and the switch stays off.
+  With the feature on, the General section of the assistant's settings, and of no other agent's, shows a *Security advisory* choice: *Off*, *Standard* and *Deep*, each with one short line; it starts at *Standard*, whose line says that the other agents do not run, *Off* removes the schedule, and only *Deep* lets the check run the other agents, which its line says costs what a run of each usually costs.
   When a check found something, the approvals bell shows one card under the assistant's name, headed *Your setup has N security problem(s)*, with one line per problem and a *Review in chat* button that opens the session of that check.
   *Dismiss* hides that card until the next check reports; nothing in the setup changes until the person agrees in that chat, and deleting the schedule takes the card away.
 
@@ -98,8 +153,12 @@ Builds published before these accounts were added have only `qa-owner`; there an
     With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; the browser leaves DAM for GitHub's sign-in.
     Right after the step that sends it there, call `githubSignIn({ screen, browser })` from `suite/lib/sandbox.ts`: it signs in as the test user (password and a fresh authenticator code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
     Never drive GitHub's pages yourself, never type a GitHub value in a test, and never open another GitHub page: only the sign-in's own pages are reachable.
-    Back on DAM, the sign-in is not yet a connection an agent can hold: DAM asks what the connection reaches.
+    Back on DAM, on an agent's own page, DAM asks at once what that agent reaches through the sign-in: the dialog *What <agent> reaches on GitHub*, whose button *Add to agent* stays off until a choice is made.
     Choose **Full access**: an OAuth App's sign-in cannot be narrowed to repositories, and the test user reaches only the sandbox organization.
+    The agent's row for the sign-in then reads *Full access — everything the app can reach on every account*, and *Change* on that row opens the same dialog, with *Save*.
+    Back on Settings → Connections, with no agent in view, DAM only says the sign-in is there; give it to an agent on the agent's **Connections**: *Add connection*, then *Add to agent* on the sign-in's card.
+    No connection is made from a sign-in any more: the card has no *New connection*, and on Settings → Connections its header says *Used by 1 agent* once an agent holds it.
+    An install that had connections made from a sign-in, by an earlier release, lists them under the sign-in's card until DAM turns each into a grant of the sign-in, within the hour; they have no *Edit repositories & permissions* and no *Narrow access*, and can only be removed.
     The connection then shows the test user's login (`sandbox.githubLogin()`) as its account; `sandbox.githubUser()` says whether this instance has the test user.
     A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second' })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
     GitHub stays signed in, so each test user signs in from a session of its own: the second from another DAM account's session (say `outsider`) than the first, never after the first in the same one.
@@ -118,9 +177,22 @@ Builds published before these accounts were added have only `qa-owner`; there an
     So each request goes in a thread of its own: a root without a mention (`personSays(text)`), then the mention in that thread (`personSays(text, root)`), then `botReplies(root)`.
     A task that should post in Slack gets a thread of its own the same way: the root, then its link (`threadLink(root)`) in the task's prompt, then `botReplies(root)` for the agent's post — a post at the channel's top level would share one count with every other run's posts there and could be dropped.
     A Mock agent answers a Slack mention in the thread with its scripted reply, without a model.
+  - **The Slack Account connection** is not a channel: it gives an agent its owner's own Slack, through Slack's sign-in (Settings → Connections → Slack Account).
+    Access belongs to each agent, on every MCP connection with a credential (the Slack Account, a custom MCP server with OAuth or a header), and the connect forms ask nothing about it.
+    A new grant starts *Read only* on a Slack Account and *Asks before writing* on any other such connection, or stricter where the connection's own mode is stricter; a sub-agent that takes its connections from its parent starts with the parent's access.
+    The owner changes one agent's access in the **Tool access** dialog (subtitle *<connection> · for <agent>*), opened from the *Tool access* button on the agent's **Connections** row, or on that agent's line inside the connection's row on the Connections page; the row's menu has no access item.
+    The dialog has two groups, *Tools that read* and *Tools that post or change*, each with a count and an *Allow* / *Ask* / *Block* control; a group opens to its tools, a tool set apart from its group shows an *exception* badge and *Reset*, and a closed group names its exceptions.
+    An exception on a tool the tool list does not name shows in *Tools that post or change* with the badge *not in the tool list*, its control and *Reset*, and counts in the summary and the marks like any other.
+    A note says a tool the server adds later follows *Tools that post or change*; *Tools listed …* and *Refresh* read the tool list again; the footer shows a summary, *Cancel* and *Save*.
+    The summary reads *Read only*, *Asks before writing*, *Allows everything*, *Blocks everything*, or counts such as *Asks before 5 tools · 1 writes without asking · 1 blocked*; it ends in *new tools write without asking* when *Tools that post or change* is *Allow* but every listed write tool has a stricter rule of its own, and before the tool list is read it names the groups, as in *Read only, except 1 writes without asking*.
+    On an agent's **Connections** the line under the name is *<account> · <summary>*, and a grant whose *Tools that post or change* is *Allow*, or that allows one tool that is not a read tool, carries the mark *Writes without asking*, also in the chat's **+** menu.
+    On the Connections page the row shows no access of its own: *Used by N agents* opens a list inside the row, one line per agent with its name, its summary and *Tool access*, riskiest first, six at first and then *Show N more* / *Show fewer*; the row carries *N agents write without asking* where that applies.
+    A change for one agent never changes another agent's line.
+    A custom MCP server with no auth has no tool access, so it shows none.
+    A test never drives Slack's own sign-in pages, so a criterion that needs the connection signed in is `blocked — Slack sign-in`, never failed; one that checks only the form, the marks or the dialog stays testable.
   - **Testability limit — Slack account linking.**
-    A user links their Slack account only inside Slack: `/dam login` (then a DAM sign-in page), or `/dam bind` typed in the channel itself.
-    The test person writes through Slack's API, which cannot send a slash command, and a test never drives Slack's own app.
+    A user links their Slack account only inside Slack: `/dam login` (then a DAM sign-in page), `/dam bind` typed in the channel itself, the **Get started** button the app offers in reply to a DM, or the same **Get started** button on the app's **Home tab**, which a person opens in Slack.
+    The test person writes through Slack's API, which cannot send a slash command, read the private reply that carries the button or open the Home tab, and a test never drives Slack's own app.
     So on this install no DAM account has a linked Slack account, and the picker shows only the text that asks the user to run `/dam login`.
     `connectSlackChannel` then throws `SlackNotLinked`.
     A criterion that needs an agent connected to the sandbox channel, and each later criterion that needs that connection, is `blocked — Slack account linking`, never failed.

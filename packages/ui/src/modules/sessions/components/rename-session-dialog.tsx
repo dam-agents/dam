@@ -2,14 +2,7 @@ import { SESSION_TITLE_MAX_LENGTH } from "agent-runtime-api";
 import type { SessionView } from "api-server-api";
 import { useEffect, useRef, useState } from "react";
 
-import { FormField } from "@/components/form-field";
-import {
-  DialogActions,
-  DialogBody,
-  DialogHeader,
-  Modal,
-} from "@/components/modal";
-import { Input } from "@/components/ui/input";
+import { RenameDialog } from "@/components/rename-dialog";
 
 import { useRenameSession } from "../api/mutations.js";
 import { useAgentSession } from "../api/queries.js";
@@ -54,50 +47,28 @@ export function RenameSessionDialog({ agentId, session, onClose }: Props) {
   };
 
   return (
-    <Modal
-      onClose={() => {
-        if (!pending) onClose();
+    <RenameDialog
+      title="Rename session"
+      fieldLabel="Title"
+      hint="Leave empty to show the title the agent gave it."
+      value={title}
+      onChange={setEdited}
+      onSubmit={save}
+      onClose={onClose}
+      pending={pending}
+      inputProps={{
+        ref: inputRef,
+        "data-testid": "session-rename-input",
+        placeholder,
+        disabled: loading,
+        maxLength: SESSION_TITLE_MAX_LENGTH,
+        onFocus: (e) =>
+          e.currentTarget.setSelectionRange(
+            0,
+            e.currentTarget.value.length,
+            "backward",
+          ),
       }}
-    >
-      <DialogHeader
-        onClose={onClose}
-        closeDisabled={pending}
-        title="Rename session"
-      />
-      <DialogBody>
-        <FormField
-          label="Title"
-          hint="Leave empty to show the title the agent gave it."
-        >
-          <Input
-            ref={inputRef}
-            data-testid="session-rename-input"
-            value={title}
-            placeholder={placeholder}
-            disabled={loading}
-            onFocus={(e) =>
-              e.currentTarget.setSelectionRange(
-                0,
-                e.currentTarget.value.length,
-                "backward",
-              )
-            }
-            maxLength={SESSION_TITLE_MAX_LENGTH}
-            onChange={(e) => setEdited(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) save();
-            }}
-          />
-        </FormField>
-      </DialogBody>
-      <DialogActions
-        onCancel={onClose}
-        cancelDisabled={pending}
-        label="Save"
-        pendingLabel="Saving…"
-        pending={pending}
-        onSubmit={save}
-      />
-    </Modal>
+    />
   );
 }

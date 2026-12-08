@@ -1,9 +1,63 @@
-import { sessionHistorySchema } from "agent-runtime-api";
+import { TRPCClientError } from "@trpc/client";
+import { sessionHistorySchema, type Session } from "agent-runtime-api";
 import { isNonNullObject, parseFrame } from "api-server-api";
 
 import { agentServiceClient } from "../../../core/agent-service-client.js";
 
 const REPLY_TAIL_FRAMES = 2_000;
+const SESSION_LIST_RETRY_BASE_MS = 200;
+const SESSION_LIST_RETRY_MAX_MS = 1_000;
+
+const TRANSIENT_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+function hasTransientCode(err: unknown): boolean {
+  if (!isNonNullObject(err)) return false;
+  if (typeof err.code === "string" && TRANSIENT_ERROR_CODES.has(err.code)) {
+    return true;
+  }
+  return "cause" in err && hasTransientCode(err.cause);
+}
+
+function isTransientTransportError(err: unknown): boolean {
+  if (err instanceof Error && err.name === "AbortError") return false;
+  if (err instanceof TRPCClientError) {
+    if (err.shape !== undefined || err.data !== undefined) return false;
+    const response = (err.meta as { response?: unknown } | undefined)?.response;
+    if (response !== undefined) return false;
+    return isTransientTransportError(err.cause);
+  }
+  return hasTransientCode(err);
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 function textChunk(line: string, kind: string): string | null {
   const frame = parseFrame(line);
@@ -30,6 +84,38 @@ export function lastTurnReply(frames: readonly string[]): string {
     if (text) chunks.push(text);
   }
   return chunks.reverse().join("");
+}
+
+export function createSessionListReader(
+  namespace: string,
+  opts: {
+    fetch?: Parameters<typeof agentServiceClient>[2] extends
+      { fetch?: infer F } | undefined
+      ? F
+      : never;
+    retryBaseMs?: number;
+  } = {},
+) {
+  const retryBaseMs = opts.retryBaseMs ?? SESSION_LIST_RETRY_BASE_MS;
+  return async (
+    agentId: string,
+    signal: AbortSignal,
+  ): Promise<{ sessions: Session[] }> => {
+    const client = agentServiceClient(agentId, namespace, {
+      batch: false,
+      fetch: opts.fetch,
+    });
+    let delayMs = retryBaseMs;
+    for (;;) {
+      try {
+        return await client.sessions.list.query(undefined, { signal });
+      } catch (err) {
+        if (signal.aborted || !isTransientTransportError(err)) throw err;
+        await sleep(delayMs, signal);
+        delayMs = Math.min(delayMs * 2, SESSION_LIST_RETRY_MAX_MS);
+      }
+    }
+  };
 }
 
 export function createTurnReplyReader(namespace: string) {

@@ -5,14 +5,25 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use vm_runner::api::{RunnerRelease, HELD_FAILED, HELD_REBOOT, HELD_RUNTIME};
-use vm_runner::release::{self, FILES, LOADER, REBOOT_ID, RUNNER, RUNTIME_ID};
+use vm_runner::api::{RunnerRelease, HELD_FAILED, HELD_REBOOT, HELD_RUNTIME, HELD_UNSTAGED};
+use vm_runner::release::{self, FILES, LOADER, MANIFEST, REBOOT_ID, RUNNER, RUNTIME_ID};
 
 // UNIT_BOUNDARY_DESCRIPTION: the machine is logged only once the traps are set, so a test that waits for a runner's machine to appear knows the runner takes its stop. The loader forwards a stop as soon as it spawned the process, and on macOS it forwards without waiting for a handler to exist, so a stop that arrives earlier kills the shell outright and fails the loader.
 const RUNS: &str = r#"#!/bin/sh
 [ "$1" = --help ] && exit 0
 echo $$ >> "$RUNNER_PID_LOG"
 echo "$0 $*" >> "$RUNNER_LOG"
+sleep 1000 &
+trap 'exit 0' USR1 TERM
+echo $! >> "$MACHINE_LOG"
+while :; do sleep 0.1; done
+"#;
+
+// UNIT_BOUNDARY_DESCRIPTION: the runner every invocation of it is logged, including the usage line a loader asks for before it runs any release: a test can then tell a release that was run from one that was only asked whether it loads. The machine is logged only once the traps are set.
+const RUNS_LOUDLY: &str = r#"#!/bin/sh
+echo "$0 $*" >> "$RUNNER_LOG"
+[ "$1" = --help ] && exit 0
+echo $$ >> "$RUNNER_PID_LOG"
 sleep 1000 &
 trap 'exit 0' USR1 TERM
 echo $! >> "$MACHINE_LOG"
@@ -124,7 +135,12 @@ impl Pod {
             stage_release(&dir, release, RUNS, "runtime-a", None, Some(loader));
             let loader_dir = dir.join("loader");
             std::fs::create_dir_all(&loader_dir).unwrap();
-            release::replace(&release::target_file(&loader_dir), release.as_bytes()).unwrap();
+            vm_runner::files::write(
+                &release::target_file(&loader_dir),
+                release.as_bytes(),
+                0o644,
+            )
+            .unwrap();
         }
         let loader = Command::new(env!("CARGO_BIN_EXE_vm-runner-loader"))
             .args(["run", "--builtin"])
@@ -164,7 +180,20 @@ impl Pod {
     fn name(&self, release: &str) {
         let loader = self.dir.join("loader");
         std::fs::create_dir_all(&loader).unwrap();
-        release::replace(&release::target_file(&loader), release.as_bytes()).unwrap();
+        vm_runner::files::write(&release::target_file(&loader), release.as_bytes(), 0o644).unwrap();
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: names a release as the runner does when the controller calls its machine API, with the digests of its manifest where a published chart pins them.
+    fn name_verified(&self, release: &str, digests: &str) {
+        let loader = self.dir.join("loader");
+        std::fs::create_dir_all(&loader).unwrap();
+        vm_runner::files::write(
+            &release::target_digest_file(&loader),
+            digests.as_bytes(),
+            0o644,
+        )
+        .unwrap();
+        self.name(release);
     }
 
     fn stage(&self, release: &str, script: &str, runtime: &str) {
@@ -189,6 +218,18 @@ impl Pod {
     }
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: writes the manifest an image's release carries, naming each file's bytes, as the release build does.
+fn manifests(dir: &Path) {
+    let mut files = std::collections::BTreeMap::new();
+    for file in FILES {
+        if let Ok(Some(bytes)) = release::digest(&dir.join(file)) {
+            files.insert(file, hex::encode(bytes));
+        }
+    }
+    let raw = serde_json::json!({ "files": files }).to_string();
+    std::fs::write(dir.join(MANIFEST), raw).unwrap();
+}
+
 fn stage_release(
     dir: &Path,
     release: &str,
@@ -208,6 +249,7 @@ fn stage_release(
             std::fs::set_permissions(image.join(LOADER), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
         }
+        manifests(&image);
         let tree = dir.join(format!("runtime-tree-{runtime}"));
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::write(tree.join("smolvm"), runtime).unwrap();
@@ -460,36 +502,6 @@ fn a_release_declaring_another_reboot_key_is_held_and_hands_nothing_over() {
     assert!(exited.success(), "the loader exited with {exited}");
 }
 
-// TEST_SCENARIO: rolling a pod back to a release built before keys hands off in place: the pod declares a key and the release none, so nothing compares them, and the machine that was running keeps running on the older release.
-#[test]
-fn a_pod_that_declares_a_reboot_key_takes_a_keyless_release_in_place() {
-    let mut pod = Pod::start("rollback-to-keyless", RUNS);
-    let dir = pod.dir.clone();
-    wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
-    });
-    let machine = lines(&dir.join("machines"))[0].clone();
-    pod.boots("generation-2");
-
-    pod.stage("runner:2", RUNS, "runtime-a");
-    pod.name("runner:2");
-    wait_for(
-        "the hand-off to runner:2, which declares no key, and its machine, so it takes the stop",
-        || pod.status().running == "runner:2" && lines(&dir.join("machines")).len() == 2,
-    );
-    assert!(
-        alive(&machine),
-        "the rollback to a release built before keys stopped the machine"
-    );
-    assert_eq!(
-        pod.status().held,
-        "",
-        "a release that declares no key is not held"
-    );
-    let exited = pod.terminate();
-    assert!(exited.success(), "the loader exited with {exited}");
-}
-
 // TEST_SCENARIO: a release carries the loader the pod becomes, so a release that changes only the loader reaches a pod in place: the loader hands the machines off, execs the release's own, and that one starts the release's runner. The exec keeps the pid, the subreaper and every machine under it, so the machine the release before it started stays up, with no pod roll and no reboot.
 #[test]
 fn a_release_carries_the_loader_the_pod_becomes() {
@@ -568,6 +580,58 @@ fn a_release_whose_loader_does_not_start_is_held() {
         lines(&dir.join("runners")).len(),
         1,
         "the loader started a release whose loader it could not become"
+    );
+    let exited = pod.terminate();
+    assert!(exited.success(), "the loader exited with {exited}");
+}
+
+// TEST_SCENARIO: a release the controller names a digest it is not never runs, and is held as one the stager has not reached rather than as one that reboots its machines, which would roll the pod: the staged release declares another reboot key than the pod's own, and every invocation of its runner would be logged, so a usage line counts as having run it. The runner this pod already had keeps every machine meanwhile. Once the digest the release does carry is named, and the release declares the pod's key, it hands off.
+#[test]
+fn a_release_that_is_not_the_digest_named_is_held() {
+    let mut pod = Pod::start("not-the-digest", RUNS);
+    let dir = pod.dir.clone();
+    wait_for("the pod's own runner", || {
+        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
+    });
+    let machine = lines(&dir.join("machines"))[0].clone();
+    pod.boots("runner-1");
+
+    pod.stage_declaring("runner:2", RUNS_LOUDLY, "runtime-a", Some("runner-2"), None);
+    let staged = dir.join("releases").join(release::key("runner:2"));
+    let other = |digest: &str| {
+        let other = if digest.starts_with('0') { "11" } else { "00" };
+        format!("sha256:{other}{}", &digest[2..])
+    };
+    let digest = hex::encode(release::digest(&staged.join(MANIFEST)).unwrap().unwrap());
+    pod.name_verified("runner:2", &other(&digest));
+    wait_for("runner:2 to be held as not staged", || {
+        let status = pod.status();
+        status.target == "runner:2" && status.held == HELD_UNSTAGED
+    });
+    let status = pod.status();
+    assert_eq!(status.running, "runner:1");
+    assert!(
+        status.message.contains(MANIFEST),
+        "the hold does not say what is not the digest named: {}",
+        status.message
+    );
+    assert!(alive(&machine), "the hold stopped the machine it booted");
+    assert_eq!(
+        lines(&dir.join("runners")).len(),
+        1,
+        "a release that is not the digest named ran"
+    );
+
+    pod.stage_declaring("runner:2", RUNS_LOUDLY, "runtime-a", Some("runner-1"), None);
+    let digest = hex::encode(release::digest(&staged.join(MANIFEST)).unwrap().unwrap());
+    pod.name_verified("runner:2", &digest);
+    wait_for(
+        "the hand-off to runner:2, once its own digest is named",
+        || pod.status().running == "runner:2" && lines(&dir.join("machines")).len() == 2,
+    );
+    assert!(
+        alive(&machine),
+        "the hand-off took the first runner's machine down"
     );
     let exited = pod.terminate();
     assert!(exited.success(), "the loader exited with {exited}");
@@ -852,8 +916,8 @@ fn a_release_staged_again_with_another_loader_is_become_again() {
     wait_for("the pod to become runner:2's loader", || {
         pod.status().running == "runner:2"
     });
-    // TEST_SCENARIO: a release of its own with no loader, so the pod keeps the loader it became for the restaging below.
-    pod.stage_declaring("runner:3", RUNS, "runtime-a", None, None);
+    // TEST_SCENARIO: a release carrying the same loader, so the pod keeps the loader it became for the restaging below.
+    pod.stage_declaring("runner:3", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:3");
     wait_for("runner:3 to run", || pod.status().running == "runner:3");
 

@@ -1,4 +1,4 @@
-import { Add, Information } from "@carbon/icons-react";
+import { Information } from "@carbon/icons-react";
 import type { ConnectionView } from "api-server-api";
 
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,8 @@ import {
   WarningMark,
 } from "./catalog-connection-row.js";
 import { type ConnectionRowControls, usedByOf } from "./connection-row.js";
-import { ConnectionRowMenu } from "./connection-row-actions.js";
+import { ConnectionRowMenu, RowGrantAction } from "./connection-row-actions.js";
+import { ConnectionUsedBy } from "./connection-used-by.js";
 import { GithubAppInstallations } from "./github-app-installations.js";
 import { RetiredHostNote } from "./retired-host-note.js";
 
@@ -23,28 +24,31 @@ interface Props extends ConnectionRowControls {
   parent: ConnectionView;
   title: string;
   childConnections: readonly ConnectionView[];
-  onNewChild?: () => void;
 }
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The card of one GitHub sign-in or GitHub App
  * installation. Its header says which account or app holds the credential
- * and how it was made, and never anything about agents: no agent can hold
- * the credential itself. Its rows are the connections made from it, each read
- * by what it reaches, since those are what an agent holds. A broken sign-in
- * or installation shows what is wrong and the one fix on the header, in place
- * of New connection, and its rows turn grey and say they are paused until the
- * fix is made.
+ * and how it was made, and which Agents hold it. Where an Agent's Connections are chosen, the header
+ * also adds the sign-in or installation to that Agent, with what the Agent
+ * reaches chosen first. Its rows are the connections made from it, each read
+ * by what it reaches. Where the Agents holding it are known, on the
+ * Connections page, a card that no Agent holds and that has no rows says so;
+ * where an Agent's Connections are chosen, the header's own action says
+ * whether this Agent holds it. A broken sign-in or installation shows what is wrong
+ * and the one fix on the header, and its rows
+ * turn grey and say they are paused until the fix is made.
  */
 export function ParentConnectionBlock({
   parent,
   title,
   childConnections,
-  onNewChild,
   ...controls
 }: Props) {
   const { templateById, onDelete, deletingId, maintenance, holders } = controls;
   const parentMaintenance = maintenance?.(parent);
+  const parentGrant = controls.grant?.(parent);
+  const parentHolders = usedByOf(holders, parent.id);
   const repair = parentRepair(parent, parentMaintenance);
   const signIn = githubCredentialKind(parent) === "sign-in";
   const appLabel = signIn
@@ -94,7 +98,16 @@ export function ParentConnectionBlock({
             </div>
             <RetiredHostNote connection={parent} />
           </div>
-          <div className="ml-auto flex shrink-0 items-center empty:hidden">
+          <div className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
+            {parentHolders && parentHolders.length > 0 && (
+              <ConnectionUsedBy
+                connectionId={parent.id}
+                agents={parentHolders}
+              />
+            )}
+            {!repair && parentGrant && !parentGrant.actionHidden && (
+              <RowGrantAction rowId={parent.id} grant={parentGrant} />
+            )}
             {repair
               ? repair.fix && (
                   <Button
@@ -108,23 +121,13 @@ export function ParentConnectionBlock({
                     {repair.fix.label}
                   </Button>
                 )
-              : onNewChild && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={onNewChild}
-                    data-testid={`connection-new-child-${parent.id}`}
-                  >
-                    New connection
-                    <Add size={16} />
-                  </Button>
-                )}
+              : null}
           </div>
         </div>
         <div className="flex h-8 shrink-0 items-center">
           <ConnectionRowMenu
             connection={parent}
+            grant={parentGrant}
             maintenance={parentMaintenance}
             onDelete={onDelete && (() => onDelete(parent.id, parent.name))}
             deleting={deletingId === parent.id}
@@ -149,7 +152,9 @@ export function ParentConnectionBlock({
           ))}
         </div>
       ) : (
-        <NoChildrenRow parent={parent} broken={repair !== null} />
+        parentHolders?.length === 0 && (
+          <NoChildrenRow parent={parent} broken={repair !== null} />
+        )
       )}
     </div>
   );
@@ -171,8 +176,9 @@ function NoChildrenRow({
     >
       <Information size={12} aria-hidden className="mt-0.5 shrink-0" />
       <span>
-        No agent can use this {noun} yet.
-        {!broken && " Make a connection from it and choose what it reaches."}
+        No agent uses this {noun} yet.
+        {!broken &&
+          " Add it to an agent, and choose there what that agent reaches."}
       </span>
     </p>
   );

@@ -1,3 +1,9 @@
+import { createReadStream } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 const adapter = "/usr/local/lib/harness/claude-code/adapter";
 const modulesPromise = Promise.all([
   import(`${adapter}/sdk-to-acp.js`),
@@ -101,13 +107,7 @@ const noopLogger = {
 };
 const noopClient = { sessionUpdate: async () => {} };
 
-export async function loadHistory(sessionId) {
-  const { agent, sdk } = await modulesPromise;
-
-  const info = await sdk.getSessionInfo(sessionId).catch(() => undefined);
-  if (!info) throw new Error(`unknown session ${sessionId}`);
-
-  const messages = await sdk.getSessionMessages(sessionId);
+function framesOf(agent, sessionId, messages) {
   const toolUseCache = {};
   const taskState = new Map();
   const lines = [];
@@ -125,11 +125,7 @@ export async function loadHistory(sessionId) {
     const at = stampOf(message);
     let content = message.message.content;
     const parentToolUseId = parentToolUseIdOf(message);
-    if (
-      message.type === "user" &&
-      parentToolUseId === null &&
-      !isToolResultOnly(content)
-    ) {
+    if (isPrompt(message)) {
       telemetryPromptId = promptIdOf(message);
     }
     if (message.type === "assistant" && parentToolUseId) {
@@ -172,4 +168,72 @@ export async function loadHistory(sessionId) {
     }
   }
   return lines;
+}
+
+function isPrompt(message) {
+  return (
+    message.type === "user" &&
+    parentToolUseIdOf(message) === null &&
+    !isToolResultOnly(message.message.content)
+  );
+}
+
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUEST_RECORD = '{"type":"api-request';
+
+async function transcriptPath(sessionId) {
+  if (!SESSION_ID.test(sessionId)) return null;
+  const root = join(
+    process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
+    "projects",
+  );
+  for (const dir of await readdir(root).catch(() => [])) {
+    const path = join(root, dir, `${sessionId}.jsonl`);
+    if (await stat(path).then((s) => s.isFile(), () => false)) return path;
+  }
+  return null;
+}
+
+async function conversationEntries(path) {
+  const entries = [];
+  const lines = createInterface({
+    input: createReadStream(path, { encoding: "utf8" }),
+    crlfDelay: Infinity,
+  });
+  for await (const line of lines) {
+    if (line === "" || line.startsWith(REQUEST_RECORD)) continue;
+    try {
+      entries.push(JSON.parse(line));
+    } catch {}
+  }
+  return entries;
+}
+
+async function messagesOfEntries(sdk, sessionId, entries) {
+  return sdk.getSessionMessages(sessionId, {
+    sessionStore: { append: async () => {}, load: async () => entries },
+  });
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the Claude Code session-history provider: a
+ * Session's whole conversation as the ACP frames the adapter replays, read from
+ * Claude Code's transcript with no `claude` process. The transcript also holds
+ * a record of every model request, often most of its bytes and none of the
+ * conversation, so those lines are skipped unparsed and the rest goes to the
+ * SDK's own reader, which gives the same messages. The runtime asks for the
+ * whole history once, when a Session has no Replay Log of its own, and serves
+ * every later open and page from that log.
+ */
+export async function loadHistory(sessionId) {
+  const { agent, sdk } = await modulesPromise;
+
+  const info = await sdk.getSessionInfo(sessionId).catch(() => undefined);
+  if (!info) throw new Error(`unknown session ${sessionId}`);
+
+  const path = await transcriptPath(sessionId);
+  const messages = path
+    ? await messagesOfEntries(sdk, sessionId, await conversationEntries(path))
+    : await sdk.getSessionMessages(sessionId);
+  return framesOf(agent, sessionId, messages);
 }

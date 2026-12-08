@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -31,10 +32,10 @@ func TestOwnerCredentialSecret_HoldsOnlyWhatTheOwnersAgentsAreGranted(t *testing
 		grantedConnection("owner-1", "platform-conn-ungranted", "un", "api.example.com"),
 	}
 	foreign := grantedConnection("owner-2", "platform-conn-foreign", "foreign", "api.foreign.com")
-	agentA := filterByGrants("agent-a", all, nil, []string{"gh"})
-	agentB := append(filterByGrants("agent-b", all, nil, []string{"foreign"}), foreign)
+	agentA := filterByGrants("agent-a", all, nil, []string{"gh"}, nil)
+	agentB := append(filterByGrants("agent-b", all, nil, []string{"foreign"}, nil), foreign)
 
-	got, _ := buildOwnerGatewaySecret("owner-1", cfg, ownerGatewayConfig{}, "", [][]corev1.Secret{agentA, agentB}, nil)
+	got := buildOwnerGatewaySecret("owner-1", cfg, ownerGatewayConfig{}, "", [][]corev1.Secret{agentA, agentB}, nil)
 	var keys []string
 	for k := range got.Data {
 		if !slices.Contains(configFileKeys(got), k) {
@@ -49,8 +50,8 @@ func TestOwnerCredentialSecret_HoldsOnlyWhatTheOwnersAgentsAreGranted(t *testing
 // TEST_SCENARIO: revoking a grant takes the Connection's keys out of the owner's Secret on the next render, and its content hash changes, which is what makes the controller write it.
 func TestOwnerCredentialSecret_RevokedGrantLeaves(t *testing.T) {
 	gh := grantedConnection("owner-1", "platform-conn-gh", "gh", "api.github.com")
-	before, _ := buildOwnerGatewaySecret("owner-1", bootstrapTestCfg, ownerGatewayConfig{}, "", [][]corev1.Secret{{gh}}, nil)
-	after, _ := buildOwnerGatewaySecret("owner-1", bootstrapTestCfg, ownerGatewayConfig{}, "", [][]corev1.Secret{{}}, nil)
+	before := buildOwnerGatewaySecret("owner-1", bootstrapTestCfg, ownerGatewayConfig{}, "", [][]corev1.Secret{{gh}}, nil)
+	after := buildOwnerGatewaySecret("owner-1", bootstrapTestCfg, ownerGatewayConfig{}, "", [][]corev1.Secret{{}}, nil)
 	require.NotEmpty(t, credentialKeys(before))
 	assert.Empty(t, credentialKeys(after))
 	assert.NotEqual(t, before.Annotations[annOwnerCredentialsHash], after.Annotations[annOwnerCredentialsHash])
@@ -86,8 +87,24 @@ func TestOwnerLeafCertificate_NamesTheUnionOfHosts(t *testing.T) {
 		{Secrets: []corev1.Secret{gh}},
 	}, nil)
 	assert.Equal(t, []string{"api.github.com", "l7.example"}, cert.Spec.DNSNames)
-	_, isAgentLeaf := agentNameFromLeafSecret(corev1.Secret{Type: corev1.SecretTypeTLS, ObjectMeta: cert.ObjectMeta})
-	assert.False(t, isAgentLeaf, "the orphan leaf sweep must not take the owner's leaf for a missing agent's")
+
+	namespace := "test-agents"
+	issued := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        cert.Spec.SecretName,
+			Namespace:   namespace,
+			Labels:      cert.Spec.SecretTemplate.Labels,
+			Annotations: map[string]string{"cert-manager.io/certificate-name": cert.Name},
+		},
+		Type: corev1.SecretTypeTLS,
+	}
+	r, client := setupReconciler(t, nil, issued)
+	require.Equal(t, namespace, r.config.Namespace, "the fixture must sit in the namespace the sweep reads")
+
+	r.ReconcileOrphanLeafSecrets(context.Background())
+
+	_, err := client.CoreV1().Secrets(namespace).Get(context.Background(), issued.Name, metav1.GetOptions{})
+	assert.NoError(t, err, "the orphan leaf sweep must not take the owner's leaf for a missing agent's")
 }
 
 // TEST_SCENARIO: the Secret is written once per change of its content, so an unchanged render sends nothing, and a change of one key's bytes, which a rotation is, rewrites it.
@@ -105,7 +122,7 @@ func TestOwnerCredentialSecret_WrittenOnlyWhenItChanges(t *testing.T) {
 		return n
 	}
 	apply := func() error {
-		files, _ := buildOwnerGatewaySecret("owner-1", bootstrapTestCfg, ownerGatewayConfig{}, "", [][]corev1.Secret{{gh}}, nil)
+		files := buildOwnerGatewaySecret("owner-1", bootstrapTestCfg, ownerGatewayConfig{}, "", [][]corev1.Secret{{gh}}, nil)
 		return r.applyOwnerGatewayFiles(context.Background(), files)
 	}
 	require.NoError(t, apply())

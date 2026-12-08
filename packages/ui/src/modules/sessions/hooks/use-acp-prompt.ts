@@ -155,7 +155,12 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
         else if (block.type === "resource_link")
           userParts.push(fileChipOf(block));
       }
-      if (attachments?.length) for (const a of attachments) userParts.push(a);
+      for (const a of attachments ?? [])
+        userParts.push(
+          a.kind === "file"
+            ? { kind: "file", name: a.name, mimeType: a.mimeType, size: a.size }
+            : a,
+        );
       if (text) userParts.push({ kind: "text", text });
 
       const aId = crypto.randomUUID();
@@ -334,15 +339,11 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
           });
           if (live?.sessionId === intendedSessionId) {
             ({ connection, isOpen, sessionId } = live);
-          } else if (!conversationShown() || !mountedRef.current) {
-            aside = await engageAside(intendedSessionId);
-            ({ connection, isOpen, sessionId } = aside);
-          } else if (!live) {
+          } else if (!live && conversationShown() && mountedRef.current) {
             throw new Error("Failed to establish connection");
           } else {
-            throw new Error(
-              "Couldn't send — the conversation changed while the message was on its way.",
-            );
+            aside = await engageAside(intendedSessionId);
+            ({ connection, isOpen, sessionId } = aside);
           }
         } else {
           started = await beginSession();

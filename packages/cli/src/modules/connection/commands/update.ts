@@ -6,11 +6,15 @@ import type {
   ConnectionView,
   CredentialCheck,
 } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { BrowserOpener } from "../../auth/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import { parseTimeout } from "../../shared/parse-timeout.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { promptSecret } from "../../shared/prompt-secret.js";
 import {
   resolveConnectionRef,
@@ -18,7 +22,6 @@ import {
 } from "../domain/connection-ref.js";
 import { parentLabel, parentOf } from "../domain/github-parent.js";
 import { credentialCheckWarning } from "../domain/credential-check.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import { enterSecretOnPage, PAGE_SECRET_FIELDS } from "./secret-page.js";
 
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -45,12 +48,11 @@ interface UpdateOptions {
   timeout?: string;
 }
 
-export function buildUpdateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createConnectionService: (host: string) => ConnectionService;
-  browserOpener: BrowserOpener;
-}): Command {
+export function buildUpdateCommand(
+  deps: TrpcCommandDeps & {
+    browserOpener: BrowserOpener;
+  },
+): Command {
   return new Command("update")
     .description("Replace a connection's stored credential")
     .argument(
@@ -120,12 +122,20 @@ export function buildUpdateCommand(deps: {
         "  dam connection reauth <id-or-name>\n",
     )
     .action(async (ref: string, opts: UpdateOptions) => {
-      const timeoutSeconds = parseTimeout(opts.timeout);
+      const timeoutSeconds = parseTimeout(
+        opts.timeout,
+        DEFAULT_TIMEOUT_SECONDS,
+        { integer: true },
+      );
+      if (timeoutSeconds === null) {
+        process.stderr.write("error: --timeout must be a positive integer\n");
+        process.exit(EXIT_INVALID_INPUT);
+      }
       const host = await resolveActiveHost(deps, opts.server);
 
-      const svc = deps.createConnectionService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const listed = await svc.list();
+      const listed = await trpcCall(() => trpc.connections.list.query());
       exitOnServiceError(listed, host);
       const match = resolveConnectionRef(listed.value, ref);
       if (!match) {
@@ -161,20 +171,15 @@ export function buildUpdateCommand(deps: {
         PAGE_SECRET_FIELDS[match.authKind]
       ) {
         const entered = await enterSecretOnPage({
-          svc,
+          trpc,
           host,
           browserOpener: deps.browserOpener,
           input: { action: "update", connectionId: match.id },
           noBrowser: opts.browser === false,
           timeoutSeconds,
         });
-        if (entered.kind === "saved") {
-          emitUpdated(match, opts, entered.check);
-          process.exit(EXIT_SUCCESS);
-        }
-        process.stderr.write(
-          "note: this server has no secret-entry page; asking here instead\n",
-        );
+        emitUpdated(match, opts, entered.check);
+        process.exit(EXIT_SUCCESS);
       }
 
       const credential =
@@ -182,10 +187,14 @@ export function buildUpdateCommand(deps: {
           ? await collectKeyPair(match, opts)
           : await collectValue(match, SECRET_LABELS[match.authKind], opts);
 
-      const result = await svc.update(match.id, credential);
+      const result = await trpcCall(async () => {
+        await trpc.connections.update.mutate({ id: match.id, ...credential });
+      });
       exitOnServiceError(result, host);
 
-      const updated = await svc.getConnection(match.id);
+      const updated = await trpcCall(() =>
+        trpc.connections.get.query({ id: match.id }),
+      );
       emitUpdated(match, opts, updated.ok ? updated.value?.check : undefined);
       process.exit(EXIT_SUCCESS);
     });
@@ -216,14 +225,6 @@ function emitUpdated(
   if (warning && !opts.json) process.stderr.write(warning);
 }
 
-function parseTimeout(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_TIMEOUT_SECONDS;
-  const n = Number(raw);
-  if (Number.isInteger(n) && n > 0) return n;
-  process.stderr.write("error: --timeout must be a positive integer\n");
-  process.exit(EXIT_INVALID_INPUT);
-}
-
 async function collectValue(
   match: ConnectionView,
   label: string,
@@ -243,10 +244,7 @@ async function collectValue(
   );
   if (match.authKind === "github-app") {
     process.stderr.write(
-      "note: a PEM key can't be typed at the prompt — " +
-        (opts.prompt
-          ? "drop --prompt to paste it on a DAM web page instead\n"
-          : "this server has no page for it; pass the key with --value in your own terminal\n"),
+      "note: a PEM key can't be typed at the prompt — drop --prompt to paste it on a DAM web page instead\n",
     );
   }
   const entered = await promptSecret(`${label} for ${match.name}`);

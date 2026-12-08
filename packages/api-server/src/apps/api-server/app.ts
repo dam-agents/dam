@@ -18,11 +18,8 @@ import { createAgentTrpcProxy } from "./agent-proxies/trpc-proxy.js";
 import { createEditorRuntimeAccess } from "./agent-proxies/editor-runtime-access.js";
 import { createEditorSockets } from "./agent-proxies/editor-sockets.js";
 import { composeEditorStanding } from "../../modules/agents/index.js";
-import {
-  createAgentTransfer,
-  createSatelliteFileRoutes,
-} from "../../modules/satellites/index.js";
 import { editorEmailOf, type UserIdentity } from "api-server-api";
+import { createFileUploadProxy } from "./agent-proxies/file-upload-proxy.js";
 import { createImportProxy } from "./agent-proxies/import-proxy.js";
 import { createSshRelay } from "./agent-proxies/ssh-relay.js";
 import {
@@ -37,6 +34,7 @@ import {
   selfAuthenticated,
 } from "./agent-proxies/upgrade.js";
 import type { ApiServerDeps, ApiVariables } from "./deps.js";
+import { getLogger } from "../../core/logger.js";
 import { mountRoutes } from "./routes/index.js";
 import { createUiRoutes } from "./routes/ui.js";
 import { createApiContextFactory } from "./trpc/context.js";
@@ -65,6 +63,7 @@ const PUBLIC_PATHS = [
   "/api/oauth/callback",
   "/api/oauth/client-metadata.json",
   "/api/slack/oauth/callback",
+  "/api/slack/oauth/link/confirm",
   "/api/slack/install/callback",
   "/api/telegram/oauth/callback",
   "/api/terms",
@@ -121,17 +120,19 @@ export function startApiServerApp(deps: ApiServerDeps) {
     ),
   );
   mountRoutes(app, deps);
-  app.route(
-    "/",
-    createSatelliteFileRoutes({
-      repo: deps.satellitesBoot.repo,
-      transferFor: (agentId) => createAgentTransfer(agentId, config.namespace),
-    }),
-  );
   app.route("/api/trpc", createTrpcHttpRoutes({ composeApiContext }));
   app.all(
     "/api/agents/:id/trpc/*",
     createAgentTrpcProxy({
+      namespace: config.namespace,
+      verifyOwner,
+      editorRuntime,
+      ensureReady,
+    }),
+  );
+  app.put(
+    "/api/agents/:id/files/upload",
+    createFileUploadProxy({
       namespace: config.namespace,
       verifyOwner,
       editorRuntime,
@@ -167,6 +168,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
       process.stderr.write(
         `api-server listening on http://localhost:${config.port}\n`,
       );
+      deps.meshSelfcheck.start();
     },
   );
 
@@ -185,6 +187,8 @@ export function startApiServerApp(deps: ApiServerDeps) {
     editorSockets,
     isTermsAccepted: deps.isTermsAccepted,
     surfaceAttribution: deps.surfaceAttribution,
+    ownerMayAct: async (sub) =>
+      (await deps.apiKeysModule.verifyOwnerActive(sub)) !== "inactive",
   });
   const acpRelay = createAcpRelay(
     config.namespace,
@@ -252,7 +256,13 @@ export function startApiServerApp(deps: ApiServerDeps) {
   });
   server.on("upgrade", (req, socket, head) => {
     if (deps.environmentGate.handleUpgrade(req, socket as Duplex, head)) return;
-    void pathUpgrades(req, socket as Duplex, head);
+    void pathUpgrades(req, socket as Duplex, head).catch((err: unknown) => {
+      getLogger().error(
+        { path: req.url?.split("?")[0], error: (err as Error).message },
+        "upgrade.unhandled",
+      );
+      socket.destroy();
+    });
   });
 
   return {

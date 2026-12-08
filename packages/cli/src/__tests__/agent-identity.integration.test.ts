@@ -1,39 +1,30 @@
-// TEST_OVERVIEW: An agent driving DAM changes from the CLI what the web app's avatar picker and name field change. `dam agent update --name` renames through agents.update with the server's name rules. `--avatar` takes a character the user unlocked, or one emoji when the custom avatars feature is on; `--avatar-file` uploads the image through POST /api/avatars, as the picker does, and stores the server's answer; `--avatar-default` sends null, so the agent shows its default character again. `dam agent create` takes the same flags, `dam agent get` shows the avatar, and `dam agent avatars` lists the characters, which are unlocked, and whether custom avatars are on.
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+// TEST_OVERVIEW: An agent driving DAM changes from the CLI what the web app's avatar picker and name field change. `dam agent update --name` renames through agents.update with the server's name rules. `--avatar` takes a character the user unlocked, and an emoji or an image is refused now that custom avatars are gone; `--avatar-default` sends null, so the agent shows its default character again. `dam agent create` takes the same flags, `dam agent get` shows the avatar, and `dam agent avatars` lists the characters and which are unlocked.
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { TRPCError } from "@trpc/server";
-import { appRouter } from "api-server-api/router";
-import {
-  ALL_SCOPES,
-  type Agent,
-  type AgentCreateInput,
-  type AgentUpdateInput,
-  type ApiContext,
-} from "api-server-api";
+import type { Agent, AgentCreateInput, AgentUpdateInput } from "api-server-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type FakeApiServer,
+  makeAgent,
+  startFakeApiServer,
+} from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
 
 const AGENT_ID = "agent-0000000000000001";
-const IMAGE_ID = "a".repeat(64);
 
 describe("dam agent identity: name and avatar (integration)", () => {
   let home: string;
-  let server: Server;
+  let fixture: FakeApiServer | undefined;
   let host: string;
   let stored: { name: string; avatar?: string };
   let updates: AgentUpdateInput[];
   let creates: AgentCreateInput[];
-  let uploads: { contentType: string | undefined; bytes: number }[];
-  let uploadAnswer: { status: number; body: object };
   let unlocked: string[];
-  let customAvatars: boolean;
 
   function agent(): Agent {
-    return {
+    return makeAgent({
       id: AGENT_ID,
       name: stored.name,
       templateId: "default",
@@ -42,17 +33,7 @@ describe("dam agent identity: name and avatar (integration)", () => {
         image: "",
         ...(stored.avatar && { avatar: stored.avatar }),
       },
-      state: "running",
-      effectiveHibernationTimeoutMin: 60,
-      features: { liveUpdates: true },
-      stopRequested: false,
-      overBudget: false,
-      podRestarts: 0,
-      contributionFailures: [],
-      unsupportedContributionKinds: [],
-      workspaceFailures: [],
-      channels: [],
-    };
+    });
   }
 
   beforeEach(async () => {
@@ -60,17 +41,10 @@ describe("dam agent identity: name and avatar (integration)", () => {
     stored = { name: "demo" };
     updates = [];
     creates = [];
-    uploads = [];
-    uploadAnswer = { status: 200, body: { avatar: `image:${IMAGE_ID}` } };
     unlocked = ["lens", "compass"];
-    customAvatars = false;
 
-    const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
-      actOnAgent: async () => ({ ok: true, ctx: apiContext }),
-      terms: { isAccepted: async () => true },
-      invocationsQuery: { listTargets: async () => [] },
-      agents: ownedAgents({
+    fixture = await startFakeApiServer({
+      agents: {
         get: async () => agent(),
         list: async () => [agent()],
         create: async (input: AgentCreateInput) => {
@@ -93,98 +67,62 @@ describe("dam agent identity: name and avatar (integration)", () => {
           else if (input.avatar !== undefined) stored.avatar = input.avatar;
           return agent();
         },
-      }),
-      templates: {
-        list: async () => [
-          { id: "default", name: "Default", spec: { image: "agent:latest" } },
-        ],
       },
-      gettingStarted: {
-        progress: async () => ({
-          dismissed: false,
-          unlocks: unlocked.map((character) => ({
-            task: "create-agent",
-            character,
-            unlockedAt: new Date(0).toISOString(),
-            seen: true,
-            fresh: false,
-          })),
-        }),
-      },
-      features: {
-        flags: async () => ({ "custom-avatars": customAvatars }),
-      },
-      connections: {
-        listAndReconcileConnections: async () => [],
-        getAgentConnections: async (agentId: string) => ({
-          agentId,
-          connections: [],
-        }),
-      },
-      harnessConfig: {
-        status: async () => ({
-          supported: true,
-          catalog: null,
-          sessionModel: true,
-          modelRouter: true,
-          followsDefaults: true,
-          defaultHarness: "claude-code",
-          harnesses: [
-            { name: "claude-code", harnessConfig: true, sessionModel: true },
+      ctx: {
+        templates: {
+          list: async () => [
+            { id: "default", name: "Default", spec: { image: "agent:latest" } },
           ],
-        }),
-        sessionDefaults: async () => ({
-          chat: null,
-          channel: null,
-          scheduled: null,
-        }),
+        },
+        gettingStarted: {
+          progress: async () => ({
+            dismissed: false,
+            unlocks: unlocked.map((character) => ({
+              task: "create-agent",
+              character,
+              unlockedAt: new Date(0).toISOString(),
+              seen: true,
+              fresh: false,
+            })),
+          }),
+        },
+        connections: {
+          listAndReconcileConnections: async () => [],
+          getAgentConnections: async (agentId: string) => ({
+            agentId,
+            connections: [],
+          }),
+        },
+        harnessConfig: {
+          status: async () => ({
+            supported: true,
+            catalog: null,
+            sessionModel: true,
+            modelRouter: true,
+            followsDefaults: true,
+            defaultHarness: "claude-code",
+            harnesses: [
+              { name: "claude-code", harnessConfig: true, sessionModel: true },
+            ],
+          }),
+          sessionDefaults: async () => ({
+            chat: null,
+            channel: null,
+            scheduled: null,
+          }),
+        },
       },
-    } as unknown as ApiContext;
-
-    server = createServer(async (req, res) => {
-      if (req.url === "/api/version") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ serverVersion: "0.0.1", minClientVersion: "0.0.0" }),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c as Buffer);
-      const body = Buffer.concat(chunks);
-      if (req.url === "/api/avatars" && req.method === "POST") {
-        uploads.push({
-          contentType: req.headers["content-type"],
-          bytes: body.length,
-        });
-        res.writeHead(uploadAnswer.status, {
-          "Content-Type": "application/json",
-        });
-        res.end(JSON.stringify(uploadAnswer.body));
-        return;
-      }
-      const response = await fetchRequestHandler({
-        endpoint: "/api/trpc",
-        req: new Request(`http://localhost${req.url}`, {
-          method: req.method!,
-          headers: { "content-type": "application/json" },
-          body: body.length > 0 ? body : undefined,
-        }),
-        router: appRouter,
-        createContext: () => apiContext,
-      });
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    host = `http://127.0.0.1:${address.port}`;
+    host = fixture.url;
   });
 
   afterEach(async () => {
-    await new Promise<void>((done) => server.close(() => done()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   function dam(...args: string[]) {
@@ -231,79 +169,17 @@ describe("dam agent identity: name and avatar (integration)", () => {
   });
 
   /**
-   * TEST_SCENARIO: an emoji is a custom avatar; it needs the feature on, is
-   * accepted bare, and is stored as `emoji:<emoji>`. A value that is neither
-   * a character nor one emoji is invalid input.
+   * TEST_SCENARIO: only the built-in characters are avatars now, so the
+   * command refuses an emoji and any other value before it changes anything,
+   * and names the characters it takes.
    */
-  it("agent update --avatar takes one emoji when custom avatars are on", async () => {
-    const off = await dam("agent", "update", AGENT_ID, "--avatar", "🦊");
-    expect(off.exitCode).toBe(2);
-    expect(off.stderr).toContain("needs the custom avatars feature");
-
-    customAvatars = true;
-    const on = await dam("agent", "update", AGENT_ID, "--avatar", "🦊");
-    expect(on.exitCode, on.stderr).toBe(0);
-    expect(updates).toEqual([{ id: AGENT_ID, avatar: "emoji:🦊" }]);
-
-    const bad = await dam("agent", "update", AGENT_ID, "--avatar", "dragon");
-    expect(bad.exitCode).toBe(2);
-    expect(bad.stderr).toContain("unknown avatar `dragon`");
-    expect(updates).toHaveLength(1);
-  });
-
-  /**
-   * TEST_SCENARIO: an image goes through the same endpoint as the web app's
-   * upload, as the file's bytes with its type, and the agent gets the
-   * `image:<id>` the server answers.
-   */
-  it("agent update --avatar-file uploads the image and sets it", async () => {
-    customAvatars = true;
-    const file = join(home, "logo.png");
-    await writeFile(file, Buffer.alloc(1234));
-    const r = await dam(
-      "agent",
-      "update",
-      AGENT_ID,
-      "--avatar-file",
-      file,
-      "--json",
-    );
-    expect(r.exitCode, r.stderr).toBe(0);
-    expect(uploads).toEqual([{ contentType: "image/png", bytes: 1234 }]);
-    expect(updates).toEqual([{ id: AGENT_ID, avatar: `image:${IMAGE_ID}` }]);
-    expect(JSON.parse(r.stdout)).toMatchObject({
-      harnesses: ["claude-code"],
-      agent: { id: AGENT_ID, avatar: `image:${IMAGE_ID}` },
-    });
-  });
-
-  /**
-   * TEST_SCENARIO: the server owns the image rules; its refusal, such as a
-   * file over 2 MB, reaches the user word for word and changes nothing.
-   */
-  it("agent update --avatar-file prints the server's refusal", async () => {
-    customAvatars = true;
-    uploadAnswer = {
-      status: 413,
-      body: { error: "image is larger than 2 MB" },
-    };
-    const file = join(home, "big.jpg");
-    await writeFile(file, Buffer.alloc(10));
-    const r = await dam("agent", "update", AGENT_ID, "--avatar-file", file);
-    expect(r.exitCode).toBe(2);
-    expect(r.stderr).toContain("image is larger than 2 MB");
-    expect(uploads[0]?.contentType).toBe("image/jpeg");
+  it("agent update --avatar refuses anything but a character", async () => {
+    for (const bad of ["🦊", "emoji:🦊", `image:${"a".repeat(64)}`, "dragon"]) {
+      const r = await dam("agent", "update", AGENT_ID, "--avatar", bad);
+      expect(r.exitCode, r.stderr).toBe(2);
+      expect(r.stderr).toContain("unknown avatar");
+    }
     expect(updates).toEqual([]);
-
-    const missing = await dam(
-      "agent",
-      "update",
-      AGENT_ID,
-      "--avatar-file",
-      join(home, "nope.png"),
-    );
-    expect(missing.exitCode).toBe(2);
-    expect(missing.stderr).toContain("cannot read");
   });
 
   /**
@@ -349,7 +225,7 @@ describe("dam agent identity: name and avatar (integration)", () => {
       "--avatar-default",
     );
     expect(r.exitCode).toBe(2);
-    expect(r.stderr).toContain("pass one of --avatar, --avatar-file");
+    expect(r.stderr).toContain("pass one of --avatar and --avatar-default");
     expect(updates).toEqual([]);
   });
 
@@ -368,14 +244,14 @@ describe("dam agent identity: name and avatar (integration)", () => {
     expect(none.exitCode, none.stderr).toBe(0);
     expect(none.stdout).toMatch(/^AVATAR:\s+<default>$/m);
 
-    stored.avatar = "emoji:🦊";
+    stored.avatar = "compass";
     const set = await dam("agent", "get", AGENT_ID);
-    expect(set.stdout).toMatch(/^AVATAR:\s+emoji:🦊$/m);
+    expect(set.stdout).toMatch(/^AVATAR:\s+compass$/m);
   });
 
   /**
    * TEST_SCENARIO: before it picks an avatar, an agent checks which
-   * characters it may pass and whether an emoji or an image is allowed.
+   * characters it may pass.
    */
   it("agent avatars lists the characters and what is unlocked", async () => {
     const r = await dam("agent", "avatars");
@@ -383,16 +259,11 @@ describe("dam agent identity: name and avatar (integration)", () => {
     expect(r.stdout).toMatch(/^CHARACTER\s+UNLOCKED$/m);
     expect(r.stdout).toMatch(/^compass\s+yes$/m);
     expect(r.stdout).toMatch(/^spark\s+no$/m);
-    expect(r.stdout).toContain(
-      "Custom avatars (an emoji or an uploaded image): off",
-    );
 
     const json = await dam("agent", "avatars", "--json");
     const parsed = JSON.parse(json.stdout) as {
       characters: { name: string; unlocked: boolean }[];
-      custom: boolean;
     };
-    expect(parsed.custom).toBe(false);
     expect(parsed.characters).toHaveLength(8);
     expect(parsed.characters).toContainEqual({ name: "lens", unlocked: true });
   });

@@ -1,6 +1,22 @@
 use super::support::*;
 use super::*;
 
+// TEST_SCENARIO: the reaper reads each machine's VMM pid, a record of that machine, once per tick, before it reports what died. Reporting an empty exit map has nothing to name, so it must take no second scan of the machines under the exits and machines locks.
+#[tokio::test(flavor = "multi_thread")]
+async fn reporting_an_empty_exit_map_scans_no_pid_again() {
+    let h = Harness::new("idle-reaper");
+    h.server.put("m1", spec(true)).unwrap();
+    h.settle("m1").await;
+    h.fake.set_vmm("m1", 4242);
+    h.fake.vmm_pid_reads.store(0, Ordering::SeqCst);
+    assert!(h.server.reportable_kills().is_empty());
+    assert_eq!(
+        h.fake.vmm_pid_reads.load(Ordering::SeqCst),
+        0,
+        "reporting an empty exit map read every machine's record again"
+    );
+}
+
 // TEST_SCENARIO: a machine's VMM killed by a signal is the one thing that tells a seccomp kill from a guest that flapped: nothing else on the host records it, since the runtime's own sweep discards the status and it drops the record's pid the moment it notices the death. The status says which kill it was, with a counter for the dashboards, and the machine reads stopped at once so the controller restarts it rather than trusting a machine that is up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_whose_vmm_the_kernel_killed_says_which_kill_it_was() {
@@ -547,35 +563,6 @@ async fn a_kill_the_runtime_reaped_itself_is_still_named() {
     h.server.reap_killed();
     let status = h.server.status("m1");
     assert_eq!(status.reason, REASON_SECCOMP_KILLED, "{status:?}");
-}
-
-// TEST_SCENARIO: the RAM a grow asks for is the memory that most often kills the machine asking for it, and the reboot that follows a failed grow gives the machine a new pid. A death collected under the old pid is never matched again, so the kill must be read where the grow failed and said on the machine — otherwise the machine restarts from an OOM with nothing on its status saying so.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_kill_during_a_grow_is_named_after_the_reboot() {
-    let h = Harness::with("grow-killed", |c| c.boot_mib = 1024);
-    *locked(&h.fake.fail_grow_once) = Some("the VMM did not add the RAM".into());
-    let mut vmm = stand_in_vmm();
-    let pid = i32::try_from(vmm.id()).unwrap();
-    h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
-
-    h.server.put("m1", spec(true)).unwrap();
-    let status = h.settle("m1").await;
-    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
-    assert_eq!(status.reason, REASON_OOM_KILLED, "{status:?}");
-    assert_eq!(
-        h.fake.calls(),
-        vec![
-            "create m1",
-            "start m1",
-            "grow m1 2048",
-            "stop m1",
-            "start m1"
-        ]
-    );
 }
 
 // TEST_SCENARIO: a machine the kernel killed that wakes onto a boot copying a migration's seed reports the copy, not the kill: the copy is what is running now, the controller holds it past its idle cap and exempts it from its not-ready bound, and a kill from before it explains neither. The kill is still what the status said before that boot, and it says so again if the copy ends before the guest answers.

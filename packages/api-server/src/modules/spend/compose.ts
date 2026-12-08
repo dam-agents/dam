@@ -5,19 +5,26 @@ import { exhaustMap, timer, type Subscription } from "rxjs";
 import { CALL_ROWS_RETENTION_DAYS, type SpendService } from "api-server-api";
 import { formatError } from "../../core/format-error.js";
 import { getLogger } from "../../core/logger.js";
-import { LISTED_PROVIDERS, type PriceBook } from "./domain/prices.js";
+import {
+  deployPricedProviders,
+  LISTED_PROVIDERS,
+  type PriceBook,
+} from "./domain/prices.js";
 import { loadAnthropicPriceTable } from "./infrastructure/anthropic-price-table.js";
 import { createRedisCallStates } from "./infrastructure/call-states.js";
 import { createRedisDayCounters } from "./infrastructure/day-counters.js";
 import {
+  dollarsToMicros,
   operatorPrices,
   type OperatorPriceInput,
 } from "./infrastructure/operator-prices.js";
+import { PLATFORM_SEARCH_CONNECTION } from "./domain/ledger.js";
 import { createLastKnownNames } from "./infrastructure/last-known-names.js";
 import { createOtelPriceMetrics } from "./infrastructure/price-metrics.js";
 import {
   createModelInfoPriceFetch,
   hasPriceListing,
+  type PriceFetchImpl,
 } from "./infrastructure/model-info-prices.js";
 import { createProviderPriceStore } from "./infrastructure/provider-prices.js";
 import { createLivePriceBook } from "./infrastructure/price-book.js";
@@ -56,7 +63,6 @@ import {
   type AgentPayers,
   type ConnectionNames,
   type InvocationTasks,
-  type OwnedAgentAges,
   type SessionCategories,
   type SpendQuestionCloser,
 } from "./services/spend-service.js";
@@ -87,6 +93,7 @@ export interface SpendSystem {
   prices: PriceReader;
   readAllPrices(): Promise<void>;
   readPricesIfEmpty(): Promise<void>;
+  repriceDeployPriced(): Promise<void>;
   readPricesSaga: Subscription;
   priceBookReload: Subscription;
   openCalls(agentId: string): Promise<number>;
@@ -104,11 +111,15 @@ export interface SpendSystem {
   ceilingsForOperator: SpendCeilingsForOperator;
 }
 
+const PLATFORM_SEARCH_NAME = "Web search";
+
 export function composeSpendSystem(deps: {
   db: Db;
   redis: Redis;
   meter: Meter;
   priceOverrides: readonly OperatorPriceInput[];
+  /* UNIT_BOUNDARY_DESCRIPTION: the install's price of one platform search, in dollars. */
+  platformSearchDollars: number;
   owners: AgentOwners;
   payers: AgentPayers;
   questions: SpendQuestions & SpendQuestionCloser;
@@ -119,11 +130,10 @@ export function composeSpendSystem(deps: {
   connectionNames: ConnectionNames;
   agentNames: AgentNames;
   invocationTasks: InvocationTasks;
-  ownedAgents: OwnedAgentAges;
   sessions: SessionOwnership & SessionCategories;
   subAgents: SpawnedSubAgents;
-  telemetryStoreOn: boolean;
   pricedConnections: PricedConnections;
+  fetchImpl: PriceFetchImpl;
 }): SpendSystem {
   const ledger = createSpendLedger(deps.db);
   const counters = createRedisDayCounters(deps.redis);
@@ -158,7 +168,7 @@ export function composeSpendSystem(deps: {
   });
   const prices = createPriceReader({
     connections: deps.pricedConnections,
-    fetch: createModelInfoPriceFetch(),
+    fetch: createModelInfoPriceFetch({ fetchImpl: deps.fetchImpl }),
     store: priceStore,
     operatorPrices: fixed.operatorPrices,
     metrics,
@@ -179,6 +189,7 @@ export function composeSpendSystem(deps: {
     sessions: deps.sessions,
     metrics,
     prices,
+    platformSearchMicros: dollarsToMicros(deps.platformSearchDollars),
   });
   return {
     ingest,
@@ -189,6 +200,12 @@ export function composeSpendSystem(deps: {
     async readPricesIfEmpty() {
       for (const provider of LISTED_PROVIDERS)
         await prices.readAllIfEmpty(provider);
+    },
+    async repriceDeployPriced() {
+      for (const provider of deployPricedProviders(priceBook.current())) {
+        await repricer.repriceAwaiting(provider);
+        await repricer.repriceGuesses(provider);
+      }
     },
     readPricesSaga: startReadPricesOnConnectionSaga({
       reader: prices,
@@ -258,15 +275,16 @@ export function composeSpendSystem(deps: {
         sessions: deps.sessions,
         subAgents: deps.subAgents,
         meteringStart,
-        connectionNames: () => deps.connectionNames.namesOf(owner.ownerSub),
+        connectionNames: async () =>
+          new Map([
+            ...(await deps.connectionNames.namesOf(owner.ownerSub)),
+            [PLATFORM_SEARCH_CONNECTION, PLATFORM_SEARCH_NAME],
+          ]),
         liveAgentNames: () => deps.agentNames.namesOf(owner.ownerSub),
         lastKnownNames: (agentIds) =>
           lastKnownNames.namesOf(owner.ownerSub, agentIds),
         invocationTasks: (agentIds) =>
           deps.invocationTasks.tasksOf(owner.ownerSub, agentIds),
-        ownedAgentCreatedBefore: (at) =>
-          deps.ownedAgents.anyCreatedBefore(owner.ownerSub, at),
-        telemetryStoreOn: deps.telemetryStoreOn,
         ...owner,
       }),
     ceilingsForOperator: createSpendCeilingsAdmin({
@@ -275,15 +293,4 @@ export function composeSpendSystem(deps: {
       defaultMicros: deps.defaultCeilingMicros,
     }),
   };
-}
-
-export function createSpendLimitsCleanupHook(
-  db: Db,
-): (agentId: string) => Promise<void> {
-  const limits = createSpendLimits(db);
-  return (agentId) => limits.deleteForAgent(agentId);
-}
-
-export function listSpendLimitAgentIds(db: Db): Promise<string[]> {
-  return createSpendLimits(db).listAgentIds();
 }

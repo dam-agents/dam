@@ -37,61 +37,15 @@ function newestTail(
     : { frames: history.frames.slice(start), truncated: true };
 }
 
-const HARNESS_LISTING_TTL_MS = 30_000;
-// UNIT_BOUNDARY_DESCRIPTION: how long a list read waits for a harness listing still being read. The first read after a boot starts the harness cold, which takes seconds; past this the read answers from the platform's own session records and the last listing, and announces a change once the harness answers.
-const HARNESS_LISTING_GRACE_MS = 300;
-
-const HARNESS_ONLY_META: PlatformSessionMeta = { mode: "terminal" };
 const MAX_HARNESS_PAGES = 200;
 
 interface HarnessListPage {
-  sessions?: (ListedHarnessSession & {
-    _meta?: { platform?: { autoTitle?: string | null } };
-  })[];
+  sessions?: ListedHarnessSession[];
   nextCursor?: string | null;
-}
-
-async function readHarnessListing(
-  caller: InProcessCaller,
-  log: (msg: string) => void,
-): Promise<ListedHarnessSession[]> {
-  await caller.request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: { fs: {} },
-    clientInfo: { name: "platform-sessions", version: "1.0.0" },
-  });
-  const byId = new Map<string, ListedHarnessSession>();
-  let cursor: string | undefined;
-  for (let page = 0; ; page++) {
-    if (page === MAX_HARNESS_PAGES) {
-      log(
-        `session list: stopped after ${MAX_HARNESS_PAGES} harness pages with ${byId.size} sessions; older ones are not listed`,
-      );
-      break;
-    }
-    const result = await caller.request<HarnessListPage>("session/list", {
-      cwd: ".",
-      ...(cursor !== undefined && { cursor }),
-    });
-    for (const { sessionId, title, updatedAt, _meta } of result.sessions ??
-      []) {
-      const autoTitle = _meta?.platform?.autoTitle;
-      if (!byId.has(sessionId))
-        byId.set(sessionId, {
-          sessionId,
-          title: (autoTitle !== undefined ? autoTitle : title) ?? null,
-          updatedAt: updatedAt ?? null,
-        });
-    }
-    cursor = result.nextCursor ?? undefined;
-    if (cursor === undefined) break;
-  }
-  return [...byId.values()];
 }
 
 export interface RuntimeSessionsService extends SessionsService {
   adoptHarnessTitle(sessionId: string): Promise<void>;
-  adoptHarnessTitles(): Promise<void>;
 }
 
 async function readHarnessPages(
@@ -126,79 +80,14 @@ export function createSessionsService(deps: {
   sessionMetadata: SessionMetadataStore;
   isRunning: (sessionId: string) => boolean;
   changes: SessionChanges;
-  sessionFrames: (sessionId: string) => SessionHistory;
+  sessionFrames: (sessionId: string) => SessionHistory & { partial?: boolean };
   delegations: DelegationFramesStore;
   historyProvider?: HistoryProvider;
   terminalSessionPins?: () => PlatformSessionOf;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
   log: (msg: string) => void;
-  now?: () => number;
 }): RuntimeSessionsService {
-  const now = deps.now ?? Date.now;
   const adopting = new Set<string>();
-  let listing:
-    | {
-        readAt: number;
-        sessions: Promise<ListedHarnessSession[]>;
-        announced: boolean;
-      }
-    | undefined;
-  let lastListed: ListedHarnessSession[] = [];
-  deps.changes.watch(() => {
-    listing = undefined;
-  });
-
-  function harnessListing() {
-    if (listing && now() - listing.readAt < HARNESS_LISTING_TTL_MS)
-      return listing;
-    const caller = deps.openCaller();
-    const entry = {
-      readAt: now(),
-      sessions: readHarnessListing(caller, deps.log).finally(() =>
-        caller.close(),
-      ),
-      announced: false,
-    };
-    entry.sessions.then(
-      (sessions) => {
-        lastListed = sessions;
-      },
-      () => {
-        if (listing === entry) listing = undefined;
-      },
-    );
-    listing = entry;
-    return entry;
-  }
-
-  async function listedWithinGrace(): Promise<{
-    listed: ListedHarnessSession[];
-    complete: boolean;
-  }> {
-    const entry = harnessListing();
-    const late = Symbol("late");
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const result = await Promise.race([
-      entry.sessions,
-      new Promise<typeof late>((resolve) => {
-        timer = setTimeout(() => resolve(late), HARNESS_LISTING_GRACE_MS);
-      }),
-    ]).finally(() => clearTimeout(timer));
-    if (result !== late) return { listed: result, complete: true };
-    if (!entry.announced) {
-      entry.announced = true;
-      entry.sessions.then(
-        () => deps.changes.announce(),
-        (error: unknown) => {
-          deps.log(
-            `session list: the harness listing failed after the list was answered without it: ${error instanceof Error ? error.message : String(error)}`,
-          );
-          deps.changes.announce();
-        },
-      );
-    }
-    return { listed: lastListed, complete: false };
-  }
 
   function withRepositories(page: SessionPage): SessionPage {
     const repositoriesOf = deps.sessionRepositories;
@@ -215,32 +104,55 @@ export function createSessionsService(deps: {
   return {
     async list(query?: SessionListQuery): Promise<SessionPage> {
       const platformSessionOf = deps.terminalSessionPins?.();
-      const { listed, complete } = await listedWithinGrace();
-      const composed = composeSessionList(listed, deps.sessionMetadata.all(), {
+      const composed = composeSessionList([], deps.sessionMetadata.all(), {
         isTombstoned: (sessionId) =>
           deps.sessionMetadata.isTombstoned(sessionId),
         isRunning: deps.isRunning,
         platformSessionOf,
       });
-      const paged = withRepositories(pageSessions(composed, query));
-      return complete ? paged : { ...paged, incomplete: true };
+      return withRepositories(pageSessions(composed, query));
     },
 
     /**
      * UNIT_BOUNDARY_DESCRIPTION: a session's replay read as data rather than
      * over the chat protocol, for a caller that wants to keep the conversation
      * rather than show it. The live transcript answers while the session is
-     * loaded; otherwise the harness image's own history provider does, which is
-     * the same source a cold re-attach replays from. Neither having anything is
-     * an empty answer, not a failure: a harness that declares no provider, or a
-     * session that produced nothing, has nothing to keep.
+     * loaded and holds what is asked for; otherwise the Session's Replay Log
+     * does, then the harness image's own history provider. A read of a tail,
+     * the chat's preview, never reads a whole history: without a Replay Log it
+     * answers what memory holds, since the load the chat runs beside it reads
+     * that history once anyway. Neither having anything is an empty answer, not
+     * a failure: a harness that declares no provider, or a session that
+     * produced nothing, has nothing to keep.
      */
     async history(sessionId, opts): Promise<SessionHistory> {
       const live = deps.sessionFrames(sessionId);
-      if (live.frames.length > 0) return newestTail(live, opts?.tail);
+      const enough =
+        !live.partial ||
+        (opts?.tail !== undefined && live.frames.length >= opts.tail);
+      if (live.frames.length > 0 && enough)
+        return newestTail(
+          { frames: live.frames, truncated: live.truncated },
+          opts?.tail,
+        );
+      const tail = opts?.tail;
+      const window =
+        tail === undefined
+          ? null
+          : await deps.historyProvider?.window?.(sessionId, { frames: tail });
+      if (window)
+        return newestTail(
+          { frames: window.lines, truncated: window.older !== null },
+          tail,
+        );
+      if (tail !== undefined)
+        return live.frames.length > 0
+          ? newestTail({ frames: live.frames, truncated: true }, tail)
+          : EMPTY_HISTORY;
       const stored = await deps.historyProvider?.fetch(sessionId);
-      return stored
-        ? newestTail({ frames: stored, truncated: false }, opts?.tail)
+      if (stored) return newestTail({ frames: stored, truncated: false }, tail);
+      return live.frames.length > 0
+        ? newestTail({ frames: live.frames, truncated: true }, tail)
         : EMPTY_HISTORY;
     },
 
@@ -293,77 +205,6 @@ export function createSessionsService(deps: {
       }
     },
 
-    /**
-     * UNIT_BOUNDARY_DESCRIPTION: a Session made by a runtime before the Model
-     * Router keeps no title on the platform, and an older runtime wrote
-     * neither `title` nor `customTitle`, so the list shows it untitled after
-     * the upgrade. At boot the runtime asks each harness once for its own
-     * listing and keeps the title it gives, skipping Sessions that already
-     * have one. The ceiling: the scan runs at every boot while any untitled
-     * entry remains — one the harness no longer lists never clears — and it
-     * starts that harness once per boot.
-     */
-    async adoptHarnessTitles() {
-      const untitled = new Map<string, Set<string>>();
-      for (const [sessionId, entry] of Object.entries(
-        deps.sessionMetadata.all(),
-      )) {
-        if (
-          entry.meta.title ||
-          entry.meta.customTitle ||
-          deps.sessionMetadata.isTombstoned(sessionId)
-        )
-          continue;
-        const harness = entry.meta.harness ?? deps.defaultHarness;
-        if (harness === undefined) continue;
-        const ids = untitled.get(harness) ?? new Set<string>();
-        ids.add(sessionId);
-        untitled.set(harness, ids);
-      }
-      if (untitled.size === 0) return;
-      let caller: InProcessCaller | undefined;
-      try {
-        caller = deps.openCaller();
-        await caller.request("initialize", {
-          protocolVersion: 1,
-          clientCapabilities: { fs: {} },
-          clientInfo: { name: "platform-sessions", version: "1.0.0" },
-        });
-        let kept = false;
-        for (const [harness, ids] of untitled) {
-          try {
-            await readHarnessPages(caller, harness, (sessions) => {
-              for (const { sessionId, title } of sessions) {
-                if (!ids.delete(sessionId)) continue;
-                const fresh = deps.sessionMetadata.get(sessionId);
-                if (!fresh || fresh.meta.title || fresh.meta.customTitle)
-                  continue;
-                const line = firstLine(title);
-                if (!line) continue;
-                deps.sessionMetadata.set(sessionId, {
-                  ...fresh.meta,
-                  title: line,
-                });
-                kept = true;
-              }
-              return ids.size > 0;
-            });
-          } catch (error) {
-            deps.log(
-              `session titles: the ${harness} listing could not be read: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-        if (kept) deps.changes.announce();
-      } catch (error) {
-        deps.log(
-          `session titles: the harness listings could not be read: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      } finally {
-        caller?.close();
-      }
-    },
-
     async setTitle(input) {
       const sessionId =
         "ref" in input
@@ -375,15 +216,8 @@ export function createSessionsService(deps: {
       )
         return false;
       const entry = deps.sessionMetadata.get(sessionId);
-      if (
-        !entry &&
-        !(await harnessListing().sessions).some(
-          (s) => s.sessionId === sessionId,
-        )
-      )
-        return false;
-      const { customTitle: _previous, ...meta } =
-        entry?.meta ?? HARNESS_ONLY_META;
+      if (!entry) return false;
+      const { customTitle: _previous, ...meta } = entry.meta;
       deps.sessionMetadata.set(
         sessionId,
         input.title === null ? meta : { ...meta, customTitle: input.title },

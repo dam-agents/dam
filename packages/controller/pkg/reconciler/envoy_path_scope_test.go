@@ -15,37 +15,6 @@ func googleWorkspaceChain() envoyHostChain {
 	)
 }
 
-func TestChainScopes_DisjointPathScopesDoNotContestOneHeader(t *testing.T) {
-	c := googleWorkspaceChain()
-
-	assert.False(t, c.ContestedAt("/gmail/"),
-		"Gmail and Calendar never apply to the same request, so neither shadows the other")
-	assert.False(t, c.ContestedAt("/calendar/"))
-}
-
-func TestChainScopes_SamePathScopeFromTwoConnectionsContests(t *testing.T) {
-	c := connectionChain("www.googleapis.com",
-		scopedCredential("conn-a", "platform-conn-a", "Authorization", "www.googleapis.com", "/gmail/*"),
-		scopedCredential("conn-b", "platform-conn-b", "Authorization", "www.googleapis.com", "/gmail/*"),
-	)
-
-	assert.True(t, c.ContestedAt("/gmail/"))
-	assert.False(t, c.ContestedAt("/calendar/"),
-		"neither credential reaches a path outside its own scope")
-}
-
-func TestChainScopes_HostWideCredentialContestsAScopedOne(t *testing.T) {
-	c := connectionChain("www.googleapis.com",
-		connectionCredential("conn-wide", "platform-conn-wide", "Authorization", "www.googleapis.com"),
-		scopedCredential("conn-gmail", "platform-conn-gmail", "Authorization", "www.googleapis.com", "/gmail/*"),
-	)
-
-	assert.True(t, c.ContestedAt("/gmail/"),
-		"the host-wide credential also covers /gmail/, so the request names no account")
-	assert.False(t, c.ContestedAt("/"),
-		"only the host-wide credential reaches a path outside /gmail/")
-}
-
 func TestBuildChainForwardRoutes_TwoGoogleServicesKeepForwardingOnTheirOwnPaths(t *testing.T) {
 	c := googleWorkspaceChain()
 	routes := buildChainForwardRoutes(c)
@@ -83,19 +52,6 @@ func TestBuildChainForwardRoutes_ScopedRoutesPrecedeTheCatchAll(t *testing.T) {
 	assert.Contains(t, prefixes, "/__platform_conn/conn-cal/calendar/")
 }
 
-func TestBuildChainForwardRoutes_ContestedScopeRefusesOnlyThatPath(t *testing.T) {
-	c := connectionChain("www.googleapis.com",
-		scopedCredential("conn-a", "platform-conn-a", "Authorization", "www.googleapis.com", "/gmail/*"),
-		scopedCredential("conn-b", "platform-conn-b", "Authorization", "www.googleapis.com", "/gmail/*"),
-		scopedCredential("conn-cal", "platform-conn-cal", "Authorization", "www.googleapis.com", "/calendar/*"),
-	)
-	routes := buildChainForwardRoutes(c)
-
-	assert.Contains(t, routeNamed(t, routes, "/gmail/"), "direct_response")
-	assert.NotContains(t, routeNamed(t, routes, "/calendar/"), "direct_response",
-		"a contest on one path must not refuse a path nobody contests")
-}
-
 func TestInjectionScope_NormalizesTheCatalogsPatterns(t *testing.T) {
 	assert.Equal(t, "/gmail/", injectionScope("/gmail/*"))
 	assert.Equal(t, "/", injectionScope(""))
@@ -119,6 +75,4 @@ func TestChainsFromSecrets_GoogleServicesOnOneHostBothSurvive(t *testing.T) {
 	require.Len(t, chains, 1)
 	require.Len(t, chains[0].Credentials, 2,
 		"the second Google connection is no longer dropped as a duplicate header")
-	assert.False(t, chains[0].ContestedAt("/gmail/"))
-	assert.False(t, chains[0].ContestedAt("/calendar/"))
 }

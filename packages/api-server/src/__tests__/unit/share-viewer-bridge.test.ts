@@ -25,8 +25,10 @@ import {
 import type { ArtifactRow } from "../../modules/artifact-library/infrastructure/artifact-library-repository.js";
 import { createViewerPromptDelivery } from "../../modules/artifact-library/infrastructure/viewer-prompt-delivery.js";
 import type { ArtifactPromptPair } from "../../modules/artifact-library/infrastructure/artifact-prompt-profile.js";
-import { createRelayTokenService } from "../../modules/artifact-library/services/relay-token-service.js";
-import { createRenderTokenService } from "../../modules/artifact-library/services/render-token-service.js";
+import {
+  createRelayTokenService,
+  createRenderTokenService,
+} from "../../modules/artifact-library/services/grant-token-service.js";
 import {
   createShareBridgeService,
   type ViewerPromptDelivery,
@@ -834,6 +836,7 @@ describe("delivering a viewer's prompt", () => {
           open.push(agentId);
           return () => open.splice(open.indexOf(agentId), 1);
         },
+        releaseAddressed: async () => {},
       },
       promptPair: () => Promise.resolve(opts.choice ?? { pair: null }),
     });

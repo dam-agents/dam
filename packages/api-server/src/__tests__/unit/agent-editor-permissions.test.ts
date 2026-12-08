@@ -55,8 +55,15 @@ const APPROVALS: Record<string, { agentId: string; type: ApprovalType }> = {
   "tool-call": { agentId: "alice-bot", type: "acp_native" },
   "network-access": { agentId: "alice-bot", type: "ext_authz" },
   "proposed-rule": { agentId: "alice-bot", type: "egress_proposal" },
+  "mcp-tool-call": { agentId: "alice-bot", type: "mcp_tool_call" },
   "spend-limit": { agentId: "alice-bot", type: "spend_limit" },
   "other-agent": { agentId: "alice-other", type: "acp_native" },
+};
+
+const ARTIFACTS: Record<string, { agentId: string | null }> = {
+  "art-bot": { agentId: "alice-bot" },
+  "art-other": { agentId: "alice-other" },
+  "art-upload": { agentId: null },
 };
 
 const resolveTarget = createAgentTargetResolver({
@@ -67,6 +74,7 @@ const resolveTarget = createAgentTargetResolver({
   environments: {
     get: async (id) => (id === "env-1" ? { owningAgentId: "alice-bot" } : null),
   },
+  artifacts: { getAgentOf: async (id) => ARTIFACTS[id] ?? null },
   approvals: { getPending: async (id) => APPROVALS[id] ?? null },
 });
 
@@ -107,6 +115,13 @@ const SAVED = {
 
 function world(user: UserIdentity) {
   const madeFor: UserIdentity[] = [];
+  const artifactLibrary = () => ({
+    list: vi.fn(async () => []),
+    get: vi.fn(async (id: string) => ({ id })),
+    getContent: vi.fn(async () => ({ content: "" })),
+    getPreviewHtml: vi.fn(async () => "<p></p>"),
+    listVersions: vi.fn(async () => []),
+  });
   const harnessConfig = () => ({
     status: vi.fn(async () => STATUS),
     sessionDefaults: vi.fn(async () => SAVED),
@@ -116,6 +131,7 @@ function world(user: UserIdentity) {
   });
   const ownerServices = {
     harnessConfig: harnessConfig(),
+    artifactLibrary: artifactLibrary(),
     schedules: { runNow: vi.fn(async () => ({ queued: true })) },
     egressRules: { revoke: vi.fn(async () => undefined) },
     agents: { delete: vi.fn(async () => undefined) },
@@ -126,6 +142,7 @@ function world(user: UserIdentity) {
   };
   const callerServices = {
     harnessConfig: harnessConfig(),
+    artifactLibrary: artifactLibrary(),
     schedules: { runNow: vi.fn(async () => ({ queued: true })) },
     egressRules: { revoke: vi.fn(async () => undefined) },
     agents: { delete: vi.fn(async () => undefined), update: vi.fn() },
@@ -250,11 +267,71 @@ describe("an editor acting on a shared agent", () => {
   });
 });
 
+describe("an editor in the shared agent's Artifacts panel", () => {
+  const boundToTheAgent = expect.objectContaining({
+    sub: OWNER,
+    agentIds: ["alice-bot"],
+    actingEditor: "bob",
+  });
+
+  // TEST_SCENARIO: The chat's Artifacts panel lists its agent's artifacts, and the artifacts the shared agent published belong to its owner. An editor holding view lists them and opens one in the owner's context, bound to that one agent, where the owner's library answers; the editor's own library is never asked.
+  it("lists and opens the shared agent's artifacts as the owner's", async () => {
+    const w = world(BOB);
+    await w.caller.artifactLibrary.list({ agentId: "alice-bot" });
+    await w.caller.artifactLibrary.get({ id: "art-bot" });
+    await w.caller.artifactLibrary.getContent({ id: "art-bot", version: 2 });
+    await w.caller.artifactLibrary.preview({ id: "art-bot" });
+    await w.caller.artifactLibrary.listVersions({ id: "art-bot" });
+
+    const owner = w.ownerServices.artifactLibrary;
+    expect(owner.list).toHaveBeenCalledWith({ agentId: "alice-bot" });
+    expect(owner.get).toHaveBeenCalledWith("art-bot");
+    expect(owner.getContent).toHaveBeenCalledWith("art-bot", 2);
+    expect(owner.getPreviewHtml).toHaveBeenCalledWith("art-bot", undefined);
+    expect(owner.listVersions).toHaveBeenCalledWith("art-bot");
+    expect(w.callerServices.artifactLibrary.list).not.toHaveBeenCalled();
+    expect(w.callerServices.artifactLibrary.get).not.toHaveBeenCalled();
+    expect(w.madeFor).toEqual(Array(5).fill(boundToTheAgent));
+  });
+
+  // TEST_SCENARIO: An artifact of the owner's other agent, or one the owner uploaded with no agent, names no agent the editor may act on. The call runs as the editor, whose own library does not hold it, so the owner's other work stays out of reach.
+  it("runs as the editor for the owner's other artifacts", async () => {
+    const w = world(BOB);
+    await w.caller.artifactLibrary.list({ agentId: "alice-other" });
+    await w.caller.artifactLibrary.list();
+    await w.caller.artifactLibrary.get({ id: "art-other" });
+    await w.caller.artifactLibrary.get({ id: "art-upload" });
+    await w.caller.artifactLibrary.get({ id: "art-gone" });
+
+    expect(w.ownerServices.artifactLibrary.list).not.toHaveBeenCalled();
+    expect(w.ownerServices.artifactLibrary.get).not.toHaveBeenCalled();
+    expect(w.callerServices.artifactLibrary.list).toHaveBeenCalledTimes(2);
+    expect(w.callerServices.artifactLibrary.get).toHaveBeenCalledTimes(3);
+    expect(w.madeFor).toEqual([]);
+  });
+
+  // TEST_SCENARIO: Reading the shared agent's artifacts needs view. An editor without it is refused with FORBIDDEN before any library is asked.
+  it("refuses an editor without view", async () => {
+    editorPermissions = EDITS.filter((p) => p !== "view");
+    const w = world(BOB);
+    await expect(
+      w.caller.artifactLibrary.list({ agentId: "alice-bot" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      w.caller.artifactLibrary.get({ id: "art-bot" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(w.ownerServices.artifactLibrary.list).not.toHaveBeenCalled();
+    expect(w.callerServices.artifactLibrary.list).not.toHaveBeenCalled();
+    expect(w.ownerServices.artifactLibrary.get).not.toHaveBeenCalled();
+  });
+});
+
 describe("an editor answering the shared agent's approvals", () => {
-  // TEST_SCENARIO: An editor allows a tool call, or network access, of the shared agent. The answer runs in the owner's context, where the approval lives, and the audit names the permission the approval needed: sessions for a tool call, egressRules for network access.
+  // TEST_SCENARIO: An editor allows a tool call, network access, or a call of an MCP Connection's tool, of the shared agent. The answer runs in the owner's context, where the approval lives, and the audit names the permission the approval needed: sessions for a harness tool call, egressRules for network access and for an MCP tool call, which is answered as a network approval.
   it.each([
     { id: "tool-call", needs: "view,sessions" },
     { id: "network-access", needs: "view,egressRules" },
+    { id: "mcp-tool-call", needs: "view,egressRules" },
   ])("answers $id as the owner would", async ({ id, needs }) => {
     const w = world(BOB);
     await w.caller.approvals.approveOnce({ id });
@@ -278,6 +355,16 @@ describe("an editor answering the shared agent's approvals", () => {
     const w = world(BOB);
     await expect(
       w.caller.approvals.approveOnce({ id: "tool-call" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(w.ownerServices.approvals.approveOnce).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: An MCP tool call needs egressRules, as network access does, so an editor without it cannot approve one.
+  it("refuses an MCP tool call to an editor without egressRules", async () => {
+    editorPermissions = EDITS.filter((p) => p !== "egressRules");
+    const w = world(BOB);
+    await expect(
+      w.caller.approvals.approveOnce({ id: "mcp-tool-call" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(w.ownerServices.approvals.approveOnce).not.toHaveBeenCalled();
   });

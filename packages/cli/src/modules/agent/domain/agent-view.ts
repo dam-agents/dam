@@ -15,15 +15,21 @@ export interface AgentView {
   avatar?: string | null;
   env?: EnvVar[];
   state: AgentState;
+  disabled?: boolean;
   error?: string;
   overBudgetMessage?: string;
   podTerminationReason?: string;
   podTerminationCode?: string;
+  podRestartReason?: string;
   channels: ChannelConfig[];
   starterKit?: string | null;
   defaultProvider?: AgentDefaultProvider;
   startsOn?: AgentStart;
   access?: { editors: readonly string[] };
+}
+
+export function displayState(agent: AgentView): string {
+  return agent.disabled ? "disabled" : agent.state;
 }
 
 const HARNESS_ORDER = "the first of yours its harness runs on";

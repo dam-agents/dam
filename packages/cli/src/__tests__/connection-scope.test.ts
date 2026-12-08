@@ -1,17 +1,15 @@
-// TEST_OVERVIEW: The CLI limits a GitHub connection to chosen repositories and permissions. A GitHub sign-in or GitHub App installation holds the credential and is never granted; agents get the connections made from it, each with its own scope or an explicit full access. `dam connection connect github` makes the first connection from the new sign-in after consent when it gets --account, --repositories, --repository-ids or --permissions, or --full-access, and keeps the sign-in alone otherwise. `dam connection scope` shows the scope and what can be chosen, changes it for a connection made from a sign-in (updateGitHubUserTokenScope) or from an App installation (updateGitHubAppScope), keeps each part no flag names, and gives full access only on --full-access. `dam connection list` shows each sign-in with its connections underneath, marks FULL ACCESS, and gives the scope in one shape for both kinds in --json.
+// TEST_OVERVIEW: What the CLI shows of a GitHub sign-in or GitHub App installation. It holds the credential and is connected whole; what an agent reaches through it is the scope on that agent's grant. `dam connection list` shows each account, listed for an agent with what that agent reaches, and under an account the connections an earlier release made from it, until the platform turns them into grants. `dam connection scope` shows what an account reaches and how an agent gets it, asks for --agent before it limits anything, and shows such a left-over connection without changing it. `dam connection connect github` connects the sign-in whole and refuses the flags that used to make a connection from it.
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
+import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildConnectCommand } from "../modules/connection/commands/connect.js";
 import { buildListCommand } from "../modules/connection/commands/list.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
-import {
-  EXIT_INVALID_INPUT,
-  EXIT_RUNTIME_FAILURE,
-} from "../modules/shared/exit-codes.js";
+import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   app,
   captureOutput,
+  type ConnectionStubs,
   deps,
   docsChild,
   FULL_SIGN_IN,
@@ -24,6 +22,7 @@ import {
   run,
   signIn,
   slack,
+  view,
 } from "./connection-commands.js";
 
 captureOutput();
@@ -31,8 +30,8 @@ captureOutput();
 describe("dam connection list", () => {
   const all = [fullChild, slack, app, signIn, docsChild, installation];
 
-  /** TEST_SCENARIO: each GitHub sign-in and GitHub App installation is listed with the connections made from it underneath, so the user sees which connections share one credential and that the sign-in itself is not what an agent gets. */
-  it("shows each sign-in with its connections underneath", async () => {
+  /** TEST_SCENARIO: each GitHub sign-in and GitHub App installation is listed with the connections an earlier release made from it underneath, and says how many there are, so the user sees which rows share one credential and which are about to become grants. */
+  it("shows each account with the connections made from it underneath", async () => {
     const out = await run(
       buildListCommand(deps({ list: async () => ok(all) })),
       [],
@@ -41,7 +40,7 @@ describe("dam connection list", () => {
     expect(lines[0]).toMatch(/SCOPE/);
     const at = (id: string) => lines.findIndex((l) => l.startsWith(id));
     expect(lines[at("conn-signin")]).toMatch(
-      /conn-signin\s+github\s.*GitHub sign-in \(never granted itself\)$/,
+      /conn-signin\s+github\s.*GitHub sign-in \(2 made from it by an earlier release\)$/,
     );
     expect(at("conn-gh")).toBe(at("conn-signin") + 1);
     expect(lines[at("conn-gh")]).toMatch(/conn-gh\s+├─ github\s/);
@@ -56,7 +55,7 @@ describe("dam connection list", () => {
     expect(lines[at("conn-slack")]).toMatch(/—$/);
   });
 
-  /** TEST_SCENARIO: a connection with full access says so in capitals with what it reaches, so it can't be mistaken for a limited one. */
+  /** TEST_SCENARIO: a left-over connection with full access says so in capitals with what it reaches, so it can't be mistaken for a limited one. */
   it("marks full access", async () => {
     const out = await run(
       buildListCommand(deps({ list: async () => ok(all) })),
@@ -66,8 +65,8 @@ describe("dam connection list", () => {
     expect(row).toMatch(new RegExp(`${FULL_SIGN_IN}$`));
   });
 
-  /** TEST_SCENARIO: a sign-in nothing is made from yet says so, and a connection whose sign-in is not in the list, as in an agent's list, prints as an ordinary row. */
-  it("shows a sign-in alone and a connection without its sign-in", async () => {
+  /** TEST_SCENARIO: an account nothing was made from is named by its kind alone, with no word about granting, and a left-over connection whose account is not in the list prints as an ordinary row. */
+  it("shows an account alone and a connection without its account", async () => {
     const out = await run(
       buildListCommand(
         deps({ list: async () => ok([{ ...signIn, id: "conn-bare" }, app]) }),
@@ -76,11 +75,66 @@ describe("dam connection list", () => {
     );
     const lines = out.split("\n");
     expect(lines.find((l) => l.startsWith("conn-bare"))).toMatch(
-      /GitHub sign-in \(no connection made from it yet\)$/,
+      /GitHub sign-in$/,
     );
     expect(lines.find((l) => l.startsWith("conn-app"))).toMatch(
       /^conn-app\s+my-app\s/,
     );
+  });
+
+  /** TEST_SCENARIO: listed for an agent, an account's SCOPE is what that agent reaches through it: the scope on its grant, or FULL ACCESS for a grant with none. --json carries the same as `grantScope`, null for full access. */
+  it("shows what an agent reaches through each account it holds", async () => {
+    const agents = {
+      list: async () =>
+        ok([
+          {
+            id: "agent-00000000000000aa",
+            name: "scout",
+            channels: [],
+          } as unknown as AgentView,
+        ]),
+    };
+    const docs = {
+      kind: "github-sign-in" as const,
+      scope: {
+        targetId: 11,
+        targetLogin: "acme",
+        repositoryIds: [102] as [number],
+        repositoryNames: ["web"] as [string],
+        permissions: { contents: "read" },
+      },
+    };
+    const svc = {
+      list: async () => ok([signIn, installation]),
+      agentGrants: async () =>
+        ok([
+          {
+            connectionId: "conn-signin",
+            grantedAt: "2026-12-01T09:00:00Z",
+            preferred: false,
+            scope: docs,
+          },
+          {
+            connectionId: "conn-inst",
+            grantedAt: "2026-12-01T09:00:00Z",
+            preferred: false,
+          },
+        ]),
+    };
+    const out = await run(buildListCommand(deps(svc, agents)), ["scout"]);
+    const lines = out.split("\n");
+    expect(lines.find((l) => l.startsWith("conn-signin"))).toContain(
+      "account acme; repos web; perms contents:read",
+    );
+    expect(lines.find((l) => l.startsWith("conn-inst"))).toContain(
+      "FULL ACCESS — the whole installation, every repository and permission",
+    );
+
+    const rows = JSON.parse(
+      await run(buildListCommand(deps(svc, agents)), ["scout", "--json"]),
+    ) as (ConnectionView & { grantScope?: unknown })[];
+    expect(rows.find((r) => r.id === "conn-signin")!.grantScope).toEqual(docs);
+    expect(rows.find((r) => r.id === "conn-inst")!.grantScope).toBeNull();
   });
 
   /** TEST_SCENARIO: --json carries one `scope` shape for a connection made from a sign-in and one made from an App installation, with an explicit `fullAccess: true`; a sign-in or installation carries `isParent` and no scope, and a connection that can't be limited none. */
@@ -123,198 +177,60 @@ describe("dam connection list", () => {
 });
 
 describe("dam connection scope", () => {
-  const scope = (svc: Partial<ConnectionService>) =>
-    buildScopeCommand(deps(svc));
+  const scope = (svc: ConnectionStubs) => buildScopeCommand(deps(svc));
 
-  /** TEST_SCENARIO: without flags the command changes nothing and lists the accounts, repositories and permissions the agent can choose from. The name the sign-in and its first connection share means the connection. */
-  it("shows the scope and what can be chosen", async () => {
-    const update = vi.fn();
+  /** TEST_SCENARIO: a connection an earlier release made from a sign-in is shown with its scope and what its sign-in reaches, and the command says it can no longer be changed. The name the sign-in and that connection share means the connection. */
+  it("shows a connection an earlier release made, and changes nothing", async () => {
+    const setGrantScope = vi.fn();
     const out = await run(
       scope({
         list: async () => ok([signIn, fullChild]),
         probeGitHubUserToken: async () => ok(probe),
-        updateGitHubUserTokenScope: update,
+        setGrantScope,
       }),
       ["github"],
     );
-    expect(update).not.toHaveBeenCalled();
+    expect(setGrantScope).not.toHaveBeenCalled();
     expect(out).toContain(`github (conn-gh): ${FULL_SIGN_IN}`);
-    expect(out).toContain("Made from the GitHub sign-in github (conn-signin).");
+    expect(out).toContain(
+      "Made from the GitHub sign-in github (conn-signin) by an earlier release.",
+    );
     expect(out).toContain("Account acme:");
     expect(out).toContain("api (101), web (102)");
     expect(out).toContain("contents:write, pull_requests:write");
+    expect(output.stderr).toContain("can no longer be changed");
   });
 
-  /** TEST_SCENARIO: repository names are resolved to the ids GitHub's scoped-token endpoint takes, on the account named. */
-  it("narrows a connection to an account, repositories and permissions", async () => {
-    const update = vi.fn(async () => ok(undefined));
+  /** TEST_SCENARIO: nothing changes a connection an earlier release made, from a sign-in or from an installation: the scope flags and --full-access are refused before anything is read from GitHub, and the command says where the choice moved, the agent's grant of the account. */
+  it("refuses to change a connection an earlier release made", async () => {
+    const probeFn = vi.fn();
     await run(
       scope({
         list: async () => ok([signIn, fullChild]),
-        probeGitHubUserToken: async () => ok(probe),
-        updateGitHubUserTokenScope: update,
-        getConnection: async () => ok(narrowedChild),
+        probeGitHubUserToken: probeFn,
       }),
-      [
-        "github",
-        "--account",
-        "acme",
-        "--repositories",
-        "acme/web,api",
-        "--permissions",
-        "contents:read",
-      ],
-    );
-    expect(update).toHaveBeenCalledWith({
-      id: "conn-gh",
-      targetId: 11,
-      repositoryIds: "102 101",
-      permissions: "contents:read",
-    });
-    expect(output.stdout).toContain("✓ Scoped github (conn-gh): account acme");
-  });
-
-  /** TEST_SCENARIO: a flag left out keeps that part of the current scope, so changing the permissions does not widen the repositories. */
-  it("keeps what no flag names", async () => {
-    const update = vi.fn(async () => ok(undefined));
-    await run(
-      scope({
-        list: async () => ok([narrowedChild]),
-        probeGitHubUserToken: async () => ok(probe),
-        updateGitHubUserTokenScope: update,
-        getConnection: async () => ok(narrowedChild),
-      }),
-      ["github", "--permissions", "contents:write"],
-    );
-    expect(update).toHaveBeenCalledWith({
-      id: "conn-gh",
-      targetId: 11,
-      repositoryIds: "101",
-      permissions: "contents:write",
-    });
-  });
-
-  /** TEST_SCENARIO: with the app on more than one account, the command can't guess which one the token should reach. */
-  it("asks for --account when the sign-in reaches several", async () => {
-    await run(
-      scope({
-        list: async () => ok([fullChild]),
-        probeGitHubUserToken: async () => ok(probe),
-      }),
-      ["github", "--repositories", "api"],
+      ["github", "--account", "acme", "--repositories", "api"],
       EXIT_INVALID_INPUT,
     );
-    expect(output.stderr).toContain("pass --account");
-    expect(output.stderr).toContain("acme, octo");
-  });
-
-  /** TEST_SCENARIO: a repository the installation doesn't list is refused before anything is changed. */
-  it("refuses a repository the account doesn't have", async () => {
-    const update = vi.fn();
-    await run(
-      scope({
-        list: async () => ok([fullChild]),
-        probeGitHubUserToken: async () => ok(probe),
-        updateGitHubUserTokenScope: update,
-      }),
-      ["github", "--account", "acme", "--repositories", "nope"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(update).not.toHaveBeenCalled();
-    expect(output.stderr).toContain("no repository 'nope'");
-  });
-
-  /** TEST_SCENARIO: full access is an explicit `fullAccess: true`, never a scope left empty, for a connection made from a sign-in and one made from an App installation alike, and the result says what it reaches. */
-  it("gives full access only with --full-access", async () => {
-    const userUpdate = vi.fn(async () => ok(undefined));
-    await run(
-      scope({
-        list: async () => ok([narrowedChild]),
-        updateGitHubUserTokenScope: userUpdate,
-        getConnection: async () => ok(fullChild),
-      }),
-      ["github", "--full-access"],
-    );
-    expect(userUpdate).toHaveBeenCalledWith({
-      id: "conn-gh",
-      fullAccess: true,
-    });
-    expect(output.stdout).toContain(
-      `✓ Scoped github (conn-gh): ${FULL_SIGN_IN}`,
-    );
-    expect(output.stderr).toContain("note: github has full access");
-
-    const appUpdate = vi.fn(async () => ok(undefined));
-    await run(
-      scope({
-        list: async () => ok([app]),
-        updateGitHubAppScope: appUpdate,
-        getConnection: async () =>
-          ok({ ...app, githubAppScope: undefined, fullAccess: true as const }),
-      }),
-      ["my-app", "--full-access", "--json"],
-    );
-    expect(appUpdate).toHaveBeenCalledWith({
-      id: "conn-app",
-      fullAccess: true,
-    });
-    expect(JSON.parse(output.stdout)).toMatchObject({
-      scope: { restricted: false, fullAccess: true },
-    });
-  });
-
-  /** TEST_SCENARIO: when the changed connection can't be read back, the output shows the scope that was sent, full access and its note included, and says the read failed. */
-  it("shows what was sent when the change can't be read back", async () => {
-    const readFailed = {
-      ok: false as const,
-      error: { kind: "transport" as const, reason: "socket hang up" },
-    };
-    await run(
-      scope({
-        list: async () => ok([narrowedChild]),
-        updateGitHubUserTokenScope: async () => ok(undefined),
-        getConnection: async () => readFailed,
-      }),
-      ["github", "--full-access"],
-    );
-    expect(output.stdout).toContain(
-      `✓ Scoped github (conn-gh): ${FULL_SIGN_IN}`,
-    );
-    expect(output.stderr).toContain("note: github has full access");
+    expect(probeFn).not.toHaveBeenCalled();
     expect(output.stderr).toContain(
-      "couldn't read github back after changing it (socket hang up)",
+      "github (conn-gh) was made by an earlier release from the GitHub sign-in github (conn-signin) and can no longer be changed",
+    );
+    expect(output.stderr).toContain(
+      "dam connection scope conn-signin --agent <agent> --account <login>",
     );
 
-    const json = await run(
-      scope({
-        list: async () => ok([app]),
-        updateGitHubAppScope: async () => ok(undefined),
-        getConnection: async () => readFailed,
-      }),
-      ["my-app", "--permissions", "contents:read", "--json"],
-    );
-    expect(JSON.parse(json)).toMatchObject({
-      scope: {
-        restricted: true,
-        repositories: ["api"],
-        permissions: { contents: "read" },
-      },
-    });
-  });
-
-  /** TEST_SCENARIO: --clear used to widen a connection to everything; an agent that still passes it is told to choose --full-access, and nothing changes. */
-  it("refuses --clear and points at --full-access", async () => {
-    const update = vi.fn();
     await run(
-      scope({
-        list: async () => ok([narrowedChild]),
-        updateGitHubUserTokenScope: update,
-      }),
-      ["github", "--clear"],
+      scope({ list: async () => ok([installation, app]) }),
+      ["my-app", "--full-access"],
       EXIT_INVALID_INPUT,
     );
-    expect(update).not.toHaveBeenCalled();
-    expect(output.stderr).toContain("pass --full-access");
+    expect(output.stderr).toContain(
+      "from the GitHub App installation my-app (conn-inst) and can no longer be changed",
+    );
+    expect(output.stderr).toContain(
+      "dam connection scope conn-inst --agent <agent> --repositories <names>",
+    );
   });
 
   /** TEST_SCENARIO: full access and a limit contradict each other, so the command refuses both together before it reads anything. */
@@ -329,84 +245,23 @@ describe("dam connection scope", () => {
     expect(output.stderr).toContain("--full-access can't be combined");
   });
 
-  /** TEST_SCENARIO: an empty flag lifts only its own limit. On a connection made from an App installation and limited by repositories alone, emptying them would leave no limit, which the server refuses; the CLI refuses first and points at --full-access. */
-  it("refuses an edit that leaves no limit", async () => {
-    const update = vi.fn();
-    const reposOnly = { ...app, githubAppScope: { repositories: ["api"] } };
+  /** TEST_SCENARIO: only GitHub sign-ins, GitHub App installations and MCP connections have a scope or tool access; any other connection is refused. */
+  it("refuses a connection that has neither a scope nor tool access", async () => {
+    const linear = view({
+      id: "conn-linear",
+      name: "linear",
+      templateId: "linear",
+    });
     await run(
-      scope({
-        list: async () => ok([reposOnly]),
-        updateGitHubAppScope: update,
-      }),
-      ["my-app", "--repositories", ""],
+      scope({ list: async () => ok([linear]) }),
+      ["linear", "--repositories", "api"],
       EXIT_INVALID_INPUT,
     );
-    expect(update).not.toHaveBeenCalled();
-    expect(output.stderr).toContain("without any limit");
-    expect(output.stderr).toContain("--full-access");
+    expect(output.stderr).toContain("only those have a scope or tool access");
   });
 
-  /** TEST_SCENARIO: a GitHub App connection's scope changes through updateGitHubAppScope and keeps the repositories when only permissions change. */
-  it("changes a GitHub App connection's scope", async () => {
-    const update = vi.fn(async () => ok(undefined));
-    await run(
-      scope({
-        list: async () => ok([installation, app]),
-        updateGitHubAppScope: update,
-        getConnection: async () => ok(app),
-      }),
-      ["my-app", "--permissions", "contents:read"],
-    );
-    expect(update).toHaveBeenCalledWith({
-      id: "conn-app",
-      repositories: "api",
-      permissions: "contents:read",
-    });
-  });
-
-  /** TEST_SCENARIO: a GitHub App is checked again with a token minted for the new scope, and the command reports that check, so an agent sees a scope the installation cannot satisfy without running `dam connection test`. */
-  it("reports the check of a GitHub App's new scope", async () => {
-    const check = {
-      status: "passed" as const,
-      account: "dam-bot[bot]",
-      installedOn: "acme",
-      repositories: ["api"],
-      at: "2026-10-24T08:00:00.000Z",
-    };
-    const after = { ...app, check };
-    const deps = scope({
-      list: async () => ok([app]),
-      updateGitHubAppScope: async () => ok(undefined),
-      getConnection: async () => ok(after),
-    });
-    const out = await run(deps, ["my-app", "--repositories", "api"]);
-    expect(out).toContain(
-      "check: passed (as dam-bot[bot]; installed on acme; repositories api)",
-    );
-
-    const json = await run(
-      scope({
-        list: async () => ok([app]),
-        updateGitHubAppScope: async () => ok(undefined),
-        getConnection: async () => ok(after),
-      }),
-      ["my-app", "--repositories", "api", "--json"],
-    );
-    expect(JSON.parse(json)).toMatchObject({ kind: "github-app", check });
-  });
-
-  /** TEST_SCENARIO: only GitHub sign-ins and GitHub App connections can be limited; any other is refused. */
-  it("refuses a connection that can't be limited", async () => {
-    await run(
-      scope({ list: async () => ok([slack]) }),
-      ["slack", "--repositories", "api"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(output.stderr).toContain("only those can be limited");
-  });
-
-  /** TEST_SCENARIO: a sign-in, named by its id, shows the connections made from it with their scopes and what it reaches, and how to make another. */
-  it("shows a sign-in with the connections made from it", async () => {
+  /** TEST_SCENARIO: an account shows what it reaches and the two commands that give it to an agent, with a scope or whole. Connections an earlier release made from it are listed while there are any, and not mentioned once there are none. */
+  it("shows an account, what it reaches and how an agent gets it", async () => {
     const out = await run(
       scope({
         list: async () => ok([signIn, fullChild, docsChild]),
@@ -414,8 +269,9 @@ describe("dam connection scope", () => {
       }),
       ["conn-signin"],
     );
+    expect(out).toContain("github (conn-signin): GitHub sign-in\n");
     expect(out).toContain(
-      "github (conn-signin): GitHub sign-in, never granted itself",
+      "Connections an earlier release made from it, each becoming a grant:",
     );
     expect(out).toContain(`  github (conn-gh): ${FULL_SIGN_IN}`);
     expect(out).toContain(
@@ -423,27 +279,40 @@ describe("dam connection scope", () => {
     );
     expect(out).toContain("It reaches:\nAccount acme:");
     expect(output.stderr).toContain(
-      "dam connection connect --from conn-signin",
+      "dam connection scope conn-signin --agent <agent> --account <login> --repositories <names> --permissions <pairs>",
     );
+    expect(output.stderr).toContain(
+      "dam connection grant <agent> --connection conn-signin",
+    );
+
+    const alone = await run(
+      scope({
+        list: async () => ok([signIn]),
+        probeGitHubUserToken: async () => ok(probe),
+      }),
+      ["github"],
+    );
+    expect(alone).toContain("github (conn-signin): GitHub sign-in\n");
+    expect(alone).not.toContain("earlier release");
   });
 
-  /** TEST_SCENARIO: a sign-in is never granted, so it has no scope to change; the command names its connections and how to make another instead. */
-  it("refuses to limit a sign-in", async () => {
-    const update = vi.fn();
+  /** TEST_SCENARIO: what an account reaches is set for one agent at a time, on that agent's grant. The scope flags without --agent are refused before GitHub is asked, and the command says to pass --agent. */
+  it("asks for --agent before it limits an account", async () => {
+    const probeFn = vi.fn();
+    const setGrantScope = vi.fn();
     await run(
       scope({
-        list: async () => ok([signIn, fullChild, docsChild]),
-        updateGitHubUserTokenScope: update,
+        list: async () => ok([signIn]),
+        probeGitHubUserToken: probeFn,
+        setGrantScope,
       }),
       ["conn-signin", "--repositories", "api"],
       EXIT_INVALID_INPUT,
     );
-    expect(update).not.toHaveBeenCalled();
+    expect(probeFn).not.toHaveBeenCalled();
+    expect(setGrantScope).not.toHaveBeenCalled();
     expect(output.stderr).toContain(
-      "Connections made from it: github (conn-gh), github-docs (conn-docs)",
-    );
-    expect(output.stderr).toContain(
-      "dam connection connect --from conn-signin",
+      "github (conn-signin) is a GitHub sign-in: what it reaches is set for one agent at a time; pass --agent <agent>",
     );
   });
 });
@@ -458,7 +327,7 @@ describe("dam connection connect github", () => {
     inputs: [],
   };
 
-  const connect = (svc: Partial<ConnectionService>) =>
+  const connect = (svc: ConnectionStubs) =>
     buildConnectCommand(
       deps({
         list: async () => ok([]),
@@ -466,162 +335,85 @@ describe("dam connection connect github", () => {
         createConnection: async () => ok({ id: "conn-signin" }),
         startOAuth: async () => ok({ authUrl: "https://github.com/login" }),
         probeGitHubUserToken: async () => ok(probe),
-        getConnection: async (id: string) =>
-          ok(id === "conn-signin" ? signIn : narrowedChild),
+        getConnection: async () => ok(signIn),
         ...svc,
       }),
     );
 
-  /** TEST_SCENARIO: the scope flags make the first connection from the new sign-in right after consent, so the user never holds a grantable connection that reaches more than they chose. */
-  it("makes the first connection from the sign-in with the scope", async () => {
-    const make = vi.fn(async () => ok({ id: "conn-gh" }));
-    const out = await run(connect({ createFromParent: make }), [
-      "github",
-      "--account",
-      "acme",
-      "--repositories",
-      "api",
-      "--no-browser",
-      "--json",
-    ]);
-    expect(make).toHaveBeenCalledWith({
-      parentId: "conn-signin",
-      name: "github",
-      targetId: 11,
-      repositoryIds: "101",
-    });
-    expect(JSON.parse(out)).toMatchObject({
-      ok: true,
-      id: "conn-gh",
-      name: "github",
-      parentId: "conn-signin",
-      scope: { restricted: true, account: "acme", repositoryIds: [101] },
-    });
-  });
-
-  /** TEST_SCENARIO: full access is made only on --full-access, as an explicit `fullAccess: true`, and the output says so in capitals. */
-  it("makes a full-access connection only with --full-access", async () => {
-    const make = vi.fn(async () => ok({ id: "conn-gh" }));
-    const probeFn = vi.fn();
-    const out = await run(
-      connect({
-        createFromParent: make,
-        probeGitHubUserToken: probeFn,
-        getConnection: async (id: string) =>
-          ok(id === "conn-signin" ? signIn : fullChild),
-      }),
-      ["github", "--full-access", "--no-browser"],
-    );
-    expect(make).toHaveBeenCalledWith({
-      parentId: "conn-signin",
-      name: "github",
-      fullAccess: true,
-    });
-    expect(probeFn).not.toHaveBeenCalled();
-    expect(out).toContain(
-      "✓ Connected github (conn-gh) from the GitHub sign-in github (conn-signin)",
-    );
-    expect(out).toContain(`scope: ${FULL_SIGN_IN}`);
-    expect(output.stderr).toContain("note: github has full access");
-  });
-
-  /** TEST_SCENARIO: with neither a scope nor --full-access, the command keeps the sign-in alone, which no agent can be granted, shows what it reaches and how to make a connection from it, and succeeds. */
-  it("keeps the sign-in alone without a scope or --full-access", async () => {
-    const make = vi.fn();
-    const out = await run(connect({ createFromParent: make }), [
-      "github",
-      "--no-browser",
-    ]);
-    expect(make).not.toHaveBeenCalled();
+  /** TEST_SCENARIO: a sign-in is connected whole. After consent the command shows what it reaches, says no agent holds it, and names the two commands that give it to an agent; --json carries the same as isParent and available. */
+  it("connects the sign-in whole and says how an agent gets it", async () => {
+    const out = await run(connect({}), ["github", "--no-browser"]);
     expect(out).toContain(
       "✓ Connected the GitHub sign-in github (conn-signin)",
     );
     expect(out).toContain("It reaches:\nAccount acme:");
-    expect(output.stderr).toContain("No connection is made from it yet");
+    expect(output.stderr).toContain("No agent holds it yet");
     expect(output.stderr).toContain(
-      "dam connection connect --from conn-signin --account <login>",
+      "dam connection scope conn-signin --agent <agent> --account <login> --repositories <names> --permissions <pairs>",
     );
     expect(output.stderr).toContain(
-      "dam connection connect --from conn-signin --full-access",
+      "dam connection grant <agent> --connection conn-signin   # everything it reaches",
     );
 
-    const json = await run(connect({ createFromParent: make }), [
-      "github",
-      "--no-browser",
-      "--json",
-    ]);
+    const json = await run(connect({}), ["github", "--no-browser", "--json"]);
     expect(JSON.parse(json)).toMatchObject({
       ok: true,
       id: "conn-signin",
       isParent: true,
       available: probe,
     });
+    expect(JSON.parse(json)).not.toHaveProperty("scope");
   });
 
-  /** TEST_SCENARIO: full access and a limit contradict each other, so the command refuses both together before it creates anything. */
-  it("refuses --full-access with a scope flag", async () => {
+  /** TEST_SCENARIO: --from, --account and --full-access used to make a connection from a sign-in or installation. Each is refused before anything is read or created, and the error says where the choice moved: the agent's grant. */
+  it("refuses the flags that made a connection from an account", async () => {
+    const cases = [
+      ["--from", "github", "--repositories", "web"],
+      ["github", "--account", "acme"],
+      ["github", "--full-access"],
+    ];
+    for (const args of cases) {
+      const listTemplates = vi.fn();
+      const create = vi.fn();
+      await run(
+        connect({ listTemplates, createConnection: create }),
+        args,
+        EXIT_INVALID_INPUT,
+      );
+      expect(listTemplates).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(output.stderr).toMatch(/^error: --[a-z-]+ is gone: /);
+      expect(output.stderr).toContain(
+        "dam connection scope <sign-in or installation> --agent <agent>",
+      );
+    }
+  });
+
+  /** TEST_SCENARIO: a sign-in is connected whole, so the repository and permission flags do not limit it; they are refused before the sign-in is created, with the command that limits one agent. */
+  it("refuses a scope on the sign-in itself", async () => {
     const create = vi.fn();
     await run(
       connect({ createConnection: create }),
-      ["github", "--full-access", "--account", "acme"],
+      ["github", "--repositories", "api", "--no-browser"],
       EXIT_INVALID_INPUT,
     );
     expect(create).not.toHaveBeenCalled();
-    expect(output.stderr).toContain("--full-access can't be combined");
+    expect(output.stderr).toContain("a GitHub sign-in is connected whole");
+    expect(output.stderr).toContain("--agent <agent>");
   });
 
-  /** TEST_SCENARIO: when the connection can't be made after sign-in, only the sign-in exists, which no agent can be granted; the CLI fails and says how to make the connection or remove the sign-in. */
-  it("fails loudly when it can't make the connection", async () => {
-    const make = vi.fn();
-    await run(
-      connect({ createFromParent: make }),
-      ["github", "--repositories", "api", "--no-browser"],
-      EXIT_RUNTIME_FAILURE,
-    );
-    expect(make).not.toHaveBeenCalled();
-    expect(output.stderr).toContain(
-      "couldn't make a connection from the GitHub sign-in github (conn-signin): pass --account",
-    );
-    expect(output.stderr).toContain(
-      "dam connection connect --from conn-signin",
-    );
-    expect(output.stderr).toContain("dam connection disconnect conn-signin");
-  });
-
-  /** TEST_SCENARIO: a second sign-in made without --name takes the next free name, so its first connection doesn't collide with one the user has. */
+  /** TEST_SCENARIO: a second sign-in made without --name takes the next free name, so it never collides with a connection the user has. */
   it("takes the next free name", async () => {
     const create = vi.fn(async () => ok({ id: "conn-signin" }));
-    const make = vi.fn(async () => ok({ id: "conn-gh" }));
     await run(
       connect({
         list: async () => ok([signIn, fullChild]),
         createConnection: create,
-        createFromParent: make,
       }),
-      ["github", "--full-access", "--no-browser", "--json"],
+      ["github", "--no-browser", "--json"],
     );
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ name: "github-2" }),
     );
-    expect(make).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "github-2" }),
-    );
-  });
-
-  /** TEST_SCENARIO: --account means nothing for a template that isn't a GitHub sign-in, so it is refused before a connection is created. */
-  it("refuses --account on another template", async () => {
-    const create = vi.fn();
-    await run(
-      buildConnectCommand(
-        deps({
-          listTemplates: async () =>
-            ok([{ ...githubTemplate, id: "github-pat", authKind: "header" }]),
-          createConnection: create,
-        }),
-      ),
-      ["github-pat", "--account", "acme", "--value", "x"],
-      EXIT_INVALID_INPUT,
-    );
-    expect(create).not.toHaveBeenCalled();
   });
 });

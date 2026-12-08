@@ -9,6 +9,8 @@ export const approvalTypeSchema = z.enum([
   "spend_limit",
   "egress_proposal",
   "web_search",
+  "mcp_tool_call",
+  "slack_post",
 ]);
 
 export const approvalListOptionsSchema = z.object({

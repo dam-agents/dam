@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
@@ -10,9 +11,18 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
+	k8stesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/yaml"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -155,6 +165,23 @@ func credSecret(name, host string) corev1.Secret {
 	}
 }
 
+// TEST_SCENARIO: the orphan leaf sweep reads Secret metadata through a client of its own, so a test seeding a Secret seeds what that client answers too.
+func secretMetadataClient(objects ...runtime.Object) *metadatafake.FakeMetadataClient {
+	scheme := metadatafake.NewTestScheme()
+	metav1.AddMetaToScheme(scheme)
+	var metas []runtime.Object
+	for _, object := range objects {
+		secret, ok := object.(*corev1.Secret)
+		if !ok {
+			continue
+		}
+		meta := &metav1.PartialObjectMetadata{ObjectMeta: *secret.ObjectMeta.DeepCopy()}
+		meta.APIVersion, meta.Kind = "v1", "Secret"
+		metas = append(metas, meta)
+	}
+	return metadatafake.NewSimpleMetadataClient(scheme, metas...)
+}
+
 func envToMap(envs []corev1.EnvVar) map[string]string {
 	out := map[string]string{}
 	for _, e := range envs {
@@ -163,26 +190,321 @@ func envToMap(envs []corev1.EnvVar) map[string]string {
 	return out
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a fleet on the custom-resource side of the backend, so a test removes one Agent and a list and a live read answer the same way about it.
+func createAgents(t *testing.T, r *AgentReconciler, agents ...*apiv1.Agent) {
+	t.Helper()
+	for _, agent := range agents {
+		u, err := agentToUnstructured(agent)
+		require.NoError(t, err)
+		_, err = r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Create(context.Background(), u, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+}
+
 func agentSSReplicas(t *testing.T, r *AgentReconciler, name string) int32 {
 	t.Helper()
-	ss, err := r.client.AppsV1().StatefulSets("test-agents").Get(context.Background(), name, metav1.GetOptions{})
+	return ssReplicas(t, r.client, name)
+}
+
+func ssReplicas(t *testing.T, client kubernetes.Interface, name string) int32 {
+	t.Helper()
+	ss, err := client.AppsV1().StatefulSets("test-agents").Get(context.Background(), name, metav1.GetOptions{})
 	require.NoError(t, err)
 	require.NotNil(t, ss.Spec.Replicas)
 	return *ss.Spec.Replicas
 }
 
-func readyCondition(t *testing.T, r *AgentReconciler, name string) *metav1.Condition {
+func configMapOwnerRef(cm *corev1.ConfigMap) metav1.OwnerReference {
+	return *metav1.NewControllerRef(cm, corev1.SchemeGroupVersion.WithKind("ConfigMap"))
+}
+
+func cloneTestConfig(mutates ...func(*config.Config)) *config.Config {
+	cfg := *testConfig
+	cfg.IstioHostProbeSNAT = append([]string(nil), testConfig.IstioHostProbeSNAT...)
+	for _, fn := range mutates {
+		fn(&cfg)
+	}
+	return &cfg
+}
+
+func rfc3339Ago(d time.Duration) string {
+	return time.Now().UTC().Add(-d).Format(time.RFC3339)
+}
+
+func getAgentFrom(t *testing.T, dyn dynamic.Interface, name string) *apiv1.Agent {
 	t.Helper()
-	obj, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), name, metav1.GetOptions{})
+	obj, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), name, metav1.GetOptions{})
 	require.NoError(t, err)
 	a, err := FromCacheObject[apiv1.Agent](obj)
 	require.NoError(t, err)
-	for i := range a.Status.Conditions {
-		if a.Status.Conditions[i].Type == apiv1.ConditionReady {
-			return &a.Status.Conditions[i]
+	return a
+}
+
+func getAgent(t *testing.T, r *AgentReconciler, name string) *apiv1.Agent {
+	t.Helper()
+	return getAgentFrom(t, r.dynamic, name)
+}
+
+func getCondition(t *testing.T, r *AgentReconciler, name, condType string) *metav1.Condition {
+	t.Helper()
+	var found *metav1.Condition
+	conds := getAgent(t, r, name).Status.Conditions
+	for i := range conds {
+		if conds[i].Type == condType {
+			require.Nil(t, found, "duplicate %s condition on %s", condType, name)
+			found = &conds[i]
+		}
+	}
+	return found
+}
+
+func requireCondition(t *testing.T, r *AgentReconciler, name, condType string) *metav1.Condition {
+	t.Helper()
+	cond := getCondition(t, r, name, condType)
+	require.NotNil(t, cond, "condition %s missing on %s", condType, name)
+	return cond
+}
+
+func readyCondition(t *testing.T, r *AgentReconciler, name string) *metav1.Condition {
+	t.Helper()
+	return getCondition(t, r, name, apiv1.ConditionReady)
+}
+
+func deleteAgent(t *testing.T, r *AgentReconciler, name string) {
+	t.Helper()
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(context.Background(), name, metav1.DeleteOptions{}))
+}
+
+func editAgent(t *testing.T, dyn dynamic.Interface, name string, edit func(*unstructured.Unstructured)) {
+	t.Helper()
+	cli := dyn.Resource(AgentsGVR).Namespace("test-agents")
+	u, err := cli.Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	edit(u)
+	_, err = cli.Update(context.Background(), u, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+func patchAgentAnn(t *testing.T, r *AgentReconciler, name string, ann map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": ann}})
+	require.NoError(t, err)
+	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(
+		context.Background(), name, types.MergePatchType, body, metav1.PatchOptions{},
+	)
+	require.NoError(t, err)
+}
+
+func setAgentActivity(t *testing.T, r *AgentReconciler, name string, ago time.Duration) {
+	t.Helper()
+	editAgent(t, r.dynamic, name, func(u *unstructured.Unstructured) {
+		ann := u.GetAnnotations()
+		if ann == nil {
+			ann = map[string]string{}
+		}
+		ann[annLastActivity] = rfc3339Ago(ago)
+		u.SetAnnotations(ann)
+	})
+}
+
+func runnerDep(t *testing.T, r *AgentReconciler, owner string) *appsv1.Deployment {
+	t.Helper()
+	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(owner), metav1.GetOptions{})
+	require.NoError(t, err)
+	return dep
+}
+
+func editRunnerDep(t *testing.T, r *AgentReconciler, owner string, edit func(*appsv1.Deployment)) *appsv1.Deployment {
+	t.Helper()
+	dep := runnerDep(t, r, owner)
+	edit(dep)
+	updated, err := r.client.AppsV1().Deployments("test-agents").Update(context.Background(), dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	return updated
+}
+
+func editRunnerDepStatus(t *testing.T, r *AgentReconciler, owner string, edit func(*appsv1.Deployment)) {
+	t.Helper()
+	dep := runnerDep(t, r, owner)
+	edit(dep)
+	_, err := r.client.AppsV1().Deployments("test-agents").UpdateStatus(context.Background(), dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+func getService(t *testing.T, r *AgentReconciler, name string) *corev1.Service {
+	t.Helper()
+	svc, err := r.client.CoreV1().Services("test-agents").Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return svc
+}
+
+func updateService(t *testing.T, r *AgentReconciler, name string, edit func(*corev1.Service)) {
+	t.Helper()
+	svc := getService(t, r, name)
+	edit(svc)
+	_, err := r.client.CoreV1().Services("test-agents").Update(context.Background(), svc, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+func getSecret(t *testing.T, r *AgentReconciler, name string) *corev1.Secret {
+	t.Helper()
+	sec, err := r.client.CoreV1().Secrets("test-agents").Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return sec
+}
+
+func getStatefulSet(t *testing.T, r *AgentReconciler, name string) *appsv1.StatefulSet {
+	t.Helper()
+	ss, err := r.client.AppsV1().StatefulSets("test-agents").Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return ss
+}
+
+func countActions(actions []k8stesting.Action, verb, resource string) int {
+	n := 0
+	for _, a := range actions {
+		if (verb == "" || a.GetVerb() == verb) && (resource == "" || a.GetResource().Resource == resource) {
+			n++
+		}
+	}
+	return n
+}
+
+func clientActions(r *AgentReconciler, verb, resource string) int {
+	return countActions(r.client.(*fake.Clientset).Actions(), verb, resource)
+}
+
+func renderBootstrap(t *testing.T, instance string, cfg *config.Config, chains ...envoyHostChain) string {
+	t.Helper()
+	got, err := renderEnvoyBootstrap(instance, "", cfg, chains, false)
+	require.NoError(t, err)
+	return got
+}
+
+func mustParseBootstrap(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(s), &doc), "rendered bootstrap must be valid YAML")
+	return doc
+}
+
+func bootstrapClusters(t *testing.T, doc map[string]any) []map[string]any {
+	t.Helper()
+	sr, ok := doc["static_resources"].(map[string]any)
+	require.True(t, ok, "static_resources missing from bootstrap")
+	raw, ok := sr["clusters"].([]any)
+	require.True(t, ok, "static_resources.clusters missing or not a slice")
+	out := make([]map[string]any, 0, len(raw))
+	for i, c := range raw {
+		m, ok := c.(map[string]any)
+		require.True(t, ok, "static_resources.clusters[%d] is not a map", i)
+		out = append(out, m)
+	}
+	return out
+}
+
+func clusterNamed(t *testing.T, doc map[string]any, name string) map[string]any {
+	t.Helper()
+	for _, c := range bootstrapClusters(t, doc) {
+		if c["name"] == name {
+			return c
 		}
 	}
 	return nil
+}
+
+func internalFilterChains(t *testing.T, doc map[string]any) []map[string]any {
+	t.Helper()
+	sr, _ := doc["static_resources"].(map[string]any)
+	listeners, _ := sr["listeners"].([]any)
+	for _, l := range listeners {
+		lm, _ := l.(map[string]any)
+		if lm["name"] != "tls_inspect_internal" {
+			continue
+		}
+		raw, _ := lm["filter_chains"].([]any)
+		out := make([]map[string]any, 0, len(raw))
+		for _, c := range raw {
+			if m, ok := c.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func filterChainNamed(t *testing.T, doc map[string]any, name string) map[string]any {
+	t.Helper()
+	for _, c := range internalFilterChains(t, doc) {
+		if c["name"] == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func hcmForHost(t *testing.T, doc map[string]any, host string) map[string]any {
+	t.Helper()
+	for _, fc := range internalFilterChains(t, doc) {
+		match, _ := fc["filter_chain_match"].(map[string]any)
+		serverNames, _ := match["server_names"].([]any)
+		if len(serverNames) != 1 || serverNames[0] != host {
+			continue
+		}
+		filters, _ := fc["filters"].([]any)
+		require.NotEmpty(t, filters)
+		hcm, _ := filters[0].(map[string]any)["typed_config"].(map[string]any)
+		return hcm
+	}
+	require.FailNow(t, "no terminating chain for "+host)
+	return nil
+}
+
+func httpFiltersForHost(t *testing.T, doc map[string]any, host string) []map[string]any {
+	t.Helper()
+	httpFilters, _ := hcmForHost(t, doc, host)["http_filters"].([]any)
+	out := make([]map[string]any, 0, len(httpFilters))
+	for _, f := range httpFilters {
+		out = append(out, f.(map[string]any))
+	}
+	return out
+}
+
+func httpFilterNamesForHost(t *testing.T, doc map[string]any, host string) []string {
+	t.Helper()
+	filters := httpFiltersForHost(t, doc, host)
+	names := make([]string, 0, len(filters))
+	for _, f := range filters {
+		names = append(names, f["name"].(string))
+	}
+	return names
+}
+
+func vhostForHost(t *testing.T, doc map[string]any, host string) map[string]any {
+	t.Helper()
+	vhosts, ok := hcmForHost(t, doc, host)["route_config"].(map[string]any)["virtual_hosts"].([]any)
+	require.True(t, ok && len(vhosts) > 0, "the chain for "+host+" routes")
+	return vhosts[0].(map[string]any)
+}
+
+func vhostHeadersRemoved(t *testing.T, doc map[string]any, host string) []any {
+	t.Helper()
+	raw, _ := vhostForHost(t, doc, host)["request_headers_to_remove"].([]any)
+	return raw
+}
+
+func chainRoutesForHost(t *testing.T, doc map[string]any, host string) []map[string]any {
+	t.Helper()
+	raw, ok := vhostForHost(t, doc, host)["routes"].([]any)
+	require.True(t, ok, "routes missing or not a slice for "+host)
+	out := make([]map[string]any, 0, len(raw))
+	for i, r := range raw {
+		m, ok := r.(map[string]any)
+		require.True(t, ok, "routes[%d] for %s is not a map", i, host)
+		out = append(out, m)
+	}
+	return out
 }
 
 func agentRestartStatus(t *testing.T, r *AgentReconciler, name string) (int64, string) {

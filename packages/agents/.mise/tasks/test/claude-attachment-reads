@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Claude Code reads message attachments without asking, wherever the platform puts them"
 //MISE sources=["claude-code/rootfs/etc/claude-code/managed-settings.json", "../ui/src/modules/files/lib/upload-path.ts", "../api-server/src/modules/channels/inbound-file.ts", ".mise/tasks/test/claude-attachment-reads"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

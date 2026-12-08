@@ -17,6 +17,7 @@ import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
   STAGED_SKILLS_DIR,
+  FILE_UPLOAD_ROUTE,
   backgroundWorkReportSchema,
   keepMarkRequestSchema,
   type AgentRuntimeContext,
@@ -36,11 +37,10 @@ import { createFileDocumentStoreBackend } from "./core/document-store.js";
 import { startMemReaper, startRuntimeMetrics } from "./core/mem-reaper.js";
 import { expandHome } from "./core/expand-home.js";
 import { createFilesService } from "./modules/files.js";
-import { RESERVED } from "./modules/workspace-path.js";
 import { composeArtifactApi } from "./modules/artifact-api/compose.js";
 import { composeKbPublish } from "./modules/kb-publish/compose.js";
+import { createFileUploadHandler } from "./modules/file-upload.js";
 import { createImportHandlers, sweepStaging } from "./modules/import/index.js";
-import { createTransferHandlers } from "./modules/transfer/index.js";
 import { composeSkills, resolveGitHubToken } from "./modules/skills/index.js";
 import { createGitCredentialHelperSetup } from "./modules/git/credential-helper.js";
 import { createPodServiceSupervisor } from "./modules/pod-service.js";
@@ -280,12 +280,9 @@ const sshUpgrade = createSshUpgrade({
 const importHandlers = createImportHandlers(homeDir, workDir, (msg) =>
   process.stderr.write(`[import] ${msg}\n`),
 );
-const transferHandlers = createTransferHandlers({
-  root: homeDir,
-  reserved: [...RESERVED],
-  log: (msg) => process.stderr.write(`[transfer] ${msg}\n`),
-});
-
+const fileUpload = createFileUploadHandler(homeDir, (msg) =>
+  process.stderr.write(`[file-upload] ${msg}\n`),
+);
 const artifactTouchReporter = createArtifactTouchReporter({
   client: harnessClient,
   log: (msg) => process.stderr.write(`[artifact-touch] ${msg}\n`),
@@ -565,6 +562,8 @@ process.env.PLATFORM_RUNTIME_URL = `http://127.0.0.1:${config.PORT}`;
 
 const processes = prepareProcesses(stateBackend);
 
+let permissionWaitMs: number | undefined;
+
 const {
   runtime: acpRuntime,
   triggerDriver,
@@ -578,6 +577,7 @@ const {
   subAgentSessions,
   platformMcpEntry,
   warmHistory,
+  replayLogs,
 } = composeAcp({
   command: config.PLATFORM_DEV
     ? ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
@@ -642,6 +642,7 @@ const {
   keepPolicy: processes.keepPolicy,
   onArtifactTouch: artifactTouchReporter.report,
   agentRequests: toolApprovalReporter,
+  permissionWaitMs: () => permissionWaitMs,
   onToolActivity: ({ sessionId }) =>
     void gitTraces.drain().then(() => changes.onToolCallSettled(sessionId)),
   onInvocationTurn: (sessionId, run) => {
@@ -1327,7 +1328,8 @@ const server = http.createServer((req, res) => {
         acp.idle &&
         !anyPtyBusy() &&
         !kbPublish.isBusy() &&
-        !invocationScripts.isBusy(),
+        !invocationScripts.isBusy() &&
+        !fileUpload.isBusy(),
       backgroundWork: acp.backgroundWork,
       keptProcesses: acp.keptProcesses,
       openLinks: acp.openLinks,
@@ -1341,22 +1343,8 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === "POST" && req.url === "/api/transfer/stage") {
-    void transferHandlers.handleStage(req, res);
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/transfer/publish") {
-    void transferHandlers.handlePublish(req, res);
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/transfer/read?")) {
-    void transferHandlers.handleRead(
-      req,
-      res,
-      new URL(req.url, "http://agent"),
-    );
+  if (req.method === "PUT" && req.url?.split("?")[0] === FILE_UPLOAD_ROUTE) {
+    void fileUpload.handleFileUpload(req, res);
     return;
   }
 
@@ -1520,7 +1508,6 @@ server.listen(config.PORT, () => {
   });
   if (environmentOf === "") {
     acpRuntime.prestart();
-    void sessionsService.adoptHarnessTitles();
   }
 
   if (imageSkillReconciler) {
@@ -1542,10 +1529,14 @@ server.listen(config.PORT, () => {
     process.stderr.write(`[import] ${msg}\n`),
   );
 
-  void runtimeChannel.helloOnBoot({
-    agentRuntimeVersion:
-      process.env.PLATFORM_AGENT_VERSION ?? "agent-runtime/unknown",
-  });
+  void runtimeChannel
+    .helloOnBoot({
+      agentRuntimeVersion:
+        process.env.PLATFORM_AGENT_VERSION ?? "agent-runtime/unknown",
+    })
+    .then((hello) => {
+      permissionWaitMs = hello.permissionWaitMs;
+    });
 
   if (envStore.ready()) scheduleRecovery();
 });
@@ -1574,6 +1565,7 @@ function gracefulShutdown(signal: string): void {
   browser.close();
   activeTurns.markStopped();
   acpRuntime.shutdown();
+  void replayLogs.closeAll();
   void modelCallExporter.stop();
   setTimeout(() => process.exit(0), 3_000).unref();
 }

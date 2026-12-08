@@ -27,6 +27,7 @@ function agent(extra: Partial<Agent> = {}): Agent {
     state: "running",
     effectiveHibernationTimeoutMin: 30,
     stopRequested: false,
+    disabled: false,
     overBudget: false,
     podRestarts: 0,
     contributionFailures: [],
@@ -191,7 +192,7 @@ describe("kit update", () => {
     async function tools(kitUpdate: McpSessionDeps["kitUpdate"]) {
       const session = createMcpSession("agent-1", {
         channelManager: {},
-        k8s: { namespace: "platform" },
+        namespace: "platform",
         kitUpdate,
       } as unknown as McpSessionDeps);
       const [clientTransport, serverTransport] =

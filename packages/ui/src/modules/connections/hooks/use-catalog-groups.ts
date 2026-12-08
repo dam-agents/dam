@@ -14,7 +14,6 @@ import {
   type CatalogTab,
   groupCatalog,
 } from "../lib/catalog-providers.js";
-import { damConnectionOffered } from "../lib/dam-connection.js";
 
 const NO_TEMPLATES: ConnectionTemplateView[] = [];
 
@@ -28,16 +27,11 @@ export function useCatalogGroups(connections: readonly ConnectionView[]): {
   const allTemplates = templatesQ.data ?? NO_TEMPLATES;
   const flags = useFeatures().data;
   const showInternal = flags?.["advanced-connections"] ?? false;
-  const damOffered = damConnectionOffered(flags);
 
   const byTab = useMemo(
     () =>
       groupCatalog({
-        offeredTemplates: filterOfferedTemplates(
-          allTemplates,
-          showInternal,
-          damOffered,
-        )
+        offeredTemplates: filterOfferedTemplates(allTemplates, showInternal)
           .filter((t) => !PROVIDER_TEMPLATE_IDS.has(t.id))
           .filter((t) => t.id !== SHARED_KB_TEMPLATE_ID),
         allTemplates,
@@ -47,7 +41,7 @@ export function useCatalogGroups(connections: readonly ConnectionView[]): {
             c.templateId !== SHARED_KB_TEMPLATE_ID,
         ),
       }),
-    [allTemplates, connections, showInternal, damOffered],
+    [allTemplates, connections, showInternal],
   );
   const populated = useMemo(
     () => [...byTab.values()].flat().filter((g) => g.connections.length > 0),

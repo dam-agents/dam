@@ -1,22 +1,12 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import {
-  createSlackWorker,
-  type SlackWorker,
-} from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { createMemorySlackOwnedThreads } from "../../modules/channels/infrastructure/slack-owned-threads-repository.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type {
-  AcpClient,
-  AcpSessionInfo,
-  SendPromptOpts,
-} from "../../core/acp-client.js";
+import type { AcpSessionInfo, SendPromptOpts } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 /**
  * TEST_OVERVIEW: An Agent's Slack post can hold buttons and fields. An
@@ -30,7 +20,6 @@ import { noArtifacts } from "../helpers/artifact-links.js";
  * passed on, and the same click is not passed on twice within a minute.
  */
 
-const OWNER = "kc|owner-1";
 const HOME = "C-HOME";
 const ASKER = "agent-asker";
 const WEB_SESSION = "web-1";
@@ -70,72 +59,46 @@ function textOf(prompt: string | ContentBlock[]): string {
 }
 
 function harness() {
-  const gw = createFakeSlackGateway();
-  gw.setChannels([{ id: HOME, name: "home", botIsMember: true }]);
-  gw.setThreadedHistory([]);
   const prompts: Prompt[] = [];
   const created: AcpSessionInfo[] = [];
   let clicks = 0;
 
-  const makeAcp = (agent: string): AcpClient => ({
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [{ sessionId: WEB_SESSION }, ...created],
-    sendPrompt: async (prompt, sendOpts: SendPromptOpts) => {
-      const resumed =
-        "resumeSessionId" in sendOpts ? sendOpts.resumeSessionId : null;
-      if ("platformMeta" in sendOpts && sendOpts.platformMeta)
-        created.push({
-          sessionId: `slack-${created.length + 1}`,
-          platform: sendOpts.platformMeta,
-        });
-      prompts.push({ agent, text: textOf(prompt), resumed });
-      return "answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  });
-
-  const agents = {
-    ensureReady: async () => {},
-    get: async (id: string) => (id === ASKER ? { id, name: "Asker" } : null),
-  } as unknown as AgentsService;
-
-  const worker: SlackWorker = createSlackWorker({
-    makeAcpClient: makeAcp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        { instanceName: ASKER, owner: OWNER, ambient: false, isDefault: true },
-      ],
-      resolveSlackChannelsByInstance: async () => [{ id: HOME, teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
+  const { gw, worker } = slackWorkerHarness({
+    boundChannelId: HOME,
+    channels: [{ id: HOME, name: "home", botIsMember: true }],
+    agentNames: { [ASKER]: "Asker" },
     ownedThreads: createMemorySlackOwnedThreads(),
-    fieldChangeQuietMs: 0,
+    makeAcp: (base, agent) => ({
+      ...base,
+      listSessions: async () => [{ sessionId: WEB_SESSION }, ...created],
+      sendPrompt: async (prompt, sendOpts: SendPromptOpts) => {
+        const resumed =
+          "resumeSessionId" in sendOpts ? sendOpts.resumeSessionId : null;
+        if ("platformMeta" in sendOpts && sendOpts.platformMeta)
+          created.push({
+            sessionId: `slack-${created.length + 1}`,
+            platform: sendOpts.platformMeta,
+          });
+        prompts.push({ agent, text: textOf(prompt), resumed });
+        return "answer";
+      },
+    }),
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async () => [
+          {
+            instanceName: ASKER,
+            owner: OWNER,
+            ambient: false,
+            isDefault: true,
+          },
+        ],
+        resolveSlackChannelsByInstance: async () => [{ id: HOME, teamId: "" }],
+      } as never,
+      fieldChangeQuietMs: 0,
+    },
   });
+  gw.setThreadedHistory([]);
 
   const notices = () =>
     gw

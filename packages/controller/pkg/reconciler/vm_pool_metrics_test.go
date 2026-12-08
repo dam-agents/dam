@@ -91,7 +91,7 @@ func eventsWithReason(t *testing.T, r *AgentReconciler, reason string) int {
 	return n
 }
 
-// TEST_SCENARIO: committed is what the runners' limits and claims promise, reserved what their requests hold, capacity what the nodes hold; storage capacity is absent until the claims' storage driver publishes one, and then it is that. Each user's runner counts once per resource at the level its own usage read gives.
+// TEST_SCENARIO: committed is what the runners' limits and claims promise, reserved what their requests hold, capacity what the nodes hold; storage capacity stays absent even where the storage driver publishes what it has left to provision. Each user's runner counts once per resource at the level its own usage read gives.
 func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	r, node, _ := poolPassReconciler(t)
 	node.usage.Memory.LimitMiB, node.usage.Memory.CommittedMiB = 12288, 3072
@@ -105,8 +105,6 @@ func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	assert.Equal(t, int64(4<<30), pool.Reserved["memory"])
 	assert.Equal(t, int64(64<<30), pool.Capacity["memory"])
 	assert.Equal(t, int64(16000), pool.Capacity["cpu"])
-	_, has := pool.Capacity["storage"]
-	assert.False(t, has, "no driver publishes the claims' storage capacity")
 	assert.Equal(t, int64(1), pool.Runners[[2]string{"memory", "ok"}])
 	assert.Equal(t, int64(1), pool.Runners[[2]string{"storage", "warning"}])
 
@@ -117,7 +115,8 @@ func TestThePoolPassSumsWhatThePoolsPromiseAgainstTheCluster(t *testing.T) {
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	pool, _, _, _, _, _ = r.vmPool(context.Background())
-	assert.Equal(t, int64(1<<40), pool.Capacity["storage"])
+	_, has := pool.Capacity["storage"]
+	assert.False(t, has, "what a storage driver has left to provision is not the size of the pool the claims are on")
 }
 
 // TEST_SCENARIO: a pool that becomes critical names its user once, by a Warning Event on each of their vm Agents; a pool that stays critical across passes does not repeat it, and one that leaves and comes back does.
@@ -221,31 +220,23 @@ func TestARunnerWithNoAvailablePodIsCountedAndNamesItsUserOnce(t *testing.T) {
 // UNIT_BOUNDARY_DESCRIPTION: the Deployment's available count and the instant its Available condition turned false, which is the grace the pass reads; the pod behind it is unchanged, because the pass must not depend on a pod that may not exist.
 func setRunnerUnavailable(t *testing.T, r *AgentReconciler, owner string, since time.Time) {
 	t.Helper()
-	ctx := context.Background()
-	deps := r.client.AppsV1().Deployments("test-agents")
-	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Status.AvailableReplicas = 0
-	dep.Status.Conditions = []appsv1.DeploymentCondition{{
-		Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, LastTransitionTime: metav1.NewTime(since),
-	}}
-	_, err = deps.UpdateStatus(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDepStatus(t, r, owner, func(dep *appsv1.Deployment) {
+		dep.Status.AvailableReplicas = 0
+		dep.Status.Conditions = []appsv1.DeploymentCondition{{
+			Type: appsv1.DeploymentAvailable, Status: corev1.ConditionFalse, LastTransitionTime: metav1.NewTime(since),
+		}}
+	})
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Deployment ready again, with the transition stamped now, as a Deployment controller would write it.
 func setRunnerAvailable(t *testing.T, r *AgentReconciler, owner string) {
 	t.Helper()
-	ctx := context.Background()
-	deps := r.client.AppsV1().Deployments("test-agents")
-	dep, err := deps.Get(ctx, r.runnerName(owner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Status.AvailableReplicas = 1
-	dep.Status.Conditions = []appsv1.DeploymentCondition{{
-		Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now()),
-	}}
-	_, err = deps.UpdateStatus(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDepStatus(t, r, owner, func(dep *appsv1.Deployment) {
+		dep.Status.AvailableReplicas = 1
+		dep.Status.Conditions = []appsv1.DeploymentCondition{{
+			Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now()),
+		}}
+	})
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the node keeps the transition time it had, so the assertion is not about this call: a node reported ready again has been ready since now, and one reported not ready again has been not ready past the grace.

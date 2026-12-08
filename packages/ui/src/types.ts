@@ -61,12 +61,15 @@ interface FilePart {
   size?: number;
 }
 
-interface UploadedFilePart extends FilePart {
-  data: string;
+interface StagedFilePart {
+  kind: "file";
+  name: string;
+  mimeType: string;
+  file: File;
   size: number;
 }
 
-export type Attachment = ImagePart | UploadedFilePart;
+export type Attachment = ImagePart | StagedFilePart;
 
 export interface RetryPayload {
   text: string;
@@ -133,7 +136,6 @@ export interface TemplateView {
   tags?: string[];
   docsUrl?: string;
   releaseNotesUrl?: string;
-  setupNote?: { title: string; body: string };
   experimental: boolean;
 }
 
@@ -176,6 +178,9 @@ export interface AgentView {
   state: AgentState;
   error?: string;
   stopRequested: boolean;
+  disabled: boolean;
+  disabledAt?: string;
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -205,7 +210,6 @@ export interface AgentView {
       | "createdAt"
     >)[];
   kbTemplateId: string | null;
-  kbShareRoots?: string[];
   starterKit: string | null;
   starterKitOnboarded: string | null;
   onboardingSteps?: OnboardingStep[];

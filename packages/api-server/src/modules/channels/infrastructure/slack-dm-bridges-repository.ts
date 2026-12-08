@@ -1,4 +1,4 @@
-import type { Db } from "db";
+import type { Db, DbTx } from "db";
 import {
   and,
   channels,
@@ -9,7 +9,6 @@ import {
   sql,
 } from "db";
 import { ChannelType } from "api-server-api";
-import type { Tx } from "../../../core/unit-of-work.js";
 import {
   insertEmailIdentityLinkIfAbsent,
   type IdentityLinkSource,
@@ -114,7 +113,10 @@ function toBridge(row: typeof slackDmBridges.$inferSelect): SlackDmBridge {
  * rows; the lock existing before any row does is what serializes a connect that
  * inserts the first link against a sign-in that proves a different owner.
  */
-export async function lockSlackDm(tx: Tx, slackUserId: string): Promise<void> {
+export async function lockSlackDm(
+  tx: DbTx,
+  slackUserId: string,
+): Promise<void> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`slack-dm:${slackUserId}`}, 0))`,
   );
@@ -135,7 +137,7 @@ export async function lockSlackDm(tx: Tx, slackUserId: string): Promise<void> {
  * created it, which is the only caller that may greet.
  */
 export function createSlackDmBridgesRepository(db: Db) {
-  const tx = <T>(fn: (tx: Tx) => Promise<T>) => db.transaction(fn);
+  const tx = <T>(fn: (tx: DbTx) => Promise<T>) => db.transaction(fn);
 
   async function settleConnect(
     input: SlackDmSettleInput,
@@ -289,7 +291,7 @@ export function createSlackDmBridgesRepository(db: Db) {
   }
 
   async function claimDefaultIfVacant(
-    t: Tx,
+    t: DbTx,
     agentId: string,
     teamId: string,
     dmChannelId: string,

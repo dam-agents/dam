@@ -68,7 +68,6 @@ Read a whole session: the file top-to-bottom is the conversation; assistant line
 Store: SQLite at `~/.bob/db/bob.db`, tables `tasks` (one per conversation) and `messages`.
 `tasks` carries `id`, `title`, `first_message`, `directory`, `updated_at` (epoch milliseconds).
 `messages` carries `role`, `data` (JSON: `{"role": …, "content": string | [{"text": …}]}`), `created_at` (epoch milliseconds).
-Platform session id ↔ bob task id map: `~/.bob/platform-shim-sessions.json`.
 
 List conversations in the window:
 

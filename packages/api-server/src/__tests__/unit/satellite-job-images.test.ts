@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import {
   MAX_JOB_IMAGES,
   MAX_JOB_OUTPUT_BYTES,
-  reportInputSchema,
+  reportFencedInputSchema,
   satelliteImagesSchema,
   storedPayloadBytes,
   type JobOutcome,
@@ -20,6 +20,7 @@ import { createSatellitesRepository } from "../../modules/satellites/infrastruct
 import { registerSatelliteTools } from "../../modules/satellites/mcp-tools.js";
 import { createSatelliteAgentOps } from "../../modules/satellites/services/agent-ops.js";
 import { createSatelliteWorkerOps } from "../../modules/satellites/services/worker-ops.js";
+import { stubFileChannel } from "../helpers/satellite-fakes.js";
 
 /**
  * TEST_OVERVIEW: What an Agent receives from a Satellite tool that returns an
@@ -44,6 +45,7 @@ const IMAGE = { type: "image", data: PNG_1X1, mimeType: "image/png" } as const;
 const REPORT = {
   satellite: "gpu-box",
   sequence: 7,
+  incarnation: "11111111-1111-4111-8111-111111111111",
   outcome: {
     status: "done" as const,
     isError: false,
@@ -57,6 +59,8 @@ const REPORT = {
 function view(tools: string[]): SatelliteView {
   return {
     name: "gpu-box",
+    kind: "tools",
+    filesWritable: false,
     description: null,
     host: null,
     online: true,
@@ -183,29 +187,31 @@ describe("the images a report may carry", () => {
       });
     const bigger = 4 + room - (room % 4);
     expect(
-      reportInputSchema.safeParse(report([image(4), image(bigger)])).success,
+      reportFencedInputSchema.safeParse(report([image(4), image(bigger)]))
+        .success,
     ).toBe(true);
     expect(
-      reportInputSchema.safeParse(report([image(4), image(bigger + 4)]))
+      reportFencedInputSchema.safeParse(report([image(4), image(bigger + 4)]))
         .success,
     ).toBe(false);
   });
 
   it("refuses images that are each allowed but together pass the ceiling", () => {
     expect(
-      reportInputSchema.safeParse(report([image(600_000), image(600_000)]))
-        .success,
+      reportFencedInputSchema.safeParse(
+        report([image(600_000), image(600_000)]),
+      ).success,
     ).toBe(false);
   });
 
   it("counts the text against the ceiling in bytes, not characters", () => {
     const wide = "\u0800".repeat(Math.ceil((MAX_JOB_OUTPUT_BYTES + 30) / 3));
     expect(
-      reportInputSchema.safeParse(report([], wide)).success,
+      reportFencedInputSchema.safeParse(report([], wide)).success,
       "a report with no image keeps the character cap it always had",
     ).toBe(true);
     expect(
-      reportInputSchema.safeParse(report([image(4096)], wide)).success,
+      reportFencedInputSchema.safeParse(report([image(4096)], wide)).success,
     ).toBe(false);
   });
 
@@ -220,8 +226,10 @@ describe("the images a report may carry", () => {
     const envelope = storedPayloadBytes({ output: "", images: [IMAGE] });
     const fits = Math.floor((MAX_JOB_OUTPUT_BYTES - envelope) / 6);
     const escaped = (chars: number) => report([IMAGE], "\u0001".repeat(chars));
-    expect(reportInputSchema.safeParse(escaped(fits)).success).toBe(true);
-    expect(reportInputSchema.safeParse(escaped(fits + 1)).success).toBe(false);
+    expect(reportFencedInputSchema.safeParse(escaped(fits)).success).toBe(true);
+    expect(reportFencedInputSchema.safeParse(escaped(fits + 1)).success).toBe(
+      false,
+    );
   });
 
   it("refuses more images than a Job may carry", () => {
@@ -268,7 +276,6 @@ describe("a reported job read back", () => {
       agentId: "agent-1",
       tool: "plot",
       args: {},
-      transferDirection: null,
       status: "running",
       isError: false,
       exitCode: null,
@@ -328,6 +335,7 @@ describe("a reported job read back", () => {
     };
     const workerOps = createSatelliteWorkerOps({
       repo: repo as never,
+      fileChannel: stubFileChannel(),
       maxConcurrentCeiling: 64,
       deliverOutcome: async () => {},
     });
@@ -441,6 +449,7 @@ describe("a settlement that fails", () => {
   it("names the job and the driver's code, never the payload it was writing", async () => {
     const workerOps = createSatelliteWorkerOps({
       repo: failingRepo(driverFailure("57P01")),
+      fileChannel: stubFileChannel(),
       maxConcurrentCeiling: 64,
       deliverOutcome: async () => {},
     });
@@ -462,6 +471,7 @@ describe("a settlement that fails", () => {
   it("reaches the log without the image either", async () => {
     const workerOps = createSatelliteWorkerOps({
       repo: failingRepo(driverFailure("57P01")),
+      fileChannel: stubFileChannel(),
       maxConcurrentCeiling: 64,
       deliverOutcome: async () => {},
     });
@@ -478,7 +488,7 @@ describe("a settlement that fails", () => {
         code: "INTERNAL_SERVER_ERROR",
         cause: failure,
       }),
-      path: "satellites.report",
+      path: "satellites.reportFenced",
     });
 
     expect(CAPTURED).toHaveLength(1);

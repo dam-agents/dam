@@ -23,6 +23,7 @@ const (
 	annGatewayCredentialsRev     = "agent-platform.ai/credentials-rev"
 	annGatewayCredentialsTouched = "agent-platform.ai/credentials-touched"
 	annGatewayCredentialsResync  = "agent-platform.ai/credentials-resync"
+	annGatewayBootstrapRev       = "agent-platform.ai/envoy-bootstrap-rev"
 	gatewayCredentialsResyncWait = 5 * time.Second
 )
 
@@ -35,6 +36,7 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 	if hibernated {
 		replicas = 0
 	}
+	revisionHistoryLimit := int32(0)
 
 	gatewayName := GatewayName(agentName)
 	labels := map[string]string{
@@ -69,6 +71,13 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 		EnableServiceLinks:            &falseVal,
 		Containers:                    containers,
 		Volumes:                       volumes,
+		// UNIT_BOUNDARY_DESCRIPTION: every gateway pod of the install counts toward the spread, since each agent's StatefulSet holds one pod and a spread over its own pods would spread nothing. It only prefers a node with fewer gateways: a wake never waits for a node that keeps the spread even, and a node that cannot start pods takes fewer of them.
+		TopologySpreadConstraints: []corev1.TopologySpreadConstraint{{
+			MaxSkew:           1,
+			TopologyKey:       corev1.LabelHostname,
+			WhenUnsatisfiable: corev1.ScheduleAnyway,
+			LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{LabelRole: RoleGateway}},
+		}},
 	}
 
 	return &appsv1.StatefulSet{
@@ -79,9 +88,10 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 			OwnerReferences: []metav1.OwnerReference{ownerRef},
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas:    &replicas,
-			ServiceName: gatewayName,
-			Selector:    &metav1.LabelSelector{MatchLabels: labels},
+			Replicas:             &replicas,
+			RevisionHistoryLimit: &revisionHistoryLimit,
+			ServiceName:          gatewayName,
+			Selector:             &metav1.LabelSelector{MatchLabels: labels},
 			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
 				Type: appsv1.RollingUpdateStatefulSetStrategyType,
 				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
@@ -123,10 +133,16 @@ func BuildGatewayService(agentName string, cfg *config.Config, ownerRef metav1.O
 	}
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: Envoy reads the bootstrap from --config-path once, at start, so a changed one reaches the pod only through a restart. The template carries a digest of the bytes the ConfigMap holds, which are the rendered static configuration and none of the mounted Secret files Envoy watches.
+func stampBootstrapRev(ss *appsv1.StatefulSet, bootstrap *corev1.ConfigMap) {
+	sum := sha256.Sum256([]byte(bootstrap.Data["envoy.yaml"]))
+	ss.Spec.Template.Annotations[annGatewayBootstrapRev] = hex.EncodeToString(sum[:8])
+}
+
 func gatewayCredentialsRev(secrets []corev1.Secret) string {
 	h := sha256.New()
 	for _, s := range secrets {
-		if s.Labels[envoySecretTypeLabel] != envoySecretTypeAllowOnly {
+		if gatewayMountsSecret(s) {
 			fmt.Fprintf(h, "%s@%s\n", s.Name, s.ResourceVersion)
 		}
 	}
@@ -169,4 +185,27 @@ func (r *AgentReconciler) nudgeCredentialSync(ctx context.Context, pod *corev1.P
 		return 0, err
 	}
 	return recheck, nil
+}
+
+func sameServicePorts(have, want []corev1.ServicePort) bool {
+	if len(have) != len(want) {
+		return false
+	}
+	key := func(p corev1.ServicePort) string {
+		proto := p.Protocol
+		if proto == "" {
+			proto = corev1.ProtocolTCP
+		}
+		return fmt.Sprintf("%s/%s/%d/%s", p.Name, proto, p.Port, p.TargetPort.String())
+	}
+	seen := map[string]bool{}
+	for _, p := range have {
+		seen[key(p)] = true
+	}
+	for _, p := range want {
+		if !seen[key(p)] {
+			return false
+		}
+	}
+	return true
 }

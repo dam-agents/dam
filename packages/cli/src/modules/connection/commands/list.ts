@@ -3,13 +3,18 @@ import {
   aliasForTemplateId,
   PROVIDER_TEMPLATE_IDS,
   type ConnectionView,
+  type GrantScope,
+  type GrantToolAccess,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { formatExpiry } from "../domain/credential-check.js";
@@ -18,9 +23,12 @@ import {
   defaultMarks,
   type DefaultMark,
 } from "../domain/default-account.js";
+import { grantReach } from "../domain/github-grant.js";
 import { childrenOf, parentLabel } from "../domain/github-parent.js";
 import { formatScope, scopeKindOf, scopeOf } from "../domain/github-scope.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { formatToolAccess } from "../domain/grant-tool-access.js";
+import { formatToolMode } from "../domain/tool-mode.js";
+import { readAgentGrants } from "./resolve-agent-connections.js";
 
 const HEADER = [
   "ID",
@@ -59,11 +67,25 @@ function statusCell({ status, check, retiredHost }: ConnectionView): string {
     : status;
 }
 
-function scopeCell(c: ConnectionView, children: number): string {
+type GrantAccess = ReadonlyMap<string, GrantToolAccess>;
+/* UNIT_BOUNDARY_DESCRIPTION: the scope on one Agent's grant of each GitHub account it holds; null is a grant with none, which reaches everything the account does. */
+type GrantScopes = ReadonlyMap<string, GrantScope | null>;
+
+function scopeCell(
+  c: ConnectionView,
+  children: number,
+  access?: GrantAccess,
+  scopes?: GrantScopes,
+): string {
+  const granted = access?.get(c.id);
+  if (granted) return formatToolAccess(granted);
+  if (c.toolAccess) return formatToolMode(c.toolAccess.mode);
   if (!c.isParent) return formatScope(scopeOf(c), scopeKindOf(c));
+  const scope = scopes?.get(c.id);
+  if (scope !== undefined) return grantReach(c, scope);
   return children > 0
-    ? `${parentLabel(c)} (never granted itself)`
-    : `${parentLabel(c)} (no connection made from it yet)`;
+    ? `${parentLabel(c)} (${children} made from it by an earlier release)`
+    : parentLabel(c);
 }
 
 function treeRows(
@@ -89,6 +111,8 @@ function treeRows(
 function tableFor(
   views: readonly ConnectionView[],
   marks?: ReadonlyMap<string, DefaultMark>,
+  access?: GrantAccess,
+  scopes?: GrantScopes,
 ): string {
   return renderTable([
     marks ? [...HEADER, "DEFAULT"] : HEADER,
@@ -100,7 +124,7 @@ function tableFor(
       providerCell(c),
       c.hosts.join(","),
       c.check?.expiresAt ? formatExpiry(c.check.expiresAt) : "—",
-      scopeCell(c, children),
+      scopeCell(c, children, access, scopes),
       ...(marks ? [defaultCell(marks.get(c.id))] : []),
     ]),
   ]);
@@ -109,14 +133,20 @@ function tableFor(
 function withScope(
   views: readonly ConnectionView[],
   marks?: ReadonlyMap<string, DefaultMark>,
+  access?: GrantAccess,
+  scopes?: GrantScopes,
 ) {
   return views.map((c) => {
     const scope = scopeOf(c);
     const mark = marks?.get(c.id);
+    const grantToolAccess = access?.get(c.id);
+    const grantScope = scopes?.get(c.id);
     return {
       ...c,
       ...(scope && { scope }),
       ...(mark && { default: mark }),
+      ...(grantToolAccess && { grantToolAccess }),
+      ...(grantScope !== undefined && { grantScope }),
     };
   });
 }
@@ -133,12 +163,11 @@ function onlyProviders(
     : views;
 }
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description(
       "List team connections, or the connections granted to one Agent",
@@ -154,19 +183,33 @@ export function buildListCommand(deps: {
     )
     .option(
       "--json",
-      "emit raw JSON instead of the default table; a GitHub connection carries scope { restricted, fullAccess?, account?, repositories?, repositoryIds?, permissions? }, " +
-        "with fullAccess: true when it reaches everything its sign-in or installation reaches; " +
-        "a GitHub sign-in or installation carries isParent: true, and each connection made from it parentId; " +
+      "emit raw JSON instead of the default table; a GitHub sign-in or installation carries isParent: true and, listed for an agent, " +
+        "grantScope, the scope on that agent's grant, null when it reaches everything; " +
+        "a connection an earlier release made from one carries parentId and scope { restricted, fullAccess?, account?, repositories?, repositoryIds?, permissions? }; " +
+        "an MCP connection carries toolAccess { mode, modes, defaultMode, tools, listedAt, listError }, with mode allow-all, read-only or needs-approval; " +
         "a connection on a GitHub Enterprise host the server retired carries retiredHost; " +
         "a checked credential carries its last check { status: passed|failed|unchecked, account?, expiresAt?, scopes?, installedOn?, repositories?, repositoriesTruncated?, reason?, at }; " +
-        "listed for an agent, a connection that shares its host with another granted one carries default { kind, scope, active }",
+        "listed for an agent, a connection that shares its host with another granted one carries default { kind, scope, active }, " +
+        "and an MCP connection the gateway reads carries that agent's grantToolAccess { read, write, overrides }, each rule allow, ask or block",
     )
     .addHelpText(
       "after",
-      "\nA GitHub sign-in or GitHub App installation holds the credential and is never\n" +
-        "granted to an agent. The connections made from it are listed under it, each\n" +
-        "with its own SCOPE. FULL ACCESS marks one that reaches everything its sign-in\n" +
-        "or installation reaches; limit it with `dam connection scope`.\n" +
+      "\nListed for an agent, the SCOPE of a GitHub sign-in or GitHub App installation\n" +
+        "is what that agent reaches through it: the scope on the agent's grant, or FULL\n" +
+        "ACCESS for everything it reaches. Change it with\n" +
+        "`dam connection scope <sign-in or installation> --agent <agent>`.\n" +
+        "A connection that an earlier release made from a sign-in or installation is\n" +
+        "listed under it until the platform turns it into a grant.\n" +
+        "\nAn MCP connection's SCOPE is its tool mode: `allow all`, `read only` (only\n" +
+        "the tools that read pass) or `needs approval` (the tools that read pass,\n" +
+        "every other tool call waits until someone approves it). A Slack Account is\n" +
+        "`read only` unless you choose another mode. Change it with\n" +
+        "`dam connection scope <connection> --mode <mode>`;\n" +
+        "`dam connection tools <connection>` lists its tools.\n" +
+        "\nListed for an agent, an MCP connection's SCOPE is that agent's own tool\n" +
+        "access, such as `read only`, `asks before writing` or `allows everything`,\n" +
+        "with the number of tools that have their own rule; change it with\n" +
+        "`dam connection scope <connection> --agent <agent>`.\n" +
         "\nEXPIRES is when the credential expires, as its last check found it.\n" +
         "\nPROVIDER names a model provider's alias, the harnesses that run on it, and\n" +
         "`preferred` on the one a plain `dam agent create` (no --provider, --template\n" +
@@ -186,10 +229,10 @@ export function buildListCommand(deps: {
         opts: { server?: string; json?: boolean; providers?: boolean },
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
         if (ref === undefined) {
-          const result = await svc.list();
+          const result = await trpcCall(() => trpc.connections.list.query());
           exitOnServiceError(result, host);
           const views = onlyProviders(result.value, opts.providers);
           if (opts.json) {
@@ -216,8 +259,8 @@ export function buildListCommand(deps: {
         );
 
         const [grantsRes, allRes] = await Promise.all([
-          svc.agentGrants(agent.id),
-          svc.list(),
+          readAgentGrants(trpc, agent.id),
+          trpcCall(() => trpc.connections.list.query()),
         ]);
         exitOnServiceError(grantsRes, host);
         exitOnServiceError(allRes, host);
@@ -231,11 +274,23 @@ export function buildListCommand(deps: {
           else missing.push(connectionId);
         }
         const marks = defaultMarks(granted, grantsRes.value);
+        const access: GrantAccess = new Map(
+          grantsRes.value.flatMap((g) =>
+            g.toolAccess ? [[g.connectionId, g.toolAccess] as const] : [],
+          ),
+        );
+        const scopes: GrantScopes = new Map(
+          grantsRes.value.flatMap((g) =>
+            byId.get(g.connectionId)?.isParent
+              ? [[g.connectionId, g.scope ?? null] as const]
+              : [],
+          ),
+        );
         const matched = onlyProviders(granted, opts.providers);
 
         if (opts.json) {
           return writeStdoutAndExit(
-            `${JSON.stringify(withScope(matched, marks))}\n`,
+            `${JSON.stringify(withScope(matched, marks, access, scopes))}\n`,
             EXIT_SUCCESS,
           );
         }
@@ -251,7 +306,10 @@ export function buildListCommand(deps: {
           );
         }
         if (matched.length > 0) {
-          return writeStdoutAndExit(tableFor(matched, marks), EXIT_SUCCESS);
+          return writeStdoutAndExit(
+            tableFor(matched, marks, access, scopes),
+            EXIT_SUCCESS,
+          );
         }
         process.exit(EXIT_SUCCESS);
       },

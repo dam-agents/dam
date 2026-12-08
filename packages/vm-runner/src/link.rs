@@ -1,12 +1,9 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use smolvm::config::{PublishedSocketConfig, SocketDirection};
-use tokio_util::sync::CancellationToken;
 
-use crate::locked;
+use crate::ListenerRegistry;
 
 // UNIT_BOUNDARY_DESCRIPTION: the link between agents' machines. A machine reaches another's SSH server over two vsock ports of each machine, which smolvm maps to Unix sockets in each machine's own directory, the only directory its VMM may touch. The dial port only dials out: its guest connects to the host and libkrun connects to a socket the runner listens on. The accept port only accepts: libkrun listens on a socket in its directory and hands each connection to the guest's listener. The runner joins them only from a machine allowed to dial to a machine that accepts from that very machine, so an Environment never reaches its owning agent and a sub-agent never reaches its driver. The guest names the target on its first line; the runner refuses one that does not accept from it.
 
@@ -22,7 +19,6 @@ pub const ENVIRONMENT_LINK_SOCKET: &str = "env-sshd.sock";
 
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 const NAME_LIMIT: usize = 128;
-const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 // UNIT_BOUNDARY_DESCRIPTION: a machine's part in the link: whether its guest may dial out, which every machine but an Environment may, and the one agent whose machine may dial into it, if any. An Environment accepts from its owning agent and never dials; a sub-agent dials its own Environments and accepts from its driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,11 +89,13 @@ pub fn published_sockets(vm_dir: &Path) -> [PublishedSocketConfig; 2] {
             direction: SocketDirection::Mount,
             guest_path: DIAL_GUEST_PATH.into(),
             host_path: at(AGENT_LINK_SOCKET),
+            baud: None,
         },
         PublishedSocketConfig {
             direction: SocketDirection::Expose,
             guest_path: ACCEPT_GUEST_PATH.into(),
             host_path: at(ENVIRONMENT_LINK_SOCKET),
+            baud: None,
         },
     ]
 }
@@ -110,6 +108,26 @@ pub fn write_role(vm_dir: &Path, role: &Role) -> anyhow::Result<()> {
     )?)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a machine's published sockets with its two link sockets first and second (published_sockets), which smolvm maps to the first two published vsock ports, with their host ends in the machine's own smolvm directory, the one directory Landlock leaves the VMM. The ones an earlier start added are replaced, the single socket of an older runner included. The runner writes them into the machine's record before each start, as smolvm launches the record's sockets and refuses a boot config changed after it wrote it. A machine with no role file, made by an earlier runner, keeps its sockets as they are and boots with no link.
+pub fn with_link_sockets(
+    vm_dir: &Path,
+    sockets: &[PublishedSocketConfig],
+) -> Vec<PublishedSocketConfig> {
+    if read_role(vm_dir).is_none() {
+        return sockets.to_vec();
+    }
+    let link = [LEGACY_GUEST_PATH, DIAL_GUEST_PATH, ACCEPT_GUEST_PATH];
+    published_sockets(vm_dir)
+        .into_iter()
+        .chain(
+            sockets
+                .iter()
+                .filter(|s| !link.contains(&s.guest_path.as_str()))
+                .cloned(),
+        )
+        .collect()
+}
+
 pub fn read_role(vm_dir: &Path) -> Option<Role> {
     Role::decode(&std::fs::read_to_string(vm_dir.join(LINK_ROLE_FILE)).ok()?)
 }
@@ -118,83 +136,61 @@ pub fn read_role(vm_dir: &Path) -> Option<Role> {
 pub type Dirs = dyn Fn(&str) -> Option<PathBuf> + Send + Sync;
 
 pub struct Links {
-    runtime: tokio::runtime::Handle,
     dirs: std::sync::Arc<Dirs>,
-    serving: Mutex<HashMap<String, CancellationToken>>,
+    listeners: ListenerRegistry,
 }
 
 impl Links {
     pub fn new(runtime: tokio::runtime::Handle, dirs: std::sync::Arc<Dirs>) -> Self {
         Self {
-            runtime,
             dirs,
-            serving: Mutex::new(HashMap::new()),
+            listeners: ListenerRegistry::new(runtime),
         }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: listens on the dial socket of a machine that may dial, replacing a listener a crashed runner left. Called on every create, reshape and runner start for every such machine; a second call for a machine already served does nothing.
     pub fn serve(&self, agent: &str) -> anyhow::Result<()> {
-        let mut serving = locked(&self.serving);
-        if serving.contains_key(agent) {
-            return Ok(());
-        }
-        let Some(dir) = (self.dirs)(agent) else {
-            return Ok(());
-        };
-        let path = dir.join(AGENT_LINK_SOCKET);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let _ = std::fs::remove_file(&path);
-        let listener = std::os::unix::net::UnixListener::bind(&path)
-            .map_err(|e| anyhow::anyhow!("listening on {}: {e}", path.display()))?;
-        listener.set_nonblocking(true)?;
-        let stop = CancellationToken::new();
-        serving.insert(agent.to_string(), stop.clone());
         let dirs = self.dirs.clone();
-        let agent = agent.to_string();
-        self.runtime.spawn(async move {
-            let Ok(listener) = tokio::net::UnixListener::from_std(listener) else {
-                return;
-            };
-            loop {
-                let accepted = tokio::select! {
-                    _ = stop.cancelled() => return,
-                    accepted = listener.accept() => accepted,
+        let machine = agent.to_string();
+        self.listeners.serve(
+            agent,
+            || {
+                let Some(dir) = (self.dirs)(agent) else {
+                    return Ok(None);
                 };
-                let Ok((conn, _)) = accepted else {
-                    tokio::select! {
-                        _ = stop.cancelled() => return,
-                        _ = tokio::time::sleep(ACCEPT_RETRY) => continue,
-                    }
-                };
+                let path = dir.join(AGENT_LINK_SOCKET);
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                let _ = std::fs::remove_file(&path);
+                let listener = std::os::unix::net::UnixListener::bind(&path)
+                    .map_err(|e| anyhow::anyhow!("listening on {}: {e}", path.display()))?;
+                listener.set_nonblocking(true)?;
+                Ok(Some(tokio::net::UnixListener::from_std(listener)?))
+            },
+            move |conn| {
                 let dirs = dirs.clone();
-                let agent = agent.clone();
-                tokio::spawn(async move {
+                let agent = machine.clone();
+                async move {
                     if let Err(e) = splice(&*dirs, &agent, conn).await {
                         tracing::info!(machine = %agent, error = %e, "link refused");
                     }
-                });
-            }
-        });
-        Ok(())
+                }
+            },
+        )
     }
 
     pub fn stop(&self, agent: &str) {
-        if let Some(stop) = locked(&self.serving).remove(agent) {
-            stop.cancel();
-        }
+        self.listeners.stop(agent);
     }
 
     pub fn stop_all(&self) {
-        for (_, stop) in locked(&self.serving).drain() {
-            stop.cancel();
-        }
+        self.listeners.stop_all();
     }
 
     #[cfg(test)]
     pub fn is_serving(&self, agent: &str) -> bool {
-        locked(&self.serving).contains_key(agent)
+        self.listeners.contains(agent)
     }
 }
 
@@ -334,6 +330,33 @@ mod tests {
         assert_eq!(dial.host_path.as_deref(), Some("/vm/a/env-link.sock"));
         assert_eq!(accept.direction, SocketDirection::Expose);
         assert_eq!(accept.host_path.as_deref(), Some("/vm/a/env-sshd.sock"));
+    }
+
+    // TEST_SCENARIO: a machine's record gets its two link sockets, dial first and accept second so they take the first two published vsock ports, in place of the ones an earlier start added, the single socket of an older runner included, and every other socket kept after them; a machine with no role file keeps its sockets untouched.
+    #[test]
+    fn a_start_puts_the_link_sockets_first_in_the_record() {
+        let dir = TempDir::new("link-sockets");
+        let socket = |direction, guest_path: &str| PublishedSocketConfig {
+            direction,
+            guest_path: guest_path.into(),
+            host_path: None,
+            baud: None,
+        };
+        let recorded = vec![
+            socket(SocketDirection::Mount, LEGACY_GUEST_PATH),
+            socket(SocketDirection::Expose, "/app.sock"),
+        ];
+        assert_eq!(with_link_sockets(dir.path(), &recorded), recorded);
+
+        write_role(dir.path(), &Role::AGENT).unwrap();
+        let once = with_link_sockets(dir.path(), &recorded);
+        let twice = with_link_sockets(dir.path(), &once);
+        assert_eq!(once, twice);
+        let paths: Vec<&str> = twice.iter().map(|s| s.guest_path.as_str()).collect();
+        assert_eq!(paths, vec![DIAL_GUEST_PATH, ACCEPT_GUEST_PATH, "/app.sock"]);
+        let [dial, accept] = published_sockets(dir.path());
+        assert_eq!(twice[0], dial);
+        assert_eq!(twice[1], accept);
     }
 
     struct Fixture {

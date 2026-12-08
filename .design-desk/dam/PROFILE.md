@@ -23,7 +23,7 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 
 - **Home** — what changed since the user last looked: agents, usage, spend.
 - **An agent's chat** — the conversation, with the Files and Artifacts sections beside it, which start closed and open from the agent menu on the agent's name, and a composer whose + menu reaches the agent's skills, schedules and connections.
-- **An agent's settings** — its harness, model, connections, schedules, skills, login items and environments, in one modal over whatever is on screen, which every wrench and the chat's agent menu open; there is no settings page.
+- **An agent's settings** — its harness, model, connections, schedules, skills, login items and environments, in one modal over whatever is on screen, which *Agent settings* opens from the chat's agent menu and from the Agent actions ⋮ of a sidebar row or a Home card; there is no settings page.
 - **Artifacts** — the library of published work, with sharing.
 - **Starter kits** — ready setups an agent is created from, each tile and kit modal saying who publishes the kit: the platform team or a named user.
 - **Settings** — providers, profiles, connections, API keys, usage, appearance.
@@ -56,9 +56,9 @@ This is taste, not a spec: read the real components for shapes and values.
 Build every screen inside the app's real frame.
 The imports from `packages/ui/src/app.tsx` are the map; these paths are hints that may move.
 
-- The sidebar: its width when expanded is `SIDEBAR_DEFAULT_W` in `modules/platform/lib/sidebar-layout.ts`; its destinations, in order, come from `modules/platform/hooks/use-sidebar-destinations.ts`, with the agents and activity under them.
+- The sidebar: its width when expanded is `SIDEBAR_DEFAULT_W` in `modules/platform/lib/sidebar-layout.ts`; its destinations, in order, come from `modules/platform/hooks/use-sidebar-destinations.ts`, with the agents, then Pinned and Sessions, under them; a click on an agent narrows the sidebar to that agent (`sidebarAgent` in `modules/platform/store/sidebar.ts`).
 - The page column: its padding and the maximum width of the view you change.
-- The right side: `modules/sessions/components/side-panel-bar.tsx`, and which tabs a view hides (`hiddenSidePanelTabs()` in `modules/sessions/lib/side-panel.ts`).
+- The right side: the Approvals bell (`modules/sessions/components/approvals-bell-button.tsx`) and docked panel host (`modules/sessions/components/app-side-panel.tsx`).
 - An agent's settings: `modules/sandboxes/components/agent-configuration.tsx`, which the settings modal (`components/configure-agent-modal.tsx`, mounted by `components/agent-settings-host.tsx`) shows, its sections in `components/sandbox-section-nav.tsx`, and their derived counts in `hooks/use-section-summaries.ts`.
   Read the function behind a count ("4 enabled") and make sample data agree with it.
 - The chat: `modules/sessions/views/chat-view.tsx`, whose only layout is `modules/sessions/components/classic-chat-layout.tsx`.
@@ -74,12 +74,12 @@ A flag can change more than layout: even an icon (the Artifacts destination's) c
 Never draw an icon by hand or use a letter tile for an agent.
 Render these with `<ui-component>`:
 
-| Part                       | File (under `packages/ui/src/`)                     | Export, props                                                                                                                                                               |
-| -------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An agent's avatar          | `modules/agents/components/avatar/agent-avatar.tsx` | `AgentAvatar`, `{name, size, mood}`: `awake` for every live agent, also when hibernated: the UI shows no sleep state; `disabled` (grey) only where a deleted agent is drawn |
-| The brand mark             | `components/brand-logo.tsx`                         | `BrandLogo`                                                                                                                                                                 |
-| Harness and provider marks | `components/brand-icons.tsx`                        | `ClaudeIcon`, `CodexIcon`, `PiIcon`, `BobFilledIcon`, … (harness tiles in `components/harness-icons.tsx`, provider marks in `modules/providers/components/card-icon.tsx`)   |
-| Icons                      | `@carbon/icons-react`                               | `<ui-icon name="…">` with the name the code imports                                                                                                                         |
+| Part                       | File (under `packages/ui/src/`)                     | Export, props                                                                                                                                                                                  |
+| -------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An agent's avatar          | `modules/agents/components/avatar/agent-avatar.tsx` | `AgentAvatar`, `{name, size, mood}`: `awake` for every live agent, also when hibernated: the UI shows no sleep state; `disabled` (grey) for a disabled agent, and where a deleted one is drawn |
+| The brand mark             | `components/brand-logo.tsx`                         | `BrandLogo`                                                                                                                                                                                    |
+| Harness and provider marks | `components/brand-icons.tsx`                        | `ClaudeIcon`, `CodexIcon`, `PiIcon`, `BobFilledIcon`, … (harness tiles in `components/harness-icons.tsx`, provider marks in `modules/providers/components/card-icon.tsx`)                      |
+| Icons                      | `@carbon/icons-react`                               | `<ui-icon name="…">` with the name the code imports                                                                                                                                            |
 
 For a new action with no icon yet, use the icon the app already uses for the closest action, and say so.
 Menus are portalled to the page body by the review bar; dialogs reuse `confirm-dialog.tsx`'s markup.
@@ -111,5 +111,5 @@ The install takes many minutes the first time; a later design change rebuilds on
 ## The design-only boundary here
 
 A design change may touch the components and views of `packages/ui/src`, its shared components, its styles and its public assets.
-It may not touch `api/`, `hooks/`, `store/`, `lib/`, `utils/` or `forms/` folders, the files at the root of `packages/ui/src`, the tests, or anything outside `packages/ui`.
+It may not touch `api/`, `hooks/`, `store/`, `lib/`, `utils/` or `forms/` folders, the files at the root of `packages/ui/src`, the tests, or anything outside `packages/ui`, except the Desk's own hand-off folders under `.design-desk/handoff/`: a spec, a mockup and its pictures, which a comment links to.
 The full lists are in `profile.json` → `boundary`.

@@ -1,17 +1,26 @@
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import crypto from "node:crypto";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
+import { type DomainEvent, events$, EventType } from "../../events.js";
 import type { Connection, ConnectionAuthConfig } from "api-server-api";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createOAuthEngine } from "../../modules/connections/infrastructure/oauth-engine.js";
 import { createGitHubAppEngine } from "../../modules/connections/infrastructure/github-app-engine.js";
-import { sdsFileKeyForHost } from "../../modules/connections/domain/connection-sds.js";
-import { gitHubAppMintLockKey } from "../../modules/connections/services/github-app.js";
+import {
+  buildConnectionSdsFields,
+  sdsFileKeyForHost,
+} from "../../modules/connections/domain/connection-sds.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
-import type { OAuthFlowService } from "../../modules/connections/services/oauth-flow.js";
+import {
+  fakeMcpToolLister,
+  memorySecretStore,
+  noConnectionsParent,
+  type StoredSecret,
+  unused,
+} from "../helpers/connections-service.js";
 
 const NOW_MS = 1_800_000_000_000;
 const OWNER = "owner-sub";
@@ -22,12 +31,16 @@ const { privateKey: PRIVATE_KEY_PEM } = crypto.generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs1", format: "pem" },
 });
 
-function makeRepoFake() {
+function makeService(
+  respond: (url: string) => Response = () =>
+    new Response(
+      JSON.stringify({ token: "ghs_1", expires_at: "2027-01-15T13:00:00Z" }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    ),
+) {
   const rows = new Map<string, Connection>();
-  const repo: ConnectionsRepository = {
-    insert: async (input) => {
-      rows.set(input.id, { ...input });
-    },
+  const repo = unused<ConnectionsRepository>({
+    insert: async (input) => void rows.set(input.id, { ...input }),
     listByOwner: async (ownerId) =>
       [...rows.values()].filter((c) => c.ownerId === ownerId),
     listChildren: async (parentId) =>
@@ -39,75 +52,29 @@ function makeRepoFake() {
       return c && c.ownerId === ownerId ? c : null;
     },
     getById: async (id) => rows.get(id) ?? null,
-    listDue: async () => [],
     updateAuth: async (id, auth) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, auth });
     },
-    updateContributions: async () => {},
-    adoptDamKey: async () => {},
     mergeInputs: async (id, inputs) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, inputs: { ...c.inputs, ...inputs } });
     },
-    delete: async (id) => {
-      rows.delete(id);
-    },
-    grant: async () => {},
-    revoke: async () => {},
-    setPreferred: async () => {},
-    listAgentGrants: async () => [],
-    listConnectionsForAgent: async () => [],
+    delete: async (id) => void rows.delete(id),
     listAgentsForConnection: async () => [],
-    revokeAllForAgent: async () => {},
-    listDistinctGrantAgentIds: async () => [],
-    updateName: async () => {},
-    listOwnersOfTemplate: async () => [],
-  };
-  return { repo, rows };
-}
-
-function makeSecretStoreFake() {
-  const stored = new Map<string, Record<string, string>>();
+    listGrantKeys: async () => [],
+  });
+  const stored = new Map<string, StoredSecret>();
   const deleted: string[] = [];
-  const minted = new Map<string, number>();
-  const store: SecretStore = {
-    storeId: "test",
-    mintRef: (meta) => {
-      const n = (minted.get(meta.purpose) ?? 0) + 1;
-      minted.set(meta.purpose, n);
-      return {
-        storeId: "test",
-        path:
-          n === 1 ? `secret-${meta.purpose}` : `secret-${meta.purpose}-${n}`,
-        field: "",
-      };
-    },
-    put: async (ref, fields) => {
-      stored.set(ref.path, { ...fields });
-    },
-    putFields: async (ref, fields) => {
-      stored.set(ref.path, { ...(stored.get(ref.path) ?? {}), ...fields });
-    },
-    get: async (ref) => stored.get(ref.path) ?? null,
-    getField: async (ref) => stored.get(ref.path)?.[ref.field] ?? null,
+  const baseStore = memorySecretStore(stored);
+  const store = unused<SecretStore>({
+    ...baseStore,
+    put: async (ref, fields, meta) => baseStore.put(ref, { ...fields }, meta),
     delete: async (ref) => {
       deleted.push(ref.path);
-      stored.delete(ref.path);
+      await baseStore.delete(ref);
     },
-  };
-  return { store, stored, deleted };
-}
-
-function makeService(
-  respond: (url: string) => Response = () =>
-    new Response(
-      JSON.stringify({ token: "ghs_1", expires_at: "2027-01-15T13:00:00Z" }),
-      { status: 201, headers: { "content-type": "application/json" } },
-    ),
-) {
-  const { repo, rows } = makeRepoFake();
-  const { store, stored, deleted } = makeSecretStoreFake();
+  });
   const tokenCalls: string[] = [];
   const tokenBodies: (string | undefined)[] = [];
   const githubAppEngine = createGitHubAppEngine({
@@ -123,39 +90,29 @@ function makeService(
     }) as typeof fetch,
   });
   const lockKeys: string[] = [];
-  const oauthFlow: OAuthFlowService = {
-    startOAuth: async () => {
-      throw new Error("startOAuth must not be called for github-app");
-    },
-    completeOAuth: async () => {
-      throw new Error("completeOAuth must not be called");
-    },
-  };
   const svc = createConnectionsService({
-    damConnectionOffered: async () => true,
+    parentOf: noConnectionsParent,
+    mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo,
     secretStore: store,
-    fanOut: { apply: async () => {} },
-    oauthFlow,
+    fanOut: {
+      project: async () => {},
+      publish: async () => {},
+      apply: async () => {},
+    },
+    oauthFlow: unused(),
     oauthEngine: createOAuthEngine({
       pendingStore: createMemoryTtlStore(600_000),
       now: () => NOW_MS,
     }),
     githubAppEngine,
-    s3CredentialProbe: {
-      probe: async () => {
-        throw new Error("Unexpected dependency: s3CredentialProbe");
-      },
-    },
-    providerBalance: {
-      lookup: async () => {
-        throw new Error("Unexpected dependency: providerBalance");
-      },
-    },
+    s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
+    providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: { probe: async () => ({ ok: true }) },
     oauthCallbackUrl: "https://cb.example/oauth/callback",
@@ -164,8 +121,44 @@ function makeService(
       lockKeys.push(key);
       return fn();
     },
-    resolveKbShare: async () => null,
+    resolveKbShare: unused(),
   });
+  /* UNIT_BOUNDARY_DESCRIPTION: a connection made from an installation by an earlier release, as it lies at rest: its reach on its own auth and its token in a Secret of its own. Nothing makes one any more; the platform renews and removes those that are left until they are converted into grants. */
+  async function leftOver(
+    reach: Record<string, unknown> = { fullAccess: true },
+    n = 2,
+  ): Promise<string> {
+    const installationId =
+      [...rows.values()].find((c) => c.isParent)?.id ??
+      (await svc.createFromTemplate(createInput()));
+    const { isParent: _isParent, ...installation } = rows.get(installationId)!;
+    if (installation.auth.kind !== "github-app") throw new Error("kind");
+    const path = `connection:github-app-${n}`;
+    const token = `ghs_left_${n}`;
+    stored.set(path, {
+      fields: {
+        access_token: token,
+        ...buildConnectionSdsFields(installation.contributions, token),
+      },
+      annotations: {},
+      purpose: "connection:github-app",
+    });
+    const id = `conn-left-${n}`;
+    rows.set(id, {
+      ...installation,
+      id,
+      name: n === 2 ? installation.name : `${installation.name}-${n}`,
+      parentId: installationId,
+      auth: {
+        ...installation.auth,
+        accessTokenRef: { storeId: "test", path, field: "access_token" },
+        connectedAt: Math.floor(NOW_MS / 1000),
+        expiresAt: Math.floor(Date.parse("2027-01-15T13:00:00Z") / 1000),
+        ...reach,
+      },
+    });
+    return id;
+  }
   return {
     svc,
     repo,
@@ -175,6 +168,7 @@ function makeService(
     tokenCalls,
     tokenBodies,
     lockKeys,
+    leftOver,
   };
 }
 
@@ -190,10 +184,8 @@ function createInput(overrides: Record<string, string | boolean> = {}) {
   };
 }
 
-const fullAccessInput = () => createInput({ fullAccess: true });
-
-const SECRET_PATH = "secret-connection:github-app";
-const CHILD_SECRET_PATH = "secret-connection:github-app-2";
+const SECRET_PATH = "connection:github-app-1";
+const CHILD_SECRET_PATH = "connection:github-app-2";
 
 function parentIdOf(rows: Map<string, Connection>, childId: string): string {
   const parentId = rows.get(childId)?.parentId;
@@ -202,62 +194,43 @@ function parentIdOf(rows: Map<string, Connection>, childId: string): string {
 }
 
 describe("github-app connection create", () => {
-  it("keeps the key on the installation and the token on the connection made from it", async () => {
-    const { svc, rows, stored, tokenCalls } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
-
-    expect(tokenCalls.filter((url) => url.includes("/access_tokens"))).toEqual([
-      "https://api.github.com/app/installations/987654/access_tokens",
-      "https://api.github.com/app/installations/987654/access_tokens",
-    ]);
-
-    const installation = stored.get(SECRET_PATH)!;
-    expect(installation.private_key).toBe(PRIVATE_KEY_PEM.trim());
-    expect(installation).not.toHaveProperty("access_token");
-    expect(installation).not.toHaveProperty(
-      sdsFileKeyForHost("api.github.com"),
-    );
-
-    const fields = stored.get(CHILD_SECRET_PATH)!;
-    expect(fields).not.toHaveProperty("private_key");
-    expect(fields.access_token).toBe("ghs_1");
-    expect(fields[sdsFileKeyForHost("api.github.com")]).toContain(
-      "Bearer ghs_1",
-    );
-    expect(fields[sdsFileKeyForHost("github.com")]).toContain(
-      `Basic ${Buffer.from("x-access-token:ghs_1", "utf8").toString("base64")}`,
-    );
-
-    const conn = rows.get(id)!;
-    expect(conn.auth.kind).toBe("github-app");
-    if (conn.auth.kind !== "github-app") return;
-    expect(conn.auth.fullAccess).toBe(true);
-    expect(conn.auth.privateKeyRef.path).toBe(SECRET_PATH);
-    expect(conn.auth.expiresAt).toBe(
-      Math.floor(Date.parse("2027-01-15T13:00:00Z") / 1000),
-    );
-    expect(conn.auth.connectedAt).toBeGreaterThan(0);
-    expect(JSON.stringify(conn.inputs)).not.toContain("PRIVATE KEY");
-
-    const parent = rows.get(parentIdOf(rows, id))!;
-    expect(parent.isParent).toBe(true);
-    expect(parent.name).toBe(conn.name);
-    expect(parent.auth).not.toHaveProperty("expiresAt");
-
-    const view = await svc.getConnection(id);
-    expect(view?.status).toBe("active");
-    expect(view?.authKind).toBe("github-app");
-    expect(view?.fullAccess).toBe(true);
-  });
-
-  it("saves the installation alone when no scope and no full access are chosen", async () => {
+  // TEST_SCENARIO: an installation is saved alone: its Secret holds the App's key and nothing a gateway injects, it has no token of its own, and nothing is made from it. What an Agent reaches is chosen later, on that Agent's grant.
+  it("saves the installation alone, with the key and no token", async () => {
     const { svc, rows, stored } = makeService();
     const id = await svc.createFromTemplate(createInput());
 
     expect([...rows.keys()]).toEqual([id]);
-    expect(rows.get(id)!.isParent).toBe(true);
-    expect(stored.get(SECRET_PATH)).not.toHaveProperty("access_token");
+    const installation = rows.get(id)!;
+    expect(installation.isParent).toBe(true);
+    expect(installation.auth).not.toHaveProperty("expiresAt");
+    expect(JSON.stringify(installation.inputs)).not.toContain("PRIVATE KEY");
+    const fields = stored.get(SECRET_PATH)!.fields;
+    expect(fields.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(fields).not.toHaveProperty("access_token");
+    expect(fields).not.toHaveProperty(sdsFileKeyForHost("api.github.com"));
     expect((await svc.getConnection(id))?.isParent).toBe(true);
+  });
+
+  // TEST_SCENARIO: an installation is created with a scope or with full access named on it, as an earlier release took to make a first connection. It is refused before GitHub is asked and before anything is stored, so no connection is made from an installation and a scope is never dropped silently.
+  it("refuses an installation created with a scope or full access", async () => {
+    const named: Record<string, string | boolean>[] = [
+      { fullAccess: true },
+      { repositories: "docs" },
+      { repositoryIds: "12" },
+      { permissions: "contents:read" },
+    ];
+    for (const reach of named) {
+      const { svc, rows, stored, tokenCalls } = makeService();
+      await expect(
+        svc.createFromTemplate(createInput(reach)),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: /connected whole/,
+      });
+      expect(rows.size).toBe(0);
+      expect(stored.size).toBe(0);
+      expect(tokenCalls).toHaveLength(0);
+    }
   });
 
   it("persists nothing when the installation-token request fails", async () => {
@@ -266,9 +239,8 @@ describe("github-app connection create", () => {
     );
     await expect(svc.createFromTemplate(createInput())).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message: expect.stringMatching(
-        /^GitHub rejected the app's credentials\. .* GitHub said: "Bad credentials"\.$/,
-      ),
+      message:
+        "GitHub rejected the app's credentials. Check that the App ID and the private key come from the same app, and that the key has not been deleted from it.",
     });
     expect(rows.size).toBe(0);
     expect(stored.size).toBe(0);
@@ -325,42 +297,27 @@ describe("github-app connection create", () => {
     expect(stored.size).toBe(0);
   });
 
-  it("falls back to a one-hour horizon when GitHub returns no expiry", async () => {
-    const { svc, rows } = makeService(
-      () =>
-        new Response(JSON.stringify({ token: "ghs_1" }), {
-          status: 201,
-          headers: { "content-type": "application/json" },
-        }),
-    );
-    const before = Math.floor(Date.now() / 1000);
-    const id = await svc.createFromTemplate(fullAccessInput());
-    const after = Math.floor(Date.now() / 1000);
-    const auth = rows.get(id)!.auth;
-    if (auth.kind !== "github-app") throw new Error("wrong kind");
-    expect(auth.expiresAt).toBe(Math.floor(NOW_MS / 1000) + 3600);
-    expect(after).toBeGreaterThanOrEqual(before);
-  });
-
   it("removing the installation removes the Secret of every connection made from it", async () => {
-    const { svc, rows, deleted } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, rows, deleted, leftOver } = makeService();
+    const id = await leftOver();
     await svc.deleteConnection(parentIdOf(rows, id));
     expect(deleted).toEqual([SECRET_PATH, CHILD_SECRET_PATH]);
   });
 
   it("removing a connection keeps the installation's key", async () => {
-    const { svc, rows, deleted, stored } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, rows, deleted, stored, leftOver } = makeService();
+    const id = await leftOver();
     await svc.deleteConnection(id);
     expect(deleted).toEqual([CHILD_SECRET_PATH]);
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(
+      PRIVATE_KEY_PEM.trim(),
+    );
     expect(rows.size).toBe(1);
   });
 
   it("reports expired once the token horizon has passed", async () => {
-    const { svc, rows } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, rows, leftOver } = makeService();
+    const id = await leftOver();
     const conn = rows.get(id)!;
     const auth: ConnectionAuthConfig = {
       ...(conn.auth as Extract<ConnectionAuthConfig, { kind: "github-app" }>),
@@ -372,20 +329,21 @@ describe("github-app connection create", () => {
   });
 
   it("exposes the injected GitHub hosts on the view", async () => {
-    const { svc } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, leftOver } = makeService();
+    const id = await leftOver();
     const view = await svc.getConnection(id);
     expect(view?.host).toBe("github.com");
     expect(view?.hosts).toEqual([
       "api.github.com",
       "github.com",
       "raw.githubusercontent.com",
+      "uploads.github.com",
     ]);
   });
 
   it("rotates the private key, normalizing a flattened PEM paste", async () => {
-    const { svc, rows, stored } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, rows, stored, leftOver } = makeService();
+    const id = await leftOver();
     const created = rows.get(id)!;
     if (created.auth.kind !== "github-app") throw new Error("kind");
     rows.set(id, {
@@ -402,7 +360,7 @@ describe("github-app connection create", () => {
       value: rotatedPem.replaceAll("\n", "\\n"),
     });
 
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(rotatedPem.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(rotatedPem.trim());
     const auth = rows.get(id)!.auth;
     if (auth.kind !== "github-app") throw new Error("kind");
     expect(auth.refreshFailedAt).toBeUndefined();
@@ -410,8 +368,8 @@ describe("github-app connection create", () => {
   });
 
   it("refuses to replace the key on a connection made from an installation", async () => {
-    const { svc, stored } = makeService();
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, stored, leftOver } = makeService();
+    const id = await leftOver();
 
     await expect(
       svc.update(id, { value: PRIVATE_KEY_PEM }),
@@ -419,7 +377,9 @@ describe("github-app connection create", () => {
       code: "BAD_REQUEST",
       message: /Replace the key on the installation/,
     });
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(
+      PRIVATE_KEY_PEM.trim(),
+    );
   });
 
   it("stores the new private key even when a re-mint went first", async () => {
@@ -442,7 +402,7 @@ describe("github-app connection create", () => {
     });
     await svc.update(id, { value: rotatedPem });
 
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(rotatedPem.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(rotatedPem.trim());
   });
 
   it("leaves the connection untouched when the new key is unusable", async () => {
@@ -455,193 +415,26 @@ describe("github-app connection create", () => {
       message: /PEM-encoded/,
     });
 
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
+    expect(stored.get(SECRET_PATH)!.fields.private_key).toBe(
+      PRIVATE_KEY_PEM.trim(),
+    );
     expect(rows.get(id)!.auth).toEqual(authBefore);
   });
 });
 
-describe("github-app scope editing", () => {
+describe("github-app connection left from an earlier release", () => {
   const okToken = () =>
     new Response(
       JSON.stringify({ token: "ghs_2", expires_at: "2027-01-15T13:00:00Z" }),
       { status: 201, headers: { "content-type": "application/json" } },
     );
 
-  it("re-mints against the new scope and stores it", async () => {
-    const { svc, rows, stored, tokenBodies } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
-
-    await svc.updateGitHubAppScope({
-      id,
-      repositoryIds: "12 34",
-      permissions: "contents:read",
-    });
-
-    expect(JSON.parse(tokenBodies.at(-1)!)).toEqual({
-      repository_ids: [12, 34],
+  it("surfaces the stored scope on the connection view", async () => {
+    const { svc, leftOver } = makeService(okToken);
+    const id = await leftOver({
+      repositories: ["docs"],
       permissions: { contents: "read" },
     });
-    const auth = rows.get(id)!.auth;
-    if (auth.kind !== "github-app") throw new Error("kind");
-    expect(auth.repositoryIds).toEqual([12, 34]);
-    expect(auth.permissions).toEqual({ contents: "read" });
-    expect(auth).not.toHaveProperty("fullAccess");
-    expect(stored.get(CHILD_SECRET_PATH)!.access_token).toBe("ghs_2");
-    expect(
-      stored.get(CHILD_SECRET_PATH)![sdsFileKeyForHost("api.github.com")],
-    ).toContain("ghs_2");
-  });
-
-  it("keeps the credential and the connection's identity", async () => {
-    const { svc, rows, stored } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
-    const before = rows.get(id)!;
-
-    await svc.updateGitHubAppScope({ id, repositoryIds: "12" });
-
-    const after = rows.get(id)!;
-    expect(after.name).toBe(before.name);
-    expect(after.contributions).toEqual(before.contributions);
-    expect(stored.get(SECRET_PATH)!.private_key).toBe(PRIVATE_KEY_PEM.trim());
-  });
-
-  it("widens to the whole installation only when full access is asked for", async () => {
-    const { svc, rows, tokenBodies } = makeService(okToken);
-    const id = await svc.createFromTemplate(
-      createInput({ repositories: "docs", permissions: "contents:read" }),
-    );
-
-    await svc.updateGitHubAppScope({ id, fullAccess: true });
-
-    expect(tokenBodies.at(-1)).toBeUndefined();
-    const auth = rows.get(id)!.auth;
-    if (auth.kind !== "github-app") throw new Error("kind");
-    expect(auth.fullAccess).toBe(true);
-    expect(auth).not.toHaveProperty("repositories");
-    expect(auth).not.toHaveProperty("repositoryIds");
-    expect(auth).not.toHaveProperty("permissions");
-  });
-
-  // TEST_SCENARIO: an edit that names no repository, no permission and no full access is refused rather than read as the whole installation, so a connection never widens by accident.
-  it("refuses an edit that names neither a scope nor full access", async () => {
-    const { svc, rows } = makeService(okToken);
-    const id = await svc.createFromTemplate(
-      createInput({ repositories: "docs" }),
-    );
-    const before = rows.get(id)!.auth;
-
-    await expect(svc.updateGitHubAppScope({ id })).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: /or pick full access/,
-    });
-    expect(rows.get(id)!.auth).toEqual(before);
-  });
-
-  it("refuses to narrow the installation itself", async () => {
-    const { svc, rows } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
-
-    await expect(
-      svc.updateGitHubAppScope({
-        id: parentIdOf(rows, id),
-        repositories: "docs",
-      }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-  });
-
-  it("replaces a name-based scope rather than merging with it", async () => {
-    const { svc, rows } = makeService(okToken);
-    const id = await svc.createFromTemplate(
-      createInput({ repositories: "docs" }),
-    );
-
-    await svc.updateGitHubAppScope({ id, repositoryIds: "12" });
-
-    const auth = rows.get(id)!.auth;
-    if (auth.kind !== "github-app") throw new Error("kind");
-    expect(auth.repositoryIds).toEqual([12]);
-    expect(auth).not.toHaveProperty("repositories");
-  });
-
-  it("leaves everything untouched when GitHub rejects the new scope", async () => {
-    let mints = 0;
-    const { svc, rows, stored } = makeService((url) => {
-      if (!url.includes("/access_tokens")) return okToken();
-      mints += 1;
-      return mints <= 2
-        ? okToken()
-        : new Response("no access to that repository", { status: 422 });
-    });
-    const id = await svc.createFromTemplate(fullAccessInput());
-    const authBefore = rows.get(id)!.auth;
-    const tokenBefore = stored.get(CHILD_SECRET_PATH)!.access_token;
-
-    await expect(
-      svc.updateGitHubAppScope({ id, repositoryIds: "999" }),
-    ).rejects.toThrow();
-
-    expect(rows.get(id)!.auth).toEqual(authBefore);
-    expect(stored.get(CHILD_SECRET_PATH)!.access_token).toBe(tokenBefore);
-  });
-
-  it("clears a refresh-failure marker on a successful re-scope", async () => {
-    const { svc, rows } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
-    const created = rows.get(id)!;
-    if (created.auth.kind !== "github-app") throw new Error("kind");
-    rows.set(id, {
-      ...created,
-      auth: { ...created.auth, refreshFailedAt: 1700000000 },
-    });
-    expect((await svc.getConnection(id))?.status).toBe("expired");
-
-    await svc.updateGitHubAppScope({ id, repositoryIds: "12" });
-
-    const auth = rows.get(id)!.auth;
-    if (auth.kind !== "github-app") throw new Error("kind");
-    expect(auth.refreshFailedAt).toBeUndefined();
-    expect((await svc.getConnection(id))?.status).toBe("active");
-  });
-
-  it("runs the edit under the connection's mint lock", async () => {
-    const { svc, lockKeys } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
-    lockKeys.length = 0;
-
-    await svc.updateGitHubAppScope({ id, repositoryIds: "12" });
-
-    expect(lockKeys).toEqual([gitHubAppMintLockKey(id)]);
-  });
-
-  it("rejects an id that is not a whole number before reaching GitHub", async () => {
-    const { svc } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
-    await expect(
-      svc.updateGitHubAppScope({ id, repositoryIds: "12abc" }),
-    ).rejects.toThrow(/whole number/);
-  });
-
-  it("refuses a connection that is not a GitHub App installation", async () => {
-    vi.stubGlobal("fetch", async () =>
-      Response.json({ login: "octo", id: 1, name: null, email: null }),
-    );
-    const { svc } = makeService(okToken);
-    const id = await svc.createFromTemplate({
-      templateId: "github-pat",
-      name: "pat",
-      authKind: "header" as const,
-      value: "ghp_x",
-    });
-    await expect(svc.updateGitHubAppScope({ id })).rejects.toThrow(
-      /not a GitHub App/,
-    );
-  });
-
-  it("surfaces the stored scope on the connection view", async () => {
-    const { svc } = makeService(okToken);
-    const id = await svc.createFromTemplate(
-      createInput({ repositories: "docs", permissions: "contents:read" }),
-    );
     expect((await svc.getConnection(id))?.githubAppScope).toEqual({
       repositories: ["docs"],
       permissions: { contents: "read" },
@@ -649,15 +442,15 @@ describe("github-app scope editing", () => {
   });
 
   it("marks full access on the view instead of a scope", async () => {
-    const { svc } = makeService(okToken);
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const { svc, leftOver } = makeService(okToken);
+    const id = await leftOver();
     const view = await svc.getConnection(id);
     expect(view?.githubAppScope).toBeUndefined();
     expect(view?.fullAccess).toBe(true);
   });
 
   it("probes the installation using the connection's stored key", async () => {
-    const { svc, tokenCalls } = makeService((url) =>
+    const { svc, tokenCalls, leftOver } = makeService((url) =>
       url.endsWith("/app/installations/987654")
         ? new Response(
             JSON.stringify({
@@ -674,7 +467,7 @@ describe("github-app scope editing", () => {
             )
           : okToken(),
     );
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const id = await leftOver();
 
     const probe = await svc.probeGitHubAppInstallationForConnection({
       connectionId: id,
@@ -775,10 +568,10 @@ describe("github-app credential check", () => {
     expect(check!.repositories).toEqual(["[31mdocs", "r".repeat(200)]);
   });
 
-  // TEST_SCENARIO: the token the check minted for itself is revoked, and the one the save minted stays the connection's own, so a check on demand leaves no extra live token behind.
+  // TEST_SCENARIO: the token the check minted for itself is revoked, and the token the connection holds stays its own, so a check on demand leaves no extra live token behind.
   it("checks a stored connection again and revokes the token it minted", async () => {
     let mints = 0;
-    const { svc, stored, tokenCalls } = makeService(
+    const { svc, stored, tokenCalls, leftOver } = makeService(
       github({
         mint: () =>
           json(
@@ -787,14 +580,16 @@ describe("github-app credential check", () => {
           ),
       }),
     );
-    const id = await svc.createFromTemplate(fullAccessInput());
+    const id = await leftOver();
 
     const check = await svc.checkCredential(id);
 
     expect(check).toMatchObject({ status: "passed", account: "dam-bot[bot]" });
-    expect(mints).toBe(3);
+    expect(mints).toBe(2);
     expect(tokenCalls.at(-1)).toBe("https://api.github.com/installation/token");
-    expect(stored.get(CHILD_SECRET_PATH)!.access_token).toBe("ghs_2");
+    expect(stored.get(CHILD_SECRET_PATH)!.fields.access_token).toBe(
+      "ghs_left_2",
+    );
     expect((await svc.getConnection(id))?.check?.status).toBe("passed");
   });
 
@@ -897,25 +692,6 @@ describe("github-app credential check", () => {
     });
   });
 
-  // TEST_SCENARIO: a narrowed scope is checked with the token minted for it, so the check lists only the repositories the narrowed token reaches.
-  it("records the check of the new scope", async () => {
-    let scoped = false;
-    const respond = github();
-    const { svc } = makeService((url) =>
-      scoped && url.includes("/installation/repositories")
-        ? json({ total_count: 1, repositories: [{ id: 12, name: "docs" }] })
-        : respond(url),
-    );
-    const id = await svc.createFromTemplate(fullAccessInput());
-    scoped = true;
-
-    await svc.updateGitHubAppScope({ id, repositories: "docs" });
-
-    expect((await svc.getConnection(id))?.check?.repositories).toEqual([
-      "docs",
-    ]);
-  });
-
   // TEST_SCENARIO: an installation with more repositories than one page lists the first page and says the list is truncated, rather than claim it is complete.
   it("flags a repository list longer than one page", async () => {
     const respond = github();
@@ -948,75 +724,57 @@ describe("github-app connections made from one installation", () => {
         : new Response(null, { status: 204 });
   }
 
-  // TEST_SCENARIO: one installation backs connections with different scopes side by side: each mints its own token into its own Secret with the installation's key, and a second one leaves the first unchanged.
-  it("mints each connection's own token from the installation's key", async () => {
-    const { svc, rows, stored, tokenBodies } = makeService(numberedMints());
-    const first = await svc.createFromTemplate(
-      createInput({ repositories: "docs" }),
-    );
-    const parentId = parentIdOf(rows, first);
-    const firstAuth = rows.get(first)!.auth;
-
-    const second = await svc.createFromParent({
-      parentId,
-      name: "my-app-write",
-      permissions: "contents:write",
-    });
-
-    expect(JSON.parse(tokenBodies.at(-1)!)).toEqual({
-      permissions: { contents: "write" },
-    });
-    expect(rows.get(first)!.auth).toEqual(firstAuth);
-    const secondAuth = rows.get(second)!.auth;
-    if (secondAuth.kind !== "github-app") throw new Error("kind");
-    expect(secondAuth.privateKeyRef.path).toBe(SECRET_PATH);
-    expect(secondAuth.accessTokenRef.path).toBe(
-      "secret-connection:github-app-3",
-    );
-    expect(stored.get(CHILD_SECRET_PATH)!.access_token).toBe("ghs_2");
-    expect(stored.get("secret-connection:github-app-3")!.access_token).toBe(
-      "ghs_3",
-    );
-  });
-
   // TEST_SCENARIO: a replaced private key is written once, on the installation, and every connection made from it mints a fresh token with it right away.
   it("re-mints every connection when the installation's key is replaced", async () => {
-    const { svc, rows, stored } = makeService(numberedMints());
-    const first = await svc.createFromTemplate(fullAccessInput());
+    const { svc, rows, stored, leftOver } = makeService(numberedMints());
+    const first = await leftOver();
     const parentId = parentIdOf(rows, first);
-    await svc.createFromParent({
-      parentId,
-      name: "my-app-docs",
-      repositories: "docs",
-    });
+    await leftOver({ repositories: ["docs"] }, 3);
 
     await svc.update(parentId, { value: PRIVATE_KEY_PEM });
 
-    expect(stored.get(CHILD_SECRET_PATH)!.access_token).toBe("ghs_5");
-    expect(stored.get("secret-connection:github-app-3")!.access_token).toBe(
-      "ghs_6",
-    );
+    const fresh = [
+      stored.get(CHILD_SECRET_PATH)!.fields.access_token,
+      stored.get("connection:github-app-3")!.fields.access_token,
+    ];
+    expect(fresh.every((token) => /^ghs_\d+$/.test(token ?? ""))).toBe(true);
+    expect(new Set(fresh).size).toBe(2);
   });
 
-  it("refuses a connection that names neither a scope nor full access", async () => {
-    const { svc, rows } = makeService();
-    const parentId = await svc.createFromTemplate(createInput());
-
-    await expect(
-      svc.createFromParent({ parentId, name: "my-app-x" }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: /full access/ });
-    expect(rows.size).toBe(1);
-  });
-
-  it("refuses to give the installation itself to an agent", async () => {
+  // TEST_SCENARIO: the installation itself may be given to an agent now: a grant set that names it passes the check every grant set does, and what the grant gets is decided by its scope (connections-github-installation-grants.test.ts).
+  it("lets the installation itself be given to an agent", async () => {
     const { svc } = makeService();
     const parentId = await svc.createFromTemplate(createInput());
+    await expect(svc.validateGrantSet([parentId])).resolves.not.toThrow();
+  });
+});
 
-    await expect(
-      svc.updateAgentConnections("agent-a", { grant: [parentId], revoke: [] }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: /GitHub App installation/,
+describe("github-app connection activity", () => {
+  // TEST_SCENARIO: an installation is what the owner connects, so the installation raises the connect and remove events that the activity log, the usage metrics and the getting-started tasks count. A connection an earlier release made from it raises neither when it goes, its own or with the installation, so the conversion of one into a grant, and the removal of a converted account, are never counted as two removals.
+  it("raises the events for the installation and none for a connection made from it", async () => {
+    const seen: DomainEvent[] = [];
+    const sub = events$().subscribe((e) => {
+      if (
+        e.type === EventType.ConnectionCreated ||
+        e.type === EventType.ConnectionRemoved
+      )
+        seen.push(e);
     });
+    try {
+      const { svc, leftOver } = makeService();
+      const id = await svc.createFromTemplate(createInput());
+      const left = await leftOver();
+      await svc.deleteConnection(left);
+      await leftOver({ repositories: ["api"] }, 3);
+      await svc.deleteConnection(id);
+      expect(
+        seen.map((e) => [e.type, "connectionKey" in e && e.connectionKey]),
+      ).toEqual([
+        [EventType.ConnectionCreated, id],
+        [EventType.ConnectionRemoved, id],
+      ]);
+    } finally {
+      sub.unsubscribe();
+    }
   });
 });

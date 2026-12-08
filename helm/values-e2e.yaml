@@ -6,7 +6,7 @@
 e2e:
   enabled: true
 
-# The install keeps the chart's `experimental` mode, so the assistant is on by
+# The install keeps the chart's `user` mode, so the assistant is on by
 # default exactly as in a release. The suite's shared users store the switch
 # off for themselves (01-auth.spec.ts, once they accepted the Terms), which
 # keeps every other lane deterministic, and 16-assistant.spec.ts signs in as its
@@ -15,7 +15,7 @@ e2e:
 # Two accounts of its own, so they are fresh on the first run and on every
 # rerun against the same cluster: nothing else signs in as them.
 # Only the mock image is built for the e2e cluster — disable the agent
-# templates values-local.yaml leaves enabled (default and nous). Any
+# template values-local.yaml leaves enabled (default). Any
 # enabled template is rendered, and cluster:install then imports its
 # dist/oci tar; in CI that image is neither pulled (only
 # controller/api-server/keycloak/mock are) nor built (SKIP_IMAGE_BUILD=1),
@@ -23,8 +23,12 @@ e2e:
 harnessTemplates:
   default:
     enabled: false
-  nous:
-    enabled: false
+
+# Each gateway writes one line per request to its log, so a failed lane's
+# report shows where a request stalled: an upstream that never answered, a
+# connect that failed, or a client that gave up first (#6442).
+controller:
+  gatewayAccessLog: true
 
 # The runner's CPU request drops to a tenth for the reason the agents' does
 # above: it shares the CI runner's four cores with the control plane and every
@@ -44,6 +48,15 @@ virtualization:
     # spec's own timeouts.
     rollout:
       settleTimeout: 2m
+    # An owner's runner is scaled to zero once every agent of that owner is
+    # asleep and their last activity is this old. Its claim, its credentials and its Service
+    # stay, and the next wake boots a fresh pod on the disks it left, so the
+    # owner keeps every home and pays seconds of cold wake. The chart's 48h is
+    # the value a deployment runs; this lane runs 30s, so a spec can wait the
+    # scale-down out and the suite exercises cold wakes. Most specs hold a
+    # machine awake, and no other spec signs in as the account of
+    # 30-runner-scale-to-zero.spec.ts, whose own runner is the one it drops.
+    idleScaleDown: 30s
 
 # Keycloak's first boot is the longest step of the e2e install: the chart's
 # realm import hook, and so the install, waits for it. On a CI run at the
@@ -52,8 +65,9 @@ virtualization:
 # runner's cores are mostly idle while they run. Only the limits rise: the
 # requests stay, so nothing else loses room on the single node.
 keycloak:
-  # Two accounts the assistant spec signs in as; no other spec uses them, so
-  # they hold nothing stored and the assistant stays on by default for them.
+  # The two accounts the assistant spec signs in as, and the one the
+  # scale-to-zero spec signs in as; no other spec uses them, so they hold
+  # nothing stored and the assistant stays on by default for them.
   extraTestUsers:
     - username: dammy-first
       password: dammy-e2e
@@ -61,6 +75,35 @@ keycloak:
     - username: dammy-owner
       password: dammy-e2e
       firstName: Owner
+    # The account 30-runner-scale-to-zero.spec.ts signs in as: the controller
+    # scales an owner's runner to zero only once every agent of that owner is
+    # asleep, so that spec needs an owner to itself.
+    - username: dammy-scale
+      password: dammy-e2e
+      firstName: Scale
+    # The account the integration suite's auth spec proves the Terms gate on:
+    # no setup accepts the Terms for it, so the gate still stands when the spec
+    # runs, whatever ran before it.
+    - username: terms-gate
+      password: terms-gate-e2e
+      firstName: Gate
+    # The acceptance suite's personas (packages/e2e/acceptance), one set per
+    # worker slot, and the suite runs one worker: every owner gets a VM runner
+    # of its own that reserves memory, and a second set of three owners beside
+    # the smoke suite's Agents left the CI node without room to boot.
+    - username: acceptance-ada-0
+      password: acceptance-e2e
+      firstName: Ada
+    - username: acceptance-ben-0
+      password: acceptance-e2e
+      firstName: Ben
+    - username: acceptance-jo-0
+      password: acceptance-e2e
+      firstName: Jo
+    # Kim, the newcomer, never accepts the Terms and makes no Agent.
+    - username: acceptance-kim-0
+      password: acceptance-e2e
+      firstName: Kim
   resources:
     limits:
       cpu: "2"

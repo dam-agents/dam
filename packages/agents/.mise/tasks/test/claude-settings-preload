@@ -1,15 +1,26 @@
 #!/usr/bin/env node
 //MISE description="Test that Claude Code's settings sync, preloaded into the ACP adapter's node, runs before the adapter and never stops it"
-//MISE sources=["claude-code/rootfs/usr/local/lib/sync-claude-settings.mjs", "claude-code/rootfs/usr/local/bin/harness-chat", ".mise/tasks/test/claude-settings-preload"]
+//MISE sources=["claude-code/rootfs/usr/local/lib/sync-claude-settings.mjs", "../agent-runtime/src/core/settings-file-lock.mts", "claude-code/rootfs/usr/local/bin/harness-chat", ".mise/tasks/test/claude-settings-preload"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(new URL("../../../claude-code/rootfs/usr/local/lib/sync-claude-settings.mjs", import.meta.url));
+const stagedLib = mkdtempSync(join(tmpdir(), "claude-settings-lib-"));
+process.on("exit", () => rmSync(stagedLib, { recursive: true, force: true }));
+copyFileSync(
+  fileURLToPath(new URL("../../../claude-code/rootfs/usr/local/lib/sync-claude-settings.mjs", import.meta.url)),
+  join(stagedLib, "sync-claude-settings.mjs"),
+);
+copyFileSync(
+  fileURLToPath(new URL("../../../../agent-runtime/src/core/settings-file-lock.mts", import.meta.url)),
+  join(stagedLib, "settings-file-lock.mts"),
+);
+const script = join(stagedLib, "sync-claude-settings.mjs");
 const harnessChat = readFileSync(new URL("../../../claude-code/rootfs/usr/local/bin/harness-chat", import.meta.url), "utf8");
 
 // TEST_SCENARIO: harness-chat preloads this very script into the adapter's node, so the test runs the line it ships.

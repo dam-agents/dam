@@ -1,6 +1,6 @@
 # Agent store cutover and rollback
 
-Last verified: 2026-11-18
+Last verified: 2026-12-01
 
 This is the operator's procedure for moving Agents and user budgets out of the Kubernetes API and into Postgres, and for rolling one install back inside its window.
 [persistence](../architecture/persistence.md) describes what the components do; this page is what a person does.
@@ -20,6 +20,18 @@ Nothing reads the rows yet and the custom resources stay authoritative.
 2. Name the key holder and put the public key in `agentStore.backup.recipient` before the switch.
    The archive itself is written after the absorb, because it is read from `crd_snapshots`.
 3. Record the baseline the rehearsal and the verification compare against: `kubectl get agents -n <agentNamespace>`, `kubectl get userbudgets -A`, the anchors (`kubectl get configmaps -n <agentNamespace> -l agent-platform.ai/agent`), and each live machine's runner and revision.
+
+## Known limits before a production switch
+
+The api-server's cache of the rows has known limits at fleet size; read them before a production install takes the switch.
+Its redesign must meet each line below, and a test for each must fail without it.
+
+- Concurrent lists of a stale cache each read the whole fleet, and an invalidation during a read discards it: the read cost grows with readers and with change rate.
+- An older whole-fleet read that lands after a direct read installed a newer Agent can remove that Agent and record its removal, which the next relist does not undo.
+- A list whose fresh read was discarded answers from the old map, so it can return an Agent already deleted.
+- After the feed reconnects, a refresh started before the resubscription can stand in for a new one, so a change made while disconnected stays unseen until the periodic relist; a reconnect snapshot must start after the subscription is live.
+- A read shared between callers answers a caller only if it started after the change that caller needs to see.
+- If reads are shared or queued, a failed read fails only the callers that joined it, never the ones waiting behind it.
 
 ## The switch release
 
@@ -45,7 +57,9 @@ What happens, in order:
    The api-server recreates only while the marker is not yet written: once this release has written it, a later api-server release rolls and keeps serving, and the controller keeps its no-surge roll.
    A render that cannot read the marker recreates: an offline render, and a manifest Helm stored and replays.
 2. The api-server migrates, verifies with a `SelfSubjectAccessReview` that its identity can no longer write an `Agent` or a `UserBudget`, absorbs, writes the marker `<release>-agent-store`, and waits.
-3. The controller takes the Lease, ensures every absorbed Agent has an anchor, and records the holder and the moment.
+3. The controller waits for the marker, for at most three minutes, if it starts before the absorb has written it; after that it exits and Kubernetes restarts it.
+   It takes the Lease, ensures every absorbed Agent has an anchor and every child names it, and records the holder and the moment.
+   That pass lists each kind of child once for the whole fleet and changes only what is missing: a create per missing anchor and an update per child still owned by the custom resource.
 4. The api-server serves as soon as the Lease's holder is that controller and the record exists, and records `switch_completed_at`.
 
 The api-server is unavailable for that minute or two; its readiness probe fails until the barrier passes.
@@ -169,7 +183,7 @@ subjects: [{ kind: ServiceAccount, name: agent-store-rollback, namespace: <relea
 
 Remove the ServiceAccount, the two Roles and the two RoleBindings after the window closes.
 
-3. Pin the previous (expand) release and clear `agentStore.frozen`.
+3. Pin the previous (expand) release with `agentStore.authority: crd`, and clear both `agentStore.frozen` and `agentStore.cutover.acknowledged`: the render refuses the acknowledgement with `crd`, because it times a cutover that release does not perform.
    Its fence accepts the custom resources again because the marker is gone.
    Do not roll back below the expand release: a build older than the fence cannot recognise a switched store, which is what the fence exists to prevent.
 4. Re-run the grant fan-out repair if the connections module changed anything in the database during the outage.
@@ -225,6 +239,29 @@ Other installs on the cluster move on their own schedule: the kinds stay, and on
 The kinds themselves stay on the cluster, for as long as any install anywhere reads them.
 Nothing in this procedure deletes a shared CRD, and no release, chart or hook does either.
 An install that still runs on the custom resources keeps working in its own namespace beside a contracted one.
+
+## Restoring the database
+
+Once an install serves from the rows, Postgres is the only record of which Agents exist.
+A backup taken after the absorb carries the same absorb stamp, so the controller accepts it.
+Restored to an earlier point, it drops every Agent created after that point, while its anchor, its machine and its Machine Disk remain.
+The controller reads that as a deletion: the anchor sweep deletes the disk after its grace, a running controller's relist hands the delete over at once, and machine collection on each runner deletes a machine no row claims.
+It can also bring back an Agent deleted after the backup, which the controller then starts again.
+
+Until the platform guards against it, an operator restores the database only this way:
+
+1. Stop both writers before the restore starts: scale the api-server and controller Deployments to zero, or set `agentStore.frozen` where the chart still accepts it (it refuses it after `contract`).
+   Keep deployment automation from scaling them back, and confirm no pod of either remains and the controller's Lease has expired.
+2. Restore, then build the inventory while both stay stopped:
+   - each anchor, the ConfigMap `<agent>-anchor` in the agent namespace, against `SELECT id, owner_sub, incarnation FROM control.agents`, by name and by its `incarnation` key;
+   - the machines on each owner's runner against the rows, including machines with no anchor;
+   - the rows with no anchor, which are Agents the backup brings back.
+3. Settle every difference before either Deployment runs again.
+   A disk is kept only when its row is back with the original id, incarnation and owner; a new Agent under the same name has another incarnation, and the controller deletes the old one's disk at its first pass.
+   Delete a returning row that should stay deleted, and where a row cannot be put back exactly, keep both Deployments stopped and copy the disk out first.
+
+The guard this procedure stands in for belongs to the cutover: the api-server records the intent to delete on the Agent's anchor before it deletes the row, and the controller deletes a machine or a disk, through any path, only for an anchor that carries that intent.
+A restored database then cannot look like a deletion, and anything with no row and no intent is reported, never collected.
 
 ## A new install beside the others
 

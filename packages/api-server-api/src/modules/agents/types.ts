@@ -43,6 +43,8 @@ export const TerminationCode = {
   RunnerOutOfMemory: "RunnerOutOfMemory",
   HomeVolumeFull: "HomeVolumeFull",
   MachineStorageFull: "MachineStorageFull",
+  MachineImageCacheFull: "MachineImageCacheFull",
+  MachineOutOfPorts: "MachineOutOfPorts",
   MachineImageUnavailable: "MachineImageUnavailable",
   MachineImageCacheUnreachable: "MachineImageCacheUnreachable",
   MachineBootFailed: "MachineBootFailed",
@@ -57,6 +59,8 @@ export const TerminationCode = {
 // UNIT_BOUNDARY_DESCRIPTION: termination codes that mean the agent was refused a start rather than crashed, so every client says it "can't start" for the same codes.
 const START_REFUSAL_CODES: ReadonlySet<string> = new Set([
   TerminationCode.MachineStorageFull,
+  TerminationCode.MachineImageCacheFull,
+  TerminationCode.MachineOutOfPorts,
   TerminationCode.HomeVolumeFull,
   TerminationCode.MachineImageUnavailable,
   TerminationCode.MachineImageCacheUnreachable,
@@ -107,9 +111,14 @@ export interface SlackLoopGuardDrops {
   recent: SlackLoopGuardDrop[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: `postOnly` is a binding the Agent only posts
+ * through: it may post and edit its posts there, and nobody in the conversation
+ * can reach it. Such a binding reads nothing, so it is never ambient, never
+ * reads channel history and never holds the conversation's default. */
 export interface SlackBindingModes {
   ambient?: boolean | undefined;
   history?: boolean | undefined;
+  postOnly?: boolean | undefined;
 }
 
 export interface SlackChannel extends Channel {
@@ -119,6 +128,7 @@ export interface SlackChannel extends Channel {
   label?: SlackConversationLabel;
   ambient?: boolean;
   history?: boolean;
+  postOnly?: boolean;
   default?: boolean;
   customEmoji?: string[] | null;
   loopGuard?: SlackLoopGuardDrops;
@@ -181,6 +191,10 @@ export interface Agent {
   effectiveHibernationTimeoutMin: number;
   error?: string;
   stopRequested: boolean;
+  disabled: boolean;
+  disabledAt?: string;
+  /** UNIT_BOUNDARY_DESCRIPTION: who disabled the Agent: "owner" when its owner did, otherwise the Agent Editor's email; absent when it is enabled, or was disabled before the platform recorded it. */
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -246,8 +260,8 @@ export type AgentCreateInput = z.infer<typeof agentCreateInputSchema> & {
   inheritance?: ChildInheritance;
   /* UNIT_BOUNDARY_DESCRIPTION: the home instructions this Agent starts with, in place of the template every other Agent gets — the assistant's standing behaviour, which tells it what the platform greeted its owner with. Only the provisioning that names it writes it, and only once. */
   instructions?: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent is one the platform makes for the person, so the Connections its create names are granted whatever the flags that offer them to people say. Not expressible over the API: the create's schema does not carry it. */
-  platformGrants?: true;
+  /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection this create names is held with its owner's access, not as the Agent itself. Only the platform's own provisioning of the assistant sets it; the create's schema does not carry it, so no API caller can. */
+  platformAsOwner?: boolean;
 };
 
 /** UNIT_BOUNDARY_DESCRIPTION: what a child Agent takes from the Agent that launched it, recorded once at create: its connections mirrored from the parent, copied as a subset, or none, and its egress decided by the parent's root, live. */
@@ -294,7 +308,13 @@ export type UpgradeAgentError =
 export type UpgradeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: UpgradeAgentError };
 
-export type WakeAgentError = { type: "AgentNotFound" };
+export type WakeAgentError =
+  { type: "AgentNotFound" } | { type: "AgentDisabled" };
+
+export type SetAgentDisabledError = { type: "AgentNotFound" };
+
+export type SetAgentDisabledResult =
+  { ok: true; value: Agent } | { ok: false; error: SetAgentDisabledError };
 
 export type WakeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: WakeAgentError };
@@ -402,6 +422,8 @@ export interface AgentsService {
   leave: (id: string) => Promise<LeaveAgentResult>;
   runtimeFleet: (agentIds?: readonly string[]) => Promise<RuntimeFleet>;
   get: (id: string) => Promise<Agent | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this Agent is one this person holds, read without building the Agent: a caller who names another owner's Agent learns only that it is not theirs. */
+  isOwned: (id: string) => Promise<boolean>;
   backgroundWork: (id: string) => Promise<AgentBackgroundWork | null>;
   create: (input: AgentCreateInput) => Promise<Agent>;
   update: (input: AgentUpdateInput) => Promise<Agent | null>;
@@ -413,6 +435,10 @@ export interface AgentsService {
     kind: WorkspaceMutationKind,
   ) => Promise<Agent | null>;
   sleep: (id: string) => Promise<Agent | null>;
+  setDisabled: (
+    id: string,
+    disabled: boolean,
+  ) => Promise<SetAgentDisabledResult>;
   upgrade: (
     id: string,
     expectedToImage?: string,
@@ -433,10 +459,16 @@ export interface AgentsService {
   bindSlackChannel: (
     agentId: string,
     flowId: string,
+    modes?: Pick<SlackBindingModes, "postOnly">,
   ) => Promise<BindSlackChannelResult>;
-  peekSlackBindFlow: (
-    flowId: string,
-  ) => Promise<{ slackChannelId: string; name?: string } | null>;
+  peekSlackBindFlow: (flowId: string) => Promise<{
+    slackChannelId: string;
+    name?: string;
+    onboard?: true;
+    /* UNIT_BOUNDARY_DESCRIPTION: the signed-in account is, by the DM Bridge's
+     * mailbox proof, the Slack person the link was issued for. */
+    sameAccount?: boolean;
+  } | null>;
   peekTelegramBindFlow: (
     flowId: string,
   ) => Promise<{ chatTitle: string | null; direct: boolean } | null>;

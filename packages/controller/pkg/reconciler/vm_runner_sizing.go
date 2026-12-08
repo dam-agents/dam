@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -70,16 +69,12 @@ func (r *AgentReconciler) heldRunnerDemand(ctx context.Context, owner string, se
 
 // UNIT_BOUNDARY_DESCRIPTION: the controller knows an agent should run before its machine does, so demand is read from the Agents rather than from the runner — a request raised from the runner's own count would always arrive one machine late, after the runner had admitted it. The agent being reconciled is counted by the decision just made for it; its peers by their gateway, which is scaled up exactly when their machine should run. Only the reconcile that made that decision records it for the peers' later reads: a caller that merely sizes, like the memory pass, passes its own read and leaves the record alone, so it cannot put back a decision a reconcile has since changed. An agent whose disk size cannot be read is left out, because its own reconcile already refuses it. A machine the runner refused for room or for storage holds nothing until a retry gets it running, so it is left out with `ownStart` unset, and counted under it only as the start its count is for.
 func (r *AgentReconciler) runnerDemand(ctx context.Context, owner string, self *apiv1.Agent, selfRunning, ownStart bool) (runnerDemand, error) {
-	items, err := r.ownerAgents(ctx, owner)
+	owned, err := r.ownerAgents(ctx, owner, false)
 	if err != nil {
 		return runnerDemand{}, err
 	}
 	agents := []*apiv1.Agent{self}
-	for _, obj := range items {
-		a, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil {
-			return runnerDemand{}, fmt.Errorf("decoding an agent of owner %s: %w", owner, err)
-		}
+	for _, a := range owned {
 		if a.Name != self.Name {
 			agents = append(agents, a)
 		}
@@ -119,7 +114,7 @@ func (r *AgentReconciler) runnerDemand(ctx context.Context, owner string, self *
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: demand is read on every reconcile of every vm agent, and a starting machine is reconciled every half second, so the owner's agents come from the informer cache the controller already keeps rather than from a live List. A reconciler built without that cache — the tests — lists them live. A cache that has not synced is not an empty owner: it is no answer at all, and it says so, so a caller that would render or tear down on an empty list waits instead.
-func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string) ([]runtime.Object, error) {
+func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string, skipInvalid bool) ([]*apiv1.Agent, error) {
 	selector := labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner})
 	if r.agentCache != nil {
 		if !r.agentCacheReady() {
@@ -129,17 +124,41 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string) ([]runt
 		if err != nil {
 			return nil, fmt.Errorf("listing the owner's agents: %w", err)
 		}
-		return items, nil
+		agents := make([]*apiv1.Agent, 0, len(items))
+		for _, obj := range items {
+			a, err := FromCacheObject[apiv1.Agent](obj)
+			if err != nil {
+				if skipInvalid {
+					continue
+				}
+				return nil, fmt.Errorf("decoding an agent of owner %s: %w", owner, err)
+			}
+			agents = append(agents, a)
+		}
+		return agents, nil
 	}
 	list, err := r.backend.List(ctx, selector)
 	if err != nil {
 		return nil, fmt.Errorf("listing the owner's agents: %w", err)
 	}
-	items := make([]runtime.Object, len(list))
+	agents := make([]*apiv1.Agent, 0, len(list))
 	for i := range list {
-		items[i] = &list[i]
+		a, err := FromCacheObject[apiv1.Agent](&list[i])
+		if err != nil {
+			if skipInvalid {
+				continue
+			}
+			return nil, fmt.Errorf("decoding an agent of owner %s: %w", owner, err)
+		}
+		agents = append(agents, a)
 	}
-	return items, nil
+	return agents, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run, as its own last reconcile decided. The queue that wakes an owner's agents when their runner changes reads it to send the waking agent's start before the hibernated agents' stops; an agent this process has not reconciled yet is not one of those, and it is read from the cluster by its gateway instead (peerShouldRun).
+func (r *AgentReconciler) MachineWanted(name string) bool {
+	running, ok := r.vmRunning.Load(name)
+	return ok && running.(bool)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run is the decision its own last reconcile made, which this controller keeps in memory. Only an agent not reconciled since the controller started is read from the cluster, by its gateway, which is scaled up exactly when its machine should run.
@@ -147,7 +166,7 @@ func (r *AgentReconciler) peerShouldRun(ctx context.Context, name string) (bool,
 	if running, ok := r.vmRunning.Load(name); ok {
 		return running.(bool), nil
 	}
-	return r.agentDesiredUp(ctx, name)
+	return r.gatewayDesiredUp(ctx, name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the last word on the agent's machine, as the reason it carried. The runner's own answer governs: it is recorded where the runner gave it, under the owner's lock, so a refusal counts before the Agent's status carries it, and a machine the runner admitted counts while it boots, before it is a live machine. The status is read only when no answer is recorded, for a refusal this controller did not see. A machine that runs anyway counts as any other, whatever a refusal from an attempt before says.
@@ -182,9 +201,9 @@ func (r *AgentReconciler) waitingForRoom(a *apiv1.Agent) bool {
 	return recorded && (reason == vmrunner.ReasonAwaitingAllocation || reason == apiv1.ReasonAwaitingAllocation || reason == apiv1.ReasonAllocationUnreadable)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the reason an answer leaves for the predicates below. The runner keeps a refusal's reason after it admits the retry — it clears it only when that action completes — so a reason counts only while nothing runs or is in flight; a machine that boots, restarts or stops holds its memory whatever the reason says. A start waiting for the node is the exception: the runner answers it while the machine is not started at all, so that reason stands as it answers it. The controller's own spelling of a hold that outlasted the bound stands the same way: it is published while the machine is not started either, and the start keeps holding.
+// UNIT_BOUNDARY_DESCRIPTION: the reason an answer leaves for the predicates below. The runner keeps a refusal's reason after it admits the retry — it clears it only when that action completes — so a reason counts only while nothing runs or is in flight; a machine that boots, restarts or stops holds its memory whatever the reason says, a start the runner admitted after it answered that the start waits for the node included: the runner counts that boot among what its machines commit, and so does the controller. A wait for the node otherwise stands as the runner answers it, whatever state the machine reads in. The controller's own spelling of a hold that outlasted the bound stands the same way: it is published while the machine is not started either, and the start keeps holding.
 func answerReason(st vmrunner.MachineStatus) string {
-	if st.Reason == vmrunner.ReasonAwaitingAllocation {
+	if st.Reason == vmrunner.ReasonAwaitingAllocation && !holdsMemory(st.State) {
 		return st.Reason
 	}
 	switch st.State {
@@ -194,11 +213,12 @@ func answerReason(st vmrunner.MachineStatus) string {
 	return ""
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a missing seed, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
+// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a full node cache, a port it has none of, a missing seed, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
 func refusedReason(reason string) bool {
 	switch reason {
 	case vmrunner.ReasonOutOfCapacity, vmrunner.ReasonStorageFull, vmrunner.ReasonHomeFull,
 		vmrunner.ReasonImageUnavailable, vmrunner.ReasonImageCacheUnreachable,
+		vmrunner.ReasonImageCacheFull, vmrunner.ReasonOutOfPorts,
 		vmrunner.ReasonSeedMissing, vmrunner.ReasonBootFailed:
 		return true
 	}
@@ -412,7 +432,7 @@ func (r *AgentReconciler) runnerPodWants(ctx context.Context, owner string, pod 
 	}, true
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the memory limit, the memory request and the CPU limit are changed on the running pod through its resize subresource and never on the Deployment, whose Recreate strategy would stop every machine to apply them. The limit is the owner's pool, so a UserBudget that raises or lowers it reaches the runner without restarting a machine. CPU and memory resize without a container restart by default. The kubelet applies a resize whole, so a memory request the node defers holds the new CPU limit back with it until there is room, and a limit the kubelet will not lower yet holds the request with it. A replacement pod therefore starts at the limit and the CPU bound the Deployment rendered — the owner's pool, or the one derived from the memory pool where they have none — and the install's request, and the next reconcile sets all three again. A pod with no CPU request gets an explicit zero one, because the API defaults a missing request to the limit, which would reserve every vCPU and could change the pod's QoS class, which a resize may not do. A cluster without in-place resize, or one that refuses the controller the subresource, keeps the old behaviour — machines admitted against the limit the pod started with, which the scheduler does not see, under the CPU bound it was created with — and says so once.
+// UNIT_BOUNDARY_DESCRIPTION: the memory limit, the memory request and the CPU limit are changed on the running pod through its resize subresource and never on the Deployment, whose Recreate strategy would stop every machine to apply them. The limit is the owner's pool, so a UserBudget that raises or lowers it reaches the runner without restarting a machine. CPU and memory resize without a container restart by default. The kubelet applies a resize whole, so a memory request the node defers holds the new CPU limit back with it until there is room, and a limit the kubelet will not lower yet holds the request with it. A replacement pod therefore starts at the limit and the CPU bound the Deployment rendered — the owner's pool, or the one derived from the memory pool where they have none — and the install's request, and the next reconcile sets all three again. A pod with no CPU request gets an explicit zero one, because the API defaults a missing request to the limit, which would reserve every vCPU and could change the pod's QoS class, which a resize may not do. A cluster without in-place resize keeps the old behaviour — machines admitted against the limit the pod started with, which the scheduler does not see, under the CPU bound it was created with — and says so once.
 // UNIT_BOUNDARY_DESCRIPTION: the pods come from the runner pod cache, as a live List after every machine PUT cost 57 ms at p90 on dev. The resize carries the resourceVersion it was read at, so the API server refuses it against any later pod, and a refused resize is decided again from a live List.
 func (r *AgentReconciler) resizeRunnerPod(ctx context.Context, owner string, demand runnerDemand) {
 	if !r.podResizeAvailable(ctx) {
@@ -443,6 +463,12 @@ func (r *AgentReconciler) runnerPods(ctx context.Context, owner string, fromCach
 // UNIT_BOUNDARY_DESCRIPTION: the pod one node answered it cannot resize, kept with the pod's identity so the answer lapses with that pod: a replacement pod is a new question to its own node, and a mark that outlived its pod would exempt the owner from the admission ceiling for good.
 type nodeResizeMark struct {
 	uid types.UID
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the pod whose resize was refused, and when.
+type resizeRefusal struct {
+	uid types.UID
+	at  time.Time
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a runner pod that is running and reports neither what the node allocated its container nor the requests its status holds has no figure to admit against, and zero is not that figure: zero admits against the whole pool, which is the reading this ceiling exists to prevent. The resize the start needs is still asked for in the same reconcile, so the next retry reads what the node enacted.
@@ -542,6 +568,9 @@ func (r *AgentReconciler) resizeRunnerPodFrom(ctx context.Context, owner string,
 		if marked, ok := r.noNodeResize.Load(owner); ok && marked.(nodeResizeMark).uid == pod.UID {
 			continue
 		}
+		if refused, ok := r.resizeRefused.Load(owner); ok && refused.(resizeRefusal).uid == pod.UID && time.Since(refused.(resizeRefusal).at) < grantProbeInterval {
+			continue
+		}
 		want, ok := r.runnerPodWants(ctx, owner, pod, demand)
 		if !ok {
 			continue
@@ -567,7 +596,13 @@ func (r *AgentReconciler) resizeRunnerPodFrom(ctx context.Context, owner string,
 				slog.Warn("vm runner: this runner's node cannot resize the pod in place, its memory request and limit stay where the pod started and its CPU limit stays at the bound it was created with", "owner", owner, "pod", pod.Name, "node", pod.Spec.NodeName, "error", err)
 				return false
 			}
-			if k8serrors.IsForbidden(err) || k8serrors.IsMethodNotSupported(err) {
+			// UNIT_BOUNDARY_DESCRIPTION: a forbidden answer comes from a quota or an admission webhook as often as from the controller's own permissions, and those judge one pod and can change, so the refusal holds for that pod alone and is asked again after a while. The pod keeps the size it has meanwhile, and its node's grant stays its ceiling.
+			if k8serrors.IsForbidden(err) {
+				r.resizeRefused.Store(owner, resizeRefusal{uid: pod.UID, at: time.Now()})
+				slog.Warn("vm runner: the runner pod's resize was refused, it keeps its memory request, memory limit and CPU limit until a later ask is granted", "owner", owner, "pod", pod.Name, "error", err)
+				return false
+			}
+			if k8serrors.IsMethodNotSupported(err) {
 				r.podResize.Store(resizeUnsupported)
 				slog.Warn("vm runner: the runner pod cannot be resized in place, its memory request and limit stay where the pod started and its CPU limit stays at the bound it was created with", "error", err)
 				return false
@@ -663,4 +698,43 @@ func resizeNodeUnsupported(err error) bool {
 func (r *AgentReconciler) podResizeAvailable(ctx context.Context) bool {
 	available, _ := r.podResizeSupport(ctx)
 	return available
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the held figure a waiting start's ask is raised to, kept for one runner pod.
+type waitRaise struct {
+	pod  types.UID
+	held int
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is admitted against the runner's own count of what its machines commit, which can be above the controller's: a machine warming up counts at the warm-up floor there, and a machine no Agent names any more, one booted by a start that crossed its Agent's delete, counts there and nowhere here. An ask from the lower count is granted and still refused, so the start waits until a grace reclaims an idle agent, or for ever where nothing idle is left. So while a start waits, what the machines hold is the larger of the two; a start the runner already boots is held in both, never a waiting start in the controller's (answerReason). The raised figure never falls while a start waits on the same runner pod, a failed read included: the stepped ask has no hysteresis of its own, and a count that moves by a few MiB across a step would resize the pod on every retry. KNOWN CEILING: a machine that stops while a start waits keeps its room asked for until no start waits; the plain request's own hysteresis then brings it down.
+func (r *AgentReconciler) raiseToRunnerCount(ctx context.Context, owner string, demand runnerDemand) runnerDemand {
+	var pod types.UID
+	if pods, err := r.runnerPods(ctx, owner, true); err == nil {
+		for i := range pods {
+			if pods[i].DeletionTimestamp == nil && pods[i].Status.Phase == corev1.PodRunning {
+				pod = pods[i].UID
+				break
+			}
+		}
+	}
+	held := -1
+	if runner, err := r.runnerFor(ctx, owner); err == nil {
+		if usage, err := runner.Usage(ctx); err == nil {
+			held = int(usage.Memory.CommittedMiB)
+		} else {
+			slog.WarnContext(ctx, "vm runner: reading the runner's committed memory for a start waiting for the node", "owner", owner, "error", err)
+		}
+	}
+	if was, ok := r.waitRaises.Load(owner); ok && was.(waitRaise).pod == pod {
+		held = max(held, was.(waitRaise).held)
+	}
+	if held < 0 {
+		return demand
+	}
+	r.waitRaises.Store(owner, waitRaise{pod: pod, held: held})
+	if held > demand.heldMiB {
+		demand.memoryMiB += held - demand.heldMiB
+		demand.heldMiB = held
+	}
+	return demand
 }

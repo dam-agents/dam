@@ -1,5 +1,6 @@
 import { Add } from "@carbon/icons-react";
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
+import { useState } from "react";
 
 import { AddRow, ListSection } from "@/components/ui/list-section";
 
@@ -9,8 +10,15 @@ import {
   DefaultAccountsCallout,
   type GrantDetails,
 } from "../../connections/components/default-accounts-callout.js";
+import { GrantGithubScopeDialog } from "../../connections/components/grant-github-scope-dialog.js";
 import { GrantRivalryCallout } from "../../connections/components/grant-rivalry-callout.js";
+import {
+  type GrantAgent,
+  GrantToolAccessDialog,
+} from "../../connections/components/grant-tool-access-dialog.js";
 import { useConnectionMaintenance } from "../../connections/hooks/use-connection-maintenance.js";
+import { useGrantRowScope } from "../../connections/hooks/use-grant-row-scope.js";
+import { useGrantRowToolAccess } from "../../connections/hooks/use-grant-row-tool-access.js";
 import type { CatalogProviderGroup } from "../../connections/lib/catalog-providers.js";
 
 interface Props {
@@ -25,10 +33,8 @@ interface Props {
   title?: string;
   leading?: React.ReactNode;
   extraGroups?: React.ReactNode;
-  addRowHidden?: boolean;
   readOnly?: boolean;
-  flush?: boolean;
-  flat?: boolean;
+  toolAccessFor?: GrantAgent;
 }
 
 export function GrantedConnectionsPanel({
@@ -43,12 +49,25 @@ export function GrantedConnectionsPanel({
   title,
   leading,
   extraGroups,
-  addRowHidden = false,
   readOnly = false,
-  flush = false,
-  flat = false,
+  toolAccessFor,
 }: Props) {
   const maintenance = useConnectionMaintenance();
+  const [editingAccess, setEditingAccess] = useState<ConnectionView | null>(
+    null,
+  );
+  const [editingScope, setEditingScope] = useState<ConnectionView | null>(null);
+  const toolAccess = useGrantRowToolAccess(
+    grants,
+    toolAccessFor && setEditingAccess,
+  );
+  const scope = useGrantRowScope(grants, toolAccessFor && setEditingScope);
+  const rowAccess =
+    toolAccess || scope
+      ? (c: ConnectionView) => scope?.(c) ?? toolAccess?.(c)
+      : undefined;
+  const editedAccess =
+    editingAccess && grants?.get(editingAccess.id)?.toolAccess;
 
   return (
     <>
@@ -64,7 +83,6 @@ export function GrantedConnectionsPanel({
       )}
       {leading && <div className="mb-4">{leading}</div>}
       <ListSection
-        className={flush ? "mb-0" : undefined}
         label={title}
         isEmpty={groups.length === 0 && !extraGroups}
         empty="No connections added to this agent yet."
@@ -72,8 +90,7 @@ export function GrantedConnectionsPanel({
         newLabel="Add connection"
         newTestId="open-connection-catalog"
         addRow={
-          !readOnly &&
-          !addRowHidden && (
+          !readOnly && (
             <AddRow onClick={onOpenCatalog} testId="open-connection-catalog">
               <Add size={16} className="shrink-0" />
               <div className="min-w-0 flex-1">
@@ -94,8 +111,6 @@ export function GrantedConnectionsPanel({
             key={group.provider.id}
             group={group}
             templateById={templateById}
-            showCount={!flat}
-            flat={flat}
             grant={
               readOnly
                 ? undefined
@@ -107,10 +122,28 @@ export function GrantedConnectionsPanel({
             }
             onManage={readOnly ? undefined : onOpenCatalog}
             maintenance={readOnly ? undefined : maintenance.rowActions}
+            toolAccess={rowAccess}
           />
         ))}
       </ListSection>
       <ConnectionMaintenanceDialog maintenance={maintenance} />
+      {toolAccessFor && editingAccess && editedAccess && (
+        <GrantToolAccessDialog
+          agent={toolAccessFor}
+          connection={editingAccess}
+          access={editedAccess}
+          onClose={() => setEditingAccess(null)}
+        />
+      )}
+      {toolAccessFor && editingScope?.isParent && (
+        <GrantGithubScopeDialog
+          agent={toolAccessFor}
+          connection={editingScope}
+          held={{ scope: grants?.get(editingScope.id)?.scope }}
+          onGrantFull={() => {}}
+          onClose={() => setEditingScope(null)}
+        />
+      )}
     </>
   );
 }

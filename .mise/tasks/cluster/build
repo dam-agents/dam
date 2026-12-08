@@ -29,7 +29,7 @@ deployed_agents() {
     [ -z "$name" ] && continue
     name="${name%.yaml}" # data keys are "<name>.yaml" (single CM)
     # Templates can share one image (presets, e.g. adaevolve/evox over the
-    # skydiscover image, or k-search-local over k-search), so resolve the
+    # skydiscover image), so resolve the
     # build component from the image repository basename
     # ("platform-<component>" locally), not the template key — and dedup so
     # a shared image builds and loads once. Mirrors cluster:install.

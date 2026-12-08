@@ -8,7 +8,12 @@ import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
 import { describeSendError, isSpendRefusal } from "../../acp/errors.js";
+import { useAgentDisplayName } from "../../agents/api/queries.js";
+import { AskAssistantLink } from "../../assistants/components/ask-assistant-link.js";
+import { askAboutTurn } from "../../assistants/lib/ask-prefill.js";
 import { routeToPath } from "../../platform/lib/routes.js";
+import { AGENT_LIMITS_ID } from "../../spend/components/agent-spend-limit-card.js";
+import { CHANGE_THE_LIMIT, SEE_WHAT_IT_COUNTS } from "../../spend/lib/copy.js";
 import { useSpendRefusalViewer } from "../hooks/use-spend-refusal-viewer.js";
 import { QuietNotice } from "./quiet-notice.js";
 
@@ -16,6 +21,9 @@ interface Props {
   rawError: string;
   interrupted?: boolean;
   quiet?: boolean;
+  agentId?: string;
+  sessionId?: string;
+  at?: string;
 }
 
 function ProvidersSettingsLink() {
@@ -59,13 +67,78 @@ function withProvidersLink(text: string): ReactNode {
   );
 }
 
-export function SendErrorCard({ rawError, interrupted, quiet }: Props) {
+const LIMIT_LINK =
+  "rounded-xs text-accent underline underline-offset-2 hover:no-underline";
+
+function SpendLimitLinks({ agentId }: { agentId: string }) {
+  const openAgentSettings = useStore((s) => s.openAgentSettings);
+  const open = () => openAgentSettings(agentId, "usage", AGENT_LIMITS_ID);
+  return (
+    <p className="text-xs text-muted-foreground">
+      <button
+        type="button"
+        onClick={open}
+        className={cn(LIMIT_LINK, FOCUS_RING)}
+      >
+        {CHANGE_THE_LIMIT}
+      </button>
+      {" · "}
+      <button
+        type="button"
+        onClick={open}
+        className={cn(LIMIT_LINK, FOCUS_RING)}
+      >
+        {SEE_WHAT_IT_COUNTS}
+      </button>
+    </p>
+  );
+}
+
+function AskAboutTurn({
+  agentId,
+  sessionId,
+  at,
+  error,
+}: {
+  agentId: string;
+  sessionId: string;
+  at: string;
+  error: string;
+}) {
+  const agentName = useAgentDisplayName(agentId) ?? agentId;
+  return (
+    <AskAssistantLink
+      agentId={agentId}
+      className="self-start"
+      prefill={askAboutTurn({ agentName, sessionId, at, error })}
+    />
+  );
+}
+
+export function SendErrorCard({
+  rawError,
+  interrupted,
+  quiet,
+  agentId,
+  sessionId,
+  at,
+}: Props) {
   const viewer = useSpendRefusalViewer(isSpendRefusal(rawError));
-  const { title, message, hint } = describeSendError(rawError, viewer);
+  const { title, message, hint, kind } = describeSendError(rawError, viewer);
+  const askLink =
+    agentId && sessionId ? (
+      <AskAboutTurn
+        agentId={agentId}
+        sessionId={sessionId}
+        at={at ?? new Date().toISOString()}
+        error={rawError}
+      />
+    ) : null;
   if (interrupted && quiet) {
     return (
       <QuietNotice testId="prompt-delivery-error">
         {title ?? "Response interrupted:"} {message}
+        {askLink && <> {askLink}</>}
       </QuietNotice>
     );
   }
@@ -87,11 +160,15 @@ export function SendErrorCard({ rawError, interrupted, quiet }: Props) {
           </span>{" "}
           {withProvidersLink(message)}
         </div>
-        {hint && (
+        {hint && !(kind === "spend-limit" && agentId) && (
           <p className="text-xs text-muted-foreground break-words">
             {withProvidersLink(hint)}
           </p>
         )}
+        {kind === "spend-limit" && agentId && (
+          <SpendLimitLinks agentId={agentId} />
+        )}
+        {askLink}
       </div>
     </Callout>
   );

@@ -1,6 +1,9 @@
-import { channelNetworkAccessGuidance } from "./network-access-copy.js";
+import {
+  channelNetworkAccessGuidance,
+  type OwnerRequestReach,
+} from "./network-access-copy.js";
 import { channelOwnerGuidance, type ChannelOwner } from "./owner-copy.js";
-import { channelPermissionCheckGuidance } from "./permission-check-copy.js";
+import { slackPermissionCheckGuidance } from "./permission-check-copy.js";
 import { escapeFrameText } from "./frame-text.js";
 import { OUTBOUND_TOOL_PREFIX } from "../../../core/platform-mcp.js";
 import { formatSlackTs } from "./agent-footer.js";
@@ -25,10 +28,24 @@ export interface SlackTurnRoster {
   selfIsDefault: boolean;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The web app's pages, built on the server from the
+ * one base URL it knows, so a Slack answer can send a person to the page where
+ * something is done without the agent holding a credential or guessing an
+ * address. `agentPage` is a prefix: an agent's own page appends its id and the
+ * section that names what changes.
+ */
+export interface SlackWebLinks {
+  agents: string;
+  settings: string;
+  connections: string;
+  apiKeys: string;
+  agentPage: string;
+}
+
 export interface SlackTurnWhisper {
   whisperer: string;
   origin: string;
-  privateReply: boolean;
   command: string;
 }
 
@@ -121,6 +138,41 @@ function identitySentences(
   );
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The one public base every address of the web app is
+ * built on. An operator's `urls.ui` may end in a slash and the UI matches
+ * single-slash paths, so the trailing slashes go once here, and any path the base
+ * already names stays.
+ */
+export function webAppBase(uiBaseUrl: string): string {
+  return uiBaseUrl.replace(/\/+$/, "");
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The pages of the web app a Slack answer may send a
+ * person to, as the server built them. They are addresses, not Slack link
+ * markup: your text reaches Slack as Markdown, so a link is `[label](url)` or
+ * the bare address, and Slack's own `<url|label>` form never renders there.
+ */
+export function slackWebLinkSentences(links: SlackWebLinks): string {
+  return [
+    "<web-app>",
+    "Some requests are done in the browser, not here: a connection that needs " +
+      "a credential or a sign-in to another service, an API key, signing in " +
+      "to the platform, and accepting the Terms of Use. For those, ask for no " +
+      "secret, use no secret you are sent — tell the person to revoke it — and " +
+      "link the page where the request is done instead, as a Markdown link or " +
+      "the bare address:",
+    `• Connections — ${links.connections}`,
+    `• API keys — ${links.apiKeys}`,
+    `• Settings — ${links.settings}`,
+    `An agent's own page is ${links.agentPage}{the agent's id}/{section}, ` +
+      "where the section names what changes: connections, skills, schedules, " +
+      `channels, network. Your agents: ${links.agents}`,
+    "</web-app>",
+  ].join("\n");
+}
+
 export function slackTurnContract(ctx: {
   replyThreadTs: string;
   eventTs: string;
@@ -130,31 +182,23 @@ export function slackTurnContract(ctx: {
   identity: SlackBotIdentity;
   reach: SlackTurnReach;
   roster?: SlackTurnRoster;
-  whisper?: SlackTurnWhisper;
   owner: ChannelOwner | null;
+  ownerRequests?: OwnerRequestReach | null;
+  webLinks?: SlackWebLinks;
 }): string {
   const batchCount = ctx.batch?.count ?? 1;
   const multi = batchCount > 1;
-  const privateWhisper = ctx.whisper?.privateReply ? ctx.whisper : null;
-  const privateReply = privateWhisper !== null;
   const where = ctx.reach.isDirectMessage
     ? "a 1:1 direct message"
-    : privateReply
-      ? "a private whisper from a shared channel or group DM"
-      : "a shared channel or group DM";
-  const replyBullet = privateWhisper
-    ? `• ${TOOL}reply — answer the whisper (threadTs="${ctx.replyThreadTs}"). ` +
-      `Slack shows your reply to <@${privateWhisper.whisperer}> alone, in the ` +
-      "conversation they whispered from; nobody else there sees it. It " +
-      "cannot carry a file, and alsoSendToChannel is refused."
-    : ctx.batch?.separateTargets
-      ? `• ${TOOL}reply — post a message threaded under the batched message ` +
-        "you are answering: pass its [ts …] tag as threadTs (several messages " +
-        "share this turn, so an id-less reply is refused). Pass " +
-        "alsoSendToChannel when that message is old enough that people " +
-        "watching the channel would miss a thread-only reply."
-      : `• ${TOOL}reply — post a message into this thread ` +
-        `(threadTs="${ctx.replyThreadTs}").`;
+    : "a shared channel or group DM";
+  const replyBullet = ctx.batch?.separateTargets
+    ? `• ${TOOL}reply — post a message threaded under the batched message ` +
+      "you are answering: pass its [ts …] tag as threadTs (several messages " +
+      "share this turn, so an id-less reply is refused). Pass " +
+      "alsoSendToChannel when that message is old enough that people " +
+      "watching the channel would miss a thread-only reply."
+    : `• ${TOOL}reply — post a message into this thread ` +
+      `(threadTs="${ctx.replyThreadTs}").`;
   const reactIds = multi
     ? "messageTs = the [ts …] tag of the message you are reacting to"
     : `messageTs="${ctx.eventTs}"`;
@@ -164,26 +208,19 @@ export function slackTurnContract(ctx: {
     "Nothing you write as plain text is delivered to Slack — only tool " +
       "calls reach the channel. To respond, call one of:",
     replyBullet,
-    ...(privateReply
-      ? []
-      : [
-          `• ${TOOL}react — add an emoji reaction to the message you're ` +
-            "answering, in place of a reply when the emoji says enough by " +
-            "itself (e.g. +1 for agreement, white_check_mark for done, bug on " +
-            `a bug report); it notifies no one (${reactIds}).`,
-        ]),
+    `• ${TOOL}react — add an emoji reaction to the message you're ` +
+      "answering, in place of a reply when the emoji says enough by " +
+      "itself (e.g. +1 for agreement, white_check_mark for done, bug on " +
+      `a bug report); it notifies no one (${reactIds}).`,
     `• ${TOOL}no_reply_needed — end your turn without posting anything, when ` +
       "the message doesn't call for a response. Pass the same threadTs you " +
       "would reply with, so the turn recorded as silent is this one and not " +
       "another you are answering at the same time.",
-    (privateReply
-      ? `A whisper is not a message in the channel, so there is nothing to ` +
-        `react to or thread under — answer it with ${TOOL}reply. `
-      : ctx.batch?.inThread === false
-        ? "Your response belongs in a thread under the message you are " +
-          `answering — use ${TOOL}reply, not ${TOOL}post. `
-        : "This message reached you from a thread, so your response belongs in " +
-          `that thread — use ${TOOL}reply, not ${TOOL}post. `) +
+    (ctx.batch?.inThread === false
+      ? "Your response belongs in a thread under the message you are " +
+        `answering — use ${TOOL}reply, not ${TOOL}post. `
+      : "This message reached you from a thread, so your response belongs in " +
+        `that thread — use ${TOOL}reply, not ${TOOL}post. `) +
       `${TOOL}post makes a new top-level announcement and ${TOOL}start_thread ` +
       "a new thread whose replies come back to this session; both are only " +
       "for when you are explicitly asked to announce something, cross-post to " +
@@ -226,19 +263,26 @@ export function slackTurnContract(ctx: {
       "you're asked to.",
     "</how-to-respond>",
     channelOwnerGuidance(ctx.owner, ctx.identity.brand.name),
-    channelNetworkAccessGuidance(ctx.identity.brand.name),
-    channelPermissionCheckGuidance,
+    channelNetworkAccessGuidance(
+      ctx.identity.brand.name,
+      ctx.ownerRequests
+        ? {
+            reach: ctx.ownerRequests,
+            loginCommand: `/${ctx.identity.brand.short} login`,
+          }
+        : undefined,
+    ),
+    slackPermissionCheckGuidance(ctx.ownerRequests),
+    ...(ctx.webLinks ? [slackWebLinkSentences(ctx.webLinks)] : []),
   ].join("\n");
 }
 
 function whisperSentences(whisper: SlackTurnWhisper): string[] {
   return [
     `<@${whisper.whisperer}> whispered this to you privately with ` +
-      `\`${whisper.command}\` from <#${whisper.origin}>` +
-      (whisper.privateReply
-        ? ": nobody else there can see it."
-        : ". This thread in your direct message with them is where the " +
-          "whisper continues, out of sight of that conversation."),
+      `\`${whisper.command}\` from <#${whisper.origin}>. This thread in ` +
+      "your direct message with them is where the whisper continues, out " +
+      "of sight of that conversation.",
     "Keep it out of that conversation. Do not repeat, quote, summarise or " +
       "hint at what they whispered in anything other people can read — in " +
       "that conversation, its threads, or anywhere else, in this turn or a " +
@@ -260,6 +304,7 @@ export function addressedGuidance(ctx: {
   botUserId: string | null;
   forwardedFrom?: string;
   ambiguousName?: string | null;
+  postOnlyName?: string | null;
   whisper?: SlackTurnWhisper;
 }): string {
   if (ctx.whisper)
@@ -290,6 +335,18 @@ export function addressedGuidance(ctx: {
             "than one agent connected here answers to it, so it came to you " +
             "as this conversation's default agent. Say that plainly rather " +
             "than guessing which one was meant.",
+        ]
+      : []),
+    ...(ctx.postOnlyName
+      ? [
+          `The message opens with the name "${ctx.postOnlyName}". That agent ` +
+            "is connected here as post-only: it may post in this " +
+            "conversation, but it reads nothing here and nobody here can " +
+            "talk to it, so it did not get this message and you cannot hand " +
+            "it on. The message came to you as this conversation's default " +
+            "agent, and the platform already told the sender so. Help with " +
+            "what you can, and say that only that agent's owner can pass " +
+            "something on to it.",
         ]
       : []),
     ...(ctx.forwardedFrom

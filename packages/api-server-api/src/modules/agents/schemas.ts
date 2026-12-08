@@ -1,11 +1,8 @@
 import { sessionSettingsSchema } from "agent-runtime-api";
 import { harnessFamilySchema } from "../templates/schemas.js";
 import { z } from "zod";
-import {
-  AVATAR_CHARACTERS,
-  AVATAR_EMOJI_RE,
-  AVATAR_IMAGE_RE,
-} from "./avatar/svg.js";
+import { grantScope } from "../connections/types.js";
+import { AVATAR_CHARACTERS } from "./avatar/svg.js";
 import { egressPresetSchema } from "../egress-rules/schemas.js";
 import { envVarSchema } from "../shared.js";
 import {
@@ -49,6 +46,9 @@ export const agentRetryWorkspaceInputSchema = z.object({
   kind: z.enum(["workspace-seed", "workspace-command"]),
 });
 export const agentSleepInputSchema = idSchema;
+export const agentSetDisabledInputSchema = idSchema.extend({
+  disabled: z.boolean(),
+});
 export const agentUpgradeInputSchema = idSchema.extend({
   expectedToImage: z.string().min(1).optional(),
 });
@@ -56,11 +56,7 @@ export const agentDisconnectSlackInputSchema = idSchema.extend({
   slackChannelId: z.string().min(1).optional(),
 });
 
-export const avatarSchema = z.union([
-  z.enum(AVATAR_CHARACTERS),
-  z.string().regex(AVATAR_EMOJI_RE),
-  z.string().regex(AVATAR_IMAGE_RE),
-]);
+export const avatarSchema = z.enum(AVATAR_CHARACTERS);
 
 export const agentKindSchema = z.enum(["knowledge-base"]);
 
@@ -105,6 +101,8 @@ export const agentCreateInputSchema = z.object({
     })
     .optional(),
   connectionIds: z.array(z.string()).optional(),
+  // UNIT_BOUNDARY_DESCRIPTION: the scope the new Agent holds each of these Connections with, by Connection id, for the ones in `connectionIds`. The Agent is granted them with it once it exists, so it never holds one without it. A scope its launcher holds the Connection with wins over one named here.
+  connectionScopes: z.record(z.string(), grantScope).optional(),
   providerConnectionId: z.string().min(1).optional(),
   // UNIT_BOUNDARY_DESCRIPTION: kept only so a create that still asks for a container Agent is refused with a reason. Every Agent is a machine; the field is not written to the spec.
   vm: z.boolean().optional(),
@@ -137,11 +135,6 @@ export const agentSetEnvInputSchema = z.object({
   env: z.array(envVarSchema).max(64),
 });
 
-export const agentSetSecretRefInputSchema = z.object({
-  id: z.string().min(1),
-  secretRef: z.string(),
-});
-
 export const agentSetCredentialInjectionInputSchema = z.object({
   id: z.string().min(1),
   requireConnectionAddress: z.boolean(),
@@ -162,6 +155,7 @@ export const agentConnectSlackInputSchema = z.object({
   slackChannelId: z.string().min(1),
   ambient: z.boolean().optional(),
   history: z.boolean().optional(),
+  postOnly: z.boolean().optional(),
   customEmoji: z
     .array(
       z
@@ -197,4 +191,5 @@ export const agentPeekBindFlowInputSchema = z.object({
 export const agentBindSlackChannelInputSchema = z.object({
   agentId: z.string().min(1),
   flowId: z.string().min(1),
+  postOnly: z.boolean().optional(),
 });

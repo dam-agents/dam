@@ -9,11 +9,7 @@ import type { Schedule } from "../../../types.js";
 import { useHarnessConfigStatus } from "../../agents/api/harness-config.js";
 import { useProfiles } from "../../profiles/api/queries.js";
 import { StoredPairSummary } from "../../sessions/components/stored-pair-summary.js";
-import {
-  useHasHarnessDefault,
-  useScheduleDefault,
-  useSessionModelChoices,
-} from "../api/session-model.js";
+import { useScheduleDefault } from "../api/session-model.js";
 import {
   clampText,
   CRON_TIMEZONE,
@@ -142,7 +138,7 @@ export function ScheduleDetails({
           {routed ? (
             <ScheduleRunsOn schedule={schedule} />
           ) : (
-            <ScheduleModel agentId={schedule.agentId} model={model} />
+            (model ?? "Same as agent")
           )}
           {schedule.migrationNote && (
             <p className="mt-1 text-xs font-normal text-warning">
@@ -248,30 +244,6 @@ function ScheduleRunsOn({ schedule }: { schedule: Schedule }) {
             />
           )}
         </span>
-      )}
-    </>
-  );
-}
-
-/** UNIT_BOUNDARY_DESCRIPTION: Old runtime path: remove when agents.runtimeFleet.outdated is empty on prod. */
-function ScheduleModel({
-  agentId,
-  model,
-}: {
-  agentId: string;
-  model: string | null;
-}) {
-  const choices = useSessionModelChoices(agentId);
-  const hasDefault = useHasHarnessDefault(agentId);
-  if (!model) return <>{hasDefault ? "Default" : "Same as agent"}</>;
-  const choice = choices.find((c) => c.value === model);
-  return (
-    <>
-      {choice?.name ?? model}
-      {choice?.description && (
-        <p className="mt-1 text-xs font-normal text-muted-foreground">
-          {choice.description}
-        </p>
       )}
     </>
   );

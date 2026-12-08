@@ -37,6 +37,7 @@ async function startExpiredIdp(): Promise<{
     }
     if (req.url === "/realms/platform/.well-known/openid-configuration") {
       return json(200, {
+        issuer: `${base}/realms/platform`,
         token_endpoint: `${base}/token`,
         revocation_endpoint: `${base}/revoke`,
         device_authorization_endpoint: `${base}/device`,
@@ -132,7 +133,11 @@ describe("dam auth switch (integration)", () => {
       await writeSavedSignIns(
         home,
         [
-          { host: idp.url, expiresAt: "2020-01-01T00:00:00.000Z" },
+          {
+            host: idp.url,
+            issuer: `${idp.url}/realms/platform`,
+            expiresAt: "2020-01-01T00:00:00.000Z",
+          },
           { host: PROD },
         ],
         PROD,
@@ -183,7 +188,11 @@ describe("dam auth status --json (integration)", () => {
         home,
         [
           { host: `${DEV}/` },
-          { host: idp.url, expiresAt: "2020-01-01T00:00:00.000Z" },
+          {
+            host: idp.url,
+            issuer: `${idp.url}/realms/platform`,
+            expiresAt: "2020-01-01T00:00:00.000Z",
+          },
         ],
         `${DEV}/`,
       );

@@ -97,7 +97,10 @@ func TestTheWireTypesWriteAndReadWhatTheContractSays(t *testing.T) {
 		Held:    HeldRuntime,
 		Message: "built against another runtime",
 	})
-	matchesTheContract(t, "runner-release-name", RunnerReleaseName{Release: "quay.io/x/vm-runner@sha256:2"})
+	matchesTheContract(t, "runner-release-name", RunnerReleaseName{Release: "quay.io/x/vm-runner@sha256:2", Digests: []string{
+		"sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+		"sha256:d1d2d3d4d5d6d7d8d9da0bba1b2b3b4b5b6b7b8b9b0bbb1b2b3b4b5b6b7bab1b",
+	}})
 	matchesTheContract(t, "runner-pressure", RunnerPressure{
 		Version:       7,
 		Pressured:     true,
@@ -131,10 +134,9 @@ func TestTheUsageReadDecodesTheClaimTheMemoryAndEveryMachine(t *testing.T) {
 // TEST_SCENARIO: the states and reasons are the vocabulary the controller matches on. A value that differs by a character is not a compile error on either side — it is a controller that never recognises the state its runner is reporting, so the Agent sits in a condition nothing clears.
 func TestTheStatesAndReasonsAreTheOnesTheRunnerReports(t *testing.T) {
 	vocabulary := decodeStrictly[struct {
-		States            []string `json:"states"`
-		Reasons           []string `json:"reasons"`
-		SeedExitPermanent int32    `json:"seedExitPermanent"`
-		ReleaseHolds      []string `json:"releaseHolds"`
+		States       []string `json:"states"`
+		Reasons      []string `json:"reasons"`
+		ReleaseHolds []string `json:"releaseHolds"`
 	}](t, "vocabulary.json", contractFixture(t, "vocabulary.json"))
 
 	assert.Equal(t, []string{
@@ -142,9 +144,8 @@ func TestTheStatesAndReasonsAreTheOnesTheRunnerReports(t *testing.T) {
 		StateRestarting, StateRunning, StateStopping, StateStopped,
 	}, vocabulary.States)
 	assert.Equal(t, []string{
-		ReasonNotReady, ReasonOutOfCapacity, ReasonAwaitingAllocation, ReasonImageUnavailable, ReasonImageCacheUnreachable, ReasonBootFailed, ReasonSeedMissing, ReasonStorageFull, ReasonHomeFull, ReasonCopyingDisk,
+		ReasonNotReady, ReasonOutOfCapacity, ReasonImageCacheFull, ReasonOutOfPorts, ReasonAwaitingAllocation, ReasonImageUnavailable, ReasonImageCacheUnreachable, ReasonBootFailed, ReasonSeedMissing, ReasonStorageFull, ReasonHomeFull, ReasonCopyingDisk,
 		ReasonOOMKilled, ReasonSeccompKilled,
 	}, vocabulary.Reasons)
-	assert.Equal(t, int32(SeedExitPermanent), vocabulary.SeedExitPermanent)
 	assert.Equal(t, []string{HeldUnstaged, HeldRuntime, HeldReboot, HeldFailed}, vocabulary.ReleaseHolds)
 }

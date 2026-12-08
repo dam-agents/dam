@@ -13,6 +13,14 @@
 # its source sha also moves on commits that leave its content as it was, and
 # image:ci-merge keeps the digest of a rebuild that changed nothing.
 #
+# A release marker, `releaseDigest: [] # @ci-pin <component>-release-digest`,
+# becomes the digests of the manifest that image carries in
+# /usr/local/libexec/vm-runner: the runner pod's loader checks every file of a
+# staged release against that manifest, and the manifest against these, before
+# it runs any of it. The image is published for one architecture or, on a
+# release, several, and every architecture's manifest names its own binaries,
+# so the marker holds one digest per member of the image.
+#
 # Content tags pin an image to the commit that last touched its inputs, so
 # upgrading to a chart that didn't change the image doesn't roll the pod (or
 # rebuild the agent) — and a harness template's image ref, its version
@@ -41,10 +49,35 @@ for comp in $("$here/resolve" list-pinned-tags); do
   sed "s|^\([[:space:]]*\)tag: \"\" # @ci-pin ${comp}-image-tag\$|\1tag: \"$tag\"|" \
     "$VALUES" > "$tmp"
   mv "$tmp" "$VALUES"
+  ref="${IMAGE_PREFIX:-quay.io/dam-agents}/$comp:$tag"
+  image_digest=""
+  if grep -qE "# @ci-pin ${comp}-(image|release)-digest\$" "$VALUES"; then
+    image_digest="$(crane digest "$ref")"
+  fi
   if grep -q "# @ci-pin ${comp}-image-digest\$" "$VALUES"; then
-    digest="$(crane digest "${IMAGE_PREFIX:-quay.io/dam-agents}/$comp:$tag")"
     tmp="$(mktemp)"
-    sed "s|^\([[:space:]]*\)digest: \"\" # @ci-pin ${comp}-image-digest\$|\1digest: \"$digest\"|" \
+    sed "s|^\([[:space:]]*\)digest: \"\" # @ci-pin ${comp}-image-digest\$|\1digest: \"$image_digest\"|" \
+      "$VALUES" > "$tmp"
+    mv "$tmp" "$VALUES"
+  fi
+  if grep -q "# @ci-pin ${comp}-release-digest\$" "$VALUES"; then
+    # The tag is resolved to its digest above, so the architectures read and the
+    # manifests exported here are the bytes of the very image the chart pins.
+    ref="$ref@$image_digest"
+    arches="$(crane manifest "$ref" |
+      jq -r '(.manifests // [])[].platform.architecture' | sort -u)"
+    [ -n "$arches" ] || arches="$(crane config "$ref" | jq -r .architecture)"
+    pinned=""
+    for arch in $arches; do
+      digest="$(
+        crane export --platform "linux/$arch" "$ref" - |
+          tar -xO usr/local/libexec/vm-runner/manifest.json |
+          sha256sum | cut -d' ' -f1
+      )"
+      pinned="$pinned${pinned:+, }\"sha256:$digest\""
+    done
+    tmp="$(mktemp)"
+    sed "s|^\([[:space:]]*\)releaseDigest: \[\] # @ci-pin ${comp}-release-digest\$|\1releaseDigest: [$pinned]|" \
       "$VALUES" > "$tmp"
     mv "$tmp" "$VALUES"
   fi
@@ -60,4 +93,4 @@ done
 
 # Every marker must have been consumed — a leftover means the component list
 # and the values.yaml markers drifted apart.
-! grep -nE '@ci-pin .*-image-(tag|digest)' "$VALUES" $KIT_FILES
+! grep -nE '@ci-pin .*-(image-(tag|digest)|release-digest)' "$VALUES" $KIT_FILES

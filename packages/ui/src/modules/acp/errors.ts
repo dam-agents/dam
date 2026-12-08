@@ -70,7 +70,7 @@ interface SendErrorDescription {
   title?: string;
   message: string;
   hint?: string;
-  kind?: "provider-unavailable";
+  kind?: "provider-unavailable" | "spend-limit";
 }
 
 const SEND_ERROR_HINTS: ReadonlyArray<[RegExp, string]> = [
@@ -126,8 +126,9 @@ function describeSpendRefusal(
   if (viewer.role === "owner")
     return {
       title: "Spend limit reached:",
-      message: `${stopped} Continue it on Home, or wait until ${reset} your time.`,
+      message: `${stopped} Raise your spend limit, or wait until ${reset} your time.`,
       hint,
+      kind: "spend-limit",
     };
   const ask = viewer.agentLimitReached
     ? `Ask ${viewer.owner} to continue or raise this agent's spend limit`
@@ -203,7 +204,7 @@ export function unstoredSessionPrompts(
 }
 
 export type SessionFailureKind =
-  "unavailable" | "orphaned" | "connection" | "other";
+  "unavailable" | "orphaned" | "connection" | "agent" | "other";
 
 export type SessionListing = "listed" | "absent" | "unknown";
 

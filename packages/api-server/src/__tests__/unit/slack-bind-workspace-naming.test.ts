@@ -1,8 +1,12 @@
 import { describe, it, expect } from "vitest";
 import type { ChannelConfig } from "api-server-api";
-import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 import { configureLogger } from "../../core/logger.js";
+import {
+  stubAgentsService,
+  unused,
+  type AgentsDeps,
+} from "../helpers/agents-service-stub.js";
 
 /**
  * TEST_OVERVIEW: What an in-chat bind writes, given the workspace name its flow
@@ -19,17 +23,6 @@ import { configureLogger } from "../../core/logger.js";
 
 configureLogger({ level: "error", write: () => {} });
 
-type AgentsDeps = Parameters<typeof createAgentsService>[0];
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
-
 const OWNER = "kc|owner-1";
 
 function harness(flowTeamId: string) {
@@ -42,15 +35,9 @@ function harness(flowTeamId: string) {
   });
   const written: ChannelConfig[] = [];
 
-  const agents = createAgentsService({
+  const { agents } = stubAgentsService(undefined, {
     owner: OWNER,
     repo: unused<AgentsDeps["repo"]>({ get: async () => infra }),
-    agentDefaultLimits: { cpu: "1", memory: "1Gi" },
-    agentIdleTimeoutMinutes: 5,
-    cleanupHooks: [],
-    readTemplateSpec: async () => null,
-    contributionsProgress: unused(),
-    onboardingChecklists: { readMany: async () => new Map() },
     unitOfWork: ((fn: (tx: unknown) => unknown) =>
       fn(unused())) as AgentsDeps["unitOfWork"],
     channelsTxRepo: {
@@ -65,8 +52,7 @@ function harness(flowTeamId: string) {
       claimDefaultIfVacant: async () => false,
     },
     resolveSlackWorkspace: async () => ({ kind: "unreachable" }),
-    findSlackBindings: async () => [],
-    slackBinding: {
+    slackBinding: unused<NonNullable<AgentsDeps["slackBinding"]>>({
       peekFlow: async () => ({
         slackChannelId: "C-1",
         teamId: flowTeamId,
@@ -75,8 +61,9 @@ function harness(flowTeamId: string) {
       }),
       consumeFlow: async () => {},
       postMessage: async () => ({ ok: true as const }),
-    },
-  } as unknown as AgentsDeps);
+      brand: { name: "DAM", short: "dam" },
+    }),
+  });
 
   return { agents, written };
 }

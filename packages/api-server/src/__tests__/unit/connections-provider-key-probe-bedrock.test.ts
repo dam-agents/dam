@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProviderKeyTarget } from "../../modules/connections/domain/provider-key-probe.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createProviderKeyProbe } from "../../modules/connections/infrastructure/provider-key-probe.js";
 
 /**
@@ -17,8 +19,15 @@ const message = (text: string) => JSON.stringify({ Message: text });
 
 function stubFetch(res: () => Response) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    calls.push({ url, headers: init?.headers as Record<string, string> });
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  configureOutboundTransport(async (target, init) => {
+    calls.push({
+      url: String(target),
+      headers: init?.headers as Record<string, string>,
+    });
     return res();
   });
   return calls;
@@ -26,7 +35,8 @@ function stubFetch(res: () => Response) {
 
 describe("provider key probe for Bedrock", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   const probe = (

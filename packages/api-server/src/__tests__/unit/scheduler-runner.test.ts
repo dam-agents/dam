@@ -12,12 +12,15 @@ import { createSchedulerRunner } from "../../modules/schedules/services/schedule
 import type { SchedulesRepository } from "../../modules/schedules/infrastructure/schedules-repository.js";
 import type { ScheduleQueue } from "../../modules/schedules/infrastructure/schedule-queue.js";
 import type { RuntimeMutator } from "../../modules/runtime-delivery/index.js";
+import type { TriggerDelivery } from "../../modules/schedules/domain/trigger-delivery.js";
 import type {
   FirePair,
   RunBoundary,
   SessionChoicesValidator,
 } from "../../modules/harness-config/index.js";
 import { NoDefaultModelError } from "../../modules/harness-config/domain/no-default-model.js";
+import { createScheduleModelForFire } from "../../modules/harness-config/services/schedule-model.js";
+import { createSessionChoicesValidator } from "../../modules/harness-config/services/session-choices.js";
 import type { AgentActivityStamp } from "../../modules/agents/index.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import type { ScheduleStatusPatch } from "../../modules/schedules/domain/status-transitions.js";
@@ -95,22 +98,35 @@ function makeDeps(opts?: {
   onboardingPending?: boolean;
   once?: boolean;
   onceResult?: string;
+  triggerDelivery?: TriggerDelivery | Error;
+  agentDisabled?: boolean;
   enabled?: boolean;
   /** UNIT_BOUNDARY_DESCRIPTION: a schedule as the repository hands it back, for a shape the parameters cannot express. */
   schedule?: Schedule;
   firePair?: FirePair;
   boundary?: RunBoundary;
   ensureDefault?: (agentId: string) => Promise<AgentActivityStamp | null>;
-  defaultPendingAfterMove?: (agentId: string) => Promise<boolean>;
+  runNowWakeCapMs?: number;
   choices?: {
     harness?: string;
     model?: string;
     settings?: Record<string, string>;
   };
+  scheduleModelFor?: (
+    agentId: string,
+    model: string,
+  ) => Promise<string | undefined>;
   validateSessionChoices?: SessionChoicesValidator;
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner's edit that lands as the fire writes, which the write must lose to. */
+  editDuringWrite?: () => void;
+  writeError?: Error;
+  now?: Date;
 }) {
   const calls: string[] = [];
-  const fires: { result: string; nextRun: Date | null }[] = [];
+  const fires: { result: string; nextRun?: Date | null }[] = [];
+  let clock = opts?.now ?? new Date("2026-06-12T10:30:00Z");
+  let armed: string | undefined = opts?.storedNextRun ?? WAKE_STAMP;
+  let pendingEdit = opts?.editDuringWrite;
   let storedLastRun = opts?.lastRun;
   const stampedResults: { result: string | null; nextRun?: Date | null }[] = [];
   const nextRuns: (Date | null)[] = [];
@@ -123,6 +139,7 @@ function makeDeps(opts?: {
   const patches: ScheduleStatusPatch[] = [];
   const restored: { previous: string | null; written: string }[] = [];
   const replaced: { expected: string; next: string }[] = [];
+  const asked: string[] = [];
   const wrote: {
     lastFiredAt?: Date;
     lastFiredResult?: string | null;
@@ -143,7 +160,7 @@ function makeDeps(opts?: {
           : { ...ONCE_SCHEDULE };
       return id === SCHEDULE_ID
         ? makeSchedule(
-            opts?.storedNextRun,
+            armed,
             opts?.cron,
             opts?.precheck,
             storedLastRun,
@@ -165,10 +182,15 @@ function makeDeps(opts?: {
       },
       tx?: unknown,
     ) {
+      const edit = pendingEdit;
+      pendingEdit = undefined;
+      edit?.();
       wrote.push(patch);
+      if (patch.nextRun !== undefined)
+        armed = patch.nextRun ? patch.nextRun.toISOString() : undefined;
       if (tx) calls.push(`record:${patch.lastFiredResult}`);
       if (patch.lastFiredAt !== undefined) {
-        storedLastRun = WAKE_STAMP;
+        storedLastRun = patch.lastFiredAt.toISOString();
         if (patch.nextRun === undefined)
           stampedFires.push(patch.lastFiredResult as string);
         else
@@ -189,6 +211,34 @@ function makeDeps(opts?: {
       calls.push("commit");
       return out;
     },
+    async replaceNextRun(
+      _id: string,
+      expected: Date,
+      patch: {
+        lastFiredAt?: Date;
+        lastFiredResult?: string | null;
+        nextRun?: Date | null;
+      },
+      overtaken?: {
+        lastFiredAt?: Date;
+        lastFiredResult?: string | null;
+      },
+    ) {
+      if (opts?.writeError) throw opts.writeError;
+      const edit = pendingEdit;
+      pendingEdit = undefined;
+      edit?.();
+      if ((armed ? Date.parse(armed) : null) === expected.getTime()) {
+        await repo.writeStatus(_id, patch);
+        return true;
+      }
+      if (
+        overtaken &&
+        !(storedLastRun && Date.parse(storedLastRun) >= expected.getTime())
+      )
+        await repo.writeStatus(_id, overtaken);
+      return false;
+    },
     async applyStatusPatch(_id: string, patch: ScheduleStatusPatch) {
       patches.push(patch);
     },
@@ -197,7 +247,15 @@ function makeDeps(opts?: {
       return true;
     },
     async listAllEnabled() {
-      return [makeSchedule(opts?.storedNextRun, opts?.cron)];
+      const schedules = [makeSchedule(opts?.storedNextRun, opts?.cron)];
+      if (opts?.triggerDelivery === undefined) return schedules;
+      return [
+        {
+          ...ONCE_SCHEDULE,
+          status: { lastRun: WAKE_STAMP, lastResult: "delivering" },
+        },
+        ...schedules,
+      ];
     },
   } as unknown as SchedulesRepository;
 
@@ -234,9 +292,11 @@ function makeDeps(opts?: {
     ...(opts?.firePair ? { firePair: opts.firePair } : {}),
     ...(opts?.boundary ? { boundary: opts.boundary } : {}),
     ensureDefault: opts?.ensureDefault ?? (async () => null),
-    defaultPendingAfterMove:
-      opts?.defaultPendingAfterMove ?? (async () => false),
-    scheduleModelFor: async (_agentId, model) => model,
+    ...(opts?.runNowWakeCapMs !== undefined
+      ? { runNowWakeCapMs: opts.runNowWakeCapMs }
+      : {}),
+    scheduleModelFor:
+      opts?.scheduleModelFor ?? (async (_agentId, model) => model),
     ...(opts?.validateSessionChoices
       ? { validateSessionChoices: opts.validateSessionChoices }
       : {}),
@@ -252,15 +312,28 @@ function makeDeps(opts?: {
       restored.push(stamp);
     },
     activityStamps: stamps,
+    triggerDelivery: async (eventId: string) => {
+      asked.push(eventId);
+      if (opts?.triggerDelivery instanceof Error) throw opts.triggerDelivery;
+      return opts?.triggerDelivery ?? "not-dispatched";
+    },
     ...(opts?.onboardingPending !== undefined
       ? { onboardingPending: async () => opts.onboardingPending === true }
       : {}),
+    agentDisabled: async () => opts?.agentDisabled === true,
     log: () => {},
-    now: () => new Date("2026-06-12T10:30:00Z"),
+    now: () => clock,
   });
 
   return {
     runner,
+    setNow: (at: Date) => {
+      clock = at;
+    },
+    setNextRun: (at: string | undefined) => {
+      armed = at;
+    },
+    nextRun: () => armed,
     calls,
     fires,
     stampedResults,
@@ -275,6 +348,7 @@ function makeDeps(opts?: {
     patches,
     restored,
     replaced,
+    asked,
     wrote,
   };
 }
@@ -570,11 +644,54 @@ describe("scheduler-runner fire: the harness and provider a fire runs on", () =>
     expect(payloads[0]?.onDefault).toBe(true);
   });
 
-  /** TEST_SCENARIO: Run now never waits for an agent that is still setting up
-   * its default after a move; it says so at once. */
-  it("refuses run now while the default is being set up", async () => {
+  /** TEST_SCENARIO: Run now on an asleep agent moved to a new image waits for
+   * the wake onto it, as a fire does, and then starts the run: one press is
+   * enough (#6811). */
+  it("waits for the wake onto a new image, then runs now", async () => {
+    const order: string[] = [];
+    let woken: (stamp: AgentActivityStamp) => void = () => {};
     const { runner, events } = makeDeps({
-      defaultPendingAfterMove: async () => true,
+      ensureDefault: () =>
+        new Promise((resolve) => {
+          order.push("wake");
+          woken = resolve;
+        }),
+      firePair: async () => {
+        order.push("pair");
+        return { harness: "claude-code", provider: "lite", model: "m" };
+      },
+    });
+    const pressed = runner.runNow(SCHEDULE_ID);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual([]);
+    woken({ previous: null, written: WAKE_STAMP });
+    expect(await pressed).toBe("started");
+    expect(order).toEqual(["wake", "pair"]);
+    expect(events).toHaveLength(1);
+  });
+
+  /** TEST_SCENARIO: a wake onto a new image that does not finish within Run
+   * now's cap still ends in "still setting up", leaving the schedule's record
+   * alone, as before (#6811). */
+  it("says run now is setting up when the wake outlasts its cap", async () => {
+    const { runner, events, stampedFires, stampedResults } = makeDeps({
+      runNowWakeCapMs: 20,
+      ensureDefault: () => new Promise(() => {}),
+    });
+    expect(await runner.runNow(SCHEDULE_ID)).toBe("default-pending");
+    expect(events).toEqual([]);
+    expect(stampedFires).toEqual([]);
+    expect(stampedResults).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: the new runtime does not say hello in time, so the wake
+   * fails as still setting up: Run now says so rather than running on the old
+   * runtime's view. */
+  it("says run now is setting up when the new runtime never says hello", async () => {
+    const { runner, events } = makeDeps({
+      ensureDefault: async () => {
+        throw new NoDefaultModelError({ pending: true });
+      },
     });
     expect(await runner.runNow(SCHEDULE_ID)).toBe("default-pending");
     expect(events).toEqual([]);
@@ -787,6 +904,29 @@ describe("scheduler-runner fire: the harness and provider a fire runs on", () =>
 });
 
 describe("scheduler-runner fire", () => {
+  // TEST_SCENARIO: a disabled agent does nothing, so a recurring fire neither commits a trigger nor wakes it; the occurrence is skipped, not queued for later, with a reason the schedules page shows, and the next one is armed for when the agent is enabled again. A skipped fire never ran, so it leaves the last-run stamp on the run that did.
+  it("skips the occurrence while the agent is disabled", async () => {
+    const { runner, calls, stampedResults, enqueued, lastRun } = makeDeps({
+      agentDisabled: true,
+      lastRun: "2026-06-12T09:00:00.000Z",
+    });
+
+    await runner.buildFireHandler()(
+      SCHEDULE_ID,
+      new Date("2026-06-12T10:30:00Z"),
+    );
+
+    expect(calls).toEqual([]);
+    expect(stampedResults).toEqual([
+      {
+        result: "skipped: agent disabled",
+        nextRun: new Date("2026-06-12T11:00:00Z"),
+      },
+    ]);
+    expect(lastRun()).toBe("2026-06-12T09:00:00.000Z");
+    expect(enqueued).toEqual([new Date("2026-06-12T11:00:00Z")]);
+  });
+
   it("holds the occurrence while the agent has not finished onboarding, and keeps the cadence", async () => {
     const { runner, calls, stampedResults, enqueued } = makeDeps({
       onboardingPending: true,
@@ -837,12 +977,10 @@ describe("scheduler-runner fire", () => {
 
   // TEST_SCENARIO: the delivery worker can settle the event before the fire returns; delivering must already be there for the settle listener to replace.
   it("records a one-time fire as delivering in the transaction that commits its event", async () => {
-    const { runner, calls, fires } = makeDeps({ once: true });
+    const { runner, calls, fires, events, lastRun } = makeDeps({ once: true });
+    const firedAt = new Date("2026-06-12T10:29:00Z");
 
-    await runner.buildFireHandler()(
-      SCHEDULE_ID,
-      new Date("2026-06-12T10:30:00Z"),
-    );
+    await runner.buildFireHandler()(SCHEDULE_ID, firedAt);
 
     expect(calls).toEqual([
       "begin",
@@ -853,6 +991,24 @@ describe("scheduler-runner fire", () => {
       `wake:${AGENT_ID}`,
     ]);
     expect(fires).toEqual([{ result: "delivering", nextRun: null }]);
+    expect(events).toEqual([`${SCHEDULE_ID}:${firedAt.getTime()}`]);
+    expect(lastRun()).toBe("2026-06-12T10:29:00.000Z");
+  });
+
+  // TEST_SCENARIO: a one-time task due while its agent is disabled is recorded missed, as a task past its window is, and neither commits a trigger nor wakes the agent.
+  it("misses a one-time fire while the agent is disabled", async () => {
+    const { runner, calls, fires } = makeDeps({
+      once: true,
+      agentDisabled: true,
+    });
+
+    await runner.buildFireHandler()(
+      SCHEDULE_ID,
+      new Date("2026-06-12T10:30:00Z"),
+    );
+
+    expect(calls).toEqual([]);
+    expect(fires).toEqual([{ result: "missed", nextRun: null }]);
   });
 
   // TEST_SCENARIO: once the event is committed the task will run when the Agent is Ready, so a poke that fails afterwards must not overwrite delivering with the error — the settle listener replaces delivering only, and a failed result would hide a task that ran.
@@ -938,6 +1094,50 @@ describe("scheduler-runner fire", () => {
       { expected: "delivering", next: "success" },
       { expected: "delivering", next: "missed" },
     ]);
+  });
+
+  // TEST_SCENARIO: a one-time fire's result is written after its event's dispatch receipt, in a second write, so a pod that stops between the two leaves the row delivering for good. The reconcile pass reads that the event was dispatched, settles the row it left, and sends no new fire.
+  it("settles a fire left delivering once its trigger was dispatched", async () => {
+    const { runner, replaced, asked, events, enqueued } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerDelivery: "dispatched",
+    });
+
+    await runner.restoreAll();
+
+    expect(asked).toEqual([`${SCHEDULE_ID}:${new Date(WAKE_STAMP).getTime()}`]);
+    expect(replaced).toEqual([{ expected: "delivering", next: "success" }]);
+    expect(events).toEqual([]);
+    expect(enqueued).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an Agent asleep through its fire still holds the event, and an undispatched event is no evidence that the task ran: the row stays delivering, and the expired-event sweep owns the missed outcome.
+  it("leaves a fire delivering whose trigger was never dispatched", async () => {
+    const { runner, replaced } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerDelivery: "not-dispatched",
+    });
+
+    await runner.restoreAll();
+
+    expect(replaced).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the reconcile pass reads and writes one row at a time, so a row whose write fails must not stop the others from being restored.
+  it("keeps restoring the other schedules when a delivering row fails", async () => {
+    const { runner, replaced, ensured } = makeDeps({
+      once: true,
+      onceResult: "delivering",
+      triggerDelivery: new Error("postgres is down"),
+    });
+
+    await runner.restoreAll();
+
+    expect(replaced).toEqual([]);
+    expect(ensured).toHaveLength(1);
+    expect(ensured[0]!.toISOString()).toBe("2026-06-12T11:00:00.000Z");
   });
 
   // TEST_SCENARIO: a one-time fire settles as success, and its turn then dies — the machine went down mid-run. The failure report arrives after the settle, so it must still replace that success with the reason; and it must leave the fire's own moment alone, since the task fired when it fired, not when its failure was reported.
@@ -1052,6 +1252,7 @@ describe("scheduler-runner fire", () => {
   // TEST_SCENARIO: once BullMQ's attempts are spent, the schedule must move on. Leaving nextRun on the dead occurrence makes the reconcile sweep revive the same failed job forever, so an hourly schedule whose agent was deleted never reaches 11:00 and looks enabled while being silently dead.
   it("advances to the next occurrence when the last attempt fails", async () => {
     const { runner, fires, enqueued } = makeDeps({
+      storedNextRun: "2026-06-12T10:00:00.000Z",
       wakeError: new Error("agent is gone"),
     });
 
@@ -1088,6 +1289,74 @@ describe("scheduler-runner fire", () => {
     } finally {
       sub.unsubscribe();
     }
+  });
+
+  /** TEST_SCENARIO: an owner's edit can land while a fire waits on the wake,
+   * even at the moment the fire writes, and the edit arms its own next run.
+   * The occurrence the fire derived from the older schedule must not replace
+   * that time nor its job, and the run the fire completed is still recorded. */
+  it("keeps the edited next run and records the fire it overtook", async () => {
+    const edited = "2026-06-12T12:00:00.000Z";
+    const deps = makeDeps({
+      editDuringWrite: () => {
+        deps.setNextRun(edited);
+      },
+    });
+
+    await deps.runner.buildFireHandler()(
+      SCHEDULE_ID,
+      new Date("2026-06-12T10:30:00Z"),
+    );
+
+    expect(deps.nextRun()).toBe(edited);
+    expect(deps.stampedFires).toEqual(["success"]);
+    expect(deps.fires).toEqual([]);
+    expect(deps.nextRuns).toEqual([]);
+    expect(deps.enqueued).toEqual([]);
+    expect(deps.events).toHaveLength(1);
+  });
+
+  /** TEST_SCENARIO: a fire whose wake is slow can finish after a later
+   * occurrence already ran. Its own occurrence is history then, so it changes
+   * neither the next run nor the record of the run that came after it. */
+  it("does not record an occurrence a later one overtook", async () => {
+    const deps = makeDeps({
+      now: new Date("2026-06-12T10:00:00Z"),
+      storedNextRun: "2026-06-12T10:00:00.000Z",
+    });
+    const fire = deps.runner.buildFireHandler();
+    await fire(SCHEDULE_ID, new Date("2026-06-12T10:00:00Z"));
+
+    deps.setNow(new Date("2026-06-12T11:00:05Z"));
+    await fire(SCHEDULE_ID, new Date("2026-06-12T11:00:00Z"));
+
+    deps.setNow(new Date("2026-06-12T11:05:00Z"));
+    await fire(SCHEDULE_ID, new Date("2026-06-12T10:00:00Z"));
+
+    expect(deps.lastRun()).toBe("2026-06-12T11:00:05.000Z");
+    expect(deps.stampedFires).toEqual([]);
+    expect(deps.fires).toEqual([
+      { result: "success", nextRun: new Date("2026-06-12T11:00:00Z") },
+      { result: "success", nextRun: new Date("2026-06-12T12:00:00Z") },
+    ]);
+    expect(deps.nextRun()).toBe("2026-06-12T12:00:00.000Z");
+  });
+
+  /** TEST_SCENARIO: a held occurrence arms the time after it, so a fire that
+   * finished while that write failed would leave the row on an occurrence
+   * nothing is queued for. The failure reaches BullMQ, which retries it. */
+  it("fails the fire rather than arming a hold it could not record", async () => {
+    const { runner, enqueued, stampedResults } = makeDeps({
+      onboardingPending: true,
+      writeError: new Error("postgres unreachable"),
+    });
+
+    await expect(
+      runner.buildFireHandler()(SCHEDULE_ID, new Date("2026-06-12T10:30:00Z")),
+    ).rejects.toThrow("postgres unreachable");
+
+    expect(enqueued).toEqual([]);
+    expect(stampedResults).toEqual([]);
   });
 
   // TEST_SCENARIO: a successful fire re-arms the next occurrence exactly once.
@@ -1380,6 +1649,15 @@ describe("scheduler-runner runNow", () => {
     ]);
   });
 
+  // TEST_SCENARIO: a disabled agent runs nothing, so a run asked for by hand is refused with a reason rather than waking it.
+  it("refuses while the agent is disabled", async () => {
+    const { runner, calls } = makeDeps({ agentDisabled: true });
+
+    await expect(runner.runNow(SCHEDULE_ID)).resolves.toBe("agent-disabled");
+
+    expect(calls).toEqual([]);
+  });
+
   // TEST_SCENARIO: an Agent from a Starter Kit whose onboarding has not finished cannot receive work yet. A scheduled fire is held silently because nobody is watching; here somebody is, so the refusal is reported instead of the fire vanishing.
   it("refuses while the agent has not finished onboarding", async () => {
     const { runner, calls } = makeDeps({ onboardingPending: true });
@@ -1469,6 +1747,98 @@ describe("scheduler-runner runNow", () => {
       code: "PRECONDITION_FAILED",
       message: expect.stringMatching(/no model provider granted/),
     });
+  });
+
+  // TEST_SCENARIO: on a pre-router runtime with no harnesses list, resolveFirePair returns undefined; a migrated schedule whose stored qualified model matches the harness default omits the redundant model and fires cleanly instead of failing with PRECONDITION_FAILED.
+  it("fires a migrated schedule matching the harness default on a pre-router runtime", async () => {
+    const capabilities = { harnessConfig: true, modelRouter: false };
+    const snapshotRepo = {
+      read: async () => ({ model: "aws/claude-opus-4-8" }) as never,
+      merge: async () => {},
+      locked: (async (_agentId: string, work: (tx: never) => unknown) =>
+        work({} as never)) as never,
+    };
+    const scheduleModelFor = createScheduleModelForFire({
+      getCapabilities: async () => capabilities,
+      snapshotRepo,
+    });
+    const validateSessionChoices = createSessionChoicesValidator({
+      catalog: {
+        default: "claude-code",
+        harnesses: [],
+        telemetryEnv: () => [],
+      },
+      pairRepo: {
+        read: async () => null,
+        grantedProviders: async () => [],
+      },
+      snapshotRepo,
+      getCapabilities: async () => capabilities,
+      ownerCatalog: async () => ({ providers: [] }),
+      firePair: async () => undefined,
+    });
+    const { runner, payloads, fires } = makeDeps({
+      choices: { model: "ibm/aws/claude-opus-4-8" },
+      firePair: async () => undefined,
+      scheduleModelFor,
+      validateSessionChoices,
+    });
+
+    await runner.buildFireHandler()(
+      SCHEDULE_ID,
+      new Date("2026-06-12T10:30:00Z"),
+    );
+
+    expect(fires[0]?.result).toBe("success");
+    expect(payloads[0]).not.toHaveProperty("model");
+  });
+
+  // TEST_SCENARIO: on a pre-router runtime with sessionModel: true and no harnesses list, a migrated schedule whose qualified model matches the snapshot model fires using the runtime's own unqualified spelling instead of failing or dropping the model.
+  it("fires a migrated schedule with the snapshot spelling on a sessionModel pre-router runtime", async () => {
+    const capabilities = {
+      harnessConfig: true,
+      sessionModel: true,
+      modelRouter: false,
+    };
+    const snapshotRepo = {
+      read: async () => ({ model: "aws/claude-opus-4-8" }) as never,
+      merge: async () => {},
+      locked: (async (_agentId: string, work: (tx: never) => unknown) =>
+        work({} as never)) as never,
+    };
+    const scheduleModelFor = createScheduleModelForFire({
+      getCapabilities: async () => capabilities,
+      snapshotRepo,
+    });
+    const validateSessionChoices = createSessionChoicesValidator({
+      catalog: {
+        default: "claude-code",
+        harnesses: [],
+        telemetryEnv: () => [],
+      },
+      pairRepo: {
+        read: async () => null,
+        grantedProviders: async () => [],
+      },
+      snapshotRepo,
+      getCapabilities: async () => capabilities,
+      ownerCatalog: async () => ({ providers: [] }),
+      firePair: async () => undefined,
+    });
+    const { runner, payloads, fires } = makeDeps({
+      choices: { model: "ibm/aws/claude-opus-4-8" },
+      firePair: async () => undefined,
+      scheduleModelFor,
+      validateSessionChoices,
+    });
+
+    await runner.buildFireHandler()(
+      SCHEDULE_ID,
+      new Date("2026-06-12T10:30:00Z"),
+    );
+
+    expect(fires[0]?.result).toBe("success");
+    expect(payloads[0]).toMatchObject({ model: "aws/claude-opus-4-8" });
   });
 });
 

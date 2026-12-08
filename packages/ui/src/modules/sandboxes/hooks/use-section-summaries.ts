@@ -8,7 +8,6 @@ import { useMemo } from "react";
 
 import type { AgentView } from "../../../types.js";
 import { useChatFormPreferences } from "../../a2ui/api/queries.js";
-import { useChatFormsEnabled } from "../../a2ui/hooks/use-chat-forms-enabled.js";
 import {
   useHarnessConfigStatus,
   useResolvedHarnessConfig,
@@ -59,9 +58,9 @@ const PRESET_SUMMARY: Record<EgressPreset, string> = {
 };
 
 const CHAT_FORMS_SUMMARY = {
-  all: "Whenever they help",
-  input: "Only to ask for input",
-  off: "Off",
+  all: "Questions and results",
+  input: "Only questions",
+  off: "Never",
 } as const;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -231,10 +230,7 @@ export function useSectionSummaries(agent: AgentView | null): {
     limitCoverage.paid,
   ]);
 
-  const chatFormsEnabled = useChatFormsEnabled();
-  const { data: chatForms } = useChatFormPreferences(
-    chatFormsEnabled ? (agentId ?? null) : null,
-  );
+  const { data: chatForms } = useChatFormPreferences(agentId ?? null);
   const chatFormsSummary = chatForms
     ? [
         CHAT_FORMS_SUMMARY[chatForms.forms],

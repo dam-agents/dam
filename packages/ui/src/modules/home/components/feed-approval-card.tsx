@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ChildRuleRows } from "../../approvals/components/child-rule-rows.js";
+import { SlackPostPreview } from "../../approvals/components/slack-post-preview.js";
 import { useApprovalActions } from "../../approvals/hooks/use-approval-actions.js";
 import { useAppConnections } from "../../connections/api/queries.js";
 import {
@@ -14,9 +15,11 @@ import {
   approvalHideHint,
   approvalReason,
   childRulesGroupCopy,
+  isRefusedLabel,
 } from "../lib/approval-copy.js";
+import { FeedToolCallCard } from "./feed-tool-call-card.js";
 
-interface Props {
+export interface FeedApprovalCardProps {
   approval: ApprovalView;
   ids?: readonly string[];
   members?: readonly ApprovalView[];
@@ -29,7 +32,16 @@ interface Props {
   onResolved?: (label: string) => void;
 }
 
-export function FeedApprovalCard({
+export function FeedApprovalCard(props: FeedApprovalCardProps) {
+  const { payload } = props.approval;
+  return payload.kind === "mcp_tool_call" ? (
+    <FeedToolCallCard {...props} payload={payload} />
+  ) : (
+    <FeedRequestCard {...props} />
+  );
+}
+
+function FeedRequestCard({
   approval,
   ids = [approval.id],
   members = [approval],
@@ -40,7 +52,7 @@ export function FeedApprovalCard({
   onDismiss,
   resolvedLabel = null,
   onResolved,
-}: Props) {
+}: FeedApprovalCardProps) {
   const { actions, primary, inflight, hostLabel, expiredNote, openSettings } =
     useApprovalActions(approval, ids);
   const grouped = childRulesGroupCopy(members);
@@ -73,8 +85,8 @@ export function FeedApprovalCard({
             )}
             <span className="truncate">{agentName}</span>
           </div>
-          <p className="text-md leading-snug font-semibold text-foreground">
-            {approvalHeadline(approval)}
+          <p className="flex items-center gap-2 text-md leading-snug font-semibold text-foreground">
+            <span className="min-w-0">{approvalHeadline(approval)}</span>
           </p>
         </div>
         <button
@@ -90,6 +102,10 @@ export function FeedApprovalCard({
       {grouped ? (
         <div className="mt-3">
           <ChildRuleRows approvals={members} />
+        </div>
+      ) : approval.payload.kind === "slack_post" ? (
+        <div className="mt-3">
+          <SlackPostPreview payload={approval.payload} sender={agentName} />
         </div>
       ) : (
         <div className="mt-3 flex min-w-0 items-center gap-2 overflow-hidden rounded-md border border-border/50 bg-muted/40 px-2.5 py-1.5">
@@ -128,9 +144,7 @@ export function FeedApprovalCard({
           <span
             className={cn(
               "text-sm",
-              /^(Denied|Always denied|Stopped|Declined)/.test(resolved)
-                ? "text-danger"
-                : "text-success",
+              isRefusedLabel(resolved) ? "text-danger" : "text-success",
             )}
           >
             {resolved}

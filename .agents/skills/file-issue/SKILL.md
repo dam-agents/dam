@@ -9,6 +9,7 @@ argument-hint: "[what the issue is about]"
 # File an Issue
 
 Content shape: all of [docs/guidelines/issue-guidelines.md](../../../docs/guidelines/issue-guidelines.md).
+The title is about ten words and says what is wanted, never a sentence about today's state: see **Titles** there, and check the draft's title against them before you show it.
 
 ## Workflow
 
@@ -26,6 +27,8 @@ Content shape: all of [docs/guidelines/issue-guidelines.md](../../../docs/guidel
 2. **Research the codebase.** Trace how the feature works today and its user-visible behavior end-to-end, so the issue describes the status quo accurately.
    **Keep the research out of the issue**: no file paths, function names, line numbers, data structures or architectural detail.
    A sentence that only makes sense to someone who has read the code gets rewritten.
+
+   **No spec in the issue**: no acceptance criteria, Rules or Examples, even when a grilling decided them; the developer who picks the issue up writes them in a spec pull request ([acceptance-criteria.md](../../../docs/guidelines/acceptance-criteria.md)).
 
 3. **Check for duplicates** before drafting, or at the latest before filing, with several keyword variations from the request:
 
@@ -76,7 +79,7 @@ Use `gh issue create`, never the GitHub MCP tools (`mcp__github__*`):
 - `--label`: only labels the user specified
 
 ```sh
-gh issue create --repo owner/repo --title "Short declarative title" --body "$(cat <<'EOF'
+gh issue create --repo owner/repo --title "Short title that says what is wanted" --body "$(cat <<'EOF'
 ## Problem
 
 ...

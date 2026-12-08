@@ -12,16 +12,16 @@ name: Build
 # each part wait for the whole of the one before. What each build and merge job
 # runs is a composite action under .github/actions/: a called workflow would
 # insert a job name between the caller's and this run's, and e2e.yml waits on
-# these names. Local actions are `./` and cache keys YAML anchors, for the
-# reasons cd.yml gives; e2e.yml restores some of these caches and spells their
-# keys the same.
+# these names. Local actions are `./`, and the caches shared with e2e.yml live
+# in `.github/actions/build-cache`; job-local cache keys stay YAML anchors.
 
 on:
   workflow_call:
     inputs:
       verify:
         description: >-
-          A PR: build to prove it builds, and tag, publish and save nothing.
+          A PR: build to prove it builds, and tag, publish and save nothing
+          but its own task cache.
         type: boolean
         required: true
       fresh:
@@ -72,10 +72,9 @@ jobs:
     # Thirty minutes. A cold run installs its tools, compiles smolvm from
     # source and then has caches to write back, and a run measured at 10m04s
     # for `check` alone was killed in that tail after it had already passed —
-    # which reports as cancelled and reads as a red PR. Since #3857 a PR run
-    # never saves, so a branch cannot warm itself: if main's entry is missing or
-    # its key has moved, every PR pays the full cold cost until the next main
-    # push rewrites it. That run is the one this budget has to fit.
+    # which reports as cancelled and reads as a red PR. A PR warms a task
+    # cache of its own from its second push on, and the first push of a branch
+    # falls back on main's; that first push is the one this budget has to fit.
     timeout-minutes: 30
     # The chart's Postgres, for the database suites `test` leaves out because
     # they need a real server. Trust auth, because the controller's login role
@@ -102,18 +101,31 @@ jobs:
         with:
           path: &task-artifacts ~/.cache/mise/task-artifacts
           key: &task-artifacts-key mise-task-artifacts-${{ runner.os }}-check-test-${{ github.sha }}
+          # A PR's own entry first, from its previous push; empty on every
+          # other event, and a prefix nothing matches costs one lookup.
           restore-keys: |
+            mise-task-artifacts-${{ runner.os }}-pull-${{ github.event.pull_request.number }}-
             mise-task-artifacts-${{ runner.os }}-check-test-
             mise-task-artifacts-${{ runner.os }}-
+      # Only main's check-test entries, written by a successful main run,
+      # decide whether Rust work is needed: a PR's entry can come from a red
+      # run, so it never answers. Lookup only, so nothing is downloaded twice.
+      - id: main-entry
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *task-artifacts
+          key: *task-artifacts-key
+          restore-keys: mise-task-artifacts-${{ runner.os }}-check-test-
+          lookup-only: true
       # The Rust target is only compiled into when a vm-runner task misses the
       # task cache, which takes a change to its crate or its tools since the
       # commit that cache was saved at.
       - id: rust-needed
         env:
-          MATCHED: ${{ steps.task-cache.outputs.cache-matched-key }}
+          MATCHED: ${{ steps.main-entry.outputs.cache-matched-key }}
         run: |
           sha="${MATCHED##*-}"
-          if [ -n "$sha" ] && git cat-file -e "$sha" 2>/dev/null &&
+          if [ "${#sha}" -eq 40 ] && git cat-file -e "$sha" 2>/dev/null &&
             git diff --quiet "$sha" HEAD -- packages/vm-runner mise.lock .mise/config.toml; then
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
@@ -134,36 +146,14 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-check-test-
             cargo-${{ runner.os }}-
-      # build-images and e2e.yml's jobs restore the Go and pnpm caches too,
-      # read-only.
-      - id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # build-images and e2e.yml's jobs restore these caches too, read-only.
+      - id: build-caches
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &go-paths |
-            ~/.cache/go-build
-            ~/.cache/staticcheck
-            ~/go/pkg/mod
-          key: &go-key go-${{ runner.os }}-check-test-${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
-          restore-keys: &go-restore-keys |
-            go-${{ runner.os }}-check-test-
-            go-${{ runner.os }}-
-      - id: pnpm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-store ~/.local/share/pnpm/store
-          key: &pnpm-key pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: &pnpm-restore-keys pnpm-store-${{ runner.os }}-
-      # pnpm's record that it checked this lockfile against the supply-chain
-      # policies in pnpm-workspace.yaml (minimumReleaseAge, trustPolicy). pnpm
-      # matches it by the lockfile's hash and the policy, and skips the check,
-      # which took 12-18s of every install, looking up each of the 1393
-      # entries in the registry. Only main saves it, and only an exact key is
-      # of any use: a changed lockfile is checked again.
-      - id: pnpm-verified
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &pnpm-verified ~/.cache/pnpm/lockfile-verified.jsonl
-          key: &pnpm-verified-key pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          go: "true"
+          pnpm: "true"
+          pnpm-verified: "true"
+          maven: "true"
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
       # mr boxington keeps the vm-runner crates this job compiled as objects in
       # its store, and the objects payload moves the ones the build used or
@@ -177,7 +167,7 @@ jobs:
       # it did not build (see rust-release, and e2e's jobs).
       - id: mbx
         if: steps.rust-needed.outputs.needed == 'true'
-        uses: jdx/mr-boxington-action@88acf2bb50552c7c508cbac13e5f8c576b95b1de # v1.7.3
+        uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
         with:
           github-cache-mode: objects
           working-directory: packages/vm-runner
@@ -225,12 +215,17 @@ jobs:
       # the target that the main push then saves as the cache entry.
       - if: steps.rust-needed.outputs.needed == 'true'
         run: mise run //packages/vm-runner:test:root
-      # Main saves only what this run compiled or read. A Go cache saved after
-      # every task came from the task cache would hold nothing under the new
-      # key, and the next miss would compile from scratch. The task cache
-      # otherwise keeps every artifact it ever held.
+      # A save holds only what this run compiled or read. A Go cache saved
+      # after every task came from the task cache would hold nothing under the
+      # new key, and the next miss would compile from scratch. The task cache
+      # otherwise keeps every artifact it ever held, and a PR's would grow the
+      # same way push after push.
+      # A PR runs this after a failed step too: mise caches only a task that
+      # passed, so what a red `check` leaves behind is work the fix would
+      # otherwise redo. A main push keeps its success gate, which an `if`
+      # otherwise drops.
       - id: built
-        if: ${{ inputs.main-push }}
+        if: ${{ (inputs.main-push && success()) || (inputs.verify && !cancelled()) }}
         run: |
           set -o pipefail
           newer() { [ -n "$(find "$1" -newer "$RUNNER_TEMP/check-start" -type f -print -quit 2>/dev/null)" ]; }
@@ -244,26 +239,28 @@ jobs:
         with:
           path: *task-artifacts
           key: *task-artifacts-key
-      - if: ${{ inputs.main-push && steps.go-cache.outputs.cache-hit != 'true' && steps.built.outputs.go == 'true' }}
+      # A PR saves the same pruned directory under a key its next push reads.
+      # GitHub scopes a pull-request entry to the PR's merge ref, so no other
+      # ref can see it, and only a PR from this repository writes one. The head
+      # sha gives each push an entry of its own.
+      - if: ${{ inputs.verify && github.event.pull_request.head.repo.full_name == github.repository && !cancelled() && steps.built.outcome == 'success' && steps.task-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: *go-paths
-          key: *go-key
+          path: *task-artifacts
+          key: mise-task-artifacts-${{ runner.os }}-pull-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       - if: ${{ inputs.main-push && steps.cargo-cache.outputs.cache-hit != 'true' && steps.rust-needed.outputs.needed == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *cargo-paths
           key: *cargo-key
-      - if: ${{ inputs.main-push && steps.pnpm-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: ${{ inputs.main-push }}
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: *pnpm-store
-          key: *pnpm-key
-      - if: ${{ inputs.main-push && steps.pnpm-verified.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *pnpm-verified
-          key: *pnpm-verified-key
+          mode: save
+          go: ${{ steps.build-caches.outputs.go-hit != 'true' && steps.built.outputs.go == 'true' }}
+          pnpm: ${{ steps.build-caches.outputs.pnpm-hit != 'true' }}
+          pnpm-verified: ${{ steps.build-caches.outputs.pnpm-verified-hit != 'true' }}
+          maven: ${{ steps.build-caches.outputs.maven-hit != 'true' }}
 
   # appversion and the merge-* jobs only tag images, and nothing on a PR reads
   # a tag: e2e pulls by digest, and publishing and scanning run on main and
@@ -353,57 +350,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The vm-runner's release build: its crates and cargo's target, per arch.
-      # Keyed by the exact Rust version and the crate's lock and pins, with no
-      # older entry to fall back on, so an entry holds one lockfile's build and
-      # never piles up the artifacts of the crates a bump replaced. The
-      # workspace's own crates recompile every run anyway: cargo fingerprints a
-      # path dependency by mtime, and a fresh checkout moves every one.
-      - id: rust-release-key
-        run: &rust-release-version |
-          set -euo pipefail
-          rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
-          [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
-      - id: rust-release
-        if: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restore the vm-runner release/native caches (exact keys only, no older
+      # fallback) and check-test's Go/pnpm/Maven caches before setup-mise.
+      - id: build-caches
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: &rust-release-paths |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            packages/vm-runner/target
-          key: &rust-release-key rust-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-release-key.outputs.rust }}-${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-      # What the vm-runner's oci task builds outside cargo's target: the patched
-      # libkrun and guest kernel, and the smolvm and crane downloads. They
-      # follow the pins and patches alone, so a lockfile bump keeps the
-      # kernel, which takes minutes to build.
-      - id: vm-runner-deps
-        if: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &vm-runner-deps-paths ~/.cache/platform-vm-runner
-          key: &vm-runner-deps-key vm-runner-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
-      # check-test's Go and pnpm caches, read-only, for the images that build
-      # from them. Before setup-mise, for the reason check-test gives.
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'controller') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *go-paths
-          key: *go-key
-          restore-keys: *go-restore-keys
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *pnpm-store
-          key: *pnpm-key
-          restore-keys: *pnpm-restore-keys
-      - if: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *pnpm-verified
-          key: *pnpm-verified-key
+          rust-release: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
+          vm-runner-deps: ${{ contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
+          go: ${{ contains(fromJSON(needs.changes.outputs.images), 'controller') }}
+          pnpm: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
+          pnpm-verified: ${{ contains(fromJSON(needs.changes.outputs.images), 'api-server') || contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
+          maven: ${{ contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
         with:
           quay-username: ${{ secrets.QUAY_USERNAME }}
@@ -415,26 +372,15 @@ jobs:
         run: |
           read -r -a images <<< "$IMAGES"
           .mise/tasks/image/ci-build "$ARCH" "${images[@]}"
-      # Main writes it on a miss, once the build has compiled into it; a PR's
-      # e2e jobs (e2e.yml) read the amd64 one.
-      - if: ${{ inputs.main-push && steps.rust-release.outputs.cache-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Main writes vm-runner caches on a miss and the keycloak-theme task
+      # artifacts (amd64) for PR e2e runs.
+      - if: ${{ inputs.main-push }}
+        uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
-          path: *rust-release-paths
-          key: *rust-release-key
-      - if: ${{ inputs.main-push && steps.vm-runner-deps.outputs.cache-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *vm-runner-deps-paths
-          key: *vm-runner-deps-key
-      # The keycloak theme build, for e2e on a PR. This job starts from an
-      # empty task cache, so the entry holds this run's artifacts alone, and
-      # only a run that built keycloak has any.
-      - if: ${{ matrix.arch == 'amd64' && inputs.main-push && contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *task-artifacts
-          key: &keycloak-theme-key mise-task-artifacts-${{ runner.os }}-keycloak-theme-${{ github.sha }}
+          mode: save
+          rust-release: ${{ steps.build-caches.outputs.rust-release-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
+          vm-runner-deps: ${{ steps.build-caches.outputs.vm-runner-deps-hit != 'true' && hashFiles('packages/vm-runner/target/release/vm-runner') != '' }}
+          keycloak-theme: ${{ matrix.arch == 'amd64' && contains(fromJSON(needs.changes.outputs.images), 'keycloak') }}
       - if: ${{ !inputs.verify }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -552,12 +498,12 @@ jobs:
           quay-password: ${{ secrets.QUAY_PASSWORD }}
 
   build-workloads:
-    # One job per arch, beside build-agents: image:ci-build builds the small
-    # workloads in one run and k-search in a run of its own, so the job packs
-    # the default image twice, and each workload is packed onto that image, not
-    # onto a published one. Every workload builds even after one fails,
-    # but merge-workloads then merges none. A PR builds none: image:resolve
-    # lists no workload for it, and this job pushes, which a PR must not.
+    # One job per arch, beside build-agents: image:ci-build builds every
+    # workload in one oci run, so the job packs the default image once and
+    # packs each workload onto it, not onto a published one; the first failed
+    # workload stops that run, and merge-workloads then merges none. A PR
+    # builds none: image:resolve lists no workload for it, and this job pushes,
+    # which a PR must not.
     needs: [changes]
     if: ${{ !inputs.verify && needs.changes.outputs.workloads != '[]' && !cancelled() && !failure() }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -686,6 +632,10 @@ jobs:
     uses: $/.github/workflows/security.yml
     with:
       images-published: ${{ needs.merge-images.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+      # This call runs on main only, so a tag never reaches it, and `fresh`
+      # there is the nightly run or a dispatch: the runs that rebuild every
+      # image.
+      scan-images: ${{ inputs.fresh }}
     secrets:
       QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
       QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}

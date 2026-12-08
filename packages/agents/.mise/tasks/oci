@@ -1,6 +1,6 @@
 #!/usr/bin/env -S usage bash
 #MISE description="Build agent images as dist/oci/<agent>.tar, or reuse them from the registry while their source is unchanged"
-#MISE dir="{{vars.repo_root}}"
+#MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 #USAGE flag "--build" help="Never reuse an image from the registry"
 #USAGE flag "--no-tar" help="Linux only: keep an image as its OCI layout"
 #USAGE flag "--lock" help="Refresh packages/agents/base/image.lock and image-locks/; builds nothing"
@@ -55,15 +55,17 @@ reused() {
   .mise/tasks/image/pull "${d#REUSE }" "$(tar_of "$1")" "platform-$1:latest"
 }
 
-# A workload's own tools too big for CI's tools cache: k-search's venv is
-# gigabytes, so --warm leaves it out and its build installs it afresh.
-uncached=" k-search "
-
-state="${XDG_CACHE_HOME:-$HOME/.cache}/platform-agent-oci"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+state="$cache/platform-agent-oci"
 work="$state/build"
 stage="$work/stage"
 runtime="$work/runtime"
-oci_out="${AGENT_OCI_OUT:-$state/out}"
+# A build's layouts are the checkout's own, keyed by its path as lima-build.sh
+# keys the VM's copy of it: a --no-tar caller reads them after the build released
+# its lock, and off Linux the host tars them out after the VM's build ended.
+outkey="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+oci_out="${AGENT_OCI_OUT:-$state/out/$outkey}"
+vm_out="platform-agent-oci/$outkey"
 
 build_runtime() {
   pnpm install --frozen-lockfile
@@ -177,7 +179,7 @@ lock_mise() (
 warm_mise() (
   build_apt_base
   (stage_default && install_tools)
-  all=($(for a in $(all_images); do case "$uncached" in *" $a "*) ;; *) echo "$a" ;; esac; done))
+  all=($(all_images))
   stage_project "${all[@]}"
   cd "$stage"
   envs="${all[*]}"
@@ -251,6 +253,7 @@ build_default() (
   cp -a "$runtime/package.json" "$runtime/node_modules" "$b/app/"
   cp -a packages/agent-runtime/dist/js "$b/app/dist"
   install -m 644 packages/driver-sdk/dist/js/driver-sdk.mjs "$b/usr/local/lib/driver-sdk.mjs"
+  install -m 644 packages/agent-runtime/src/core/settings-file-lock.mts "$b/usr/local/lib/settings-file-lock.mts"
   # The dam CLI this image carries, as one file the /usr/local/bin/dam wrapper
   # runs. The image ships no install command for it: an agent gets the server
   # URL and a placeholder token from the Connection that grants this install.
@@ -327,8 +330,10 @@ build_default() (
 # The platform's own docs, charts and source, which the platform-docs skill
 # searches to answer questions about the platform the agent runs on: what git
 # tracks, less tests, generated data, lockfiles and binaries. BUILD names the
-# commit and the chart's version. Lima's copy of the tree has no .git, but holds
-# only what git does not ignore, so there the build's own outputs are pruned.
+# commit, the chart's version and, when CI knows it, the repository the image
+# was built from; the dam skill's platform-problem report reads that line.
+# Lima's copy of the tree has no .git, but holds only what git does not ignore,
+# so there the build's own outputs are pruned.
 # Ceiling: image:resolve keys the image on its own sources only, so an image
 # reused on a main push carries the tree of the commit it was built at, which
 # BUILD names; a release tag rebuilds every image, so a release carries its own.
@@ -336,7 +341,7 @@ build_default() (
 # the commit base/user-docs.pin names; a failed fetch or a wrong digest fails the
 # build, as a pinned tool's does.
 bake_source() {
-  local pin="$agents/base/user-docs.pin" docs_commit docs_sum
+  local pin="$agents/base/user-docs.pin" docs_commit docs_sum repository
   docs_commit="$(sed -n 's/^commit=//p' "$pin")" docs_sum="$(sed -n 's/^sha256=//p' "$pin")"
   local paths=(README.md AGENTS.md docs helm skills packages)
   local skip='((^|/)\._|/__tests__/|\.test\.tsx?$|_test\.go$|\.spec\.ts$|^packages/db/drizzle/meta/|(^|/)pnpm-lock\.yaml$|\.lock$|/image-locks/|\.(png|jpe?g|gif|svg|ico|webp|woff2?|ttf|otf|mp4|pdf|tar|gz|tgz|zip|wasm)$|^packages/e2e/|(^|/)\.env|/testdata/|/fixtures/)'
@@ -355,6 +360,12 @@ bake_source() {
   printf 'commit: %s\nversion: %s\nuser-docs-commit: %s\n' \
     "${GITHUB_SHA:-${PLATFORM_SOURCE_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}}" \
     "$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' helm/Chart.yaml)" "$docs_commit" > "$1/BUILD"
+  # A local build knows no repository, so the line is absent and its readers
+  # fall back to the upstream one.
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    repository="${GITHUB_SERVER_URL:-https://github.com}"
+    printf 'repository: %s\n' "${repository%/}/${GITHUB_REPOSITORY}" >> "$1/BUILD"
+  fi
 }
 
 # The default image's mise project, the tool configs and lockfile it ships in
@@ -507,11 +518,17 @@ build_thin() (
     install -d build/opt && ln -s "$name" build/opt/venv
     layers+=("--layer=65532:0=/opt/$name=build-venv/opt/$name")
   fi
-  awk '/^\[/ { s = $0 == "[_.oci_links]" } s && /^"/ { gsub(/"/, ""); print $1, $3 }' "$f" | while read -r tool link; do
-    mkdir -p "build-links$link"
-    cp -a "$(mise -E "$envs" where "$tool")/." "build-links$link/"
-  done
-  [ ! -d build-links ] || layers+=("--layer=0:0=/=build-links")
+  # Each link gets its own layer at its target path so a link under a
+  # non-root-owned directory (e.g. /app) does not reset that parent's owner.
+  i=0
+  while read -r tool link; do
+    src="$(mise -E "$envs" where "$tool")"
+    [ -n "$src" ] || { echo "$tool has no install path" >&2; exit 1; }
+    install -d "build$link" "build-links/$i"
+    cp -a "$src/." "build-links/$i/"
+    layers+=("--layer=0:0=$link=build-links/$i")
+    i=$((i + 1))
+  done < <(awk '/^\[/ { s = $0 == "[_.oci_links]" } s && /^"/ { gsub(/"/, ""); print $1, $3 }' "$f")
   mapfile -t flags < <(pack_flags "$f")
   # Its root generation is its own segment after the default image's key, so
   # it never keeps a root the default image wrote, and a new default key is a
@@ -637,12 +654,25 @@ build_in_vm() {
   # mise runs the arm64 node it installs, which links libatomic. jq reads the
   # OCI manifests, and the Debian cloud images carry none.
   lima_build libatomic1 "node pnpm usage crane uv jq" \
-    sh -c 'c=$1; shift; PLATFORM_SOURCE_COMMIT="$c" AGENT_OCI_OUT="$HOME/platform-agent-oci" exec packages/agents/.mise/tasks/oci --build --no-tar "$@"' _ "$(git rev-parse HEAD)" "$@"
+    sh -c 'c=$1; o=$2; shift 2; PLATFORM_SOURCE_COMMIT="$c" AGENT_OCI_OUT="$HOME/$o" exec packages/agents/.mise/tasks/oci --build --no-tar "$@"' _ "$(git rev-parse HEAD)" "$vm_out" "$@"
 }
 layout() {
   if [ "$(uname -s)" = Linux ]; then tar -C "$oci_out/$1" -c $(ls -A "$oci_out/$1")
-  else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/platform-agent-oci/"$1" && tar -c $(ls -A)' _ "$1"; fi
+  else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/"$1"/"$2" && tar -c $(ls -A)' _ "$vm_out" "$1"; fi
 }
+
+# One oci run at a time on this host: --lock, --warm and a build all write
+# $state's stage, runtime, tool layers, apt base and layouts, so a second run
+# deleted the first's stage and shipped its image. Off Linux the VM's oci run
+# takes the lock, in the same place; --lock on macOS writes the host's stage
+# unlocked, which that host has no flock for. fd 9 is inherited, so a build's
+# processes hold the lock until the last of them exits, and the kernel drops it
+# then, a killed build's included.
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$cache"
+  exec 9>"$state.lock"
+  flock -n 9 || { echo "waiting for another agent image build to release $state.lock" >&2; flock 9; }
+fi
 
 if [ "$lock" = true ]; then lock_mise; exit; fi
 if [ "$warm" = true ]; then

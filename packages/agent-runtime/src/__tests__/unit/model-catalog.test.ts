@@ -239,6 +239,7 @@ describe("the model catalog", () => {
             "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
             "rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
             "rits/ibm-research/granite-5.0-230b-preview-r261008a",
+            "rits/thinkingmachines/Inkling-2-Small",
             "zai-org/glm-5-3",
           ],
         },
@@ -293,6 +294,13 @@ describe("the model catalog", () => {
       vision: false,
       thinkingFormat: null,
       thinkingLevelMap: { off: null, minimal: "low" },
+    });
+    expect(meta("cb/rits/thinkingmachines/Inkling-2-Small")).toEqual({
+      contextWindow: 1_048_576,
+      maxOutputTokens: 1_048_576,
+      vision: true,
+      thinkingFormat: null,
+      thinkingLevelMap: { off: null },
     });
     expect(meta("cb/zai-org/glm-5-3")).toMatchObject({
       thinkingFormat: "zai",

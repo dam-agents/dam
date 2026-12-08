@@ -4,6 +4,7 @@ import { useCopy } from "@/hooks/use-copy";
 import { emitToast } from "@/lib/toast";
 
 import { logout } from "../../../auth.js";
+import { isMobile } from "../../../lib/breakpoints.js";
 import { useStore } from "../../../store.js";
 import { useUpdateAgent } from "../../agents/api/mutations.js";
 import { resolveCharacter } from "../../agents/components/avatar/agent-avatar.js";
@@ -18,7 +19,6 @@ import type { BindMessenger } from "../../sandboxes/components/channels/messenge
 import { useAgentManagement } from "../../sandboxes/hooks/use-agent-management.js";
 import { useConfirmDeleteSession } from "../../sessions/hooks/use-confirm-delete-session.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
-import { useOpenSidePanel } from "../../sessions/hooks/use-open-side-panel.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import type { PaletteActions } from "../lib/palette-command.js";
 
@@ -45,16 +45,15 @@ export function usePaletteActions({
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const navigateToStarterKit = useStore((s) => s.navigateToStarterKit);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
-  const setShowSleeping = useStore((s) => s.setSidebarShowHibernating);
   const setTheme = useStore((s) => s.setTheme);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
+  const setMobileScreen = useStore((s) => s.setMobileScreen);
   const setChecklistExpanded = useStore((s) => s.setChecklistExpanded);
   const openChecklist = useOpenChecklist();
   const openAgentSession = useStore((s) => s.openAgentSession);
   const setNextTerminalLaunch = useStore((s) => s.setNextTerminalLaunch);
   const setOpenBrowser = useStore((s) => s.setOpenBrowser);
   const deleteSession = useStore((s) => s.deleteSession);
-  const openSidePanel = useOpenSidePanel();
   const openSession = useOpenSession();
   const startSession = useStartSession();
   const defaultAgent = useCreateDefaultAgent();
@@ -81,12 +80,13 @@ export function usePaletteActions({
     browseKits: () => setKitBrowserOpen(true),
     openKit: navigateToStarterKit,
     bind: onBind,
-    setShowSleeping,
     openSettings: navigateToSettings,
     setTheme,
     logOut: () => void logout(),
-    setApprovalsOpen: (open) =>
-      open ? openSidePanel("approvals") : setSidePanelTab(null),
+    setApprovalsOpen: (open) => {
+      setApprovalsOpen(open);
+      if (open && isMobile()) setMobileScreen("files");
+    },
     denyAll: (approvals) => void denyAll(approvals),
     setChecklistOpen: (open) =>
       open ? openChecklist() : setChecklistExpanded(false),

@@ -4,7 +4,6 @@ import { describe, expect, test } from "vitest";
 import { mountInvocationRoutes } from "../../apps/harness-api-server/invocation-endpoints.js";
 import type { InvocationsRepository } from "../../modules/invocations/infrastructure/invocations-repository.js";
 import {
-  createInvocationsService,
   ModelNameError,
   NoSpawnModelError,
   ProviderMismatchError,
@@ -14,7 +13,8 @@ import { createSetupFailure } from "../../modules/invocations/services/setup-fai
 import { inheritProvider } from "../../modules/invocations/domain/provider-inheritance.js";
 import {
   fakeInvocationsRepo,
-  fakeOwnerQuestions,
+  invocationRow,
+  stubInvocationsService,
 } from "../helpers/invocations-repo.js";
 
 // TEST_OVERVIEW: A spawn sets up its sub-agent the way a starter kit sets up an agent. The endpoint resolves the harness to its Template, or runs a given image instead, and collects the driver's provider grants; the service turns the Agent Setup into the create, queues the install ahead of the task, and gives the target the driver's provider. A failed seed or install fails the Invocation at once.
@@ -31,26 +31,36 @@ function repoStub(overrides: Partial<InvocationsRepository> = {}) {
   return { repo, failed };
 }
 
-function makeService(opts: { failPin?: boolean } = {}) {
+function makeService(
+  opts: {
+    failPin?: boolean;
+    failTargetPin?: boolean;
+    repo?: Partial<InvocationsRepository>;
+  } = {},
+) {
   const created: Array<Record<string, unknown>> = [];
   const deletedRows: string[] = [];
   const bumped: Array<Array<{ id: string; kind: string; payload: unknown }>> =
     [];
   const skillsApplied: unknown[] = [];
   const pinned: string[] = [];
-  const service = createInvocationsService({
-    owner: "owner-1",
+  const pinnedTargets: string[] = [];
+  const deletedAgents: string[] = [];
+  const service = stubInvocationsService({
     repo: repoStub({
       delete: async (id) => {
         deletedRows.push(id);
       },
+      ...opts.repo,
     }).repo,
     agents: {
       create: async (input: Record<string, unknown>) => {
         created.push(input);
         return { id: input.id as string };
       },
-      delete: async () => {},
+      delete: async (id: string) => {
+        deletedAgents.push(id);
+      },
     } as never,
     driverResolution: { resolveRoot: async () => "root-1" },
     runtimeMutator: {
@@ -60,17 +70,6 @@ function makeService(opts: { failPin?: boolean } = {}) {
       },
       enqueueAfterCommit: async () => {},
     } as never,
-    wakeAgent: async () => {},
-    reaper: { reap: async () => {} },
-    stopper: {
-      stop: async () => ({ stopped: false }),
-      running: async () => false,
-    },
-    reportedReap: { afterReport: () => {} },
-    questions: fakeOwnerQuestions(),
-    cancel: { settled: async () => true },
-    readHarnessConfigSupport: async () => null,
-    scriptOutputsAvailable: true,
     skills: {
       applyEntries: async (input) => {
         skillsApplied.push(input);
@@ -81,8 +80,21 @@ function makeService(opts: { failPin?: boolean } = {}) {
       if (opts.failPin) throw new Error("conflict");
       pinned.push(id);
     },
+    pinTarget: async (id) => {
+      if (opts.failTargetPin) throw new Error("conflict");
+      pinnedTargets.push(id);
+    },
   });
-  return { service, created, bumped, skillsApplied, pinned, deletedRows };
+  return {
+    service,
+    created,
+    bumped,
+    skillsApplied,
+    pinned,
+    pinnedTargets,
+    deletedRows,
+    deletedAgents,
+  };
 }
 
 const baseInput: SpawnInput = {
@@ -192,8 +204,7 @@ function makeFailingSkillsService(
       ({ id, owner: "owner-1", status: "running", runId: id }) as never,
   });
   const deleted: string[] = [];
-  const service = createInvocationsService({
-    owner: "owner-1",
+  const service = stubInvocationsService({
     repo,
     agents: {
       create: async (input: Record<string, unknown>) => ({
@@ -208,21 +219,11 @@ function makeFailingSkillsService(
       bump: async () => 0,
       enqueueAfterCommit: async () => {},
     } as never,
-    wakeAgent: async () => {},
     reaper: {
       reap: async (row) => {
         deleted.push(row.id);
       },
     },
-    stopper: {
-      stop: async () => ({ stopped: false }),
-      running: async () => false,
-    },
-    reportedReap: { afterReport: () => {} },
-    questions: fakeOwnerQuestions(),
-    cancel: { settled: async () => true },
-    readHarnessConfigSupport: async () => null,
-    scriptOutputsAvailable: true,
     skills: { applyEntries } as never,
   });
   return { service, failed, deleted };
@@ -318,6 +319,69 @@ describe("spawn pins its driver", () => {
       }),
     ).rejects.toBeInstanceOf(ProviderMismatchError);
     expect(pinned).toEqual([]);
+  });
+});
+
+describe("spawn pins its target until the run starts", () => {
+  // TEST_SCENARIO: a target waiting for room, or booted before its task is delivered, runs no turn and reads idle; the spawn pins it before it queues the task, so the idle checker does not put it to sleep for the Agent Sweep to delete.
+  test("the target is pinned before its task is queued", async () => {
+    const { service, pinnedTargets, created, bumped } = makeService();
+
+    const { id } = await service.spawn(baseInput);
+
+    expect(created).toHaveLength(1);
+    expect(pinnedTargets).toEqual([id]);
+    expect(bumped.length).toBeGreaterThan(0);
+  });
+
+  // TEST_SCENARIO: an unpinned target is the bug this pin closes, so a failed write rolls the spawn back like the driver's pin: the target and its row are removed and nothing is queued.
+  test("a failed target pin fails the spawn and removes the target", async () => {
+    const { service, bumped, deletedRows, deletedAgents } = makeService({
+      failTargetPin: true,
+    });
+
+    await expect(service.spawn(baseInput)).rejects.toThrow("conflict");
+    expect(bumped).toEqual([]);
+    expect(deletedAgents).toHaveLength(1);
+    expect(deletedRows).toEqual(deletedAgents);
+  });
+
+  // TEST_SCENARIO: a new run in a kept target that sleeps between runs waits to start like a first one, so the run pins the target once it is begun; a pin write that fails is logged and the run goes on, since it is already recorded.
+  test("a run of a kept target pins it once the run is begun", async () => {
+    const kept = invocationRow({
+      id: "kept-1",
+      status: "idle",
+      runId: null,
+      keepUntil: new Date(Date.now() + 3_600_000),
+    });
+    for (const failTargetPin of [false, true]) {
+      const { service, pinnedTargets } = makeService({
+        failTargetPin,
+        repo: { get: async () => kept, beginRun: async () => "begun" },
+      });
+
+      const { run } = await service.runSubagent(
+        "kept-1",
+        "driver-1",
+        { script: "true" } as never,
+        { origin: "tool", driverSessionId: null } as never,
+      );
+
+      expect(run).toMatch(/kept-1/);
+      expect(pinnedTargets).toEqual(failTargetPin ? [] : ["kept-1"]);
+    }
+  });
+
+  // TEST_SCENARIO: a target spawned with no task has no run to wait for, so nothing holds it awake.
+  test("an idle spawn does not pin its target", async () => {
+    const { service, pinnedTargets } = makeService();
+
+    await service.spawnIdle({
+      ...baseInput,
+      keep: true,
+    });
+
+    expect(pinnedTargets).toEqual([]);
   });
 });
 
@@ -518,6 +582,10 @@ function makeApp(templates: Array<{ id: string; spec: object }>) {
           connections: [
             { connectionId: "conn-litellm" },
             { connectionId: "conn-ghe" },
+            {
+              connectionId: "conn-dam",
+              scope: { kind: "platform", reach: "own" },
+            },
           ],
         }),
       }) as never,
@@ -546,6 +614,29 @@ describe("the spawn endpoint", () => {
     },
     { id: "codex", spec: { harness: "codex", providers: ["openai"] } },
   ];
+
+  // TEST_SCENARIO: the driver holds the platform connection with a scope of its own. It may pass that grant on like any other, by "parent" or by name: the target is created with the driver's scope and a key of its own, so it never holds the connection's own key.
+  test("a grant the driver holds with a scope of its own is passed on like any other", async () => {
+    const { app, spawned } = makeApp(catalog);
+
+    const all = await app.request(
+      "/api/agents/driver-1/invocations",
+      post({ harness: "claude-code", connections: "parent" }),
+    );
+    expect(all.status).toBe(201);
+    expect(spawned[0]).toMatchObject({
+      driverGrantIds: ["conn-litellm", "conn-ghe", "conn-dam"],
+    });
+
+    await app.request(
+      "/api/agents/driver-1/invocations",
+      post({ harness: "claude-code", connections: ["conn-dam"] }),
+    );
+    expect(spawned[1]).toMatchObject({
+      connections: ["conn-dam"],
+      driverGrantIds: ["conn-litellm", "conn-ghe", "conn-dam"],
+    });
+  });
 
   test("a harness runs on its Template, with the providers it can run on", async () => {
     const { app, spawned } = makeApp(catalog);

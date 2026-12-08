@@ -20,7 +20,6 @@ import type {
   ArtifactSendPromptResult,
   ArtifactSharingInput,
   ArtifactUpdateInput,
-  ArtifactUploadTicket,
   ArtifactVersionAuthor,
   ArtifactVisibility,
   ArtifactWriteAttribution,
@@ -85,6 +84,13 @@ function storedIcon(raw: string): string {
 
 export type ArtifactSurface = "ui" | "cli" | "mcp" | "system" | "other";
 
+export interface ArtifactUploadTicket {
+  url: string;
+  uploadRef: string;
+  expiresSeconds: number;
+  maxBytes: number;
+}
+
 export interface ArtifactAgentDownloadTicket {
   url: string;
   fileName: string;
@@ -111,6 +117,7 @@ export interface ArtifactLibraryServiceImpl extends ArtifactLibraryService {
     },
   ): Promise<LibraryArtifact>;
   resolveContentRef(id: string, version?: number): Promise<ContentRef | null>;
+  createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
   createAgentDownloadUrl(
     id: string,
     version?: number,
@@ -124,7 +131,19 @@ export interface ArtifactLibraryServiceImpl extends ArtifactLibraryService {
 }
 
 export type ArtifactScope =
-  { kind: "library" } | { kind: "agent"; agentId: string };
+  | { kind: "library" }
+  | { kind: "agent"; agentId: string }
+  | { kind: "agents"; agentIds: readonly string[] };
+
+/* UNIT_BOUNDARY_DESCRIPTION: the part of the owner's library a caller bound to some Agents reads: that one Agent's artifacts, or those of the Agents it is bound to; a caller bound to every Agent reads the whole library. */
+export function artifactScopeOf(
+  agentIds: readonly string[] | "*",
+): ArtifactScope | undefined {
+  if (agentIds === "*") return undefined;
+  return agentIds.length === 1
+    ? { kind: "agent", agentId: agentIds[0]! }
+    : { kind: "agents", agentIds };
+}
 
 export interface ArtifactLibraryDeps {
   repo: ArtifactLibraryRepository;
@@ -279,6 +298,11 @@ export function createArtifactLibraryService(
     return match(scope)
       .with({ kind: "library" }, () => true)
       .with({ kind: "agent" }, ({ agentId }) => row.agentId === agentId)
+      .with(
+        { kind: "agents" },
+        ({ agentIds }) =>
+          row.agentId !== null && agentIds.includes(row.agentId),
+      )
       .exhaustive();
   }
 
@@ -315,7 +339,23 @@ export function createArtifactLibraryService(
     return row && inScope(row) ? row : null;
   }
 
-  const onlyAgentId = scope.kind === "agent" ? scope.agentId : undefined;
+  function inAgentScope(agentId: string): boolean {
+    return match(scope)
+      .with({ kind: "library" }, () => true)
+      .with({ kind: "agent" }, (s) => s.agentId === agentId)
+      .with({ kind: "agents" }, (s) => s.agentIds.includes(agentId))
+      .exhaustive();
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose folders a scoped caller reads and changes. Folders hold the artifacts of one Agent or of the owner, so a caller scoped to several Agents has no one folder set, and is refused. */
+  function folderAgent(): string | undefined {
+    if (scope.kind === "agents")
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "folders are read for one agent at a time",
+      });
+    return scope.kind === "agent" ? scope.agentId : undefined;
+  }
 
   function folderWritten<T>(write: FolderWrite<T>): T {
     return match(write)
@@ -498,19 +538,31 @@ export function createArtifactLibraryService(
 
   return {
     async list(filter?: ArtifactListFilter) {
-      const agentId = match(scope)
-        .with({ kind: "library" }, () => filter?.agentId)
-        .with({ kind: "agent" }, (s) => s.agentId)
-        .exhaustive();
-      if (filter?.agentId !== undefined && filter.agentId !== agentId)
-        return [];
-      const rows = await repo.listArtifacts({
-        owner,
-        folderId: filter?.folderId,
-        agentId,
-        search: filter?.search,
-        limit: LIST_LIMIT,
-      });
+      const asked = filter?.agentId;
+      if (asked !== undefined && !inAgentScope(asked)) return [];
+      const agentIds: (string | undefined)[] =
+        asked !== undefined
+          ? [asked]
+          : match(scope)
+              .with({ kind: "library" }, () => [undefined])
+              .with({ kind: "agent" }, (s) => [s.agentId])
+              .with({ kind: "agents" }, (s) => [...s.agentIds])
+              .exhaustive();
+      const rows = (
+        await Promise.all(
+          agentIds.map((agentId) =>
+            repo.listArtifacts({
+              owner,
+              folderId: filter?.folderId,
+              agentId,
+              search: filter?.search,
+              limit: LIST_LIMIT,
+            }),
+          ),
+        )
+      )
+        .flat()
+        .slice(0, LIST_LIMIT);
       const viewers = await repo.listViewersForMany(rows.map((r) => r.id));
       return rows.map((r) =>
         toLibraryArtifact(r, shareBaseUrl, viewers.get(r.id) ?? []),
@@ -845,7 +897,7 @@ export function createArtifactLibraryService(
     },
 
     async listFolders() {
-      const rows = await repo.listFolders(owner, onlyAgentId);
+      const rows = await repo.listFolders(owner, folderAgent());
       return rows.map(toFolder);
     },
 
@@ -868,7 +920,7 @@ export function createArtifactLibraryService(
       const patch: Parameters<typeof repo.updateFolder>[2] = {};
       if (input.name !== undefined) patch.name = input.name;
       const updated = folderWritten(
-        await repo.updateFolder(id, owner, patch, onlyAgentId),
+        await repo.updateFolder(id, owner, patch, folderAgent()),
       );
       emit({
         type: EventType.ArtifactFolderChanged,
@@ -880,7 +932,7 @@ export function createArtifactLibraryService(
     },
 
     async deleteFolder(id) {
-      folderWritten(await repo.deleteFolder(id, owner, onlyAgentId));
+      folderWritten(await repo.deleteFolder(id, owner, folderAgent()));
       emit({
         type: EventType.ArtifactFolderChanged,
         folderId: id,
@@ -1037,23 +1089,5 @@ export function createArtifactLibraryService(
       if (!artifact || artifact.agentId !== agentId) return false;
       return repo.attributeVersion({ artifactId, version, owner, sessionId });
     },
-
-    listTouches: ({ agentId, sessionIds, limit }) =>
-      repo
-        .listTouches({
-          owner,
-          agentId,
-          sessionIds,
-          ...(limit === undefined ? {} : { limit }),
-        })
-        .then((rows) =>
-          rows.map((row) => ({
-            artifactId: row.artifactId,
-            version: row.version,
-            sessionId: row.sessionId,
-            touchedAt: row.touchedAt.toISOString(),
-            fileName: row.fileName,
-          })),
-        ),
   };
 }

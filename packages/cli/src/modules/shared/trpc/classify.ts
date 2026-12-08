@@ -5,7 +5,9 @@ import {
   AgentUnavailableAtTransportError,
   AuthRequiredAtTransportError,
   ForbiddenAtTransportError,
+  HostMovedAtTransportError,
   NonJsonAnswerAtTransportError,
+  RedirectRefusedAtTransportError,
   TermsStaleAtTransportError,
 } from "./trpc-client.js";
 
@@ -22,6 +24,18 @@ export function classifyTrpcError(
     if (cursor instanceof ForbiddenAtTransportError) throw cursor;
     if (cursor instanceof AuthRequiredAtTransportError)
       return err({ kind: "auth-required", reason: cursor.message });
+    if (cursor instanceof HostMovedAtTransportError)
+      return err({
+        kind: "auth-required",
+        reason: cursor.message,
+        moved: true,
+      });
+    if (cursor instanceof RedirectRefusedAtTransportError)
+      return err({
+        kind: "transport",
+        reason: cursor.message,
+        serverCode: `HTTP_${String(cursor.status)}`,
+      });
     if (cursor instanceof AgentUnavailableAtTransportError)
       return err({
         kind: "transport",
@@ -54,12 +68,15 @@ export function classifyTrpcError(
   });
 }
 
-export async function trpcCall<T>(
+export async function trpcCall<T, const E = never>(
   fn: () => Promise<T>,
-): Promise<Result<T, TransportError | AuthRequiredError>> {
+  mapError?: (e: unknown, code: string | undefined) => E | undefined,
+): Promise<Result<T, TransportError | AuthRequiredError | E>> {
   try {
     return ok(await fn());
   } catch (e) {
+    const mapped = mapError?.(e, trpcErrorCode(e));
+    if (mapped !== undefined) return err(mapped);
     return classifyTrpcError(e);
   }
 }

@@ -9,11 +9,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/util/retry"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
@@ -169,7 +167,8 @@ const hbonePort = 15008
 
 var (
 	gatewayNonPublicIPv4 = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"}
-	gatewayNonPublicIPv6 = []string{"::1/128", "fc00::/7", "fe80::/10"}
+	// UNIT_BOUNDARY_DESCRIPTION: the IPv6 ranges a gateway never reaches. An IPv4-mapped address needs no entry: a socket sends it as the IPv4 packet it carries, which the block above already closes. A NAT64 address leaves as IPv6, so the private IPv4 ranges come again in their translated form.
+	gatewayNonPublicIPv6 = append([]string{"::1/128", "fc00::/7", "fe80::/10"}, nat64OfAll(gatewayNonPublicIPv4)...)
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: the cloud metadata endpoints themselves, which stay closed inside any range an install opens for its gateways. They are single addresses rather than all of link-local, so an install can still open a node-local resolver such as 169.254.20.10.
@@ -177,6 +176,28 @@ var gatewayMetadataCIDRs = []netip.Prefix{
 	netip.MustParsePrefix("169.254.169.254/32"),
 	netip.MustParsePrefix("100.100.100.200/32"),
 	netip.MustParsePrefix("fd00:ec2::254/128"),
+	// UNIT_BOUNDARY_DESCRIPTION: the same endpoints as a NAT64 install names them, since such a range can be opened for the gateway too.
+	netip.MustParsePrefix(nat64Of("169.254.169.254/32")),
+	netip.MustParsePrefix(nat64Of("100.100.100.200/32")),
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an IPv4 prefix as a NAT64 install writes it: the well-known prefix 64:ff9b::/96, then the IPv4 address in its last four bytes, with the IPv4 prefix length carried onto those bits.
+func nat64Of(cidr string) string {
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return ""
+	}
+	v4 := p.Addr().As4()
+	bytes16 := [16]byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, v4[0], v4[1], v4[2], v4[3]}
+	return netip.PrefixFrom(netip.AddrFrom16(bytes16), 96+p.Bits()).String()
+}
+
+func nat64OfAll(cidrs []string) []string {
+	out := make([]string, 0, len(cidrs))
+	for _, cidr := range cidrs {
+		out = append(out, nat64Of(cidr))
+	}
+	return out
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: every egress block that contains a metadata endpoint has it subtracted, whatever the install listed, so a wide block such as 0.0.0.0/0 never opens the node's credentials by omission. A block lying wholly inside one names the endpoint itself, and is reported so the caller drops it rather than render the one destination this exists to close.
@@ -202,22 +223,12 @@ func exceptMetadata(cidr string) ([]string, bool) {
 }
 
 func applyNetworkPolicy(ctx context.Context, client kubernetes.Interface, desired *networkingv1.NetworkPolicy) error {
-	cli := client.NetworkingV1().NetworkPolicies(desired.Namespace)
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
-		if errors.IsNotFound(err) {
-			_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
-			return err
-		}
-		if err != nil {
-			return err
-		}
+	_, err := applyResource(ctx, client.NetworkingV1().NetworkPolicies(desired.Namespace), desired.Name, desired, func(existing *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, bool, error) {
 		if equality.Semantic.DeepEqual(existing.Spec, desired.Spec) && objectMetaCurrent(existing.ObjectMeta, desired.ObjectMeta) {
-			return nil
+			return nil, false, nil
 		}
 		desired.ResourceVersion = existing.ResourceVersion
-		_, err = cli.Update(ctx, desired, metav1.UpdateOptions{})
-		return err
+		return desired, true, nil
 	})
 	if err != nil {
 		return fmt.Errorf("applying NetworkPolicy %s: %w", desired.Name, err)

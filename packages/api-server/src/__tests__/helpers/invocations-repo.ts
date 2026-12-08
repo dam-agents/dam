@@ -2,7 +2,35 @@ import type {
   InvocationRow,
   InvocationsRepository,
 } from "../../modules/invocations/infrastructure/invocations-repository.js";
+import { createInvocationsService } from "../../modules/invocations/services/invocations-service.js";
 import type { OwnerQuestions } from "../../modules/invocations/services/owner-questions.js";
+import { unused } from "./agents-service-stub.js";
+
+type InvocationsDeps = Parameters<typeof createInvocationsService>[0];
+
+export function stubInvocationsService(
+  overrides: Partial<InvocationsDeps> = {},
+) {
+  return createInvocationsService({
+    owner: "owner-1",
+    repo: fakeInvocationsRepo(),
+    agents: {} as never,
+    driverResolution: { resolveRoot: async (id: string) => id },
+    reaper: { reap: async () => {} },
+    stopper: {
+      stop: async () => ({ stopped: false }),
+      running: async () => false,
+    },
+    reportedReap: { afterReport: () => {} },
+    questions: fakeOwnerQuestions(),
+    cancel: { settled: async () => true },
+    runtimeMutator: unused(),
+    wakeAgent: async () => {},
+    readHarnessConfigSupport: async () => null,
+    scriptOutputsAvailable: true,
+    ...overrides,
+  });
+}
 
 export function fakeOwnerQuestions(
   overrides: Partial<OwnerQuestions> = {},
@@ -82,6 +110,8 @@ export function fakeInvocationsRepo(
     answerQuestion: async () => "closed",
     listAskingRuns: async () => [],
     listAskingDue: async () => [],
+    listAsking: async () => [],
+    answerTo: async () => null,
     listAskingByRoot: async () => [],
     listAskingByOwner: async () => [],
     hasAsking: async () => false,

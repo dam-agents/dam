@@ -71,9 +71,7 @@ type MachineSpec struct {
 
 // UNIT_BOUNDARY_DESCRIPTION: a seed as the runner answers its upload: the
 // UNIT_BOUNDARY_DESCRIPTION: bytes it stored and their SHA-256 in lowercase
-// UNIT_BOUNDARY_DESCRIPTION: hex. vm-seed writes the answer it verified as
-// UNIT_BOUNDARY_DESCRIPTION: the copy Job's termination message, which is how
-// UNIT_BOUNDARY_DESCRIPTION: the controller learns the seed to expect.
+// UNIT_BOUNDARY_DESCRIPTION: hex.
 type SeedResult struct {
 	Bytes  uint64 `json:"bytes"`
 	SHA256 string `json:"sha256"`
@@ -138,6 +136,10 @@ const (
 const (
 	ReasonNotReady      = "MachineNotReady"
 	ReasonOutOfCapacity = "MachineOutOfCapacity"
+	// UNIT_BOUNDARY_DESCRIPTION: the node's image cache has no room for the machine's image: the node's shortage rather than the owner's memory, so the controller does not hibernate an agent for it, and a machine that is running is left on the tree it holds. An eviction frees the cache's room, from the trees no running machine holds.
+	ReasonImageCacheFull = "MachineImageCacheFull"
+	// UNIT_BOUNDARY_DESCRIPTION: every port in this runner's range is allocated; stopping a machine keeps its port, deleting its record releases it. On a host runner shared by owners another owner's machine can hold the last port, so nothing is hibernated for this: sleeping a machine releases no port.
+	ReasonOutOfPorts = "MachineOutOfPorts"
 	// UNIT_BOUNDARY_DESCRIPTION: a start the runner had room for but the node has not yet granted the runner pod: the controller asks the node for that memory with an in-place resize, so the agent is retried at once and no idle agent is hibernated for it.
 	ReasonAwaitingAllocation = "MachineAwaitingAllocation"
 	ReasonImageUnavailable   = "MachineImageUnavailable"
@@ -163,9 +165,10 @@ type RunnerRelease struct {
 	Message string `json:"message,omitempty"`
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the release the controller names for the pod's loader to run: the runner image reference the stager staged it under.
+// UNIT_BOUNDARY_DESCRIPTION: the release the controller names for the pod's loader to run: the runner image reference the stager staged it under, and the digests of that image's release manifest, one per architecture it is published for, which the loader checks the staged release against before it runs any of it. A controller with none to name, which a chart rendered from git has, names none, and the release runs unverified.
 type RunnerReleaseName struct {
-	Release string `json:"release"`
+	Release string   `json:"release"`
+	Digests []string `json:"digests,omitempty"`
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how close the runner's own memory is to its limit: the working set the kernel kills a machine of it by, read off its cgroup, and whether it is past the pressure threshold. Version moves when pressure starts or ends and again while it lasts.
@@ -214,6 +217,3 @@ const (
 	HeldReboot   = "reboot"
 	HeldFailed   = "failed"
 )
-
-// UNIT_BOUNDARY_DESCRIPTION: vm-seed's exit code for a copy that a fresh attempt cannot change — a home past a walk limit, or larger than the machine's disk.
-const SeedExitPermanent = 3

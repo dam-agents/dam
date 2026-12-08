@@ -1,3 +1,4 @@
+import { getLogger } from "../../core/logger.js";
 import {
   PROVIDER_TEMPLATE_IDS,
   type AgentDefaultProvider,
@@ -49,9 +50,9 @@ import {
   listChannelsByAgent,
   deleteChannelByType,
   deleteSlackChannelByAgent,
-  deleteChannelsByAgentIds,
   findSlackBindingsByChannelId,
   claimSlackDefaultIfVacantTx,
+  handSlackDefaultToFirstReachableTx,
   upsertChannelTx,
   listChannelsByAgentTx,
 } from "./infrastructure/channel-bindings-repository.js";
@@ -74,6 +75,7 @@ import {
 } from "./services/public-agent-profile-reconcile-service.js";
 import { startPersistPublicAgentProfileSaga } from "./sagas/persist-public-agent-profile.js";
 import type { KeycloakUserDirectory } from "./infrastructure/keycloak-user-directory.js";
+import { createSlackOwnedThreadsRepository } from "../channels/infrastructure/slack-owned-threads-repository.js";
 import { harnessFits, type ReadTemplateSpec } from "../templates/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 
@@ -115,6 +117,7 @@ export function composeAgentsModule(deps: {
   startPair?: AgentsServiceDeps["startPair"];
   editorEmail: string | null;
   actor?: string;
+  actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
 }): {
   agents: AgentsService;
@@ -142,6 +145,7 @@ export function composeAgentsModule(deps: {
       storageGate: deps.storageGate,
       owner: deps.owner,
       actor: deps.actor ?? deps.owner,
+      ...(deps.actorKind ? { actorKind: deps.actorKind } : {}),
       readTemplateSpec: deps.readTemplateSpec,
       lastHelloAt: async (agentId) =>
         (await agentsRuntimeRepo.get(agentId))?.runtimeLastHelloAt ?? null,
@@ -163,7 +167,9 @@ export function composeAgentsModule(deps: {
         listChannelsByAgent(deps.db, agentOwner)(agentId),
       deleteChannelByType: deleteChannelByType(deps.db, owner),
       deleteSlackChannelByAgent: deleteSlackChannelByAgent(deps.db, owner),
-      deleteChannelsByAgentIds: deleteChannelsByAgentIds(deps.db, owner),
+      forgetSlackThreads: createSlackOwnedThreadsRepository(deps.db).forgetChat,
+      forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
+        .forgetAgent,
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>
@@ -171,6 +177,7 @@ export function composeAgentsModule(deps: {
         listByAgent: (tx, agentId) => listChannelsByAgentTx(tx, owner, agentId),
         claimDefaultIfVacant: (tx, agentId, slackChannelId) =>
           claimSlackDefaultIfVacantTx(tx, owner, agentId, slackChannelId),
+        handDefaultToFirstReachable: handSlackDefaultToFirstReachableTx,
       },
       findSlackBindings: findSlackBindingsByChannelId(deps.db),
       resolveSlackWorkspace: deps.resolveSlackWorkspace,
@@ -248,6 +255,8 @@ type ProvisionerConnections = Pick<
   | "validateProviderConnection"
   | "validateGrantSet"
   | "setAgentConnections"
+  | "childScopesOf"
+  | "ensureDamConnection"
   | "defaultProviderConnections"
   | "listConnections"
 >;
@@ -314,9 +323,7 @@ export function connectionGrantProvisioner(
     async resolveSpecGrants(sel) {
       if (sel.providerConnectionId)
         await connections.validateProviderConnection(sel.providerConnectionId);
-      await connections.validateGrantSet(sel.connectionIds, {
-        ...(sel.platform ? { platform: true } : {}),
-      });
+      await connections.validateGrantSet(sel.connectionIds);
       return {
         grantedConnectionIds: Array.from(new Set(sel.connectionIds)),
       };
@@ -333,8 +340,29 @@ export function connectionGrantProvisioner(
     async applyAfterCreate(agentId, sel) {
       if (sel.connectionIds.length)
         await connections.setAgentConnections(agentId, sel.connectionIds, {
-          ...(sel.platform ? { platform: true } : {}),
+          ...(sel.scopes ? { scopes: sel.scopes } : {}),
+          ...(sel.asOwner ? { asOwner: sel.asOwner } : {}),
         });
+    },
+    inherited(parentAgentId, connectionIds) {
+      return connections.childScopesOf(parentAgentId, connectionIds);
+    },
+    async platformConnection() {
+      try {
+        return await connections.ensureDamConnection();
+      } catch (err) {
+        getLogger().warn(
+          { err },
+          "agents: no platform connection for a create",
+        );
+        return null;
+      }
+    },
+    async accounts(connectionIds) {
+      const wanted = new Set(connectionIds);
+      return (await connections.listConnections())
+        .filter((c) => wanted.has(c.id) && c.isParent === true)
+        .map((c) => c.id);
     },
     async providerHarnesses(connectionIds) {
       const wanted = new Set(connectionIds);
@@ -450,15 +478,20 @@ export function childrenMirroringConnections(
   return (parentAgentId) => repo.childrenMirroringConnections(parentAgentId);
 }
 
-export function inheritanceCleanup(db: Db): {
-  listAgentIds: () => Promise<string[]>;
-  cleanup: (agentId: string) => Promise<void>;
-} {
+// UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, by `parent` or `subset`, for the connections module to carry a change of the Agent's scope on a Connection to the child's grant of it.
+export function childrenTakingConnections(
+  db: Db,
+): (parentAgentId: string) => Promise<string[]> {
   const repo = createInheritanceRepository(db);
-  return {
-    listAgentIds: () => repo.listAgentIds(),
-    cleanup: (agentId) => repo.deleteForAgent(agentId),
-  };
+  return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or null for an Agent that took none from a parent, for the connections module to copy that parent's tool access onto the child's new grants.
+export function connectionsParentOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const repo = createInheritanceRepository(db);
+  return (agentId) => repo.connectionsParentOf(agentId);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.
@@ -487,14 +520,12 @@ export function nearestOwnEgress(db: Db): (agentId: string) => Promise<{
 
 const MAX_INHERITANCE_DEPTH = 16;
 
-// UNIT_BOUNDARY_DESCRIPTION: the owner's toggle that lets an Agent's sub-agents and Environments have network access of their own, wider than the Agent's. Only a root Agent's toggle counts: a driver anywhere down a launch chain is granted when the root of its chain is, so a child never gives its own children more than the owner allowed at the root, and a chain longer than MAX_INHERITANCE_DEPTH is never granted. Also the cleanup that drops a deleted Agent's row.
+// UNIT_BOUNDARY_DESCRIPTION: the owner's toggle that lets an Agent's sub-agents and Environments have network access of their own, wider than the Agent's. Only a root Agent's toggle counts: a driver anywhere down a launch chain is granted when the root of its chain is, so a child never gives its own children more than the owner allowed at the root, and a chain longer than MAX_INHERITANCE_DEPTH is never granted.
 export function childEgressGrants(db: Db): {
   isGrantedFor(driverId: string): Promise<boolean>;
   isGranted(agentId: string): Promise<boolean>;
   rootOf(agentId: string): Promise<string | null>;
   set(agentId: string, on: boolean, decidedBy: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
-  cleanup(agentId: string): Promise<void>;
 } {
   const inheritance = createInheritanceRepository(db);
   const grants = createChildEgressGrantsRepository(db);
@@ -515,8 +546,6 @@ export function childEgressGrants(db: Db): {
     isGranted: (agentId) => grants.isGranted(agentId),
     rootOf,
     set: (agentId, on, decidedBy) => grants.set(agentId, on, decidedBy),
-    listAgentIds: () => grants.listAgentIds(),
-    cleanup: (agentId) => grants.deleteForAgent(agentId),
   };
 }
 

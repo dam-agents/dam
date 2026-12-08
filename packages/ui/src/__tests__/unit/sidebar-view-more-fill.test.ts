@@ -24,6 +24,11 @@ vi.mock("../../modules/sessions/lib/agent-session-filters.js", async () => {
   };
 });
 
+vi.mock("../../modules/sessions/api/session-pins.js", () => ({
+  useSessionPins: () => ({ pins: [], pinnedKeys: new Set() }),
+  useSessionPinActions: () => ({ pin: () => {}, unpin: () => {} }),
+  refetchSessionPins: () => {},
+}));
 vi.mock("../../store.js", () => ({
   useStore: (select: (s: unknown) => unknown) =>
     select({ deleteSession: () => {}, showConfirm: async () => false }),
@@ -33,6 +38,7 @@ vi.mock("../../modules/agents/hooks/use-act-when-awake.js", () => ({
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgentRunState: () => "running",
+  useAgent: () => null,
 }));
 vi.mock("../../modules/features/api/queries.js", () => ({
   useFeatures: () => ({ data: {} }),
@@ -44,6 +50,8 @@ vi.mock("../../modules/sessions/hooks/use-open-session.js", () => ({
 vi.mock("../../modules/sessions/api/queries.js", () => ({
   prefetchSessionHistory: () => {},
   provisionalSessionView: (s: unknown) => s,
+  attentionItemOfSession: (s: unknown) => s,
+  useListedRepositories: () => () => undefined,
 }));
 vi.mock("../../modules/telemetry/api/download-export.js", () => ({
   downloadTelemetryExport: () => {},
@@ -103,13 +111,7 @@ function setList(over: Record<string, unknown>) {
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-const props = {
-  agentId: "a-1",
-  open: true,
-  preview: [],
-  previewComplete: true,
-  conversationOf: () => undefined,
-};
+const props = { agentId: "a-1" };
 
 function mount() {
   container = document.createElement("div");
@@ -182,7 +184,7 @@ it("stops at the end of the list and offers no View more", async () => {
   expect(viewMore()).toBeNull();
 });
 
-// TEST_SCENARIO: no Session matches page after page (Needs attention on an Agent with few approvals); one click loads five pages while the button says it is looking, then stops and offers Keep looking, which loads five more.
+// TEST_SCENARIO: no Session matches page after page (Unread on an Agent whose latest sessions are all read); one click loads five pages while the button says it is looking, then stops and offers Keep looking, which loads five more.
 it("loads at most five pages per click, then offers Keep looking", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fetchNextPage = vi.fn(async () => {});
@@ -231,7 +233,7 @@ it("names the filter and clears it", async () => {
     "a-1",
     expect.objectContaining({ state: "any" }),
   );
-  expect(fake.setFilter.mock.calls[0]![1].channelTypes.size).toBe(6);
+  expect(fake.setFilter.mock.calls[0]![1].channelTypes.size).toBe(5);
 });
 
 // TEST_SCENARIO: the open Session is a Slack thread, which the Chat filter hides; it stays in the list, marked as outside the filter, while matching rows are not marked.
@@ -259,7 +261,7 @@ it("starts again at five rows when the filter changes", async () => {
   await act(async () => viewMore()?.click());
   expect(shown()).toHaveLength(10);
 
-  fake.filter = { channelTypes: new Set(["chat"]), state: "needs-attention" };
+  fake.filter = { channelTypes: new Set(["chat"]), state: "unread" };
   setList({ sessions: [], hasNextPage: true, fetchNextPage });
   render();
   render();

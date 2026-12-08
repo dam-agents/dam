@@ -26,11 +26,27 @@ An agent with [web search control](../../../docs/architecture/web-search-control
 `managed-settings.json` holds a `PreToolUse` hook on `WebSearch` that allows the tool when `PLATFORM_WEB_SEARCH_CONTROL` is set, which the platform sets only for such an agent.
 With the variable unset the hook prints nothing, and Claude Code asks about a search as its permission mode says.
 
+On an install with a search key, such an agent searches through the platform's own `web_search` tool, and its gateway refuses the search that `WebSearch` sends.
+The platform then also sets `PLATFORM_WEB_SEARCH_TOOL`, and `harness-claude` and `harness-terminal` start Claude Code with `--disallowedTools WebSearch` ([`claude-web-search.sh`](rootfs/usr/local/lib/claude-web-search.sh)), so the model's tool list has one way to search.
+
+## Session history
+
+[`harness-history-lib.mjs`](rootfs/usr/local/lib/harness-history-lib.mjs) is the image's session-history provider: it turns a session's transcript into the frames the runtime replays, without starting the CLI.
+The runtime asks it for a session's whole history once, when the session has no Replay Log of its own, and then serves every open and page from that log ([session loading](../../../docs/architecture/session-loading.md)).
+It reads `~/.claude/projects/<dir>/<session>.jsonl` line by line and turns it into messages with the SDK's own reader.
+
+Most of a long transcript is not conversation.
+Since 2.1.303 Claude Code appends a request record (`api-request`, with `api-request-blob` and `api-request-shape`) after each model call, so a session can be replayed request by request.
+In 2.1.303, in auto mode, each record also kept the call's `safeguards` parameter, whose classifier context is a copy of the last ~170 turns: 140–280 kB per call, 88 % of one 146 MB transcript.
+From 2.1.310 the CLI leaves `safeguards` out of the record (the pinned 2.1.321 too): a record is then about 1.4 kB, plus the message blobs it has not written before, so a transcript grows by the new messages, not by a copy of the conversation per call.
+The records are on by default; `CLAUDE_CODE_ELEGANT_MEADOW=0` turns them off, which the image does not set, since the platform reads none of them and they no longer cost a copy per call.
+The history read skips them unparsed, and transcripts written by 2.1.303 keep their copies until the session is deleted.
+
 ## User settings
 
 [`sync-claude-settings.mjs`](rootfs/usr/local/lib/sync-claude-settings.mjs) writes the platform's own keys into `~/.claude/settings.json`: the `OTEL_*` telemetry variables of the rail the agent was given, and the `report-background-work.mjs` entry it owns in `hooks.Stop` and `hooks.SubagentStop`.
 It runs in the ACP adapter's node before the adapter's first line, and once more before a web terminal's `claude`, and it touches no key it does not own.
-That file has more than one writer — this sync, agent-runtime's harness-config driver, and a starter kit's own install — so this sync and the runtime both take `~/.claude/settings.json.lock` across their whole read-modify-write and rename a temporary file of their own into place ([the write rule](../../../docs/architecture/runtime-delivery.md#writing-a-file)); a kit's install and Claude Code itself take no lock and can still lose a change to each other or to one of these two.
+That file has more than one writer — this sync, agent-runtime's harness-config driver, and a starter kit's own install — so this sync and the runtime both take `~/.claude/settings.json.lock` across their whole read-modify-write and rename a temporary file of their own into place ([the write rule](../../../docs/architecture/runtime-delivery.md#the-agent-side)); a kit's install and Claude Code itself take no lock and can still lose a change to each other or to one of these two.
 A file the sync cannot read or parse is kept byte for byte and named on stderr, and only a missing file starts from `{}`.
 
 ## Agent instructions

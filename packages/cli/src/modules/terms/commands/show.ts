@@ -1,16 +1,53 @@
 import { Command } from "commander";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import { termsDocumentSchema, type TermsDocument } from "api-server-api";
+import { err, ok, type Result } from "../../../result.js";
+import type { TransportError } from "../../shared/errors.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { TermsService } from "../services/terms-service.js";
 
-export function buildShowCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createTermsService: (host: string) => TermsService;
-}): Command {
+export async function fetchTermsDocument(
+  host: string,
+): Promise<Result<TermsDocument, TransportError>> {
+  const base = host.replace(/\/+$/, "");
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/terms`);
+  } catch (e) {
+    return err({
+      kind: "transport",
+      reason: e instanceof Error ? e.message : "cannot reach server",
+    });
+  }
+  if (!res.ok)
+    return err({
+      kind: "transport",
+      reason: `GET /api/terms returned ${res.status}`,
+    });
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return err({
+      kind: "transport",
+      reason: "malformed Terms of Use document from server",
+    });
+  }
+  const parsed = termsDocumentSchema.safeParse(body);
+  if (!parsed.success)
+    return err({
+      kind: "transport",
+      reason: "malformed Terms of Use document from server",
+    });
+  return ok(parsed.data);
+}
+
+export function buildShowCommand(deps: TrpcCommandDeps): Command {
   return new Command("show")
     .description(
       "Print the current Terms of Use text, version, and your acceptance state",
@@ -22,10 +59,9 @@ export function buildShowCommand(deps: {
     .option("--json", "emit the raw Terms of Use document as JSON")
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const service = deps.createTermsService(host);
       const [doc, latest] = await Promise.all([
-        service.document(),
-        service.latestAcceptance(),
+        fetchTermsDocument(host),
+        trpcCall(() => deps.buildTrpc(host).terms.latestAcceptance.query()),
       ]);
       exitOnServiceError(doc, host);
       exitOnServiceError(latest, host);

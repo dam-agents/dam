@@ -1,11 +1,12 @@
 import { Command } from "commander";
-import { SERVER_ENV_VAR } from "../../cli/index.js";
+import { describeResolveError } from "../../agent/commands/errors.js";
+import type { AuthRejectionOptions } from "../../shared/auth-message.js";
+import { describePreflightError } from "../../shared/preflight.js";
+import type { ErrorDescription } from "../../shared/trpc/print.js";
 import type { ChatError, ChatService } from "../services/chat-service.js";
 import type { TerminalStrategy } from "../services/sessions-service.js";
 import type { ReconnectNotice } from "../infrastructure/terminal-bridge.js";
 import {
-  EXIT_AGENT_NOT_RESOLVED,
-  EXIT_BELOW_FLOOR,
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SIGINT,
@@ -54,8 +55,11 @@ export function buildChatCommand(deps: {
         });
 
         if (!result.ok) {
-          printError(result.error);
-          process.exit(exitCodeFor(result.error));
+          const { stderr, exitCode } = describeChatError(result.error, {
+            serverOverride: opts.server !== undefined,
+          });
+          if (stderr) process.stderr.write(stderr);
+          process.exit(exitCode);
         }
 
         const bridge = result.value;
@@ -96,75 +100,54 @@ export function attachTitle(agentRef: string, sessionId: string): string {
   return `${agentRef} · close the terminal to leave, Ctrl+C goes to the agent · back: dam chat ${agentRef} --resume ${sessionId}`;
 }
 
-export function exitCodeFor(e: ChatError): number {
+export function describeChatError(
+  e: ChatError,
+  options: AuthRejectionOptions = {},
+): ErrorDescription {
   switch (e.kind) {
-    case "below-floor":
-      return EXIT_BELOW_FLOOR;
-    case "not-found":
-    case "ambiguous":
-      return EXIT_AGENT_NOT_RESOLVED;
-    case "not-a-tty":
-    case "no-terminal-session":
-    case "multiple-terminal-sessions":
-    case "session-not-found":
-    case "mode-switch-declined":
-      return EXIT_INVALID_INPUT;
-    default:
-      return EXIT_RUNTIME_FAILURE;
-  }
-}
-
-export function printError(e: ChatError): void {
-  const w = (msg: string) => process.stderr.write(`error: ${msg}\n`);
-  switch (e.kind) {
-    case "no-server":
-      w(
-        `no server configured; run "dam config set server <url>" or set ${SERVER_ENV_VAR}`,
-      );
-      return;
+    case "missing-config":
     case "malformed-config":
-      w(e.reason);
-      return;
+    case "probe-error":
     case "below-floor":
-      w(
-        `CLI ${e.localCli} is below the server's minimum required version ${e.serverMinClient}; upgrade and retry`,
-      );
-      return;
+      return describePreflightError(e);
     case "not-found":
-      w(
-        e.via === "id"
-          ? `no agent with id '${e.ref}'`
-          : `no agent named '${e.ref}'`,
-      );
-      return;
     case "ambiguous":
-      w(`multiple agents named '${e.ref}':`);
-      for (const m of e.matches) process.stderr.write(`  ${m.id}\n`);
-      process.stderr.write("specify by id instead\n");
-      return;
     case "auth-required":
-      w(`not authenticated: ${e.reason}\n       run "dam auth login" first`);
-      return;
+      return describeResolveError(e, undefined, options);
     case "transport":
-      w(`cannot reach server: ${e.reason}`);
-      return;
+      return {
+        stderr: `error: cannot reach server: ${e.reason}\n`,
+        exitCode: EXIT_RUNTIME_FAILURE,
+      };
     case "not-a-tty":
-      w("dam chat requires an interactive terminal (TTY)");
-      return;
+      return {
+        stderr: "error: dam chat requires an interactive terminal (TTY)\n",
+        exitCode: EXIT_INVALID_INPUT,
+      };
     case "session-failed":
-      w(`session error: ${e.reason}`);
-      return;
+      return {
+        stderr: `error: session error: ${e.reason}\n`,
+        exitCode: EXIT_RUNTIME_FAILURE,
+      };
     case "no-terminal-session":
-      w("no terminal session to continue; start one with: dam chat <agent>");
-      return;
+      return {
+        stderr:
+          "error: no terminal session to continue; start one with: dam chat <agent>\n",
+        exitCode: EXIT_INVALID_INPUT,
+      };
     case "multiple-terminal-sessions":
-      w("multiple terminal sessions found; specify one with --resume:");
-      for (const id of e.sessionIds) process.stderr.write(`  ${id}\n`);
-      return;
+      return {
+        stderr:
+          "error: multiple terminal sessions found; specify one with --resume:\n" +
+          e.sessionIds.map((id) => `  ${id}\n`).join(""),
+        exitCode: EXIT_INVALID_INPUT,
+      };
     case "session-not-found":
-      w(`session '${e.sessionId}' not found`);
-      return;
+      return {
+        stderr: `error: session '${e.sessionId}' not found\n`,
+        exitCode: EXIT_INVALID_INPUT,
+      };
     case "mode-switch-declined":
-      return;
+      return { stderr: "", exitCode: EXIT_INVALID_INPUT };
   }
 }

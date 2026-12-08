@@ -18,15 +18,13 @@ use crate::pool_guard::{
 };
 
 const BOOT_LOG_CAP: u64 = 32 << 20;
-const TRUST_CACHE_ENV: &str = "PLATFORM_TRUST_CACHE";
-const TRUST_CACHE_PATH: &str = "/var/cache/platform/trust";
 const BOOT_LOG_NAME: &str = "agent-runtime.log";
 
 // UNIT_BOUNDARY_DESCRIPTION: what a container runtime searches when an image names a bare command and its config sets no PATH. Without this an image that boots as a container would fail as a machine, on nothing but the absence of a variable it never had to set.
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 // UNIT_BOUNDARY_DESCRIPTION: one line to stderr, written in a single call. Stderr is the boot log once it is open, and the log is on the disk, so a write can fail with the disk full; that must not stop the boot, so the error is dropped.
-fn log(message: std::fmt::Arguments) {
+pub(crate) fn log(message: std::fmt::Arguments) {
     let line = format!("platform-init: {message}\n");
     let _ = io::stderr().write_all(line.as_bytes());
 }
@@ -54,13 +52,17 @@ fn fatal_line(message: &str) -> String {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a line the runner must be able to read as well as the boot log. The boot log is on the guest's disk, which the host never reads, and before it is open stderr is /dev/null. The kernel log reaches the machine's console, whose end the runner puts in the Agent's status when a boot fails or goes quiet, so these lines go there too. The steps of a boot are among them, so a boot the host cut short says how far it had got.
-fn announce(message: &str) {
-    log(format_args!("{message}"));
+fn announce_console(message: &str) {
     let _ = OpenOptions::new()
         .write(true)
         .open(KMSG)
         .and_then(|mut kmsg| kmsg.write_all(console_line(message).as_bytes()));
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a line the runner must be able to read as well as the boot log. The boot log is on the guest's disk, which the host never reads, and before it is open stderr is /dev/null. The kernel log reaches the machine's console, whose end the runner puts in the Agent's status when a boot fails or goes quiet, so these lines go there too. The steps of a boot are among them, so a boot the host cut short says how far it had got.
+fn announce(message: &str) {
+    log(format_args!("{message}"));
+    announce_console(message);
 }
 
 const KMSG: &str = "/dev/kmsg";
@@ -97,6 +99,12 @@ pub use vm::stage0;
 pub fn run() -> ! {
     // UNIT_BOUNDARY_DESCRIPTION: a panic of the guest's init ends the guest, and its message would go only to the boot log, which a thread may not have written out yet; it goes to the console too, where the runner reads why a boot ended, with the second the console needs before the reset (see exit).
     std::panic::set_hook(Box::new(|info| {
+        if crate::satellite_fuse::in_callback() {
+            log(format_args!(
+                "WARNING: a satellite mount thread panicked: {info}"
+            ));
+            return;
+        }
         announce(&format!("FATAL: {info}"));
         std::thread::sleep(std::time::Duration::from_secs(1));
     }));
@@ -104,11 +112,22 @@ pub fn run() -> ! {
     stop_propagation();
     let machine = vm::prepare();
     let disk = machine.disk.clone();
-    open_boot_log(&disk);
-
-    announce(&format!("storage disk mounted at {}", disk.display()));
-    claim_layout(&disk);
-    fresh_root(&disk, &machine);
+    let booting_record = Path::new(guest::STAGE0_SHARE).join(
+        Path::new(guest::IMAGE_PATH)
+            .strip_prefix(guest::SHARE_PATH)
+            .expect("the image record is in the share"),
+    );
+    let generation = match prepare_disk_for_boot(
+        &disk,
+        &booting_record,
+        announce_console,
+        attach_boot_log,
+        |line| log(format_args!("{line}")),
+    ) {
+        Ok(generation) => generation,
+        Err(e) => fatal!("{e}"),
+    };
+    fresh_root(&disk, &machine, generation);
     vm::serve(machine.launch.env.clone());
     let root = PathBuf::from(guest::DISK_PATH);
     bind_ca();
@@ -122,8 +141,6 @@ pub fn run() -> ! {
         expected.as_ref(),
     );
     let mut since = std::time::Instant::now();
-    let trust = offer_trust_cache();
-    step(&mut since, "the trust cache");
     show_boot_log(&root);
     step(&mut since, "the boot log's view");
     let dir = guard_dir(&root);
@@ -136,6 +153,8 @@ pub fn run() -> ! {
     step(&mut since, "detaching the disk");
     share_mounts();
     step(&mut since, "the shared mount tree");
+    crate::satellite_fuse::start(&machine.launch.env);
+    step(&mut since, "the satellite mount");
     enter_workdir(Path::new(machine.launch.workdir.as_deref().unwrap_or("/")));
     step(&mut since, "the working directory");
 
@@ -160,7 +179,7 @@ pub fn run() -> ! {
     std::thread::spawn(move || evict_scratch(&scratch));
     std::thread::spawn(trim_disk);
     if let (Some(guard), Some(dir)) = (guard, dir) {
-        *POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
+        *crate::locked(&POOL_GUARD) = Some(guard);
         std::thread::spawn(move || guard_pool(dir));
     }
     vm::serve_link(env);
@@ -178,7 +197,7 @@ pub fn run() -> ! {
             stop(openrc);
         }
     }
-    supervise(&binary, &command, env, trust.as_deref(), openrc)
+    supervise(&binary, &command, env, openrc)
 }
 
 fn step(since: &mut std::time::Instant, what: &str) {
@@ -438,16 +457,45 @@ fn stop_propagation() {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: holds the boot to a disk whose layout this platform-init knows, before anything else is read from the disk or written to it. A disk marked with a newer layout was written by a newer platform-init — a runner rolled back past it — and this one would misread it, so the boot stops rather than seed or mount by the wrong names. A disk with no mark is in the one layout the storage mount boots (vm::mount_storage), and gets the mark now; a mark that names an older layout means the disk is not what its mark says, and the boot stops rather than guess. A mark that is empty or only zeros counts as no mark: a disk with no journal can lose a file's data to an unclean stop and keep its name, and the home under it is still intact.
-fn claim_layout(root: &Path) {
+// UNIT_BOUNDARY_DESCRIPTION: announces the mounted disk on the console, checks layout compatibility and both root-generation records read-only, then rotates the boot log, writes the mount line to the new log, and writes any missing layout mark. Emitting the console line first keeps a stalled or failing read from hiding the mount milestone, while validating read-only first keeps an incompatible layout or unreadable generation record from rotating old logs or rewriting an empty layout mark before the boot stops.
+fn prepare_disk_for_boot(
+    disk: &Path,
+    booting_record: &Path,
+    emit_console: impl FnOnce(&str),
+    attach_log: impl FnOnce(CappedLog),
+    write_boot_log: impl FnOnce(&str),
+) -> io::Result<RootGeneration> {
+    let mounted = format!("storage disk mounted at {}", disk.display());
+    emit_console(&mounted);
+    let needs_layout_mark = check_layout(disk, guest::LAYOUT_VERSION)
+        .map_err(|e| io::Error::new(e.kind(), format!("reading the disk's layout: {e}")))?;
+    let generation = FreshRoot::on(disk).check_generation(booting_record)?;
+    if let Some(log) = rotate_boot_log(disk) {
+        attach_log(log);
+        write_boot_log(&mounted);
+    }
+    if needs_layout_mark {
+        claim_layout(disk)?;
+    }
+    Ok(generation)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: holds the boot to a disk whose layout this platform-init knows, before anything else is written to the disk's root or home. A disk marked with a newer layout was written by a newer platform-init — a runner rolled back past it — and this one would misread it, so the boot stops rather than seed or mount by the wrong names. A disk with no mark is in the one layout the storage mount boots (vm::mount_storage), and gets the mark now; a mark that names an older layout means the disk is not what its mark says, and the boot stops rather than guess. A mark that is empty or only zeros counts as no mark: a disk with no journal can lose a file's data to an unclean stop and keep its name, and the home under it is still intact.
+fn claim_layout(root: &Path) -> io::Result<()> {
     match mark_layout(root, guest::LAYOUT_VERSION) {
-        Ok(Some(version)) => announce(&format!("marked the disk as layout {version}")),
-        Ok(None) => {}
-        Err(e) => fatal!("reading the disk's layout: {e}"),
+        Ok(Some(version)) => {
+            announce(&format!("marked the disk as layout {version}"));
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!("reading the disk's layout: {e}"),
+        )),
     }
 }
 
-fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
+fn check_layout(root: &Path, layout: u32) -> io::Result<bool> {
     let path = guest::system_store(root, guest::LAYOUT_FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -456,11 +504,10 @@ fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
     };
     let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
     if text.is_empty() {
-        write_record(&path, format!("{layout}\n").as_bytes())?;
-        return Ok(Some(layout));
+        return Ok(true);
     }
     match text.parse::<u32>() {
-        Ok(version) if version == layout => Ok(None),
+        Ok(version) if version == layout => Ok(false),
         Ok(version) if version > guest::LAYOUT_VERSION => Err(io::Error::other(format!(
             "the disk is in layout {version}, and this platform-init knows layouts up to {}. Refusing to boot a disk a newer platform-init wrote",
             guest::LAYOUT_VERSION
@@ -476,24 +523,25 @@ fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the machine boots the image that wrote it, as the runner names it in the share, and emptied when the image changed or either side names none, so what the image writes outside HOME lasts exactly as long as that image. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
-fn fresh_root(disk: &Path, machine: &vm::Machine) {
+fn mark_layout(root: &Path, layout: u32) -> io::Result<Option<u32>> {
+    if !check_layout(root, layout)? {
+        return Ok(None);
+    }
+    let path = guest::system_store(root, guest::LAYOUT_FILE);
+    write_record(&path, format!("{layout}\n").as_bytes())?;
+    Ok(Some(layout))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: boots the image on the platform's root: an overlay whose lower layer is the image tree the VMM shares, and whose upper and work layers are on the disk. The upper layer is kept while the root's generation stays the same, as the runner names it in the share, and emptied when it changed or either side names none, so what an image writes outside HOME lasts as long as the generation it was written under: images that declare one generation share a root. A record that is there but cannot be read stops the boot before logs, the layout marker, or root layers are modified, since it says nothing about the generation. The VM's own mounts go in before the pivot: /dev, /proc and /sys move over from init.krun, /run is a fresh tmpfs, every share goes to the path it belongs at, and the platform's part of the disk to guest::DISK_PATH. Everything else of the agent rootfs, the whole disk among it, stays with the old root, which is detached. A failure is fatal: the image cannot run as an agent without its root.
+fn fresh_root(disk: &Path, machine: &vm::Machine, generation: RootGeneration) {
     let layers = FreshRoot::on(disk);
-    let booting = image_record(
-        &Path::new(guest::STAGE0_SHARE).join(
-            Path::new(guest::IMAGE_PATH)
-                .strip_prefix(guest::SHARE_PATH)
-                .expect("the image record is in the share"),
-        ),
-    );
-    let recorded = image_record(&layers.image);
-    let fresh = fresh_reason(booting.as_deref(), recorded.as_deref());
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    if let Err(e) = layers.clear(fresh.is_some(), stamp) {
+    if let Err(e) = layers.clear(generation.fresh.is_some(), stamp) {
         fatal!("{e}");
     }
+    let RootGeneration { booting, fresh } = generation;
     let make = || {
         [&layers.upper, &layers.work, &layers.merged]
             .into_iter()
@@ -832,14 +880,23 @@ fn vm_mounts(root: &Path, disk: &Path, machine: &vm::Machine) -> io::Result<()> 
     })
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one image record, the runner's in the share or the disk's beside the root, as its one line. A record that is missing, unreadable or empty names no image.
-fn image_record(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
+// UNIT_BOUNDARY_DESCRIPTION: one root-generation record, the runner's in the share or the disk's beside the root, as its one line. The line is the key an image declares for its root generation, else the image's own identity: it names the root the boot may keep, not the image that wrote it. A record that is absent or empty names no generation. One that cannot be read, or holds bytes that are not text, is an error and not a record of nothing: the caller has no proof the generation changed, and must not discard a root on no proof.
+fn image_record(path: &Path) -> io::Result<Option<String>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                format!("reading the image record at {}: {e}", path.display()),
+            ))
+        }
+    };
     let line = text.trim();
-    (!line.is_empty()).then(|| line.to_string())
+    Ok((!line.is_empty()).then(|| line.to_string()))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: why this boot starts from an empty upper layer, or nothing when it keeps the last one. A root is kept only when the runner names the image of this boot and the disk records that same image for the root. A share that names none is from a runner that does not write the record; a disk that records none is new, from the layout that emptied the root on every boot, or was cut short while its root was cleared. Either way nothing says the root came from this image, so it is not kept.
+// UNIT_BOUNDARY_DESCRIPTION: why this boot starts from an empty upper layer, or nothing when it keeps the last one. A root is kept only when the runner names the generation of this boot and the disk records that same generation for the root. A share that names none is from a runner that does not write the record; a disk that records none is new, from the layout that emptied the root on every boot, or was cut short while its root was cleared. Either way nothing says the root came from this image, so it is not kept.
 fn fresh_reason(booting: Option<&str>, recorded: Option<&str>) -> Option<&'static str> {
     match (booting, recorded) {
         (None, _) => Some("the runner names no image for this boot"),
@@ -871,6 +928,12 @@ const KEPT: &str = "kept";
 const WORK: &str = "work";
 const DISCARDED_LAYERS: [&str; 2] = [KEPT, WORK];
 
+#[derive(Debug, PartialEq, Eq)]
+struct RootGeneration {
+    booting: Option<String>,
+    fresh: Option<&'static str>,
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the platform root's layers. The lower layer is the image tree the VMM shares, read-only. The upper and work layers are on the disk and not in memory, so an agent that writes a lot outside HOME fills its disk and not its RAM. The kept upper layer and the record of the image that wrote it share a directory of their own, `kept`.
 struct FreshRoot {
     store: PathBuf,
@@ -892,6 +955,14 @@ impl FreshRoot {
             merged: store.join("merged"),
             store,
         }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: reads both root-generation records, the runner's from the share and the disk's from beside the kept root, and returns the verdict (fresh_reason) beside the generation the runner names without modifying logs, the layout marker, or root layers. A record that cannot be read fails here, before the boot rotates logs, writes the layout marker, or moves any layer.
+    fn check_generation(&self, booting: &Path) -> io::Result<RootGeneration> {
+        let booting = image_record(booting)?;
+        let recorded = image_record(&self.image)?;
+        let fresh = fresh_reason(booting.as_deref(), recorded.as_deref());
+        Ok(RootGeneration { booting, fresh })
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: empties the work layer, and with `fresh` the kept upper and its image record together, so a boot cut short leaves no record and the next boot is fresh too. Each is renamed aside, which is one step however many files it holds; only a rename that fails deletes in place.
@@ -1101,12 +1172,12 @@ fn unmount_detached(target: &Path) -> io::Result<()> {
     succeeded(unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) } == 0)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a machine's console goes nowhere — stdout and stderr in the guest are both /dev/null — so without this a guest that dies explains itself to nobody. Pointing both at the disk this early puts the whole boot in the record, not only the part after the harness starts. Each boot starts a fresh file and moves the one before it aside, so the history is one boot deep: enough that a machine which died still explains itself on the boot after. Both are pointed at a pipe and not at the file, so a thread of this process can bound the boot being written: an agent that logs without pause would otherwise fill its disk.
-fn open_boot_log(root: &Path) {
+// UNIT_BOUNDARY_DESCRIPTION: rotates the previous boot's log aside and opens a fresh bounded log file on the disk. Each boot starts a fresh file and moves the one before it aside, so the history is one boot deep: enough that a machine which died still explains itself on the boot after.
+fn rotate_boot_log(root: &Path) -> Option<CappedLog> {
     let dir = guest::system_store(root, "log");
     if let Err(e) = mkdir_all(&dir) {
         logf!("WARNING: no boot log directory ({e}); this machine's output stays discarded");
-        return;
+        return None;
     }
     let path = dir.join(BOOT_LOG_NAME);
     let previous = with_suffix(&path, ".prev");
@@ -1116,15 +1187,18 @@ fn open_boot_log(root: &Path) {
         }
     }
     let _ = fs::remove_file(with_suffix(&path, ROTATED_SUFFIX));
-    keep_tail(&previous, BOOT_LOG_CAP);
 
-    let log = match CappedLog::open(&path, BOOT_LOG_CAP) {
-        Ok(log) => log,
+    match CappedLog::open(&path, BOOT_LOG_CAP) {
+        Ok(log) => Some(log),
         Err(e) => {
             logf!("WARNING: opening the boot log ({e}); this machine's output stays discarded");
-            return;
+            None
         }
-    };
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a machine's console goes nowhere — stdout and stderr in the guest are both /dev/null — so without this a guest that dies explains itself to nobody. Pointing both at a pipe drained by a thread of this process puts the whole boot in the bounded log on disk, so an agent that logs without pause cannot fill its disk.
+fn attach_boot_log(log: CappedLog) {
     let mut ends = [0; 2];
     // SAFETY: pipe2 writes two descriptors into the array it is given, which holds exactly two.
     if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
@@ -1233,31 +1307,6 @@ impl CappedLog {
                 Err(_) => return,
             }
         }
-    }
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a failure shows at the end of a log, so a cap has to trim the start and never the whole file.
-fn keep_tail(path: &Path, limit: u64) {
-    let Ok(info) = fs::metadata(path) else {
-        return;
-    };
-    if info.len() <= limit {
-        return;
-    }
-    let Ok(mut source) = File::open(path) else {
-        return;
-    };
-    if source.seek(SeekFrom::Start(info.len() - limit)).is_err() {
-        return;
-    }
-    let trimmed = with_suffix(path, ".trim");
-    let Ok(mut destination) = File::create(&trimmed) else {
-        return;
-    };
-    let copied = io::copy(&mut source, &mut destination);
-    let closed = close(destination);
-    if copied.is_err() || closed.is_err() || fs::rename(&trimmed, path).is_err() {
-        let _ = fs::remove_file(&trimmed);
     }
 }
 
@@ -1727,24 +1776,11 @@ fn remove_authorized(authorized: Authorized) -> io::Result<bool> {
     Ok(false)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: empties the directory at `dir` through that descriptor, and answers how many names it removed: each child is opened inside it and removed by the name it had there, so a child swapped for a link or a mount meanwhile is not followed. A child on another mount is an error and stays with what is mounted there. One ceiling this leaves: an entry that was already emptied keeps its name, and its tool recreates it or does not, so a cache folder can hold empty directories for as long as the agent lives; they cost a name each and every later pass skips them for nothing, and reclaiming them would take the tool's cooperation.
+// UNIT_BOUNDARY_DESCRIPTION: empties the directory at `dir` through that descriptor, and answers how many names it removed: each child is removed through `dir` via `remove_at`, so a child swapped for a link or a mount meanwhile is not followed, and a child on another mount is an error and stays with what is mounted there. One ceiling this leaves: an entry that was already emptied keeps its name, and its tool recreates it or does not, so a cache folder can hold empty directories for as long as the agent lives; they cost a name each and every later pass skips them for nothing, and reclaiming them would take the tool's cooperation.
 fn remove_tree_at(dir: &File, mount: u64) -> io::Result<usize> {
     let mut removed = 0;
     for child in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))? {
-        let name = child?.file_name();
-        let (child, info) = open_at(dir, &name)?;
-        if info.stx_mnt_id != mount {
-            return Err(io::Error::other(format!(
-                "{} is a mount, kept with what it holds",
-                Path::new(&name).display()
-            )));
-        }
-        if u32::from(info.stx_mode) & libc::S_IFMT == libc::S_IFDIR {
-            remove_tree_at(&child, mount)?;
-            unlink_at(dir, &name, libc::AT_REMOVEDIR)?;
-        } else {
-            unlink_at(dir, &name, 0)?;
-        }
+        remove_at(dir, &child?.file_name(), mount)?;
         removed += 1;
     }
     Ok(removed)
@@ -2069,7 +2105,7 @@ fn guard_pool_at(dir: File, home: &Path, room_at: &Path, note_at: &Path) {
         std::thread::sleep(POOL_GUARD_INTERVAL);
         // UNIT_BOUNDARY_DESCRIPTION: the guard is read and the disk is looked at outside POOL_GUARD, and the mutex is taken only to size the file: a stop's release takes it to empty the file, and a stop must never wait on a trim or a sync, which is unbounded work, because the host gives a stop 5 s of silence before it cuts the machine down.
         let held = {
-            let slot = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+            let slot = crate::locked(&POOL_GUARD);
             let Some(guard) = slot.as_ref() else {
                 return;
             };
@@ -2143,7 +2179,7 @@ fn guard_pool_at(dir: File, home: &Path, room_at: &Path, note_at: &Path) {
         let mut resize = match sized(&state, mine, now) {
             Ok(Some(size)) if size > now => {
                 let grown = {
-                    let slot = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+                    let slot = crate::locked(&POOL_GUARD);
                     if slot.is_none() {
                         return;
                     }
@@ -2219,7 +2255,7 @@ fn guard_pool_at(dir: File, home: &Path, room_at: &Path, note_at: &Path) {
         }
         // UNIT_BOUNDARY_DESCRIPTION: a shrink is sized from what the guest holds once synced, and the guard files then hold only what lies between the room and the size (pool_guard::disk_size). The chunks' end is read and the resize made back to back under POOL_GUARD, as a guard move is, so a stop that took the guard is never followed by one and nothing of the guard's own sits between the two. No ioctl both reads where the chunks end and refuses to relocate past it, and a freeze would block the resize itself, so the read is no barrier: the chunk the size keeps past the end covers one the guest places between the two, a window with no bound on its length, and a guest that places more has btrfs relocate those chunks, with the scratch on the claim, the time under POOL_GUARD and the refusal a relocation can bring (resize_to).
         if resize.take().is_some() {
-            let slot = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+            let slot = crate::locked(&POOL_GUARD);
             if slot.is_none() {
                 return;
             }
@@ -2243,7 +2279,7 @@ fn guard_pool_at(dir: File, home: &Path, room_at: &Path, note_at: &Path) {
         let Some((Some(want), mine, _, _)) = look(&mut state) else {
             continue;
         };
-        let mut slot = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = crate::locked(&POOL_GUARD);
         let Some(guard) = slot.as_mut() else {
             return;
         };
@@ -2332,7 +2368,7 @@ const PROGRESS_SILENCE: std::time::Duration = std::time::Duration::from_millis(2
 // UNIT_BOUNDARY_DESCRIPTION: takes the guard out of the slot on a clean stop, so it is detached from it and cannot regrow, and reports progress while a guard move holds the mutex. The caller releases it under `keeping_progress`: an unnamed file's blocks are freed when the filesystem gets to it, which on btrfs once lasted 35 s into the next boot, holding that boot's guest to room it did not have.
 // UNIT_BOUNDARY_DESCRIPTION: publishes what a look saw only while the guard is still in its slot, and reports whether it did. A stop takes the set out of the slot and publishes the stopped state, so a look that read its blocks before the take would otherwise store a live grant over the stopped state afterwards, and an eviction thread could see a stopped guest as granted until the disk is frozen. The slot's own lock orders the stop's clear with every publication, and is held across the check and the store and nothing more, so a stop still never waits on a trim or a sync.
 fn publish_while_running(granted: bool, room: u64, held: u64) -> bool {
-    let slot = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = crate::locked(&POOL_GUARD);
     if slot.is_none() {
         return false;
     }
@@ -2389,7 +2425,7 @@ static POOL_STATE: std::sync::Mutex<GuestState> = std::sync::Mutex::new(GuestSta
 });
 
 fn publish(granted: bool, room: u64, held: u64) {
-    *POOL_STATE.lock().unwrap_or_else(|e| e.into_inner()) = GuestState {
+    *crate::locked(&POOL_STATE) = GuestState {
         granted,
         room,
         held,
@@ -2397,7 +2433,7 @@ fn publish(granted: bool, room: u64, held: u64) {
 }
 
 fn guest_state() -> GuestState {
-    *POOL_STATE.lock().unwrap_or_else(|e| e.into_inner())
+    *crate::locked(&POOL_STATE)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a pass decides on: the guest's state, and the free share of its disk with the guard's blocks counted back as free while no grant holds it (free_share). The disk is read between two whole reads of the state, and the reading is taken only when the state did not move across it: a guard that grew while statvfs ran would otherwise be credited by the state that came before its blocks were held, and the disk would read as short while the guest has room. None when the state moved under the reading: the next look, a minute later, reads both again.
@@ -2494,16 +2530,6 @@ fn home_full(path: &Path) -> bool {
     })
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a directory an image's boot may keep its extracted trust store in rather than rebuilding it, named to the entrypoint in TRUST_CACHE_ENV. It is a plain directory of the root, so it lasts as long as the root does: an extracted trust store belongs to the image that extracted it, and a new image starts with none.
-fn offer_trust_cache() -> Option<PathBuf> {
-    let dir = Path::new(TRUST_CACHE_PATH);
-    if let Err(e) = mkdir_all(dir) {
-        logf!("WARNING: no trust cache directory ({e}); the image re-extracts its CA store every boot");
-        return None;
-    }
-    Some(dir.to_path_buf())
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: the disk's root stays mounted only as long as the boot needs it. Everything the image may keep is on it under other mounts by now — its home and the root's layers — and an open file such as the boot log keeps working once the mount is gone. Left mounted, the disk's root lets anything in the guest write outside HOME and past its root, straight into the record of which image wrote that root or the platform's own state.
 fn leave_disk(root: &Path) {
     if let Err(e) = unmount_detached(root) {
@@ -2571,15 +2597,7 @@ fn prepare_home(
     expected: Option<&SeedDigest>,
 ) -> io::Result<()> {
     let record = seeded_from_path(store);
-    let linked = fs::symlink_metadata(store).is_ok_and(|info| info.is_symlink());
-    if linked {
-        logf!(
-            "WARNING: the home store on the disk is a link, made by an older platform-init from an image whose {} is a link, so the home was never on the disk. Seeding it again from what {} holds now",
-            home.display(),
-            home.display()
-        );
-    }
-    if !linked && !must_seed(store, seeded_before)? {
+    if !must_seed(store, seeded_before)? {
         return match expected {
             Some(expected) => restored_from(&record, expected),
             None => Ok(()),
@@ -2767,12 +2785,7 @@ fn stage(store: &Path, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result
         let _ = remove_all(&staged);
         return Err(e);
     }
-    if fs::symlink_metadata(store).is_ok_and(|info| info.is_symlink()) {
-        exchange(&staged, store)?;
-        fs::remove_file(&staged)?;
-    } else {
-        fs::rename(&staged, store)?;
-    }
+    fs::rename(&staged, store)?;
     File::open(parent)?.sync_all()
 }
 
@@ -2787,22 +2800,6 @@ fn subvolume_root(dir: &Path) -> bool {
     let btrfs = unsafe { libc::statfs(path.as_ptr(), &mut fs_info) } == 0
         && fs_info.f_type as i64 == BTRFS_SUPER_MAGIC;
     btrfs && fs::metadata(dir).is_ok_and(|info| info.ino() == 256)
-}
-
-fn exchange(a: &Path, b: &Path) -> io::Result<()> {
-    let a = cstring(a.as_os_str())?;
-    let b = cstring(b.as_os_str())?;
-    // SAFETY: both paths are NUL-terminated strings that outlive the call, and AT_FDCWD resolves them as relative to the working directory, as rename(2) would.
-    let rc = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            a.as_ptr(),
-            libc::AT_FDCWD,
-            b.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    succeeded(rc == 0)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: flushes everything written to the filesystem that holds `path`. One syncfs covers a whole seeded tree, where an fsync per file would cost a call for each of them.
@@ -3206,7 +3203,6 @@ fn entrypoint(
     binary: &Path,
     command: &[OsString],
     env: &[(String, String)],
-    trust: Option<&Path>,
 ) -> std::process::Command {
     use std::os::unix::process::CommandExt;
     let mut entrypoint = std::process::Command::new(binary);
@@ -3215,21 +3211,12 @@ fn entrypoint(
         entrypoint.env("PATH", DEFAULT_PATH);
     }
     entrypoint.envs(env.iter().map(|(key, value)| (key, value)));
-    if let Some(trust) = trust {
-        entrypoint.env(TRUST_CACHE_ENV, trust);
-    }
     unblocked(&mut entrypoint);
     entrypoint
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: platform-init stays the parent of the image's entrypoint instead of becoming it. Nothing else in the guest starts the entrypoint again, so an entrypoint that exited would leave a machine that runs and answers nothing until the runner's unhealthy restart, ten minutes later; powering the guest off instead would lose the stop handshake with the host. So when the entrypoint exits, every process it left is ended, as a container restart would, and it is started again on the same root and the same home, after a delay that doubles while it keeps failing. Each exit is announced, so the machine's console says why the agent went away. Being PID 1, platform-init also reaps every orphan. A stop ends in vm::stopped, never in an exit: the guest's PID 1 may not exit.
-fn supervise(
-    binary: &Path,
-    command: &[OsString],
-    env: &[(String, String)],
-    trust: Option<&Path>,
-    openrc: bool,
-) -> ! {
+fn supervise(binary: &Path, command: &[OsString], env: &[(String, String)], openrc: bool) -> ! {
     let words: Vec<_> = command.iter().map(|word| word.to_string_lossy()).collect();
     let cgroup = if openrc { entrypoint_cgroup() } else { None };
     let mut delay = None;
@@ -3240,7 +3227,7 @@ fn supervise(
             words.join(" ")
         ));
         let started = std::time::Instant::now();
-        let mut start = entrypoint(binary, command, env, trust);
+        let mut start = entrypoint(binary, command, env);
         if let Some(procs) = &cgroup {
             use std::os::unix::process::CommandExt;
             let procs = procs.as_raw_fd();
@@ -3565,9 +3552,7 @@ fn remove_at(dir: &File, name: &OsStr, mount: u64) -> io::Result<()> {
             Path::new(name).display()
         )));
     }
-    for entry in fs::read_dir(format!("/proc/self/fd/{fd}"))? {
-        remove_at(&child, &entry?.file_name(), mount)?;
-    }
+    remove_tree_at(&child, mount)?;
     // SAFETY: c_name is NUL-terminated and outlives the call.
     succeeded(unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), libc::AT_REMOVEDIR) } == 0)
 }
@@ -3671,9 +3656,9 @@ mod tests {
     // TEST_SCENARIO: a guard that held room when the guest stopped is detached from its slot before it is released, so the running guard cannot regrow it and the filesystem frees its blocks once the last descriptor closes; the stop's sync then has nothing left to wait for. That the room is room the guest can write again is measured in `a_smaller_guard_gives_up_its_files` and, on a bounded disk, in `a_btrfs_guard_move_returns_the_room`: this test's own filesystem is shared with the rest of the suite's tests, so their writes move its free space. The guard thread then finds nothing and ends.
     #[test]
     fn a_clean_stop_empties_the_storage_guard() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         // TEST_SCENARIO: the stop publishes an empty state, so this test keeps out of the way of the ones that read the published state.
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = crate::locked(&PUBLISHED);
         holds_publication_lock();
         let disk = TempDir::new("guard-stop");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
@@ -3681,13 +3666,10 @@ mod tests {
         let file = pool_guard(&dir).expect("an unnamed file on the disk");
         preallocate(&file, 64 << 20).unwrap();
         let probe = file.try_clone().unwrap();
-        *POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Guard::new(file).unwrap());
+        *crate::locked(&POOL_GUARD) = Some(Guard::new(file).unwrap());
         let mut released = take_pool_guard(|| {}).expect("the guard the stop takes");
         assert!(
-            POOL_GUARD
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_none(),
+            crate::locked(&POOL_GUARD).is_none(),
             "the stop left the guard in the slot, where the next look would regrow it"
         );
         assert_eq!(
@@ -3702,12 +3684,12 @@ mod tests {
     // TEST_SCENARIO: a look that read the guard's blocks before a clean stop takes the set publishes nothing after it, so the stopped state a stop wrote is still the state a reader sees. Without the slot's own lock over the check and the store, the look stores its live grant over the stop's clear, and an eviction thread reads a stopped guest as granted until the disk is frozen. This drives the stop and then one publication through the helper, which is what proves the helper refuses once the slot is empty; it does not run the loop, so it does not show that the loop calls the helper at each of its three publication sites.
     #[test]
     fn a_look_a_clean_stop_overtook_publishes_nothing() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
+        let _state = crate::locked(&PUBLISHED);
         let disk = TempDir::new("guard-stopped");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
-        *POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner()) =
+        *crate::locked(&POOL_GUARD) =
             Some(Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap());
         let taken = take_pool_guard(|| {}).expect("the guard the stop takes");
         let stopped = guest_state();
@@ -3741,24 +3723,24 @@ mod tests {
 
     #[test]
     fn a_test_that_runs_a_stop_holds_the_publication_lock() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
+        let _state = crate::locked(&PUBLISHED);
         holds_publication_lock();
     }
 
     // TEST_SCENARIO: a stop that recovers a poisoned guard slot detaches the set and clears the published state just as one that took a clean lock does. The branch exists because a panic elsewhere leaves the mutex poisoned and the stop still has to release the guard, so a clear written only on the clean path would leave a live grant published after the set was detached, and an eviction thread would read a stopped guest as granted until the disk was frozen. The poison is made by a worker that panics while it owns the slot, which is the only fault injected: the guard, the take and the publication are production code. The slot is left clean and empty for the tests after this one, because recovering a poisoned lock does not clear its poison.
     #[test]
     fn a_stop_that_recovers_a_poisoned_slot_clears_the_state() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
+        let _state = crate::locked(&PUBLISHED);
         let disk = TempDir::new("guard-poisoned");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
-        *POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner()) =
+        *crate::locked(&POOL_GUARD) =
             Some(Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap());
         publish(true, 512 << 20, 64 << 20);
         let poison = std::thread::spawn(|| {
-            let _held = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+            let _held = crate::locked(&POOL_GUARD);
             panic!("poison the guard slot");
         });
         assert!(poison.join().is_err(), "the worker did not panic");
@@ -3773,10 +3755,7 @@ mod tests {
             "a stop that recovered a poisoned slot left a live state published"
         );
         assert!(
-            POOL_GUARD
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_none(),
+            crate::locked(&POOL_GUARD).is_none(),
             "the recovered slot still holds a guard"
         );
         drop(taken);
@@ -3808,7 +3787,7 @@ mod tests {
     // TEST_SCENARIO: the guard is sized again whenever the guest frees room or its runner grants it more, and a move lands on what it was asked for: preallocating 128 MiB then sizing to 32 MiB leaves only the files a 32 MiB guard needs, and a run of four shrink-and-grow rounds loses nothing to the moves. That the room such a move gives up is room the guest can write again is a filesystem property, measured on a disk bounded for it in `a_btrfs_guard_move_returns_the_room`, not here: this test's filesystem is the suite's shared temporary one, which has room to spare whatever the guard holds.
     #[test]
     fn a_smaller_guard_gives_up_its_files() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         let disk = TempDir::new("guard-resize");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
@@ -3841,7 +3820,7 @@ mod tests {
     // TEST_SCENARIO: a guard is only ever released whole files: a move that shrinks it drops files and never asks the filesystem to release part of one, which is the request btrfs answers by keeping the whole extent allocated; every file left is either a full step or the step that the asked size ends on.
     #[test]
     fn a_guard_moves_in_whole_files() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         let disk = TempDir::new("guard-whole");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
@@ -3896,16 +3875,16 @@ mod tests {
     // TEST_SCENARIO: a stop that arrives while a guard move holds the mutex reports progress instead of waiting silently, and takes the guard away when the move is done; a stop that arrives with nothing to wait for finds the guard gone.
     #[test]
     fn a_stop_reports_progress_while_a_move_holds_the_guard() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         // TEST_SCENARIO: the stop publishes the stopped state, so this test keeps out of the way of the ones that read it.
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = crate::locked(&PUBLISHED);
         holds_publication_lock();
         let disk = TempDir::new("guard-progress");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
-        *POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner()) =
+        *crate::locked(&POOL_GUARD) =
             Some(Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap());
-        let holding = POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let holding = crate::locked(&POOL_GUARD);
         let frames = std::sync::Arc::new(AtomicUsize::new(0));
         let counted = frames.clone();
         let stop = std::thread::spawn(move || {
@@ -3930,16 +3909,13 @@ mod tests {
             },
             "the stop left a live state published"
         );
-        assert!(POOL_GUARD
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_none());
+        assert!(crate::locked(&POOL_GUARD).is_none());
     }
 
     // TEST_SCENARIO: a guard of a large claim is thousands of files, and a move that read every one of them after each step it took would cost a metadata read per file per step: 500 GiB is 32,000 files, and rescanning them per step is over five hundred million reads for one grow. Each file is read once as it is made or dropped, so a move's reads are proportional to the files it touches.
     #[test]
     fn a_guard_move_reads_each_file_once() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         let disk = TempDir::new("guard-reads");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
@@ -3976,7 +3952,7 @@ mod tests {
     // TEST_SCENARIO: a guard that grows while the guest is writing keeps the guest held the whole time: the files it adds hold the room before the guest can take it, and a shrink drops files only while the rest still holds the size asked for, so the guard never falls below a step under the room it was asked to hold.
     #[test]
     fn a_growing_guard_never_lifts_its_hold() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         let disk = TempDir::new("guard-hold");
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
@@ -4154,7 +4130,7 @@ mod tests {
     #[test]
     #[ignore = "needs root and mkfs.btrfs"]
     fn a_refused_shrink_grows_once_and_leaves_its_room_writable() {
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         let disk = LoopBtrfs::new(4 << 30);
         let (whole, _, _) = disk.stat();
         vm::DISK_BYTES.store(whole, Ordering::Relaxed);
@@ -4185,35 +4161,46 @@ mod tests {
         vm::DISK_BYTES.store(0, Ordering::Relaxed);
     }
 
-    // TEST_SCENARIO: the guard's own loop, on a real btrfs, sizes the filesystem as grants come and go: a grant sizes the filesystem to the guest's data and its room, and the guest writes its room plus, once, the floor and no more; a smaller grant after the guest has filled and freed chunks leaves the size at the chunks' bound and the guard files hold the rest, so the guest writes that grant and no less and no more; a grant of nothing leaves the floor, and a renewed grant of nothing after the guest spent it leaves nothing, since the floor is one allowance per shortage; and a grant that goes away gives the guest the whole disk back within a look, before the loop publishes it as no longer held. Takes about two minutes, since the guard files move once per POOL_GUARD_BACKOFF. Needs root and mkfs.btrfs: `sudo -E cargo test -p platform-init -- --ignored the_guard_loop_sizes_the_filesystem_to_each_grant`.
+    // TEST_SCENARIO: the guard's own loop, on a real btrfs, sizes the filesystem as grants come and go: a grant sizes the filesystem to the guest's data and its room, and the guest writes its room plus, once, the floor and no more; a smaller grant after the guest has filled and freed chunks leaves the size at the chunks' bound and the guard files hold the rest, so the guest writes that grant and no less and no more; a grant of nothing leaves the floor, and a renewed grant of nothing after the guest spent it leaves nothing, since the floor is one allowance per shortage; a grant with room after that, as a sibling's delete brings, lets the refused guest write again with its fill still in place; and a grant that goes away gives the guest the whole disk back within a look, before the loop publishes it as no longer held. Takes about two minutes, since the guard files move once per POOL_GUARD_BACKOFF. Needs root and mkfs.btrfs: `sudo -E cargo test -p platform-init -- --ignored the_guard_loop_sizes_the_filesystem_to_each_grant`.
     #[test]
     #[ignore = "needs root and mkfs.btrfs"]
     fn the_guard_loop_sizes_the_filesystem_to_each_grant() {
         const MIB: u64 = 1 << 20;
         const SLACK: u64 = 160 * MIB;
-        let _serial = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::locked(&GUARD_TESTS);
         let disk = LoopBtrfs::new(20 << 30);
         let (whole, _, _) = disk.stat();
         vm::DISK_BYTES.store(whole, Ordering::Relaxed);
         vm::ensure_subvolume(&disk.top, guest::SYSTEM_DIR).unwrap();
         let (room_at, note_at) = (disk.root.join("storage-room"), disk.root.join("note"));
-        let grant = |id: u32, bytes: u64| fs::write(&room_at, format!("{id} {bytes}\n")).unwrap();
-        // UNIT_BOUNDARY_DESCRIPTION: waits up to `limit` seconds for the published state, the filesystem's size and its free space to meet `ok`, and returns the last of them.
-        let settle = |limit: u64, ok: &dyn Fn(GuestState, u64, u64) -> bool| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(limit);
+        // UNIT_BOUNDARY_DESCRIPTION: writes a grant once the disk is synced. The guard counts a grant from what the guest holds when it comes, and a delete that btrfs has not committed yet still reads as data the guest holds.
+        let grant = |id: u32, bytes: u64| {
+            disk.stat();
+            fs::write(&room_at, format!("{id} {bytes}\n")).unwrap();
+        };
+        // UNIT_BOUNDARY_DESCRIPTION: how long a grant may take to move the guard files: the files move once per POOL_GUARD_BACKOFF, so a move can wait out the backoff of the move before it, and then syncs the disk before and after, which a loaded runner can make take seconds. Two backoffs are a budget for both, not a bound.
+        let moved_within = 2 * POOL_GUARD_BACKOFF.as_secs();
+        // UNIT_BOUNDARY_DESCRIPTION: waits up to `limit` seconds for the published state, the filesystem's size and its free space to meet `ok`, and returns them. A wait still unmet after its limit fails here, with what it waited for and the numbers it saw, so a slow guard does not read as a guard that let the guest write too much. A sync that blocks can take the wait past its limit before it fails.
+        let settle = |what: &str, limit: u64, ok: &dyn Fn(GuestState, u64, u64) -> bool| {
+            let began = std::time::Instant::now();
             loop {
                 let ((size, _, free), state) = (disk.stat(), guest_state());
-                if ok(state, size, free) || std::time::Instant::now() > deadline {
+                if ok(state, size, free) {
                     return (state, size, free);
                 }
+                assert!(
+                    began.elapsed() < std::time::Duration::from_secs(limit),
+                    "{what} was not applied within {limit} s: the filesystem is {size} bytes with {free} free, the guard holds {}, granted: {}",
+                    state.held,
+                    state.granted
+                );
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         };
         assert_eq!(disk.fill("data", 1 << 30), 1 << 30);
         grant(1, 2 << 30);
         let dir = guard_dir(&disk.top).expect("the disk's own directory");
-        *POOL_GUARD.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Guard::new(pool_guard(&dir).unwrap()).unwrap());
+        *crate::locked(&POOL_GUARD) = Some(Guard::new(pool_guard(&dir).unwrap()).unwrap());
         let (home, room_path, note_path) = (disk.top.clone(), room_at.clone(), note_at.clone());
         // UNIT_BOUNDARY_DESCRIPTION: stops the loop and clears the globals the test set however the test ends, before the disk under them is unmounted, so a failed assertion leaves no guard thread holding a slot another test takes.
         struct Looping(Option<std::thread::JoinHandle<()>>);
@@ -4230,7 +4217,9 @@ mod tests {
             guard_pool_at(dir, &home, &room_path, &note_path)
         })));
 
-        let (state, size, _) = settle(20, &|state, size, _| state.granted && size < whole / 2);
+        let (state, size, _) = settle("a 2 GiB grant", 20, &|state, size, _| {
+            state.granted && size < whole / 2
+        });
         assert!(
             state.granted && size < 5 << 30 && state.held <= POOL_GUARD_STEP,
             "a 2 GiB grant left the filesystem at {size} with the guard holding {}",
@@ -4245,11 +4234,9 @@ mod tests {
         fs::remove_file(disk.top.join("over")).unwrap();
 
         grant(2, 512 * MIB);
-        let (_, _, free) = settle(45, &|_, _, free| free <= 512 * MIB + SLACK);
-        assert!(
-            free <= 512 * MIB + SLACK,
-            "a 512 MiB grant left the guest {free} free"
-        );
+        settle("a 512 MiB grant", moved_within, &|_, _, free| {
+            free <= 512 * MIB + SLACK
+        });
         let written = disk.fill("over", u64::MAX);
         assert!(
             written + SLACK >= 512 * MIB
@@ -4259,7 +4246,7 @@ mod tests {
         fs::remove_file(disk.top.join("over")).unwrap();
 
         grant(3, 0);
-        settle(45, &|_, _, free| {
+        settle("a grant of nothing", moved_within, &|_, _, free| {
             free <= crate::pool_guard::POOL_GUARD_FLOOR + SLACK
         });
         let written = disk.fill("over", u64::MAX);
@@ -4269,21 +4256,33 @@ mod tests {
             "a grant of nothing let the guest write {written}"
         );
         grant(4, 0);
-        settle(45, &|_, _, free| free <= SLACK);
+        settle("a renewed grant of nothing", moved_within, &|_, _, free| {
+            free <= SLACK
+        });
         let written = disk.fill("again", u64::MAX);
         assert!(
             written <= SLACK,
             "a renewed grant of nothing gave the floor back, and the guest wrote {written} more"
         );
+        grant(5, 1 << 30);
+        settle(
+            "a grant with room after the guest was refused",
+            moved_within,
+            &|_, _, free| free + SLACK >= 1 << 30,
+        );
+        assert_eq!(
+            disk.fill("back", 512 * MIB),
+            512 * MIB,
+            "a guest refused at its share did not write again once a grant gave it room"
+        );
         fs::remove_file(disk.top.join("over")).unwrap();
         let _ = fs::remove_file(disk.top.join("again"));
+        fs::remove_file(disk.top.join("back")).unwrap();
 
         fs::remove_file(&room_at).unwrap();
-        let (state, size, _) = settle(10, &|state, size, _| !state.granted && size == whole);
-        assert!(
-            !state.granted && size == whole,
-            "a grant that went away left the filesystem at {size} of {whole}"
-        );
+        settle("the end of the grant", 10, &|state, size, _| {
+            !state.granted && size == whole
+        });
         assert!(
             fs::read_to_string(&note_at).is_ok_and(|note| note.contains("holds back")),
             "the loop wrote no note where it was told to"
@@ -4872,44 +4871,6 @@ mod tests {
         assert_eq!(fs::read(target.join("file")).unwrap(), b"baked");
     }
 
-    // TEST_SCENARIO: an older platform-init made the store a link on a disk whose image linked its home elsewhere, and the runner then recorded the disk as holding a home it never held. That disk is seeded again from what the image's home holds now, which while the root is kept is the agent's work since the last image update, instead of being refused as a lost home or mounted as the link.
-    #[test]
-    fn a_store_an_older_boot_made_a_link_is_seeded_again() {
-        let image = TempDir::new("image");
-        fs::write(image.path().join("file"), b"the agent's work").unwrap();
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-        std::os::unix::fs::symlink(image.path(), &store).unwrap();
-
-        prepare_home(
-            image.path(),
-            &disk.path().join("no-seed.tar"),
-            &store,
-            true,
-            None,
-        )
-        .unwrap();
-
-        assert!(fs::symlink_metadata(&store).unwrap().is_dir());
-        assert_eq!(fs::read(store.join("file")).unwrap(), b"the agent's work");
-        assert!(!with_suffix(&store, ".seeding").exists());
-    }
-
-    // TEST_SCENARIO: the reseed of a linked store can fail or be cut short. The link must then still be there, so the next boot seeds again instead of finding no store and refusing the disk as a lost home.
-    #[test]
-    fn a_failed_reseed_of_a_linked_store_keeps_the_link() {
-        let image = TempDir::new("image");
-        let home = image.path().join("home");
-        fs::write(&home, b"not a directory").unwrap();
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-        std::os::unix::fs::symlink(&home, &store).unwrap();
-
-        prepare_home(&home, &disk.path().join("no-seed.tar"), &store, true, None).unwrap_err();
-
-        assert!(fs::symlink_metadata(&store).unwrap().is_symlink());
-    }
-
     // TEST_SCENARIO: an image may ship nothing at the agent's home. That is an empty directory on the disk, not a failed boot.
     #[test]
     fn seeding_a_path_the_image_does_not_ship_starts_empty() {
@@ -5410,37 +5371,6 @@ mod tests {
         assert!(expected_seed(&path).is_err());
     }
 
-    // TEST_SCENARIO: a failure shows at the end of a log, so the cap on the previous boot trims its start. Trimming the whole file, or keeping the head, would throw away the only record of why a machine died.
-    #[test]
-    fn the_boot_log_cap_keeps_the_end() {
-        let dir = TempDir::new("log");
-        let path = dir.path().join(BOOT_LOG_NAME);
-        fs::write(
-            &path,
-            format!("older than the cap{}the failure", "x".repeat(100)),
-        )
-        .unwrap();
-
-        keep_tail(&path, 11);
-
-        assert_eq!(fs::read_to_string(&path).unwrap(), "the failure");
-        assert!(
-            !with_suffix(&path, ".trim").exists(),
-            "the trimmed copy replaces the log"
-        );
-    }
-
-    #[test]
-    fn a_short_boot_log_is_left_alone() {
-        let dir = TempDir::new("log");
-        let path = dir.path().join(BOOT_LOG_NAME);
-        fs::write(&path, b"short").unwrap();
-
-        keep_tail(&path, 1 << 20);
-
-        assert_eq!(fs::read_to_string(&path).unwrap(), "short");
-    }
-
     // TEST_SCENARIO: an image's launch record may name a bare command, which a container runtime resolves against PATH. Refusing one would fail a machine on an entrypoint that works everywhere else.
     #[test]
     fn the_image_entrypoint_is_resolved_like_a_shell_would() {
@@ -5532,16 +5462,243 @@ mod tests {
         }
     }
 
-    // TEST_SCENARIO: the records are read as one trimmed line. A missing or empty record names no image, so a share from an older runner reads as unknown rather than as an image called "".
+    // TEST_SCENARIO: the records are read as one trimmed line. A missing or empty record names no image, so a share from an older runner reads as unknown rather than as an image called "". A record that is present but holds no text, or that cannot be read at all, is an error rather than a name.
     #[test]
     fn an_image_record_is_one_line_or_none() {
         let dir = TempDir::new("record");
         let path = dir.path().join("image");
-        assert_eq!(image_record(&path), None);
+        assert_eq!(image_record(&path).unwrap(), None);
         fs::write(&path, "\n").unwrap();
-        assert_eq!(image_record(&path), None);
+        assert_eq!(image_record(&path).unwrap(), None);
         fs::write(&path, "quay.io/x/vm:1\n").unwrap();
-        assert_eq!(image_record(&path).as_deref(), Some("quay.io/x/vm:1"));
+        assert_eq!(
+            image_record(&path).unwrap().as_deref(),
+            Some("quay.io/x/vm:1")
+        );
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(
+            image_record(&path).is_err(),
+            "a record of no text read as none"
+        );
+        assert!(
+            image_record(&path.join("image")).is_err(),
+            "an unreadable record read as none"
+        );
+    }
+
+    // TEST_SCENARIO: a generation record the boot cannot read says nothing about the generation, so the kept root of the last boot is not touched: the boot fails naming the record it could not read, leaving the upper layer and its record where the next boot finds them. The first read is a path under a file, which no reader can open; the second is a record that holds bytes of no text.
+    #[test]
+    fn an_unreadable_generation_record_leaves_the_kept_root_alone() {
+        let disk = TempDir::new("unreadable-record");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("record-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+        fs::create_dir_all(layers.upper.join("usr/local")).unwrap();
+        fs::write(layers.upper.join("usr/local/tool"), b"x").unwrap();
+        fs::write(&layers.image, b"image-a\n").unwrap();
+
+        let blocker = share.path().join("blocker");
+        fs::write(&blocker, b"x").unwrap();
+        let refused = layers
+            .check_generation(&blocker.join("image"))
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("image record"), "{refused}");
+
+        fs::write(&layers.image, [0xff, 0xfe]).unwrap();
+        let refused = layers.check_generation(&booting).unwrap_err().to_string();
+        assert!(refused.contains("image record"), "{refused}");
+
+        assert!(
+            layers.upper.join("usr/local/tool").is_file(),
+            "an unreadable record cleared the kept root"
+        );
+        assert!(layers.image.is_file(), "the record went with the root");
+        assert!(!with_suffix(&layers.kept, ".discarded.1").exists());
+        assert!(!with_suffix(&layers.kept, ".discarded.2").exists());
+
+        fs::write(&layers.image, b"image-a\n").unwrap();
+        let generation = layers.check_generation(&booting).unwrap();
+        assert_eq!(
+            generation,
+            RootGeneration {
+                booting: Some("image-a".to_string()),
+                fresh: None,
+            },
+            "a readable record of the same image no longer keeps the root"
+        );
+        layers.clear(generation.fresh.is_some(), 3).unwrap();
+        assert!(layers.upper.join("usr/local/tool").is_file());
+    }
+
+    // TEST_SCENARIO: a boot validates both root-generation records before rotating old boot logs or claiming the disk layout, so an unreadable or non-UTF-8 record leaves previous logs and an empty layout mark untouched. Once the records are readable — including absent or whitespace-only records — the boot rotates logs, marks the layout, and returns the generation verdict.
+    #[test]
+    fn an_unreadable_generation_record_leaves_old_logs_and_layout_alone() {
+        let disk = TempDir::new("unreadable-boot");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("boot-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+        fs::create_dir_all(layers.upper.join("usr/local")).unwrap();
+        fs::write(layers.upper.join("usr/local/tool"), b"x").unwrap();
+        fs::write(&layers.image, b"image-a\n").unwrap();
+
+        let log_dir = guest::system_store(disk.path(), "log");
+        fs::create_dir_all(&log_dir).unwrap();
+        let current_log = log_dir.join(BOOT_LOG_NAME);
+        let rotated_log = with_suffix(&current_log, ROTATED_SUFFIX);
+        let prev_log = with_suffix(&current_log, ".prev");
+        fs::write(&current_log, b"last boot log\n").unwrap();
+        fs::write(&rotated_log, b"rotated log\n").unwrap();
+        fs::write(&prev_log, b"previous boot log\n").unwrap();
+
+        let layout = guest::system_store(disk.path(), guest::LAYOUT_FILE);
+        fs::write(&layout, b"").unwrap();
+
+        let blocker = share.path().join("blocker");
+        fs::write(&blocker, b"x").unwrap();
+        let refused =
+            prepare_disk_for_boot(disk.path(), &blocker.join("image"), |_| {}, |_| {}, |_| {})
+                .unwrap_err()
+                .to_string();
+        assert!(refused.contains("image record"), "{refused}");
+
+        fs::write(&layers.image, [0xff, 0xfe]).unwrap();
+        let refused = prepare_disk_for_boot(disk.path(), &booting, |_| {}, |_| {}, |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("image record"), "{refused}");
+
+        assert_eq!(
+            fs::read_to_string(&current_log).unwrap(),
+            "last boot log\n",
+            "an unreadable generation record rotated the current boot log"
+        );
+        assert_eq!(
+            fs::read_to_string(&rotated_log).unwrap(),
+            "rotated log\n",
+            "an unreadable generation record removed the rotated boot log"
+        );
+        assert_eq!(
+            fs::read_to_string(&prev_log).unwrap(),
+            "previous boot log\n",
+            "an unreadable generation record overwrote the previous boot log"
+        );
+        assert_eq!(
+            fs::read_to_string(&layout).unwrap(),
+            "",
+            "an unreadable generation record rewrote the empty layout marker"
+        );
+        assert!(layers.upper.join("usr/local/tool").is_file());
+
+        fs::write(&layers.image, b"   \n").unwrap();
+        let missing_share_record = share.path().join("absent-image");
+        let generation =
+            prepare_disk_for_boot(disk.path(), &missing_share_record, |_| {}, |_| {}, |_| {})
+                .unwrap();
+        assert_eq!(generation.booting, None);
+        assert!(generation.fresh.is_some());
+        assert_eq!(fs::read_to_string(&prev_log).unwrap(), "last boot log\n");
+        assert!(!rotated_log.exists());
+        assert_eq!(
+            fs::read_to_string(&layout).unwrap(),
+            format!("{}\n", guest::LAYOUT_VERSION)
+        );
+    }
+
+    // TEST_SCENARIO: on a rollback to an older platform-init, a disk written by a newer layout may lay out system/rootfs differently (for example with `kept` as a file rather than a directory). Checking layout compatibility read-only before reading either generation record reports the newer-layout refusal instead of a generation-record read error, and writes nothing to the logs or layout marker.
+    #[test]
+    fn a_newer_layout_fails_before_reading_generation_records() {
+        let disk = TempDir::new("newer-layout-boot");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("newer-layout-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+
+        let layout = guest::system_store(disk.path(), guest::LAYOUT_FILE);
+        fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        let newer_version = format!("{}\n", guest::LAYOUT_VERSION + 1);
+        fs::write(&layout, &newer_version).unwrap();
+
+        fs::create_dir_all(&layers.store).unwrap();
+        fs::write(&layers.kept, b"newer-layout-entry").unwrap();
+
+        let log_dir = guest::system_store(disk.path(), "log");
+        fs::create_dir_all(&log_dir).unwrap();
+        let current_log = log_dir.join(BOOT_LOG_NAME);
+        let rotated_log = with_suffix(&current_log, ROTATED_SUFFIX);
+        fs::write(&current_log, b"newer boot log\n").unwrap();
+        fs::write(&rotated_log, b"newer rotated log\n").unwrap();
+
+        let mut attached = false;
+        let refused =
+            prepare_disk_for_boot(disk.path(), &booting, |_| {}, |_| attached = true, |_| {})
+                .unwrap_err()
+                .to_string();
+        assert!(
+            refused.contains("a newer platform-init wrote"),
+            "expected newer-layout refusal, got: {refused}"
+        );
+        assert!(
+            !attached,
+            "boot log was attached for an incompatible layout"
+        );
+        assert_eq!(fs::read_to_string(&layout).unwrap(), newer_version);
+        assert_eq!(
+            fs::read_to_string(&current_log).unwrap(),
+            "newer boot log\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&rotated_log).unwrap(),
+            "newer rotated log\n"
+        );
+        assert_eq!(fs::read(&layers.kept).unwrap(), b"newer-layout-entry");
+    }
+
+    // TEST_SCENARIO: the boot matrix watches the console for the "storage disk mounted" milestone, so it must reach the console before layout or generation-record reads run. Its disk-log copy is written only after validation succeeds and the new boot log is attached.
+    #[test]
+    fn the_mount_milestone_reaches_the_console_before_validation_and_the_disk_log_after_attach() {
+        let disk = TempDir::new("mount-milestone");
+        let layers = FreshRoot::on(disk.path());
+        let share = TempDir::new("mount-milestone-share");
+        let booting = share.path().join("image");
+        fs::write(&booting, b"image-a\n").unwrap();
+        fs::create_dir_all(&layers.kept).unwrap();
+        fs::write(&layers.image, [0xff, 0xfe]).unwrap();
+
+        let expected = format!("storage disk mounted at {}", disk.path().display());
+        let events = std::cell::RefCell::new(Vec::new());
+        let err = prepare_disk_for_boot(
+            disk.path(),
+            &booting,
+            |line| events.borrow_mut().push(format!("console:{line}")),
+            |_| events.borrow_mut().push("attach_log".to_string()),
+            |line| events.borrow_mut().push(format!("disk_log:{line}")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("image record"), "{err}");
+        assert_eq!(*events.borrow(), vec![format!("console:{expected}")]);
+
+        fs::write(&layers.image, b"image-a\n").unwrap();
+        events.borrow_mut().clear();
+        prepare_disk_for_boot(
+            disk.path(),
+            &booting,
+            |line| events.borrow_mut().push(format!("console:{line}")),
+            |_| events.borrow_mut().push("attach_log".to_string()),
+            |line| events.borrow_mut().push(format!("disk_log:{line}")),
+        )
+        .unwrap();
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                format!("console:{expected}"),
+                "attach_log".to_string(),
+                format!("disk_log:{expected}"),
+            ]
+        );
     }
 
     // TEST_SCENARIO: the last boot's /tmp is moved aside so the boot starts on an empty one, and the background delete reclaims it and a home cache an earlier boot moved aside by name, without following a link and without touching anything else. An empty folder, or none, is left as it is.
@@ -5608,7 +5765,7 @@ mod tests {
             aside.join("upper/usr/local/tool").is_file(),
             "the old root was deleted on the boot path"
         );
-        assert!(image_record(&aside.join("image")).is_some());
+        assert!(image_record(&aside.join("image")).unwrap().is_some());
 
         purge_discarded(&layers.store, &DISCARDED_LAYERS);
         assert!(!aside.exists());
@@ -5816,6 +5973,21 @@ mod tests {
             std::os::unix::fs::symlink(path, task.join("fd").join(n.to_string())).unwrap();
         }
         in_use(dir)
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: runs the test `name` again in a child of the test binary, as the one test there, and returns false when this process is that child. A BSD lock belongs to the open file, and a process that another test starts gets a copy of every descriptor open at that moment, so it keeps a lock this test took until it execs or exits, even after this test dropped its own descriptor. A test that locks an entry, drops the lock and expects to take it again needs a process in which no other test starts processes.
+    fn in_a_process_of_its_own(name: &str) -> bool {
+        const INSIDE: &str = "PLATFORM_INIT_TEST_IN_A_PROCESS_OF_ITS_OWN";
+        if std::env::var_os(INSIDE).is_some() {
+            return false;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads=1", "--nocapture"])
+            .env(INSIDE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name} failed in a process of its own");
+        true
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: runs the test `name` again in a child of the test binary with a mount namespace of its own, and a user namespace unless it runs as root, so it may bind mount without root and without touching the host's mounts, and returns false when this process is that child. A host that allows no such namespace skips the test, with a line saying so.
@@ -6042,9 +6214,14 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a pass lists its entries, then walks them, and a walk of a full disk takes time: a tool that opens a file in an entry after it was listed is using it all the same, and a pass that deleted it would take what the tool is reading. Each entry is looked at again where it stands before it goes, with what processes hold read anew, so the tagged entry a tool just opened stays while the one beside it goes.
+    // TEST_SCENARIO: a pass lists its entries, then walks them, and a walk of a full disk takes time: a tool that opens a file in an entry after it was listed is using it all the same, and a pass that deleted it would take what the tool is reading. Each entry is looked at again where it stands before it goes, with what processes hold read anew, so the tagged entry a tool just opened stays while the one beside it goes. The test takes the entry's lock again after it dropped it, so it runs in a process of its own (in_a_process_of_its_own).
     #[test]
     fn an_entry_a_tool_opens_after_the_pass_listed_it_is_kept() {
+        if in_a_process_of_its_own(
+            "boot::tests::an_entry_a_tool_opens_after_the_pass_listed_it_is_kept",
+        ) {
+            return;
+        }
         let scratch = TempDir::new("evict-late-open");
         let s = fs::canonicalize(scratch.path()).unwrap();
         for entry in ["checkout/src", "idle"] {
@@ -6357,7 +6534,7 @@ mod tests {
     // TEST_SCENARIO: the guest's state is one value, published in one store and read in one: a grant that returns is never seen beside the room or the blocks of another look, which is how a healthy 4 GiB grant of a 100 GiB claim came to read as a disk with 4 % free and be swept ten-minutes deep.
     #[test]
     fn a_state_is_published_whole_or_not_at_all() {
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = crate::locked(&PUBLISHED);
         let gone = GuestState {
             granted: false,
             room: 0,
@@ -6392,7 +6569,7 @@ mod tests {
     // TEST_SCENARIO: a claim pass serves the request it was started for: the request is read again before every entry, and one the runner has cleared, replaced with another, or given another byte target ends the pass where it stands, so a guest does not go on emptying caches for a shortage that has ended.
     #[test]
     fn a_claim_pass_ends_when_the_runner_clears_or_replaces_its_request() {
-        let _state = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = crate::locked(&PUBLISHED);
         // TEST_SCENARIO: a healthy grant is published first, so the disk this test happens to run on cannot select a pass of its own.
         publish(true, 8 << 30, 0);
         let home = TempDir::new("evict-claim-home");
@@ -6968,7 +7145,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: the entrypoint is started with argv exactly as the image names it, argv[0] included although the binary was found on PATH, and with the trust cache and the launch record's env in its environment, and nothing of platform-init's own (cargo's CARGO here, the VMM's settings in a guest). platform-init blocks the signals it forwards, and Rust ignores SIGPIPE; the entrypoint must inherit neither, or a shell pipeline in the image is never ended by a closed pipe and the entrypoint never sees SIGTERM. The signals glibc reserves below SIGRTMIN are left out: under Docker's default seccomp profile the spawned process starts with them ignored, and the C library keeps them for its own use, so no program in the image can catch or send them.
+    // TEST_SCENARIO: the entrypoint is started with argv exactly as the image names it, argv[0] included although the binary was found on PATH, and with the launch record's env in its environment, and nothing of platform-init's own (cargo's CARGO here, the VMM's settings in a guest). platform-init blocks the signals it forwards, and Rust ignores SIGPIPE; the entrypoint must inherit neither, or a shell pipeline in the image is never ended by a closed pipe and the entrypoint never sees SIGTERM. The signals glibc reserves below SIGRTMIN are left out: under Docker's default seccomp profile the spawned process starts with them ignored, and the C library keeps them for its own use, so no program in the image can catch or send them.
     #[test]
     fn the_entrypoint_starts_with_the_images_argv_and_a_clean_signal_state() {
         let binary = look_path(OsStr::new("sh"), None).unwrap();
@@ -6976,7 +7153,7 @@ mod tests {
             OsString::from("image-sh"),
             OsString::from("-c"),
             OsString::from(
-                r#"echo "$0 $PLATFORM_TRUST_CACHE $FROM_LAUNCH ${CARGO:-clean}"; grep -E '^Sig(Blk|Ign):' /proc/self/status"#,
+                r#"echo "$0 $FROM_LAUNCH ${CARGO:-clean}"; grep -E '^Sig(Blk|Ign):' /proc/self/status"#,
             ),
         ];
         let thread = std::thread::spawn(move || {
@@ -6987,21 +7164,13 @@ mod tests {
                 libc::sigaddset(&mut set, libc::SIGTERM);
                 libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
             }
-            entrypoint(
-                &binary,
-                &command,
-                &[("FROM_LAUNCH".into(), "yes".into())],
-                Some(Path::new("/var/cache/platform/trust")),
-            )
-            .output()
-            .unwrap()
+            entrypoint(&binary, &command, &[("FROM_LAUNCH".into(), "yes".into())])
+                .output()
+                .unwrap()
         });
         let output = String::from_utf8(thread.join().unwrap().stdout).unwrap();
         let mut lines = output.lines();
-        assert_eq!(
-            lines.next(),
-            Some("image-sh /var/cache/platform/trust yes clean")
-        );
+        assert_eq!(lines.next(), Some("image-sh yes clean"));
         let glibc_reserved: u64 = (32..libc::SIGRTMIN()).map(|s| 1 << (s - 1)).sum();
         for line in lines {
             let mask = u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap();

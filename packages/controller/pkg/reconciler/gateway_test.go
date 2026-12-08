@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -46,6 +48,65 @@ func TestBuildGatewayStatefulSet_Shape(t *testing.T) {
 	assert.Equal(t, "/etc/envoy", mountPaths["envoy-bootstrap"])
 }
 
+// TEST_SCENARIO: a Connection Secret holds more than its chains read, such as the client secret and the refresh token the api-server keeps beside the keys the gateway sends. The gateway mounts only the files its chains name, so the rest never reaches the pod.
+func TestBuildGatewayStatefulSet_MountsOnlyTheKeysItsChainsRead(t *testing.T) {
+	host := "api.example.com"
+	cred := credSecret("platform-cred-aaa", host)
+	cred.Annotations[envoyInjectionHostsAnn] = `[{"host":"` + host + `","headerName":"Authorization","caKey":"ca.pem","sdsKey":"` + sdsFileKeyForHost(host) + `"}]`
+	cred.Data["ca.pem"] = []byte("ca")
+	cred.Data["refresh_token"] = []byte("refresh")
+	cred.Data["client_secret"] = []byte("client")
+
+	assert.ElementsMatch(t,
+		[]string{sdsFileKeyForHost(host), "ca.pem"},
+		mountedKeysOf(t, BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{cred}, nil, gatewayChoices{}), cred.Name),
+	)
+}
+
+// TEST_SCENARIO: an entry may name its own SDS file, which the gateway must mount whatever its name looks like, or the chain would find no credential there.
+func TestBuildGatewayStatefulSet_MountsTheSDSFileAnEntryNames(t *testing.T) {
+	cred := credSecret("platform-cred-aaa", "api.example.com")
+	cred.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.example.com","headerName":"Authorization","sdsKey":"delivered-credential"}]`
+	delete(cred.Data, sdsFileKeyForHost("api.example.com"))
+	cred.Data["delivered-credential"] = []byte("resources: []")
+
+	assert.Equal(t,
+		[]string{"delivered-credential"},
+		mountedKeysOf(t, BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{cred}, nil, gatewayChoices{}), cred.Name),
+	)
+}
+
+func mountedKeysOf(t *testing.T, ss *appsv1.StatefulSet, secretName string) []string {
+	t.Helper()
+	for _, v := range ss.Spec.Template.Spec.Volumes {
+		if v.Name != "cred-"+secretName {
+			continue
+		}
+		require.NotNil(t, v.Secret)
+		keys := make([]string, 0, len(v.Secret.Items))
+		for _, item := range v.Secret.Items {
+			keys = append(keys, item.Key)
+		}
+		return keys
+	}
+	require.FailNow(t, "no volume for "+secretName)
+	return nil
+}
+
+// TEST_SCENARIO: the proxy holds every Agent's credentials, and its own configuration is rendered from hosts a user names. So it runs in a shape that cannot gain privilege: no capability, no privilege escalation, the runtime's own seccomp profile, and a read-only root.
+func TestBuildGatewayStatefulSet_TheProxyCannotGainPrivilege(t *testing.T) {
+	ss := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	envoy := ss.Spec.Template.Spec.Containers[0]
+
+	require.NotNil(t, envoy.SecurityContext)
+	assert.Equal(t, []corev1.Capability{"ALL"}, envoy.SecurityContext.Capabilities.Drop)
+	assert.False(t, *envoy.SecurityContext.AllowPrivilegeEscalation)
+	assert.True(t, *envoy.SecurityContext.RunAsNonRoot)
+	assert.True(t, *envoy.SecurityContext.ReadOnlyRootFilesystem)
+	require.NotNil(t, envoy.SecurityContext.SeccompProfile)
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, envoy.SecurityContext.SeccompProfile.Type)
+}
+
 func TestBuildGatewayStatefulSet_Hibernated(t *testing.T) {
 	ss := BuildGatewayStatefulSet("my-instance", testOwner, true, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	assert.Equal(t, int32(0), *ss.Spec.Replicas, "gateway scales with the agent")
@@ -79,6 +140,26 @@ func TestBuildGatewayStatefulSet_NoAgentVolumes(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: Envoy reads its bootstrap once, at start, so an input that reaches only the rendered bootstrap must change the gateway pod template or the running pod keeps the old value. The egress approval timeout is such an input: it is in no other part of the template, so changing it alone must change the template hash, and a reconcile from unchanged inputs must not.
+func TestAGatewayRollsWhenItsRenderedBootstrapChanges(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	hash := func() string {
+		ss := getStatefulSet(t, r, GatewayName("my-agent"))
+		return templateHash(ss.Spec.Template, ss.Spec.UpdateStrategy)
+	}
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	before := hash()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.Equal(t, before, hash(), "an unchanged render must not roll the gateway")
+
+	r.config.ExtAuthzHoldSeconds += 60
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.NotEqual(t, before, hash(), "the rendered bootstrap must roll the gateway")
+}
+
 func TestBuildGatewayService(t *testing.T) {
 	svc := BuildGatewayService("my-instance", testConfig, configMapOwnerRef(testOwnerCM))
 	assert.Equal(t, "my-instance-gateway", svc.Name)
@@ -89,14 +170,6 @@ func TestBuildGatewayService(t *testing.T) {
 
 	assert.Equal(t, "my-instance", svc.Spec.Selector["agent-platform.ai/pair"])
 	assert.Equal(t, "gateway", svc.Spec.Selector["agent-platform.ai/role"])
-}
-
-func TestLabelContract(t *testing.T) {
-	assert.Equal(t, "agent-platform.ai/agent", LabelAgent)
-	assert.Equal(t, "agent-platform.ai/pair", LabelPair)
-	assert.Equal(t, "agent-platform.ai/role", LabelRole)
-	assert.Equal(t, "agent", RoleAgent)
-	assert.Equal(t, "gateway", RoleGateway)
 }
 
 // TEST_SCENARIO: a rotated credential reaches the gateway only when the kubelet re-syncs its pod, so a new resource version on a mounted credential Secret must change the gateway pod's annotation, and nothing else may. An unchanged set writes nothing, so the pod update this causes does not loop the reconcile, and an allow-only Secret, which is never mounted, does not count.
@@ -120,11 +193,11 @@ func TestRefreshGatewayCredentials_AnnotatesOnRotationOnly(t *testing.T) {
 	first := gatewayPodAnnotations(t, client, "a-gateway-0")[annGatewayCredentialsRev]
 	require.NotEmpty(t, first)
 	refresh(now.Add(time.Minute), cred, allowOnly)
-	settled := patchCount(client)
+	settled := countActions(client.Actions(), "patch", "")
 
 	allowOnly.ResourceVersion = "2"
 	assert.Zero(t, refresh(now.Add(2*time.Minute), cred, allowOnly))
-	assert.Equal(t, settled, patchCount(client), "an unchanged mounted set must not write the pod")
+	assert.Equal(t, settled, countActions(client.Actions(), "patch", ""), "an unchanged mounted set must not write the pod")
 
 	cred.ResourceVersion = "2"
 	refresh(now.Add(3*time.Minute), cred, allowOnly)
@@ -149,26 +222,26 @@ func TestRefreshGatewayCredentials_SyncsTwiceForAStaleKubeletCopy(t *testing.T) 
 	}
 
 	assert.Zero(t, refresh(now), "a pod with no revision yet mounted its Secrets when it started")
-	assert.Equal(t, 1, patchCount(client))
+	assert.Equal(t, 1, countActions(client.Actions(), "patch", ""))
 	ann := gatewayPodAnnotations(t, client, "a-gateway-0")
 	assert.Equal(t, ann[annGatewayCredentialsRev], ann[annGatewayCredentialsResync])
 
 	cred.ResourceVersion = "8"
 	assert.Equal(t, gatewayCredentialsResyncWait, refresh(now), "the first sync after a rotation asks to come back for the second")
-	assert.Equal(t, 2, patchCount(client))
+	assert.Equal(t, 2, countActions(client.Actions(), "patch", ""))
 	ann = gatewayPodAnnotations(t, client, "a-gateway-0")
 	assert.NotEqual(t, ann[annGatewayCredentialsRev], ann[annGatewayCredentialsResync], "the second sync is still due")
 
 	assert.Equal(t, gatewayCredentialsResyncWait-2*time.Second, refresh(now.Add(2*time.Second)), "an early return waits for the time left")
-	assert.Equal(t, 2, patchCount(client), "an early return writes nothing")
+	assert.Equal(t, 2, countActions(client.Actions(), "patch", ""), "an early return writes nothing")
 
 	assert.Zero(t, refresh(now.Add(gatewayCredentialsResyncWait)))
-	assert.Equal(t, 3, patchCount(client), "the second sync is a second write")
+	assert.Equal(t, 3, countActions(client.Actions(), "patch", ""), "the second sync is a second write")
 	ann = gatewayPodAnnotations(t, client, "a-gateway-0")
 	assert.Equal(t, ann[annGatewayCredentialsRev], ann[annGatewayCredentialsResync])
 
 	assert.Zero(t, refresh(now.Add(time.Minute)))
-	assert.Equal(t, 3, patchCount(client), "a settled revision writes nothing")
+	assert.Equal(t, 3, countActions(client.Actions(), "patch", ""), "a settled revision writes nothing")
 }
 
 func gatewayPodAnnotations(t *testing.T, client *fake.Clientset, pod string) map[string]string {
@@ -178,12 +251,112 @@ func gatewayPodAnnotations(t *testing.T, client *fake.Clientset, pod string) map
 	return p.Annotations
 }
 
-func patchCount(client *fake.Clientset) int {
-	n := 0
-	for _, a := range client.Actions() {
-		if a.GetVerb() == "patch" {
-			n++
-		}
-	}
-	return n
+// TEST_SCENARIO: every agent has a gateway StatefulSet of one pod, so a spread that selects one agent's pods spreads nothing. The spread selects every gateway pod of the install, across agents and owners, and only prefers a node with fewer of them, so a wake never waits for an even spread.
+func TestGatewayPodsSpreadAcrossNodesWithEveryOtherGateway(t *testing.T) {
+	mine := BuildGatewayStatefulSet("agent-a", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	theirs := BuildGatewayStatefulSet("agent-b", "owner-2", false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+
+	require.Len(t, mine.Spec.Template.Spec.TopologySpreadConstraints, 1)
+	spread := mine.Spec.Template.Spec.TopologySpreadConstraints[0]
+	assert.Equal(t, corev1.LabelHostname, spread.TopologyKey)
+	assert.Equal(t, corev1.ScheduleAnyway, spread.WhenUnsatisfiable)
+	selector, err := metav1.LabelSelectorAsSelector(spread.LabelSelector)
+	require.NoError(t, err)
+	assert.True(t, selector.Matches(labels.Set(mine.Spec.Template.Labels)), "its own pod")
+	assert.True(t, selector.Matches(labels.Set(theirs.Spec.Template.Labels)), "another owner's agent's gateway pod")
+	assert.False(t, selector.Matches(labels.Set{LabelAgent: "agent-a", LabelPair: "agent-a"}), "not the agent's other pods")
+}
+
+// TEST_SCENARIO: the spread arrives on an install whose gateways are already awake. Writing it into an awake gateway's template would restart that pod, a reconnect for every awake agent at the upgrade, so an awake gateway keeps the template it runs; it takes the spread when it next sleeps, written at zero replicas where nothing restarts.
+func TestTheGatewaySpreadReachesAnAwakeGatewayWhenItNextSleeps(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	desired := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	before := desired.DeepCopy()
+	before.Spec.Template.Spec.TopologySpreadConstraints = nil
+	require.NoError(t, r.applyStatefulSet(ctx, before, true))
+
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
+	awake, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Empty(t, awake.Spec.Template.Spec.TopologySpreadConstraints, "the awake pod is not restarted for the spread")
+
+	zero := int32(0)
+	awake.Spec.Replicas = &zero
+	_, err = client.AppsV1().StatefulSets("test-agents").Update(ctx, awake, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
+	asleep, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, asleep.Spec.Template.Spec.TopologySpreadConstraints, 1, "the sleeping gateway takes it, for its next start")
+}
+
+// TEST_SCENARIO: a gateway's ControllerRevisions are never read: the controller re-renders the desired state and no path rolls one back, and the StatefulSet controller never prunes the revision a rollout is using, so a new gateway keeps none of them.
+func TestANewGatewayStatefulSetKeepsNoRevisionHistory(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	desired := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
+
+	created, err := client.AppsV1().StatefulSets("test-agents").Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, created.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *created.Spec.RevisionHistoryLimit)
+}
+
+// TEST_SCENARIO: an existing gateway keeps the revisions it already holds until something writes its StatefulSet, so a sleeping one takes the limit on its own, at zero replicas: one write that changes neither the template, the replica count nor the template hash, shared with the owner-reference adoption so the webhook is asked once. A second reconcile then writes nothing.
+func TestASleepingGatewayTakesTheRevisionHistoryLimitInOneWrite(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	sets := client.AppsV1().StatefulSets("test-agents")
+	desired := BuildGatewayStatefulSet("my-agent", testOwner, true, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
+
+	existing, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	ten := int32(10)
+	existing.Spec.RevisionHistoryLimit = &ten
+	existing.OwnerReferences = nil
+	existing, err = sets.Update(ctx, existing, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	template, annotation := existing.Spec.Template.DeepCopy(), existing.Annotations[annStatefulSetTemplate]
+	r.anchors = true
+
+	client.ClearActions()
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
+	adopted, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, countActions(client.Actions(), "update", "statefulsets"), "the limit and the owner are one write")
+	require.NotNil(t, adopted.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *adopted.Spec.RevisionHistoryLimit)
+	assert.Equal(t, template, &adopted.Spec.Template)
+	assert.Equal(t, int32(0), *adopted.Spec.Replicas)
+	assert.Equal(t, annotation, adopted.Annotations[annStatefulSetTemplate])
+	require.Len(t, adopted.OwnerReferences, 1)
+
+	client.ClearActions()
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), false))
+	assert.Zero(t, countActions(client.Actions(), "update", "statefulsets"), "the adopted limit needs no second write")
+}
+
+// TEST_SCENARIO: a spec write raises an awake gateway's generation ahead of its observed one, which readiness reads as a gateway not current, so an awake gateway is not written for the limit: it takes it when it next sleeps.
+func TestAnAwakeGatewayIsNotWrittenForTheRevisionHistoryLimit(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	sets := client.AppsV1().StatefulSets("test-agents")
+	desired := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
+
+	existing, err := sets.Get(ctx, desired.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	ten := int32(10)
+	existing.Spec.RevisionHistoryLimit = &ten
+	_, err = sets.Update(ctx, existing, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	client.ClearActions()
+	require.NoError(t, r.applyStatefulSet(ctx, desired.DeepCopy(), true))
+	assert.Zero(t, countActions(client.Actions(), "update", "statefulsets"))
+	awake := getStatefulSet(t, r, desired.Name)
+	assert.Equal(t, int32(10), *awake.Spec.RevisionHistoryLimit)
 }

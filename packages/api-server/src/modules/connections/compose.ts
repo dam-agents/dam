@@ -1,6 +1,9 @@
 import type { Db } from "db";
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+  createModelDiscovery,
+  damKeyName,
+  type ApiKeysService,
   type Connection,
   type ConnectionsService,
   type HarnessCatalog,
@@ -8,13 +11,19 @@ import {
 } from "api-server-api";
 import { createXactLock } from "../../core/xact-lock.js";
 import { connectionEnv } from "./domain/connection-env.js";
+import { damKeyPortFor, type DamKeyLedger } from "./domain/dam-connection.js";
+import type { AgentKeyIssuer } from "../api-keys/index.js";
+import { derivedCredentialsOf } from "./domain/derived-credentials.js";
 import { getLogger } from "../../core/logger.js";
 import { createKbShareResolver } from "../kb-shares/index.js";
 import {
   createConnectionsRepository,
+  listDerivedKeys,
   listConnectionsByTemplate,
+  listOwnersWithChildConnections,
 } from "./infrastructure/connections-repository.js";
 import { readConnectionTemplateIds } from "./infrastructure/connection-template-ids.js";
+import { outboundFetch } from "./infrastructure/outbound-fetch.js";
 import { createProviderBalanceSource } from "./infrastructure/provider-balance-source.js";
 import {
   createOAuthEngine,
@@ -30,10 +39,21 @@ import { createS3CredentialProbe } from "./infrastructure/s3-credential-probe.js
 import { createAcceptingS3CredentialProbe } from "./infrastructure/accepting-s3-credential-probe.js";
 import type { S3CredentialProbe } from "./domain/s3-credential-probe.js";
 import { createProviderKeyProbe } from "./infrastructure/provider-key-probe.js";
+import { createMcpToolLister } from "./infrastructure/mcp-tool-lister.js";
 import { createAcceptingProviderKeyProbe } from "./infrastructure/accepting-provider-key-probe.js";
 import type { ProviderKeyProbe } from "./domain/provider-key-probe.js";
 import { createCredentialProbe } from "./infrastructure/credential-probe.js";
-import { createConnectionTemplateRegistry } from "./domain/connection-template.js";
+import {
+  createConnectionTemplateRegistry,
+  type ConnectionTemplateRegistry,
+} from "./domain/connection-template.js";
+import {
+  heldToolAccess,
+  toolAccessFor,
+  type LimitingConnection,
+  type McpToolLister,
+  type ToolAccessLimit,
+} from "./domain/tool-access.js";
 import { buildCatalog, type OperatorCredentials } from "./domain/catalog.js";
 import {
   createConnectionsService,
@@ -50,6 +70,10 @@ import {
   type FanOutPort,
 } from "./services/contribution-fanout.js";
 import { createOAuthFlowService } from "./services/oauth-flow.js";
+import {
+  createToolCallLabels as createToolCallLabelsService,
+  type ToolCallLabels,
+} from "./services/tool-call-labels.js";
 import { createSecretRequestsService } from "./services/secret-requests.js";
 import {
   createAgentSecretRequests,
@@ -90,6 +114,7 @@ export interface ConnectionsBootCompose {
   githubAppEngine: GitHubAppEngine;
   s3CredentialProbe: S3CredentialProbe;
   providerKeyProbe: ProviderKeyProbe;
+  mcpToolLister: McpToolLister;
   refreshLoop: OAuthRefreshLoop;
   accountLabelBackfill: AccountLabelBackfill;
   providerModelCatalog: ProviderModelCatalog;
@@ -154,10 +179,15 @@ export function composeConnectionsAtBoot(
     githubAppEngine,
     s3CredentialProbe,
     providerKeyProbe,
+    mcpToolLister: createMcpToolLister(),
     refreshLoop,
     accountLabelBackfill,
     providerModelCatalog: createProviderModelCatalog({
       secretStore: opts.secretStore,
+      discover: createModelDiscovery({
+        log: (m) => getLogger().info(m),
+        fetchImpl: outboundFetch,
+      }),
       shipped: loadShippedHarnessFacts({
         log: (m) => getLogger().warn(m),
       }),
@@ -174,6 +204,30 @@ export function createConnectionGrantsCleanupHook(
 
 export function listConnectionGrantAgentIds(db: Db): Promise<string[]> {
   return createConnectionsRepository(db).listDistinctGrantAgentIds();
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one pass of the conversion of connections made from a GitHub account into grants of the account, for every owner who still has one. An owner whose conversion fails is logged and tried again on the next pass; the others are still converted. It answers how many grants it wrote. */
+export async function convertGitHubChildConnections(opts: {
+  db: Db;
+  serviceFor: (ownerId: string) => ManagedProviderConnections;
+  log: (message: string) => void;
+}): Promise<number> {
+  let grants = 0;
+  for (const ownerId of await listOwnersWithChildConnections(opts.db)()) {
+    try {
+      const done = await opts.serviceFor(ownerId).convertChildConnections();
+      grants += done.grants;
+      if (done.removed > 0 || done.unconvertible > 0)
+        opts.log(
+          `github child conversion: ${done.grants} grant(s), ${done.removed} connection(s) removed, ${done.dropped} dropped for an agent that held several, ${done.unconvertible} left with no stated reach`,
+        );
+    } catch (err) {
+      opts.log(
+        `github child conversion failed for one owner: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return grants;
 }
 
 export async function listManagedConnectionOwners(db: Db): Promise<string[]> {
@@ -279,6 +333,45 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
+export function createToolAccessConnections(
+  db: Db,
+  templates: Pick<ConnectionTemplateRegistry, "get">,
+): {
+  forAgent(agentId: string): Promise<{
+    limiting(request: {
+      host: string;
+      connectionId: string | null;
+    }): ToolAccessLimit | null;
+    held(): LimitingConnection | null;
+    granted(connectionId: string): boolean;
+  }>;
+} {
+  const repo = createConnectionsRepository(db);
+  const templateOf = (templateId: string) => templates.get(templateId);
+  return {
+    async forAgent(agentId) {
+      const granted = await repo.listGrantedConnections(agentId);
+      return {
+        limiting: (request) => toolAccessFor(granted, templateOf, request),
+        held: () => heldToolAccess(granted, templateOf),
+        granted: (connectionId) =>
+          granted.some((grant) => grant.connection.id === connectionId),
+      };
+    },
+  };
+}
+
+export function createToolCallLabels(deps: {
+  db: Db;
+  secretStore: SecretStore;
+}): ToolCallLabels {
+  return createToolCallLabelsService({
+    repo: createConnectionsRepository(deps.db),
+    secretStore: deps.secretStore,
+  });
+}
+
 export function createConnectionNames(db: Db): {
   namesOf(ownerSub: string): Promise<ReadonlyMap<string, string>>;
 } {
@@ -308,7 +401,7 @@ export function composeConnectionsForOwner(opts: {
   brandName: string;
   maxSharedKbConnections?: number;
   damKey: DamKeyPort;
-  damConnectionOffered: () => Promise<boolean>;
+  mcpToolLister: McpToolLister;
   curveBenderDeploymentKey: string | null;
   harnesses: Pick<HarnessCatalog, "default" | "harnesses">;
   providerModelCatalog: ProviderModelCatalog;
@@ -317,14 +410,21 @@ export function composeConnectionsForOwner(opts: {
     harness: string;
   } | null>;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
+  connectionChildren?: (agentId: string) => Promise<string[]>;
+  parentOf: (agentId: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
+  const derivedKeys = listDerivedKeys(opts.db);
   const connectionLock = createXactLock(opts.db);
 
   const port: FanOutPort = {
     async setConnectionGrants(agentId, connectionIds): Promise<void> {
       await opts.agentsRepo.patchSpec(agentId, {
         grantedConnectionIds: connectionIds,
+        derivedCredentials: derivedCredentialsOf(
+          connectionIds,
+          await derivedKeys(agentId),
+        ),
       });
     },
     async syncEgressHosts(input): Promise<void> {
@@ -347,6 +447,7 @@ export function composeConnectionsForOwner(opts: {
     ownerId: opts.ownerId,
     callbackUrl: opts.oauthCallbackUrl,
     connectionLock,
+    mcpToolLister: opts.mcpToolLister,
   });
 
   return createConnectionsService({
@@ -354,6 +455,10 @@ export function composeConnectionsForOwner(opts: {
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),
+    ...(opts.connectionChildren
+      ? { connectionChildren: opts.connectionChildren }
+      : {}),
+    parentOf: opts.parentOf,
     templates: opts.templates,
     repo,
     secretStore: opts.secretStore,
@@ -368,7 +473,7 @@ export function composeConnectionsForOwner(opts: {
     oauthCallbackUrl: opts.oauthCallbackUrl,
     brandName: opts.brandName,
     damKey: opts.damKey,
-    damConnectionOffered: opts.damConnectionOffered,
+    mcpToolLister: opts.mcpToolLister,
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
     resolveKbShare: createKbShareResolver(opts.db),
@@ -390,7 +495,11 @@ export function composeSecretRequestsForOwner(opts: {
   templates: ReturnType<typeof createConnectionTemplateRegistry>;
   connections: Pick<
     ConnectionsService,
-    "createFromTemplate" | "update" | "getConnection" | "updateAgentConnections"
+    | "createFromTemplate"
+    | "update"
+    | "getConnection"
+    | "updateAgentConnections"
+    | "setGrantScope"
   >;
   agentName: (agentId: string) => Promise<string | null>;
 }): SecretRequestsService {
@@ -424,3 +533,40 @@ export function composeAgentSecretRequests(opts: {
     repo: createConnectionsRepository(opts.db),
   });
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's key port for one owner: the owner's own key it is minted with, and the keys it issues for that owner's Agents as the derived credentials of their scoped grants, each named after its Agent. Both are the owner's API keys, so the owner sees and can revoke them. */
+export function damKeyPortOf(
+  apiKeys: {
+    createService: (perRequest: {
+      ownerSub: string;
+      surface: string;
+    }) => ApiKeysService;
+    activeKeyIds: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+    keyLedger: (ownerSub: string) => DamKeyLedger;
+    agentKeys: AgentKeyIssuer;
+  },
+  ownerSub: string,
+  brandName: string,
+): DamKeyPort {
+  return damKeyPortFor(
+    apiKeys.createService({ ownerSub, surface: "platform" }),
+    { activeKeyIds: apiKeys.activeKeyIds, ledger: apiKeys.keyLedger(ownerSub) },
+    brandName,
+    {
+      issue: async (agentId) => {
+        const issued = await apiKeys.agentKeys.issue({
+          ownerSub,
+          agentId,
+          name: `${damKeyName(brandName)} · ${agentId}`,
+        });
+        return issued.ok ? issued.value : null;
+      },
+    },
+  );
+}
+
+export {
+  listAgentIdsWithDerivedCredentials,
+  listConnectionsDerivedForAgent,
+  listGitHubParentsGrantedTo,
+} from "./infrastructure/connections-repository.js";

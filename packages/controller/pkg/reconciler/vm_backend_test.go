@@ -44,11 +44,18 @@ type fakeNode struct {
 	version     uint64
 	waits       int
 	statusFails bool
-	release     vmrunner.RunnerRelease
-	// UNIT_BOUNDARY_DESCRIPTION: every release the controller named over the machine API, in order. A named release becomes the reported target, as the loader reports it once it reads the name.
-	named  []string
-	onName func()
-	usage  vmrunner.RunnerUsage
+	// UNIT_BOUNDARY_DESCRIPTION: the machine list answers a 500, as a runner whose API cannot answer that read does, and answers again once it is set back.
+	listFails bool
+	// UNIT_BOUNDARY_DESCRIPTION: one machine's status read answers a 500 while the rest answer, as a runner whose read of that machine failed does.
+	statusFailIDs map[string]bool
+	// UNIT_BOUNDARY_DESCRIPTION: a short status read answers 200 headers with a body it never finishes sending, as a runner whose connection dropped mid-answer does.
+	statusTruncated bool
+	release         vmrunner.RunnerRelease
+	// UNIT_BOUNDARY_DESCRIPTION: every release the controller named over the machine API, in order, with the digests of its manifest that it named with it. A named release becomes the reported target, as the loader reports it once it reads the name.
+	named   []string
+	digests [][]string
+	onName  func()
+	usage   vmrunner.RunnerUsage
 	// UNIT_BOUNDARY_DESCRIPTION: what the fake runner answers to a read of its image cache: reachable unless a test says otherwise, and the refusal it reports when it is not.
 	imageCache vmrunner.RunnerImageCache
 	// UNIT_BOUNDARY_DESCRIPTION: the image-cache read answers a 500, as a runner that cannot be asked about its cache does, which is not the same as a runner that says its cache is unreachable.
@@ -57,8 +64,6 @@ type fakeNode struct {
 	// UNIT_BOUNDARY_DESCRIPTION: what the controller this test builds asked the runner, so a test can hold a reconcile or a memory pass to the reads it costs: one status read per machine is work a usage read that lists every machine already answers.
 	statusReads int
 	usageReads  int
-	// UNIT_BOUNDARY_DESCRIPTION: answers the usage read a runner release older than the per-machine memory figures did, which lists each machine without them and without the mark that says they are there.
-	legacyUsage bool
 	// UNIT_BOUNDARY_DESCRIPTION: a status read holds the runner's lock nowhere while it runs, so a test can hold one answer back and let a reconcile record the runner's next answer meanwhile.
 	onGet func(id string)
 	// UNIT_BOUNDARY_DESCRIPTION: the usage read answers from the machines it listed before the test was told, so a test can hold the answer back and let a reconcile record the runner's next answer meanwhile.
@@ -106,6 +111,7 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			var named vmrunner.RunnerReleaseName
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&named))
 			n.named = append(n.named, named.Release)
+			n.digests = append(n.digests, named.Digests)
 			if n.release.Target != named.Release && n.release.Running != named.Release {
 				n.release.Target = named.Release
 			}
@@ -132,7 +138,7 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			}
 			usage := n.usage
 			usage.Machines = n.usageMachines()
-			usage.MachineFigures = !n.legacyUsage
+			usage.MachineFigures = true
 			if hook := n.usageHook; hook != nil {
 				n.mu.Unlock()
 				hook()
@@ -160,6 +166,10 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			return
 		}
 		if r.URL.Path == "/machines" {
+			if n.listFails {
+				http.Error(w, "the read failed", http.StatusInternalServerError)
+				return
+			}
 			ids := []string{}
 			for id := range n.specs {
 				ids = append(ids, id)
@@ -218,8 +228,12 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			require.NoError(t, json.NewEncoder(w).Encode(st))
 		case http.MethodGet:
 			// UNIT_BOUNDARY_DESCRIPTION: every short status read fails while the runner is handing off, and answers once it recovers; the watch's own long poll is untouched.
-			if n.statusFails && !r.URL.Query().Has("wait") {
+			if (n.statusFails || n.statusFailIDs[id]) && !r.URL.Query().Has("wait") {
 				http.Error(w, "the read failed", http.StatusInternalServerError)
+				return
+			}
+			if n.statusTruncated && !r.URL.Query().Has("wait") {
+				w.Header().Set("Content-Length", "64")
 				return
 			}
 			if !r.URL.Query().Has("wait") {
@@ -256,18 +270,29 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 	return n, srv
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the machines a usage read lists, built from the statuses the runner holds as its own read builds them from what it recorded, without their memory figures when the runner is older than them.
+// UNIT_BOUNDARY_DESCRIPTION: the machines a usage read lists, built from the statuses the runner holds as its own read builds them from what it recorded.
 func (n *fakeNode) usageMachines() []vmrunner.MachineUsage {
 	out := []vmrunner.MachineUsage{}
 	for id, st := range n.statuses {
-		m := vmrunner.MachineUsage{ID: id, State: st.State, UsedMiB: st.UsedMiB, DiskGiB: st.DiskGiB}
-		if !n.legacyUsage {
-			m.CPUs, m.MemoryMiB, m.Warming = st.CPUs, st.MemoryMiB, st.Warming
-		}
-		out = append(out, m)
+		out = append(out, vmrunner.MachineUsage{
+			ID:        id,
+			State:     st.State,
+			CPUs:      st.CPUs,
+			MemoryMiB: st.MemoryMiB,
+			UsedMiB:   st.UsedMiB,
+			Warming:   st.Warming,
+			DiskGiB:   st.DiskGiB,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+func (r *AgentReconciler) watchingMachine(name string) bool {
+	r.machineWatchMu.Lock()
+	defer r.machineWatchMu.Unlock()
+	_, ok := r.machineWatches[name]
+	return ok
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether a machine the fake runner holds is one a boot replaces rather than one asking for new room.
@@ -316,6 +341,34 @@ func (n *fakeNode) failStatusReads(failing bool) {
 	n.statusFails = failing
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the machine list read fails while the runner cannot answer it, and answers again once it is set back.
+func (n *fakeNode) failMachineList(failing bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.listFails = failing
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every short status read answers headers and then stops mid-body, until it is set back.
+func (n *fakeNode) truncateStatusReads(truncating bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.statusTruncated = truncating
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one machine's short status read fails while the rest answer, until it is set back.
+func (n *fakeNode) failStatusOf(id string, failing bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !failing {
+		delete(n.statusFailIDs, id)
+		return
+	}
+	if n.statusFailIDs == nil {
+		n.statusFailIDs = map[string]bool{}
+	}
+	n.statusFailIDs[id] = true
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: every ensure the controller sent, as the runner received it.
 func (n *fakeNode) ensures() []vmrunner.MachineSpec {
 	n.mu.Lock()
@@ -329,11 +382,6 @@ func (n *fakeNode) set(id string, st vmrunner.MachineStatus) {
 	n.version++
 	st.Version = n.version
 	n.statuses[id] = st
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: makes the node an older runner that already holds the machine and reports no disk size, so the disk is sized from the Agent's spec.
-func (n *fakeNode) holdsOnAnOlderRelease(id string) {
-	n.set(id, vmrunner.MachineStatus{State: vmrunner.StateStopped})
 }
 
 func (n *fakeNode) current(id string) uint64 {
@@ -405,20 +453,6 @@ func runnerTLSSecret() *corev1.Secret {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the reason on the agent's PodReady condition, as an operator reads it.
-func podReadyReason(t *testing.T, r *AgentReconciler) string {
-	t.Helper()
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	reason := ""
-	for _, c := range conds {
-		if m, ok := c.(map[string]interface{}); ok && m["type"] == apiv1.ConditionAgentPodReady {
-			reason, _ = m["reason"].(string)
-		}
-	}
-	return reason
-}
 func readyRunnerDeployment() *appsv1.Deployment {
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -426,7 +460,7 @@ func readyRunnerDeployment() *appsv1.Deployment {
 			Namespace: "test-agents",
 			Labels:    map[string]string{"app.kubernetes.io/component": vmRunnerComponent, envoyOwnerLabel: testOwner},
 		},
-		Status: appsv1.DeploymentStatus{ReadyReplicas: 1, AvailableReplicas: 1},
+		Status: appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1},
 	}
 }
 

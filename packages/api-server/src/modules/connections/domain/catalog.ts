@@ -437,8 +437,7 @@ const MODAL: HeaderConnectionTemplate = {
   name: "Modal",
   category: "app",
   isCustom: false,
-  description:
-    "Modal cloud GPUs for kernel-evaluation workloads (e.g. K-Search).",
+  description: "Modal cloud GPUs for kernel-evaluation workloads.",
   iconSlug: "modal",
   authKind: "header",
   host: MODAL_HOST,
@@ -494,6 +493,12 @@ const GITHUB_CONTRIBUTIONS: readonly Contribution[] = [
   {
     kind: "egress-inject",
     host: "raw.githubusercontent.com",
+    headerName: "Authorization",
+    valueFormat: "Bearer {value}",
+  },
+  {
+    kind: "egress-inject",
+    host: "uploads.github.com",
     headerName: "Authorization",
     valueFormat: "Bearer {value}",
   },
@@ -619,6 +624,23 @@ const SLACK_SCOPES = [
   "users:read.email",
 ];
 
+const SLACK_MCP_HOST = "mcp.slack.com";
+
+const SLACK_READ_TOOLS = [
+  "slack_search_public",
+  "slack_search_public_and_private",
+  "slack_search_channels",
+  "slack_search_users",
+  "slack_search_emojis",
+  "slack_read_channel",
+  "slack_read_thread",
+  "slack_read_canvas",
+  "slack_read_file",
+  "slack_read_user_profile",
+  "slack_list_channel_members",
+  "slack_get_reactions",
+];
+
 function slack(creds?: OAuthClientCredentials): OAuthConnectionTemplate {
   return {
     id: "slack",
@@ -626,7 +648,9 @@ function slack(creds?: OAuthClientCredentials): OAuthConnectionTemplate {
     category: "app",
     isCustom: false,
     description:
-      "Search, read, and post in Slack on your behalf — backed by Slack's MCP server.",
+      "Search and read Slack as you, backed by Slack's MCP server. Read only unless you let it post as you.",
+    toolAccess: { readTools: SLACK_READ_TOOLS },
+    defaultToolMode: "read-only",
     iconSlug: "slack",
     authKind: "oauth",
     setupUrl: "https://api.slack.com/apps",
@@ -638,14 +662,14 @@ function slack(creds?: OAuthClientCredentials): OAuthConnectionTemplate {
     contributions: [
       {
         kind: "egress-inject",
-        host: "mcp.slack.com",
+        host: SLACK_MCP_HOST,
         headerName: "Authorization",
         valueFormat: "Bearer {value}",
       },
       {
         kind: "mcp-entry",
         name: "slack",
-        url: "https://mcp.slack.com/mcp",
+        url: `https://${SLACK_MCP_HOST}/mcp`,
         headers: { Authorization: "Bearer dummy-placeholder" },
       },
     ],
@@ -1033,7 +1057,7 @@ function dam(
     name: brandName,
     category: "app",
     isCustom: false,
-    description: `Drive this install as you, from an Agent: the \`dam\` CLI, already signed in.`,
+    description: `Lets an Agent call this install as itself: the \`dam\` CLI, already signed in.`,
     iconSlug: "key",
     authKind: "header",
     host: target.host,

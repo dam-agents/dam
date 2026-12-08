@@ -1,12 +1,17 @@
 import { TrashCan, WarningAlt } from "@carbon/icons-react";
 import type { ConnectionStatus, ConnectionView } from "api-server-api";
+import { useState } from "react";
 
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { useAgentAccessLines } from "../hooks/use-agent-access-lines.js";
 import type { ConnectionHolder } from "../hooks/use-connection-holders.js";
 import { childCardLabel, REFUSED_ACCESS } from "../lib/github-card.js";
+import type { AccessSummary } from "../lib/grant-tool-access.js";
+import { WritesWithoutAskingMarks } from "./access-summary-label.js";
+import { AgentAccessList, AgentAccessToggle } from "./agent-access-list.js";
 import { ConnectionIcon } from "./connection-icon.js";
 import {
   ConnectionRowActions,
@@ -24,10 +29,18 @@ export interface RowGrantControls {
   blockedReason?: string;
 }
 
+export interface RowToolAccess {
+  summary?: AccessSummary;
+  onEdit?: () => void;
+  editLabel?: string;
+  actsAsItself?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: what is wrong with this Agent's own grant, shown as a warning beside the name: GitHub refused the access the grant asks for. */
+  refused?: string;
+}
+
 export interface RowMaintenanceActions {
   onReauthenticate?: () => void;
   onUpdateCredential?: () => void;
-  onEditScope?: () => void;
   onMoveHost?: () => void;
   onRotateKey?: () => void;
   busy?: boolean;
@@ -58,6 +71,7 @@ interface Props {
   deleting?: boolean;
   maintenance?: RowMaintenanceActions;
   onRemove?: () => void;
+  toolAccess?: RowToolAccess;
 }
 
 export function CatalogConnectionRow({
@@ -72,7 +86,10 @@ export function CatalogConnectionRow({
   deleting = false,
   maintenance,
   onRemove,
+  toolAccess,
 }: Props) {
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const agentAccess = useAgentAccessLines(connection, usedBy);
   const label = childCardLabel(connection);
   const paused = inCard?.paused;
   const refused =
@@ -123,19 +140,39 @@ export function CatalogConnectionRow({
             ) : (
               <StatusBadges connection={connection} />
             )}
+            {toolAccess?.refused && (
+              <WarningMark
+                label={toolAccess.refused}
+                testId={`grant-refused-${connection.id}`}
+              />
+            )}
+            <WritesWithoutAskingMarks
+              connectionId={connection.id}
+              grant={toolAccess?.summary}
+              agentsWriting={agentAccess?.writing ?? 0}
+            />
           </div>
           {!paused && (
             <ConnectionRowActions
               connection={connection}
               grant={grant}
               maintenance={maintenance}
-              chooseAccessAgain={refused}
+              toolAccess={toolAccess}
               usedBy={
-                usedBy && (
-                  <ConnectionUsedBy
+                agentAccess ? (
+                  <AgentAccessToggle
                     connectionId={connection.id}
-                    agents={usedBy}
+                    count={agentAccess.lines.length}
+                    open={agentsOpen}
+                    onToggle={() => setAgentsOpen((was) => !was)}
                   />
+                ) : (
+                  usedBy && (
+                    <ConnectionUsedBy
+                      connectionId={connection.id}
+                      agents={usedBy}
+                    />
+                  )
                 )
               }
             />
@@ -151,7 +188,11 @@ export function CatalogConnectionRow({
           </p>
         ) : (
           <>
-            <ConnectionRowDetail connection={connection} />
+            <ConnectionRowDetail
+              connection={connection}
+              grantAccess={toolAccess?.summary?.text}
+              actsAsItself={toolAccess?.actsAsItself}
+            />
             {note && (
               <p
                 className="mt-0.5 break-words text-xs text-muted-foreground"
@@ -163,6 +204,9 @@ export function CatalogConnectionRow({
           </>
         )}
         {!paused && <RetiredHostNote connection={connection} />}
+        {agentAccess && agentsOpen && (
+          <AgentAccessList connection={connection} lines={agentAccess.lines} />
+        )}
       </div>
       <div className="flex h-8 shrink-0 items-center gap-1">
         <ConnectionRowMenu

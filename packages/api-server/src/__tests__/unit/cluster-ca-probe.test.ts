@@ -25,11 +25,14 @@ describe("probeClusterCa", () => {
     server.close();
   });
 
+  // TEST_SCENARIO: the TLS server of this case listens on this machine's loopback, which the real address check refuses, so the case answers the check itself and reads the handshake; the reported error uses a fixed reason and recognized TLS code rather than raw OpenSSL/TLS message text.
   it("reports a self-signed endpoint as reachable but not trusted", async () => {
-    const result = await probeClusterCa(`127.0.0.1:${port}`);
-    expect(result.reachable).toBe(true);
-    expect(result.trusted).toBe(false);
-    expect(result.error).toBeTruthy();
+    const result = await probeClusterCa(`127.0.0.1:${port}`, async () => null);
+    expect(result).toEqual({
+      reachable: true,
+      trusted: false,
+      error: "TLS handshake failed (DEPTH_ZERO_SELF_SIGNED_CERT)",
+    });
   });
 
   it("reports unreachable for a dead endpoint without throwing", async () => {

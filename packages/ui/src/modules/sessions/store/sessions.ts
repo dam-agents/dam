@@ -28,6 +28,7 @@ import { acpSessionsKeys } from "../api/keys.js";
 import { removeSessionFromCache } from "../api/queries.js";
 import { draftKey, EMPTY_DRAFT, type SessionDraft } from "../lib/draft-key.js";
 import { draftWriter, loadDraftSnapshot } from "../lib/draft-snapshot.js";
+import { sessionCache } from "../lib/session-cache.js";
 import type { SkillCommand } from "../lib/skill-commands.js";
 import type { TerminalLaunch } from "../lib/terminal-launch.js";
 import {
@@ -64,6 +65,7 @@ export interface PendingRewrite {
 export interface SessionError {
   sessionId: string;
   kind: SessionFailureKind;
+  agentCause?: string;
 }
 
 export interface SessionAttribution {
@@ -91,6 +93,7 @@ export interface SessionsSlice {
   harnessForks: boolean;
   sessionSteering: SessionSteering | null;
   rewriting: Rewriting | null;
+  historyReloadRequest: { sessionId: string; seq: number } | null;
   rewritePending: PendingRewrite | null;
   nextSessionPair: Record<string, SessionPair>;
   nextTerminalLaunch: Record<string, TerminalLaunch | null>;
@@ -131,10 +134,10 @@ export interface SessionsSlice {
   setHarnessForks: (forks: boolean) => void;
   setSessionSteering: (steering: SessionSteering | null) => void;
   setRewriting: (rewriting: Rewriting | null) => void;
+  requestHistoryReload: (sessionId: string) => void;
   setRewritePending: (pending: PendingRewrite | null) => void;
   addRunStart: (at: string) => void;
   setNextSessionPair: (agentId: string, pair: SessionPair) => void;
-  clearNextSessionPair: (agentId: string) => void;
   setNextTerminalLaunch: (
     agentId: string,
     launch: TerminalLaunch | null,
@@ -171,20 +174,21 @@ export const createSessionsSlice: StateCreator<
   [],
   SessionsSlice
 > = (set, get) => {
-  const updateDrafts = (
-    recipe: (drafts: Record<string, SessionDraft>) => boolean,
+  const commitDrafts = (
+    changes: ReadonlyArray<readonly [string, SessionDraft | null]>,
   ) => {
     const before = get().drafts;
+    const written = changes.filter(([key, draft]) =>
+      draft === null ? key in before : before[key] !== draft,
+    );
+    if (written.length === 0) return;
     const drafts = { ...before };
-    if (!recipe(drafts)) return;
-    set({ drafts });
-    for (const key of new Set([
-      ...Object.keys(before),
-      ...Object.keys(drafts),
-    ])) {
-      if (before[key] === drafts[key]) continue;
-      draftWriter.write(key, drafts[key] ?? null);
+    for (const [key, draft] of written) {
+      if (draft === null) delete drafts[key];
+      else drafts[key] = draft;
     }
+    set({ drafts });
+    for (const [key, draft] of written) draftWriter.write(key, draft);
   };
 
   const openDraftKey = (): string | null => {
@@ -194,23 +198,23 @@ export const createSessionsSlice: StateCreator<
 
   const dropAgentKeys = (agentId: string, doomed: (key: string) => boolean) => {
     const prefix = `${agentId}:`;
-    updateDrafts((drafts) => {
-      let changed = false;
-      for (const key of Object.keys(drafts)) {
-        if (!key.startsWith(prefix) || !doomed(key)) continue;
-        delete drafts[key];
-        changed = true;
-      }
-      return changed;
-    });
+    const changes: Array<readonly [string, null]> = [];
+    for (const key of Object.keys(get().drafts)) {
+      if (key.startsWith(prefix) && doomed(key)) changes.push([key, null]);
+    }
+    commitDrafts(changes);
   };
 
   const forgetSession = async (agentId: string, sessionId: string) => {
-    if (get().sessionId === sessionId) get().resetChatContext();
+    if (get().sessionId === sessionId) {
+      get().resetChatContext();
+      get().restoreAgentDock();
+    }
     await queryClient.cancelQueries({
       queryKey: acpSessionsKeys.agent(agentId),
     });
     removeSessionFromCache(agentId, sessionId);
+    sessionCache.forget(agentId, sessionId);
     get().clearDraft(draftKey(agentId, sessionId));
     queryClient.invalidateQueries({
       queryKey: acpSessionsKeys.agent(agentId),
@@ -228,6 +232,7 @@ export const createSessionsSlice: StateCreator<
     harnessForks: false,
     sessionSteering: null,
     rewriting: null,
+    historyReloadRequest: null,
     rewritePending: null,
     nextSessionPair: {},
     nextTerminalLaunch: {},
@@ -309,18 +314,17 @@ export const createSessionsSlice: StateCreator<
     setHarnessForks: (forks) => set({ harnessForks: forks }),
     setSessionSteering: (steering) => set({ sessionSteering: steering }),
     setRewriting: (rewriting) => set({ rewriting }),
+    requestHistoryReload: (sessionId) =>
+      set((state) => ({
+        historyReloadRequest: {
+          sessionId,
+          seq: (state.historyReloadRequest?.seq ?? 0) + 1,
+        },
+      })),
     setRewritePending: (pending) => set({ rewritePending: pending }),
     setNextSessionPair: (agentId, pair) =>
       set((state) => ({
         nextSessionPair: { ...state.nextSessionPair, [agentId]: pair },
-      })),
-    clearNextSessionPair: (agentId) =>
-      set((state) => ({
-        nextSessionPair: Object.fromEntries(
-          Object.entries(state.nextSessionPair).filter(
-            ([id]) => id !== agentId,
-          ),
-        ),
       })),
     setNextTerminalLaunch: (agentId, launch) =>
       set((state) => ({
@@ -331,38 +335,40 @@ export const createSessionsSlice: StateCreator<
         s.runStarts.includes(at) ? s : { runStarts: [...s.runStarts, at] },
       ),
     setSessionError: (e) => set({ sessionError: e }),
-    setDraft: (key, patch) =>
-      updateDrafts((drafts) => {
-        const next = { ...(drafts[key] ?? EMPTY_DRAFT), ...patch };
-        const empty =
-          next.text.length === 0 &&
-          next.attachments.length === 0 &&
-          !next.droppedAttachmentNames?.length &&
-          next.continuesInvocation === undefined;
-        if (empty && !(key in drafts)) return false;
-        if (empty) delete drafts[key];
-        else drafts[key] = next;
-        return true;
-      }),
-    appendNewSessionDraft: (agentId, text) =>
-      updateDrafts((drafts) => {
-        const key = draftKey(agentId, null);
-        const current = drafts[key] ?? EMPTY_DRAFT;
-        drafts[key] = {
-          ...current,
-          text: current.text.length > 0 ? `${current.text}\n\n${text}` : text,
-        };
-        return true;
-      }),
-    continueInNewSessionDraft: (agentId, invocationId) =>
-      updateDrafts((drafts) => {
-        const key = draftKey(agentId, null);
-        drafts[key] = {
-          ...(drafts[key] ?? EMPTY_DRAFT),
-          continuesInvocation: invocationId,
-        };
-        return true;
-      }),
+    setDraft: (key, patch) => {
+      const next = { ...(get().drafts[key] ?? EMPTY_DRAFT), ...patch };
+      const empty =
+        next.text.length === 0 &&
+        next.attachments.length === 0 &&
+        !next.droppedAttachmentNames?.length &&
+        next.continuesInvocation === undefined;
+      commitDrafts([[key, empty ? null : next]]);
+    },
+    appendNewSessionDraft: (agentId, text) => {
+      const key = draftKey(agentId, null);
+      const current = get().drafts[key] ?? EMPTY_DRAFT;
+      commitDrafts([
+        [
+          key,
+          {
+            ...current,
+            text: current.text.length > 0 ? `${current.text}\n\n${text}` : text,
+          },
+        ],
+      ]);
+    },
+    continueInNewSessionDraft: (agentId, invocationId) => {
+      const key = draftKey(agentId, null);
+      commitDrafts([
+        [
+          key,
+          {
+            ...(get().drafts[key] ?? EMPTY_DRAFT),
+            continuesInvocation: invocationId,
+          },
+        ],
+      ]);
+    },
     dropDraftContinuation: (agentId) =>
       get().setDraft(draftKey(agentId, null), {
         continuesInvocation: undefined,
@@ -373,31 +379,25 @@ export const createSessionsSlice: StateCreator<
         attachments: [],
         droppedAttachmentNames: undefined,
       }),
-    clearDraft: (key) =>
-      updateDrafts((drafts) => {
-        if (!(key in drafts)) return false;
-        delete drafts[key];
-        return true;
-      }),
-    migrateDraft: (fromKey, toKey) =>
-      updateDrafts((drafts) => {
-        const moving = drafts[fromKey];
-        if (!moving) return false;
-        delete drafts[fromKey];
-        drafts[toKey] = moving;
-        return true;
-      }),
-    consumeDroppedAttachments: (key) =>
-      updateDrafts((drafts) => {
-        const entry = drafts[key];
-        if (!entry?.droppedAttachmentNames) return false;
-        if (entry.text.length === 0 && entry.attachments.length === 0) {
-          delete drafts[key];
-        } else {
-          drafts[key] = { text: entry.text, attachments: entry.attachments };
-        }
-        return true;
-      }),
+    clearDraft: (key) => commitDrafts([[key, null]]),
+    migrateDraft: (fromKey, toKey) => {
+      if (fromKey === toKey) return;
+      const moving = get().drafts[fromKey];
+      if (!moving) return;
+      commitDrafts([
+        [fromKey, null],
+        [toKey, moving],
+      ]);
+    },
+    consumeDroppedAttachments: (key) => {
+      const entry = get().drafts[key];
+      if (!entry?.droppedAttachmentNames) return;
+      const next =
+        entry.text.length === 0 && entry.attachments.length === 0
+          ? null
+          : { text: entry.text, attachments: entry.attachments };
+      commitDrafts([[key, next]]);
+    },
     pruneDrafts: (agentId, liveSessionIds) => {
       const keep = new Set(liveSessionIds.map((id) => draftKey(agentId, id)));
       keep.add(draftKey(agentId, null));
@@ -434,17 +434,16 @@ export const createSessionsSlice: StateCreator<
         sessionError: null,
         terminalPaused: false,
         dock: null,
-        openFileDirty: false,
-        openArtifactDirty: false,
-        openFileEdit: false,
+        dockDirty: false,
+        dockEdit: false,
         pendingPermissions: [],
         pendingResumeSessionId: null,
         chatRequest: null,
       }),
 
     confirmDockDiscard: async () => {
-      const { openArtifactDirty, openFileDirty, showConfirm } = get();
-      if (!openArtifactDirty && !openFileDirty) return true;
+      const { dockDirty, showConfirm } = get();
+      if (!dockDirty) return true;
       return showConfirm("Your edits are lost.", "Discard unsaved changes?", {
         kind: "destructive",
         confirmLabel: "Discard",
@@ -456,9 +455,9 @@ export const createSessionsSlice: StateCreator<
       const leave = () => {
         get().resetChatContext();
         navigate();
+        get().restoreAgentDock();
       };
-      const { openArtifactDirty, openFileDirty } = get();
-      if (!openArtifactDirty && !openFileDirty) return leave();
+      if (!get().dockDirty) return leave();
       void get()
         .confirmDockDiscard()
         .then((ok) => {

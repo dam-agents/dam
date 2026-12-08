@@ -1,9 +1,11 @@
 import type { StarterKitView } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   exitOnServiceError,
   serviceErrorDescription,
   type ErrorDescription,
 } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
@@ -14,7 +16,26 @@ import type {
   TransportError,
 } from "../domain/errors.js";
 import { findCatalogKit, kitLinkUrl } from "../domain/kit-ref.js";
-import type { KitService } from "../services/kit-service.js";
+
+const REFUSALS = new Set([
+  "BAD_REQUEST",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "BAD_GATEWAY",
+]);
+
+export function refusable<T>(fn: () => Promise<T>) {
+  return trpcCall(fn, (e, code): KitRefusedError | undefined =>
+    code !== undefined && REFUSALS.has(code)
+      ? {
+          kind: "kit-refused",
+          code,
+          reason: e instanceof Error ? e.message : code,
+        }
+      : undefined,
+  );
+}
 
 export function kitErrorDescription(
   error: KitRefusedError | TransportError | AuthRequiredError,
@@ -24,7 +45,9 @@ export function kitErrorDescription(
   return {
     stderr: `error: ${error.reason}\n`,
     exitCode:
-      error.code === "BAD_REQUEST" || error.code === "NOT_FOUND"
+      error.code === "BAD_REQUEST" ||
+      error.code === "NOT_FOUND" ||
+      error.code === "CONFLICT"
         ? EXIT_INVALID_INPUT
         : EXIT_RUNTIME_FAILURE,
   };
@@ -38,15 +61,17 @@ export function kitErrorDescription(
  * exits with an error that names it and points at `dam kit list`.
  */
 export async function resolveKitOrExit(
-  svc: KitService,
+  trpc: TrpcClient,
   ref: string,
   host: string,
 ): Promise<{ kit: StarterKitView; catalogKits: readonly StarterKitView[] }> {
-  const listed = await svc.list();
+  const listed = await trpcCall(() => trpc.starterKits.list.query());
   exitOnServiceError(listed, host);
   const url = kitLinkUrl(ref);
   if (url !== null) {
-    const linked = await svc.inspect(url);
+    const linked = await refusable(() =>
+      trpc.starterKits.inspect.query({ url }),
+    );
     exitOnServiceError(linked, host, (error, h) =>
       error.kind === "kit-refused"
         ? {

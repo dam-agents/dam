@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { parseQualifiedModel, type SessionSteering } from "api-server-api";
 import type { DocumentStoreBackend } from "../../core/document-store.js";
 import type { ArtifactTouch } from "./infrastructure/tool-call-outcome.js";
@@ -94,6 +95,11 @@ import {
   type LeaseRouter,
 } from "./services/lease-router.js";
 import { createDelegationFramesStore } from "./infrastructure/delegation-frames-store.js";
+import { withReplayLog } from "./services/acp-runtime/replay-history.js";
+import {
+  createReplayLogStore,
+  type ReplayLogs,
+} from "./infrastructure/replay-log-store.js";
 import {
   createSubAgentSessionStore,
   type SubAgentSessionStore,
@@ -119,6 +125,7 @@ export interface ComposeAcpOptions {
   ) => void;
   onResultAccepted?: (sessionId: string) => void;
   agentRequests: AgentRequestObserver;
+  permissionWaitMs?: () => number | undefined;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
   onPrompt: () => void;
   beforeFirstPrompt?: (sessionId: string) => Promise<unknown>;
@@ -301,8 +308,11 @@ function historyProviderOf(
   });
 }
 
+const HISTORY_READ_PAGE_BYTES = 2 * 1024 * 1024;
+
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
+  replayLogs: ReplayLogs;
   triggerDriver: TriggerSessionDriver;
   sessionMetadata: SessionMetadataStore;
   backgroundWork: BackgroundWorkRegistry;
@@ -381,6 +391,10 @@ export function composeAcp(opts: ComposeAcpOptions): {
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
+  const replayLogs = createReplayLogStore({
+    dir: join(opts.agentHome, ".platform", "replay"),
+    log: opts.log,
+  });
   const servedSteers = createServedSteers();
   const runtime = createLeaseRouter({
     servedSteers,
@@ -485,6 +499,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
         continuedFrom,
         activeTurns,
         runResults,
+        replayLogs,
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         sessionMcpServers: (ref) => platformMcpEntry.sessionServers(ref),
@@ -546,6 +561,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
           onInvocationTurn: opts.onInvocationTurn,
         }),
         agentRequests: scoped.agentRequests,
+        ...(opts.permissionWaitMs && {
+          permissionTtlMs: opts.permissionWaitMs,
+        }),
         onPrompt: opts.onPrompt,
         ...(opts.beforeFirstPrompt && {
           beforeFirstPrompt: opts.beforeFirstPrompt,
@@ -605,13 +623,22 @@ export function composeAcp(opts: ComposeAcpOptions): {
     ...(opts.sessionRepositories && {
       sessionRepositories: opts.sessionRepositories,
     }),
-    ...(historyProvider ? { historyProvider } : {}),
+    historyProvider: withReplayLog({
+      files: replayLogs,
+      ...(historyProvider && { inner: historyProvider }),
+      pageBytes: HISTORY_READ_PAGE_BYTES,
+      wholeReads: "all",
+      unstored: (sessionId) =>
+        sessionMetadata.get(sessionId)?.unstored === true,
+      onSource: () => {},
+    }),
     ...(terminalSessionPins ? { terminalSessionPins } : {}),
     log: opts.log,
   });
 
   return {
     runtime,
+    replayLogs,
     triggerDriver,
     sessionMetadata,
     backgroundWork,

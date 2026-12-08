@@ -66,24 +66,20 @@ func TestOwnerGatewaySlot_StableAndLowestFree(t *testing.T) {
 func TestOwnerGatewaySlot_NotReusedWhileTheDeletedAgentsServiceMapsIt(t *testing.T) {
 	ctx := context.Background()
 	r, _, _ := servedVMReconciler(t)
-	old, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	old := getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, "0", old.Annotations[annOwnerGatewaySlot])
 	require.Equal(t, ownerGatewayProxyPort(0), old.Spec.Ports[0].TargetPort.IntValue())
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	ownerSecondAgent(t, r, "agent-new", "10.96.42.43", false)
-	require.NoError(t, ownerResetAnnotations(t, r, "agent-new"))
+	updateService(t, r, GatewayName("agent-new"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
 
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("agent-new"), metav1.GetOptions{})
-	require.NoError(t, err)
-	old, err = r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("agent-new"))
+	old = getService(t, r, GatewayName("my-agent"))
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.NotEqual(t, old.Annotations[annOwnerGatewaySlot], svc.Annotations[annOwnerGatewaySlot], "the new agent took the slot the deleted agent's live Service still maps")
 	assert.True(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(1)), "the new agent's listener is on the slot it was given")
 	assert.False(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(0)), "the new agent's listener is not on the deleted agent's port")
@@ -92,38 +88,22 @@ func TestOwnerGatewaySlot_NotReusedWhileTheDeletedAgentsServiceMapsIt(t *testing
 
 // TEST_SCENARIO: a move back interrupted under an older controller left the Service selecting the owner gateway with no slot annotation. Its target ports still map slot 0, so a new agent of the owner must not be given slot 0.
 func TestOwnerGatewaySlot_InterruptedMoveBackStillHoldsItsPort(t *testing.T) {
-	ctx, ns := context.Background(), "test-agents"
+	ctx := context.Background()
 	r, _, _ := servedVMReconciler(t)
-	old, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
-	old.Annotations = map[string]string{}
-	_, err = r.client.CoreV1().Services(ns).Update(ctx, old, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	updateService(t, r, GatewayName("my-agent"), func(s *corev1.Service) { s.Annotations = map[string]string{} })
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(ns).Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	ownerSecondAgent(t, r, "agent-new", "10.96.42.43", false)
-	require.NoError(t, ownerResetAnnotations(t, r, "agent-new"))
+	updateService(t, r, GatewayName("agent-new"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
 
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("agent-new"), metav1.GetOptions{})
-	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("agent-new"))
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.Equal(t, "1", svc.Annotations[annOwnerGatewaySlot], "the Service still mapping slot 0 holds it without an annotation")
 	assert.True(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(1)))
 	assert.False(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(0)), "the new agent's listener is not on the port the interrupted Service maps")
-}
-
-func ownerResetAnnotations(t *testing.T, r *AgentReconciler, agent string) error {
-	t.Helper()
-	ctx, ns := context.Background(), "test-agents"
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName(agent), metav1.GetOptions{})
-	require.NoError(t, err)
-	svc.Annotations = map[string]string{}
-	_, err = r.client.CoreV1().Services(ns).Update(ctx, svc, metav1.UpdateOptions{})
-	return err
 }
 
 func containsListenerOn(t *testing.T, lds, agent string, port int) bool {
@@ -221,8 +201,7 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	require.NotNil(t, probe, "the surge holds only if the new pod turns ready once Envoy has loaded the agents' files")
 	assert.Equal(t, r.config.EnvoyPort, probe.HTTPGet.Port.IntValue())
 
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, name)
 	assert.Contains(t, string(files.Data[ownerGatewayLDSKey]), "agent_egress_my-agent")
 	assert.Contains(t, string(files.Data[machineDNSCorefileKey]), ".:20001 {")
 	assert.Contains(t, string(files.Data[ownerGatewayBootstrap]), "owner_gateway_health")
@@ -242,8 +221,7 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	} {
 		assert.NoError(t, obj())
 	}
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot])
 	assert.Equal(t, "my-agent", svc.Spec.Selector[LabelPair], "the agent still routes to its own gateway pod")
 
@@ -252,6 +230,20 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	rules := policy.Object["spec"].(map[string]interface{})["rules"].([]interface{})
 	require.Len(t, rules, 2)
 	assert.Contains(t, rules[1], "when")
+}
+
+// TEST_SCENARIO: every render of an owner gateway ensures its ServiceAccount, and a render finds it already there on every reconcile after the first, so it reads it rather than sending a create the API server refuses as AlreadyExists.
+func TestOwnerGateway_AnExistingServiceAccountIsNotCreatedAgain(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Gateway.PerOwner = true
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	client := r.client.(*fake.Clientset)
+	client.ClearActions()
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	for _, action := range client.Actions() {
+		assert.False(t, action.Matches("create", "serviceaccounts"), "a create was sent for an existing ServiceAccount")
+	}
 }
 
 // TEST_SCENARIO: the owner gateway lives exactly as long as the owner has a vm Agent: the orphan sweep that finds none left removes it with all its objects.
@@ -265,7 +257,7 @@ func TestOwnerGateway_SweptWithTheOwnersLastVMAgent(t *testing.T) {
 	_, err := r.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(ns).Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	r.ReconcileOrphanMachines(ctx)
 
 	_, err = r.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
@@ -320,8 +312,7 @@ func TestOwnerGateway_CutOverWaitsForTheCurrentListener(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, r.Reconcile(ctx, agent))
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	assert.Empty(t, svc.Annotations[annOwnerGatewayServed], "a stale listener must not take the agent's traffic")
 	assert.Contains(t, asked, "10.42.0.9:20000")
 
@@ -329,8 +320,7 @@ func TestOwnerGateway_CutOverWaitsForTheCurrentListener(t *testing.T) {
 	answer = rev.(string)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.NoError(t, r.Reconcile(ctx, agent))
-	svc, err = r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc = getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "true", svc.Annotations[annOwnerGatewayServed])
 	assert.Equal(t, ownerGatewayComponent, svc.Spec.Selector["app.kubernetes.io/component"], "a later reconcile keeps the agent moved")
 	assert.Equal(t, 20000, svc.Spec.Ports[0].TargetPort.IntValue())
@@ -352,8 +342,7 @@ func servedVMReconciler(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent
 	for range 3 {
 		require.NoError(t, r.Reconcile(context.Background(), agent))
 	}
-	svc, err := r.client.CoreV1().Services("test-agents").Get(context.Background(), GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, "true", svc.Annotations[annOwnerGatewayServed])
 	return r, node, agent
 }
@@ -391,8 +380,7 @@ func TestOwnerGateway_ACredentialChangeSyncsItsPodTwice(t *testing.T) {
 		return pod
 	}
 
-	creds, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	creds := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.Equal(t, creds.Annotations[annOwnerCredentialsHash], ownerPod().Annotations[annGatewayCredentialsRev], "the owner gateway pod carries the hash of the Secret it mounts")
 
 	now := time.Date(2026, 10, 19, 18, 4, 12, 0, time.UTC)
@@ -406,7 +394,7 @@ func TestOwnerGateway_ACredentialChangeSyncsItsPodTwice(t *testing.T) {
 	pod := ownerPod()
 	deleting := metav1.NewTime(now)
 	pod.DeletionTimestamp = &deleting
-	_, err = r.client.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{})
+	_, err := r.client.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{})
 	require.NoError(t, err)
 	r.refreshOwnerGatewayCredentials(ctx, testOwner, "next", []string{"my-agent"}, now.Add(time.Minute))
 	assert.Equal(t, "rotated", ownerPod().Annotations[annGatewayCredentialsRev], "a pod going away is not synced")
@@ -433,8 +421,7 @@ func TestOwnerGateway_ItsFilesAndItsCredentialsAreOneVolume(t *testing.T) {
 			sources = append(sources, volume.VolumeSource)
 		}
 	}
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, name)
 	assert.Contains(t, string(files.Data[ownerGatewayLDSKey]), "tls_inspect_internal_my-agent", "the listener file lives in the Secret")
 
 	// TEST_SCENARIO: every file the render names is a key of that one Secret, so the pod that reads a listener has its credential beside it.
@@ -462,7 +449,7 @@ func TestOwnerGateway_AnOfferMovesOnlyTheVersion(t *testing.T) {
 	offered, err := renderOwnerGateway(agents, cfg, &ownerGatewayRepairPlan{version: ownerGatewayTemplateRev + "-repair-1"})
 	require.NoError(t, err)
 
-	assert.Equal(t, "o1-owner-gateway-repair-1", ownerGatewayLDSVersion(t, offered.LDS), "the files move, so the pod reads them again")
+	assert.Equal(t, ownerGatewayTemplateRev+"-repair-1", ownerGatewayLDSVersion(t, offered.LDS), "the files move, so the pod reads them again")
 	assert.Equal(t, plain.Revisions, offered.Revisions, "the revision a health path answers is what was rendered, not how often it was sent")
 	assert.Equal(t, resourcesOf(t, plain.LDS), resourcesOf(t, offered.LDS), "every listener is the one Envoy already has")
 	assert.Equal(t, resourcesOf(t, plain.CDS), resourcesOf(t, offered.CDS))
@@ -513,15 +500,15 @@ func TestOwnerGatewayRepairPlan_ASettledOwnerOwesNothing(t *testing.T) {
 	r, _, _ := servedVMReconciler(t)
 	held := map[string][]string{"my-agent": {cos}}
 
-	first := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
-	require.True(t, first.newArrival["my-agent"], "the first render that names a key is that agent's first arrival")
+	first := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	require.True(t, first.arrivals, "the first render that names a key is that agent's first arrival")
 	assert.Equal(t, 1, first.arrivedOf("my-agent"))
 	assert.Zero(t, first.generation("my-agent"), "and nothing rebuilds for it yet")
 
-	first.adopt(r.ownerGatewayOffersFor(testOwner), nil)
-	settled := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
+	first.adopt(r.ownerGatewayOffersFor(testOwner))
+	settled := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
 	assert.Equal(t, 1, settled.arrivedOf("my-agent"), "the epoch it arrived at stays")
-	assert.False(t, settled.newArrival["my-agent"], "and the same key set is no second arrival")
+	assert.False(t, settled.arrivals, "and the same key set is no second arrival")
 }
 
 // TEST_SCENARIO: an arrival is the agent's own credential key set moving, so a removal is one: the render projects a chain that no longer names the key, and that chain's provider has to be built again to forget it. The rebuild is one write and then the owner is settled.
@@ -532,10 +519,10 @@ func TestOwnerGatewayRepairPlan_ARemovalIsAnArrivalToo(t *testing.T) {
 	both := map[string][]string{"my-agent": {cos, "platform-conn-two.aws-credentials"}}
 	one := map[string][]string{"my-agent": {cos}}
 
-	start := r.ownerGatewayRepairPlan(testOwner, both, []string{cos, "platform-conn-two.aws-credentials"}, nil, time.Now())
-	start.adopt(set, nil)
-	removed := r.ownerGatewayRepairPlan(testOwner, one, []string{cos}, nil, time.Now())
-	assert.True(t, removed.newArrival["my-agent"], "the key that left moves the agent's own set")
+	start := r.ownerGatewayRepairPlan(testOwner, both, nil, time.Now())
+	start.adopt(set)
+	removed := r.ownerGatewayRepairPlan(testOwner, one, nil, time.Now())
+	assert.True(t, removed.arrivals, "the key that left moves the agent's own set")
 	assert.Equal(t, 2, removed.arrivedOf("my-agent"))
 }
 
@@ -546,12 +533,13 @@ func TestOwnerGatewayRepairPlan_ASharedKeyIsAnArrivalForTheAgentGrantedIt(t *tes
 	set := r.ownerGatewayOffersFor(testOwner)
 	onlyB := map[string][]string{"my-agent": {}, "agent-b": {shared}}
 
-	published := r.ownerGatewayRepairPlan(testOwner, onlyB, []string{shared}, nil, time.Now())
-	published.adopt(set, nil)
+	published := r.ownerGatewayRepairPlan(testOwner, onlyB, nil, time.Now())
+	published.adopt(set)
 	both := map[string][]string{"my-agent": {shared}, "agent-b": {shared}}
-	joined := r.ownerGatewayRepairPlan(testOwner, both, []string{shared}, nil, time.Now())
-	assert.True(t, joined.newArrival["my-agent"], "the key is new to this agent even though the Secret already carried it")
-	assert.False(t, joined.newArrival["agent-b"], "and it is nothing to the agent that already named it")
+	joined := r.ownerGatewayRepairPlan(testOwner, both, nil, time.Now())
+	assert.Equal(t, 2, joined.arrivedOf("my-agent"), "the key is new to this agent even though the Secret already carried it")
+	assert.Zero(t, joined.generation("my-agent"))
+	assert.Equal(t, published.arrivedOf("agent-b"), joined.arrivedOf("agent-b"), "and it is nothing to the agent that already named it")
 }
 
 // TEST_SCENARIO: a repair never shares a write with an arrival. The write that publishes a key is the flip whose gap builds the broken provider, so a member that arrived in this plan keeps its debt even when it already answered the revision it is being given.
@@ -561,16 +549,16 @@ func TestOwnerGatewayRepairPlan_AnArrivalIsNeverRepairedInItsOwnWrite(t *testing
 	set := r.ownerGatewayOffersFor(testOwner)
 	held := map[string][]string{"my-agent": {cos}}
 
-	start := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
-	start.adopt(set, nil)
+	start := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	start.adopt(set)
 	// TEST_SCENARIO: the agent answered the revision this render will carry, which is the strongest possible evidence, and it still does not repair: this is the arrival's own write.
 	r.ownerGatewayRevisions.Store("my-agent", "rev-arrival")
 	r.ownerGatewayEpochs.Store("my-agent", 1)
 	r.ownerGatewayAnswered.Store("my-agent", "rev-arrival")
 	held["my-agent"] = []string{cos, "platform-conn-new.aws-credentials"}
 	// TEST_SCENARIO: the fresh receipt for this very revision, and the arrival still wins: a repair never shares the write that publishes the key.
-	arriving := r.ownerGatewayRepairPlan(testOwner, held, []string{cos, "platform-conn-new.aws-credentials"}, map[string]string{"my-agent": "rev-arrival"}, time.Now())
-	require.True(t, arriving.newArrival["my-agent"])
+	arriving := r.ownerGatewayRepairPlan(testOwner, held, map[string]string{"my-agent": "rev-arrival"}, time.Now())
+	require.Equal(t, 2, arriving.arrivedOf("my-agent"))
 	assert.Zero(t, arriving.generation("my-agent"), "the arrival's own write carries no rebuild")
 }
 
@@ -581,25 +569,25 @@ func TestOwnerGatewayRepairPlan_ARegrantIsNotRepairedOnTheOldAnswer(t *testing.T
 	set := r.ownerGatewayOffersFor(testOwner)
 	settled := map[string][]string{"my-agent": {cos, other}}
 
-	start := r.ownerGatewayRepairPlan(testOwner, settled, []string{cos, other}, nil, time.Now())
-	start.adopt(set, nil)
+	start := r.ownerGatewayRepairPlan(testOwner, settled, nil, time.Now())
+	start.adopt(set)
 	r.ownerGatewayRevisions.Store("my-agent", "rev-1")
 	r.ownerGatewayEpochs.Store("my-agent", 1)
 	r.ownerGatewayAnswered.Store("my-agent", "rev-1")
-	repaired := r.ownerGatewayRepairPlan(testOwner, settled, []string{cos, other}, map[string]string{"my-agent": "rev-1"}, time.Now())
+	repaired := r.ownerGatewayRepairPlan(testOwner, settled, map[string]string{"my-agent": "rev-1"}, time.Now())
 	require.Equal(t, 1, repaired.generation("my-agent"), "the agent repaired for its arrival")
 
 	// TEST_SCENARIO: revoke one key, keeping the other, and grant it back: the resources this agent reads are the ones it had before.
 	revoked := map[string][]string{"my-agent": {other}}
-	revoking := r.ownerGatewayRepairPlan(testOwner, revoked, []string{other}, nil, time.Now())
-	require.True(t, revoking.newArrival["my-agent"])
-	revoking.adopt(set, nil)
-	regranting := r.ownerGatewayRepairPlan(testOwner, settled, []string{cos, other}, nil, time.Now())
-	require.True(t, regranting.newArrival["my-agent"], "the regrant is an arrival again")
+	revoking := r.ownerGatewayRepairPlan(testOwner, revoked, nil, time.Now())
+	require.Equal(t, 2, revoking.arrivedOf("my-agent"))
+	revoking.adopt(set)
+	regranting := r.ownerGatewayRepairPlan(testOwner, settled, nil, time.Now())
+	require.Equal(t, 3, regranting.arrivedOf("my-agent"), "the regrant is an arrival again")
 
 	// TEST_SCENARIO: and the answer from before the revocation is still recorded against a revision whose epoch is the old one, so the render after the regrant does not spend it.
 	// TEST_SCENARIO: and a receipt for that same revision, taken fresh this plan, is still old: the stored epoch is the pre-revocation one.
-	after := r.ownerGatewayRepairPlan(testOwner, settled, []string{cos, other}, map[string]string{"my-agent": "rev-1"}, time.Now())
+	after := r.ownerGatewayRepairPlan(testOwner, settled, map[string]string{"my-agent": "rev-1"}, time.Now())
 	assert.Equal(t, 3, after.arrivedOf("my-agent"), "the regrant opened a new epoch")
 	assert.Zero(t, after.generation("my-agent"), "which the pre-revocation answer cannot repair")
 }
@@ -616,16 +604,15 @@ func TestOwnerGatewayRepairPlan_ARepairWaitsOutTheRollout(t *testing.T) {
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	members := map[string]ownerGatewayMember{"my-agent": {agent: granted, slot: 0, secrets: []corev1.Secret{s}}}
-	files, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	require.Contains(t, ownerGatewayCredentialKeys(files), "platform-conn-cos.aws-credentials", "the credential reached the applied Secret")
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
+	require.Contains(t, files.Data, "platform-conn-cos.aws-credentials", "the credential reached the applied Secret")
 
 	// TEST_SCENARIO: one pod, and this plan takes the answer: that receipt is the evidence a repair needs.
 	receipts := r.probeOwnerGatewayForRepair(ctx, testOwner, members, []string{"my-agent"})
 	require.Equal(t, map[string]string{"my-agent": r.ownerGatewayRevisionOf("my-agent")}, receipts, "the sole pod answering its own revision is the receipt")
 	held := map[string][]string{"my-agent": memberCredentialKeys(members["my-agent"], testOwner)}
-	plan := r.ownerGatewayRepairPlan(testOwner, held, ownerGatewayCredentialKeys(files), receipts, time.Now())
-	assert.False(t, plan.newArrival["my-agent"], "the arrival was published by the render above, so this plan takes none")
+	plan := r.ownerGatewayRepairPlan(testOwner, held, receipts, time.Now())
+	assert.False(t, plan.arrivals, "the arrival was published by the render above, so this plan takes none")
 	assert.Equal(t, plan.arrivedOf("my-agent"), plan.generation("my-agent"), "and the receipt this plan took settles the debt it left")
 
 	// TEST_SCENARIO: a second, not terminating pod is the surge, and the same probe now takes nothing at all.
@@ -643,21 +630,22 @@ func TestOwnerGatewayRepairPlan_AnUnpublishedArrivalIsNotRepaired(t *testing.T) 
 	set := r.ownerGatewayOffersFor(testOwner)
 	held := map[string][]string{"my-agent": {cos}}
 
-	start := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
-	start.adopt(set, nil)
+	start := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	start.adopt(set)
 	r.ownerGatewayRevisions.Store("my-agent", "rev-1")
 	r.ownerGatewayEpochs.Store("my-agent", 1)
 	r.ownerGatewayAnswered.Store("my-agent", "rev-1")
-	r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, map[string]string{"my-agent": "rev-1"}, time.Now()).adopt(set, nil)
+	r.ownerGatewayRepairPlan(testOwner, held, map[string]string{"my-agent": "rev-1"}, time.Now()).adopt(set)
 
 	// TEST_SCENARIO: the arrival's write fails, so nothing is adopted; the stored revision and its epoch are still the ones from before the arrival.
 	held["my-agent"] = []string{cos, "platform-conn-new.aws-credentials"}
-	failed := r.ownerGatewayRepairPlan(testOwner, held, []string{cos, "platform-conn-new.aws-credentials"}, map[string]string{"my-agent": "rev-1"}, time.Now())
+	failed := r.ownerGatewayRepairPlan(testOwner, held, map[string]string{"my-agent": "rev-1"}, time.Now())
 	require.Equal(t, 2, failed.arrivedOf("my-agent"), "the arrival takes a new epoch")
-	retry := r.ownerGatewayRepairPlan(testOwner, held, []string{cos, "platform-conn-new.aws-credentials"}, map[string]string{"my-agent": "rev-1"}, time.Now())
+	retry := r.ownerGatewayRepairPlan(testOwner, held, map[string]string{"my-agent": "rev-1"}, time.Now())
 	assert.Equal(t, 1, retry.generation("my-agent"), "the listener still carries the rebuild of the epoch before the arrival")
 	assert.True(t, retry.agents["my-agent"].Repaired < retry.agents["my-agent"].Arrived, "and the answer to the older stored revision does not repair it")
-	assert.True(t, retry.newArrival["my-agent"], "the arrival is re-detected on the retry, which is the safe direction: the failed write recorded nothing")
+	assert.True(t, retry.arrivals, "the arrival is re-detected on the retry, which is the safe direction: the failed write recorded nothing")
+	assert.Equal(t, 2, retry.arrivedOf("my-agent"))
 }
 
 // TEST_SCENARIO: the same through the reconcile loop: a rendering the pod read is offered once more, one Secret update carries it, and every later reconcile with the same rendering and the same answer writes nothing.
@@ -680,8 +668,7 @@ func TestOwnerGateway_ARenderingIsOfferedOnceThroughTheReconcile(t *testing.T) {
 		return n
 	}
 	files := func() string {
-		got, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-		require.NoError(t, err)
+		got := getSecret(t, r, ownerGatewayName("platform", testOwner))
 		return ownerGatewayLDSVersion(t, string(got.Data[ownerGatewayLDSKey]))
 	}
 
@@ -707,12 +694,7 @@ func TestOwnerGateway_HibernateAndWakeLeaveTheOwnGatewayAtZero(t *testing.T) {
 	assert.True(t, ok)
 	assert.True(t, up)
 
-	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	stored.SetAnnotations(agent.Annotations)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	lapseActivity(t, r, agent)
 	checker := NewIdleChecker(r.client, r.dynamic, r.config).WithMachineHalt(r.HaltMachine)
 	checker.idleProbe = func(context.Context, string) (bool, bool) { return true, true }
 	checker.check(ctx)
@@ -722,8 +704,7 @@ func TestOwnerGateway_HibernateAndWakeLeaveTheOwnGatewayAtZero(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.False(t, node.spec("my-agent").Running, "a lapsed idle timeout with the agent recorded down keeps the machine stopped")
 	assert.Equal(t, apiv1.ReasonHibernated, readyCondition(t, r, "my-agent").Reason)
-	files, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.Contains(t, string(files.Data[ownerGatewayLDSKey]), "agent_egress_my-agent", "a hibernated agent keeps its listener")
 
 	agent.Annotations[annLastActivity] = time.Now().UTC().Format(time.RFC3339)
@@ -737,12 +718,8 @@ func TestOwnerGateway_HibernateAndWakeLeaveTheOwnGatewayAtZero(t *testing.T) {
 
 func lapseActivity(t *testing.T, r *AgentReconciler, agent *apiv1.Agent) {
 	t.Helper()
-	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), agent.Name, metav1.GetOptions{})
-	require.NoError(t, err)
-	stored.SetAnnotations(agent.Annotations)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(context.Background(), stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	agent.Annotations[annLastActivity] = rfc3339Ago(2 * time.Hour)
+	setAgentActivity(t, r, agent.Name, 2*time.Hour)
 }
 
 // TEST_SCENARIO: QA on dev: a turn runs a long command with its chat closed, so nothing bumps the activity stamp, and five minutes later the agent's own reconcile recorded it down on its Service and stopped the machine without asking agent-runtime. Only the idle checker may take a served agent down: its reconciles keep the machine running while the runtime answers busy, and once the runtime answers idle the sweep hibernates it as before.
@@ -897,6 +874,55 @@ func TestOwnerGateway_ACrashLoopingPodIsEachAgentsGatewayFailure(t *testing.T) {
 	assert.NotEmpty(t, reason)
 }
 
+// TEST_SCENARIO: the owner gateway keeps no old ReplicaSets. A template change is the only thing that makes one, so the default history would hold ten of every template an owner's gateway ever had, and nothing reads them back.
+func TestOwnerGateway_KeepsNoOldReplicaSets(t *testing.T) {
+	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)
+	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *dep.Spec.RevisionHistoryLimit)
+}
+
+// TEST_SCENARIO: an owner gateway written before the controller rendered the limit keeps the API server's default of ten, and the pass that reaches it may be the one that ends a roll. It takes the field and clears the settled roll in the same write: the pod template and the hash the roll compares stay as they were, so no pod restarts and no owner waits for a place.
+func TestOwnerGateway_AnOlderGatewayTakesTheRevisionHistoryLimitWithoutARoll(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupReconciler(t, agentCR())
+	r.config.VM = config.VMConfig{Gateway: config.VMGateway{PerOwner: true}}
+	name := ownerGatewayName("platform", "owner-a")
+	deps := r.client.AppsV1().Deployments(r.config.Namespace)
+
+	// TEST_SCENARIO: the stored gateway is the one an older release wrote: the API server's default history, the hash of its own template and strategy, and the marker of a roll that has just finished.
+	old := buildOwnerGatewayDeployment("owner-a", r.config, nil)
+	ten := int32(10)
+	old.Spec.RevisionHistoryLimit = &ten
+	old.Annotations = map[string]string{
+		annStatefulSetTemplate: templateHash(old.Spec.Template, old.Spec.Strategy),
+		annRunnerRolledAt:      time.Now().UTC().Format(time.RFC3339),
+	}
+	stored, err := deps.Create(ctx, old, metav1.CreateOptions{})
+	require.NoError(t, err)
+	stored.Status = appsv1.DeploymentStatus{ObservedGeneration: stored.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1}
+	stored, err = deps.UpdateStatus(ctx, stored, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	cs := r.client.(*fake.Clientset)
+	cs.ClearActions()
+
+	require.NoError(t, r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment("owner-a", r.config, nil)))
+
+	after, err := deps.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, after.Spec.RevisionHistoryLimit)
+	assert.Zero(t, *after.Spec.RevisionHistoryLimit)
+	assert.Equal(t, stored.Spec.Template, after.Spec.Template)
+	assert.Equal(t, stored.Annotations[annStatefulSetTemplate], after.Annotations[annStatefulSetTemplate])
+	assert.NotContains(t, after.Annotations, annRunnerRolledAt, "the settled roll is cleared")
+	writes := 0
+	for _, a := range cs.Actions() {
+		if a.GetVerb() == "update" && a.GetResource().Resource == "deployments" {
+			writes++
+		}
+	}
+	assert.Equal(t, 1, writes, "the limit and the settled roll land in one write")
+}
+
 // TEST_SCENARIO: Envoy exits at once on SIGTERM, so a roll would cut every stream the old pod holds. The old pod sleeps before it is signalled, inside its grace, so streams shorter than the sleep finish on it while the new pod takes new connections.
 func TestOwnerGateway_OldPodServesItsStreamsBeforeItStops(t *testing.T) {
 	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)
@@ -964,7 +990,7 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	assert.Equal(t, 10000, svc.Spec.Ports[0].TargetPort.IntValue())
 	_, err = r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "an owner gateway no agent is left on is removed with its copy of the credentials")
-	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner)+"-credentials", metav1.GetOptions{})
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
 }
 
@@ -978,14 +1004,12 @@ func TestOwnerGateway_RefusedOwnerMovesItsAgentsBack(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	_, err := r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err, "the refused agent's own gateway is rendered again")
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, ownerGatewayComponent, svc.Spec.Selector["app.kubernetes.io/component"], "the agent stays on its owner gateway until its own gateway is ready")
 
 	markGatewayPodReady(t, r, "my-agent")
 	require.NoError(t, r.Reconcile(ctx, agent))
-	svc, err = r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc = getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "my-agent", svc.Spec.Selector[LabelPair])
 	_, err = r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
@@ -1021,17 +1045,15 @@ func TestOwnerGateway_ARefusedOwnerIsReevaluatedWhenItsServiceAddressChanges(t *
 		_, err := r.ensureOwnerGateway(ctx, testOwner)
 		require.NoError(t, err)
 	}
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 
 	// TEST_SCENARIO: three bytes short of the wide render, which the six bytes agent-b's shorter address frees.
 	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 3
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	require.False(t, r.ownerGatewayOn(testOwner), "both agents together are past the budget")
 
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("agent-b"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("agent-b"))
 	require.NoError(t, r.client.CoreV1().Services(ns).Delete(ctx, svc.Name, metav1.DeleteOptions{}))
 	svc.ResourceVersion, svc.Spec.ClusterIP = "", "10.9.4.3"
 	_, err = r.client.CoreV1().Services(ns).Create(ctx, svc, metav1.CreateOptions{})
@@ -1043,7 +1065,7 @@ func TestOwnerGateway_ARefusedOwnerIsReevaluatedWhenItsServiceAddressChanges(t *
 
 // TEST_SCENARIO: the fingerprint cannot see everything a wide render is made of, such as repair state a migration pruned or reset, so it is not trusted forever: after the re-check interval the wide render is tried again even though nothing it sees changed, and a still-too-large owner is refused again rather than un-refused.
 func TestOwnerGateway_ARefusedOwnerIsReevaluatedAfterTheInterval(t *testing.T) {
-	ctx, ns := context.Background(), "test-agents"
+	ctx := context.Background()
 	r, _, _ := servedVMReconciler(t)
 	// TEST_SCENARIO: agent-b has not moved onto the owner gateway yet, which is what lets a refusal discard it and keep the served agent.
 	ownerSecondAgent(t, r, "agent-b", "10.255.255.254", false)
@@ -1056,10 +1078,9 @@ func TestOwnerGateway_ARefusedOwnerIsReevaluatedAfterTheInterval(t *testing.T) {
 		_, err := r.ensureOwnerGateway(ctx, testOwner)
 		require.NoError(t, err)
 	}
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	require.False(t, r.ownerGatewayOn(testOwner), "the wide render is past the budget")
 	wide := r.ownerGatewayWideRenders.Load()
@@ -1083,7 +1104,7 @@ func TestOwnerGateway_ARefusedOwnerIsReevaluatedAfterTheInterval(t *testing.T) {
 
 // TEST_SCENARIO: the refusal is held against what the owner's agents render, not against the owner for good: an agent that pushed the configuration past one Secret leaves, the wide render fits again, and the owner gateway serves it once more.
 func TestOwnerGateway_AnOwnerThatFitsAgainIsNoLongerRefused(t *testing.T) {
-	ctx, ns := context.Background(), "test-agents"
+	ctx := context.Background()
 	r, _, _ := servedVMReconciler(t)
 	// TEST_SCENARIO: agent-b has not moved onto the owner gateway yet, which is what lets a refusal discard it and keep the served agent.
 	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", false)
@@ -1093,8 +1114,7 @@ func TestOwnerGateway_AnOwnerThatFitsAgainIsNoLongerRefused(t *testing.T) {
 	r.ownerGatewayBudget = 0
 	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	require.Contains(t, files.Data, "platform-conn-two.aws-credentials", "both agents render to begin with")
 
 	r.ownerGatewayBudget = secretSize(files) - 512
@@ -1102,7 +1122,7 @@ func TestOwnerGateway_AnOwnerThatFitsAgainIsNoLongerRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, r.ownerGatewayOn(testOwner), "both agents together are past one Secret")
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(ns).Delete(ctx, "agent-b", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "agent-b")
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	assert.True(t, r.ownerGatewayOn(testOwner), "the agents that are left fit, so the owner is rendered wide and no longer refused")
@@ -1128,19 +1148,41 @@ func markGatewayPodReady(t *testing.T, r *AgentReconciler, agent string) {
 	require.NoError(t, err, "a gateway pod starts only once its leaf is issued")
 }
 
+func moveBackGatewayService(t *testing.T, r *AgentReconciler, agent, owner string) {
+	t.Helper()
+	ctx, ns := context.Background(), "test-agents"
+	gw := GatewayName(agent)
+	if _, err := r.client.AppsV1().StatefulSets(ns).Get(ctx, gw, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		_, err = r.client.AppsV1().StatefulSets(ns).Create(ctx, &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: gw, Namespace: ns},
+			Status:     appsv1.StatefulSetStatus{UpdateRevision: "rev-1"},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	if _, err := r.client.CoreV1().Pods(ns).Get(ctx, gw+"-0", metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		_, err = r.client.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: gw + "-0", Namespace: ns, Labels: map[string]string{"controller-revision-hash": "rev-1"}},
+			Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	was := r.config.VM.Gateway.PerOwner
+	r.config.VM.Gateway.PerOwner = false
+	defer func() { r.config.VM.Gateway.PerOwner = was }()
+	_, err := r.reconcileGatewayService(ctx, BuildGatewayService(agent, r.config, metav1.OwnerReference{}), owner)
+	require.NoError(t, err)
+}
+
 // TEST_SCENARIO: an agent moving back to its own gateway keeps its slot, which belongs to the Service for the Service's lifetime, and gives up only the mark that puts it on the owner gateway.
 func TestOwnerGateway_MoveBackKeepsTheSlot(t *testing.T) {
-	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := servedVMReconciler(t)
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot])
 	require.Equal(t, ownerGatewayComponent, svc.Spec.Selector["app.kubernetes.io/component"])
 
-	require.NoError(t, r.clearOwnerGatewayMark(ctx, BuildGatewayService("my-agent", r.config, metav1.OwnerReference{}), testOwner))
+	moveBackGatewayService(t, r, "my-agent", testOwner)
 
-	svc, err = r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc = getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "my-agent", svc.Spec.Selector[LabelPair], "back on its own gateway")
 	assert.Equal(t, r.config.EnvoyPort, svc.Spec.Ports[0].TargetPort.IntValue())
 	assert.Empty(t, svc.Annotations[annOwnerGatewayServed])
@@ -1152,63 +1194,55 @@ func TestOwnerGateway_MoveBackKeepsTheSlot(t *testing.T) {
 func TestOwnerGatewaySlot_HeldUntilTheServiceIsGone(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := servedVMReconciler(t)
-	require.NoError(t, r.clearOwnerGatewayMark(ctx, BuildGatewayService("my-agent", r.config, metav1.OwnerReference{}), testOwner))
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(ns).Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	moveBackGatewayService(t, r, "my-agent", testOwner)
+	deleteAgent(t, r, "my-agent")
 	ownerSecondAgent(t, r, "agent-new", "10.96.42.43", false)
-	require.NoError(t, ownerResetAnnotations(t, r, "agent-new"))
+	updateService(t, r, GatewayName("agent-new"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
 
 	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("agent-new"), metav1.GetOptions{})
-	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("agent-new"))
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.Equal(t, "1", svc.Annotations[annOwnerGatewaySlot], "the moved-back Service of the deleted agent still holds slot 0")
 	assert.True(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(1)))
 	assert.False(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(0)), "the new agent's listener is not on the port that Service could still forward to")
 
 	require.NoError(t, r.client.CoreV1().Services(ns).Delete(ctx, GatewayName("my-agent"), metav1.DeleteOptions{}))
 	ownerSecondAgent(t, r, "agent-three", "10.96.42.44", false)
-	require.NoError(t, ownerResetAnnotations(t, r, "agent-three"))
+	updateService(t, r, GatewayName("agent-three"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	third, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("agent-three"), metav1.GetOptions{})
-	require.NoError(t, err)
+	third := getService(t, r, GatewayName("agent-three"))
 	assert.Equal(t, "0", third.Annotations[annOwnerGatewaySlot], "the slot is free once the Service that held it is gone")
 }
 
 // TEST_SCENARIO: a Service an older controller put on its owner gateway carries a slot and the mark that it is served, but not the owner. Its first reconcile after the upgrade, with its own gateway already ready, moves it back before any owner render sees it, and that render skips it from then on because the mark is gone. Unless the move back records the owner, the slot is invisible to allocation once its agent is deleted. The retained sibling holds slot 1, so the new agent must land on slot 2.
 func TestOwnerGateway_LegacyMoveBackRecordsTheOwnerAndSlot(t *testing.T) {
-	ctx, ns := context.Background(), "test-agents"
+	ctx := context.Background()
 	r, _, agent := servedVMReconciler(t)
 	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", true)
 	r.config.VM.Gateway.PerOwner = false
 	require.NoError(t, r.Reconcile(ctx, agent))
-	legacy, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
-	legacy.Annotations = map[string]string{annOwnerGatewaySlot: "0", annOwnerGatewayServed: "true"}
-	_, err = r.client.CoreV1().Services(ns).Update(ctx, legacy, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	updateService(t, r, GatewayName("my-agent"), func(legacy *corev1.Service) {
+		legacy.Annotations = map[string]string{annOwnerGatewaySlot: "0", annOwnerGatewayServed: "true"}
+	})
 
 	markGatewayPodReady(t, r, "my-agent")
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, "my-agent", svc.Spec.Selector[LabelPair], "back on its own gateway")
 	assert.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot], "the slot it held")
 	assert.Equal(t, testOwner, svc.Annotations[annOwnerGatewayOwner], "recorded by the move back, not by a render that skips it from now on")
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(ns).Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	ownerSecondAgent(t, r, "agent-new", "10.96.42.44", false)
-	require.NoError(t, ownerResetAnnotations(t, r, "agent-new"))
+	updateService(t, r, GatewayName("agent-new"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
 	r.config.VM.Gateway.PerOwner = true
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	fresh, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("agent-new"), metav1.GetOptions{})
-	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	fresh := getService(t, r, GatewayName("agent-new"))
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.NotEqual(t, "0", fresh.Annotations[annOwnerGatewaySlot], "the moved-back Service of the deleted agent still holds slot 0")
 	assert.True(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(2)))
 	assert.False(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(0)), "the new agent's listener is not on the port that Service could still forward to")
@@ -1216,34 +1250,30 @@ func TestOwnerGateway_LegacyMoveBackRecordsTheOwnerAndSlot(t *testing.T) {
 
 // TEST_SCENARIO: a move back interrupted under an older controller left the Service selecting the owner gateway on the port of slot 0 with no annotations at all. The ordinary sync replaces that selector, so the port is the only record of the slot: it must be written down with the owner before the selector changes, or a new agent of the owner takes slot 0.
 func TestOwnerGateway_InterruptedMoveBackRecordsTheOwnerAndSlot(t *testing.T) {
-	ctx, ns := context.Background(), "test-agents"
+	ctx := context.Background()
 	r, _, agent := servedVMReconciler(t)
 	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", true)
-	require.NoError(t, ownerResetAnnotations(t, r, "my-agent"))
-	svc, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	updateService(t, r, GatewayName("my-agent"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
+	svc := getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, ownerGatewayComponent, svc.Spec.Selector["app.kubernetes.io/component"])
 	require.Equal(t, ownerGatewayProxyPort(0), svc.Spec.Ports[0].TargetPort.IntValue())
 
 	r.config.VM.Gateway.PerOwner = false
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	svc, err = r.client.CoreV1().Services(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc = getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, "my-agent", svc.Spec.Selector[LabelPair], "the ordinary sync replaced the selector it held")
 	assert.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot], "the slot its port mapped")
 	assert.Equal(t, testOwner, svc.Annotations[annOwnerGatewayOwner], "and the owner the selector named")
 
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(ns).Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 	ownerSecondAgent(t, r, "agent-new", "10.96.42.44", false)
-	require.NoError(t, ownerResetAnnotations(t, r, "agent-new"))
+	updateService(t, r, GatewayName("agent-new"), func(svc *corev1.Service) { svc.Annotations = map[string]string{} })
 	r.config.VM.Gateway.PerOwner = true
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	fresh, err := r.client.CoreV1().Services(ns).Get(ctx, GatewayName("agent-new"), metav1.GetOptions{})
-	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	fresh := getService(t, r, GatewayName("agent-new"))
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.NotEqual(t, "0", fresh.Annotations[annOwnerGatewaySlot], "the Service of the deleted agent still maps slot 0")
 	assert.True(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(2)))
 	assert.False(t, containsListenerOn(t, string(files.Data[ownerGatewayLDSKey]), "agent-new", ownerGatewayProxyPort(0)), "the new agent's listener is not on the port that Service still maps")
@@ -1397,79 +1427,20 @@ func TestOwnerGatewaySweep_ARefusedOwnerIsNotRolled(t *testing.T) {
 func TestOwnerGatewaySweep_AnUnsyncedCacheIsNotAnEmptyOwner(t *testing.T) {
 	ctx := context.Background()
 	r, _, _ := servedVMReconciler(t)
-	before, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	before := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	require.Contains(t, string(before.Data[ownerGatewayLDSKey]), "agent_egress_my-agent")
 
 	r.WithAgentCache(cache.NewGenericLister(cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}), AgentsGVR.GroupResource()))
 	r.WithAgentCacheSynced(func() bool { return false })
 	r.rollOwnerGateways(ctx)
 
-	after, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	after := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	assert.Equal(t, before.Data, after.Data, "a sweep that has not read the owner's agents writes nothing")
 	assert.NotEmpty(t, resourcesOf(t, string(after.Data[ownerGatewayLDSKey])), "the serving listener is still in its files")
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "true", svc.Annotations[annOwnerGatewayServed], "and the agent's Service still selects the gateway it serves from")
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	assert.ErrorIs(t, err, errAgentCacheUnsynced, "a render on an unread cache is refused, never written")
-}
-
-// TEST_SCENARIO: the layout before one volume mounted the files in a ConfigMap at /etc/envoy and the credentials in a Secret at /etc/envoy/credentials. A pod of that layout kept serving through the upgrade reads the objects the controller keeps for it, so those objects must name the root that pod mounts: a file naming the new root fails the provider on a credential that worked before the upgrade. The whole listener, not one path, has to match.
-func TestOwnerGateway_AnUpgradedOwnerKeepsServingFromTheRootsItsPodMounts(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	ownerPod := ownerGatewayPod("10.42.0.9")
-	ownerPod.Spec.Volumes = []corev1.Volume{
-		{Name: envoyBootstrapVolume, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: ownerGatewayName("platform", testOwner)}}}},
-		{Name: "credentials", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: ownerGatewayName("platform", testOwner) + "-credentials"}}},
-	}
-	_, err := r.client.CoreV1().Pods("test-agents").Update(ctx, ownerPod, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Spec.Template.Spec.Volumes = ownerPod.Spec.Volumes
-	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
-
-	s := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
-	s.Namespace = "test-agents"
-	_, err = r.client.CoreV1().Secrets("test-agents").Create(ctx, &s, metav1.CreateOptions{})
-	require.NoError(t, err)
-	live, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	granted, err := FromCacheObject[apiv1.Agent](live)
-	require.NoError(t, err)
-	granted.Spec.GrantedConnectionIDs = []string{"cos"}
-	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(granted)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, &unstructured.Unstructured{Object: raw}, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-
-	legacy, err := r.client.CoreV1().ConfigMaps("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	credentials, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner)+"-credentials", metav1.GetOptions{})
-	require.NoError(t, err)
-	key := "platform-conn-cos.aws-credentials"
-	assert.Contains(t, credentials.Data, key, "the credentials stay in the Secret that layout mounts")
-	assert.NotContains(t, legacy.Data, key, "and out of the ConfigMap, which holds files only")
-
-	lds := legacy.Data[ownerGatewayLDSKey]
-	assert.Contains(t, lds, envoyCredentialsRoot+"/"+key, "the listener names the credential under the root that pod mounts")
-	assert.NotContains(t, lds, ownerGatewayCredentialRoot+"/"+key, "and never the one-volume root, which that pod does not have")
-	cds := legacy.Data[ownerGatewayCDSKey]
-	assert.NotContains(t, cds, ownerGatewayCredentialRoot, "no upstream CA of that layout names the one-volume root either")
-	assert.NotContains(t, cds, ownerGatewayCredentialRoot+"/"+key, "nor does an upstream CA of that layout read a credential the one-volume layout projects")
-	resources := resourcesOf(t, lds)
-	require.NotEmpty(t, resources)
-	for _, res := range resources {
-		raw, err := yaml.Marshal(res)
-		require.NoError(t, err)
-		assert.NotContains(t, string(raw), ownerGatewayCredentialRoot+"/"+key, "no listener of that layout reads the credential from the flat root it does not mount: %s", res["name"])
-	}
 }
 
 // TEST_SCENARIO: an owner whose last state could not be read is not an owner with no state. Treating the failed read as a baseline makes every key the pod already has look like an arrival, which rebuilds every listener; the render waits for a successful read instead, and a Secret that is genuinely absent is the only baseline.
@@ -1503,9 +1474,9 @@ func TestOwnerGatewayRepairPlan_TheNoteIsTheLiveStateNotItsHistory(t *testing.T)
 	r, _, _ := servedVMReconciler(t)
 	set := r.ownerGatewayOffersFor(testOwner)
 
-	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {cos}}, []string{cos}, nil, time.Now()).adopt(set, nil)
-	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {other}}, []string{other}, nil, time.Now()).adopt(set, nil)
-	last := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {other}}, []string{other}, nil, time.Now())
+	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {cos}}, nil, time.Now()).adopt(set)
+	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {other}}, nil, time.Now()).adopt(set)
+	last := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {other}}, nil, time.Now())
 	assert.NotContains(t, last.regenerated(), cos, "the retired credential is not written back")
 	assert.Contains(t, last.regenerated(), "my-agent", "the member that still names one is")
 }
@@ -1515,7 +1486,7 @@ func TestRenderOwnerGateway_AnEpochMovesOnlyItsOwnAgentsRevision(t *testing.T) {
 	agents := ownerTestAgents()
 	plain, err := renderOwnerGateway(agents, bootstrapTestCfg, nil)
 	require.NoError(t, err)
-	arrived, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{arrived: map[string]int{"agent-a": 1}})
+	arrived, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{agents: map[string]*ownerGatewayRepair{"agent-a": {Arrived: 1}}})
 	require.NoError(t, err)
 	assert.NotEqual(t, plain.Revisions["agent-a"], arrived.Revisions["agent-a"], "the agent whose key set moved answers a revision of this epoch")
 	assert.Equal(t, plain.Revisions["agent-b"], arrived.Revisions["agent-b"], "and its sibling answers the one it always did")
@@ -1537,9 +1508,9 @@ func TestRenderOwnerGateway_AnEpochMovesOnlyItsOwnAgentsRevision(t *testing.T) {
 // TEST_SCENARIO: the epoch belongs to the health answer only. A repair moves the internal listener's generation and the health revision stays where it was, so a repair does not re-arm the offer that decided it and the owner settles.
 func TestRenderOwnerGateway_ARepairLeavesTheHealthRevisionAlone(t *testing.T) {
 	agents := ownerTestAgents()
-	before, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{arrived: map[string]int{"agent-a": 1}, generations: map[string]int{"agent-a": 0}})
+	before, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{agents: map[string]*ownerGatewayRepair{"agent-a": {Arrived: 1, Repaired: 0}}})
 	require.NoError(t, err)
-	after, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{arrived: map[string]int{"agent-a": 1}, generations: map[string]int{"agent-a": 1}})
+	after, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{agents: map[string]*ownerGatewayRepair{"agent-a": {Arrived: 1, Repaired: 1}}})
 	require.NoError(t, err)
 	assert.Equal(t, before.Revisions["agent-a"], after.Revisions["agent-a"], "the answer a repair is gated on survives the repair")
 	assert.NotEqual(t, before.LDS, after.LDS, "and the internal listener it rebuilds does not")
@@ -1559,10 +1530,10 @@ func TestOwnerGatewayRepairPlan_AnUnchangedRestartResumesTheStateItLeft(t *testi
 	r := &AgentReconciler{config: cfg, client: fake.NewSimpleClientset(existing)}
 	r.seedOwnerGatewayOffers(ctx, testOwner)
 	held := map[string][]string{"my-agent": {key}}
-	plan := r.ownerGatewayRepairPlan(testOwner, held, []string{key}, nil, time.Now())
+	plan := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
 	assert.Equal(t, 1, plan.arrivedOf("my-agent"), "the epoch it arrived at is the one the Secret records")
 	assert.Equal(t, 1, plan.generation("my-agent"), "and so is the rebuild it was given")
-	assert.False(t, plan.newArrival["my-agent"], "so the restart sees no arrival")
+	assert.False(t, plan.arrivals, "so the restart sees no arrival")
 	assert.Empty(t, r.ownerGatewayOwesRepair(testOwner, held, []string{"my-agent"}), "and owes nothing")
 }
 
@@ -1582,10 +1553,10 @@ func TestOwnerGatewayRepairPlan_ARestartKeepsAPendingRepair(t *testing.T) {
 	held := map[string][]string{"my-agent": {old, fresh}}
 	assert.Equal(t, []string{"my-agent"}, r.ownerGatewayOwesRepair(testOwner, held, []string{"my-agent"}), "the restarted controller still owes the repair")
 
-	plan := r.ownerGatewayRepairPlan(testOwner, held, []string{old, fresh}, nil, time.Now())
+	plan := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
 	assert.Equal(t, 2, plan.arrivedOf("my-agent"), "at the epoch the arrival opened")
 	assert.Equal(t, 1, plan.generation("my-agent"), "and the listener still carries the rebuild of the epoch before it")
-	assert.False(t, plan.newArrival["my-agent"], "the key set is the one the Secret records, so this render is no new arrival")
+	assert.False(t, plan.arrivals, "the key set is the one the Secret records, so this render is no new arrival")
 }
 
 // TEST_SCENARIO: an owner whose applied Secret carries no credential file is an owner with an empty baseline, not an owner that has never published. Its next key is a real arrival, so the agent granted it is rebuilt after the write that published it. Reading the empty set as "no Secret" is what made the first grant to an owner with no Connections unrecoverable.
@@ -1593,13 +1564,11 @@ func TestOwnerGatewayRepairPlan_TheFirstKeyOnAnEmptyOwnerIsAnArrival(t *testing.
 	cos := "platform-conn-cos.aws-credentials"
 	r, _, _ := servedVMReconciler(t)
 	set := r.ownerGatewayOffersFor(testOwner)
-	empty := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ownerGatewayName("platform", testOwner), Namespace: "test-agents"}}
-	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {}}, nil, nil, time.Now()).adopt(set, empty)
-	require.Empty(t, set.published, "an applied Secret with no credentials is an empty published set")
-	require.NotNil(t, set.files, "and a Secret that exists")
+	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {}}, nil, time.Now()).adopt(set)
 
-	first := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {cos}}, []string{cos}, nil, time.Now())
-	assert.True(t, first.newArrival["my-agent"], "so the first key it ever gets is an arrival")
+	first := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {cos}}, nil, time.Now())
+	assert.True(t, first.arrivals, "so the first key it ever gets is an arrival")
+	assert.Equal(t, 1, first.arrivedOf("my-agent"))
 	assert.Zero(t, first.generation("my-agent"), "whose own write repairs nothing")
 }
 
@@ -1609,101 +1578,14 @@ func TestOwnerGatewayRepairPlan_RevokingEveryKeyThenGrantingOneIsAnArrival(t *te
 	r, _, _ := servedVMReconciler(t)
 	set := r.ownerGatewayOffersFor(testOwner)
 	held := map[string][]string{"my-agent": {cos}}
-	r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, map[string]string{"my-agent": "rev-1"}, time.Now()).adopt(set, nil)
+	r.ownerGatewayRepairPlan(testOwner, held, map[string]string{"my-agent": "rev-1"}, time.Now()).adopt(set)
 
-	empty := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ownerGatewayName("platform", testOwner), Namespace: "test-agents"}}
-	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {}}, nil, nil, time.Now()).adopt(set, empty)
-	require.Empty(t, set.published, "every key was revoked")
+	r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {}}, nil, time.Now()).adopt(set)
 
-	returned := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
-	assert.True(t, returned.newArrival["my-agent"], "so the return is a new arrival, not a settled baseline")
+	returned := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	assert.True(t, returned.arrivals, "so the return is a new arrival, not a settled baseline")
 	assert.Equal(t, 2, returned.arrivedOf("my-agent"))
-}
-
-// TEST_SCENARIO: the two objects of the previous layout are removed only when nothing of that layout is left, and a delete that failed must not be reported as done: a transient API error would leave a Secret of retired signing credentials on the cluster until the controller restarted. The failure reaches the caller, and a later render tries again.
-func TestOwnerGateway_ALegacyCleanupFailureIsRetried(t *testing.T) {
-	ctx := context.Background()
-	cfg := bootstrapTestCfg
-	name := ownerGatewayName(cfg.ReleaseName, testOwner)
-	r := &AgentReconciler{config: cfg, client: fake.NewSimpleClientset(&corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name + "-credentials", Namespace: cfg.Namespace},
-		Data:       map[string][]byte{"platform-conn-cos.aws-credentials": []byte("dummy")},
-	})}
-	client := r.client.(*fake.Clientset)
-	failed := false
-	client.PrependReactor("delete", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
-		if failed {
-			return false, nil, nil
-		}
-		failed = true
-		return true, nil, k8serrors.NewServiceUnavailable("one transient failure")
-	})
-	gone := &ownerRender{}
-	require.Error(t, r.settleLegacyOwnerGatewayFiles(ctx, name, gone, nil, nil), "the failure reaches the caller")
-
-	require.NoError(t, r.settleLegacyOwnerGatewayFiles(ctx, name, gone, nil, nil), "and the next render tries again")
-	_, err := client.CoreV1().Secrets(cfg.Namespace).Get(ctx, name+"-credentials", metav1.GetOptions{})
-	assert.True(t, k8serrors.IsNotFound(err), "this time it is gone")
-}
-
-// TEST_SCENARIO: a legacy layout's answer keeps readiness, because that pod really is serving its layout's current configuration, but it never authorises a repair: the two layouts are separate publications, and the canonical Secret is no receipt for the other. The revision comes from the layout the controller actually applied, not from a value a test put in the map.
-func TestOwnerGateway_ALegacyAnswerIsReadyButNeverARepair(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	s := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
-	s.Namespace = "test-agents"
-	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, &s, metav1.CreateOptions{})
-	require.NoError(t, err)
-	grantConnectionToAgent(t, r, "cos")
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-	ownerPod := ownerGatewayPod("10.42.0.9")
-	ownerPod.Spec.Volumes = legacyOwnerGatewayVolumes()
-	_, err = r.client.CoreV1().Pods("test-agents").Update(ctx, ownerPod, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Spec.Template.Spec.Volumes = legacyOwnerGatewayVolumes()
-	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-
-	// TEST_SCENARIO: applying the old layout registers what it answers, and a pod of that layout answers exactly that: the registration is what a retained pod's readiness depends on, so it is read from the render rather than put in the map by the test.
-	servingRevision := r.ownerGatewayLegacyRevisionOf("my-agent")
-	require.NotEmpty(t, servingRevision, "the applied legacy layout records the revision its pods will answer")
-	canonical, _ := r.ownerGatewayRevisions.Load("my-agent")
-	require.NotEqual(t, canonical, servingRevision, "the two layouts answer different revisions for the same agent")
-	r.ownerProbeClient = answeringGateway(servingRevision)
-
-	ok, msg := r.ownerListenerCurrent(ctx, "my-agent", "10.42.0.9", r.config.EnvoyPort)
-	assert.True(t, ok, "a pod serving its own layout's current revision is not stale: %s", msg)
-	assert.Empty(t, r.ownerGatewayAnswerOf("my-agent"), "but that answer is never kept as repair evidence")
-	assert.Empty(t, r.probeOwnerGatewayForRepair(ctx, testOwner, map[string]ownerGatewayMember{}, nil), "and it is no receipt either")
-
-	// TEST_SCENARIO: once the layout is gone its revision is forgotten, so an agent it used to serve is not held ready by an answer nothing publishes.
-	require.NoError(t, r.deleteLegacyOwnerGatewayFiles(ctx, ownerGatewayName("platform", testOwner)))
-	require.NoError(t, r.settleLegacyOwnerGatewayFiles(ctx, ownerGatewayName("platform", testOwner), &ownerRender{}, nil, []string{"my-agent"}))
-	assert.Empty(t, r.ownerGatewayLegacyRevisionOf("my-agent"), "the retired layout's revision does not outlive it")
-}
-
-// TEST_SCENARIO: the two objects the layout before one volume mounts, which is what makes a pod of that layout distinguishable from a current one.
-func legacyOwnerGatewayVolumes() []corev1.Volume {
-	name := ownerGatewayName("platform", testOwner)
-	return []corev1.Volume{
-		{Name: envoyBootstrapVolume, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: name}}}},
-		{Name: "credentials", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name + "-credentials"}}},
-	}
-}
-
-// TEST_SCENARIO: an owner gateway that answers one fixed revision on every listener, which is how a test poses as a pod of one layout.
-func answeringGateway(answer string) *http.Client {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(answer))
-	}))
-	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
-	}}}
+	assert.Zero(t, returned.generation("my-agent"))
 }
 
 // TEST_SCENARIO: the repair state lives in an annotation, so a write that changes only that annotation must still reach the cluster: skipping it would adopt in memory a state the Secret never carried, and a restart would read the older one.
@@ -1732,8 +1614,8 @@ func TestOwnerGatewayRepairPlan_AReceiptMustBeForTheArrivalsOwnEpoch(t *testing.
 	set := r.ownerGatewayOffersFor(testOwner)
 	held := map[string][]string{"my-agent": {cos}}
 
-	start := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
-	start.adopt(set, nil)
+	start := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	start.adopt(set)
 	// TEST_SCENARIO: the revision the pod answered was rendered at epoch 0, before this arrival; the agent's own key set then moved to epoch 1 and that write was applied, so no new arrival is detected. Only the epoch recorded beside the revision stands between this answer and the debt.
 	r.ownerGatewayRevisions.Store("my-agent", "rev-old-epoch")
 	r.ownerGatewayEpochs.Store("my-agent", 0)
@@ -1742,8 +1624,8 @@ func TestOwnerGatewayRepairPlan_AReceiptMustBeForTheArrivalsOwnEpoch(t *testing.
 	set.agents["my-agent"].Arrived = 1
 	set.mu.Unlock()
 
-	plan := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, map[string]string{"my-agent": "rev-old-epoch"}, time.Now())
-	require.False(t, plan.newArrival["my-agent"], "the key set has not moved, so this is no arrival")
+	plan := r.ownerGatewayRepairPlan(testOwner, held, map[string]string{"my-agent": "rev-old-epoch"}, time.Now())
+	require.False(t, plan.arrivals, "the key set has not moved, so this is no arrival")
 	require.Equal(t, "rev-old-epoch", r.ownerGatewayRevisionOf("my-agent"), "and the pod did answer the revision in memory")
 	assert.Zero(t, plan.generation("my-agent"), "but that revision was not rendered at this arrival, so the debt stays")
 	assert.True(t, plan.agents["my-agent"].Repaired < plan.agents["my-agent"].Arrived)
@@ -1778,16 +1660,16 @@ func TestOwnerGateway_APartialRefusalForgetsTheDiscardedMember(t *testing.T) {
 		"agent-b":  {"platform-conn-two.aws-credentials"},
 	}
 	set := r.ownerGatewayOffersFor(testOwner)
-	all := r.ownerGatewayRepairPlan(testOwner, held, []string{"platform-conn-cos.aws-credentials", "platform-conn-two.aws-credentials"}, nil, time.Now())
-	all.adopt(set, nil)
+	all := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	all.adopt(set)
 	require.Contains(t, all.agents, "agent-b")
 
 	// TEST_SCENARIO: the next render serves only one of them, so the other's files are discarded and its state goes with them.
 	served := memberKeys(held, []string{"my-agent"})
-	refused := r.ownerGatewayRepairPlan(testOwner, served, []string{"platform-conn-cos.aws-credentials"}, nil, time.Now())
+	refused := r.ownerGatewayRepairPlan(testOwner, served, nil, time.Now())
 	assert.NotContains(t, refused.agents, "agent-b", "an agent whose files were discarded holds no state in the render that discarded them")
 	assert.Empty(t, refused.arrivedOf("agent-b"))
-	assert.False(t, refused.newArrival["agent-b"])
+	assert.False(t, refused.arrivals)
 }
 
 // TEST_SCENARIO: a key set that moves and comes back is only a change if the agent's own set is what is compared. Two agents share one owner Secret; the owner-wide union of keys is unchanged when a key moves between them, so an implementation that hashed that union would rebuild neither, and both listeners would stay built on the pathname that moved.
@@ -1795,15 +1677,15 @@ func TestOwnerGatewayRepairPlan_AKeyMovingBetweenAgentsIsAnArrivalForBoth(t *tes
 	shared, other := "platform-conn-shared.aws-credentials", "platform-conn-other.aws-credentials"
 	r, _, _ := servedVMReconciler(t)
 	set := r.ownerGatewayOffersFor(testOwner)
-	union := []string{shared, other}
 	before := map[string][]string{"my-agent": {shared}, "agent-b": {other}}
-	r.ownerGatewayRepairPlan(testOwner, before, union, nil, time.Now()).adopt(set, nil)
+	initial := r.ownerGatewayRepairPlan(testOwner, before, nil, time.Now())
+	initial.adopt(set)
 
 	// TEST_SCENARIO: the same two keys are published, so the owner's own key union does not move, and each agent's set does.
 	after := map[string][]string{"my-agent": {other}, "agent-b": {shared}}
-	moved := r.ownerGatewayRepairPlan(testOwner, after, union, nil, time.Now())
-	assert.True(t, moved.newArrival["my-agent"], "the agent lost one key and gained another")
-	assert.True(t, moved.newArrival["agent-b"], "and so did its sibling, even though the Secret's key set is the same")
+	moved := r.ownerGatewayRepairPlan(testOwner, after, nil, time.Now())
+	assert.Greater(t, moved.arrivedOf("my-agent"), initial.arrivedOf("my-agent"), "the agent lost one key and gained another")
+	assert.Greater(t, moved.arrivedOf("agent-b"), initial.arrivedOf("agent-b"), "and so did its sibling, even though the Secret's key set is the same")
 	assert.NotEqual(t, moved.arrivedOf("my-agent"), moved.arrivedOf("agent-b"), "each arrival takes its own epoch")
 }
 
@@ -1815,8 +1697,8 @@ func TestOwnerGateway_OnlyOwingAgentsAreProbed(t *testing.T) {
 	owing := "platform-conn-two.aws-credentials"
 	set := r.ownerGatewayOffersFor(testOwner)
 	held := map[string][]string{"my-agent": {settled}, "agent-b": {owing}}
-	start := r.ownerGatewayRepairPlan(testOwner, held, []string{settled, owing}, nil, time.Now())
-	start.adopt(set, nil)
+	start := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	start.adopt(set)
 	// TEST_SCENARIO: each agent is at a different epoch, and only agent-b's is unpaid.
 	set.mu.Lock()
 	set.agents["my-agent"] = &ownerGatewayRepair{Arrived: 1, Repaired: 1, Keys: ownerGatewayKeyDigest([]string{settled})}
@@ -1848,9 +1730,9 @@ func TestOwnerGateway_AStatePrunesTheMembersItNoLongerServes(t *testing.T) {
 	set := r.ownerGatewayOffersFor(testOwner)
 	cos := "platform-conn-cos.aws-credentials"
 	both := map[string][]string{"my-agent": {cos}, "agent-b": {cos}}
-	r.ownerGatewayRepairPlan(testOwner, both, []string{cos}, nil, time.Now()).adopt(set, nil)
+	r.ownerGatewayRepairPlan(testOwner, both, nil, time.Now()).adopt(set)
 
-	gone := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {cos}}, []string{cos}, nil, time.Now())
+	gone := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": {cos}}, nil, time.Now())
 	assert.NotContains(t, gone.agents, "agent-b", "a member the owner no longer serves is not carried forward")
 	var state ownerGatewayGenerations
 	require.NoError(t, json.Unmarshal([]byte(gone.regenerated()), &state))
@@ -1903,17 +1785,17 @@ func TestOwnerGateway_AFreshOwnerStartsFromItsBaseline(t *testing.T) {
 	held := map[string][]string{"my-agent": {key}}
 
 	// TEST_SCENARIO: a Secret with a key and no state is an upgrade, so its agent takes no arrival.
-	baseline := r.ownerGatewayRepairPlan(testOwner, held, []string{key}, nil, time.Now())
-	assert.False(t, baseline.newArrival["my-agent"], "an owner with no recorded state is a baseline, so its existing key is no arrival")
+	baseline := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	assert.False(t, baseline.arrivals, "an owner with no recorded state is a baseline, so its existing key is no arrival")
 	assert.Zero(t, baseline.arrivedOf("my-agent"), "and its epoch stays zero")
 	assert.Zero(t, baseline.generation("my-agent"), "so nothing is rebuilt for it")
 	assert.Empty(t, r.ownerGatewayOwesRepair(testOwner, held, []string{"my-agent"}))
-	baseline.adopt(r.ownerGatewayOffersFor(testOwner), existing)
+	baseline.adopt(r.ownerGatewayOffersFor(testOwner))
 
 	// TEST_SCENARIO: once that baseline is written, a key set that moves is an arrival again.
 	held["my-agent"] = []string{key, second}
-	moved := r.ownerGatewayRepairPlan(testOwner, held, []string{key, second}, nil, time.Now())
-	assert.True(t, moved.newArrival["my-agent"], "a key set that moves after the baseline is an arrival")
+	moved := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
+	assert.True(t, moved.arrivals, "a key set that moves after the baseline is an arrival")
 	assert.Equal(t, 1, moved.arrivedOf("my-agent"))
 }
 
@@ -1922,13 +1804,13 @@ func TestOwnerGateway_TheRepairStateStaysASmallAnnotation(t *testing.T) {
 	cos := "platform-conn-cos.aws-credentials"
 	r, _, _ := servedVMReconciler(t)
 	held := map[string][]string{"my-agent": {cos}}
-	plan := r.ownerGatewayRepairPlan(testOwner, held, []string{cos}, nil, time.Now())
+	plan := r.ownerGatewayRepairPlan(testOwner, held, nil, time.Now())
 
 	var many []string
 	for i := range 3000 {
 		many = append(many, fmt.Sprintf("platform-conn-%04d.aws-credentials", i))
 	}
-	wide := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": many}, many, nil, time.Now())
+	wide := r.ownerGatewayRepairPlan(testOwner, map[string][]string{"my-agent": many}, nil, time.Now())
 
 	assert.Less(t, len(wide.regenerated()), 2048, "3000 credential files must not put their names in the annotation")
 	assert.Less(t, len(wide.regenerated()), len(fmt.Sprintf("%q", many))/100, "the state does not scale with the names it describes")
@@ -1947,8 +1829,7 @@ func TestOwnerGateway_PendingRepairIsNotReady(t *testing.T) {
 	grantConnectionToAgent(t, r, "cos")
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, GatewayName("my-agent"))
 	require.Equal(t, "true", svc.Annotations[annOwnerGatewayServed], "the agent is served by its owner gateway")
 	// TEST_SCENARIO: the arrival that grant made is repaid, and the gateway is ready for the agent.
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
@@ -2013,8 +1894,7 @@ func TestOwnerGateway_ARefusedMemberLeavesNoStateInTheRender(t *testing.T) {
 	r.ownerGatewayBudget = 0
 	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	files, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	require.Contains(t, files.Data, "platform-conn-two.aws-credentials", "both agents are rendered to begin with")
 	var before ownerGatewayGenerations
 	require.NoError(t, json.Unmarshal([]byte(files.Annotations[annOwnerRegenerated]), &before))
@@ -2024,8 +1904,7 @@ func TestOwnerGateway_ARefusedMemberLeavesNoStateInTheRender(t *testing.T) {
 	r.ownerGatewayBudget = secretSize(files) - 512
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
-	files, err = r.client.CoreV1().Secrets("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	files = getSecret(t, r, ownerGatewayName("platform", testOwner))
 	require.NotContains(t, files.Data, "platform-conn-two.aws-credentials", "the refused agent's credential is not written")
 	require.Contains(t, files.Data, "platform-conn-cos.aws-credentials", "the served agent's is")
 	var after ownerGatewayGenerations
@@ -2069,121 +1948,287 @@ func TestOwnerGateway_ARenderProbesOnlyTheOwingAgent(t *testing.T) {
 	assert.Equal(t, []string{"10.42.0.9:" + strconv.Itoa(ownerGatewayProxyPort(1))}, asked, "the render asks the owing agent's port and not its settled sibling's")
 }
 
-// TEST_SCENARIO: retiring one owner's legacy layout leaves every other owner's registrations alone. Two owners keep old-layout pods at once, and an ordinary render of a third owner that has no legacy layout must not make either of them unready.
-func TestOwnerGateway_ALegacyRetirementIsScopedToItsOwner(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	r.ownerGatewayLegacyRevisions.Store("my-agent", "legacy-of-this-owner")
-	r.ownerGatewayLegacyRevisions.Store("other-owner-agent", "legacy-of-another-owner")
-
-	// TEST_SCENARIO: this owner still runs its old layout, and settling it registers its own members and touches no one else's.
-	require.NoError(t, r.settleLegacyOwnerGatewayFiles(ctx, ownerGatewayName("platform", testOwner), &ownerRender{files: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "test-agents"}}, revisions: map[string]string{"my-agent": "legacy-new"}}, nil, []string{"my-agent"}))
-	assert.Equal(t, "legacy-new", r.ownerGatewayLegacyRevisionOf("my-agent"))
-	assert.Equal(t, "legacy-of-another-owner", r.ownerGatewayLegacyRevisionOf("other-owner-agent"), "another owner's registration survives this owner's render")
-
-	// TEST_SCENARIO: this owner retires its layout, so only its own registration goes.
-	require.NoError(t, r.deleteLegacyOwnerGatewayFiles(ctx, ownerGatewayName("platform", testOwner)))
-	require.NoError(t, r.settleLegacyOwnerGatewayFiles(ctx, ownerGatewayName("platform", testOwner), &ownerRender{}, nil, []string{"my-agent"}))
-	assert.Empty(t, r.ownerGatewayLegacyRevisionOf("my-agent"), "its own retired registration is gone")
-	assert.Equal(t, "legacy-of-another-owner", r.ownerGatewayLegacyRevisionOf("other-owner-agent"), "and every other owner's is untouched")
-}
-
-// TEST_SCENARIO: the same scoping when one owner holds its layout and another has already retired: the retiring owner's cleanup must not clear the holder's registration, which is the case a render of an owner with no legacy objects at all hits.
-func TestOwnerGateway_ACanonicalOwnerDoesNotClearALegacyOne(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	r.ownerGatewayLegacyRevisions.Store("other-owner-agent", "legacy-of-another-owner")
-	require.NoError(t, r.settleLegacyOwnerGatewayFiles(ctx, ownerGatewayName("platform", testOwner), &ownerRender{}, nil, []string{"my-agent"}))
-	assert.Equal(t, "legacy-of-another-owner", r.ownerGatewayLegacyRevisionOf("other-owner-agent"), "a canonical owner's render leaves the legacy owner's registration intact")
-}
-
-// TEST_SCENARIO: the normal move-back: the agent's own gateway is rendered and ready, and its Service selects that gateway again.
-func moveAgentBackToOwnGateway(t *testing.T, r *AgentReconciler, name string) {
+// TEST_SCENARIO: the DELETE calls one step sends, on the typed and the dynamic client together, as resource/name.
+func deletesSent(t *testing.T, r *AgentReconciler, step func()) []string {
 	t.Helper()
-	ctx := context.Background()
-	live, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
-	agent, err := FromCacheObject[apiv1.Agent](live)
-	require.NoError(t, err)
-	require.NoError(t, r.Reconcile(ctx, agent), "its own gateway is rendered")
-	markGatewayPodReady(t, r, name)
-	require.NoError(t, r.Reconcile(ctx, agent), "and its Service moves back once that gateway is ready")
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName(name), metav1.GetOptions{})
-	require.NoError(t, err)
-	require.Empty(t, svc.Annotations[annOwnerGatewayServed], "the agent is back on its own gateway")
+	client := r.client.(*fake.Clientset)
+	dynamic := r.dynamic.(interface {
+		Actions() []k8stesting.Action
+		ClearActions()
+	})
+	client.ClearActions()
+	dynamic.ClearActions()
+	step()
+	var sent []string
+	for _, action := range append(client.Actions(), dynamic.Actions()...) {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			sent = append(sent, del.GetResource().Resource+"/"+del.GetName())
+		}
+	}
+	return sent
 }
 
-// TEST_SCENARIO: a member that moved back to its own gateway is no longer served by the owner's legacy layout, so the registration it left behind must go with it. Otherwise that retired answer is still accepted for the member, and on rejoin it would carry the member onto the owner gateway although nothing this owner published any more contains its listener.
-func TestOwnerGateway_ADepartureRetiresItsLegacyRevision(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", true)
-	ownerTwoSigningSecrets(t, r)
+// TEST_SCENARIO: a moved agent's own gateway deletes stop once two passes a quiet period apart have found nothing, rather than running on every reconcile. A leaf Secret that cert-manager writes back after the delete, from an issuance already in flight, is found by the next pass however late it comes, and that starts the count again. A delete that fails is sent again, and a reconcile that puts the own gateway back (the owner gateway turned off) lets the next move remove it again, so a skipped delete never leaves a gateway that was written after it.
+func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, agent := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	reconcile := func() { require.NoError(t, r.Reconcile(ctx, agent)) }
+	ownGateway := "statefulsets/" + GatewayName("my-agent")
 
-	// TEST_SCENARIO: both members are on the old layout, which registers a revision for each.
-	ownerPod := ownerGatewayPod("10.42.0.9")
-	ownerPod.Spec.Volumes = legacyOwnerGatewayVolumes()
-	_, err := r.client.CoreV1().Pods("test-agents").Update(ctx, ownerPod, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Spec.Template.Spec.Volumes = legacyOwnerGatewayVolumes()
-	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-	require.NotEmpty(t, r.ownerGatewayLegacyRevisionOf("agent-b"), "the layout it is served by registers its revision")
+	// TEST_SCENARIO: a controller restart forgets the mark, so the deletes run again until two passes a quiet period apart find nothing.
+	r.ownGatewayGone.Delete("my-agent")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first reconcile sends all seven")
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period they are not sent again")
 
-	// TEST_SCENARIO: agent-b's own gateway becomes ready with the flag off, so the normal move-back clears its served mark and the next render stops serving it from the legacy layout.
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
+	require.NoError(t, err, "cert-manager writes the leaf back from an issuance in flight")
+	// TEST_SCENARIO: the next reconcile comes long after the quiet period, as a drift resync does, and still finds the late leaf.
+	now = now.Add(5 * time.Minute)
+	assert.Contains(t, deletesSent(t, r, reconcile), "secrets/"+EnvoyLeafSecretName("my-agent"))
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, EnvoyLeafSecretName("my-agent"), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err), "the late leaf is removed")
+
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first pass that finds nothing starts the quiet period")
+	now = now.Add(gatewayDeletesQuiet - time.Second)
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period nothing is sent")
+	now = now.Add(time.Second)
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "a pass at its end confirms it")
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after that nothing is sent")
+
+	// TEST_SCENARIO: a queued issuance reading a stale cache writes the leaf after the deletes stopped; the confirming pass after the recheck interval removes it, and the pass after that sends nothing again.
+	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	now = now.Add(gatewayDeletesRecheck - time.Second)
+	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the recheck interval nothing is sent")
+	now = now.Add(time.Second)
+	assert.Contains(t, deletesSent(t, r, reconcile), "secrets/"+EnvoyLeafSecretName("my-agent"), "the recheck finds the late leaf")
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, EnvoyLeafSecretName("my-agent"), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+
+	r.ownGatewayGone.Delete("my-agent")
+	failed := false
+	r.client.(*fake.Clientset).PrependReactor("delete", "statefulsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if failed {
+			return false, nil, nil
+		}
+		failed = true
+		return true, nil, errors.New("apiserver unavailable")
+	})
+	reconcile()
+	now = now.Add(gatewayDeletesQuiet)
+	assert.Contains(t, deletesSent(t, r, reconcile), ownGateway, "a delete that failed is sent again")
+
+	now = now.Add(gatewayDeletesQuiet)
 	r.config.VM.Gateway.PerOwner = false
-	moveAgentBackToOwnGateway(t, r, "agent-b")
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-
-	legacy, err := r.client.CoreV1().ConfigMaps("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	require.NotContains(t, legacy.Data[ownerGatewayLDSKey], "agent-b", "the applied legacy layout no longer carries it")
-	assert.Empty(t, r.ownerGatewayLegacyRevisionOf("agent-b"), "so the revision it used to answer with is retired")
-	assert.NotEmpty(t, r.ownerGatewayLegacyRevisionOf("my-agent"), "and the member still served keeps its own")
-}
-
-// TEST_SCENARIO: the same departure, followed by a rejoin while the old pod still answers the retired revision. Nothing this owner publishes contains that member's listener, so its stale answer must not authorise the cutover: it keeps its own gateway until the owner really serves it again.
-func TestOwnerGateway_ARejoinDoesNotCutOverOnARetiredLegacyAnswer(t *testing.T) {
-	ctx := context.Background()
-	r, _, _ := servedVMReconciler(t)
-	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", true)
-	ownerTwoSigningSecrets(t, r)
-	ownerPod := ownerGatewayPod("10.42.0.9")
-	ownerPod.Spec.Volumes = legacyOwnerGatewayVolumes()
-	_, err := r.client.CoreV1().Pods("test-agents").Update(ctx, ownerPod, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Spec.Template.Spec.Volumes = legacyOwnerGatewayVolumes()
-	_, err = r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-	retired := r.ownerGatewayLegacyRevisionOf("agent-b")
-	require.NotEmpty(t, retired)
-
-	// TEST_SCENARIO: agent-b moves back, and the render that follows stops serving it.
-	r.config.VM.Gateway.PerOwner = false
-	moveAgentBackToOwnGateway(t, r, "agent-b")
-	_, err = r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-
-	// TEST_SCENARIO: it is eligible to rejoin, its canonical rendering has moved, and the old pod still answers the retired revision.
+	reconcile()
+	_, err = r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+	require.NoError(t, err, "with the owner gateway off the own gateway is written again")
 	r.config.VM.Gateway.PerOwner = true
-	r.ownerProbeClient = answeringGateway(retired)
-	members, err := r.ensureOwnerGateway(ctx, testOwner)
-	require.NoError(t, err)
-	m, ok := members["agent-b"]
-	require.True(t, ok, "the render still knows the member")
-	require.False(t, m.served, "it is not served yet")
-	r.cutOverToOwnerGateway(ctx, testOwner, map[string]ownerGatewayMember{"agent-b": m})
+	assert.Contains(t, deletesSent(t, r, reconcile), ownGateway, "and the next move removes it again")
+	_, err = r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+}
 
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, GatewayName("agent-b"), metav1.GetOptions{})
+// TEST_SCENARIO: a refused owner with no agent on its owner gateway has that gateway deleted, and the deletes stop once two passes a quiet period apart have found nothing. An owner admitted again gets its gateway written, and refused again with nobody on it, has it deleted again, so the mark never hides a gateway written after it.
+func TestOwnerGateway_ARefusedOwnersGatewayDeletesStopOnceQuiet(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	deployment := "deployments/" + ownerGatewayName("platform", testOwner)
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+	moveBack := func() {
+		moveBackGatewayService(t, r, "my-agent", testOwner)
+	}
+	moveBack()
+
+	r.ownerGatewayBudget = 1
+	assert.Len(t, deletesSent(t, r, render), 7, "the refusal removes the owner gateway")
+	require.False(t, r.ownerGatewayOn(testOwner))
+	assert.Len(t, deletesSent(t, r, render), 7, "the first pass that finds nothing starts the quiet period")
+	now = now.Add(gatewayDeletesQuiet - time.Second)
+	assert.Empty(t, deletesSent(t, r, render), "inside the quiet period nothing is sent")
+	now = now.Add(time.Second)
+	assert.Len(t, deletesSent(t, r, render), 7, "a pass at its end confirms it")
+	assert.Empty(t, deletesSent(t, r, render), "after that nothing is sent")
+
+	r.ownerGatewayBudget = 0
+	render()
+	require.True(t, r.ownerGatewayOn(testOwner))
+	_, err := r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err, "an admitted owner gets its gateway written again")
+
+	moveBack()
+	r.ownerGatewayBudget = 1
+	assert.Contains(t, deletesSent(t, r, render), deployment, "refused again, the gateway written since is deleted")
+	_, err = r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+}
+
+// TEST_SCENARIO: a connection whose token is refreshed rewrites its Secret with a new version but the same size, which cannot change whether the owner fits one Secret, so the refusal holds; a value of another length can, so it is decided again.
+func TestOwnerGateway_ARefusalSurvivesATokenRewriteOfTheSameLength(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	// TEST_SCENARIO: agent-b has not moved onto the owner gateway yet, which is what lets a refusal discard it and keep the served agent.
+	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", false)
+	ownerTwoSigningSecrets(t, r)
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+	r.ownerGatewayBudget = 0
+	render()
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
+	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
+	render()
+	require.False(t, r.ownerGatewayOn(testOwner), "both agents together are past the budget")
+	wide := r.ownerGatewayWideRenders.Load()
+
+	rewrite := func(value string) {
+		s := getSecret(t, r, "platform-conn-two")
+		s.Data["secret_access_key"] = []byte(value)
+		s.ResourceVersion += "1"
+		_, err := r.client.CoreV1().Secrets(ns).Update(ctx, s, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+	rewrite("not-a-real-secreT")
+	render()
+	assert.Equal(t, wide, r.ownerGatewayWideRenders.Load(), "a rewrite of the same length keeps the refusal")
+
+	rewrite("a-longer-not-a-real-secret")
+	render()
+	assert.Equal(t, wide+1, r.ownerGatewayWideRenders.Load(), "a value of another length decides the refusal again")
+}
+
+// TEST_SCENARIO: a refused wide render is discarded, so its plan must not requeue the agents it named. zz-agent is not on the owner gateway and its listener never answers, so only the wide render's plan owes it an offer. Its repair debt is probed at the listener recheck interval whichever render is kept, so only the plan's requeues, which never fall on that interval, are counted; it sorts after my-agent, so the credential refresh, which requeues the first member, does not name it either.
+func TestOwnerGateway_ARefusedWideRenderRequeuesNoAgent(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	ownerSecondAgent(t, r, "zz-agent", "10.96.42.43", false)
+	for name, host := range map[string]string{"platform-conn-cos": "s3.example.cloud", "platform-conn-two": "two.example.cloud"} {
+		s := signingSecret(name, strings.TrimPrefix(name, "platform-conn-"), host)
+		s.Namespace = ns
+		_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &s, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	grantConnectionToAgent(t, r, "cos")
+	grantConnectionTo(t, r, "zz-agent", "two")
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	r.clock = func() time.Time { return now }
+	var requeued []string
+	r.requeue = func(name string, after time.Duration) {
+		if after != ownerListenerRecheck {
+			requeued = append(requeued, name)
+		}
+	}
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+
+	r.ownerGatewayBudget = 0
+	render()
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
+	now = now.Add(time.Minute)
+	requeued = nil
+	render()
+	require.Contains(t, requeued, "zz-agent", "an admitted owner's plan requeues zz-agent for the offer its listener has not answered")
+
+	now = now.Add(time.Minute)
+	requeued = nil
+	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
+	render()
+	require.False(t, r.ownerGatewayOn(testOwner))
+	assert.NotContains(t, requeued, "zz-agent", "the refused render's plan is discarded with it")
+}
+
+// TEST_SCENARIO: reconciling an unchanged gateway Service reads it once and writes nothing; when a concurrent write races between read and update, the conflict retry re-reads and recomputes from the newer live Service rather than applying a decision made against the older version.
+func TestOwnerGateway_ReconcileGatewayServiceSingleGetAndConflictRecompute(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	client := r.client.(*fake.Clientset)
+	desired := BuildGatewayService("my-agent", r.config, metav1.OwnerReference{})
+
+	client.ClearActions()
+	live, err := r.reconcileGatewayService(ctx, desired, testOwner)
 	require.NoError(t, err)
-	assert.Empty(t, svc.Annotations[annOwnerGatewayServed], "a retired answer does not carry the member onto the owner gateway")
+	assert.Equal(t, "true", live.Annotations[annOwnerGatewayServed])
+	assert.Equal(t, 1, countActions(client.Actions(), "get", "services"), "unchanged served gateway Service makes one live GET")
+	assert.Zero(t, countActions(client.Actions(), "update", "services"), "unchanged served gateway Service writes nothing")
+
+	gw := GatewayName("my-agent")
+	_, err = r.client.AppsV1().StatefulSets(ns).Create(ctx, &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: gw, Namespace: ns},
+		Status:     appsv1.StatefulSetStatus{UpdateRevision: "rev-1"},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = r.client.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: gw + "-0", Namespace: ns, Labels: map[string]string{"controller-revision-hash": "rev-1"}},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	conflicted := false
+	client.PrependReactor("update", "services", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if conflicted {
+			return false, nil, nil
+		}
+		conflicted = true
+		stored, err := client.Tracker().Get(corev1.SchemeGroupVersion.WithResource("services"), ns, gw)
+		require.NoError(t, err)
+		concurrent := stored.(*corev1.Service).DeepCopy()
+		concurrent.ResourceVersion = "2"
+		concurrent.Annotations["concurrent-writer"] = "kept"
+		concurrent.Annotations[annOwnerGatewaySlot] = "4"
+		require.NoError(t, client.Tracker().Update(corev1.SchemeGroupVersion.WithResource("services"), concurrent, ns))
+		return true, nil, k8serrors.NewConflict(corev1.Resource("services"), gw, errors.New("concurrent update"))
+	})
+
+	r.config.VM.Gateway.PerOwner = false
+	moved, err := r.reconcileGatewayService(ctx, desired, testOwner)
+	require.NoError(t, err)
+	assert.True(t, conflicted, "conflict path was exercised")
+	assert.Equal(t, "my-agent", moved.Spec.Selector[LabelPair], "moved back to own gateway")
+	assert.Empty(t, moved.Annotations[annOwnerGatewayServed])
+	assert.Empty(t, moved.Annotations[annDesiredUp])
+	assert.Equal(t, testOwner, moved.Annotations[annOwnerGatewayOwner])
+	assert.Equal(t, "4", moved.Annotations[annOwnerGatewaySlot], "recomputed from the newer live Service")
+	assert.Equal(t, "kept", moved.Annotations["concurrent-writer"], "preserved the concurrent annotation")
+}
+
+// TEST_SCENARIO: a Service already served by an owner gateway must not be rerouted onto an unready per-agent gateway when reconciled with an empty owner label and PerOwner disabled; reconcileGatewayService refuses the write and leaves the Service untouched.
+func TestOwnerGateway_ReconcileGatewayServiceRefusesEmptyOwnerWhenServed(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := servedVMReconciler(t)
+	client := r.client.(*fake.Clientset)
+	r.config.VM.Gateway.PerOwner = false
+
+	before := getService(t, r, GatewayName("my-agent")).DeepCopy()
+	require.Equal(t, "true", before.Annotations[annOwnerGatewayServed])
+	require.Equal(t, ownerGatewayComponent, before.Spec.Selector["app.kubernetes.io/component"])
+
+	client.ClearActions()
+	live, err := r.reconcileGatewayService(ctx, BuildGatewayService("my-agent", r.config, metav1.OwnerReference{}), "")
+	require.Error(t, err)
+	assert.Nil(t, live)
+	assert.Equal(t, 1, countActions(client.Actions(), "get", "services"))
+	assert.Zero(t, countActions(client.Actions(), "update", "services"), "served Service must not be updated when owner is empty")
+
+	after := getService(t, r, GatewayName("my-agent"))
+	assert.Equal(t, before, after, "served Service stays untouched")
+}
+
+func filterPrefix(sent []string, agent string) []string {
+	var out []string
+	for _, s := range sent {
+		if _, name, _ := strings.Cut(s, "/"); strings.HasPrefix(name, agent) {
+			out = append(out, s)
+		}
+	}
+	return out
 }

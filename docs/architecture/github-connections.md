@@ -1,79 +1,99 @@
 # GitHub Connections
 
-Last verified: 2026-11-16
+Last verified: 2026-12-03
 
-## Overview
-
-GitHub reaches an Agent through three kinds of [Connection](connections.md): a personal access token, a sign-in made through a GitHub App, and a GitHub App installation.
+GitHub reaches an agent through three kinds of [Connection](connections.md): a personal access token, a sign-in made through a GitHub App, and a GitHub App installation.
 A token is an ordinary Connection.
-A sign-in and an installation hold a credential that reaches far more than one Agent should get, so each is a *parent* that no Agent holds, and an Agent holds a Connection made from it instead, with its own scope.
-This page owns those two parents, the Connections made from them, and how an Agent that holds several GitHub accounts uses them; the credential mechanics are in [security-and-credentials](security-and-credentials.md).
+A sign-in or an installation reaches far more than one agent should get, so each is a **parent**, whose own credential no Agent gets.
+An Agent holds a parent through a grant with its own scope, and its gateway sends a token made for that scope.
 
-```mermaid
-flowchart LR
-  signin[GitHub sign-in: user + refresh token]
-  install[GitHub App installation: private key]
-  c1[Connection: one account, some repositories, read]
-  c2[Connection: full access]
-  c3[Connection: some repositories, some permissions]
-  a1[Agent A]
-  a2[Agent B]
-  signin --> c1
-  signin --> c2
-  install --> c3
-  c1 -->|grant| a1
-  c2 -->|grant| a2
-  c3 -->|grant| a1
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/github-connections-parents.dark.svg">
+  <img src="../diagrams/github-connections-parents.light.svg" alt="A GitHub sign-in and an App installation each back several grant tokens, one per scope, and each Agent's grant names the token of its scope">
+</picture>
 
-## Sign-ins and installations
+## How it works
 
-A **GitHub App** installation is the JWT-signed counterpart of a [client-credentials](connections.md#connection) Connection: its tokens are minted and refreshed the same way, but the exchange is signed with a private key rather than paid for with a client secret.
-The user supplies the app id, installation id, and a PEM private key; the platform signs a short-lived JWT, and the save proves the key by minting a token for the whole installation and revoking it again.
-When GitHub refuses the mint or the installation read, the error names the input at fault — an App ID with no app behind it, a private key of another app, an installation the app does not have — from GitHub's status and message, so the user knows which value to fix.
-The private key never leaves the api-server; the tokens minted with it inject on the same GitHub hosts as a personal access token.
+The gateway adds a github.com Connection's token on four hosts: the API, github.com for `git` over HTTPS, the raw file host, and the upload host for attachments.
+The agent holds only the Connection's placeholder ([credential-gateway](credential-gateway.md)).
 
-A **GitHub sign-in** made through a GitHub App holds a user token rather than an installation token, and its refresh token.
-GitHub rotates the refresh token on each use, so exactly one Connection owns it, and the new one is stored before anything is derived from the new user token.
+### Sign-ins and installations
 
-**Connections made from a sign-in or an installation.** A GitHub sign-in and a GitHub App installation are each a *parent*: a Connection that holds the credential and that no Agent can hold, so a grant of one is refused.
-An Agent holds a Connection made from it, with its own scope and its own per-Connection Secret holding only its own token, so one sign-in backs a read-only Agent and a read-write Agent side by side, and each grant says what it reaches.
-Names are unique among a user's parents and among their other Connections, so a parent may share its name with its first Connection.
-The scope is chosen against what the credential reaches, read back from GitHub with the parent's credential: for a sign-in, one account the app is installed on and optionally repositories and permissions there, which needs the sign-in first, since before consent there is nothing to read; for an installation, repositories and permissions.
-GitHub refuses a token that names a repository the credential cannot reach, so an edit drops a chosen repository that a complete listing no longer shows; a partial listing keeps the chosen repositories it does not show.
-An edit whose drop would leave no repository is refused until the user picks one or full access, since a scope naming no repository reaches everything the credential does.
-Full access — everything the sign-in reaches through the app, or the whole installation — is a scope named on purpose, never what a Connection gets by naming nothing: one that names neither is refused, at create and on every edit.
-No Connection exists after a sign-in until the user picks one, and the user may put that off; a save of an installation that names a scope or full access makes the installation and its first Connection at once, one that names neither — the user chose to make no Connection yet — makes the installation alone, and an Agent's own secret request may name only a scope.
-A sign-in's Connection injects a scoped token GitHub derives from the user token, authorized by the app's client secret, or the user token itself for full access; a renewal of the sign-in, a re-consent, and an edit of the scope give the Connections a token from the current user token, under the sign-in's refresh lock, and the sign-in renews before the earliest expiry among them.
-A scope GitHub refuses parks that one Connection as expired without costing the sign-in or its siblings anything, and never falls back to a wider token.
-A narrowed token still never does more than the user could.
-An installation's Connection mints its own installation token with the installation's key, and the refresh loop renews it like any minted token; a new key is given to the installation only, proven the same way, and every Connection made from it mints again with it.
-When the refresh loop finds that GitHub refuses the installation's key, it marks the installation expired as well, so the installation asks for a new key and the Connections made from it read paused until it gets one; a key replaced while that mint was out is never marked, and a refused scope or a removed installation fails only the one Connection.
-A sign-in lists where its app is installed — each organization or user account, whether the install covers all its repositories, and whether it is suspended — read with its own user token when its card is shown and again when the user comes back to the page, never stored on the Connection, so an install made on GitHub shows up without changing it, and a sign-in whose app is installed nowhere says so.
-Re-authentication and credential rotation act on the parent; removing the parent removes every Connection made from it and delivers to every Agent that held one.
-Connections that predate the split each became a parent plus one Connection that kept its identity, name, grants and Secret, which it now shares with the parent; one never narrowed says full access rather than being narrowed silently, so no Agent lost access.
+A **GitHub App installation** works like a client-credentials Connection, but signs its token exchange with a private key.
+The user supplies the app id, the installation id and the private key.
+The save proves the key by minting a token, and a refusal names the input at fault.
+The private key never leaves the api-server.
 
-## Several GitHub accounts
+A **GitHub sign-in** holds a user token and its refresh token.
+GitHub replaces the refresh token on each use, so exactly one Connection owns it.
 
-`gh` takes a host rather than a URL and reads one `GH_TOKEN` ahead of its own config, so two GitHub Connections on one host cannot both hand the Agent that env.
-When an Agent holds two or more, the platform stops contributing `GH_TOKEN` for them and writes gh's own multi-account hosts file instead: one account per Connection, named after the Connection, each under its token placeholder.
-The Agent switches with `gh auth switch`, and `git` follows the active account through gh's credential helper, so both identities work from one shell.
-The account active on delivery is the [default account](connections.md#addressing-a-connection) of the host's group: the grant the user marked preferred on the Agent, or the earliest.
-The commit identity git uses follows that default too: the active account's name and email when it has one — an account that signed in with a token or as an App has none — and switching with gh changes which account authenticates, not whom the commits name.
-Because the env is gone, the platform states gh's availability explicitly in that case, and the runtime's own GitHub client reads the active token from the same file.
-The Agent learns all of this from a skill every agent image ships, `platform-github`: how to list its accounts, how to switch or act as one for a single command, and what the gateway's refusal means.
-A GitHub Enterprise Server is a separate case: `gh` reads `GH_ENTERPRISE_TOKEN` for such a host and never `GH_TOKEN`, which it reserves for github.com and `ghe.com` tenants, so a Connection to an Enterprise Server hands the Agent `GH_ENTERPRISE_TOKEN` and never competes with a github.com account for one env.
+An owner connects a parent whole, and connecting it gives it to no Agent.
 
-## GitHub Enterprise hosts
+### A parent granted to an Agent
 
-An install may offer several GitHub Enterprise hosts, each with the GitHub App registered on it, set in the chart values as maps keyed by hostname, so a values file adds, changes or drops one host without restating the others ([`helm/values.yaml`](../../helm/values.yaml)).
-The sign-in's connect form asks which host, from the offered hosts or another host the user names, and a sign-in authorizes, renews and narrows with the app of its own host; another host has no app the install registered, so the user brings their own, client ID and secret, and the api-server refuses one without its secret.
-A token or an app installation lists the offered hosts when there are two or more, and takes any host otherwise.
-With the feature off, one host keeps the single-host form, where that host and its app are presets.
-The install can also retire a host its users have moved away from.
-No new Connection is made on a retired host, by sign-in, token or installation, and an existing one stays, reads disconnected with the retired host named, and cannot be authorized there.
-A GitHub Enterprise sign-in moves to another offered host: the sign-in and every Connection made from it are rewritten to inject on the new host only, keep their names, grants and scopes, drop the tokens of the old host, since a token is never assumed valid on another host, and read expired until the user authorizes the sign-in on the new host; the move is written before the authorization, so a user who stops there signs in again from the sign-in's card.
-The sign-in then uses the app the install registered on the new host, even where it had a user's own app before.
-A narrowed Connection keeps a scope that names an account of the old host, which GitHub refuses on the new one, so after the authorization it reads expired until its scope is picked again; a full-access one works at once.
-Tokens and installations do not move: they are made again on the new host.
-The UI's host picker, and the move of a sign-in whose host still works, stay behind the `github-enterprise-hosts` experimental feature; a sign-in on a retired host offers the move without it, since retiring is the operator's act, and the api-server enforces the host list and the retired hosts for every caller.
+An owner gives an Agent a parent with a **scope** on the grant, chosen against what the parent reaches ([grant-scopes](grant-scopes.md)).
+For a sign-in, the scope is one account the app is installed on, and optionally repositories and permissions there.
+For an installation, it is repositories and permissions.
+**Full access** is a grant with no scope: it covers everything the parent reaches, and the owner picks it on purpose.
+A scope that names nothing is refused, because it would reach everything.
+So one sign-in can back a read-only agent and a read-write agent side by side.
+
+The grant names a **grant token**, its derived credential, made for that scope.
+For a sign-in, GitHub narrows it from the user token, and full access gets a copy of the user token.
+For an installation, the platform mints it with the App's key.
+Grants with the same scope share one grant token.
+The parent's renewal renews every grant token, and a token that no grant names is removed.
+
+Every way an Agent gets a GitHub account ends in such a grant.
+The owner chooses it on the Agent's Connections, with `dam connection scope`, or while setting up a [starter kit](starter-kits.md), and an Agent may ask for an installation itself.
+A new Agent's grant is written once the Agent exists, with its token, so its gateway never mounts the parent's own Secret.
+
+A scope GitHub refuses marks only the Agents whose grants name that token, and the platform never falls back to a wider token.
+A key GitHub refuses marks the installation expired, until it gets a new key.
+Signing in again and rotating a key act on the parent.
+Removing a parent takes it from every Agent that holds it, with its grant tokens.
+
+### Several GitHub accounts
+
+`gh` reads one token env for github.com, so two GitHub Connections on one host cannot both use it.
+When an Agent holds two or more, the platform writes gh's own multi-account hosts file instead.
+It holds one account per Connection, named after the Connection, each under its placeholder.
+The agent switches with `gh auth switch`, and `git` follows the active account through gh's credential helper.
+
+The account active on delivery is the [default account](connections.md#addressing-a-connection): the grant the owner marked preferred, else the earliest.
+The commit identity follows the default account when that account has a name and an e-mail address.
+Switching with gh changes which account authenticates, not whom the commits name.
+Every agent image ships the `platform-github` skill, which tells the agent how to list and switch its accounts.
+
+A GitHub Enterprise Server host has a token env of its own in `gh`.
+So an Enterprise Connection never competes with a github.com account.
+
+### GitHub Enterprise hosts
+
+An install may offer several GitHub Enterprise hosts, each with the GitHub App registered on it, set in the chart values ([`helm/values.yaml`](../../helm/values.yaml)).
+A sign-in's connect form asks which host, from the offered hosts or another the user names.
+On a host the install did not register, the user brings their own app.
+
+An operator can **retire** a host.
+No new Connection is made there, and an existing one reads disconnected.
+A GitHub Enterprise sign-in can **move** to another offered host, with every grant of it.
+The grants stay, the old host's tokens are dropped, and the sign-in reads expired until the user signs in on the new host.
+A narrowed grant gets its scope chosen again there, because GitHub's accounts differ between hosts.
+Tokens and installations do not move; the user makes them again on the new host.
+
+## Guarantees
+
+- No gateway gets a parent's own credential; a grant of a parent sends a token made for its scope.
+- Full access is a grant with no scope, chosen on purpose; a scope that names nothing is refused.
+- A narrowed token never does more than the user could.
+- A refused scope fails one grant token and never falls back to a wider token.
+- A GitHub App's private key never leaves the api-server.
+- A token is never assumed valid on another host.
+
+## Related
+
+- [connections](connections.md): the Connection model, addressing and default accounts.
+- [grant-scopes](grant-scopes.md): a grant's scope and its derived credential.
+- [connection-presets](connection-presets.md#app-preset-github-enterprise): the GitHub Enterprise preset.
+- [credential-gateway](credential-gateway.md): how the gateway adds the token on each GitHub host.
+- [skills](skills.md): skill sources read through the agent's GitHub token.

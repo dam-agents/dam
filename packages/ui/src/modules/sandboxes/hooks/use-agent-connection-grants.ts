@@ -85,7 +85,13 @@ export function useAgentConnectionGrants(
       new Map(
         (agentConnectionsQ.data?.connections ?? []).map((c) => [
           c.connectionId,
-          { grantedAt: c.grantedAt, preferred: c.preferred },
+          {
+            grantedAt: c.grantedAt,
+            preferred: c.preferred,
+            ...(c.toolAccess && { toolAccess: c.toolAccess }),
+            ...(c.scope && { scope: c.scope }),
+            ...(c.tokenRefused && { tokenRefused: true as const }),
+          },
         ]),
       ),
     [agentConnectionsQ.data],

@@ -13,6 +13,9 @@ const KERNEL_TARGET: &[u8] = b" init_or_kernel] ";
 // UNIT_BOUNDARY_DESCRIPTION: how much of each of the console's two sources a status carries. The status becomes the Agent's condition message, which the API server rejects over 32 KiB, and the message already holds the error that came before the console; a few kilobytes is the last screen of a boot, which is where a boot that failed stops.
 pub const CONSOLE_TAIL_BYTES: u64 = 4096;
 
+// UNIT_BOUNDARY_DESCRIPTION: the most of a machine's kernel log one probe reads as it goes. The VMM writes a line for every connection it relays, so the log grows with what a guest does and not with what the runner needs, and the mark that decides a guest's room is the newest one: a read that would take more begins at the window's start instead, and what it skipped holds only marks a later one outranks.
+pub const KERNEL_READ_MAX: u64 = 1 << 20;
+
 // UNIT_BOUNDARY_DESCRIPTION: how long after a start a guest that has not answered its health check is worth explaining. A cold boot that expands the runtime's disk templates takes about twenty-five seconds, so a guest silent for longer than this is stuck rather than slow. The same window paces how often the tail is read again, so a stuck machine rewrites its Agent's condition about once a minute and not on every poll.
 pub const SLOW_BOOT_AFTER: Duration = Duration::from_secs(60);
 
@@ -74,15 +77,15 @@ fn uptime(line: &str) -> Option<f64> {
 
 // UNIT_BOUNDARY_DESCRIPTION: what a machine's kernel log gained since `from` bytes, and the offset to read from next time: the whole lines written after it, and one that is still being written left for the next read. A log shorter than `from` was emptied by a new boot, so it is read whole. The log holds a line for every connection the VMM relays, so the marks a minute old are not at its end, which is why the runner keeps an offset per machine rather than reading the tail.
 pub fn kernel_since(path: &Path, from: u64) -> (u64, String) {
-    let Ok(mut file) = fs::File::open(path) else {
+    let Some((start, mut bytes)) = read_window(path, |len| {
+        let from = if len < from { 0 } else { from };
+        // UNIT_BOUNDARY_DESCRIPTION: a read that would take more than the window begins at the window's start instead, at the first whole line in it, so the newest marks are read and the middle of a flood is not. The offset it reports is still the end it reached, so the next read goes on from there.
+        let skipped = len - from > KERNEL_READ_MAX;
+        let start = if skipped { len - KERNEL_READ_MAX } else { from };
+        (start, len, skipped)
+    }) else {
         return (from, String::new());
     };
-    let len = file.metadata().map_or(0, |info| info.len());
-    let from = if len < from { 0 } else { from };
-    let mut bytes = Vec::new();
-    if file.seek(SeekFrom::Start(from)).is_err() || file.read_to_end(&mut bytes).is_err() {
-        return (from, String::new());
-    }
     bytes.truncate(
         bytes
             .iter()
@@ -90,7 +93,7 @@ pub fn kernel_since(path: &Path, from: u64) -> (u64, String) {
             .map_or(0, |at| at + 1),
     );
     (
-        from + bytes.len() as u64,
+        start + bytes.len() as u64,
         String::from_utf8_lossy(&bytes).into_owned(),
     )
 }
@@ -114,16 +117,19 @@ pub fn machine_tail(dir: &Path) -> String {
     .join("\n")
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of the kernel's lines in the VMM log, as printable text. The VMM writes lines of its own as well, so the kernel's few lines are searched for through the whole file: a window of its end may hold none of them once a guest has run for a while. The read grows with the file, which the trim keeps under LOG_CAP_BYTES, and a runner that must read less would keep an offset per machine.
+// UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of the kernel's lines in the VMM log, as printable text, searched for within the log's last `scan` bytes. The VMM writes lines of its own as well, so the kernel's few lines are searched for through the end of the file: a window of its end may hold none of them once a guest has run for a while, and a search past the cap the trim keeps would bring more of the VMM's own lines into the runner for a boot's opening lines. KNOWN CEILING: a boot whose kernel lines are older than `scan` of what the VMM logged after them shows none of them, and the console's own tail is still there.
 fn kernel_tail(path: &Path, limit: u64) -> String {
-    let Ok(file) = fs::File::open(path) else {
+    kernel_tail_within(path, limit, LOG_CAP_BYTES)
+}
+
+fn kernel_tail_within(path: &Path, limit: u64, scan: u64) -> String {
+    let Some((_, body)) = read_window(path, |size| (size.saturating_sub(scan), size, true)) else {
         return String::new();
     };
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut kept = Vec::new();
-    for line in BufReader::new(file).split(b'\n') {
-        let Ok(line) = line else { break };
-        let Some(at) = find(&line, KERNEL_TARGET) else {
+    for line in body.split(|b| *b == b'\n') {
+        let Some(at) = find(line, KERNEL_TARGET) else {
             continue;
         };
         kept.extend_from_slice(&line[at + KERNEL_TARGET.len()..]);
@@ -136,45 +142,61 @@ fn kernel_tail(path: &Path, limit: u64) -> String {
     cut_to(&kept, limit)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: reads the byte range `window` chooses from `path`, taking only the length measured on open so bytes appended meanwhile are left for the next read. When `align_first_line` is set and the range begins mid-line, drops the partial line and advances the returned offset past its newline.
+fn read_window(
+    path: &Path,
+    window: impl FnOnce(u64) -> (u64, u64, bool),
+) -> Option<(u64, Vec<u8>)> {
+    let mut file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let (mut start, end, align_first_line) = window(size);
+    let whole_first_line = !align_first_line || start == 0 || follows_newline(&file, start);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut body = Vec::new();
+    file.take(end.saturating_sub(start))
+        .read_to_end(&mut body)
+        .ok()?;
+    if !whole_first_line {
+        match body.iter().position(|b| *b == b'\n') {
+            Some(cut) => {
+                body.drain(..=cut);
+                start += cut as u64 + 1;
+            }
+            None => body.clear(),
+        }
+    }
+    Some((start, body))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the byte before `at` ends a line, so a window beginning there already begins at a whole one: a window of a fixed size falls where it falls, and the line it lands in is complete whenever the byte before it is a newline.
+fn follows_newline(file: &fs::File, at: u64) -> bool {
+    if at == 0 {
+        return true;
+    }
+    let Ok(mut probe) = file.try_clone() else {
+        return false;
+    };
+    let mut before = [0u8; 1];
+    probe.seek(SeekFrom::Start(at - 1)).is_ok()
+        && probe.read_exact(&mut before).is_ok()
+        && before[0] == b'\n'
+}
+
 fn find(line: &[u8], needle: &[u8]) -> Option<usize> {
     line.windows(needle.len()).position(|w| w == needle)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of the console, from the first whole line in them, as printable text. smolvm's agent logs every connection it accepts, one for each command the runner runs in the guest, and enough of them are all the tail would hold; they say nothing about the guest and are dropped, from a window sixteen times the limit, so the guest's own last lines stay in view.
+// UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of the console, from the first whole line in them when one fits, as printable text.
 pub fn tail_of(path: &Path, limit: u64) -> String {
-    let Ok(mut file) = fs::File::open(path) else {
+    let Some((_, mut body)) = read_window(path, |size| {
+        (size.saturating_sub(limit.saturating_mul(2)), size, false)
+    }) else {
         return String::new();
     };
-    let Ok(size) = file.metadata().map(|m| m.len()) else {
-        return String::new();
-    };
-    let window = limit.saturating_mul(16);
-    let offset = size.saturating_sub(window);
-    let mut body = Vec::new();
-    if file.seek(SeekFrom::Start(offset)).is_err()
-        || file.take(window).read_to_end(&mut body).is_err()
-    {
-        return String::new();
-    }
-    if offset > 0 {
-        if let Some(cut) = body.iter().position(|b| *b == b'\n') {
-            body.drain(..=cut);
-        }
-    }
     if body.last() == Some(&b'\n') {
         body.pop();
     }
-    let kept: Vec<&[u8]> = body
-        .split(|b| *b == b'\n')
-        .filter(|line| {
-            !(find(line, b"\"target\":\"smolvm_agent\"").is_some()
-                && find(line, b"\"message\":\"accepted connection\"").is_some())
-        })
-        .collect();
-    cut_to(
-        &kept.join(&b'\n'),
-        usize::try_from(limit).unwrap_or(usize::MAX),
-    )
+    cut_to(&body, usize::try_from(limit).unwrap_or(usize::MAX))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the last `limit` bytes of `tail`, from its first whole line in them when one fits, as printable text.
@@ -401,6 +423,132 @@ mod tests {
         assert_eq!(room_full(&kernel_since(&path, u64::MAX).1), Some(false));
     }
 
+    // TEST_SCENARIO: the VMM logs a line for every connection it relays, so a log can grow past what one read should take. A read of it takes the newest window only, starts at a whole line in it, and reports the end it reached so the next read goes on from there; a mark at the end of a flood is still the one read.
+    #[test]
+    fn a_flooded_kernel_log_is_read_from_its_end() {
+        let dir = TempDir::new("kernel-flood");
+        let path = dir.path().join(VMM_LOG);
+        let room = format!("[ 60.2] platform-init: {}", crate::guest::GUEST_ROOM);
+        let full = format!(
+            "[ 90.1] platform-init: {}: this agent may write nothing more until space is freed",
+            crate::guest::GUEST_FULL
+        );
+        let mut body = String::new();
+        body.push_str(&format!("[ 1.0] init_or_kernel] boot\n{room}\n"));
+        while (body.len() as u64) < KERNEL_READ_MAX * 2 {
+            body.push_str(
+                "[ 5.0] info {\"target\":\"smolvm_agent\",\"message\":\"accepted connection\"}\n",
+            );
+        }
+        let flooded = body.len() as u64;
+        body.push_str(&format!("{full}\n"));
+        fs::write(&path, &body).unwrap();
+
+        let (read, text) = kernel_since(&path, 0);
+        assert_eq!(
+            room_full(&text),
+            Some(true),
+            "the newest mark decides, not the oldest"
+        );
+        assert_eq!(
+            read,
+            flooded + full.len() as u64 + 1,
+            "the read reports the end it reached"
+        );
+        assert!(
+            flooded - KERNEL_READ_MAX > text.len() as u64,
+            "the middle of the flood was left unread"
+        );
+        assert!(kernel_since(&path, read).1.is_empty());
+    }
+
+    // TEST_SCENARIO: a status reads the kernel's lines out of the end of the VMM log, and the VMM's own lines can drown them. The search covers the newest window of the log, so lines a long run buried past it are not brought into the runner for it, while the newest ones are.
+    #[test]
+    fn a_status_searches_only_the_end_of_the_vmm_log() {
+        let dir = TempDir::new("kernel-tail");
+        let path = dir.path().join(VMM_LOG);
+        let mut body = String::from("[ 1.0] init_or_kernel] the boot's first line\n");
+        while (body.len() as u64) < 128 << 10 {
+            body.push_str(
+                "[ 5.0] info {\"target\":\"smolvm_agent\",\"message\":\"accepted connection\"}\n",
+            );
+        }
+        body.push_str("[ 900.0] init_or_kernel] the last line before a panic\n");
+        fs::write(&path, &body).unwrap();
+
+        let tail = kernel_tail_within(&path, CONSOLE_TAIL_BYTES, 64 << 10);
+        assert!(
+            tail.contains("the last line before a panic"),
+            "the newest kernel line is read"
+        );
+        assert!(
+            !tail.contains("the boot's first line"),
+            "the lines a long run buried past the window are not"
+        );
+    }
+
+    // TEST_SCENARIO: a window of a fixed size lands where it lands, and a line it lands inside is cut to its end; a window whose first byte already begins a line keeps that whole line, mark or refusal included.
+    #[test]
+    fn a_window_on_a_line_boundary_keeps_its_first_line() {
+        let dir = TempDir::new("kernel-boundary");
+        let path = dir.path().join(VMM_LOG);
+        let mark = format!(
+            "[ 60.2] init_or_kernel] platform-init: {}",
+            crate::guest::GUEST_ROOM
+        );
+        let mut body = String::new();
+        body.push_str(&format!("{mark}\n"));
+        for i in 0..10 {
+            body.push_str(&format!("[ 9.{i}] init_or_kernel] busy\n"));
+        }
+        fs::write(&path, &body).unwrap();
+        let size = body.len() as u64;
+
+        let whole = kernel_tail_within(&path, CONSOLE_TAIL_BYTES, size);
+        assert!(
+            whole.contains(crate::guest::GUEST_ROOM),
+            "a window that begins a line keeps it: {whole:?}"
+        );
+
+        let cut = kernel_tail_within(&path, CONSOLE_TAIL_BYTES, size - 1);
+        assert!(
+            !cut.contains(crate::guest::GUEST_ROOM),
+            "a window that begins inside a line drops its rest: {cut:?}"
+        );
+    }
+
+    // TEST_SCENARIO: a probe that must skip to the end of a flood keeps a mark whose line the window's first byte begins, and reads no more than the window it measured.
+    #[test]
+    fn a_read_on_a_line_boundary_keeps_its_first_line() {
+        let dir = TempDir::new("kernel-read-boundary");
+        let path = dir.path().join(VMM_LOG);
+        let line = |text: &str| format!("{text:<64}\n");
+        let mark = line(&format!(
+            "[ 60.2] init_or_kernel] {}\n",
+            crate::guest::GUEST_ROOM
+        ));
+        let noise = line("[ 5.0] chatter");
+        let mut body = String::new();
+        let per_window = (KERNEL_READ_MAX / 64) as usize;
+        for _ in 0..per_window {
+            body.push_str(&noise);
+        }
+        body.push_str(&mark);
+        body.push_str(&noise);
+        fs::write(&path, &body).unwrap();
+
+        let (_, text) = kernel_since(&path, 0);
+        assert_eq!(
+            room_full(&text),
+            Some(false),
+            "the mark the window begins at is read: {text:.160}"
+        );
+        assert!(
+            text.len() as u64 <= KERNEL_READ_MAX,
+            "the read stays inside its window"
+        );
+    }
+
     // TEST_SCENARIO: a guest can print anything to its console, and the tail goes into a Kubernetes condition that an operator reads. Colour codes and cursor moves are dropped whole, other control characters are dropped, and the text between them is kept as it was.
     #[test]
     fn a_console_tail_is_only_printable_text() {
@@ -422,21 +570,6 @@ mod tests {
         assert_eq!(tail_of(&log, 14), "last line");
         assert_eq!(tail_of(&log, 1000), "first line\nsecond line\nlast line");
         assert_eq!(tail_of(&dir.path().join("missing"), 1000), "");
-    }
-
-    // TEST_SCENARIO: smolvm's agent logs each accepted connection to the console, and enough of those lines are all a 4 KiB tail would hold. They say nothing about the guest, so the tail drops them and shows what the guest itself printed before them; the agent's other lines, which do say what it is doing, stay.
-    #[test]
-    fn accepted_connection_lines_do_not_crowd_the_guest_out_of_the_tail() {
-        let dir = TempDir::new("console-accepted");
-        let log = dir.path().join(CONSOLE_LOG);
-        let accepted = "{\"timestamp\":\"t\",\"level\":\"INFO\",\"fields\":{\"message\":\"accepted connection\"},\"target\":\"smolvm_agent\"}\n";
-        let flatten = "{\"timestamp\":\"t\",\"level\":\"INFO\",\"fields\":{\"message\":\"flattening local image archive\"},\"target\":\"smolvm_agent::storage\"}";
-        let mut text = format!("kernel panic\n{flatten}\n");
-        for _ in 0..200 {
-            text.push_str(accepted);
-        }
-        fs::write(&log, &text).unwrap();
-        assert_eq!(tail_of(&log, 4096), format!("kernel panic\n{flatten}"));
     }
 
     // TEST_SCENARIO: platform-init refused the boot, and said why as a kernel line. The guest kernel's console is not the console file, so its lines reach only the VMM's log, among the VMM's own lines. The tail finds the refusal there after hours of them, shows it first and without the VMM's own prefix, and then the guest agent's lines from the console file.

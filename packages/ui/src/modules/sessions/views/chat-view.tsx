@@ -18,7 +18,6 @@ import {
 } from "react";
 
 import { getBrand } from "@/brand";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Spinner } from "@/components/ui/spinner";
@@ -33,7 +32,6 @@ import { A2uiActionProvider } from "../../a2ui/contexts/a2ui-action-context.js";
 import { A2uiConversationProvider } from "../../a2ui/contexts/a2ui-conversation-context.js";
 import { useA2uiAutoReplies } from "../../a2ui/hooks/use-a2ui-auto-replies.js";
 import { useA2uiConversation } from "../../a2ui/hooks/use-a2ui-conversation.js";
-import { useChatFormsEnabled } from "../../a2ui/hooks/use-chat-forms-enabled.js";
 import { composerLocked } from "../../a2ui/lib/composer-lock.js";
 import {
   conversationEmpty,
@@ -43,12 +41,14 @@ import {
 import {
   useHarnessConfigCurrent,
   useHarnessConfigStatus,
+  useResolvedHarnessConfig,
 } from "../../agents/api/harness-config.js";
 import {
   useAgent,
   useIsAgentInaccessible,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
+import { AgentDisabledNotice } from "../../agents/components/agent-disabled-notice.js";
 import { AgentInaccessibleOverlay } from "../../agents/components/agent-inaccessible-overlay.js";
 import { AgentReconnectingNotice } from "../../agents/components/agent-reconnecting-notice.js";
 import {
@@ -59,7 +59,10 @@ import {
   AgentUnavailableOverlay,
   takesOverChat,
 } from "../../agents/components/agent-unavailable-overlay.js";
-import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  avatarMood,
+} from "../../agents/components/avatar/agent-avatar.js";
 import {
   agentFailures,
   ContributionFailuresBadge,
@@ -67,7 +70,6 @@ import {
 import { ContributionGapNotice } from "../../agents/components/contribution-gap-notice.js";
 import { DefaultModelNotice } from "../../agents/components/default-model-notice.js";
 import { GatewayFailureBadge } from "../../agents/components/gateway-failure-badge.js";
-import { RuntimeOutdatedNotice } from "../../agents/components/runtime-outdated-notice.js";
 import { UnsupportedContributionsBadge } from "../../agents/components/unsupported-contributions-badge.js";
 import { WorkspaceFailureNotice } from "../../agents/components/workspace-failure-notice.js";
 import { useAgentReachability } from "../../agents/hooks/use-agent-reachability.js";
@@ -117,7 +119,6 @@ import { useProfiles } from "../../profiles/api/queries.js";
 import { ProviderSettingsModal } from "../../providers/components/provider-settings-modal.js";
 import { useTurnSpend } from "../../spend/api/queries.js";
 import { KitUpdateBar } from "../../starter-kits/components/kit-update-bar.js";
-import { OnboardingBar } from "../../starter-kits/components/onboarding-bar.js";
 import { useTurns } from "../../telemetry/api/queries.js";
 import { matchTurnsToReplies } from "../../telemetry/lib/align-turns.js";
 import { useSessionBackgroundWork } from "../api/background-work.js";
@@ -133,6 +134,8 @@ import {
   useHarnessCatalogModels,
   useProviderConnections,
 } from "../api/session-pair.js";
+import { AgentConnectingBadge } from "../components/agent-channel-badge.js";
+import { ApprovalsBellButton } from "../components/approvals-bell-button.js";
 import { BackgroundWorkIndicator } from "../components/background-work-indicator.js";
 import { ChatColumn } from "../components/chat-column.js";
 import { ChatInputArea } from "../components/chat-input-area.js";
@@ -157,15 +160,10 @@ import {
 import { SessionPairOutdatedNotice } from "../components/session-pair-outdated-notice.js";
 import { SessionPairPicker } from "../components/session-pair-picker.js";
 import { SetupInstructionsCard } from "../components/setup-instructions-card.js";
-import {
-  appSidePanelTabs,
-  SidePanelTabButtons,
-} from "../components/side-panel-bar.js";
 import { Terminal } from "../components/terminal.js";
 import { ThreadDivider } from "../components/thread-divider.js";
 import { useAcpSession } from "../hooks/use-acp-session.js";
 import { useAgentSettingsModal } from "../hooks/use-agent-settings-modal.js";
-import { useAppSidePanelTabs } from "../hooks/use-app-side-panel-tabs.js";
 import { useChatArtifactPrompt } from "../hooks/use-chat-artifact-prompt.js";
 import { useChatFormPrompt } from "../hooks/use-chat-form-prompt.js";
 import { useChatScroll } from "../hooks/use-chat-scroll.js";
@@ -188,25 +186,21 @@ import {
 import { useSessionWatch } from "../hooks/use-session-watch.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
 import {
-  classicAppTab,
-  classicDockToggle,
-  classicPanel,
-} from "../lib/classic-chat-layout.js";
+  agentHoldFailureCopy,
+  sessionOpenWaitLabel,
+} from "../lib/agent-hold.js";
+import { rememberedDock } from "../lib/agent-panels.js";
+import { classicDockToggle } from "../lib/classic-chat-layout.js";
 import { composerBlock } from "../lib/composer-block.js";
 import { curveBenderNotice, sharedCurveBender } from "../lib/curve-bender.js";
 import { defaultKindOf } from "../lib/default-kind.js";
-import { dockKey } from "../lib/dock.js";
+import { dockKey, maximizableView } from "../lib/dock.js";
 import { draftKey } from "../lib/draft-key.js";
 import { EXAMPLE_PROMPTS } from "../lib/example-prompts.js";
 import { newLiveArrivals, noteArrivals } from "../lib/live-arrivals.js";
+import { repliesWithoutAnswer } from "../lib/replies-without-answer.js";
 import { sendPreparation } from "../lib/send-preparation.js";
 import { applySettingChanges } from "../lib/session-settings.js";
-import {
-  type DockedItems,
-  dockedItemTab,
-  hiddenSidePanelTabs,
-  maximizableView,
-} from "../lib/side-panel.js";
 import { primaryProfileOf, subagentProfileOf } from "../lib/subagent-choice.js";
 import {
   dividerLabel,
@@ -248,7 +242,8 @@ export function ChatView() {
     [restartingAgents],
   );
   const agentView = useAgent(selectedAgent);
-  const runtimeOutdated = agentView?.features.liveUpdates === false;
+  /* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent's machine is stopped and nothing starts it, so its chat offers nothing that reads from or connects to the machine — the file tree, the browser, the processes, Git Changes, a docked file or process output, and the ways to open a session elsewhere — while what the platform holds, its artifacts and settings, stays. A section or dock left open shows again once it is enabled. */
+  const agentDisabled = agentView?.disabled === true;
   const agentDisplay = agentView
     ? resolveAgentDisplay(agentView, restartingIds, slowStartIds)
     : null;
@@ -277,6 +272,7 @@ export function ChatView() {
       ),
     [messages, attribution.verdicts],
   );
+  const unanswered = useMemo(() => repliesWithoutAnswer(shown), [shown]);
   const now = useNow(60_000);
   const { data: currentSession } = useAgentSession(selectedAgent, sessionId);
   const storedRunStarts = useStore((s) => s.runStarts);
@@ -298,18 +294,21 @@ export function ChatView() {
   const dock = useStore((s) => s.dock);
   const openBrowser = useOpenBrowser();
   const closeBrowser = useStore((s) => s.setOpenBrowser);
-  const chatSections = useChatSections();
+  const chatSections = useChatSections(selectedAgent);
   const filesSectionOpen =
-    chatSections.find((x) => x.id === "files")?.open ?? false;
+    !agentDisabled &&
+    (chatSections.find((x) => x.id === "files")?.open ?? false);
   const artifactsSectionOpen =
     chatSections.find((x) => x.id === "artifacts")?.open ?? false;
   const toggleChanges = useToggleChanges();
   const toggleProcesses = useToggleProcesses();
-  const processesEnabled = useProcessesEnabled();
+  const processesEnabled = useProcessesEnabled() && !agentDisabled;
   useProcessesLiveUpdates(selectedAgent, processesEnabled);
   const goBack = useStore((s) => s.goBack);
-  const sidePanelTab = useStore((s) => s.sidePanelTab);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const approvalsOpen = useStore((s) => s.approvalsOpen);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
+  const setSidePanelMaximized = useStore((s) => s.setSidePanelMaximized);
+  const rememberAgentDock = useStore((s) => s.rememberAgentDock);
   const hasPendingPermission = useHasPendingPermission();
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const terminalPaused = useStore((s) => s.terminalPaused);
@@ -344,11 +343,20 @@ export function ChatView() {
     !channelLive &&
     !agentStarting &&
     (sessionId !== null || !agentOperable);
-  const channelBlock = channelBlocked
-    ? channelLost
-      ? ("lost" as const)
-      : ("connecting" as const)
-    : null;
+  const sendWaits =
+    channelBlocked && !sessionError
+      ? channelLost
+        ? ("reconnecting" as const)
+        : ("opening" as const)
+      : null;
+  const agentRunning = agentDisplay?.state === "running";
+  const channelProblem =
+    agentRunning &&
+    !sessionError &&
+    (sendWaits === "reconnecting" ||
+      (sendWaits === "opening" && !loadingSession));
+  const channelOpening =
+    agentRunning && !sessionError && sendWaits === "opening" && loadingSession;
 
   const promptGate = {
     agentId: selectedAgent,
@@ -364,6 +372,7 @@ export function ChatView() {
   const { data: harnessCurrent } = useHarnessConfigCurrent(selectedAgent);
   const harnessStatusQuery = useHarnessConfigStatus(selectedAgent);
   const harnessStatus = harnessStatusQuery.data;
+  const { hasRun } = useResolvedHarnessConfig(selectedAgent);
   const sessionTemplateId = useSessionTemplateId(selectedAgent, sessionId);
   const {
     choice,
@@ -379,6 +388,7 @@ export function ChatView() {
     status: harnessStatus,
     statusPending: harnessStatusQuery.isPending,
     operable: agentOperable,
+    hasRun,
     session: currentSession,
   });
   const providers = useProviderConnections(selectedAgent);
@@ -552,15 +562,12 @@ export function ChatView() {
     ...promptGate,
     sendPrompt: sendAndFollow,
   });
-  const chatFormsEnabled = useChatFormsEnabled();
-  const { data: chatFormPreferences } = useChatFormPreferences(
-    chatFormsEnabled ? selectedAgent : null,
-    { quiet: true },
-  );
+  const { data: chatFormPreferences } = useChatFormPreferences(selectedAgent, {
+    quiet: true,
+  });
   const a2uiConversation = useA2uiConversation(
     messages,
     sessionId ?? "",
-    chatFormsEnabled,
     chatFormPreferences,
   );
   const { withRendererMetadata } = a2uiConversation;
@@ -577,7 +584,6 @@ export function ChatView() {
     noGrantedProvider,
     sharedCurveBender: !!shared,
     formLocked: formLocksComposer,
-    channel: channelBlock,
   });
   const sendWithA2uiData = useCallback(
     (...[text, ...rest]: Parameters<typeof sendPrompt>) =>
@@ -589,6 +595,7 @@ export function ChatView() {
       const agentId = selectedAgent;
       if (!agentId) return;
       const plan = sendPreparation({
+        routed: routed === true,
         session: sessionId
           ? {
               harness: sendHarness ?? "",
@@ -618,6 +625,7 @@ export function ChatView() {
     },
     [
       selectedAgent,
+      routed,
       sessionId,
       currentSession,
       sendHarness,
@@ -743,6 +751,14 @@ export function ChatView() {
     ],
   );
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a disabled Agent has one screen, its empty chat with the disabled line and the Enable bar: a session of it, opened from a list or left open when it was disabled, gives way to that screen, since a session reads from the stopped machine. */
+  useEffect(() => {
+    if (!agentDisabled || !sessionId) return;
+    pushSessionUrl(null, null);
+    setSessionMode(SessionMode.Chat);
+    resetSession();
+  }, [agentDisabled, sessionId, pushSessionUrl, setSessionMode, resetSession]);
+
   const chatRequest = useStore((s) => s.chatRequest);
   const requestChat = useStore((s) => s.requestChat);
   useEffect(() => {
@@ -761,63 +777,51 @@ export function ChatView() {
     setMobileScreen("chat");
   }, [resetSession, setSessionId, setSessionMode, setMobileScreen]);
 
-  const canOpenBrowser = agentView?.requireConnectionAddress === true;
+  const canOpenBrowser =
+    agentView?.requireConnectionAddress === true && !agentDisabled;
   const sessionsElsewhere =
     agentView === null ||
     holds(agentView.access, "terminal") ||
     holds(agentView.access, "channels");
-  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here.
+  const changesAvailable =
+    useChangesAvailable(selectedAgent, sessionId) && !agentDisabled;
+  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
   const shownDock =
-    dock === null
+    dock === null ||
+    (agentDisabled && (dock.kind === "file" || dock.kind === "process-output"))
       ? null
       : dock.kind === "browser" ||
           dock.kind === "changes" ||
           dock.kind === "processes"
         ? dock.agentId === selectedAgent &&
-          (dock.kind !== "processes" || processesEnabled)
+          (dock.kind !== "browser" || canOpenBrowser) &&
+          (dock.kind !== "processes" || processesEnabled) &&
+          (dock.kind !== "changes" || changesAvailable)
           ? dock
           : null
         : dock.kind === "delegation"
           ? dock.driverAgentId === selectedAgent
             ? dock
             : null
-          : dock.kind === "process-output" && !processesEnabled
+          : dock.kind === "process-output" &&
+              (!processesEnabled || selectedAgent === null)
             ? null
             : dock;
-  const docked: DockedItems = {
-    file: shownDock?.kind === "file",
-    artifact: shownDock?.kind === "artifact",
-    processOutput:
-      shownDock?.kind === "process-output" && selectedAgent !== null,
-    changes: shownDock?.kind === "changes",
-    processes: shownDock?.kind === "processes",
-    browser: shownDock?.kind === "browser" && canOpenBrowser,
-    delegation: shownDock?.kind === "delegation",
-  };
-  const appTabs = useAppSidePanelTabs();
-  const changesAvailable = useChangesAvailable(selectedAgent, sessionId);
-  const hiddenTabs = hiddenSidePanelTabs({
-    agent: true,
-    artifacts: true,
-    canOpenBrowser,
-    changes: changesAvailable,
-    processesEnabled,
-  });
-  const dockedTab = dockedItemTab(docked);
-  const classicTab = classicAppTab(sidePanelTab, hiddenTabs);
-  const shownClassicPanel = classicPanel(dockedTab !== null);
-  const dockedItem = dockedTab && dockKey(shownDock);
+  const shownClassicPanel = shownDock !== null ? ("dock" as const) : null;
+  const dockedItem = dockKey(shownDock);
   const [phoneHiddenDock, setPhoneHiddenDock] = useState<string | null>(null);
   const dockHiddenOnPhone =
     phoneHiddenDock !== null && phoneHiddenDock === dockedItem;
   const revealDock = () => {
     setPhoneHiddenDock(null);
-    if (classicTab !== null) setSidePanelTab(null);
+    if (selectedAgent)
+      rememberAgentDock(selectedAgent, rememberedDock(shownDock));
+    if (approvalsOpen) setApprovalsOpen(false);
   };
   const classicToggle = (item: "browser" | "changes" | "processes") =>
     classicDockToggle({
-      docked: docked[item],
-      front: dockedTab === item,
+      docked: shownDock?.kind === item,
+      front: shownDock?.kind === item,
       panel: shownClassicPanel,
       hiddenOnPhone: dockHiddenOnPhone,
     });
@@ -900,16 +904,6 @@ export function ChatView() {
 
   const notices = (
     <>
-      {channelBlock !== null &&
-        !sessionError &&
-        agentDisplay?.state === "running" && (
-          <AgentReconnectingNotice
-            name={selectedAgentName ?? "the agent"}
-            state={channelBlock}
-            onRetry={loadingSession ? undefined : retryChannel}
-          />
-        )}
-      {runtimeOutdated && <RuntimeOutdatedNotice agentId={selectedAgent} />}
       <ContributionGapNotice agentId={selectedAgent} />
       <WorkspaceFailureNotice agentId={selectedAgent} />
     </>
@@ -953,12 +947,21 @@ export function ChatView() {
     ) : (
       <>
         <div className="@container relative flex flex-1 flex-col min-h-0">
+          {channelProblem && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-4">
+              <AgentReconnectingNotice
+                name={selectedAgentName ?? "the agent"}
+                state={sendWaits === "reconnecting" ? "lost" : "connecting"}
+                onRetry={retryChannel}
+              />
+            </div>
+          )}
           <div ref={messagesRef} className="flex-1 overflow-y-auto">
             <ChatColumn className="px-2 @xs/chat:px-4 @xl/chat:px-8 py-8 flex flex-col gap-8 min-h-full">
-              {!historyShown && (
+              {!historyShown && !sessionError && (
                 <div className="py-20 flex items-center justify-center gap-3 text-sm text-muted-foreground">
                   <Spinner size={20} />
-                  Loading session…
+                  {sessionOpenWaitLabel(agentDisplay?.state)}
                 </div>
               )}
               {loadingSession && startNotice && (
@@ -1001,6 +1004,7 @@ export function ChatView() {
                           name={agentView.name}
                           avatar={agentView.avatar}
                           size={96}
+                          mood={avatarMood(agentDisplay?.state, agentView)}
                           className="transition-opacity group-hover:opacity-80"
                         />
                       )}
@@ -1012,11 +1016,13 @@ export function ChatView() {
                     </button>
                   </h2>
                   <p className="text-sm text-muted-foreground">
-                    {sessionsElsewhere
-                      ? "Send a message to begin or open a new session in:"
-                      : "Send a message to begin."}
+                    {agentDisabled
+                      ? `${selectedAgentName} is disabled. Enable it to chat or open a session.`
+                      : sessionsElsewhere
+                        ? "Send a message to begin or open a new session in:"
+                        : "Send a message to begin."}
                   </p>
-                  {agentView && (
+                  {agentView && !agentDisabled && (
                     <NewSessionOptions
                       agent={agentView}
                       onNewTerminal={handleNewTerminal}
@@ -1075,6 +1081,7 @@ export function ChatView() {
                                 k === members.length - 1 ? actions : undefined
                               }
                               isLast={item.index + k === shown.length - 1}
+                              endedWithoutAnswer={unanswered.has(m.id)}
                               workingFor={workingFor}
                               showModel={runStarts.length > 0}
                               {...timeProps(m.at, now)}
@@ -1119,26 +1126,25 @@ export function ChatView() {
                         rewriting?.mode === "rewind" &&
                         rewriteIndex !== -1 &&
                         item.index > rewriteIndex;
-                      const content =
-                        canRewrite && rewritePoints.has(item.message.id) ? (
-                          <RewritableMessage
-                            message={runMessage}
-                            enabled={queueEmpty && !busy}
-                            onRewrite={(mode, text) =>
-                              rewriteFrom({
-                                messageId: item.message.id,
-                                upToMessageId: upTo,
-                                mode,
-                                text,
-                                title: sessionView?.title ?? null,
-                              })
-                            }
-                          >
-                            {chatMessage}
-                          </RewritableMessage>
-                        ) : (
-                          chatMessage()
-                        );
+                      const content = rewritePoints.has(item.message.id) ? (
+                        <RewritableMessage
+                          message={runMessage}
+                          enabled={canRewrite && queueEmpty && !busy}
+                          onRewrite={(mode, text) =>
+                            rewriteFrom({
+                              messageId: item.message.id,
+                              upToMessageId: upTo,
+                              mode,
+                              text,
+                              title: sessionView?.title ?? null,
+                            })
+                          }
+                        >
+                          {chatMessage}
+                        </RewritableMessage>
+                      ) : (
+                        chatMessage()
+                      );
                       return (
                         <Fragment key={item.message.id}>
                           {doomed ? (
@@ -1204,200 +1210,204 @@ export function ChatView() {
           )}
         </div>
 
-        <div className="pb-4">
-          {assistantChat && (
-            <AssistantUnlockCelebration
-              covered={providerPromptOpen || dialog !== null}
+        {agentView?.disabled ? (
+          <div className="pb-4">
+            <AgentDisabledNotice agent={agentView} />
+          </div>
+        ) : (
+          <div className="pb-4">
+            {assistantChat && (
+              <AssistantUnlockCelebration
+                covered={providerPromptOpen || dialog !== null}
+              />
+            )}
+            <KitUpdateBar agentId={selectedAgent} />
+            <HomeVolumeBar agentId={selectedAgent} />
+            <CurveBenderAlert
+              variant={notice}
+              onTry={curveBender.tryIt}
+              onPickProvider={() => {
+                setPairPickerFocus("provider");
+                setPairPickerOpen(true);
+              }}
             />
-          )}
-          <OnboardingBar
-            key={selectedAgent ?? "none"}
-            agentId={selectedAgent}
-          />
-          <KitUpdateBar agentId={selectedAgent} />
-          <HomeVolumeBar agentId={selectedAgent} />
-          <CurveBenderAlert
-            variant={notice}
-            onTry={curveBender.tryIt}
-            onPickProvider={() => {
-              setPairPickerFocus("provider");
-              setPairPickerOpen(true);
-            }}
-          />
-          {assistantChat &&
-            selectedAgent &&
-            !(emptyChat && greeting.kind !== "none") && (
-              <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
-                <ChatColumn>
-                  <TrySomethingNew
-                    key={sessionId ?? "new"}
-                    ideas={ideasNotStarted(ideas, messages)}
-                    agentId={selectedAgent}
-                    sessionId={sessionId}
-                    onPicked={() => textareaRef.current?.focus()}
-                  />
-                </ChatColumn>
-              </div>
-            )}
-          <ChatInputArea
-            textareaRef={textareaRef}
-            busy={busy}
-            loadingSession={loadingSession}
-            onSend={sendPrepared}
-            onStop={stopAgent}
-            onTakeBack={takeBack}
-            blockedReason={block?.reason ?? null}
-            stopBlockedReason={
-              channelBlocked
-                ? "Waiting for the agent's connection — Stop works once it is up."
-                : null
-            }
-            channelLive={channelLive}
-            harness={sendHarness ?? null}
-            emptyPlaceholder={
-              loadingSession
-                ? "Loading the conversation — your message sends once it opens."
-                : greeting.kind === "greeting"
-                  ? greeting.copy.placeholder
+            {assistantChat &&
+              selectedAgent &&
+              !(emptyChat && greeting.kind !== "none") && (
+                <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
+                  <ChatColumn>
+                    <TrySomethingNew
+                      key={sessionId ?? "new"}
+                      ideas={ideasNotStarted(ideas, messages)}
+                      agentId={selectedAgent}
+                      sessionId={sessionId}
+                      onPicked={() => textareaRef.current?.focus()}
+                    />
+                  </ChatColumn>
+                </div>
+              )}
+            <ChatInputArea
+              textareaRef={textareaRef}
+              busy={busy}
+              loadingSession={loadingSession}
+              onSend={sendPrepared}
+              onStop={stopAgent}
+              onTakeBack={takeBack}
+              blockedReason={block?.reason ?? null}
+              sendWaits={sendWaits}
+              stopBlockedReason={
+                channelBlocked
+                  ? "Waiting for the agent's connection — Stop works once it is up."
                   : null
-            }
-            examples={
-              emptyChat && greeting.kind === "none" ? EXAMPLE_PROMPTS : null
-            }
-            onOpenSettings={openSettings}
-            onBlockedClick={
-              block?.kind === "connect"
-                ? () => setProvidersModal(true)
-                : block?.kind === "attach"
-                  ? () => setPairPickerOpen(true)
-                  : undefined
-            }
-          />
-          {!hasPendingPermission &&
-            (choice.kind === "picker" || choice.kind === "pending") && (
-              <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
-                <ChatColumn>
-                  {choice.kind === "picker" ? (
-                    <SessionPairPicker
-                      agentId={choice.agentId}
-                      carried={choice.carried}
-                      defaultHarness={choice.defaultHarness}
-                      routed={choice.routed}
-                      open={pairPickerOpen}
-                      initialFocus={pairPickerFocus ?? undefined}
-                      onOpenChange={setPickerOpen}
-                      onConnectProviders={() => setProvidersModal(true)}
-                      onManageProviders={() => openSettings("providers")}
-                    />
-                  ) : (
-                    <SessionPairPicker
-                      agentId={choice.agentId}
-                      agentHarness={agentView?.harness}
-                      pending
-                      open={pairPickerOpen}
-                      onOpenChange={setPickerOpen}
-                      onConnectProviders={() => setProvidersModal(true)}
-                    />
-                  )}
-                </ChatColumn>
-              </div>
-            )}
-          {!hasPendingPermission &&
-            choice.kind !== "picker" &&
-            choice.kind !== "pending" && (
-              <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
-                <ChatColumn>
-                  {choice.kind === "outdated" ? (
-                    <SessionPairOutdatedNotice agentId={choice.agentId} />
-                  ) : choice.kind === "session" &&
-                    selectedAgent &&
-                    currentSession ? (
-                    <div className="flex min-w-0 items-center justify-between gap-3">
-                      <ModelIndicator
-                        agentId={selectedAgent}
-                        sessionId={sessionId}
-                        harness={choice.harness}
-                        provider={currentSession.provider ?? null}
-                        model={currentSession.model ?? null}
-                        settings={currentSession.settings}
-                        carried={harnessStatus?.harnesses ?? []}
-                        routed={harnessStatus?.modelRouter ?? false}
-                        turnRunning={busy}
-                        onChoose={(value, change = {}) => {
-                          const remember = () =>
-                            rememberSessionChoice(
-                              defaultKindOf(sessionView?.type),
-                              {
-                                harness: choice.harness,
-                                provider: currentSession.provider ?? null,
-                                model: value,
-                                settings: applySettingChanges(
-                                  currentSession.settings ?? {},
-                                  change,
-                                ),
-                              },
-                            );
-                          void chooseSessionModel(value, () =>
-                            Object.keys(change).length > 0
-                              ? void configureSession(
-                                  change,
-                                  null,
-                                  false,
-                                  remember,
-                                )
-                              : remember(),
-                          );
-                        }}
-                        onConfigure={(change) =>
-                          void configureSession(change, null, false, () =>
-                            rememberSessionChoice(
-                              defaultKindOf(sessionView?.type),
-                              {
-                                harness: choice.harness,
-                                provider: currentSession.provider ?? null,
-                                model: currentSession.model ?? null,
-                                settings: applySettingChanges(
-                                  currentSession.settings ?? {},
-                                  change,
-                                ),
-                              },
-                            ),
-                          )
-                        }
-                        onToolApproval={(change) =>
-                          void configureSession(change)
-                        }
-                        onNewSession={() => handleNewSession(true)}
+              }
+              channelLive={channelLive}
+              harness={sendHarness ?? null}
+              emptyPlaceholder={
+                (loadingSession || sendWaits === "opening") &&
+                messages.length === 0
+                  ? "Loading the conversation — your message sends once it opens."
+                  : greeting.kind === "greeting"
+                    ? greeting.copy.placeholder
+                    : null
+              }
+              examples={
+                emptyChat && greeting.kind === "none" ? EXAMPLE_PROMPTS : null
+              }
+              onOpenSettings={openSettings}
+              onBlockedClick={
+                block?.kind === "connect"
+                  ? () => setProvidersModal(true)
+                  : block?.kind === "attach"
+                    ? () => setPairPickerOpen(true)
+                    : undefined
+              }
+            />
+            {!hasPendingPermission &&
+              (choice.kind === "picker" || choice.kind === "pending") && (
+                <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
+                  <ChatColumn>
+                    {choice.kind === "picker" ? (
+                      <SessionPairPicker
+                        agentId={choice.agentId}
+                        carried={choice.carried}
+                        defaultHarness={choice.defaultHarness}
+                        routed={choice.routed}
+                        open={pairPickerOpen}
+                        initialFocus={pairPickerFocus ?? undefined}
+                        onOpenChange={setPickerOpen}
+                        onConnectProviders={() => setProvidersModal(true)}
                         onManageProviders={() => openSettings("providers")}
                       />
-                      <SessionPullRequests
-                        repositories={currentSession.repositories}
+                    ) : (
+                      <SessionPairPicker
+                        agentId={choice.agentId}
+                        agentHarness={agentView?.harness}
+                        pending
+                        open={pairPickerOpen}
+                        onOpenChange={setPickerOpen}
+                        onConnectProviders={() => setProvidersModal(true)}
                       />
-                    </div>
-                  ) : choice.kind === "defaults" ? (
-                    <Button
-                      variant="link"
-                      size="inline"
-                      tone="muted"
-                      className="pl-3 text-sm"
-                      onClick={() => openSettings("providers")}
-                    >
-                      {harnessCurrent?.model
-                        ? `${harnessCurrent.model} · Configure defaults`
-                        : "Configure defaults"}
-                    </Button>
-                  ) : null}
+                    )}
+                  </ChatColumn>
+                </div>
+              )}
+            {!hasPendingPermission &&
+              choice.kind !== "picker" &&
+              choice.kind !== "pending" && (
+                <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
+                  <ChatColumn>
+                    {choice.kind === "outdated" ? (
+                      <SessionPairOutdatedNotice agentId={choice.agentId} />
+                    ) : choice.kind === "session" &&
+                      selectedAgent &&
+                      currentSession ? (
+                      <div className="flex min-w-0 items-center justify-between gap-3">
+                        <ModelIndicator
+                          agentId={selectedAgent}
+                          sessionId={sessionId}
+                          harness={choice.harness}
+                          provider={currentSession.provider ?? null}
+                          model={currentSession.model ?? null}
+                          settings={currentSession.settings}
+                          carried={harnessStatus?.harnesses ?? []}
+                          routed={harnessStatus?.modelRouter ?? false}
+                          turnRunning={busy}
+                          onChoose={(value, change = {}) => {
+                            const remember = () =>
+                              rememberSessionChoice(
+                                defaultKindOf(sessionView?.type),
+                                {
+                                  harness: choice.harness,
+                                  provider: currentSession.provider ?? null,
+                                  model: value,
+                                  settings: applySettingChanges(
+                                    currentSession.settings ?? {},
+                                    change,
+                                  ),
+                                },
+                              );
+                            void chooseSessionModel(value, () =>
+                              Object.keys(change).length > 0
+                                ? void configureSession(
+                                    change,
+                                    null,
+                                    false,
+                                    remember,
+                                  )
+                                : remember(),
+                            );
+                          }}
+                          onConfigure={(change) =>
+                            void configureSession(change, null, false, () =>
+                              rememberSessionChoice(
+                                defaultKindOf(sessionView?.type),
+                                {
+                                  harness: choice.harness,
+                                  provider: currentSession.provider ?? null,
+                                  model: currentSession.model ?? null,
+                                  settings: applySettingChanges(
+                                    currentSession.settings ?? {},
+                                    change,
+                                  ),
+                                },
+                              ),
+                            )
+                          }
+                          onToolApproval={(change) =>
+                            void configureSession(change)
+                          }
+                          onNewSession={() => handleNewSession(true)}
+                          onManageProviders={() => openSettings("providers")}
+                        />
+                        <SessionPullRequests
+                          repositories={currentSession.repositories}
+                        />
+                      </div>
+                    ) : choice.kind === "defaults" ? (
+                      <Button
+                        variant="link"
+                        size="inline"
+                        tone="muted"
+                        className="pl-3 text-sm"
+                        onClick={() => openSettings("providers")}
+                      >
+                        {harnessCurrent?.model
+                          ? `${harnessCurrent.model} · Configure defaults`
+                          : "Configure defaults"}
+                      </Button>
+                    ) : null}
+                  </ChatColumn>
+                </div>
+              )}
+            {!hasPendingPermission && selectedAgent && (
+              <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
+                <ChatColumn>
+                  <DefaultModelNotice agentId={selectedAgent} />
                 </ChatColumn>
               </div>
             )}
-          {!hasPendingPermission && selectedAgent && (
-            <div className="px-2 @xs/chat:px-4 @xl/chat:px-8">
-              <ChatColumn>
-                <DefaultModelNotice agentId={selectedAgent} />
-              </ChatColumn>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </>
     );
 
@@ -1420,10 +1430,14 @@ export function ChatView() {
               open: artifactsSectionOpen,
               onToggle: () => toggleSection("artifacts"),
             }}
-            files={{
-              open: filesSectionOpen,
-              onToggle: () => toggleSection("files"),
-            }}
+            files={
+              agentDisabled
+                ? null
+                : {
+                    open: filesSectionOpen,
+                    onToggle: () => toggleSection("files"),
+                  }
+            }
             browser={
               canOpenBrowser && selectedAgent
                 ? {
@@ -1475,9 +1489,10 @@ export function ChatView() {
               selectedAgent={selectedAgent}
               agent={agentView}
               busy={busy}
-              channelLost={channelLost}
               sessionId={sessionId}
               processesEnabled={processesEnabled}
+              channelOpening={channelOpening}
+              agentName={selectedAgentName ?? "the agent"}
             />
           </>
         }
@@ -1493,36 +1508,22 @@ export function ChatView() {
             </Button>
           ) : null
         }
-        activity={
-          <SidePanelTabButtons
-            tabs={appSidePanelTabs(hiddenTabs)}
-            active={classicTab}
-            onSelect={(tab) => setSidePanelTab(tab === classicTab ? null : tab)}
-            placement="top-bar"
-            {...appTabs}
-          />
-        }
+        activity={<ApprovalsBellButton showActive />}
         notices={notices}
         agentId={selectedAgent}
         agentName={selectedAgentName}
         processesEnabled={processesEnabled}
+        filesAvailable={!agentDisabled}
         onOpenFile={openFileHandler}
         panel={shownClassicPanel}
         dockHiddenOnPhone={dockHiddenOnPhone}
         dock={dockPanel}
-        maximizable={
-          shownClassicPanel === "dock"
-            ? maximizableView(
-                dockedTab,
-                true,
-                shownDock?.kind === "file" ? shownDock.path : null,
-                shownDock?.kind === "artifact" ? shownDock.id : null,
-              )
-            : null
-        }
+        maximizable={maximizableView(shownDock)}
         onClosePanel={() => {
           setPhoneHiddenDock(dockedItem);
-          setSidePanelTab(null);
+          if (selectedAgent) rememberAgentDock(selectedAgent, undefined);
+          setApprovalsOpen(false);
+          setSidePanelMaximized(null);
           setMobileScreen("chat");
         }}
       >
@@ -1550,22 +1551,26 @@ function ChatHeaderStatus({
   selectedAgent,
   agent,
   busy,
-  channelLost,
   sessionId,
   processesEnabled,
+  channelOpening,
+  agentName,
 }: {
   selectedAgent: string | null;
   agent: AgentView | null;
   busy: boolean;
-  channelLost: boolean;
   sessionId: string | null;
   processesEnabled: boolean;
+  channelOpening: boolean;
+  agentName: string;
 }) {
   const backgroundWork = useSessionBackgroundWork(selectedAgent, sessionId);
   return (
     <>
       {!processesEnabled && <BackgroundWorkIndicator items={backgroundWork} />}
-      {channelLost && <Badge variant="warning">Reconnecting</Badge>}
+      {channelOpening && (
+        <AgentConnectingBadge key={sessionId ?? "new"} name={agentName} />
+      )}
       <ImportInProgressBadge agentId={selectedAgent} />
       {agent && <GatewayFailureBadge agent={agent} />}
       {!busy && agent && (
@@ -1594,6 +1599,10 @@ const RESUME_FAILURE_COPY: Record<
     title: "Can't reach the agent",
     body: "The agent didn't answer. It may still be starting — try again in a moment.",
   },
+  agent: {
+    title: "The agent isn't ready",
+    body: "The conversation is kept.",
+  },
   other: {
     title: "Can't open this conversation",
     body: "The agent still has it, but it wouldn't load.",
@@ -1607,6 +1616,7 @@ const RESUME_FAILURE_ACTION: Record<
   unavailable: null,
   orphaned: "delete",
   connection: "retry",
+  agent: "retry",
   other: "retry",
 };
 
@@ -1619,7 +1629,22 @@ function SessionErrorCard({
   onRetry: () => void;
   onDelete: () => void;
 }) {
-  const { title, body } = RESUME_FAILURE_COPY[error.kind];
+  const copy = RESUME_FAILURE_COPY[error.kind];
+  const { title } = copy;
+  const held =
+    error.kind === "agent" && error.agentCause !== undefined
+      ? agentHoldFailureCopy({ cause: error.agentCause })
+      : null;
+  const body =
+    held === null
+      ? copy.body
+      : [
+          held.cause,
+          copy.body,
+          held.ownInstruction ? null : "Retry once the agent is up.",
+        ]
+          .filter((part) => part !== null)
+          .join(" ");
   const action = RESUME_FAILURE_ACTION[error.kind];
   return (
     <Callout tone="danger" className="my-4 flex flex-col gap-3 anim-in">

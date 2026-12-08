@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Subscription } from "rxjs";
 import { acpNativeRowId } from "api-server-api";
 
-import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsRelayService } from "../../modules/approvals/services/approvals-relay-service.js";
 import type { RedisBus } from "../../core/redis-bus.js";
 import { EventType, events$, type DomainEvent } from "../../events.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+} from "../helpers/approvals-fakes.js";
 
 // TEST_OVERVIEW: the relay mirrors in-session ACP permission prompts into pending_approvals. A prompt re-sent under a new rpc id (a reload re-attaches the session) must not leave the earlier row pending, and an in-session answer must record the verdict of the option the user chose.
 
@@ -20,54 +22,21 @@ const OPTIONS = [
 ];
 
 function makeRepo() {
-  const rows: PendingApprovalRow[] = [];
-  const repo = {
-    insertPending: async (row) => {
-      if (rows.some((r) => r.id === row.id)) return false;
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
-      });
-      return true;
-    },
-    insertIfAbsent: async (row) => {
-      if (rows.some((r) => r.id === row.id)) return false;
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
-      });
-      return true;
-    },
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    listPendingForInstance: async (agentId, opts) =>
-      rows.filter(
-        (r) =>
-          r.agentId === agentId && (!opts?.status || r.status === opts.status),
-      ),
-    resolvePending: async (id, verdict, decidedBy) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      Object.assign(row, { status: "resolved", verdict, decidedBy });
-      return true;
-    },
-    expirePending: async (id) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      row.status = "expired";
-      return true;
-    },
-  } as Partial<ApprovalsRepository> as ApprovalsRepository;
-  return { rows, repo };
+  const fake = makeFakeApprovalsRepo();
+  const repo = allowMethods(fake.repo, [
+    "insertPending",
+    "insertIfAbsent",
+    "getPending",
+    "listPendingForInstance",
+    "resolvePending",
+    "expirePending",
+  ]);
+  repo.listPendingForInstance = async (agentId, opts) =>
+    fake.rows.filter(
+      (r) =>
+        r.agentId === agentId && (!opts?.status || r.status === opts.status),
+    );
+  return { rows: fake.rows, repo };
 }
 
 function setup() {

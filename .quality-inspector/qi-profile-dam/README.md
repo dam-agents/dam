@@ -32,7 +32,7 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
   `controller.gatewayUpstreamExtraCAs` is the VM gateway's CA, so nested gateways and the api-server trust the TLS it intercepts.
   `bin/sandbox check` proves the accounts; `suite/lib/sandbox.ts` is the test person; `egress` names only the sandbox repository's issue and pull-request writes, git's clone and push of it (quality-inspector 3.9.0 or later), the GitHub sign-in, DAM's check of a GitHub token (`GET api.github.com/user`) and Slack.
   `suite/lib/sandbox.ts` → `connectSlackChannel` picks the sandbox channel in the *Connect Slack channels* dialog.
-  That picker lists channels only for a DAM user who linked their Slack account, which a user does only with `/dam login` or `/dam bind` in Slack, and no Slack API sends a slash command.
+  That picker lists channels only for a DAM user who linked their Slack account, which a user does only with `/dam login`, `/dam bind`, a DM's **Get started** button in Slack, or the **Get started** button on the app's **Home tab**, and no Slack API sends a slash command, reads the private reply that carries the button or opens the Home tab.
   So the Slack journeys stay blocked until the QA install can link the owner's account to the test person at install; `SKILL.md` states the limit.
 - `operator_credentials` (quality-inspector 3.47.0 or later) — one value the inspector's operator fills once, not an account to create: `LITELLM_CURVE_BENDER_TOKEN`, a real CurveBender (LiteLLM) API key for `litellm.cb.ete.res.ibm.com`, seeded empty as `E2E_LITELLM_CURVE_BENDER_TOKEN` and reported by `verify-onboarding.sh`.
   Optional: without it a criterion that needs a real model is `blocked` (`SKILL.md` → *What the nested install cannot do*).
@@ -51,7 +51,7 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
   - *sandbox / sandboxes* only in the phrases the rename to agent (#3397) replaced: `your sandbox(es)`, `Delete`, `Stop`, `Update` and `Configure sandbox`, `Sandbox actions`, `temporary sandbox`.
     The machine sense stays right: the Environments section ("Sandboxes this agent creates"), the skills ("sandbox image"), the browser panel.
   - *image* is left out.
-    Its picture sense (an avatar's "Upload image", a "pasted image") and its machine sense ("sandbox image", "runs a newer image") are both right on today's screens, and no phrase isolates the retired one, picking what to run.
+    Its picture sense ("pasted image") and its machine sense ("sandbox image", "runs a newer image") are both right on today's screens, and no phrase isolates the retired one, picking what to run.
   - *shell* is left out.
     "Bob Shell" is a provider's name and a schedule's precheck is "a shell command"; no screen ever called an agent a shell in a phrase a list could catch.
 - `scenarios/` — the smoke regression suite: the journeys the inspector replays nightly, listed under [Smoke regression suite](#smoke-regression-suite).

@@ -28,9 +28,9 @@ usr/local/bin/
 usr/local/share/pi-platform/
   pi-acp-patch.mjs       ← temporary pi-acp fix, loaded by harness-chat (see "pi-acp patch")
   extensions/pi-dynamic-providers/
-    index.ts             ← loaded with -e on every start; registers any of {rits, openai-proxy, amazon-bedrock} whose env vars are set
+    index.ts             ← loaded with -e on every start; registers any of {openai-proxy, amazon-bedrock} whose env vars are set
   extensions/pi-platform-telemetry/
-    index.ts             ← loaded with -e on every start; exports per-call cost as OTLP log records (see "Session cost")
+    index.ts             ← loaded with -e on every start; exports per-call cost, stop reasons and how each Turn ended as OTLP log records (see "Session cost")
 app/
   runtime-manifest.yaml  ← runtime driver config; the platform writes ~/.pi/agent/mcp.json at runtime (not seeded)
   working-dir/           ← seeds /home/agent/ on first boot
@@ -90,7 +90,7 @@ Three steps to enable any pi built-in provider:
 
 2. **Create a generic secret on the platform** scoped to the provider's host.
    The default injection (`Authorization: Bearer {value}`) is correct for almost every provider in the table below.
-   Override `injectionConfig.headerName` (and optionally `valueFormat`) only for providers that deviate (`x-api-key`, `RITS_API_KEY`, `Token {value}`, …).
+   Override `injectionConfig.headerName` (and optionally `valueFormat`) only for providers that deviate (`x-api-key`, `x-portkey-api-key`, `Token {value}`, …).
 
 3. **Select the model** in [`settings.json`](rootfs/app/working-dir/.pi/agent/settings.json) (`defaultProvider` / `defaultModel`) or via `/model` at session start.
 
@@ -177,9 +177,8 @@ For non-Bearer auth, override `injectionConfig` on the secret instead of changin
 | OpenAI-compatible (default) | `Authorization` (default)    | `Bearer {value}` (default)    |
 | Anthropic-compatible proxy  | `x-api-key`                  | `{value}`                     |
 | Portkey                     | `x-portkey-api-key`          | `{value}`                     |
-| RITS                        | `RITS_API_KEY`               | `{value}`                     |
 
-### RITS (custom provider via extension)
+### OpenAI-compatible proxy (custom provider via extension)
 
 The `pi-platform` launcher passes the lease's provider and explicit model through Pi's command-line options.
 Pi refuses a provider without a model, so a lease that names no model (the agent's default lease) runs on the model saved in Pi's settings, else the provider's pin.
@@ -192,35 +191,14 @@ Opaque aliases still use Chat Completions until discovery supplies API metadata.
 
 The [`pi-dynamic-providers`](rootfs/usr/local/share/pi-platform/extensions/pi-dynamic-providers/index.ts) extension ships in the image, not the home seed: the home is seeded once, so an extension copied there would never pick up a later image's fix.
 `pi-platform` loads it with `-e` on every start (pi-acp runs pi through it via `PI_ACP_PI_COMMAND`, and the terminal entrypoint calls it directly), and removes the copy that homes seeded before the move still carry, so it never loads twice.
-It registers a `rits` provider (tuned for vLLM, what RITS runs) and/or an `openai-proxy` provider — each activates only when its env vars are set — and mirrors the resulting config into `~/.pi/agent/models.json` and `~/.pi/agent/auth.json`.
-Both providers stream through pi-ai's Chat Completions or Responses implementation with a `fetch` of the extension's own, which hands pi-ai a chunk's reasoning before the content that shares it.
+It registers an `openai-proxy` provider when its env vars are set and mirrors the resulting config into `~/.pi/agent/models.json` and `~/.pi/agent/auth.json`.
+It streams through pi-ai's Chat Completions or Responses implementation with a `fetch` of the extension's own, which hands pi-ai a chunk's reasoning before the content that shares it.
 The extension takes both implementations from `@earendil-works/pi-ai/compat`: Pi resolves an extension's `@earendil-works/pi-ai` imports only for the root, `compat`, `oauth` and `providers/all`, so a deeper subpath fails to load and the provider runs without that `fetch`.
 On Chat Completions, `openai-proxy` sends the output limit as `max_completion_tokens`, which every model behind the IBM LiteLLM proxy honors (some refuse `max_tokens`), and asks for streamed token counts, so each reply reports its real usage.
 Pi reads a reply that stopped at the output limit with an output below that limit as a full context and drops it from the conversation; without counts every output is 0.
 Some models report a few tokens less than the limit when cut (Gemini on IBM LiteLLM: 4), so the extension reports the output of a Chat Completions reply that ends with `length` as the request's limit.
 Requests to Claude models on `openai-proxy` carry Anthropic cache markers, because the proxy caches a Claude prompt only when the request marks it; GPT models cache on their own.
-`rits` keeps `max_tokens` and does not ask for counts (vLLM direct, untested).
 Use an extension instead of a static `models.json` entry when provider knobs need to be derived from env vars at machine start.
-
-| Env var                | Required | Default  | Purpose                                                                                                                                    |
-| ---------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `RITS_URL`             | yes      | —        | Endpoint URL; `/v1` is appended if missing.                                                                                                |
-| `RITS_MODEL`           | yes      | —        | Model identifier.                                                                                                                          |
-| `RITS_REASONING`       | no       | `false`  | Enable pi's thinking UI for reasoning-capable models.                                                                                      |
-| `RITS_CONTEXT_WINDOW`  | no       | `128000` | Context window in tokens.                                                                                                                  |
-| `RITS_MAX_TOKENS`      | no       | `16384`  | Max output tokens.                                                                                                                         |
-| `RITS_THINKING_FORMAT` | no       | —        | `qwen`, `qwen-chat-template`, `zai`, `reasoning_effort`, or `openrouter` — request-body hint for servers with a matching reasoning parser. |
-
-The API key is **not** an env var in the machine.
-Configure it as a generic secret on the platform with `injectionConfig.headerName: RITS_API_KEY`, `injectionConfig.valueFormat: {value}`, and a host pattern matching your RITS deployment.
-The credential gateway injects the header on outbound traffic at the proxy layer.
-
-To make RITS the default model, edit `settings.json`:
-
-```json
-"defaultProvider": "rits",
-"defaultModel": "<value of RITS_MODEL>"
-```
 
 ### pi-acp auth gate
 
@@ -255,14 +233,21 @@ pi-acp 0.0.34 does not expose it, so a message sent while Pi worked waited for t
 Upstream [svkozak/pi-acp#115](https://github.com/svkozak/pi-acp/pull/115) adds `_session/steering`, but it answers `injected` as soon as Pi queued the message.
 Pi queues a steer even after its run has ended, so such a message waits for some later prompt, or is lost when pi exits.
 
+pi-acp stores the path of a session's file at `session/new`, but Pi writes that file only at the session's first message.
+When the session's pi exits before that message (a kill, the agent-runtime's idle close, or a harness restart for an env change), pi-acp starts a new pi with `--session <stored path>`.
+Pi finds no file there and starts a new session under a new id.
+The `pi-dynamic-providers` extension stamps every model call with Pi's current id, so the Model Router booked every later call of the session to no session.
+
 Until upstream fixes these, [`pi-acp-patch.mjs`](rootfs/usr/local/share/pi-platform/pi-acp-patch.mjs) edits pi-acp's bundle in memory as it loads.
 `harness-chat` adds it to `NODE_OPTIONS` with `--import`, and the hook removes itself from `NODE_OPTIONS` so pi and its tools do not inherit it.
-It patches thirteen things:
+It patches fourteen things:
 
 - `session/new` and `session/load` no longer close other sessions.
 - pi-acp advertises `session/close`, so the agent-runtime closes idle sessions and their pi processes instead of letting them pile up.
 - A pi process that exits fails its running and queued turns with an error instead of leaving them unanswered.
 - The next prompt to a session whose pi died starts a new pi on the same session file.
+- When pi never wrote that file, the new pi starts with `--session-id <session id>` in place of `--session <path>`, so Pi keeps the platform's session id.
+  Pi 1.5.1 opens the session file in the working directory whose header has that id, or starts a new session under it; this covers every later restart too, since pi-acp keeps the path it stored first.
 - pi-acp does not run `npm view @earendil-works/pi-coding-agent` at each new session, so no "New version available" notice starts the first reply (upstream [svkozak/pi-acp#72](https://github.com/svkozak/pi-acp/issues/72): no setting turns it off).
   The platform pins the Pi version, so the user cannot act on that notice.
 - A turn whose last reply stopped at the output limit (Pi's `length`) ends with `max_tokens`.
@@ -280,8 +265,8 @@ It patches thirteen things:
 
 The hook patches only pi-acp 0.0.34 and only when every edit matches the bundle exactly.
 Otherwise it loads pi-acp unchanged and prints `pi-acp-patch: not applied …` to the machine's log.
-**To remove it** once a pi-acp release fixes #152, #72 and #135, reports `max_tokens`, writes no retry lines, replays a session's thinking and its tool calls' arguments, names a file step after its file, hands pi the session ref (or takes HTTP MCP servers) and serves `_session/steering` with an answer that waits until Pi takes the message (#115 alone does not): bump `npm:pi-acp` in [`image.toml`](image.toml), delete `pi-acp-patch.mjs` and its check ([`check/pi-acp-patch`](../.mise/tasks/check/pi-acp-patch)), and drop the `NODE_OPTIONS` line from `harness-chat`.
-A release that fixes only some of the nine lets you drop just their edits.
+**To remove it** once a pi-acp release fixes #152, #72 and #135, reports `max_tokens`, writes no retry lines, replays a session's thinking and its tool calls' arguments, names a file step after its file, hands pi the session ref (or takes HTTP MCP servers), serves `_session/steering` with an answer that waits until Pi takes the message (#115 alone does not) and restarts pi on a session pi never wrote under the session's own id: bump `npm:pi-acp` in [`image.toml`](image.toml), delete `pi-acp-patch.mjs` and its check ([`check/pi-acp-patch`](../.mise/tasks/check/pi-acp-patch)), and drop the `NODE_OPTIONS` line from `harness-chat`.
+A release that fixes only some of the ten lets you drop just their edits.
 A release that fixes #135 but still writes retry lines keeps the edit that drops them.
 That check fails on any pi-acp bump while the patch is still in place, so a bump is the moment to decide.
 
@@ -296,10 +281,13 @@ The Pi process that made the call need not live to see it: the platform closes a
 A call on a free provider (Curve Bender) or one the platform does not price (OpenAI) adds nothing, as on the Usage page, and neither does one the ledger has no price for `PI_CALL_COST_WAIT_MS` (2 min) after it; each still gets a `usage` entry of no cost, so it is not asked about again.
 
 Without the router, Pi prices every model call itself, at the per-token rates of the model it registered.
-A model behind an OpenAI-compatible proxy (`openai-proxy`, `rits`) comes with no rates, so `pi-dynamic-providers` gives it the list price of the same model at its vendor in Pi's built-in catalog, matched by the id without its routing prefix (`aws/claude-opus-4-8` costs what `anthropic`'s `claude-opus-4-8` costs).
+A model behind an OpenAI-compatible proxy (`openai-proxy`) comes with no rates, so `pi-dynamic-providers` gives it the list price of the same model at its vendor in Pi's built-in catalog, matched by the id without its routing prefix (`aws/claude-opus-4-8` costs what `anthropic`'s `claude-opus-4-8` costs).
 Only vendors count (Anthropic, OpenAI, Google, Mistral, DeepSeek, xAI), not resellers such as Bedrock that list the same model at a markup; a model no vendor lists stays free.
 
 Pi has no OpenTelemetry exporter, so the `pi-platform-telemetry` extension posts one OTLP/HTTP JSON log record per model call (`pi.api_request`, with the token counters, `cost_usd_micros`, `session.id` and `prompt.id`) and one per prompt (`pi.user_prompt`) to `$OTEL_EXPORTER_OTLP_ENDPOINT/v1/logs`.
+Each `pi.api_request` also carries the model's `stop_reason` (`stop`, `toolUse`, `length`, `error`, `aborted`), the provider's own `raw_stop_reason`, and the `error` Pi got for a failed call; a failed call is exported even when it used no tokens.
+When a prompt's run settles, one `pi.turn_end` record says how the Turn ended: `calls`, the last call's `stop_reason`, the role of the `last_message`, whether that call `answered` with text, and whether it was `aborted`.
+A Turn that stops after a tool call with no answer shows as `answered=false`, so telemetry tells a model that ended its turn without text from one that failed or was cut off.
 It stays off unless `OTEL_LOGS_EXPORTER=otlp`, which the harness catalog's `pi` telemetry rail sets when the telemetry backend is on.
 On the router their `cost_usd_micros` is 0, and the platform takes the cost of each call from its own ledger instead (see [observability](../../../docs/architecture/observability.md#agent-export)).
 No prompt text or reply leaves the agent.

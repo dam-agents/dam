@@ -1,20 +1,13 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import { ChannelType, type AgentsService } from "api-server-api";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
+import { ChannelType } from "api-server-api";
 import { createChannelManager } from "../../modules/channels/services/channel-manager.js";
-import {
-  createFakeSlackGateway,
-  type FakeSlackChannel,
-  type FakeSlackGateway,
+import type {
+  FakeSlackChannel,
+  FakeSlackGateway,
 } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import type { AcpClient } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const BOUND = "C-BOUND";
 configureLogger({ level: "error", write: () => {} });
 
@@ -30,59 +23,23 @@ function harness(opts: {
   gatewayDown?: boolean;
   getMessageReactions?: FakeSlackGateway["getMessageReactions"];
 }) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels(opts.channels ?? []);
+  const { gw, worker } = slackWorkerHarness({
+    channels: opts.channels ?? [],
+    agentNames: {},
+    linkedSlackUsers: ["U-OWNER"],
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async () => [],
+        resolveSlackChannelsByInstance: async () =>
+          opts.boundChannelId ? [{ id: opts.boundChannelId, teamId: "" }] : [],
+      },
+    },
+  });
   if (opts.getMessageReactions)
     gw.getMessageReactions = opts.getMessageReactions;
   if (opts.gatewayDown) {
     gw.start = async () => false;
   }
-  const acp = {
-    listSessions: async () => [],
-    sendPrompt: async () => "x",
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  } as unknown as AcpClient;
-  const agents = {
-    ensureReady: async () => {},
-  } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async () => null,
-      externalUsersOf: async () => ["U-OWNER"],
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [],
-      resolveSlackChannelsByInstance: async () =>
-        opts.boundChannelId ? [{ id: opts.boundChannelId, teamId: "" }] : [],
-    },
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
-  });
 
   return {
     gw,
@@ -144,35 +101,26 @@ describe("slack message reactions", () => {
     expect(result).toEqual({ error: "message not found" });
   });
 
-  it("resolves reactions in another channel the bot is a member of", async () => {
+  /**
+   * TEST_SCENARIO: Reactions are read only in a conversation the agent is
+   * connected to (#6780): a channel the bot is in, and one it is not, are both
+   * refused when nobody bound them, and Slack is never asked.
+   */
+  it("refuses a channel it is not bound to, bot a member or not", async () => {
     const h = harness({ boundChannelId: BOUND, channels: workspace });
     h.gw.setMessageReactions("C-GENERAL", "2.2", [
       { name: "tada", count: 1, users: ["U9"] },
     ]);
 
-    const result = await h.describeReactions({
-      conversationId: "C-GENERAL",
-      messageTs: "2.2",
-    });
-
-    expect(result).toEqual({
-      reactions: [{ name: "tada", count: 1, users: ["U9"] }],
-      conversationId: "C-GENERAL",
-      messageTs: "2.2",
-    });
-  });
-
-  it("refuses a channel the bot is not a member of, pointing at /invite", async () => {
-    const h = harness({ boundChannelId: BOUND, channels: workspace });
-
-    const result = await h.describeReactions({
-      conversationId: "C-STAFF",
-      messageTs: "1.1",
-    });
-
-    expect(result).toMatchObject({
-      error: expect.stringContaining("/invite"),
-    });
+    for (const conversationId of ["C-GENERAL", "C-STAFF"]) {
+      expect(
+        await h.describeReactions({ conversationId, messageTs: "2.2" }),
+      ).toMatchObject({
+        error: expect.stringContaining(
+          `${conversationId} is not a conversation you are connected to`,
+        ),
+      });
+    }
   });
 
   it("surfaces a gateway error (e.g. a missing scope) as a value", async () => {

@@ -1,5 +1,10 @@
+import { drizzle } from "drizzle-orm/pg-proxy";
 import { describe, it, expect, vi } from "vitest";
-import { createAgentArtifactsSweeper } from "../../sagas/agent-artifacts-sweeper.js";
+import { agentEnv, spendLimits, type Db } from "db";
+import {
+  createAgentArtifactsSweeper,
+  tableAgentCleanup,
+} from "../../sagas/agent-artifacts-sweeper.js";
 import { events$, ofType, EventType, type AgentDeleted } from "../../events.js";
 import type {
   K8sClient,
@@ -214,5 +219,49 @@ describe("agent-artifacts-sweeper", () => {
 
     await sweeper.tick();
     expect(cleaned).toEqual([]);
+  });
+});
+
+describe("tableAgentCleanup", () => {
+  // TEST_SCENARIO: a shared table like spend_limits holds both agent rows and owner rows with a null agent_id, so listing orphan candidates must exclude null ids and deleting must target only the named agent.
+  it("lists distinct non-null agent ids and deletes rows for one agent", async () => {
+    const sent: { sql: string; params: unknown[] }[] = [];
+    const db = drizzle(async (sql, params) => {
+      sent.push({ sql, params });
+      return { rows: sql.startsWith("select") ? [["a-1"], ["a-2"]] : [] };
+    }) as unknown as Db;
+
+    const source = tableAgentCleanup(
+      db,
+      "spend-limits",
+      spendLimits,
+      spendLimits.agentId,
+      { skipEmpty: true },
+    );
+    expect(source.name).toBe("spend-limits");
+    expect(await source.listAgentIds()).toEqual(["a-1", "a-2"]);
+    await source.cleanup("a-1");
+
+    const plain = tableAgentCleanup(
+      db,
+      "agent-env",
+      agentEnv,
+      agentEnv.agentId,
+    );
+    await plain.listAgentIds();
+
+    expect(sent).toHaveLength(3);
+    expect(sent[0]?.sql).toBe(
+      'select distinct "agent_id" from "spend_limits" where ("spend_limits"."agent_id" is not null and "spend_limits"."agent_id" <> $1)',
+    );
+    expect(sent[0]?.params).toEqual([""]);
+    expect(sent[1]?.sql).toBe(
+      'delete from "spend_limits" where "spend_limits"."agent_id" = $1',
+    );
+    expect(sent[1]?.params).toEqual(["a-1"]);
+    expect(sent[2]?.sql).toBe(
+      'select distinct "agent_id" from "agent_env" where "agent_env"."agent_id" is not null',
+    );
+    expect(sent[2]?.params).toEqual([]);
   });
 });

@@ -18,7 +18,7 @@ const { onFetchError, onFetchSuccess } =
 const { trpc } = await import("../../trpc.js");
 const { changesKeys } = await import("../../modules/changes/api/keys.js");
 const { processKeys } = await import("../../modules/processes/api/keys.js");
-const { harnessConfigCurrentKey, providerModelsKey } =
+const { harnessConfigCurrentKey } =
   await import("../../modules/sessions/api/session-pair.js");
 const { scheduleSessionsKey } =
   await import("../../modules/schedules/api/queries.js");
@@ -197,7 +197,6 @@ it("refreshes the satellite list of a screen that does not poll", async () => {
 it("refreshes the usage families whose polls stop", async () => {
   await expectRefetchedOnReturnAndReconnect({
     balance: trpc.connections.getProviderBalance.queryKey({ id: "conn-1" }),
-    "legacy spend": trpc.metrics.spendBreakdown.queryKey({} as never),
     turns: trpc.telemetry.turns.queryKey({} as never),
     turn: trpc.telemetry.turn.queryKey({} as never),
     "invocation turns": trpc.telemetry.invocationTurns.queryKey({} as never),
@@ -212,7 +211,6 @@ it("refreshes the usage families whose polls stop", async () => {
 it("refreshes the families a runtime without live updates cannot watch", async () => {
   await expectRefetchedOnReturnAndReconnect({
     "harness config": harnessConfigCurrentKey("a", "harness-1"),
-    "provider models": providerModelsKey("a", "harness-1", "provider-1"),
     "catalog models": trpc.connections.agentCatalog.queryKey({ agentId: "a" }),
     changes: changesKeys.list("a", "session-1"),
     processes: processKeys.list("a"),

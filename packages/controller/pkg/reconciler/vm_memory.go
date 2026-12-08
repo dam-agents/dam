@@ -8,7 +8,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/labels"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -237,18 +236,10 @@ func (r *AgentReconciler) MemoryPass(ctx context.Context) []string {
 	if !r.agentCacheReady() || r.backendHealthy() != nil {
 		return nil
 	}
-	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.Everything())
+	byOwner, err := r.agentsByOwner()
 	if err != nil {
 		slog.WarnContext(ctx, "vm memory: listing agents", "error", err)
 		return nil
-	}
-	byOwner := map[string][]*apiv1.Agent{}
-	for _, obj := range items {
-		a, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil || a.Labels[envoyOwnerLabel] == "" {
-			continue
-		}
-		byOwner[a.Labels[envoyOwnerLabel]] = append(byOwner[a.Labels[envoyOwnerLabel]], a)
 	}
 	var moved []string
 	for owner, agents := range byOwner {
@@ -284,7 +275,7 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 	if err != nil {
 		return "", false
 	}
-	r.refreshVMPool(ctx, owner)
+	r.refreshVMPoolFromCache(ctx, owner)
 	var first *apiv1.Agent
 	var up []string
 	lock := r.ownerLock(owner)
@@ -304,13 +295,12 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 	if first == nil {
 		return "", false
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: one usage read answers for every machine of the owner, where a status read each was a round trip per running agent every half minute. A machine the read does not list is one the runner does not hold, and its last measurement is forgotten as a status read of it would forget it. A runner that does not mark its machines with the memory figures is older than them — a runner release the controller has not rolled yet — and is asked about each machine in turn, as it was before, since its zeroes would count a warming machine at its measured use and forget the size a machine still runs at. A failed read leaves the last measurements in place, as a failed status read of one machine did, and does not end the pass: a measured machine counts at its last use and one never measured at its warm-up floor, or its size when that is smaller, as it does on any pass, and under the runner's pressure signal the need comes from the kernel's working set, which needs no measurement at all. Every sample is kept under the owner's lock, the one a reconcile records the runner's answer under, so the two cannot cross: a sample read before a refusal is kept before it, and the answer that follows drops it.
+	// UNIT_BOUNDARY_DESCRIPTION: one usage read answers for every machine of the owner, where a status read each was a round trip per running agent every half minute. A machine the read does not list is one the runner does not hold, and its last measurement is forgotten as a status read of it would forget it. A failed read leaves the last measurements in place, as a failed status read of one machine did, and does not end the pass: a measured machine counts at its last use and one never measured at its warm-up floor, or its size when that is smaller, as it does on any pass, and under the runner's pressure signal the need comes from the kernel's working set, which needs no measurement at all. Every sample is kept under the owner's lock, the one a reconcile records the runner's answer under, so the two cannot cross: a sample read before a refusal is kept before it, and the answer that follows drops it.
 	lock.Lock()
 	usage, err := runner.Usage(ctx)
-	switch {
-	case err != nil:
+	if err != nil {
 		slog.WarnContext(ctx, "vm memory: reading the runner's usage", "owner", owner, "error", err)
-	case usage.MachineFigures:
+	} else {
 		held := make(map[string]vmrunner.MachineUsage, len(usage.Machines))
 		for _, m := range usage.Machines {
 			held[m.ID] = m
@@ -318,14 +308,6 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 		for _, name := range up {
 			m := held[name]
 			r.noteMachineUse(name, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
-		}
-	default:
-		for _, name := range up {
-			status, err := runner.Status(ctx, name)
-			if err != nil {
-				continue
-			}
-			r.noteMachineUse(name, status)
 		}
 	}
 	lock.Unlock()

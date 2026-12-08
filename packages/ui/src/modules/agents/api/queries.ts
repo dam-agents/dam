@@ -1,4 +1,6 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { api } from "../../../api.js";
 import { queryClient } from "../../../query-client.js";
@@ -84,23 +86,6 @@ export function cachedAgent(agentId: string): AgentView | null {
   );
 }
 
-function lacksLiveUpdates(agent: AgentView): boolean {
-  return (
-    !agent.features.liveUpdates ||
-    !agent.access.permissions.includes("sessions")
-  );
-}
-
-export function useAgentLacksLiveUpdates(agentId: string | null): boolean {
-  const agent = useAgent(agentId);
-  return agent ? lacksLiveUpdates(agent) : false;
-}
-
-export function agentLacksLiveUpdates(agentId: string): boolean {
-  const agent = cachedAgent(agentId);
-  return agent ? lacksLiveUpdates(agent) : false;
-}
-
 export function useAgentRunState(
   agentId: string | null,
 ): AgentState | undefined {
@@ -140,17 +125,28 @@ export function useIsAgentOperable(agentId: string | null): boolean {
   return useAgentReach(agentId) === "operable";
 }
 
+export function useOperableAgentIds(
+  agents: readonly AgentView[],
+): ReadonlySet<string> {
+  const ids = useStore(
+    useShallow((s) =>
+      agents
+        .filter((a) => reachIn(s, a.id, a.state) === "operable")
+        .map((a) => a.id),
+    ),
+  );
+  return useMemo(() => new Set(ids), [ids]);
+}
+
 export function useIsAgentAnswerableSoon(agentId: string | null): boolean {
   const operable = useIsAgentOperable(agentId);
   const runState = useAgentRunState(agentId);
-  const compat = useAgentLacksLiveUpdates(agentId);
   const unreachable = useStore((s) =>
     agentId ? s.unreachableAgents.has(agentId) : false,
   );
   return (
     operable ||
-    (!compat &&
-      !unreachable &&
+    (!unreachable &&
       (runState === "starting" || runState === "preparing_workspace"))
   );
 }

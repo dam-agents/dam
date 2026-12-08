@@ -1,21 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 
 /**
  * TEST_OVERVIEW: a GitHub personal access token is checked against the user
  * endpoint of its host before it is saved. A 200 passes and names the login,
  * the expiry GitHub sends in `github-authentication-token-expiration` and,
  * for a classic token, the scopes in `X-OAuth-Scopes`. A 401 fails with
- * GitHub's own message, and a 403 that asks for SSO authorization fails with
+ * HTTP 401, and a 403 that asks for SSO authorization fails with
  * that. A 5xx, another 403, a timeout or a network error says nothing about
  * the token, so the check comes back unchecked.
  */
 
+/* UNIT_BOUNDARY_DESCRIPTION: the transport the token check sends with, so a spec names what its host answers without a socket. */
 function stubFetch(res: () => Response | Promise<Response>) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    calls.push({ url, headers: init?.headers as Record<string, string> });
+  configureOutboundTransport(async (target, init) => {
+    calls.push({
+      url: String(target),
+      headers: init?.headers as Record<string, string>,
+    });
     return res();
   });
   return calls;
@@ -26,7 +31,7 @@ const probe = (host = "github.com", value = "ghp_token") =>
 
 describe("GitHub token check", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
   });
 
   // TEST_SCENARIO: a classic token GitHub accepts passes, and the check names the login, the expiry and the scopes so the user sees that they pasted the right token.
@@ -79,7 +84,7 @@ describe("GitHub token check", () => {
     });
   });
 
-  // TEST_SCENARIO: a wrong, expired or revoked token gets a 401, and the reason carries GitHub's message.
+  // TEST_SCENARIO: a wrong, expired or revoked token gets a 401, and the reason reports HTTP 401 without echoing provider text.
   it("fails a token GitHub refuses", async () => {
     stubFetch(
       () =>
@@ -89,7 +94,7 @@ describe("GitHub token check", () => {
     );
     await expect(probe()).resolves.toEqual({
       status: "failed",
-      reason: "GitHub refused the token (Bad credentials)",
+      reason: "GitHub refused the token (HTTP 401)",
     });
   });
 
@@ -153,5 +158,22 @@ describe("GitHub token check", () => {
     const outcome = await probe("github.com", "ghp_secret");
     expect(JSON.stringify(outcome)).not.toContain("ghp_secret");
     expect(outcome.reason).toBe("GitHub could not be reached");
+  });
+
+  // TEST_SCENARIO: a 401 response body from GitHub or a custom host can carry arbitrary provider text, which must never enter the stored or logged check result.
+  it("keeps provider 401 response text out of the check result", async () => {
+    const marker = "CRED_PROBE_401_MARKER_552";
+    stubFetch(
+      () =>
+        new Response(JSON.stringify({ message: `refused ${marker}` }), {
+          status: 401,
+        }),
+    );
+    const outcome = await probe("github.example.com");
+    expect(outcome).toEqual({
+      status: "failed",
+      reason: "GitHub refused the token (HTTP 401)",
+    });
+    expect(JSON.stringify(outcome)).not.toContain(marker);
   });
 });

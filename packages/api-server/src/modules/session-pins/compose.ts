@@ -1,0 +1,40 @@
+import type { Db } from "db";
+import type {
+  AttentionItem,
+  SessionPinKey,
+  SessionPinsService,
+} from "api-server-api";
+
+import { createSessionPinsRepository } from "./infrastructure/session-pins-repository.js";
+import { createSessionPinsService } from "./services/session-pins-service.js";
+
+export interface SessionPinsModule {
+  forOwner(
+    owner: string,
+    mayPin: (agentId: string) => Promise<boolean>,
+  ): SessionPinsService;
+  pinnedSessionKeys(): Promise<Set<string>>;
+  deleteSessions(agentId: string, sessionIds: readonly string[]): Promise<void>;
+}
+
+export function composeSessionPinsModule(deps: {
+  db: Db;
+  attentionItemsOf: (
+    owner: string,
+    keys: readonly SessionPinKey[],
+  ) => Promise<AttentionItem[]>;
+}): SessionPinsModule {
+  const repo = createSessionPinsRepository(deps.db);
+  return {
+    forOwner: (owner, mayPin) =>
+      createSessionPinsService({
+        repo,
+        owner,
+        mayPin,
+        attentionItemsOf: deps.attentionItemsOf,
+      }),
+    pinnedSessionKeys: () => repo.listPinnedSessionKeys(),
+    deleteSessions: (agentId, sessionIds) =>
+      repo.deleteSessions(agentId, sessionIds),
+  };
+}

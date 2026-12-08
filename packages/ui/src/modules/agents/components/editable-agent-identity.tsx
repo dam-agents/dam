@@ -1,4 +1,5 @@
 import { Checkmark, Edit } from "@carbon/icons-react";
+import type { AvatarCharacter } from "api-server-api/avatar/svg";
 import { useId, useRef, useState } from "react";
 
 import { Tooltip } from "@/components/ui/tooltip";
@@ -8,7 +9,12 @@ import { cn } from "@/lib/utils";
 import type { AgentView } from "../../../types.js";
 import { useFreshAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
 import { useUpdateAgent } from "../api/mutations.js";
-import { AgentAvatar, resolveCharacter } from "./avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  type AgentAvatarMood,
+  avatarMood,
+  resolveCharacter,
+} from "./avatar/agent-avatar.js";
 import { AvatarPicker } from "./avatar/avatar-picker.js";
 import { NewAvatarDot } from "./avatar/new-avatar-dot.js";
 
@@ -37,6 +43,7 @@ export function EditableAgentIdentity({
       {...display}
       name={name}
       avatar={avatar}
+      mood={avatarMood(undefined, agent)}
       onRename={async (next) => {
         if (next === agent.name) return;
         const keepNameDerivedAvatar = agent.avatar
@@ -68,6 +75,7 @@ interface IdentityDisplay {
 export function EditableIdentity({
   name,
   avatar,
+  mood = "awake",
   onRename,
   onAvatarChange,
   avatarSize,
@@ -76,18 +84,17 @@ export function EditableIdentity({
 }: {
   name: string;
   avatar: string | null | undefined;
+  /** UNIT_BOUNDARY_DESCRIPTION: asleep and grey for a disabled Agent, as everywhere else it is drawn. */
+  mood?: AgentAvatarMood;
   onRename: (name: string) => Promise<void> | void;
-  onAvatarChange: (avatar: string) => void;
+  onAvatarChange: (avatar: AvatarCharacter) => void;
 } & IdentityDisplay) {
   const hasNewAvatar = useFreshAvatars().length > 0;
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const editEnded = useRef(false);
   const errorId = useId();
-  const current =
-    avatar?.startsWith("emoji:") || avatar?.startsWith("image:")
-      ? avatar
-      : resolveCharacter(name, avatar);
+  const current = resolveCharacter(name, avatar);
 
   const startEdit = () => {
     editEnded.current = false;
@@ -120,7 +127,12 @@ export function EditableIdentity({
   return (
     <>
       <AvatarPicker value={current} onChange={onAvatarChange}>
-        <AgentAvatar name={name} avatar={avatar} size={avatarSize} />
+        <AgentAvatar
+          name={name}
+          avatar={avatar}
+          size={avatarSize}
+          mood={mood}
+        />
         {hasNewAvatar && <NewAvatarDot className="-top-1 -right-1" />}
       </AvatarPicker>
       {draft === null ? (

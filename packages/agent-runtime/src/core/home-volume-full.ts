@@ -2,8 +2,6 @@ import { statfsSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import type { HomeVolume } from "agent-runtime-api";
 
-export const HOME_VOLUME_FULL_REASON = "HomeVolumeFull";
-
 const NEARLY_FULL_BYTES = 64 * 1024 * 1024;
 
 export async function readHomeVolume(

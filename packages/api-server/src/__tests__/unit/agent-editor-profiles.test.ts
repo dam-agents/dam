@@ -27,6 +27,7 @@ const resolveTarget = createAgentTargetResolver({
   schedules: { getById: async () => null },
   egressRules: { getById: async () => null },
   environments: { get: async () => null },
+  artifacts: { getAgentOf: async () => null },
   approvals: { getPending: async () => null },
 });
 
@@ -90,13 +91,16 @@ function world(user: UserIdentity) {
       };
     }),
   };
+  const agents = { isOwned: async (id: string) => id === AGENT };
   const ownerCtx = {
     profiles: ownerProfiles,
     connections,
+    agents,
   } as unknown as ApiContext;
   const ctx = {
     profiles: ownProfiles,
     connections,
+    agents,
     user,
     actOnAgent: createActOnAgent({
       user,

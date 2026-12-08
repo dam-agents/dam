@@ -32,8 +32,10 @@ for d in packages/vm-runner/target/*/.fingerprint packages/vm-runner/target/*/*/
   [ -n "$(find "$p" -mtime -3 -print -quit)" ] || victims+=("$p")
 done
 while IFS= read -r t; do victims+=("$t"); done < <(find packages/*/dist/oci -maxdepth 1 -name '*.tar' -mtime +3 2>/dev/null)
-for d in test-results playwright-report blob-report; do
-  [ -e "packages/e2e/playwright/$d" ] && victims+=("packages/e2e/playwright/$d")
+for suite in integration acceptance; do
+  for d in test-results playwright-report blob-report; do
+    [ -e "packages/e2e/$suite/$d" ] && victims+=("packages/e2e/$suite/$d")
+  done
 done
 
 kb=0

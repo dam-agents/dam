@@ -1,9 +1,11 @@
 name: CodeQL analyze
 
 # One language's code scanning, called by the codeql-<language>.yml workflows.
-# Each caller carries its own `paths` filter, so a pull request that touches no
-# file of a language never starts that language's workflow, and holds no runner
-# slot for it. Default setup could not filter: it analysed every language on
+# Each caller carries the same `paths` filter on `pull_request` and on `push`,
+# so a push or a pull request that changes none of a language's paths (its
+# source files and its workflow files) never starts that language's workflow,
+# and holds no runner slot for it; the Monday schedule keeps a full analysis of
+# every language. Default setup could not filter: it analysed every language on
 # every pull request.
 #
 # The category matches default setup's (`/language:<language>`), so alerts keep
@@ -45,15 +47,15 @@ jobs:
         with:
           persist-credentials: false
       - if: inputs.language == 'go'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: packages/controller/go.mod
           cache: false
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           languages: ${{ inputs.language }}
           build-mode: ${{ inputs.build-mode }}
           queries: ${{ inputs.quality && 'code-quality' || '' }}
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           category: /language:${{ inputs.language }}

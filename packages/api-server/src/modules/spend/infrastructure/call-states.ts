@@ -14,6 +14,7 @@ export interface CallMeta {
   readonly connectionId: string | null;
   readonly providers: readonly string[];
   readonly sessionId: string | null;
+  readonly harness?: string | null;
   readonly routerCallId?: string | null;
   readonly startedAt: Date;
 }
@@ -48,8 +49,10 @@ export interface CallStates {
   rebook(callId: string, sessionId: string): Promise<void>;
   reprice(
     callId: string,
-    costMicros: number,
-    estimatedCalls: number,
+    amounts: Pick<
+      CallAmounts,
+      "costMicros" | "estimatedCalls" | "awaitingCalls"
+    >,
   ): Promise<void>;
   heard(callId: string): Promise<void>;
   openCount(agentId: string): Promise<number>;
@@ -130,7 +133,7 @@ return 0
 
 const REPRICE_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-redis.call('HSET', KEYS[1], 'a_costMicros', ARGV[1], 'a_estimatedCalls', ARGV[2])
+redis.call('HSET', KEYS[1], 'a_costMicros', ARGV[1], 'a_estimatedCalls', ARGV[2], 'a_awaitingCalls', ARGV[3])
 return 1
 `;
 
@@ -154,6 +157,7 @@ export function createRedisCallStates(redis: Redis): CallStates {
           m_conn: meta.connectionId ?? "",
           m_providers: meta.providers.join(","),
           m_session: meta.sessionId ?? "",
+          m_harness: meta.harness ?? "",
           m_router_call: meta.routerCallId ?? "",
           m_started: String(meta.startedAt.getTime()),
         })
@@ -214,6 +218,7 @@ export function createRedisCallStates(redis: Redis): CallStates {
               connectionId: hash.m_conn || null,
               providers: (hash.m_providers ?? "").split(",").filter(Boolean),
               sessionId: hash.m_session || null,
+              harness: hash.m_harness || null,
               routerCallId: hash.m_router_call || null,
               startedAt: new Date(Number(hash.m_started)),
             }
@@ -260,13 +265,14 @@ export function createRedisCallStates(redis: Redis): CallStates {
       await redis.eval(REBOOK_SCRIPT, 1, callKey(callId), sessionId);
     },
 
-    async reprice(callId, costMicros, estimatedCalls) {
+    async reprice(callId, amounts) {
       await redis.eval(
         REPRICE_SCRIPT,
         1,
         callKey(callId),
-        String(costMicros),
-        String(estimatedCalls),
+        String(amounts.costMicros),
+        String(amounts.estimatedCalls),
+        String(amounts.awaitingCalls),
       );
     },
 

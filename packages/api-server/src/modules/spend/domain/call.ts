@@ -14,7 +14,9 @@ export type ApiDialect =
   | "openai-responses"
   | "openai-embeddings"
   | "bedrock-invoke"
-  | "bedrock-converse";
+  | "bedrock-converse"
+  /* UNIT_BOUNDARY_DESCRIPTION: a request on a paid provider's host whose path the gateway does not know. It is metered rather than passed as free: the record says so, and the check refuses it like any other call at a limit. */
+  | "unrecognized";
 
 export interface RawUsage {
   readonly inputTokens?: number;
@@ -104,11 +106,13 @@ export function measureCall(record: CallRecord, book: PriceBook): CallMeasure {
       priceModel,
       needsReferenceCost: false,
       estimateReasons: [],
-      amounts: callAmounts(usage, 0, false, record.durationMs),
+      amounts: callAmounts(usage, 0, false, false, record.durationMs),
     };
+  /* UNIT_BOUNDARY_DESCRIPTION: a reply the meter could not read as text is counted by its bytes only where those bytes are tokens of the answer. An unrecognized path is no such shape: its reply may be an image, audio or a vector, so its missing counts stay missing and its cost comes from an estimate. */
   const outputShort =
     record.final &&
     record.dialect !== "openai-embeddings" &&
+    record.dialect !== "unrecognized" &&
     (!record.complete || record.usage.outputTokens === undefined);
   const metered: NormalizedUsage = outputShort
     ? {
@@ -138,7 +142,6 @@ export function measureCall(record: CallRecord, book: PriceBook): CallMeasure {
       [outputShort && !record.complete, "stream-cut"],
       [outputShort && record.complete, "output-uncounted"],
       [ambiguous, "providers-ambiguous"],
-      [price.source === "estimate", "model-unpriced"],
       [awaiting, "awaiting-price"],
       [record.final && !reported, "usage-missing"],
       [record.final && reported && cost === null, "cost-unknown"],
@@ -155,7 +158,13 @@ export function measureCall(record: CallRecord, book: PriceBook): CallMeasure {
     priceModel,
     needsReferenceCost,
     estimateReasons,
-    amounts: callAmounts(metered, cost ?? 0, estimated, record.durationMs),
+    amounts: callAmounts(
+      metered,
+      cost ?? 0,
+      estimated,
+      awaiting,
+      record.durationMs,
+    ),
   };
 }
 
@@ -163,6 +172,7 @@ function callAmounts(
   usage: NormalizedUsage,
   costMicros: number,
   estimated: boolean,
+  awaiting: boolean,
   durationMs: number,
 ): CallAmounts {
   return {
@@ -176,6 +186,7 @@ function callAmounts(
     webSearches: usage.webSearches,
     calls: 1,
     estimatedCalls: estimated ? 1 : 0,
+    awaitingCalls: awaiting ? 1 : 0,
     durationMs,
   };
 }

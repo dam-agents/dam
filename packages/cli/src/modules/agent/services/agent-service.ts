@@ -38,6 +38,12 @@ export interface AgentService {
   restart(
     id: string,
   ): Promise<Result<void, TransportError | AuthRequiredError | NotFoundError>>;
+  setDisabled(
+    id: string,
+    disabled: boolean,
+  ): Promise<
+    Result<AgentView, TransportError | AuthRequiredError | NotFoundError>
+  >;
   updateIdentity(
     input: Pick<AgentUpdateInput, "id" | "name" | "avatar">,
   ): Promise<
@@ -45,9 +51,6 @@ export interface AgentService {
   >;
   unlockedCharacters(): Promise<
     Result<readonly string[], TransportError | AuthRequiredError>
-  >;
-  customAvatarsEnabled(): Promise<
-    Result<boolean, TransportError | AuthRequiredError>
   >;
 }
 
@@ -98,6 +101,13 @@ export function createAgentService(deps: { trpc: TrpcClient }): AgentService {
         return notFoundOnMutate(e, id);
       }
     },
+    async setDisabled(id, disabled) {
+      try {
+        return ok(await deps.trpc.agents.setDisabled.mutate({ id, disabled }));
+      } catch (e) {
+        return notFoundOnMutate(e, id);
+      }
+    },
     async updateIdentity(input) {
       try {
         return ok(await deps.trpc.agents.update.mutate(input));
@@ -110,11 +120,6 @@ export function createAgentService(deps: { trpc: TrpcClient }): AgentService {
         (await deps.trpc.gettingStarted.progress.query()).unlocks.map(
           (u) => u.character,
         ),
-      );
-    },
-    async customAvatarsEnabled() {
-      return trpcCall(
-        async () => (await deps.trpc.features.flags.query())["custom-avatars"],
       );
     },
   };

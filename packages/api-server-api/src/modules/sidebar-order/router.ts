@@ -1,13 +1,13 @@
 import { t } from "../../trpc.js";
 import {
   browserOnlyProcedure,
-  readAgentProcedure,
+  readOwnerProcedure,
   requireWildcardBinding,
 } from "../../auth-procedures.js";
 import { sidebarOrderAgentsInputSchema } from "./schemas.js";
 
 export const sidebarOrderRouter = t.router({
-  get: readAgentProcedure
+  get: readOwnerProcedure
     .use(requireWildcardBinding)
     .query(({ ctx }) => ctx.sidebarOrder.get()),
 

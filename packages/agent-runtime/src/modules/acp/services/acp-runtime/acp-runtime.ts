@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
-import type { PendingRestart, Sender, Session } from "agent-runtime-api";
+import {
+  MODEL_REFUSED_BY_HARNESS_REASON,
+  type PendingRestart,
+  type Sender,
+  type Session,
+} from "agent-runtime-api";
 import {
   buildPlatformSenderRecordedNotification,
   buildPlatformTurnStartedNotification,
@@ -94,6 +99,8 @@ import {
 } from "../../infrastructure/session-metadata-store.js";
 import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import { withReplayLog } from "./replay-history.js";
 import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
@@ -118,6 +125,7 @@ import {
   type ModeRole,
   type PromptFate,
   type PromptSubmission,
+  type SteerOnlyAnswer,
   type SteerOutcome,
 } from "./prompt-scheduler.js";
 import { createInterruptSteers } from "./interrupt-steers.js";
@@ -177,7 +185,11 @@ export interface AcpRuntime {
   hasSessionWork(sessionId: string): boolean;
   toolCallsOpen(sessionId: string): boolean;
   harnessBusy(sessionId: string): boolean;
-  sessionFrames(sessionId: string): { frames: string[]; truncated: boolean };
+  sessionFrames(sessionId: string): {
+    frames: string[];
+    truncated: boolean;
+    partial: boolean;
+  };
   resetSession(sessionId: string): void;
   markSessionCold(sessionId: string): void;
   releaseSession(sessionId: string): void;
@@ -202,6 +214,7 @@ export interface AcpRuntimeDeps {
   workingDir: string;
   log?: (msg: string) => void;
   orphanTtlMs?: number;
+  permissionTtlMs?: () => number | undefined;
   envForceRecycleMs?: number;
   idleReapDelayMs?: number;
   envReadyAtBoot?: boolean;
@@ -225,6 +238,7 @@ export interface AcpRuntimeDeps {
   harnessState?: HarnessStatePort;
   presumeIdleMs?: number;
   undeliveredPrompts: UndeliveredPromptStore;
+  replayLogs?: ReplayLogs;
   continuedFrom: ContinuedFromStore;
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
@@ -312,6 +326,16 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   const sessionSteering = (): SessionSteering | null =>
     deps.steering ?? (harnessSteers ? "native" : null);
   const steersByInterrupt = (): boolean => sessionSteering() === "interrupt";
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a harness whose manifest says it steers
+   * natively proves it only in its initialize answer, which a harness still
+   * starting has not sent. A steer that arrives meanwhile is not refused as
+   * unsupported, which a channel takes as final for its whole conversation:
+   * it waits for a steer point like any other, and steers once the answer
+   * says the harness can.
+   */
+  const steeringAwaitsInitialize = (): boolean =>
+    deps.steering === "native" && initializeAnswer === null;
   const runtimeSteers = (): boolean =>
     steersByInterrupt() || (sessionSteering() === "native" && harnessSteers);
   const servedSteers = deps.servedSteers ?? createServedSteers();
@@ -332,6 +356,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   let initializeAnswer: { result?: unknown; error?: unknown } | null = null;
   let initializeWaiters: { channel: ClientChannel; id: unknown }[] | null =
     null;
+  let initializeInFlight: number | null = null;
+  let framesAwaitingInitialize: unknown[] | null = null;
   const engagedSessions = new Map<ClientChannel, Set<string>>();
   const nonViewerChannels = new Set<ClientChannel>();
   const unseeingChannels = new Set<ClientChannel>();
@@ -443,8 +469,40 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     );
   }
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a harness may refuse every request until it has
+   * answered its first initialize, as Bob does. While a forwarded initialize is
+   * unanswered, every other frame waits here in order and goes to the harness
+   * right after the answer. Each waiting request already has its outbound
+   * mapping, so a teardown before the answer answers it like any request the
+   * harness never answered. The hold ends on the answer to that initialize's
+   * id, not on its outbound mapping, which a client that leaves before the
+   * answer takes away.
+   */
   function sendToHarness(frame: unknown): boolean {
-    return lease.send(deps.harnessState?.request(frame) ?? frame);
+    const outgoing = deps.harnessState?.request(frame) ?? frame;
+    if (framesAwaitingInitialize !== null) {
+      framesAwaitingInitialize.push(outgoing);
+      return true;
+    }
+    const sent = lease.send(outgoing);
+    if (
+      sent &&
+      isNonNullObject(outgoing) &&
+      outgoing.method === "initialize" &&
+      typeof outgoing.id === "number"
+    ) {
+      initializeInFlight = outgoing.id;
+      framesAwaitingInitialize = [];
+    }
+    return sent;
+  }
+
+  function releaseFramesAwaitingInitialize(): void {
+    const waiting = framesAwaitingInitialize ?? [];
+    initializeInFlight = null;
+    framesAwaitingInitialize = null;
+    for (const frame of waiting) lease.send(frame);
   }
 
   function dropHarnessWork(sessionId: string): void {
@@ -640,10 +698,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     logBytesCap,
     replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     engagedChannelsFor,
+    ...(deps.replayLogs && { files: deps.replayLogs }),
   });
 
   const pendingRequests = createPendingAgentRequests({
     orphanTtlMs,
+    permissionTtlMs: () => deps.permissionTtlMs?.() ?? orphanTtlMs,
     channelsFor(sessionId) {
       return sessionId === null
         ? [...engagedSessions.keys()]
@@ -694,7 +754,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return undelivered;
     },
     queueOf(sessionId) {
-      return promptScheduler.snapshot(sessionId);
+      return promptScheduler.listing(sessionId);
     },
     supersededFor(sessionId) {
       return [...(supersededEchoes.get(sessionId) ?? [])];
@@ -731,7 +791,18 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     log(msg) {
       deps.log?.(msg);
     },
-    historyProvider: deps.historyProvider,
+    historyProvider: deps.replayLogs
+      ? withReplayLog({
+          files: deps.replayLogs,
+          ...(deps.historyProvider && { inner: deps.historyProvider }),
+          pageBytes: logBytesCap,
+          unstored: (sessionId) =>
+            deps.sessionMetadata?.get(sessionId)?.unstored === true,
+          onSource: (sessionId, source, positions, older, epoch) =>
+            transcript.fillSource(sessionId, source, positions, older, epoch),
+        })
+      : deps.historyProvider,
+    historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     onProviderServed(sessionId) {
       harnessColdSessions.add(sessionId);
       deps.sessionMetadata?.markStored(sessionId);
@@ -1028,6 +1099,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     promptScheduler.refuseQueue(
       sessionId,
       `The harness refused the session's model: ${details ?? String(error.message ?? "unknown error")}`,
+      { platform: { reason: MODEL_REFUSED_BY_HARNESS_REASON } },
     );
     return false;
   }
@@ -1218,6 +1290,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       });
     initializeAnswer = null;
     initializeWaiters = null;
+    initializeInFlight = null;
+    framesAwaitingInitialize = null;
     deps.backgroundWork.clear();
     if (reason === "agent-exited") deps.onHarnessExited?.();
   }
@@ -1229,8 +1303,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   }
 
   function describeBusy(): string {
+    const waiting = promptScheduler.waitingWork();
     return (
       `${promptScheduler.activeTurnCount()} turn(s), ` +
+      `${waiting.queuedPrompts} queued prompt(s), ` +
+      `${waiting.steers} steer(s) in flight, ` +
+      `${waiting.settings} session setting(s) not yet applied, ` +
       `${pendingRequests.size()} pending request(s), ` +
       `${unansweredCalls().length} call(s) in flight, ` +
       `${harnessActivity.busySessions().length} harness turn(s) after a prompt, ` +
@@ -1560,10 +1638,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return;
     }
     if (!promptScheduler.hasWork(sessionId)) {
+      logSteerNotTaken(sessionId, promptId, "noRunningTurn", 0);
       servedSteers.settle(sessionId, promptId, "noRunningTurn");
       return;
     }
-    if (!runtimeSteers()) {
+    if (!runtimeSteers() && !steeringAwaitsInitialize()) {
+      deps.log?.(
+        `steer ${promptId} for ${sessionId} not taken: the harness cannot steer (manifest ${String(deps.steering ?? "none")}, initialize ${initializeAnswer === null ? "unanswered" : "does not steer"})`,
+      );
       servedSteers.drop(sessionId, promptId);
       sendToChannel(
         channel,
@@ -1581,6 +1663,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     engage(channel, sessionId);
     const sender = stampedSenderOf(params, "sender");
     const outboundId = nextOutboundId++;
+    const servedAt = performance.now();
     promptScheduler.submit({
       sessionId,
       channel,
@@ -1599,9 +1682,35 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       ...(sender !== null && { sender }),
       steerOnly: {
         targetPromptId,
-        answer: (answer) => servedSteers.settle(sessionId, promptId, answer),
+        answer: (answer) => {
+          if (answer !== "injected")
+            logSteerNotTaken(
+              sessionId,
+              promptId,
+              answer,
+              performance.now() - servedAt,
+            );
+          servedSteers.settle(sessionId, promptId, answer);
+        },
       },
     });
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a channel's steer that does not join its turn
+   * becomes that channel's next turn, and only this line says why: the answer
+   * the sender got, and how long the steer waited for a steer point first. A
+   * steer answered after a long wait waited out the turn.
+   */
+  function logSteerNotTaken(
+    sessionId: string,
+    promptId: string,
+    answer: SteerOnlyAnswer,
+    waitedMs: number,
+  ): void {
+    deps.log?.(
+      `steer ${promptId} for ${sessionId} not taken: ${answer} after ${String(Math.round(waitedMs))} ms`,
+    );
   }
 
   function rewriteRefusal(
@@ -1637,6 +1746,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   function retireSession(sessionId: string): void {
     deps.sessionMetadata?.tombstone(sessionId);
+    transcript.discard(sessionId);
     deps.undeliveredPrompts.forgetSession(sessionId);
     deps.continuedFrom.forgetSession(sessionId);
     deps.activeTurns.remove(sessionId);
@@ -1988,7 +2098,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     appliedSettings.delete(sessionId);
     autonomousTurns.end(sessionId);
     localCommandEchoes.end(sessionId);
-    transcript.forget(sessionId);
+    transcript.discard(sessionId);
     openToolCalls.delete(sessionId);
     generating.delete(sessionId);
     supersededEchoes.delete(sessionId);
@@ -2053,7 +2163,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const line = JSON.stringify(
       buildPlatformQueueChangedNotification({
         sessionId,
-        items: promptScheduler.snapshot(sessionId),
+        items: promptScheduler.listing(sessionId),
       }),
     );
     for (const channel of engagedViewersOf(sessionId)) channel.send(line);
@@ -2230,6 +2340,30 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         ownReply(frame);
         return;
       }
+      if (outboundId === initializeInFlight) {
+        sessionCloseSupported = hasSessionCapability(frame, "close");
+        sessionResumeSupported = hasSessionCapability(frame, "resume");
+        sessionForkSupported = hasSessionCapability(frame, "fork");
+        harnessSteers = steeringSupported(
+          (frame as { result?: unknown }).result,
+        );
+        if (deps.steering === "native" && !harnessSteers)
+          deps.log?.(
+            "the manifest says the harness steers natively, but its initialize answer does not advertise steering; mid-turn messages wait for the next turn",
+          );
+        const { result, error } = frame as {
+          result?: unknown;
+          error?: unknown;
+        };
+        for (const w of initializeWaiters ?? [])
+          sendToChannel(
+            w.channel,
+            JSON.stringify({ jsonrpc: "2.0", id: w.id, result, error }),
+          );
+        initializeWaiters = null;
+        if (result !== undefined) initializeAnswer = { result };
+        releaseFramesAwaitingInitialize();
+      }
       const mapping = outboundIdToClient.get(outboundId);
       if (mapping) {
         outboundIdToClient.delete(outboundId);
@@ -2246,30 +2380,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           )
         )
           return;
-
-        if (mapping.method === "initialize") {
-          sessionCloseSupported = hasSessionCapability(frame, "close");
-          sessionResumeSupported = hasSessionCapability(frame, "resume");
-          sessionForkSupported = hasSessionCapability(frame, "fork");
-          harnessSteers = steeringSupported(
-            (frame as { result?: unknown }).result,
-          );
-          if (deps.steering === "native" && !harnessSteers)
-            deps.log?.(
-              "the manifest says the harness steers natively, but its initialize answer does not advertise steering; mid-turn messages wait for the next turn",
-            );
-          const { result, error } = frame as {
-            result?: unknown;
-            error?: unknown;
-          };
-          for (const w of initializeWaiters ?? [])
-            sendToChannel(
-              w.channel,
-              JSON.stringify({ jsonrpc: "2.0", id: w.id, result, error }),
-            );
-          initializeWaiters = null;
-          if (result !== undefined) initializeAnswer = { result };
-        }
 
         const sidFromResult = extractResultSessionId(frame);
         const sidForChannel = sidFromResult ?? mapping.attachSessionId;
@@ -2438,6 +2548,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               }),
             ),
           );
+          if (turnEnded) void transcript.settle(sid);
           if (chatFormFix !== null)
             deps.onChatFormFix?.(sid, chatFormFix.prompt);
           if (turnEnded && (runPrompt || isRunSession(sid))) {
@@ -2536,8 +2647,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           accumulateRunText(sessionId, text);
         const update = sessionUpdateKind(frame);
         const promptTurn = promptScheduler.activeTurnId(sessionId);
-        if (text !== null && promptTurn !== null)
-          chatFormChecks.text(promptTurn, text);
+        if (promptTurn !== null) {
+          if (text !== null)
+            chatFormChecks.text(promptTurn, text, agentMessageIdOf(frame));
+          else if (breaksTextPart(frame)) chatFormChecks.breakText(promptTurn);
+        }
         transcript.append(
           sessionId,
           logged,
@@ -2555,6 +2669,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const frame = parseFrame(data);
     if (!frame) {
       deps.log?.(`dropping non-JSON client message: ${data}`);
+      return;
+    }
+    if (!engagedSessions.has(channel)) {
+      deps.log?.(
+        "dropping a client frame that came after the runtime let its connection go",
+      );
       return;
     }
 
@@ -2727,6 +2847,37 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               error: { code: -32602, message: "invalid rewriteFrom params" },
             }),
           );
+        return;
+      }
+
+      if (method === "platform/reloadHistory" && paramsSid) {
+        if (
+          promptScheduler.hasWork(paramsSid) ||
+          bootstrap.has(paramsSid) ||
+          pendingRequests.hasFor(paramsSid) ||
+          harnessActivity.isBusy(paramsSid) ||
+          deps.backgroundWork.hasWork(paramsSid)
+        ) {
+          sendToChannel(
+            channel,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: frame.id,
+              error: {
+                code: -32000,
+                message:
+                  "the Session is busy; reload its history once its work ends",
+              },
+            }),
+          );
+          return;
+        }
+        tearDownSession(paramsSid);
+        transcript.discard(paramsSid);
+        sendToChannel(
+          channel,
+          JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
+        );
         return;
       }
 
@@ -3443,6 +3594,38 @@ function extractAgentTextChunk(frame: unknown): string | null {
   const content = update.content;
   if (!isNonNullObject(content) || content.type !== "text") return null;
   return typeof content.text === "string" ? content.text : null;
+}
+
+function agentMessageIdOf(frame: unknown): string | undefined {
+  const messageId = sessionUpdateOf(frame)?.messageId;
+  return typeof messageId === "string" && messageId !== ""
+    ? messageId
+    : undefined;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: an update the chat shows between two texts of a
+ * reply — a tool call, a thought, an image — ends the text part before it, and
+ * the chat renders each text part on its own.
+ */
+function breaksTextPart(frame: unknown): boolean {
+  const update = sessionUpdateOf(frame);
+  const content = isNonNullObject(update?.content) ? update.content : null;
+  switch (update?.sessionUpdate) {
+    case "tool_call":
+      return true;
+    case "agent_thought_chunk":
+      return (
+        content?.type === "image" ||
+        (content?.type === "text" &&
+          typeof content.text === "string" &&
+          content.text !== "")
+      );
+    case "agent_message_chunk":
+      return content?.type === "image";
+    default:
+      return false;
+  }
 }
 
 function extractParamsSessionId(frame: unknown): string | null {

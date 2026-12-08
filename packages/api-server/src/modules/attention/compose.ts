@@ -1,4 +1,5 @@
 import type {
+  AttentionItem,
   AttentionService,
   CostReviewOffer,
   DefaultModelNotice,
@@ -6,7 +7,6 @@ import type {
   OwnerQuestionNotice,
   SecurityCheckReport,
 } from "api-server-api";
-import type { RuntimeFeatures } from "agent-runtime-api";
 import type { Db } from "db";
 
 import type { InfraAgent } from "../agents/infrastructure/agent-mappers.js";
@@ -14,7 +14,10 @@ import type { InfraAgent } from "../agents/infrastructure/agent-mappers.js";
 import { ATTENTION_RETENTION_DAYS } from "./domain/types.js";
 import { createAttentionRepository } from "./infrastructure/attention-repository.js";
 import { createSessionWatchClient } from "./infrastructure/session-watch-client.js";
-import { createAttentionService } from "./services/attention-service.js";
+import {
+  createAttentionService,
+  toItem,
+} from "./services/attention-service.js";
 import {
   createSessionWatcher,
   type SessionWatcher,
@@ -45,13 +48,19 @@ export function composeAttentionService(deps: {
   });
 }
 
-export function composeAttentionRetention(db: Db): {
+export function composeAttentionRetention(deps: {
+  db: Db;
+  keptSessions: () => Promise<ReadonlySet<string>>;
+}): {
   retentionTick: () => Promise<void>;
 } {
-  const repo = createAttentionRepository(db);
+  const repo = createAttentionRepository(deps.db);
   return {
     retentionTick: async () => {
-      const n = await repo.deleteOlderThan(ATTENTION_RETENTION_DAYS);
+      const n = await repo.deleteOlderThan(
+        ATTENTION_RETENTION_DAYS,
+        await deps.keptSessions(),
+      );
       if (n > 0) {
         process.stderr.write(
           `[attention/retention] deleted ${n} attention_records older than ${ATTENTION_RETENTION_DAYS}d\n`,
@@ -59,6 +68,17 @@ export function composeAttentionRetention(db: Db): {
       }
     },
   };
+}
+
+export type AttentionItemsOf = (
+  ownerSub: string,
+  keys: readonly { agentId: string; sessionId: string }[],
+) => Promise<AttentionItem[]>;
+
+export function composeAttentionItemsOf(db: Db): AttentionItemsOf {
+  const repo = createAttentionRepository(db);
+  return async (ownerSub, keys) =>
+    (await repo.listForOwnerSessions(ownerSub, keys)).map(toItem);
 }
 
 export function createAttentionCleanupHook(
@@ -76,16 +96,14 @@ export function composeSessionWatcher(deps: {
   db: Db;
   namespace: string;
   listAgents: () => Promise<InfraAgent[]>;
-  runtimeFeaturesFor: (
-    agentIds: string[],
-  ) => Promise<Map<string, RuntimeFeatures>>;
   onTurnEnded: (agentId: string, sessionId: string) => void;
+  onSessionsGone: (agentId: string, sessionIds: readonly string[]) => void;
   log: (message: string) => void;
 }): SessionWatcher {
   return createSessionWatcher({
     listAgents: deps.listAgents,
     onTurnEnded: deps.onTurnEnded,
-    runtimeFeaturesFor: deps.runtimeFeaturesFor,
+    onSessionsGone: deps.onSessionsGone,
     sessions: createSessionWatchClient(deps.namespace, deps.log),
     repo: createAttentionRepository(deps.db),
     log: deps.log,

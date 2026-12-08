@@ -16,6 +16,7 @@ import {
   JWTExpired,
 } from "jose/errors";
 import {
+  AGENT_KEY_REFUSAL,
   authenticatePrincipal,
   createAuth,
 } from "../../apps/api-server/admission/auth.js";
@@ -55,6 +56,28 @@ const middleware = createAuthMiddleware(
 );
 
 const next = async () => "NEXT" as never;
+
+function keyMiddleware(belongsTo: { agentId?: string }) {
+  const keyAuth = createAuth(
+    { issuers: ["http://kc/realms/platform"], jwksUrl: "http://kc/jwks" },
+    {
+      verifyApiKey: async () => ({
+        ok: true,
+        value: {
+          id: "key-1",
+          ownerSub: "owner-1",
+          scopes: ["agents:read"],
+          agentIds: ["agent-1"],
+          ...belongsTo,
+        },
+      }),
+    },
+  );
+  return createAuthMiddleware(
+    (token, site) => authenticatePrincipal(keyAuth.verify, token, site),
+    { uiClientId: "platform-ui", cliClientId: "platform-cli" },
+  );
+}
 
 beforeEach(() => verifyMock.mockReset());
 
@@ -184,6 +207,38 @@ describe("auth middleware audit", () => {
     expect(responses[0]!.status).toBe(401);
     const rec = cap.records().find((r) => r.msg === "authn.deny")!;
     expect(rec.reason).toBe("revoked");
+  });
+
+  // TEST_SCENARIO: a live key that belongs to an Agent calls the API. It is refused at the door with 403, whatever it asks for, the answer says why in words the CLI prints, the request goes no further, and the record names the Agent.
+  it("refuses a key that belongs to an Agent, and names the Agent in the record", async () => {
+    const cap = capture();
+    const { c, responses } = fakeCtx({ authorization: "Bearer pk_agent" });
+    const reached: string[] = [];
+    await keyMiddleware({ agentId: "agent-1" })(
+      c as any,
+      (async () => reached.push("handler")) as any,
+    );
+    expect(responses[0]).toEqual({
+      status: 403,
+      body: { error: "forbidden", message: AGENT_KEY_REFUSAL },
+    });
+    expect(reached).toEqual([]);
+    const rec = cap.records().find((r) => r.msg === "authz.deny")!;
+    expect(rec.actor).toBe("agent-1");
+    expect(rec.actorKind).toBe("agent");
+    expect(rec.reason).toBe("agent-key-allows-nothing");
+  });
+
+  // TEST_SCENARIO: an owner's own key bound to the same Agent belongs to no Agent, so the door lets it through as before: only a key that is an Agent's own is refused.
+  it("lets through an owner's key that is bound to an Agent", async () => {
+    const { c, responses } = fakeCtx({ authorization: "Bearer pk_owner" });
+    const reached: string[] = [];
+    await keyMiddleware({})(
+      { ...c, res: { body: null, headers: new Headers() } } as any,
+      (async () => reached.push("handler")) as any,
+    );
+    expect(responses).toEqual([]);
+    expect(reached).toEqual(["handler"]);
   });
 
   it("logs authz.deny against the decoded sub when the required role is missing", async () => {

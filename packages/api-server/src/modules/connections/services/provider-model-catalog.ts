@@ -1,6 +1,5 @@
 import {
   aliasForTemplateId,
-  createModelDiscovery,
   displayNameForTemplate,
   harnessFits,
   layerMetadata,
@@ -59,13 +58,13 @@ export interface ProviderModelCatalog {
  */
 export function createProviderModelCatalog(deps: {
   secretStore: SecretStore;
-  discover?: ModelDiscovery;
+  discover: ModelDiscovery;
   table?: PriceTable;
   now?: () => Date;
   refreshMs?: number;
   shipped?: Record<string, ShippedHarnessFacts>;
 }): ProviderModelCatalog {
-  const discover = deps.discover ?? createModelDiscovery({ log: logListing });
+  const { discover } = deps;
   const table = deps.table ?? VENDORED_PRICE_TABLE;
   const now = deps.now ?? (() => new Date());
   const refreshMs = deps.refreshMs ?? REFRESH_MS;

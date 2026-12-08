@@ -7,6 +7,11 @@ import type { ConnectionsRepository } from "../../modules/connections/infrastruc
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { configureLogger } from "../../core/logger.js";
+import {
+  fakeMcpToolLister,
+  noConnectionsParent,
+  unused,
+} from "../helpers/connections-service.js";
 
 /**
  * TEST_OVERVIEW: a provider connection's settings (the Bob pins) change in
@@ -17,22 +22,14 @@ import { configureLogger } from "../../core/logger.js";
 
 configureLogger({ level: "error", write: () => {} });
 
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
-
 function makeService() {
   const rows = new Map<string, Connection>();
   const secretWrites: string[] = [];
   const probed: string[] = [];
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
-    damConnectionOffered: async () => true,
+    parentOf: noConnectionsParent,
+    mcpToolLister: fakeMcpToolLister(),
     harnesses: { default: "claude-code", harnesses: [] },
     ownerId: "owner",
     templates: createConnectionTemplateRegistry(buildCatalog()),
@@ -58,12 +55,15 @@ function makeService() {
       putFields: async (ref) => void secretWrites.push(ref.path),
     }),
     fanOut: {
+      project: async ({ agentId }) => void fannedOut.push(agentId),
+      publish: async () => {},
       apply: async ({ agentId }) => void fannedOut.push(agentId),
     },
     oauthFlow: unused(),
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: {

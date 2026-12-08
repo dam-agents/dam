@@ -4,6 +4,7 @@ import type {
   ApprovalView,
   ApprovalsService,
   EgressRuleSource,
+  SlackPostPayload,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
@@ -14,6 +15,7 @@ import {
   pickOptionId,
 } from "../infrastructure/wrapper-response-frames.js";
 import { securityLog } from "../../../core/security-log.js";
+import { auditedRulePath } from "../../../core/audit-path.js";
 import { emit, EventType } from "../../../events.js";
 
 function emitResolved(row: PendingApprovalRow, verdict: ApprovalVerdict): void {
@@ -25,10 +27,12 @@ function emitResolved(row: PendingApprovalRow, verdict: ApprovalVerdict): void {
     resolution: verdict,
     ...((row.payload.kind === "ext_authz" ||
       row.payload.kind === "egress_proposal" ||
-      row.payload.kind === "web_search") &&
+      row.payload.kind === "web_search" ||
+      row.payload.kind === "mcp_tool_call") &&
     row.payload.forAgentId
       ? { forAgentId: row.payload.forAgentId }
       : {}),
+    ...(row.ownerRoute ? { ownerRoute: row.ownerRoute } : {}),
   });
 }
 
@@ -74,8 +78,19 @@ export interface WrapperFrameSender {
   send(agentId: string, frame: string): Promise<void>;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: posts the message of an approved post outside the Agent's connected conversations, as the Agent, into the conversation the approval names.
+export interface ApprovedPostSender {
+  send(post: {
+    agentId: string;
+    conversationId: string;
+    teamId: string;
+    text: string;
+  }): Promise<{ ok: true } | { error: string }>;
+}
+
 interface CreateApprovalsServiceDeps {
   repo: ApprovalsRepository;
+  approvedPostSender?: ApprovedPostSender;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
   wrapperFrameSender: WrapperFrameSender;
@@ -84,6 +99,8 @@ interface CreateApprovalsServiceDeps {
   actor: string;
   actorEmail: string | null;
   agentBinding: readonly string[] | "*";
+  // UNIT_BOUNDARY_DESCRIPTION: where the verdicts come from when they do not come from the web or the CLI: a click on an owner request card in Slack, by that Slack user in that workspace. The audit line of each verdict names them.
+  via?: { surface: "slack"; slackUserId: string; teamId: string };
   // UNIT_BOUNDARY_DESCRIPTION: the owner's switch that lets the sub-agents and Environments of a driver's launch root have network access of their own. A verdict on one request never turns it on; only the owner's explicit choice does, on the request (approveForChildren) or on the Agent's Network access page. Turning it on also writes every rule of that root's children that waits for it.
   // UNIT_BOUNDARY_DESCRIPTION: told each answer the owner gives to a rule a driver set on its child, so the answer can be kept where the driver reads it after a one-off child is removed.
   childEgressAnswered?: ChildEgressAnswered;
@@ -145,6 +162,7 @@ function toView(row: PendingApprovalRow): ApprovalView {
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     verdict: row.verdict,
     status: row.status,
+    ownerRoute: row.ownerRoute ?? null,
   };
 }
 
@@ -221,17 +239,25 @@ function auditVerdict(
   decision: "allow" | "deny",
   detail: Record<string, unknown>,
 ): void {
+  const via = deps.via
+    ? {
+        basis: deps.via.surface,
+        slackUserId: deps.via.slackUserId,
+        teamId: deps.via.teamId,
+      }
+    : {};
   securityLog("info", "approval.verdict", {
     category: "approval",
     actor: deps.actor,
     actorKind: "user",
+    ...(deps.via ? { surface: deps.via.surface } : {}),
     agentId: row.agentId,
     decision,
     correlationId: row.id,
     detail:
       deps.actor === deps.ownerSub
-        ? detail
-        : { ...detail, ownerSub: deps.ownerSub },
+        ? { ...detail, ...via }
+        : { ...detail, ...via, ownerSub: deps.ownerSub },
   });
 }
 
@@ -260,7 +286,15 @@ export function createApprovalsService(
       }
       if (!row || row.status !== "pending") return NOT_ACTIONABLE;
       if (row.payload.kind === "egress_proposal") return NOT_ACTIONABLE;
-      if (row.type === "ext_authz" || row.type === "web_search") {
+      if (row.payload.kind === "slack_post")
+        return sendApprovedPost(deps, row, row.payload);
+      if (row.type === "mcp_tool_call" && row.expiresAt <= new Date())
+        return NOT_ACTIONABLE;
+      if (
+        row.type === "ext_authz" ||
+        row.type === "web_search" ||
+        row.type === "mcp_tool_call"
+      ) {
         return resolveOnce(deps, row, "allow_once", "allow");
       }
       return resolveAndDeliverAcpNative(deps, row, "allow_once");
@@ -272,6 +306,11 @@ export function createApprovalsService(
         return answerSpendQuestion(deps, row, "allow");
       }
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
+      if (
+        row.payload.kind === "mcp_tool_call" ||
+        row.payload.kind === "slack_post"
+      )
+        return NOT_ACTIONABLE;
       if (row.payload.kind === "web_search") {
         return writeWebSearchRuleAndResolve(deps, row, "allow");
       }
@@ -284,7 +323,7 @@ export function createApprovalsService(
           deps,
           row,
           { host, port, method, pathPattern: path, verdict: "allow" },
-          { host, method, pathPattern: path },
+          { host, method, ...auditedRulePath(path) },
         );
       }
       return resolveAndDeliverAcpNative(deps, row, "allow");
@@ -296,7 +335,11 @@ export function createApprovalsService(
         return answerSpendQuestion(deps, row, "allow");
       }
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
-      if (row.payload.kind === "web_search") return NOT_ACTIONABLE;
+      if (
+        row.payload.kind === "web_search" ||
+        row.payload.kind === "mcp_tool_call"
+      )
+        return NOT_ACTIONABLE;
       if (
         row.payload.kind === "ext_authz" ||
         row.payload.kind === "egress_proposal"
@@ -335,7 +378,7 @@ export function createApprovalsService(
         deps,
         row,
         { host, port, method, pathPattern: path, verdict: "allow" },
-        { host, method, pathPattern: path, childEgressGranted: true },
+        { host, method, ...auditedRulePath(path), childEgressGranted: true },
       );
       await deps.childEgressSwitch.turnOnForRootOf(forAgentId, deps.actor);
       return outcome;
@@ -345,6 +388,11 @@ export function createApprovalsService(
       const row = await loadOwned(deps, id);
       if (row?.type === "spend_limit") refuseSpendDeny();
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
+      if (
+        row.payload.kind === "mcp_tool_call" ||
+        row.payload.kind === "slack_post"
+      )
+        return NOT_ACTIONABLE;
       if (row.payload.kind === "egress_proposal") {
         return declineProposal(deps, row);
       }
@@ -357,7 +405,7 @@ export function createApprovalsService(
           deps,
           row,
           { host, port, method, pathPattern: path, verdict: "deny" },
-          { host, method, pathPattern: path },
+          { host, method, ...auditedRulePath(path) },
         );
       }
       return resolveAndDeliverAcpNative(deps, row, "deny");
@@ -390,7 +438,12 @@ async function dismissOne(
   if (row.payload.kind === "egress_proposal") {
     return declineProposal(deps, row);
   }
-  if (row.type === "ext_authz" || row.type === "web_search") {
+  if (
+    row.type === "ext_authz" ||
+    row.type === "web_search" ||
+    row.type === "mcp_tool_call" ||
+    row.type === "slack_post"
+  ) {
     return resolveOnce(deps, row, "deny_once", "deny");
   }
   return resolveAndDeliverAcpNative(deps, row, "deny_once");
@@ -439,6 +492,53 @@ async function answerSpendQuestion(
   return casWon
     ? { outcome: "applied", type: row.type, rule: null }
     : NOT_ACTIONABLE;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: approve once of a post outside the Agent's connected conversations. The verdict is written first, so two answers never post the message twice, and the platform then posts the text the approval kept. When Slack does not take the post, the approval stays answered and the person who approved is told that nothing was posted.
+async function sendApprovedPost(
+  deps: CreateApprovalsServiceDeps,
+  row: PendingApprovalRow,
+  payload: SlackPostPayload,
+): Promise<ApprovalActionOutcome> {
+  const sender = deps.approvedPostSender;
+  if (!sender || payload.text === undefined || row.expiresAt <= new Date())
+    return NOT_ACTIONABLE;
+  const casWon = await deps.repo.resolvePending(
+    row.id,
+    "allow_once",
+    deps.actor,
+    { markDelivered: true },
+  );
+  if (!casWon) return NOT_ACTIONABLE;
+  emitResolved(row, "allow_once");
+  auditVerdict(deps, row, "allow", {
+    verdict: "allow_once",
+    ruleWritten: false,
+  });
+  const sent = await sender.send({
+    agentId: row.agentId,
+    conversationId: payload.conversationId,
+    teamId: payload.teamId,
+    text: payload.text,
+  });
+  if ("error" in sent) {
+    securityLog("warn", "approval.outside_post_failed", {
+      category: "approval",
+      actor: deps.actor,
+      actorKind: "user",
+      surface: "slack",
+      agentId: row.agentId,
+      correlationId: row.id,
+      result: "failure",
+      reason: sent.error,
+      detail: { conversationId: payload.conversationId },
+    });
+    throw new TRPCError({
+      code: "BAD_GATEWAY",
+      message: `You approved the post, but it was not posted: ${sent.error}`,
+    });
+  }
+  return { outcome: "applied", type: row.type, rule: null };
 }
 
 async function resolveOnce(

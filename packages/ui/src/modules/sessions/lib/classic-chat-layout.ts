@@ -1,16 +1,10 @@
-import type { SidePanelTab } from "./side-panel.js";
 import type { SidebarPanel, SidebarPanelId } from "./sidebar-panels.js";
 
-export const LEFT_MIN_W = 240;
-const LEFT_MAX_W = 400;
 const CHAT_MIN_W = 320;
 export const PANEL_MIN_W = 320;
 
-export function clampLeftWidth(width: number): number {
-  return Math.max(LEFT_MIN_W, Math.min(LEFT_MAX_W, width));
-}
-
 export interface ClassicColumns {
+  columnsDoNotFit: boolean;
   panelFills: boolean;
   panelMaxW: number | null;
   panelW: number | null;
@@ -19,26 +13,37 @@ export interface ClassicColumns {
 export function classicColumns({
   columnsW,
   leftW,
+  minMainW = CHAT_MIN_W,
+  clampMinWidth = false,
   savedPanelW,
   panelOpen,
   panelMaximized,
 }: {
   columnsW: number | null;
   leftW: number;
+  minMainW?: number;
+  clampMinWidth?: boolean;
   savedPanelW: number | null;
   panelOpen: boolean;
   panelMaximized: boolean;
 }): ClassicColumns {
-  const doNotFit =
-    columnsW !== null && columnsW < leftW + CHAT_MIN_W + PANEL_MIN_W;
-  const panelMaxW = columnsW === null ? null : columnsW - leftW - CHAT_MIN_W;
+  const columnsDoNotFit =
+    columnsW !== null && columnsW < leftW + minMainW + PANEL_MIN_W;
+  const panelMaxW = columnsW === null ? null : columnsW - leftW - minMainW;
+  const wanted =
+    savedPanelW === null
+      ? null
+      : clampMinWidth
+        ? Math.max(savedPanelW, PANEL_MIN_W)
+        : savedPanelW;
   return {
-    panelFills: panelMaximized || (panelOpen && doNotFit),
+    columnsDoNotFit,
+    panelFills: panelMaximized || (panelOpen && columnsDoNotFit),
     panelMaxW,
     panelW:
-      savedPanelW !== null && panelMaxW !== null
-        ? Math.min(savedPanelW, Math.max(PANEL_MIN_W, panelMaxW))
-        : savedPanelW,
+      wanted !== null && panelMaxW !== null
+        ? Math.min(wanted, Math.max(PANEL_MIN_W, panelMaxW))
+        : wanted,
   };
 }
 
@@ -49,9 +54,10 @@ const HEADER_START_REACH = 8;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: whether the chat header can flank the messages'
- * well, as the design draws a wide chat: the start (the agent menu, the Shared
- * badge, the running count) must fit in the margin left of the well, and the
- * end (New chat) in the margin right of it. Where either does not, the header
+ * well, as the design draws a wide chat: the start (the agent menu and the
+ * Shared badge) must fit in the margin left of the well, and the end (New
+ * chat) in the margin right of it; the Agent's status sits in the well, so it
+ * never counts. Where either does not, the header
  * sits inside the well, as in a narrow chat, so nothing spills past the chat's
  * edge and under the sidebar.
  */
@@ -66,19 +72,6 @@ export function headerFlanks({
 }): boolean {
   const margin = (headerW - HEADER_WELL_W) / 2 - HEADER_GAP;
   return startW <= margin + HEADER_START_REACH && endW <= margin;
-}
-
-export type ClassicAppTab = Extract<SidePanelTab, "approvals">;
-
-export function classicAppTab(
-  tab: SidePanelTab | null,
-  hidden: ReadonlySet<SidePanelTab>,
-): ClassicAppTab | null {
-  return tab === "approvals" && !hidden.has(tab) ? tab : null;
-}
-
-export function classicPanel(docked: boolean): "dock" | null {
-  return docked ? "dock" : null;
 }
 
 export type ClassicDockToggle = "reveal" | "close" | "open";

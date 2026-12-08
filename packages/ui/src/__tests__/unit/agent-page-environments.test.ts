@@ -60,6 +60,7 @@ vi.mock("../../modules/agents/api/queries.js", async (importOriginal) => ({
 vi.mock("../../modules/agents/api/mutations.js", () => ({
   useDeleteAgent: () => ({ mutate: vi.fn(), isPending: false }),
   useLeaveAgent: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetAgentDisabled: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("../../modules/agents/hooks/use-confirm-delete-agent.js", () => ({
   useConfirmDeleteAgent: () => vi.fn(),
@@ -75,9 +76,6 @@ vi.mock("../../modules/agents/hooks/use-public-agent-fallback.js", () => ({
 }));
 vi.mock("../../modules/agents/hooks/use-resolved-agent-display.js", () => ({
   useResolvedAgentDisplay: () => ({ state: "running", powerAction: "restart" }),
-}));
-vi.mock("../../modules/a2ui/hooks/use-chat-forms-enabled.js", () => ({
-  useChatFormsEnabled: () => true,
 }));
 vi.mock("../../modules/sandboxes/hooks/use-section-summaries.js", () => ({
   useSectionSummaries: () => ({ summaries: {}, warnings: {} }),
@@ -102,7 +100,7 @@ vi.mock("../../modules/sandboxes/components/sandbox-home-header.js", () => ({
 vi.mock("../../modules/sandboxes/components/agent-config-sections.js", () => ({
   AgentModelSettingsSection: () => null,
 }));
-vi.mock("../../modules/metrics/components/sandbox-usage-section.js", () => ({
+vi.mock("../../modules/spend/components/sandbox-usage-section.js", () => ({
   SandboxUsageSection: () => null,
 }));
 

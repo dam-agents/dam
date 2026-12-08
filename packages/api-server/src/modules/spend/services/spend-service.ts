@@ -24,6 +24,7 @@ import {
   type BreakdownRow,
 } from "../domain/breakdown.js";
 import { bindingOf } from "../domain/binding.js";
+import { type DayRefusal, stoppedAgent } from "../domain/stopped.js";
 import { utcDay } from "../domain/ledger.js";
 import {
   ceilingCounter,
@@ -33,7 +34,6 @@ import {
   type SpendCeiling,
   type SpendLimit,
 } from "../domain/limits.js";
-import { meteringNoticeEnd, meteringView } from "../domain/metering.js";
 import { foldTurns } from "../domain/turns.js";
 import type { SpendUnit } from "../domain/units.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
@@ -66,10 +66,6 @@ export interface InvocationTasks {
   ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
 }
 
-export interface OwnedAgentAges {
-  anyCreatedBefore(ownerSub: string, at: Date): Promise<boolean>;
-}
-
 export interface SessionCategories {
   categorize(
     agentIds: readonly string[],
@@ -97,8 +93,6 @@ export function createSpendService(deps: {
   invocationTasks(
     agentIds: readonly string[],
   ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
-  ownedAgentCreatedBefore(at: Date): Promise<boolean>;
-  telemetryStoreOn: boolean;
   ownerSub: string;
   agentBinding: readonly string[] | "*";
 }): SpendService {
@@ -343,16 +337,11 @@ export function createSpendService(deps: {
     },
 
     async metering() {
-      const now = new Date();
       const startedAt = await deps.meteringStart();
-      const noticeOpen = now < meteringNoticeEnd(startedAt);
-      return meteringView({
-        startedAt,
-        now,
-        ownsAgentFromBeforeStart:
-          noticeOpen && (await deps.ownedAgentCreatedBefore(startedAt)),
-        telemetryStoreOn: deps.telemetryStoreOn,
-      });
+      return {
+        startedAt: startedAt.toISOString(),
+        startDay: utcDay(startedAt),
+      };
     },
 
     async status(input) {
@@ -403,9 +392,11 @@ export function createSpendService(deps: {
           unit: row.unit,
           costMicros: 0,
           estimatedCalls: 0,
+          awaitingCalls: 0,
         };
         total.costMicros += row.costMicros;
         total.estimatedCalls += row.estimatedCalls;
+        total.awaitingCalls += row.awaitingCalls;
         spent.set(row.unit, total);
       }
       const limitViews = await Promise.all(
@@ -439,6 +430,49 @@ export function createSpendService(deps: {
               }),
             })
           : [],
+      };
+    },
+
+    async stopped() {
+      const now = new Date();
+      const day = utcDay(now);
+      const [refusals, ceiling, names] = await Promise.all([
+        deps.ledger.refusals({
+          ownerSub: deps.ownerSub,
+          agentIds: scopedAgents(undefined),
+          day,
+        }),
+        deps.ceilings.forOwner(deps.ownerSub),
+        deps.connectionNames(),
+      ]);
+      const byAgent = new Map<string, DayRefusal[]>();
+      for (const refusal of refusals) {
+        const list = byAgent.get(refusal.payerAgentId) ?? [];
+        list.push(refusal);
+        byAgent.set(refusal.payerAgentId, list);
+      }
+      const ceilingReading =
+        ceiling && byAgent.size > 0 ? await ceilingView(ceiling, day) : null;
+      const agents = await Promise.all(
+        [...byAgent].map(async ([agentId, agentRefusals]) => {
+          const limits = await deps.limits.applying(
+            { agentId, ownerSub: deps.ownerSub },
+            day,
+          );
+          return stoppedAgent({
+            agentId,
+            refusals: agentRefusals,
+            limits: await Promise.all(
+              limits.map((limit) => limitView(limit, day)),
+            ),
+            ceiling: ceilingReading,
+            connectionNames: names,
+          });
+        }),
+      );
+      return {
+        resetsAt: nextUtcMidnight(now).toISOString(),
+        agents: agents.filter((agent) => agent !== null),
       };
     },
 

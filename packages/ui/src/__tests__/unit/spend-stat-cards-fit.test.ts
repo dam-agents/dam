@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
 import { TooltipProvider } from "../../components/ui/tooltip.js";
-import { MeasuredStatCards } from "../../modules/spend/components/measured-stat-cards.js";
+import { MeasuredStatCards } from "../../modules/spend/components/spend-stat-cards.js";
 
 const html = renderToStaticMarkup(
   createElement(
@@ -17,6 +17,7 @@ const html = renderToStaticMarkup(
           costMicros: 12_340_000,
           calls: 1234,
           estimatedCalls: 0,
+          awaitingCalls: 0,
           uncachedInputTokens: 2_300_000,
           outputTokens: 456_700,
           cacheReadTokens: 10_000_000,

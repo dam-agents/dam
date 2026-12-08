@@ -1,5 +1,4 @@
 import {
-  FEATURES_ON_BY_DEFAULT,
   featureIdSchema,
   type FeatureFlags,
   type FeatureId,
@@ -21,12 +20,7 @@ export function createFeaturesService(deps: {
     return Object.fromEntries(
       featureIdSchema.options.map((id) => {
         const mode = deps.modes[id];
-        return [
-          id,
-          mode === "experimental"
-            ? (stored[id] ?? FEATURES_ON_BY_DEFAULT.has(id))
-            : mode === "on",
-        ];
+        return [id, mode === "user" ? (stored[id] ?? false) : mode === "on"];
       }),
     ) as FeatureFlags;
   }

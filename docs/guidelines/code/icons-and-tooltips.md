@@ -23,7 +23,7 @@ Icons come from `@carbon/icons-react`.
 | Channels destination                                        | `LogoSlack`                                    |
 | Skills destination                                          | `ToolsAlt`                                     |
 | Schedules destination                                       | `EventSchedule`                                |
-| External link, open in new tab                              | `Launch` (only for a link that leaves the app) |
+| Open in new tab, in the app or outside it                   | `Launch` (any new-tab link, in the app or not) |
 | Back                                                        | `ArrowLeft`                                    |
 | Restart agent                                               | `Restart`                                      |
 | Retry, update, reload                                       | `Renew`                                        |
@@ -39,7 +39,7 @@ Icons come from `@carbon/icons-react`.
 | How-to explainer popover                                    | `Help`                                         |
 
 `TextCreation` and `NewTab` are not used.
-A button that opens something inside the app carries no `Launch` icon.
+A button that opens something inside the app in the same tab carries no `Launch` icon.
 
 ## Tooltips
 

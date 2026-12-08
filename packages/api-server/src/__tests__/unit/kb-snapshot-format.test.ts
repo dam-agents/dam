@@ -9,22 +9,15 @@ import {
   parseSegment,
   segmentContentId,
   tokenize,
-  type IndexSegment,
 } from "agent-runtime-api/kb-snapshot";
 
-import {
-  SEARCH_INDEX_VERSION,
-  querySearchIndex,
-  type SearchIndex,
-} from "../../modules/kb-shares/domain/legacy-search-index.js";
 import { querySegments } from "../../modules/kb-shares/domain/segmented-query.js";
 
 /**
  * TEST_OVERVIEW: pins the shared kb-snapshot format that is compiled into both
- * the api-server and the agent-runtime images: manifest parsing across
- * versions, deterministic bucketing and segment content ids (the carry-forward
- * contract), the bounded segment builder, and BM25 parity between the legacy
- * single-index scorer and the segmented scorer.
+ * the api-server and the agent-runtime images: manifest parsing, deterministic
+ * bucketing and segment content ids (the carry-forward contract), the bounded
+ * segment builder, and segmented BM25 scoring.
  */
 
 const CORPUS = [
@@ -41,24 +34,6 @@ const CORPUS = [
     text: "notes about many gardens and pages of notes",
   },
 ];
-
-function toLegacyIndex(segment: IndexSegment): SearchIndex {
-  const postings: SearchIndex["postings"] = {};
-  for (const [token, flat] of Object.entries(segment.postings)) {
-    const pairs: [number, number][] = [];
-    for (let i = 0; i + 1 < flat.length; i += 2) {
-      pairs.push([flat[i]!, flat[i + 1]!]);
-    }
-    postings[token] = pairs;
-  }
-  return {
-    version: SEARCH_INDEX_VERSION,
-    docs: segment.docs,
-    docLengths: segment.docLengths,
-    postings,
-    degraded: segment.degraded,
-  };
-}
 
 describe("tokenize", () => {
   // TEST_SCENARIO: plural stemming folds pages/page and ies->y so build-side and query-side needles agree.
@@ -136,8 +111,8 @@ describe("buildSegment", () => {
 });
 
 describe("parseManifest", () => {
-  // TEST_SCENARIO: both manifest generations parse and an unknown version returns null rather than a half-typed object.
-  it("accepts v1 and v2, rejects unknown versions", () => {
+  // TEST_SCENARIO: a v2 manifest parses and any other version or malformed input returns null rather than a half-typed object.
+  it("accepts v2 and rejects unknown versions", () => {
     const shared = {
       snapshotId: "s1",
       createdAt: "2026-08-26T00:00:00.000Z",
@@ -148,10 +123,6 @@ describe("parseManifest", () => {
       documentCount: 1,
       totalSizeBytes: 10,
     };
-    const v1 = parseManifest(
-      JSON.stringify({ ...shared, version: 1, searchIndexKey: "ik" }),
-    );
-    expect(v1?.version).toBe(1);
     const v2 = parseManifest(
       JSON.stringify({
         ...shared,
@@ -173,26 +144,22 @@ describe("parseManifest", () => {
       }),
     );
     expect(v2?.version).toBe(2);
+    expect(parseManifest(JSON.stringify({ ...shared, version: 1 }))).toBeNull();
     expect(parseManifest(JSON.stringify({ ...shared, version: 9 }))).toBeNull();
     expect(parseManifest("not json")).toBeNull();
   });
 });
 
-describe("querySegments parity", () => {
-  // TEST_SCENARIO: the segmented scorer reproduces the legacy single-index BM25 exactly — same global stats, same ordering, same scores.
-  it("matches querySearchIndex on the same corpus", () => {
+describe("querySegments", () => {
+  // TEST_SCENARIO: the BM25 scorer ranks higher term-frequency matches first and returns only documents matching at least one query term.
+  it("ranks matching documents by BM25 relevance", () => {
     const single = buildSegment(CORPUS);
-    const legacy = toLegacyIndex(single);
-    for (const query of ["amaranth", "gardens plants", "notes pages magic"]) {
-      const legacyHits = querySearchIndex(legacy, query, 5);
-      const segmentedHits = querySegments([single], query, 5);
-      expect(segmentedHits.map((h) => h.path)).toEqual(
-        legacyHits.map((h) => h.path),
-      );
-      for (const [i, hit] of segmentedHits.entries()) {
-        expect(hit.score).toBeCloseTo(legacyHits[i]!.score, 10);
-      }
-    }
+    const hits = querySegments([single], "amaranth", 5);
+    expect(hits.map((h) => h.path)).toEqual([
+      "wiki/guides/plants.md",
+      "wiki/index.md",
+    ]);
+    expect(hits[0]!.score).toBeGreaterThan(hits[1]!.score);
   });
 
   // TEST_SCENARIO: splitting the corpus across buckets must not change ranking — global df/N/avgdl are aggregated across segments.

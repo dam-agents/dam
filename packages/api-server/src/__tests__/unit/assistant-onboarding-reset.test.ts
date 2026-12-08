@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toProgress } from "../../modules/getting-started/domain/unlocks.js";
 import type { Checklist } from "../../modules/getting-started/domain/unlocks.js";
 import type { GettingStartedRepository } from "../../modules/getting-started/infrastructure/getting-started-repository.js";
-import { createEnrollment } from "../../modules/getting-started/services/enrollment.js";
+import { createReadOrEnroll } from "../../modules/getting-started/services/getting-started-service.js";
 import { recordProvisionedAgent } from "../../modules/getting-started/services/first-agent.js";
 import { createUnlockRecorder } from "../../modules/getting-started/services/unlock-recorder.js";
 import {
@@ -161,7 +161,7 @@ describe("resetting a person's onboarding", () => {
   });
 
   // TEST_SCENARIO: the person deleted theirs, so the reset makes a new ordinary Agent, points the record at it, unused: the next landing greets them in its chat.
-  // TEST_SCENARIO: the Agent a reset makes is one the platform creates, so it carries the owner's Connection; the reset is a door like the switch and the pinned-on request.
+  // TEST_SCENARIO: the Agent a reset makes is one the platform creates, so it carries the owner's Connection; the reset is a door like the request that gives a person one.
   it("gives the Connection to the Agent it makes", async () => {
     const agents = agentStore();
     const w = assistantService({
@@ -172,7 +172,6 @@ describe("resetting a person's onboarding", () => {
     expect(agents.create).toHaveBeenCalledTimes(1);
     expect(agents.create.mock.calls[0]![0]).toMatchObject({
       connectionIds: ["conn-dam"],
-      platformGrants: true,
     });
   });
 
@@ -188,7 +187,7 @@ describe("resetting a person's onboarding", () => {
 
   it("makes the assistant again when the person deleted theirs", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     const first = w.agents.ids()[0]!;
     w.agents.remove(first);
     await w.assistants.resetOnboarding();
@@ -230,12 +229,31 @@ describe("resetting a person's onboarding", () => {
     });
   });
 
+  // TEST_SCENARIO: the reset is the one door a failed create still reaches a person through, so it reports the failure rather than pretending it worked, and the claim it took is kept for the retry to finish that same Agent.
+  it("reports a failed create, and the retry keeps its claim", async () => {
+    const agents = agentStore();
+    const w = assistantService({ agents });
+    agents.create.mockRejectedValueOnce(new Error("apiserver said no"));
+    await expect(w.assistants.resetOnboarding()).rejects.toThrow(
+      "apiserver said no",
+    );
+    const pending = w.rows.rows.get(OWNER)!;
+    expect(pending.state).toBe("creating");
+
+    await w.assistants.resetOnboarding();
+    expect(agents.create.mock.calls[1]![0]).toMatchObject({
+      id: pending.agentId,
+    });
+    expect(agents.ids()).toEqual([pending.agentId]);
+    expect(w.rows.rows.get(OWNER)).toMatchObject({ state: "ready" });
+  });
+
   // TEST_SCENARIO: a create another caller holds is waited for rather than raced: the reset stays pending while the Agent is being made, and lands on it once it is there, so one Agent is made between them.
   it("waits for a create in flight and lands on it", async () => {
     const agents = agentStore();
     const w = assistantService({ agents });
     const release = agents.holdCreate();
-    const first = w.optIn();
+    const first = w.ensure();
     await until(() => agents.create.mock.calls.length === 1);
     let landed = false;
     const reset = w.assistants.resetOnboarding().then(() => (landed = true));
@@ -272,7 +290,7 @@ describe("resetting a person's onboarding", () => {
   // TEST_SCENARIO: two resets meet the same deleted assistant at once; the record's compare-and-set gives one of them the replacement and the other joins it, so one Agent is made between them.
   it("makes one Agent when two resets meet", async () => {
     const w = assistantService();
-    await w.optIn();
+    await w.ensure();
     w.agents.remove(w.agents.ids()[0]!);
     await Promise.all([
       w.assistants.resetOnboarding(),
@@ -307,27 +325,12 @@ describe("resetting a person's onboarding", () => {
     expect(rows.rows.get("bob")).toMatchObject({ used: true });
   });
 
-  // TEST_SCENARIO: the assistant is off for the person — the install pins it off, or they turned it off — so the one reset restarts the Get started checklist and leaves their agent and its record alone: it is never refused, because it is their onboarding reset either way.
-  it("restarts only the checklist for a person it is off for", async () => {
-    const rows = rowStore(readyRow("agent-a"));
-    const w = assistantService({ rows, agents: agentStore(), enabled: false });
-    await w.assistants.resetOnboarding();
-    expect(w.resetChecklistIn).toHaveBeenCalledTimes(1);
-    expect(w.agents.create).not.toHaveBeenCalled();
-    expect(rows.rows.get(OWNER)).toMatchObject({
-      agentId: "agent-a",
-      used: true,
-      resetAt: null,
-    });
-    expect(w.provisioned).not.toHaveBeenCalled();
-  });
-
   // TEST_SCENARIO: what the reset leaves for the first chat to play — the assistant's create task recorded again, on the Agent's own character and left unseen, which is the row the celebration renders and the one the checklist counts only once the person has seen it.
   it("leaves its create task unseen, for the first chat to celebrate", async () => {
     const repo = checklistRepo();
     const recorder = createUnlockRecorder({
       repo,
-      enrollment: createEnrollment({
+      readOrEnroll: createReadOrEnroll({
         repo,
         ownedAgentIds: async () => [],
       }),

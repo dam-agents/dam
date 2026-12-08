@@ -51,9 +51,9 @@ func TestEachOwnerGetsTheirOwnRunner(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, agent)
 	ctx := context.Background()
 
-	_, _, err := r.ensureRunner(ctx, "owner-a")
+	_, _, err := r.ensureRunner(ctx, "owner-a", nil)
 	require.ErrorIs(t, err, errRunnerTLSPending, "a runner is not dialled before cert-manager issues its certificate")
-	_, _, err = r.ensureRunner(ctx, "owner-b")
+	_, _, err = r.ensureRunner(ctx, "owner-b", nil)
 	require.ErrorIs(t, err, errRunnerTLSPending)
 
 	a, b := r.runnerName("owner-a"), r.runnerName("owner-b")
@@ -72,10 +72,8 @@ func TestEachOwnerGetsTheirOwnRunner(t *testing.T) {
 		assert.Len(t, np.Spec.Ingress[0].From, 2, "only the api-server and the controller may dial a runner")
 	}
 
-	secretA, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, a, metav1.GetOptions{})
-	require.NoError(t, err)
-	secretB, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, b, metav1.GetOptions{})
-	require.NoError(t, err)
+	secretA := getSecret(t, r, a)
+	secretB := getSecret(t, r, b)
 	assert.NotEqual(t, secretA.Data["token"], secretB.Data["token"], "a runner's token is its own")
 	for _, owner := range []string{"owner-a", "owner-b"} {
 		cert, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(owner), metav1.GetOptions{})
@@ -117,7 +115,7 @@ func TestRunnerOwnershipFollowsARecreatedServiceAccount(t *testing.T) {
 		"a stale UID here is collected by the garbage collector the moment a runner object is written")
 }
 
-// TEST_SCENARIO: Helm never sees a runner — the controller creates it — so nothing would remove one on uninstall, on rollback, or when virtualization is switched off. Every object it creates is owned by the ServiceAccount the chart does render, which sits in the same namespace because an owner reference may not cross one; a single object missing the reference strands a running VM. The claim is the exception: it holds every machine disk of the owner, so one deletion of the account must not collect it.
+// TEST_SCENARIO: Helm never sees a runner — the controller creates it — so nothing would remove one on uninstall, on rollback, or when virtualization is switched off. Every object it creates is owned by the ServiceAccount the chart does render, which sits in the same namespace because an owner reference may not cross one; a single object missing the reference strands a running VM. The runner is applied once before the reconcile below fails, as a controller does before a runner answers at all. The claim is the exception: it holds every machine disk of the owner, so one deletion of the account must not collect it.
 func TestRunnerObjectsAreOwnedByTheRunnerServiceAccount(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
@@ -127,32 +125,25 @@ func TestRunnerObjectsAreOwnedByTheRunnerServiceAccount(t *testing.T) {
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	name := r.runnerName(testOwner)
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
 	require.NoError(t, r.client.CoreV1().Secrets("test-agents").Delete(ctx, name, metav1.DeleteOptions{}))
 
 	require.ErrorContains(t, r.Reconcile(ctx, agent), "VM runner", "the fresh token is rejected by the fake runner, which happens after every object below exists")
 
 	owners := map[string][]metav1.OwnerReference{}
-	sec, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
-	owners["secret"] = sec.OwnerReferences
-	tls, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	owners["tls secret"] = tls.OwnerReferences
+	owners["secret"] = getSecret(t, r, name).OwnerReferences
+	owners["tls secret"] = getSecret(t, r, r.runnerTLSName(testOwner)).OwnerReferences
 	cert, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	owners["certificate"] = cert.GetOwnerReferences()
 	pvc, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Empty(t, pvc.OwnerReferences, "a claim owned by the account loses every disk on it when the account is recreated")
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
-	owners["service"] = svc.OwnerReferences
+	owners["service"] = getService(t, r, name).OwnerReferences
 	np, err := r.client.NetworkingV1().NetworkPolicies("test-agents").Get(ctx, name+"-ingress", metav1.GetOptions{})
 	require.NoError(t, err)
 	owners["networkpolicy"] = np.OwnerReferences
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
-	owners["deployment"] = dep.OwnerReferences
+	owners["deployment"] = runnerDep(t, r, testOwner).OwnerReferences
 
 	for kind, refs := range owners {
 		require.Len(t, refs, 1, "%s carries no owner, so it would outlive the release", kind)
@@ -184,10 +175,9 @@ func TestTheSweepReadsRunnerSecretsInOneList(t *testing.T) {
 			addRunner(t, r, owner)
 		}
 		for _, name := range []string{r.runnerName(owner), r.runnerTLSName(owner)} {
-			sec, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, name, metav1.GetOptions{})
-			require.NoError(t, err)
+			sec := getSecret(t, r, name)
 			sec.Labels = vmRunnerLabels(owner, r.config.ReleaseName)
-			_, err = r.client.CoreV1().Secrets("test-agents").Update(ctx, sec, metav1.UpdateOptions{})
+			_, err := r.client.CoreV1().Secrets("test-agents").Update(ctx, sec, metav1.UpdateOptions{})
 			require.NoError(t, err)
 		}
 	}
@@ -197,10 +187,8 @@ func TestTheSweepReadsRunnerSecretsInOneList(t *testing.T) {
 	runners, err := r.knownRunners(ctx)
 	require.NoError(t, err)
 	assert.Len(t, runners, 2)
-	for _, action := range fakeClient.Actions() {
-		assert.False(t, action.GetResource().Resource == "secrets" && action.GetVerb() == "get",
-			"a runner Secret was read by name although the List already returned it")
-	}
+	assert.Zero(t, countActions(fakeClient.Actions(), "get", "secrets"),
+		"a runner Secret was read by name although the List already returned it")
 }
 
 // TEST_SCENARIO: the policy confines the runner pod as well as admitting callers, which is the only kernel gate behind a guest's egress allowlist — smolvm enforces that allowlist inside the process an escaped guest would already own. The runner dials nothing but its owner's gateways, so that is all it may reach: no other address, and no resolver, since port 53 open anywhere is a two-way channel from an escaped guest to any host that answers there.

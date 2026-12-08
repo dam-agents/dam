@@ -102,6 +102,34 @@ describe("loadConfig — version", () => {
   });
 });
 
+describe("loadConfig — Connection setup", () => {
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    Object.assign(process.env, REQUIRED_ENV);
+  });
+
+  afterEach(() => {
+    if (saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS === undefined)
+      delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    else
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
+        saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+  });
+
+  // TEST_SCENARIO: an install turns the private and cluster half of Connection setup on with one value, and naming it false keeps it off.
+  it("parses CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS as a real boolean", () => {
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+    process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "true";
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(true);
+    process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "false";
+    expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+  });
+});
+
 describe("loadConfig — object storage", () => {
   const OBJECT_KEYS = [
     "OBJECT_STORAGE_ENDPOINT",
@@ -194,15 +222,45 @@ describe("agentsInstallSettings — what every agents module is built with", () 
     });
   });
 
-  // TEST_SCENARIO: an operator sets the install's default mode off and pins one feature on. Every feature the chart does not name takes the default; without a default each unnamed feature stays experimental.
-  it("reads every feature the chart does not name as the default mode", () => {
-    expect(loadConfig().featureModes["chat-forms"]).toBe("experimental");
+  // TEST_SCENARIO: an operator sets the install's default mode off. No feature is experimental today, so the default reaches none of them: every feature left is internal, and internal always reads as each person's own switch.
+  it("leaves every feature internal, whatever the default mode says", () => {
     process.env.FEATURE_DEFAULT_MODE = "off";
-    process.env.FEATURE_MODES = JSON.stringify({ "chat-forms": "on" });
     expect(loadConfig().featureModes).toMatchObject({
-      "chat-forms": "on",
-      "custom-avatars": "off",
+      environments: "user",
+      processes: "user",
     });
+  });
+
+  // TEST_SCENARIO: an install's values still pin chat forms, which graduated, and the two features that graduated after it: the api-server starts, ignores the ids and keeps the other modes it names.
+  it("ignores a feature the chart names after it graduated", () => {
+    process.env.FEATURE_MODES = JSON.stringify({
+      "chat-forms": "off",
+      dambledore: "on",
+      "custom-avatars": "on",
+    });
+    const modes = loadConfig().featureModes;
+    expect(modes).not.toHaveProperty("chat-forms");
+    expect(modes).not.toHaveProperty("dambledore");
+    expect(modes).not.toHaveProperty("custom-avatars");
+    expect(modes.processes).toBe("user");
+  });
+
+  // TEST_SCENARIO: an internal feature is each person's own to switch, whatever the install says. The install's default mode does not reach it, and values that name one are refused, so an operator does not believe in a pin that does nothing.
+  it("leaves an internal feature to each user and refuses a mode for one", () => {
+    process.env.FEATURE_DEFAULT_MODE = "off";
+    expect(loadConfig().featureModes).toMatchObject({ environments: "user" });
+    process.env.FEATURE_MODES = JSON.stringify({ environments: "off" });
+    expect(() => loadConfig()).toThrow(/environments is an internal feature/);
+  });
+
+  // TEST_SCENARIO: the per-user mode was named `experimental` before features had levels. Values written then still start the install and mean the same.
+  it("reads the old name of the per-user mode", () => {
+    process.env.FEATURE_DEFAULT_MODE = "experimental";
+    process.env.FEATURE_MODES = JSON.stringify({
+      dambledore: "experimental",
+      "custom-avatars": "experimental",
+    });
+    expect(loadConfig().featureModes).toMatchObject({ processes: "user" });
   });
 
   // TEST_SCENARIO: the deployment's CurveBender is offered only where the install sets its key; without one the install configures no shared CurveBender rather than failing the boot.
@@ -316,6 +374,7 @@ describe("loadConfig — outbound links", () => {
     docs: "LINKS_DOCS",
     computeRequest: "LINKS_COMPUTE_REQUEST",
     slackInstallRequest: "LINKS_SLACK_INSTALL_REQUEST",
+    community: "LINKS_COMMUNITY",
   } as const;
   const managed = [...Object.keys(REQUIRED_ENV), ...Object.values(LINKS_ENV)];
   const saved: Record<string, string | undefined> = {};
@@ -352,6 +411,7 @@ describe("loadConfig — outbound links", () => {
       computeRequest:
         "https://ibm-research.slack.com/archives/C0B3F03NB24/p1788879773235759",
       slackInstallRequest: null,
+      community: null,
     });
   });
 
@@ -361,6 +421,39 @@ describe("loadConfig — outbound links", () => {
       docs: null,
       computeRequest: null,
       slackInstallRequest: null,
+      community: null,
     });
+  });
+});
+
+describe("loadConfig — database pool", () => {
+  const managed = [...Object.keys(REQUIRED_ENV), "DATABASE_POOL_MAX"];
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const k of managed) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    Object.assign(process.env, REQUIRED_ENV);
+  });
+
+  afterEach(() => {
+    for (const k of managed) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  // TEST_SCENARIO: a pool of one connection serves a lock and nothing else, so the read the lock's own work makes waits on the lock itself; the server refuses to start rather than stall on its first arrival.
+  it("refuses a pool of one connection", () => {
+    process.env.DATABASE_POOL_MAX = "1";
+    expect(() => loadConfig()).toThrow(/DATABASE_POOL_MAX must be 2 or more/);
+  });
+
+  // TEST_SCENARIO: two connections are the floor, one for a lock and one for the read the work inside it makes.
+  it("accepts the smallest pool that can hold a lock and its read", () => {
+    process.env.DATABASE_POOL_MAX = "2";
+    expect(loadConfig().databasePoolMax).toBe(2);
   });
 });

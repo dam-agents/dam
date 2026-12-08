@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { shownSessionId } from "../../modules/sessions/lib/shown-session.js";
 import { useStore } from "../../store.js";
 
 vi.hoisted(() => {
@@ -36,24 +37,37 @@ describe("leaving the chat with a docked artifact", () => {
   // TEST_SCENARIO: a sidebar Agent click with an unsaved edit asks, and "Keep editing" stays in the same chat with the artifact still open.
   it("keeps an unsaved edit when the user cancels", async () => {
     const store = chatStore();
-    store.getState().setOpenArtifactDirty(true);
+    store.getState().setDockDirty(true);
     store.getState().selectAgent("a2");
     expect(store.getState().dialog?.open).toBe(true);
     store.getState().closeDialog(false);
     await settle();
     expect(store.getState().selectedAgent).toBe("a1");
     expect(store.getState().dock).toEqual({ kind: "artifact", id: "art-1" });
-    expect(store.getState().openArtifactDirty).toBe(true);
+    expect(store.getState().dockDirty).toBe(true);
   });
 
   // TEST_SCENARIO: leaving for another page asks the same question, and "Discard" closes the artifact and navigates.
   it("discards and leaves when the user confirms", async () => {
     const store = chatStore();
-    store.getState().setOpenArtifactDirty(true);
+    store.getState().setDockDirty(true);
     store.getState().setView("home");
     store.getState().closeDialog(true);
     await settle();
     expect(store.getState().view).toBe("home");
     expect(store.getState().dock).toBeNull();
+  });
+});
+
+describe("opening another Agent's Session", () => {
+  // TEST_SCENARIO: right after openAgentSession, before the chat view resumes it, the pending Session is the shown one, so the Agent row is not current.
+  it("shows the pending Session before the chat view resumes it", () => {
+    useStore.getState().resetChatContext();
+    useStore.setState({ view: "chat", selectedAgent: "a1", sessionId: "s0" });
+    useStore.getState().openAgentSession("a2", "s1");
+    const s = useStore.getState();
+    expect(s.selectedAgent).toBe("a2");
+    expect(s.sessionId).toBeNull();
+    expect(shownSessionId(s)).toBe("s1");
   });
 });

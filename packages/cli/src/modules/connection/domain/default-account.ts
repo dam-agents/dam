@@ -3,12 +3,16 @@ import {
   preferenceGroupOf,
   type ConnectionView,
   type DefaultAccountKindId,
+  type GrantToolAccess,
+  type GrantScope,
 } from "api-server-api";
 
 export interface AgentGrant {
   connectionId: string;
   grantedAt: string;
   preferred: boolean;
+  toolAccess?: GrantToolAccess;
+  scope?: GrantScope;
 }
 
 export interface DefaultMark {

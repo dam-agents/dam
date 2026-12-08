@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 908 350" width="908" height="350" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">GitHub parents and the grant tokens made for their grants</title><desc id="d">A GitHub sign-in and a GitHub App installation each hold a credential that no Agent gets. An owner grants a parent to an Agent with a scope, and each scope has a grant token of its own, which that Agent's gateway sends.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="908" height="350" rx="14" fill="#f9f9f7"/>
+<rect x="24" y="24" width="292" height="258" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="253.32" height="16" fill="#f9f9f7"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">PARENTS · NO GATEWAY GETS THEM</text>
+<rect x="415" y="24" width="273" height="258" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="427" y="16" width="234.52" height="16" fill="#f9f9f7"/>
+<text x="434" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GRANT TOKENS · ONE PER SCOPE</text>
+<path d="M300 77 L431 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="365.5" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">scoped token</text>
+<path d="M300 157 L431 157" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<path d="M300 237 L431 237" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="365.5" y="229" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">minted token</text>
+<path d="M672 77 L734 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="711" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">grant</text>
+<path d="M672 157 L734 157" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="711" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">grant</text>
+<path d="M672 237 L734 237" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="711" y="229" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">grant</text>
+<rect x="40" y="48" width="260" height="138" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">GitHub sign-in</text>
+<text x="56" y="92" font-size="12" fill="#5c5b57">User token</text>
+<text x="56" y="109" font-size="12" fill="#5c5b57">and refresh token</text>
+<rect x="40" y="208" width="260" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="56" y="233" font-size="14.5" font-weight="600" fill="#0b0b0b">App installation</text>
+<text x="56" y="252" font-size="12" fill="#5c5b57">Private key</text>
+<rect x="431" y="48" width="241" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="447" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Grant token</text>
+<text x="447" y="92" font-size="12" fill="#5c5b57">One account, read only</text>
+<rect x="431" y="128" width="241" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="447" y="153" font-size="14.5" font-weight="600" fill="#0b0b0b">Grant token</text>
+<text x="447" y="172" font-size="12" fill="#5c5b57">Full access, on purpose</text>
+<rect x="431" y="208" width="241" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="447" y="233" font-size="14.5" font-weight="600" fill="#0b0b0b">Grant token</text>
+<text x="447" y="252" font-size="12" fill="#5c5b57">Some repositories</text>
+<rect x="734" y="48" width="150" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="750" y="75" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent A</text>
+<rect x="734" y="128" width="150" height="138" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="750" y="155" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent B</text>
+<path d="M24 306 H884" stroke="#d7d7cf"/>
+<rect x="24" y="320" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="40" y="329" font-size="11.5" fill="#5c5b57">Holds a credential</text>
+<rect x="171.08" y="320" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="187.08" y="329" font-size="11.5" fill="#5c5b57">Agent</text>
+</svg>

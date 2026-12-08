@@ -244,13 +244,95 @@ export const slackOwnedThreads = pgTable(
   ],
 );
 
-export const publicImageUrls = pgTable("public_image_urls", {
-  sha256: text("sha256").primaryKey(),
-  url: text("url").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const ownerRequestCards = pgTable(
+  "owner_request_cards",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    agentId: text("agent_id").notNull(),
+    teamId: text("team_id").notNull(),
+    kind: text("kind").notNull(),
+    dmChannel: text("dm_channel"),
+    messageTs: text("message_ts"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    threads: jsonb("threads").notNull().default([]),
+    /* UNIT_BOUNDARY_DESCRIPTION: the request ids of each answer button of the
+     * card's last drawing, by the short key the button's value carries, so a
+     * click answers exactly the requests the card showed and a value stays
+     * within Slack's 2,000 characters. */
+    buttons: jsonb("buttons").notNull().default({}),
+    /* UNIT_BOUNDARY_DESCRIPTION: the agent's display name at the card's last
+     * drawing, so the card can still name the agent once a deletion removed
+     * the agent's own record. */
+    agentName: text("agent_name"),
+    lastChange: timestamp("last_change", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    sealedAt: timestamp("sealed_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("owner_request_cards_open_idx")
+      .on(table.ownerSub, table.agentId, table.teamId, table.kind)
+      .where(
+        sql`closed_at IS NULL AND sealed_at IS NULL AND kind IN ('turn', 'background')`,
+      ),
+    index("owner_request_cards_owner_idx").on(table.ownerSub, table.closedAt),
+  ],
+);
+
+export const ownerRequestCardItems = pgTable(
+  "owner_request_card_items",
+  {
+    cardId: text("card_id")
+      .notNull()
+      .references(() => ownerRequestCards.id, { onDelete: "cascade" }),
+    requestKind: text("request_kind").notNull(),
+    requestId: text("request_id").notNull(),
+    host: text("host"),
+    state: text("state").notNull().default("waiting"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.cardId, table.requestId] }),
+    index("owner_request_card_items_request_idx").on(table.requestId),
+  ],
+);
+
+export const ownerRequestDismissals = pgTable(
+  "owner_request_dismissals",
+  {
+    ownerSub: text("owner_sub").notNull(),
+    agentId: text("agent_id").notNull(),
+    host: text("host").notNull(),
+    until: timestamp("until", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerSub, table.agentId, table.host] }),
+  ],
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the request ids each answer button of an owner's
+ * `/approvals` list names, by the short key the button's value carries. The
+ * list is a private message with no card behind it, so its drawings are kept
+ * per owner for a day; a click answers exactly the requests the list showed. */
+export const ownerRequestListButtons = pgTable(
+  "owner_request_list_buttons",
+  {
+    ownerSub: text("owner_sub").notNull(),
+    key: text("key").notNull(),
+    requestIds: jsonb("request_ids").notNull(),
+    drawnAt: timestamp("drawn_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.ownerSub, table.key] })],
+);
 
 export const telegramConversations = pgTable(
   "telegram_conversations",
@@ -360,6 +442,7 @@ export const pendingApprovals = pgTable(
     decidedBy: text("decided_by"),
     status: text("status").notNull().default("pending"),
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    ownerRoute: text("owner_route"),
   },
   (table) => [
     index("pending_approvals_owner_status_idx").on(
@@ -370,6 +453,11 @@ export const pendingApprovals = pgTable(
     index("pending_approvals_undelivered_idx")
       .on(table.resolvedAt)
       .where(sql`status = 'resolved' AND delivered_at IS NULL`),
+    index("pending_approvals_route_status_idx").on(
+      table.ownerRoute,
+      table.status,
+      table.createdAt,
+    ),
   ],
 );
 
@@ -689,7 +777,9 @@ export const agentCostReviews = pgTable("agent_cost_reviews", {
  * assistant, one row per person and kind: the Agent, the Schedule, and the
  * last alert a run of it raised. A new kind of default Schedule adds rows
  * here, not a table. A row with no `reported_at` has not reported yet, and
- * empty `items` say the last run found nothing to tell. */
+ * empty `items` say the last run found nothing to tell. `level` is how much
+ * the person chose a run to do, in the kind's own words; a row from before
+ * the choice existed has none and runs at the kind's default. */
 export const assistantSchedules = pgTable(
   "assistant_schedules",
   {
@@ -697,6 +787,7 @@ export const assistantSchedules = pgTable(
     kind: text("kind").notNull(),
     agentId: text("agent_id").notNull(),
     scheduleId: text("schedule_id"),
+    level: text("level"),
     items: jsonb("items")
       .$type<string[]>()
       .notNull()
@@ -950,6 +1041,8 @@ export const connections = pgTable(
     inputs: jsonb("inputs").notNull(),
     auth: jsonb("auth").notNull(),
     contributions: jsonb("contributions").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: what the owner lets an Agent do with the tools of an MCP Connection: its tool mode, and the tools the api-server read from the server. Null on a Connection that is not an MCP Connection, and on one made before the column, which takes its Template's default mode. */
+    toolAccess: jsonb("tool_access"),
     parentId: text("parent_id").references((): AnyPgColumn => connections.id, {
       onDelete: "cascade",
     }),
@@ -1002,6 +1095,11 @@ export const connectionGrants = pgTable(
       .defaultNow()
       .notNull(),
     preferred: boolean("preferred").notNull().default(false),
+    toolAccess: jsonb("tool_access"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Agent's own scope on a GitHub or platform Connection: the repositories and permissions, or the platform's reach. Null: the grant uses the Connection's own credential, as before. */
+    scope: jsonb("scope"),
+    /* UNIT_BOUNDARY_DESCRIPTION: which derived credential of the Connection matches `scope`, so its gateway sends that one and never the Connection's own. Written with `scope`; null with it. */
+    derivedKey: text("derived_key"),
   },
   (table) => [
     primaryKey({ columns: [table.connectionId, table.agentId] }),
@@ -1014,6 +1112,8 @@ export const satellites = pgTable(
   {
     owner: text("owner").notNull(),
     name: text("name").notNull(),
+    kind: text("kind").notNull().default("tools"),
+    filesWritable: boolean("files_writable").notNull().default(false),
     description: text("description"),
     host: text("host"),
     maxConcurrent: integer("max_concurrent").notNull(),
@@ -1063,6 +1163,9 @@ export const satelliteJobs = pgTable(
     reason: text("reason"),
     cancelRequested: boolean("cancel_requested").notNull().default(false),
     cancelSentAt: timestamp("cancel_sent_at", { withTimezone: true }),
+    /* UNIT_BOUNDARY_DESCRIPTION: Retired with the per-Job satellite file
+     * transfer, and kept because a released api-server still selects them, so a
+     * drop would break an image rollback. Drop them in a later release. */
     transferTokenHash: text("transfer_token_hash"),
     transferDirection: text("transfer_direction"),
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
@@ -1195,6 +1298,7 @@ export const apiKeys = pgTable(
     hash: text("hash").notNull(),
     scopes: text("scopes").array().notNull(),
     agentIds: text("agent_ids").array(),
+    agentId: text("agent_id"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
@@ -1307,6 +1411,22 @@ export const sidebarAgentOrder = pgTable(
   (table) => [
     primaryKey({ columns: [table.owner, table.agentId] }),
     index("sidebar_agent_order_agent_idx").on(table.agentId),
+  ],
+);
+
+export const sessionPins = pgTable(
+  "session_pins",
+  {
+    owner: text("owner").notNull(),
+    agentId: text("agent_id").notNull(),
+    sessionId: text("session_id").notNull(),
+    pinnedAt: timestamp("pinned_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.owner, table.agentId, table.sessionId] }),
+    index("session_pins_agent_idx").on(table.agentId, table.sessionId),
   ],
 );
 
@@ -1721,10 +1841,17 @@ export const outageAlerts = pgTable(
   (table) => [primaryKey({ columns: [table.ownerSub, table.templateId] })],
 );
 
-export const avatarImages = pgTable("avatar_images", {
+/* UNIT_BOUNDARY_DESCRIPTION: the photos the login page's testimonials show,
+ * one PNG per row under the SHA-256 of its bytes, so a photo is stored once
+ * however many testimonials show it. The table was `avatar_images` and is
+ * renamed, not copied: every `login_testimonials.photo_id` keeps naming the same
+ * row, and a replica of the previous release reads and writes the same rows
+ * through the view of that name. `owner_sub` is what that replica writes there;
+ * nothing reads it, and it goes with the view. */
+export const loginTestimonialPhotos = pgTable("login_testimonial_photos", {
   id: text("id").primaryKey(),
   png: bytea("png").notNull(),
-  ownerSub: text("owner_sub").notNull(),
+  ownerSub: text("owner_sub"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -1778,6 +1905,7 @@ export const spendDaily = pgTable(
     webSearches: integer("web_searches").notNull().default(0),
     calls: integer("calls").notNull().default(0),
     estimatedCalls: integer("estimated_calls").notNull().default(0),
+    awaitingCalls: integer("awaiting_calls").notNull().default(0),
     refusedCalls: integer("refused_calls").notNull().default(0),
     durationMs: bigint("duration_ms", { mode: "number" }).notNull().default(0),
     maxCallCostMicros: bigint("max_call_cost_micros", { mode: "number" })

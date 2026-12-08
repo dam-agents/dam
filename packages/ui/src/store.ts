@@ -10,10 +10,6 @@ import {
   type BrowserSlice,
   createBrowserSlice,
 } from "./modules/browser/store.js";
-import {
-  createFeaturesSlice,
-  type FeaturesSlice,
-} from "./modules/features/store.js";
 import { createFilesSlice, type FilesSlice } from "./modules/files/store.js";
 import {
   createGettingStartedSlice,
@@ -23,6 +19,7 @@ import {
   createOwnerQuestionsSlice,
   type OwnerQuestionsSlice,
 } from "./modules/invocations/store.js";
+import { sidebarAgentAfterShown } from "./modules/platform/lib/sidebar-agent-view.js";
 import {
   createDialogSlice,
   type DialogSlice,
@@ -54,6 +51,10 @@ import {
 } from "./modules/sessions/lib/draft-snapshot.js";
 import { removeAllUndelivered } from "./modules/sessions/lib/undelivered-store.js";
 import {
+  type AgentPanelsSlice,
+  createAgentPanelsSlice,
+} from "./modules/sessions/store/agent-panels.js";
+import {
   createPermissionsSlice,
   type PermissionsSlice,
 } from "./modules/sessions/store/permissions.js";
@@ -77,11 +78,11 @@ export type PlatformStore = DialogSlice &
   FilesSlice &
   ArtifactsSlice &
   BrowserSlice &
-  FeaturesSlice &
   PermissionsSlice &
   GettingStartedSlice &
   ProcessesSlice &
   SidePanelSlice &
+  AgentPanelsSlice &
   SpendSlice &
   AgentSettingsSlice &
   OwnerQuestionsSlice;
@@ -97,15 +98,21 @@ export const useStore = create<PlatformStore>()((...a) => ({
   ...createFilesSlice(...a),
   ...createArtifactsSlice(...a),
   ...createBrowserSlice(...a),
-  ...createFeaturesSlice(...a),
   ...createPermissionsSlice(...a),
   ...createGettingStartedSlice(...a),
   ...createProcessesSlice(...a),
   ...createSidePanelSlice(...a),
+  ...createAgentPanelsSlice(...a),
   ...createSpendSlice(...a),
   ...createAgentSettingsSlice(...a),
   ...createOwnerQuestionsSlice(...a),
 }));
+
+useStore.subscribe((state, prev) => {
+  if (state.selectedAgent === prev.selectedAgent) return;
+  const next = sidebarAgentAfterShown(state.sidebarAgent, state.selectedAgent);
+  if (next !== state.sidebarAgent) useStore.setState({ sidebarAgent: next });
+});
 
 let draftSyncStarted = false;
 

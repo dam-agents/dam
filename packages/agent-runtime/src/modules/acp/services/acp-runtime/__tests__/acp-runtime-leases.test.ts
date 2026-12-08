@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   CONFIGURE_SESSION_METHOD,
+  MODEL_REFUSED_BY_HARNESS_REASON,
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
   type SessionDefaultsEventPayload,
@@ -105,6 +106,7 @@ function createLeaseWorld(opts: {
   catalog?: ModelCatalog;
   sessionDefaults?: SessionDefaultsStore;
   beforeSpawn?: () => Promise<void>;
+  log?: (msg: string) => void;
 }) {
   let providers = opts.providers;
   let keptProcesses = 0;
@@ -173,7 +175,7 @@ function createLeaseWorld(opts: {
     },
     idleCheckMs: IDLE_CHECK_MS,
     leaseIdleMs: LEASE_IDLE_MS,
-    log: () => {},
+    log: opts.log ?? (() => {}),
     agentRequests: opts.agentRequests ?? noopAgentRequests,
     createRuntime: (pair, scoped) =>
       createAcpRuntime({
@@ -284,7 +286,13 @@ function startSession(
   platform: Record<string, string>,
 ): void {
   client.send(newSessionOn(id, platform));
-  world.harness(harnessKey).replyTo("session/new", { sessionId });
+  const harness = world.harness(harnessKey);
+  if (
+    harness.received("session/new").length === 0 &&
+    harness.received("initialize").length > 0
+  )
+    harness.replyTo("initialize", {});
+  harness.replyTo("session/new", { sessionId });
 }
 
 const modelFrames = (harness: Harness, sessionId: string): string[] =>
@@ -334,6 +342,41 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(world.harnessCount("codex")).toBe(0);
     startSession(world, client, "codex", "s-c", 6, { harness: "codex" });
     expect(world.harnessCount("codex")).toBe(1);
+  });
+
+  /** TEST_SCENARIO: A channel's steer names a session no process runs a turn
+   * for. The router answers it noRunningTurn without a process, and logs the
+   * steer it did not take, so a message that queued behind it can be traced. */
+  it("logs a steer it answers for a session with nothing running", () => {
+    const logs: string[] = [];
+    const world = createLeaseWorld({
+      providers: ["conn-a"],
+      log: (msg) => logs.push(msg),
+    });
+    const client = world.connect();
+    client.send(frames.initialize(1));
+    startSession(world, client, "claude-code", "s-a", 2, {
+      model: "ibm/aws/claude-opus-4-8",
+    });
+    world
+      .harness("claude-code")
+      .replyToSession("session/set_config_option", "s-a", {});
+    client.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "_session/steering",
+      params: {
+        sessionId: "s-a",
+        prompt: [{ type: "text", text: "one more thing" }],
+        _meta: { platform: { promptId: "steer-1", targetPromptId: "turn-1" } },
+      },
+    });
+    expect(client.reply(3)).toMatchObject({
+      result: { outcome: "promptRequired", reason: "noRunningTurn" },
+    });
+    expect(logs.filter((line) => line.includes("not taken"))).toEqual([
+      "steer steer-1 for s-a not taken: noRunningTurn, no process runs the session",
+    ]);
   });
 
   /** TEST_SCENARIO: A client's initialize is answered from the manifest's
@@ -1412,6 +1455,7 @@ describe("acp-runtime: one harness process per harness", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
     harness.replyTo("session/load", {});
     expect(harness.receivedMethods()).not.toContain("session/prompt");
 
@@ -1913,7 +1957,9 @@ describe("acp-runtime: one harness process per harness", () => {
   /** TEST_SCENARIO: The harness keeps refusing the session's model (Claude
    * Code could not confirm it with the API) through every retry, so the
    * session's queued prompt is answered with the harness's own reason rather
-   * than run on whatever the harness would substitute; the next prompt, with
+   * than run on whatever the harness would substitute, and the answer names
+   * the refusal in its data so a client can tell the user the model needs a
+   * fix rather than a retry; the next prompt, with
    * the model unchanged, asks again and is refused again instead of running
    * on the default. */
   it("refuses the prompt when the harness will not take the session's model", () => {
@@ -1953,6 +1999,7 @@ describe("acp-runtime: one harness process per harness", () => {
       message: expect.stringContaining(
         "refused the session's model: Couldn't confirm model \"ibm/unknown-model\"",
       ),
+      data: { platform: { reason: MODEL_REFUSED_BY_HARNESS_REASON } },
     });
     expect(promptTextsOf(harness)).toEqual([]);
     expect(world.undelivered.readFor("s").map((r) => r.id)).toEqual(["p-go"]);

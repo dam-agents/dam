@@ -10,7 +10,10 @@ import {
 } from "api-server-api";
 import type { ClientChannel } from "../infrastructure/client-channel.js";
 import type { SessionDefaultsStore } from "../infrastructure/session-defaults-store.js";
-import type { SessionMetadataStore } from "../infrastructure/session-metadata-store.js";
+import type {
+  PlatformSessionMeta,
+  SessionMetadataStore,
+} from "../infrastructure/session-metadata-store.js";
 import type { BackgroundWorkRegistry } from "./background-work-registry.js";
 import type {
   AcpRuntime,
@@ -281,8 +284,8 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       held(id, sessionId, line) {
         report.held(clientIdOf(id), sessionId, line);
       },
-      waiting(id, sessionId, line) {
-        report.waiting(clientIdOf(id), sessionId, line);
+      waiting(id, sessionId, line, deadline) {
+        report.waiting(clientIdOf(id), sessionId, line, deadline);
       },
       answered(id, sessionId, result) {
         const clientId = settled(id);
@@ -602,6 +605,28 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
    * whatever its pair would name now, so a change neither moves nor re-keys it
    * mid-turn.
    */
+  function applyChoiceUpdate(opts: {
+    sessionId: string;
+    choice: SessionChoice;
+    next: SessionChoice;
+    from: Lease | undefined;
+    blockWhileRunning?: boolean;
+    meta: PlatformSessionMeta;
+    syncSettings?: () => void;
+  }): boolean {
+    const moving =
+      keyOf(leasePairOf(opts.choice)) !== keyOf(leasePairOf(opts.next));
+    if (
+      (moving || opts.blockWhileRunning) &&
+      opts.from?.runtime.isSessionRunning(opts.sessionId)
+    )
+      return false;
+    deps.sessionMetadata.set(opts.sessionId, opts.meta);
+    if (moving) moveSession(opts.sessionId, opts.from);
+    else opts.syncSettings?.();
+    return true;
+  }
+
   function takeModel(
     sessionId: string,
     choice: SessionChoice,
@@ -609,19 +634,20 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
   ): void {
     const entry = deps.sessionMetadata.get(sessionId);
     if (!entry) return;
-    const from = leaseOfSession(sessionId);
-    if (from?.runtime.isSessionRunning(sessionId)) return;
     const settings = resolved.settings ?? choice.settings ?? {};
-    const moving =
-      keyOf(leasePairOf(choice)) !==
-      keyOf(leasePairOf({ ...choice, model: resolved.model, settings }));
     const { model: _model, settings: _settings, ...meta } = entry.meta;
-    deps.sessionMetadata.set(sessionId, {
-      ...meta,
-      model: resolved.model,
-      ...(Object.keys(settings).length > 0 && { settings }),
+    applyChoiceUpdate({
+      sessionId,
+      choice,
+      next: { ...choice, model: resolved.model, settings },
+      from: leaseOfSession(sessionId),
+      blockWhileRunning: true,
+      meta: {
+        ...meta,
+        model: resolved.model,
+        ...(Object.keys(settings).length > 0 && { settings }),
+      },
     });
-    if (moving) moveSession(sessionId, from);
   }
 
   /**
@@ -861,6 +887,9 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       isRequest(frame) &&
       !(leaseOfSession(sessionId)?.runtime.hasSessionWork(sessionId) ?? false)
     ) {
+      deps.log(
+        `steer ${String(steerId)} for ${sessionId} not taken: noRunningTurn, no process runs the session`,
+      );
       reply(real, frame.id, {
         outcome: "promptRequired",
         reason: "noRunningTurn",
@@ -942,18 +971,18 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     const settings = target.settings ?? {};
     if (model === choice.model && sameSettings(settings, choice.settings ?? {}))
       return;
-    const from = leaseOfSession(sessionId);
-    const moving =
-      keyOf(leasePairOf(choice)) !==
-      keyOf(leasePairOf({ ...choice, model, settings }));
-    if (moving && from?.runtime.isSessionRunning(sessionId)) return;
     const { model: _model, settings: _settings, ...meta } = entry.meta;
-    deps.sessionMetadata.set(sessionId, {
-      ...meta,
-      model,
-      ...(Object.keys(settings).length > 0 && { settings }),
+    applyChoiceUpdate({
+      sessionId,
+      choice,
+      next: { ...choice, model, settings },
+      from: leaseOfSession(sessionId),
+      meta: {
+        ...meta,
+        model,
+        ...(Object.keys(settings).length > 0 && { settings }),
+      },
     });
-    if (moving) moveSession(sessionId, from);
   }
 
   /**
@@ -1041,24 +1070,28 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       ),
     );
     const from = leases.get(keyOf(leasePairOf(choice)));
-    const moving =
-      keyOf(leasePairOf(choice)) !==
-      keyOf(leasePairOf({ ...choice, model, settings }));
-    if (moving && from?.runtime.isSessionRunning(sessionId)) {
+    if (
+      !applyChoiceUpdate({
+        sessionId,
+        choice,
+        next: { ...choice, model, settings },
+        from,
+        meta: {
+          ...meta,
+          ...(model !== null && { model }),
+          ...(Object.keys(settings).length > 0 && { settings }),
+          ...followsParam(params),
+        },
+        syncSettings: () =>
+          leaseOfSession(sessionId)?.runtime.syncSessionSettings(sessionId),
+      })
+    ) {
       refuse(real, id, {
         code: -32000,
         message: "This model can be picked once the current turn ends",
       });
       return;
     }
-    deps.sessionMetadata.set(sessionId, {
-      ...meta,
-      ...(model !== null && { model }),
-      ...(Object.keys(settings).length > 0 && { settings }),
-      ...followsParam(params),
-    });
-    if (moving) moveSession(sessionId, from);
-    else leaseOfSession(sessionId)?.runtime.syncSessionSettings(sessionId);
     reply(real, id, { model });
   }
 
@@ -1099,24 +1132,27 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       return;
     }
     const from = leases.get(keyOf(leasePairOf(choice)));
-    const moving =
-      keyOf(leasePairOf(choice)) !==
-      keyOf(leasePairOf({ ...choice, settings: parsed.data }));
-    if (moving && from?.runtime.isSessionRunning(sessionId)) {
+    const { settings: _previous, ...meta } = entry.meta;
+    if (
+      !applyChoiceUpdate({
+        sessionId,
+        choice,
+        next: { ...choice, settings: parsed.data },
+        from,
+        meta: {
+          ...meta,
+          ...(Object.keys(parsed.data).length > 0 && { settings: parsed.data }),
+          ...followsParam(params),
+        },
+        syncSettings: () => from?.runtime.syncSessionSettings(sessionId),
+      })
+    ) {
       refuse(real, id, {
         code: -32000,
         message: "This setting can change once the current turn ends",
       });
       return;
     }
-    const { settings: _previous, ...meta } = entry.meta;
-    deps.sessionMetadata.set(sessionId, {
-      ...meta,
-      ...(Object.keys(parsed.data).length > 0 && { settings: parsed.data }),
-      ...followsParam(params),
-    });
-    if (moving) moveSession(sessionId, from);
-    else from?.runtime.syncSessionSettings(sessionId);
     reply(real, id, { settings: parsed.data });
   }
 
@@ -1240,6 +1276,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         leaseOfSession(sessionId)?.runtime.sessionFrames(sessionId) ?? {
           frames: [],
           truncated: false,
+          partial: false,
         }
       );
     },

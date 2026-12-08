@@ -4,7 +4,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    agent-platform.ai/crd-schema-generation: "22"
+    agent-platform.ai/crd-schema-generation: "23"
     controller-gen.kubebuilder.io/version: v0.23.0
     helm.sh/resource-policy: keep
   name: agents.agent-platform.ai
@@ -75,9 +75,9 @@ spec:
                   time, so the controller never sees $HOME.
                 type: string
               avatar:
-                description: 'Avatar is the agent''s chosen avatar: a character name,
-                  "emoji:<emoji>" or "image:<sha256>"; unset means a character picked
-                  from its owner and name.'
+                description: Avatar is the agent's chosen avatar, one of the built-in
+                  characters. Unset, or a value no character names, means a character
+                  picked from its owner and name.
                 type: string
               backend:
                 description: |-
@@ -114,6 +114,30 @@ spec:
                 x-kubernetes-validations:
                 - message: 'vm block requires type: vm'
                   rule: self.type == 'vm' || !has(self.vm)
+              derivedCredentials:
+                description: |-
+                  DerivedCredentials name, for a granted connection whose grant has a
+                  scope of its own, the derived credential of that connection that
+                  matches the scope. The gateway sends exactly that credential's Secret
+                  for the connection, and never the connection's own, even while the
+                  derived Secret is missing.
+                items:
+                  description: |-
+                    DerivedCredential is the derived credential of a connection that one
+                    agent's scoped grant uses.
+                  properties:
+                    connectionId:
+                      description: ConnectionID is the granted connection.
+                      type: string
+                    key:
+                      description: Key names the connection's derived credential that
+                        matches the grant's scope.
+                      type: string
+                  required:
+                  - connectionId
+                  - key
+                  type: object
+                type: array
               description:
                 description: Description is an optional human-readable description.
                 type: string
@@ -180,11 +204,13 @@ spec:
               imagePullSecretRef:
                 description: |-
                   ImagePullSecretRef names a kubernetes.io/dockerconfigjson Secret the
-                  kubelet uses to pull the agent image from a private registry. Unlike
-                  SecretRef it is never projected into the agent container — only the
-                  kubelet consumes it at pod creation, so an ephemeral executor pod can pull
-                  with it without ever seeing it. When set it takes precedence over the
-                  install-wide default pull secret, which is retained as a fallback.
+                  controller reads to fetch the agent image from a private registry. The
+                  image cache does the fetch for the runner, so the credential never enters
+                  the machine. Unlike SecretRef it is never projected into the agent's
+                  environment. When set it takes precedence over the install-wide default
+                  pull secrets, which are retained as a fallback. It is used only for a
+                  Secret carrying this Agent's owner label, or with no owner label, which
+                  marks the install's own.
                 type: string
               init:
                 description: Init is an optional one-shot init script run before the
@@ -261,12 +287,12 @@ spec:
                 type: object
               requireConnectionAddress:
                 description: |-
-                  RequireConnectionAddress makes the agent's gateway inject a Connection's
-                  credential only into a request that names that Connection, by its token
-                  placeholder or its path prefix. Every other request goes upstream with
-                  the credential it already carries. For an agent that runs a nested
-                  platform, whose own gateways send credentials the outer gateway must
-                  not replace.
+                  RequireConnectionAddress tells the platform to offer the agent a browser
+                  panel, which only such an agent has. It does not change what the gateway
+                  injects: a Connection's credential is added only to a request that names
+                  that Connection, by its token placeholder or its path prefix, on every
+                  agent, so a request that names none goes upstream with the credential it
+                  already carries.
                 type: boolean
               resources:
                 description: Resources are the agent container's resource requests

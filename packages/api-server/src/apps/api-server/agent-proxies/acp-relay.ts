@@ -1,11 +1,8 @@
-import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
-import type { Duplex } from "node:stream";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
 import type { AgentsRepository } from "../../../modules/agents/infrastructure/agents-repository.js";
 import { isAgentWakeTimeoutError } from "../../../modules/agents/index.js";
 import { createActivityStamper } from "./activity-stamper.js";
-import { readyOrAnswering } from "./ready-or-answering.js";
 import type { ApprovalsRelayService } from "../../../modules/approvals/compose.js";
 import {
   acpNativeRowId,
@@ -19,8 +16,6 @@ import {
   type JsonRpcResponse,
 } from "api-server-api";
 import type { SessionPresence } from "./session-presence.js";
-import { addUpgradeSecurityHeaders, type RelayActor } from "./upgrade.js";
-import { keepAlive } from "./heartbeat.js";
 import { emit, EventType } from "../../../events.js";
 import { getLogger } from "../../../core/logger.js";
 import type {
@@ -29,8 +24,11 @@ import type {
 } from "../../../modules/harness-config/index.js";
 import { prepareRunFrame } from "./saved-default.js";
 import { stampSender } from "./sender-stamp.js";
-
-const PENDING_BUFFER_MAX_BYTES = 1 * 1024 * 1024;
+import {
+  createWakeGatedRelay,
+  sanitizeCloseCode,
+  type WakeGatedRelay,
+} from "./wake-gated-relay.js";
 
 interface RelayParams {
   sessionId?: string;
@@ -39,41 +37,36 @@ interface RelayParams {
   _meta?: { platform?: { initiator?: string; harness?: unknown } };
 }
 
-function tryParse(data: unknown): JsonRpcFrame | null {
+function tryParse(data: Buffer): JsonRpcFrame | null {
   try {
-    return parseFrame(
-      typeof data === "string" ? data : (data as Buffer).toString("utf-8"),
-    );
+    return parseFrame(data.toString("utf-8"));
   } catch {
     return null;
   }
 }
 
-export function sanitizeCloseCode(code: number): number {
-  if (
-    code === 1000 ||
-    (code >= 1001 &&
-      code <= 1014 &&
-      code !== 1004 &&
-      code !== 1005 &&
-      code !== 1006)
-  )
-    return code;
-  if (code >= 3000 && code <= 4999) return code;
-  return 1011;
+function isPassive(req: IncomingMessage): boolean {
+  return (
+    new URL(req.url ?? "", "http://localhost").searchParams.get("passive") ===
+    "1"
+  );
 }
 
-function connectUpstream(url: string): Promise<WebSocket> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
-    ws.on("open", () => resolve(ws));
-    ws.on("error", (err) => {
-      ws.close();
-      reject(err);
-    });
-  });
+function sessionLoad(frame: unknown): string | null {
+  if (typeof frame !== "object" || frame === null) return null;
+  const method = (frame as { method?: unknown }).method;
+  return method === "session/load" || method === "session/resume"
+    ? method
+    : null;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the chat relay, between the socket a client opens
+ * and the runtime's own. It runs on `wake-gated-relay` for socket lifecycle,
+ * wake-gating, pending buffering, and send-queue backpressure, and layers ACP
+ * frame handling on top: sender stamping, saved-default filling, editor
+ * mark-seen interception, and permission mirroring.
+ */
 export function createAcpRelay(
   namespace: string,
   repo: AgentsRepository,
@@ -81,46 +74,48 @@ export function createAcpRelay(
   presence: SessionPresence,
   firePair: FirePair,
   boundary?: RunBoundary,
-) {
-  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
-  addUpgradeSecurityHeaders(wss);
+): WakeGatedRelay {
   const stamper = createActivityStamper(repo);
 
-  function handleUpgrade(
-    req: IncomingMessage,
-    socket: Duplex,
-    head: Buffer,
-    agentId: string,
-    actor: RelayActor,
-  ) {
-    wss.handleUpgrade(req, socket, head, (client) => {
-      client.on("error", () => {
-        try {
-          client.terminate();
-        } catch {}
-      });
-      keepAlive(client);
-      actor.opened(client);
-
-      const passive =
-        new URL(req.url ?? "", "http://localhost").searchParams.get(
-          "passive",
-        ) === "1";
-
+  return createWakeGatedRelay({
+    name: "acp",
+    repo,
+    upstreamBase: (agentId) =>
+      `ws://${agentServiceAddress(agentId, namespace)}`,
+    upstreamPath: (_agentId, req, actor) => {
+      const query = new URLSearchParams();
+      if (isPassive(req)) query.set("passive", "1");
+      if (actor.editor) query.set("seen", "0");
+      return `/api/acp${query.size > 0 ? `?${query.toString()}` : ""}`;
+    },
+    ensureReady: (agentId, req) =>
+      isPassive(req) ? null : repo.ensureReady(agentId),
+    refuse: async () => null,
+    holdPresence: (req) =>
+      isPassive(req) ? { when: "none" } : { when: "connect", port: presence },
+    activity: null,
+    watchedRequest: sessionLoad,
+    closeOnWakeFailure: (err) =>
+      isAgentWakeTimeoutError(err)
+        ? `agent not ready: ${err.failure.kind}`
+        : "failed to connect to agent",
+    closeOnClientGone: { code: 1000, reason: "client gone" },
+    closeOnUpstreamClose: (code, reason) => ({
+      code: sanitizeCloseCode(code),
+      reason: reason.toString(),
+    }),
+    closeOnUpstreamError: (_err, opened) =>
+      opened ? "upstream error" : "failed to connect to agent",
+    onConnection: ({ client, agentId, req, actor, sendToClient }) => {
+      const passive = isPassive(req);
       let identity: { owner: string; agentId: string } | null = null;
-
       const email = actor.editor?.email ?? actor.email;
       const person = { sub: actor.sub, ...(email !== null && { email }) };
-
       const mirroredRows = new Map<string, string>();
-
       const unsubInjects = approvals.subscribeFrameInjects(agentId, (frame) => {
-        if (client.readyState === WebSocket.OPEN) client.send(frame);
+        sendToClient(frame, false);
       });
-      client.once("close", () => {
-        unsubInjects();
-        mirroredRows.clear();
-      });
+      let held: Promise<void> | null = null;
 
       function mirrorPermissionRequest(msg: JsonRpcRequest<RelayParams>): void {
         const params = msg.params;
@@ -201,215 +196,78 @@ export function createAcpRelay(
           .catch(() => {});
       }
 
-      const release = passive ? () => {} : presence.acquire(agentId);
-      client.once("close", release);
-
-      const pending: {
-        data: Buffer | ArrayBuffer | Buffer[];
-        isBinary: boolean;
-      }[] = [];
-      let pendingBytes = 0;
-      client.on("message", (data, isBinary) => {
-        pendingBytes += (data as Buffer).byteLength ?? 0;
-        if (pendingBytes > PENDING_BUFFER_MAX_BYTES) {
-          try {
-            client.close(1013, "buffer full");
-          } catch {
-            client.terminate();
-          }
-          return;
-        }
-        pending.push({ data: data as Buffer, isBinary });
-      });
-
-      let clientGone = false;
-      client.once("close", () => {
-        clientGone = true;
-        pending.length = 0;
-      });
-
-      const upstreamQuery = new URLSearchParams();
-      if (passive) upstreamQuery.set("passive", "1");
-      if (actor.editor) upstreamQuery.set("seen", "0");
-      const upstreamUrl = `ws://${agentServiceAddress(agentId, namespace)}/api/acp${
-        upstreamQuery.size > 0 ? `?${upstreamQuery.toString()}` : ""
-      }`;
-
-      repo
-        .resolveIdentity(agentId)
-        .then((resolved) => {
+      return {
+        refuse: async () => {
+          const resolved = await repo.resolveIdentity(agentId);
           if (!resolved) {
             client.close(1011, "instance not found");
             throw new Error("instance not found");
           }
           identity = resolved;
-        })
-        .then(async () => {
-          if (passive) {
-            if (!(await repo.isReady(agentId))) {
-              client.close(1011, "agent not ready");
-              throw new Error("agent not ready");
-            }
-            return;
-          }
-          await readyOrAnswering(
-            repo,
-            agentId,
-            repo.ensureReady(agentId),
-            `http://${agentServiceAddress(agentId, namespace)}/healthz`,
-            () => clientGone,
-          );
-        })
-        .then(() => connectUpstream(upstreamUrl))
-        .then((upstream) => {
-          if (clientGone) {
-            upstream.close(1000, "client gone");
-            return;
-          }
-          actor.attached();
+          if (passive && !(await repo.isReady(agentId)))
+            return "agent not ready";
+          return null;
+        },
+        onClientMessage: (data, isBinary, live, send) => {
+          const parsed = tryParse(data);
+          if (answeredForEditor(parsed)) return;
+          if (parsed !== null) trackIfPrompt(parsed);
+          if (live && !passive) stamper.bump(agentId);
 
-          let held: Promise<void> | null = null;
-          const send = (
-            data: Buffer | ArrayBuffer | Buffer[] | string,
-            isBinary: boolean,
-          ) => {
-            if (upstream.readyState === WebSocket.OPEN)
-              upstream.send(data, { binary: isBinary });
-          };
-          const forward = (
-            data: Buffer | ArrayBuffer | Buffer[] | string,
-            isBinary: boolean,
-            parsed: unknown,
-          ) => {
-            const filled = prepareRunFrame(
-              parsed,
-              agentId,
-              firePair,
-              boundary,
-            )?.catch((err: unknown) => {
+          const stamped = stampSender(parsed, person);
+          const payload = stamped ? JSON.stringify(stamped) : data;
+          const after =
+            live && isResponse(parsed)
+              ? () => mirrorPermissionResponse(parsed)
+              : undefined;
+          const filled = prepareRunFrame(
+            stamped ?? parsed,
+            agentId,
+            firePair,
+            boundary,
+          )?.catch((err: unknown) => {
+            getLogger().warn(
+              { err, agentId },
+              "acp relay: saved default lookup failed",
+            );
+            return null;
+          });
+          if (!filled && !held) {
+            if (send(payload, isBinary)) after?.();
+            return;
+          }
+          const before = held ?? Promise.resolve();
+          const sent = before
+            .then(async () => {
+              const frame = await filled;
+              if (send(frame ? JSON.stringify(frame) : payload, isBinary))
+                after?.();
+            })
+            .catch((err: unknown) => {
               getLogger().warn(
                 { err, agentId },
-                "acp relay: saved default lookup failed",
+                "acp relay: a held frame could not be sent",
               );
-              return null;
             });
-            if (!filled && !held) {
-              send(data, isBinary);
-              return;
-            }
-            const before = held ?? Promise.resolve();
-            const sent = before
-              .then(async () => {
-                const frame = await filled;
-                send(frame ? JSON.stringify(frame) : data, isBinary);
-              })
-              .catch((err: unknown) => {
-                getLogger().warn(
-                  { err, agentId },
-                  "acp relay: a held frame could not be sent",
-                );
-              });
-            held = sent;
-            void sent.then(() => {
-              if (held === sent) held = null;
-            });
-          };
-
-          for (const msg of pending) {
-            const parsed = tryParse(msg.data);
-            if (answeredForEditor(parsed)) continue;
-            if (parsed !== null) trackIfPrompt(parsed);
-            const stamped = stampSender(parsed, person);
-            forward(
-              stamped ? JSON.stringify(stamped) : msg.data,
-              msg.isBinary,
-              stamped ?? parsed,
-            );
-          }
-          pending.length = 0;
-
-          client.removeAllListeners("message");
-          client.on("message", (data, isBinary) => {
-            if (upstream.readyState !== WebSocket.OPEN) return;
-
-            const parsed = tryParse(data);
-            if (answeredForEditor(parsed)) return;
-            if (parsed !== null) trackIfPrompt(parsed);
-
-            if (!passive) stamper.bump(agentId);
-
-            const stamped = stampSender(parsed, person);
-            forward(
-              stamped ? JSON.stringify(stamped) : data,
-              isBinary,
-              stamped ?? parsed,
-            );
-            if (isResponse(parsed)) mirrorPermissionResponse(parsed);
+          held = sent;
+          void sent.then(() => {
+            if (held === sent) held = null;
           });
-
-          upstream.on("message", (data, isBinary) => {
-            if (client.readyState !== WebSocket.OPEN) return;
-
-            if (isBinary) {
-              client.send(data, { binary: true });
-              return;
-            }
-
-            const parsed = tryParse(data);
-            client.send(data, { binary: false });
-            if (
-              isRequest<RelayParams>(parsed) &&
-              parsed.method === "session/request_permission"
-            )
-              mirrorPermissionRequest(parsed);
-          });
-
-          upstream.on("close", (code, reason) => {
-            if (client.readyState !== WebSocket.OPEN) return;
-            try {
-              client.close(sanitizeCloseCode(code), reason.toString());
-            } catch {
-              client.terminate();
-            }
-          });
-
-          upstream.on("error", () => {
-            if (client.readyState !== WebSocket.OPEN) return;
-            try {
-              client.close(1011, "upstream error");
-            } catch {
-              client.terminate();
-            }
-          });
-
-          client.on("close", () => {
-            if (upstream.readyState === WebSocket.OPEN) {
-              upstream.close();
-            }
-          });
-        })
-        .catch((err: unknown) => {
-          if (client.readyState !== WebSocket.OPEN) return;
-          try {
-            const reason = isAgentWakeTimeoutError(err)
-              ? `agent not ready: ${err.failure.kind}`
-              : "failed to connect to agent";
-            client.close(1011, reason);
-          } catch {}
-        });
-    });
-  }
-
-  return {
-    handleUpgrade,
-    close() {
-      for (const client of wss.clients) {
-        try {
-          client.close(1001, "server shutting down");
-        } catch {
-          client.terminate();
-        }
-      }
+        },
+        onUpstreamMessage: (data, isBinary) => {
+          if (isBinary) return;
+          const parsed = tryParse(data);
+          if (
+            isRequest<RelayParams>(parsed) &&
+            parsed.method === "session/request_permission"
+          )
+            mirrorPermissionRequest(parsed);
+        },
+        onClose: () => {
+          unsubInjects();
+          mirroredRows.clear();
+        },
+      };
     },
-  };
+  });
 }

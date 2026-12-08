@@ -12,6 +12,7 @@ const OVERLAY_DESCRIPTION: Record<AgentDisplayState, string> = {
   preparing_workspace: "Setting up the workspace. This finishes shortly.",
   hibernating: "",
   hibernated: "The agent isn't running.",
+  disabled: "",
   error: "The agent hit an error and isn't running.",
   over_budget:
     "Starting this agent would exceed your compute budget. Delete an agent " +

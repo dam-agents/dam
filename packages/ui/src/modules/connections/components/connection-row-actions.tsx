@@ -7,14 +7,13 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { Tooltip } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 import { credentialCopyFor } from "../forms/field-copy.js";
 import { parentNoun } from "../lib/connection-hierarchy.js";
-import { childRepair } from "../lib/github-card.js";
 import type {
   RowGrantControls,
   RowMaintenanceActions,
+  RowToolAccess,
 } from "./catalog-connection-row.js";
 
 interface Props {
@@ -42,19 +41,14 @@ export function ConnectionRowActions({
   connection,
   grant,
   maintenance,
-  chooseAccessAgain = false,
   usedBy,
+  toolAccess,
 }: Pick<Props, "connection" | "grant" | "maintenance"> & {
-  chooseAccessAgain?: boolean;
   usedBy?: ReactNode;
+  toolAccess?: RowToolAccess;
 }) {
-  const narrow = connection.fullAccess ? maintenance?.onEditScope : undefined;
-  const repair = chooseAccessAgain
-    ? childRepair(connection, maintenance)
-    : null;
-  const inlineFix = repair
-    ? repair
-    : connection.status === "disconnected" && maintenance?.onMoveHost
+  const inlineFix =
+    connection.status === "disconnected" && maintenance?.onMoveHost
       ? { label: "Move to another host", run: maintenance.onMoveHost }
       : connection.status !== "expired"
         ? undefined
@@ -89,15 +83,19 @@ export function ConnectionRowActions({
         <RowGrantAction rowId={connection.id} grant={grant} />
       )}
       {usedBy}
-      {narrow && (
+      {toolAccess?.onEdit && (
         <Button
           variant="outline"
           size="sm"
-          className={cn(ROW_BUTTON, "@max-md:hidden")}
-          onClick={narrow}
-          data-testid={`catalog-narrow-${connection.id}`}
+          className={ROW_BUTTON}
+          onClick={toolAccess.onEdit}
+          data-testid={
+            toolAccess.editLabel
+              ? `grant-scope-${connection.id}`
+              : `grant-tool-access-${connection.id}`
+          }
         >
-          Narrow access
+          {toolAccess.editLabel ?? "Tool access"}
         </Button>
       )}
     </div>
@@ -145,14 +143,6 @@ export function ConnectionRowMenu({
           data-testid={`catalog-rotate-${connection.id}`}
         >
           Rotate key
-        </DropdownMenuItem>
-      )}
-      {maintenance?.onEditScope && (
-        <DropdownMenuItem
-          onSelect={maintenance.onEditScope}
-          data-testid={`catalog-edit-scope-${connection.id}`}
-        >
-          Edit repositories &amp; permissions
         </DropdownMenuItem>
       )}
       {maintenance?.onUpdateCredential && (
