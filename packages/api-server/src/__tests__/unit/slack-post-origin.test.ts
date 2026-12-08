@@ -8,6 +8,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { slackPostOrigin } from "../../modules/channels/infrastructure/slack-post-origin.js";
+import { notPlatformCard } from "../../modules/channels/infrastructure/bolt-slack-gateway.js";
+import { DM_PROPOSAL_METADATA } from "../../modules/channels/domain/slack-dm-actions.js";
 
 const self = {
   userId: "UBOT",
@@ -94,5 +96,28 @@ describe("slackPostOrigin", () => {
         unknown,
       ),
     ).toBe("companion");
+  });
+});
+
+describe("the platform cards a history read hides", () => {
+  /**
+   * TEST_SCENARIO: 🟡11 — a DM proposal card this install posted is never read back
+   * as conversation, and another app's message that merely carries the same
+   * metadata type is that app's own conversation, not a card of ours to hide.
+   */
+  it("hides only this install's own proposal cards", () => {
+    const proposal = { metadata: { event_type: DM_PROPOSAL_METADATA } };
+    expect(notPlatformCard({ ...proposal, user: "UBOT" }, self)).toBe(false);
+    expect(notPlatformCard({ ...proposal, bot_id: "BSELF" }, self)).toBe(false);
+    expect(notPlatformCard({ ...proposal, bot_id: "B-OTHER" }, self)).toBe(
+      true,
+    );
+    expect(
+      notPlatformCard(
+        { ...proposal, bot_id: "B-OTHER", user: "U-OTHER" },
+        self,
+      ),
+    ).toBe(true);
+    expect(notPlatformCard({ user: "UBOT" }, self)).toBe(true);
   });
 });

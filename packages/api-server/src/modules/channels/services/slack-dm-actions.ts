@@ -44,6 +44,7 @@ export type DmActionRefusal =
   | "terms"
   | "conversation"
   | "channel"
+  | "destination"
   | "source";
 
 export type DmAuthorization = {
@@ -53,12 +54,15 @@ export type DmAuthorization = {
     teamId: string;
     imId: string;
     slackUserId: string;
-    bindingCreatedAt: string;
+    bindingGeneration: string;
     linkGeneration: string;
     sourceTs: string;
     revision: string;
     threadTs: string | null;
     channelId?: string;
+    /* UNIT_BOUNDARY_DESCRIPTION: the destination the card named, so a channel
+     * renamed since it was drawn is a different destination and cannot connect. */
+    channelName?: string;
   }): Promise<{ ok: true } | { ok: false; reason: DmActionRefusal }>;
 };
 
@@ -95,7 +99,7 @@ export interface SlackDmActionsPorts {
     agentId: string,
     teamId: string,
     imId: string,
-  ) => Promise<{ createdAt: string } | null>;
+  ) => Promise<{ generation: string } | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the DM Bridge's record for this
    * destination is closed, which admits nothing to or from the agent there. */
   bridgeClosed: (
@@ -130,20 +134,26 @@ export interface SlackDmActionsPorts {
     channelId: string;
     proposalId: string;
     claimToken: string;
-    bindingCreatedAt: string;
+    bindingGeneration: string;
     linkGeneration: string;
+    /* UNIT_BOUNDARY_DESCRIPTION: the plan the card showed, which the committing
+     * transaction compares with what the new Agent actually persisted and holds. */
+    plan: DmCreatePlan;
     slackUserId: string;
     imId: string;
   }) => Promise<{ ok: true } | { ok: false; reason: string }>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the join notice in the channel — the agent's
-   * name, the owner's mention and the usage line — and whether Slack took it.
-   * It is marked before it is sent, so it goes at most once. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the join notice in the channel, posted as a
+   * platform notice: the name the person approved (not a display name that may
+   * have moved since) and the owner's Slack id. It is marked before it is sent,
+   * so it goes at most once. */
   announceJoin: (input: {
-    ownerSub: string;
-    agentId: string;
     teamId: string;
     channelId: string;
     slackUserId: string;
+    /* UNIT_BOUNDARY_DESCRIPTION: the Agent just bound, by id and by the name the
+     * person approved, so the notice can say whether a plain mention reaches it. */
+    agentId: string;
+    agentName: string;
   }) => Promise<{ ok: true } | { ok: false; reason: string }>;
   workspaceName: (teamId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: where a person manages Connections, the page a
@@ -196,11 +206,12 @@ export interface SlackDmActions {
     sourceTs: string;
   }): Promise<void>;
   expireTurn(capability: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: what the leader ends without a click: a card whose
-   * offer ran out becomes an ended offer, and a claim stranded mid-apply becomes
-   * a report-only outcome with its page, its token invalidated. It never creates,
-   * binds or deletes anything, and it runs only while the broker is wired. */
-  sweep(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: what the leader reports without a click, for rows
+   * the database already ended: an expired offer becomes an ended offer, and a
+   * claim stranded mid-apply becomes a report-only outcome with its page. It
+   * never creates, binds or deletes anything, and it redraws only for an owner
+   * whose switch still allows this. */
+  reportEnded(input: { expired: string[]; stranded: string[] }): Promise<void>;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: what the card says when nothing was applied, in
@@ -246,7 +257,10 @@ export function createSlackDmActions(
       return { ok: false, refusal: "unavailable" };
     }
     if (info.kind !== "found") return { ok: false, refusal: "unavailable" };
-    if (info.isDirectMessage || info.isGroupDirectMessage)
+    /* UNIT_BOUNDARY_DESCRIPTION: only Slack saying this is a channel counts; a
+     * conversation whose kind it did not state is not offered, and neither is one
+     * of the app's own DMs. */
+    if (info.channelKind !== "channel")
       return { ok: false, refusal: "not-a-channel" };
     /* UNIT_BOUNDARY_DESCRIPTION: positive evidence only. A conversation Slack
      * does not describe as unshared, unarchived and one the bot is in is not
@@ -269,6 +283,7 @@ export function createSlackDmActions(
   async function sourceMatches(input: {
     teamId: string;
     imId: string;
+    slackUserId: string;
     sourceTs: string;
     threadTs: string | null;
     revision: string;
@@ -286,6 +301,7 @@ export function createSlackDmActions(
     return (
       message !== null &&
       message.edited !== true &&
+      message.user === input.slackUserId &&
       revisionOf(message.text ?? "") === input.revision
     );
   }
@@ -320,7 +336,7 @@ export function createSlackDmActions(
     const binding = await ports
       .bindingOf(input.agentId, input.teamId, input.imId)
       .catch(() => null);
-    if (!binding || binding.createdAt !== input.bindingCreatedAt)
+    if (!binding || binding.generation !== input.bindingGeneration)
       return { ok: false, reason: "binding" };
     if (
       await ports
@@ -338,6 +354,7 @@ export function createSlackDmActions(
     if (
       !conversation ||
       conversation.kind !== "found" ||
+      conversation.channelKind !== "im" ||
       acceptDirectMessage(conversation, input.slackUserId) !== null
     )
       return { ok: false, reason: "conversation" };
@@ -349,6 +366,11 @@ export function createSlackDmActions(
         channelId: input.channelId,
       });
       if (!channel.ok) return { ok: false, reason: "channel" };
+      if (
+        input.channelName !== undefined &&
+        channel.channelName !== input.channelName
+      )
+        return { ok: false, reason: "destination" };
     }
     return { ok: true };
   }
@@ -419,12 +441,13 @@ export function createSlackDmActions(
     row: SlackDmProposalRow,
     token: string,
     reason: string,
+    cause = reason,
   ): Promise<void> {
     const done = await ports.proposals.finishClaimed({
       id: row.id,
       token,
       status: "failed",
-      error: reason,
+      error: cause,
     });
     if (!done) return;
     await redraw(row, {
@@ -466,6 +489,25 @@ export function createSlackDmActions(
       return;
     }
     if (row.decision === "cancel") {
+      /* UNIT_BOUNDARY_DESCRIPTION: a cancellation creates nothing, but it still
+       * speaks for the person the card was drawn for, so it is refused once that
+       * identity, the link or the DM binding has moved. */
+      const stillTheirs = await approve({
+        ownerSub: row.ownerSub,
+        agentId: row.agentId,
+        teamId: row.teamId,
+        imId: row.imId,
+        slackUserId: row.slackUserId,
+        bindingGeneration: row.bindingGeneration,
+        linkGeneration: row.linkGeneration,
+        sourceTs: row.sourceTs,
+        revision: row.revision,
+        threadTs: row.threadTs,
+      });
+      if (!stillTheirs.ok) {
+        await finished(row, token, "revoked");
+        return;
+      }
       const done = await ports.proposals.finishClaimed({
         id: row.id,
         token,
@@ -495,18 +537,19 @@ export function createSlackDmActions(
       teamId: row.teamId,
       imId: row.imId,
       slackUserId: row.slackUserId,
-      bindingCreatedAt: row.bindingCreatedAt,
+      bindingGeneration: row.bindingGeneration,
       linkGeneration: row.linkGeneration,
       sourceTs: row.sourceTs,
       revision: row.revision,
       threadTs: row.threadTs,
       channelId: change.channelId,
+      channelName: change.channelName,
     });
     if (!authorized.ok) {
       await finished(
         row,
         token,
-        authorized.reason === "channel"
+        authorized.reason === "channel" || authorized.reason === "destination"
           ? "channel-changed"
           : authorized.reason === "source"
             ? "source-changed"
@@ -519,6 +562,17 @@ export function createSlackDmActions(
       await finished(row, token, "changed");
       return;
     }
+    /* UNIT_BOUNDARY_DESCRIPTION: the remote reads above took time, and the sweep
+     * may have ended this claim meanwhile. One conditional update renews the
+     * claim and answers whether it still owns the right to start the create;
+     * when the sweep won, it has already reported the outcome, so nothing is
+     * created here. */
+    if (
+      !(await ports.proposals
+        .holdClaim({ id: row.id, token })
+        .catch(() => false))
+    )
+      return;
     const created = await ports
       .createAgent({
         ownerSub: row.ownerSub,
@@ -546,22 +600,28 @@ export function createSlackDmActions(
       teamId: row.teamId,
       imId: row.imId,
       slackUserId: row.slackUserId,
-      bindingCreatedAt: row.bindingCreatedAt,
+      bindingGeneration: row.bindingGeneration,
       linkGeneration: row.linkGeneration,
       sourceTs: row.sourceTs,
       revision: row.revision,
       threadTs: row.threadTs,
       channelId: change.channelId,
+      channelName: change.channelName,
     });
     if (!stillAllowed.ok) {
+      /* UNIT_BOUNDARY_DESCRIPTION: the Agent exists already, so every refusal
+       * from here reports exactly that, with its page, and keeps why it stopped
+       * as the row's own reason. */
       await finished(
         row,
         token,
-        stillAllowed.reason === "channel"
+        "not-connected",
+        stillAllowed.reason === "channel" ||
+          stillAllowed.reason === "destination"
           ? "channel-changed"
           : stillAllowed.reason === "source"
             ? "source-changed"
-            : "not-connected",
+            : stillAllowed.reason,
       );
       return;
     }
@@ -574,8 +634,9 @@ export function createSlackDmActions(
         channelId: change.channelId,
         proposalId: row.id,
         claimToken: token,
-        bindingCreatedAt: row.bindingCreatedAt,
+        bindingGeneration: row.bindingGeneration,
         linkGeneration: row.linkGeneration,
+        plan,
         slackUserId: row.slackUserId,
         imId: row.imId,
       })
@@ -596,11 +657,11 @@ export function createSlackDmActions(
     if (await ports.proposals.markNotified(row.id).catch(() => false)) {
       const posted = await ports
         .announceJoin({
-          ownerSub: row.ownerSub,
-          agentId: row.reservedAgentId,
           teamId: row.teamId,
           channelId: change.channelId,
           slackUserId: row.slackUserId,
+          agentId: row.reservedAgentId,
+          agentName: change.name,
         })
         .catch(() => ({ ok: false as const, reason: "unknown" }));
       if (!posted.ok)
@@ -639,6 +700,7 @@ export function createSlackDmActions(
       if (
         !conversation ||
         conversation.kind !== "found" ||
+        conversation.channelKind !== "im" ||
         acceptDirectMessage(conversation, input.slackUserId) !== null
       )
         return null;
@@ -659,7 +721,7 @@ export function createSlackDmActions(
       const minted = await ports.proposals
         .mintCapability({
           ...input,
-          bindingCreatedAt: binding.createdAt,
+          bindingGeneration: binding.generation,
           linkGeneration: link.generation,
           expiresAt: new Date(Date.now() + OFFER_TTL_MS),
         })
@@ -717,7 +779,7 @@ export function createSlackDmActions(
         teamId: row.teamId,
         imId: row.imId,
         slackUserId: row.slackUserId,
-        bindingCreatedAt: row.bindingCreatedAt,
+        bindingGeneration: row.bindingGeneration,
         linkGeneration: row.linkGeneration,
         sourceTs: row.sourceTs,
         revision: row.revision,
@@ -871,18 +933,26 @@ export function createSlackDmActions(
       await ports.proposals.expireTurn(capability);
     },
 
-    async sweep() {
-      await ports.proposals.expireStale().catch(() => 0);
-      for (const stranded of await ports.proposals
-        .strandClaims()
-        .catch(() => [] as SlackDmProposalRow[]))
-        await redraw(stranded, {
-          answer: "check",
-          name: stranded.change?.name ?? "",
-          channelName: stranded.change?.channelName ?? "",
-          reason: null,
-          agentId: stranded.reservedAgentId,
-        });
+    async reportEnded({ expired, stranded }) {
+      /* UNIT_BOUNDARY_DESCRIPTION: the row is ended in SQL whoever is running, so
+       * this only speaks to Slack where a worker exists and the owner's switch is
+       * still on; a person who turned the feature off gets no message from it. */
+      for (const [ids, answer] of [
+        [expired, "failed"],
+        [stranded, "check"],
+      ] as const)
+        for (const id of ids) {
+          const row = await ports.proposals.byId(id).catch(() => null);
+          if (!row?.change || !row.cardTs) continue;
+          if (!(await ports.isOn(row.ownerSub).catch(() => false))) continue;
+          await redraw(row, {
+            answer,
+            name: row.change.name,
+            channelName: row.change.channelName,
+            reason: null,
+            agentId: answer === "check" ? row.reservedAgentId : null,
+          });
+        }
     },
   };
 }

@@ -18,6 +18,7 @@ import type {
   SlackLabelledConversation,
 } from "../infrastructure/slack-gateway.js";
 import type { SlackConversationStanding } from "./slack-workspace-probe.js";
+import type { ChannelBlock } from "../domain/channel-blocks.js";
 import type {
   SlackChannelChoices,
   SlackChannelMembership,
@@ -183,9 +184,17 @@ export interface ChannelManager {
     purpose: string;
     channelId: string;
   }): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
-  /** UNIT_BOUNDARY_DESCRIPTION: ends a DM offer past its time and reports a
-   *  claim stranded mid-apply on its card. It applies nothing. */
-  slackDmSweep(): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: reports on the cards of rows the database already
+   *  ended. It applies nothing and redraws only where the owner's switch allows. */
+  slackDmSweep(input: { expired: string[]; stranded: string[] }): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a platform notice in one conversation, built and
+   *  sent by the platform rather than rendered as an Agent's post. */
+  slackNotice(input: {
+    teamId: string;
+    channelId: string;
+    fallback: string;
+    blocks: ChannelBlock[];
+  }): Promise<{ ok: true } | { ok: false; reason: string }>;
   placeOwnerRequest(approvalId: string): Promise<{ placed: number }>;
   ownerRequestWaitChanged(approvalId: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the assistant just connected to a person's DM
@@ -263,6 +272,10 @@ const slackConversationLookupSchema = z.union([
     isMember: z.boolean().nullable(),
     isDirectMessage: z.boolean(),
     isGroupDirectMessage: z.boolean(),
+    /* UNIT_BOUNDARY_DESCRIPTION: what kind of conversation Slack said this is,
+     * optional on the wire for the same reason as the flags below: a reader that
+     * must be sure reads a missing kind as unknown, never as a channel. */
+    channelKind: z.enum(["im", "mpim", "channel"]).nullable().optional(),
     name: z.string().nullable(),
     directMessageUser: z.string().nullable(),
     /* UNIT_BOUNDARY_DESCRIPTION: the audience and archive facts cross the RPC
@@ -668,7 +681,39 @@ const PROCEDURES = {
             error: "Slack is not connected here.",
           }),
   }),
-  slackDmSweep: slackVoid(z.tuple([]), (slack) => slack.sweepDmActions()),
+  slackDmSweep: slackVoid(
+    z.tuple([
+      z.object({ expired: z.array(z.string()), stranded: z.array(z.string()) }),
+    ]),
+    (slack, input: { expired: string[]; stranded: string[] }) =>
+      slack.reportDmProposals(input),
+  ),
+  slackNotice: procedure({
+    args: z.tuple([
+      z.object({
+        teamId: z.string(),
+        channelId: z.string(),
+        fallback: z.string(),
+        blocks: z.array(z.record(z.string(), z.unknown())),
+      }),
+    ]),
+    response: z.union([
+      z.object({ ok: z.literal(true) }),
+      z.object({ ok: z.literal(false), reason: z.string() }),
+    ]),
+    run: (
+      ctx,
+      input: {
+        teamId: string;
+        channelId: string;
+        fallback: string;
+        blocks: ChannelBlock[];
+      },
+    ) =>
+      ctx.slackWorker
+        ? ctx.slackWorker.postNotice(input)
+        : Promise.resolve({ ok: false as const, reason: "no-slack" }),
+  }),
   slackGrantedScopes: procedure({
     args: z.tuple([z.string()]),
     response: z.array(z.string()).nullable(),

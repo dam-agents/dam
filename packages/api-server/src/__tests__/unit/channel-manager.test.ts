@@ -76,7 +76,8 @@ function fakeSlackWorker(): SlackWorker {
       ok: false as const,
       error: "not available",
     })),
-    sweepDmActions: vi.fn(async () => {}),
+    reportDmProposals: vi.fn(async () => {}),
+    postNotice: vi.fn(async () => ({ ok: true as const })),
   };
 }
 

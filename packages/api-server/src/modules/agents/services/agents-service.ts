@@ -753,6 +753,11 @@ export function createAgentsService(deps: {
   /** UNIT_BOUNDARY_DESCRIPTION: who the actor is for the security log: a person, or the platform's own sweep acting for the owner, so a delete the platform made never reads as one the owner made. */
   actorKind?: "user" | "system";
   readTemplateSpec: ReadTemplateSpec;
+  /** UNIT_BOUNDARY_DESCRIPTION: a caller whose supplied id is a reservation it
+   * made itself cannot adopt an Agent another attempt may have written: an insert
+   * conflict is answered as a failure instead of being resumed, so only that
+   * caller's own create is ever finished. */
+  suppliedIdCreateOnly?: boolean;
   lastHelloAt?: (agentId: string) => Promise<Date | null>;
   presetSeeder?: PresetSeeder;
   cleanupHooks: readonly AgentCleanupHook[];
@@ -1945,9 +1950,10 @@ export function createAgentsService(deps: {
         );
       } catch (e) {
         /* UNIT_BOUNDARY_DESCRIPTION: a create the platform resumes — the same id asked for again after an earlier attempt wrote the row and then failed on its bookkeeping — finishes that Agent from here rather than failing on the row it already has. Only a caller that names the id reaches this, and no API caller can: the id is the platform's own. The steps below are written to run again. */
-        const resumed = input.id
-          ? await deps.repo.get(agentId, owner).catch(() => null)
-          : null;
+        const resumed =
+          input.id && !deps.suppliedIdCreateOnly
+            ? await deps.repo.get(agentId, owner).catch(() => null)
+            : null;
         if (resumed === null) {
           if (input.registryCredential) {
             try {

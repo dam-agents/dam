@@ -26,6 +26,34 @@ describe("the features Settings offers", () => {
     expect(isFeatureOffered("hermes", install("off"))).toBe(false);
   });
 
+  // TEST_SCENARIO: the switches of dormant features are offered only when the install names `user` for them: an older api-server, still serving during a rolling deploy, omits the mode, and reading that as `user` would offer a switch on an install that never opted in.
+  test("offers a dormant switch only when the install names it", () => {
+    const install = (features: Record<string, "off" | "user" | "on">) => ({
+      features,
+    });
+    expect(isFeatureOffered("slack-dm-actions", install({}))).toBe(false);
+    expect(
+      isFeatureOffered(
+        "slack-dm-actions",
+        install({ "slack-dm-actions": "off" }),
+      ),
+    ).toBe(false);
+    expect(
+      isFeatureOffered(
+        "slack-dm-actions",
+        install({ "slack-dm-actions": "on" }),
+      ),
+    ).toBe(false);
+    expect(
+      isFeatureOffered(
+        "slack-dm-actions",
+        install({ "slack-dm-actions": "user" }),
+      ),
+    ).toBe(true);
+    /* TEST_SCENARIO: the older features keep the fallback they had. */
+    expect(isFeatureOffered("hermes", install({}))).toBe(true);
+  });
+
   // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch. An install that leaves the experimental feature to each person offers it.
   test("splits the switches by level", () => {
     const install = {

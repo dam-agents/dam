@@ -38,7 +38,7 @@ A message can be the person's own request only when all of these hold.
 - The person's Slack account is proven to be theirs in that workspace, afresh, as the DM Bridge proves it.
 
 Only then does the platform give that turn a one-shot **capability**.
-It is a random value, kept on the server and bound to that message, that DM, the assistant, the person and the turn.
+It is a random value, kept on the server and bound to that message, DM, assistant, person and turn.
 The turn's contract carries it inside the platform's own words.
 The assistant spends it once, by asking the platform to propose the change.
 
@@ -46,29 +46,36 @@ The assistant spends it once, by asking the platform to propose the change.
 
 The platform draws the card from the stored change, not from the assistant's words.
 Every field is bounded and rendered literally, so no name or purpose becomes a link, a mention or a card of its own.
-The card is a platform post: no Agent Footer, no unfurling, and no read of it ever reaches an agent as conversation.
+The card names the destination's channel and workspace, with both ids, and the Connection it runs on.
+The card is a platform post: no Agent Footer, no unfurling, and no agent ever reads it as conversation.
 
 A button carries an opaque handle that authorizes nothing by itself.
 A click counts only when the authenticated Slack receiver delivers it, on a message surface.
 The clicking person must be the DM's own, on the very message the platform posted, in the proposal's workspace, before it expires.
-The click then re-proves everything the proposal proved and compares the create plan the card showed against the one that would apply.
+The click re-proves everything the proposal proved and compares the plan the card showed with the one that would apply.
+A renamed destination needs a new card.
 A Cancel, a later card for the same channel, an expiry, a second delivery and a Create agent all compete for one recorded answer, and exactly one wins.
 
 The platform applies the confirmed change through the same owner-scoped service the web app uses, as the owner.
-It applies the plan the card showed: the profile it came from, the harness, its model, its settings and the Connections it grants.
-It reserves the new agent's identity before it creates anything.
-It then reads back what the create persisted.
-Where the harness, the model, the settings or the Connections differ from the card, nothing is shared and the owner is sent to the web app.
+It applies the plan the card showed: the profile, the harness, its model, its settings and its Connections.
+It reserves the new agent's identity before it creates anything, and never adopts an agent already at that id.
+It reads back what the create persisted, never through a runtime that has not started.
+Where any of them differs from the card, nothing is shared and the owner goes to the web app.
 One transaction writes the channel binding and the outcome together.
 It re-reads the proposal there, then the identity link and the assistant's DM binding.
-The link is read as a generation, which an unlink or a reassignment changes, so a change that moved in between writes nothing.
+The link is read as an incarnation counter that every change to the person's authority increments, deletion included.
+The binding is read as its exact owner, workspace, conversation and Bridge generation.
+So a change that moved in between writes nothing, even when a link is given back to the same owner.
+The new binding is inserted, never written over: a conversation that already has one refuses the change.
 Nothing this feature creates is ever deleted.
 A change whose agent was created but could not be connected is reported as exactly that, with the link to the agent's page where its owner finishes it.
 An agent an earlier attempt may have left behind is never reused or bound.
 Its owner is sent to the web app instead, where they can see what it was granted since.
 A click whose replica stops before it finishes is never run again.
+After every wait it checks that it still holds its claim, and starts nothing when it does not.
 Once its claim's lease is past, the platform ends it on its card as a report-only outcome with the agent's page.
 It also voids the claim, so no later click or old replica can act.
+A create that happened is always reported with its page, whatever stopped the bind.
 
 ## Guarantees
 
@@ -80,12 +87,14 @@ It also voids the claim, so no later click or old replica can act.
 - A change whose create plan moved since the card was drawn is not applied.
 - A change that is applied is applied by one transaction that also writes the binding, and an agent it created is never deleted.
 - The name, purpose and channel are rendered literally and bounded, and the join notice carries none of the purpose.
+  That notice is a platform post: names and usage are plain text, and only the owner's mention is markup.
 - A recognized credential in a proposed name or purpose is refused before it is stored or shown.
   The reply says to revoke it and links the page where Connections are managed.
 - A channel member's words, a whisper, a forwarded message, a file, a quote, a card click and another agent's words change nothing.
 - Only the person's assistant is offered a proposal; another agent in the same DM never is.
 - With the feature off, nothing a person sees or does changes: no card, no capability, no sentence in a turn, and an outstanding card redeems nothing.
-  The platform still ends an expired offer and a claim past its lease, and drops the text they hold on its usual schedule, without contacting Slack and without applying anything.
+  The platform still ends an expired offer and a claim past its lease in the database, and drops their text on schedule.
+  A card is redrawn only where a worker exists and the owner's switch still allows it.
 
 ### The agent's judgement
 

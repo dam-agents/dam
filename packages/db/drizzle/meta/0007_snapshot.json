@@ -1,5 +1,5 @@
 {
-  "id": "d0944c73-4cde-4a06-b8e6-7e5937fb7b34",
+  "id": "95949253-7887-40d8-977c-bfab9a4442fa",
   "prevId": "22fd3656-d5f7-4bf7-b662-84a723515a97",
   "version": "7",
   "dialect": "postgresql",
@@ -3321,6 +3321,53 @@
           "columns": [
             "reset",
             "agent_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.identity_link_generations": {
+      "name": "identity_link_generations",
+      "schema": "",
+      "columns": {
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "external_user_id": {
+          "name": "external_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "identity_link_generations_provider_external_user_id_pk": {
+          "name": "identity_link_generations_provider_external_user_id_pk",
+          "columns": [
+            "provider",
+            "external_user_id"
           ]
         }
       },
@@ -6856,8 +6903,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "binding_created_at": {
-          "name": "binding_created_at",
+        "binding_generation": {
+          "name": "binding_generation",
           "type": "text",
           "primaryKey": false,
           "notNull": true

@@ -41,6 +41,9 @@ export interface FakeSlackChannel {
   /* UNIT_BOUNDARY_DESCRIPTION: what Slack says about the bot's membership; a
    * spec leaves it out to model an answer Slack did not give. */
   memberKnown?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: Slack answered without saying what kind of
+   * conversation this is, which a reader that must be sure reads as unknown. */
+  kindUnknown?: boolean;
 }
 
 export type FiredSlackEvent = Omit<SlackMentionEvent, "teamId" | "sender"> & {
@@ -542,6 +545,11 @@ export function createFakeSlackGateway(): FakeSlackGateway {
               channel.memberKnown === false ? null : channel.botIsMember,
             isDirectMessage: channel.isGroupDirectMessage ?? false,
             isGroupDirectMessage: channel.isGroupDirectMessage ?? false,
+            channelKind: channel.kindUnknown
+              ? null
+              : channel.isGroupDirectMessage
+                ? "mpim"
+                : "channel",
             name: channel.name,
             directMessageUser: null,
             isShared: channel.isShared === undefined ? false : channel.isShared,
@@ -554,6 +562,7 @@ export function createFakeSlackGateway(): FakeSlackGateway {
               isMember: true,
               isDirectMessage: true,
               isGroupDirectMessage: false,
+              channelKind: "im",
               name: null,
               directMessageUser: channelId.slice("D-".length),
               isShared: false,

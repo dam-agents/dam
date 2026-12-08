@@ -184,6 +184,7 @@ import {
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import { createSlackDmProposalsRepository } from "./modules/channels/infrastructure/slack-dm-proposals-repository.js";
 import {
+  slackBindingGeneration,
   verifySlackDmCommit,
   writeSlackDmCommit,
 } from "./modules/channels/infrastructure/slack-dm-commit.js";
@@ -194,10 +195,11 @@ import {
   persistedMatchesPlan,
   type DmCreatePlan,
 } from "./modules/channels/domain/slack-dm-actions.js";
+import { createSessionPairRepo } from "./modules/harness-config/infrastructure/session-pair-repo.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,
-  identityLinkGeneration,
+  readIdentityLinkGeneration,
   upsertIdentityLink,
   findExternalLinksByIdentity,
   deleteIdentityLink,
@@ -1170,6 +1172,10 @@ export async function bootstrap() {
   };
   const subPseudonymizer = createSubPseudonymizer(config.activityHmacKey);
   const resolveProfile = composeProfileResolver(db, subPseudonymizer);
+  /* UNIT_BOUNDARY_DESCRIPTION: the saved chat default as the row holds it, read
+   * without a run's resolution and without asking the runtime, which answers
+   * nothing until a new machine has started. */
+  const sessionPairRepo = createSessionPairRepo(db, resolveProfile);
 
   const capabilitiesOf = async (agentId: string) =>
     (await runtimeDelivery.agentsRuntimeRepo.get(agentId))
@@ -2236,6 +2242,8 @@ export async function bootstrap() {
   ): Promise<DmCreatePlan | null> => {
     const chosen = await slackDmChosenDefault(ownerSub).catch(() => null);
     return chosen ? dmCreatePlanOf(chosen) : null;
+    /* UNIT_BOUNDARY_DESCRIPTION: a plan the change cannot promise — a profile
+     * naming a sub-agent of its own — is no plan, so the proposal is refused. */
   };
 
   const slackDmActionsPorts: Omit<SlackDmActionsPorts, "gateway"> | null =
@@ -2250,16 +2258,15 @@ export async function bootstrap() {
           ownsSlackAccount: (ownerSub, teamId, slackUserId) =>
             slackDm.ownsSlackAccount(ownerSub, { teamId, slackUserId }),
           /* UNIT_BOUNDARY_DESCRIPTION: the one link row of exactly this person in
-           * exactly this workspace, as a generation: its owner, its workspace and
-           * the time it was made, so an unlink, a relink or a reassignment to
-           * another account is a different generation and an older card cannot
+           * exactly this workspace, with the incarnation its writers counted: an
+           * unlink, a relink or a reassignment to another account, and a return to
+           * the same owner, each move that counter, so an older card cannot
            * commit. */
           linkOf: async (ownerSub, teamId, slackUserId) => {
             const rows = await db
               .select({
                 keycloakSub: identityLinks.keycloakSub,
                 teamId: identityLinks.teamId,
-                createdAt: identityLinks.createdAt,
               })
               .from(identityLinks)
               .where(
@@ -2272,8 +2279,18 @@ export async function bootstrap() {
             const row = rows[0];
             if (!row || row.keycloakSub !== ownerSub || row.teamId !== teamId)
               return null;
-            return { generation: identityLinkGeneration(row) };
+            return {
+              generation: await readIdentityLinkGeneration(
+                db,
+                "slack",
+                slackUserId,
+              ),
+            };
           },
+          /* UNIT_BOUNDARY_DESCRIPTION: the assistant's live binding to this DM as
+           * a generation of its exact owner, workspace, conversation, the row's
+           * creation time and the Bridge's own state and reconnect count, so a
+           * rebind or a reconnect leaves an older card unable to commit. */
           bindingOf: async (agentId, teamId, imId) => {
             const rows = await findSlackBindingsByChannelId(db)(imId);
             const row = rows.find(
@@ -2282,7 +2299,20 @@ export async function bootstrap() {
                 binding.teamId === teamId &&
                 !binding.postOnly,
             );
-            return row ? { createdAt: row.createdAt.toISOString() } : null;
+            if (!row) return null;
+            const bridge = await slackDmBridges.find(agentId, teamId, imId);
+            return {
+              generation: slackBindingGeneration({
+                agentId,
+                owner: row.owner,
+                teamId,
+                imId,
+                createdAt: row.createdAt,
+                bridge: bridge
+                  ? { state: bridge.state, generation: bridge.generation }
+                  : null,
+              }),
+            };
           },
           bridgeClosed: (agentId, teamId, imId) =>
             slackDmBridges.blocked(agentId, teamId, imId).catch(() => true),
@@ -2305,6 +2335,7 @@ export async function bootstrap() {
             if (existing) return { ok: false as const, reason: "exists" };
             try {
               const service = harnessAgentsServiceFor(ownerSub, undefined, {
+                suppliedIdCreateOnly: true,
                 newAgentDefault: async () => {
                   const chosen = await slackDmChosenDefault(ownerSub);
                   return chosen
@@ -2344,21 +2375,22 @@ export async function bootstrap() {
               getLogger().warn({ agentId }, "slack.dm_action.create_failed");
               return { ok: false as const, reason: "uncertain" };
             }
-            /* UNIT_BOUNDARY_DESCRIPTION: what the create persisted, read back: a
-             * create that could not save the chat pair it was given logs that and
-             * carries on, so the harness, the model, the settings and every
-             * granted Connection are compared with the plan before the Agent is
-             * shared with a channel. */
-            const [stored, pair] = await Promise.all([
+            /* UNIT_BOUNDARY_DESCRIPTION: what the create persisted, read back
+             * from the rows that hold it — the saved chat default with its
+             * provider and settings, and the granted Connections — because a
+             * create that could not save its pair logs that and carries on. The
+             * runtime is never asked. */
+            const [stored, saved] = await Promise.all([
               agentsRepo.get(agentId, ownerSub).catch(() => null),
-              firePair(agentId, "chat", {}).catch(() => null),
+              sessionPairRepo
+                .readSaved(agentId)
+                .then((view) => view.chat)
+                .catch(() => null),
             ]);
             if (!stored) return { ok: false as const, reason: "uncertain" };
             return persistedMatchesPlan({
               plan,
-              harness: stored.spec.harness,
-              model: pair?.model,
-              settings: pair?.settings,
+              savedPair: saved,
               grantedConnectionIds: stored.spec.grantedConnectionIds ?? [],
             })
               ? { ok: true as const }
@@ -2379,8 +2411,9 @@ export async function bootstrap() {
             channelId,
             proposalId,
             claimToken,
-            bindingCreatedAt,
+            bindingGeneration,
             linkGeneration,
+            plan,
             slackUserId,
             imId,
           }: Parameters<SlackDmActionsPorts["commitApplied"]>[0]) => {
@@ -2392,8 +2425,9 @@ export async function bootstrap() {
               channelId,
               imId,
               slackUserId,
-              bindingCreatedAt,
+              bindingGeneration,
               linkGeneration,
+              plan,
             };
             return slackDmProposals
               .commitApplied({
@@ -2420,50 +2454,55 @@ export async function bootstrap() {
               });
           },
           announceJoin: async ({
-            ownerSub,
-            agentId,
             teamId,
             channelId,
             slackUserId,
+            agentId,
+            agentName,
           }) => {
-            const agent = await agentsRepo.get(agentId, ownerSub);
-            if (!agent) return { ok: false as const, reason: "agent-gone" };
+            /* UNIT_BOUNDARY_DESCRIPTION: the notice names the Agent by the name
+             * the person approved, not a display name that may have moved since,
+             * and it goes out as a platform notice: the name and the usage line
+             * are `plain_text`, the owner's mention is the only markup, and the
+             * fallback names nobody, so nothing from the DM becomes Slack markup
+             * in a channel other people read. */
             const bindings = await findSlackBindingsByChannelId(db)(channelId);
-            const own = bindings.find((binding) => binding.agentId === agentId);
-            const named = bindings.find((binding) => binding.isDefault);
+            const named = bindings.find(
+              (binding) => binding.isDefault && binding.teamId === teamId,
+            );
+            const isDefault = named?.agentId === agentId;
             const defaultAgentName = named
-              ? named.agentId === agentId
-                ? agent.name
-                : ((await agentsRepo.get(named.agentId))?.name ?? null)
+              ? isDefault
+                ? agentName
+                : await agentsRepo
+                    .get(named.agentId)
+                    .then((agent) => agent?.name ?? null)
+                    .catch(() => null)
               : null;
-            /* UNIT_BOUNDARY_DESCRIPTION: the notice is a card whose name sits in a
-             * plain-text block, and it is sent with unfurling off, so a name the
-             * owner saw as text cannot become a link or a preview in a channel
-             * other people read. */
             const notice = channelJoinNotice({
-              agentName: agent.name,
+              agentName,
               ownerSlackUserId: slackUserId,
-              isDefault: own?.isDefault === true,
+              isDefault,
               defaultAgentName,
               brand: { name: config.brand.name, short: config.brand.short },
             });
             const posted = await channelManager
-              .postMessage(agentId, ChannelType.Slack, notice.text, {
-                conversationId: channelId,
-                card: { text: notice.text, blocks: notice.blocks },
-                unfurlLinks: false,
-                unfurlMedia: false,
+              .slackNotice({
+                teamId,
+                channelId,
+                fallback: notice.fallback,
+                blocks: notice.blocks,
               })
-              .catch(() => ({ error: "post-failed" }) as const);
-            if ("error" in posted) {
+              .catch(() => ({ ok: false as const, reason: "post-failed" }));
+            if (!posted.ok) {
               getLogger().warn(
-                { agentId, teamId, slackChannelId: channelId },
+                { teamId, slackChannelId: channelId },
                 "slack.dm_action.join_notice_failed",
               );
               return { ok: false as const, reason: "post-failed" };
             }
             getLogger().info(
-              { agentId, teamId, slackChannelId: channelId },
+              { teamId, slackChannelId: channelId },
               "slack.dm_action.join_notice_posted",
             );
             return { ok: true as const };
@@ -2761,25 +2800,26 @@ export async function bootstrap() {
     dmActionsOn: slackDmActionsOnFor,
   });
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a card past its own time ends, a claim whose lease
-   * ran out becomes a report-only outcome, and a finished proposal loses its text
-   * and then its row. While the broker is wired the leader also redraws the card
-   * of each claim it ends; pinned off it only writes the same terminal states, so
-   * the private text written earlier still leaves on schedule with no Slack call
-   * and no work applied. */
+  /* UNIT_BOUNDARY_DESCRIPTION: an offer past its own time ends and a claim whose
+   * lease ran out becomes a report-only outcome in SQL alone, whoever is wired and
+   * whether or not Slack is reachable, so the private text written earlier always
+   * leaves on schedule; the card is redrawn only through a worker that exists and
+   * only for an owner whose switch still allows it. */
   await periodicJobs.register("slack-dm-actions-retention", 60_000, () =>
-    Promise.all([
-      slackDmActionsPorts
-        ? channelManager.slackDmSweep()
-        : slackDmProposals
-            .expireStale()
-            .then(() => slackDmProposals.strandClaims())
-            .then(() => undefined),
-      slackDmProposals.purge(
-        new Date(Date.now() - 24 * 60 * 60 * 1000),
-        new Date(Date.now() - 60 * 60 * 1000),
-      ),
-    ])
+    slackDmProposals
+      .endStale()
+      .catch(() => ({ expired: [], stranded: [] }))
+      .then((ended) =>
+        slackDmActionsPorts && (ended.expired.length || ended.stranded.length)
+          ? channelManager.slackDmSweep(ended).catch(() => undefined)
+          : undefined,
+      )
+      .then(() =>
+        slackDmProposals.purge(
+          new Date(Date.now() - 24 * 60 * 60 * 1000),
+          new Date(Date.now() - 60 * 60 * 1000),
+        ),
+      )
       .then(() => undefined)
       .catch(() => undefined),
   );
@@ -3388,7 +3428,7 @@ export async function bootstrap() {
     as?: { actor: string; actorKind: "user" | "system" },
     extras?: Pick<
       Parameters<typeof composeAgentsModule>[0],
-      "newAgentDefault" | "startPair"
+      "newAgentDefault" | "startPair" | "suppliedIdCreateOnly"
     >,
   ) =>
     composeAgentsModule({

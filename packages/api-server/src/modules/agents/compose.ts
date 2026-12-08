@@ -115,6 +115,7 @@ export function composeAgentsModule(deps: {
   childEgress?: AgentsServiceDeps["childEgress"];
   newAgentDefault?: AgentsServiceDeps["newAgentDefault"];
   startPair?: AgentsServiceDeps["startPair"];
+  suppliedIdCreateOnly?: AgentsServiceDeps["suppliedIdCreateOnly"];
   editorEmail: string | null;
   actor?: string;
   actorKind?: "user" | "system";
@@ -147,6 +148,7 @@ export function composeAgentsModule(deps: {
       actor: deps.actor ?? deps.owner,
       ...(deps.actorKind ? { actorKind: deps.actorKind } : {}),
       readTemplateSpec: deps.readTemplateSpec,
+      ...(deps.suppliedIdCreateOnly ? { suppliedIdCreateOnly: true } : {}),
       lastHelloAt: async (agentId) =>
         (await agentsRuntimeRepo.get(agentId))?.runtimeLastHelloAt ?? null,
       presetSeeder: deps.presetSeeder,

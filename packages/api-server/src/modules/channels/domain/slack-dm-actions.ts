@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isNativeSubagentSetting } from "agent-runtime-api";
 import { agentNameSchema } from "api-server-api";
 import type { ChannelBlock } from "./channel-blocks.js";
 
@@ -180,14 +181,24 @@ export interface DmCreatePlan {
  * none), so reading the pair would promise defaults the Agent never gets; the
  * owner's own values, when they chose no profile, are the pair's. */
 export function dmCreatePlanOf(chosen: {
-  profile: { id: string; settings: Record<string, string> } | null;
+  profile: {
+    id: string;
+    settings: Record<string, string>;
+    /* UNIT_BOUNDARY_DESCRIPTION: a profile may name a sub-agent of its own, and
+     * this change has no way to promise that pairing on its card, so such a
+     * profile is refused rather than run as its primary settings alone. */
+    subagentModel?: string | null;
+    subagentProviderTemplate?: string | null;
+  } | null;
   pair: {
     harness: string;
     model: string;
     settings?: Record<string, string>;
   };
   connectionId: string | null;
-}): DmCreatePlan {
+}): DmCreatePlan | null {
+  if (chosen.profile?.subagentModel || chosen.profile?.subagentProviderTemplate)
+    return null;
   const settings = chosen.profile?.settings ?? chosen.pair.settings ?? null;
   return {
     profileId: chosen.profile?.id ?? null,
@@ -200,25 +211,54 @@ export function dmCreatePlanOf(chosen: {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the settings a plan compares, without the keys a
+ * harness derives for its own subagents: those are the platform's, not the
+ * owner's chosen values, and a save writes them beside the plan's own. */
+export function planSettingsKey(
+  given: Record<string, string> | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(given ?? {})
+      .filter(([id]) => !isNativeSubagentSetting(id))
+      .sort(),
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a saved chat default is exactly the plan the
+ * card promised — the harness, the model, the provider Connection and the
+ * settings — read from the row that holds it. A create that could not save what
+ * it was given still succeeds, so this is read back rather than assumed, and it
+ * never asks a runtime that has not started yet. A model name is compared without
+ * case, which is the only difference a save can make to it. */
+export function savedPairMatches(saved: unknown, plan: DmCreatePlan): boolean {
+  if (saved === null || typeof saved !== "object") return false;
+  const pair = saved as {
+    harness?: unknown;
+    model?: unknown;
+    provider?: unknown;
+    settings?: unknown;
+  };
+  return (
+    pair.harness === plan.harness &&
+    typeof pair.model === "string" &&
+    pair.model.toLowerCase() === plan.model.toLowerCase() &&
+    (pair.provider ?? null) === plan.providerConnectionId &&
+    planSettingsKey(pair.settings as Record<string, string> | undefined) ===
+      planSettingsKey(plan.settings)
+  );
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: whether a create persisted exactly the plan the card
- * promised — the harness, the model, the settings and every granted Connection —
- * so nothing is shared on an Agent whose configuration is not what the owner
- * approved. A create that could not save its model or settings still succeeds,
- * and a leftover Agent may since have been granted more, which is why this is
- * read back rather than assumed. */
+ * promised and nothing wider: its saved pair and its granted Connections. Every
+ * promised Connection must be held; an extra one is refused here and, at the
+ * binding transaction, unless it is the platform's ordinary as-self grant. */
 export function persistedMatchesPlan(input: {
   plan: DmCreatePlan;
-  harness: string | null | undefined;
-  model: string | null | undefined;
-  settings: Record<string, string> | null | undefined;
+  savedPair: unknown;
   grantedConnectionIds: readonly string[];
 }): boolean {
-  const settled = (given: Record<string, string> | null | undefined) =>
-    JSON.stringify(Object.entries(given ?? {}).sort());
   return (
-    input.harness === input.plan.harness &&
-    input.model === input.plan.model &&
-    settled(input.settings) === settled(input.plan.settings) &&
+    savedPairMatches(input.savedPair, input.plan) &&
     input.plan.connectionIds.every((id) =>
       input.grantedConnectionIds.includes(id),
     )
@@ -250,6 +290,46 @@ export interface ChannelAgentProposal {
   workspaceName: string | null;
   plan: DmCreatePlan;
   planFingerprint: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a block action is one click on one platform
+ * card: a button, in the workspace that delivered it, in one channel, about the
+ * very message its container names, on a message rather than an ephemeral copy.
+ * Every fact must be stated and agree, so a payload that leaves one out — or that
+ * contradicts itself — is not a click on a card at all. */
+export function isOwnProposalClick(input: {
+  actionType: string;
+  channelId: string | undefined;
+  contextTeamId: string | undefined;
+  bodyTeamId: string | undefined;
+  messageTs: unknown;
+  container:
+    | {
+        type?: unknown;
+        channel_id?: unknown;
+        message_ts?: unknown;
+        is_ephemeral?: unknown;
+      }
+    | undefined;
+}): boolean {
+  const { container } = input;
+  return (
+    input.actionType === "button" &&
+    typeof input.channelId === "string" &&
+    input.channelId !== "" &&
+    typeof input.contextTeamId === "string" &&
+    (input.bodyTeamId === undefined ||
+      input.bodyTeamId === input.contextTeamId) &&
+    container !== undefined &&
+    container.type === "message" &&
+    container.channel_id === input.channelId &&
+    typeof container.message_ts === "string" &&
+    container.message_ts !== "" &&
+    typeof input.messageTs === "string" &&
+    input.messageTs !== "" &&
+    container.message_ts === input.messageTs &&
+    container.is_ephemeral !== true
+  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: text that Slack shows as typed and nothing else:
@@ -286,12 +366,16 @@ export function channelAgentProposalCard(
   handle: string,
 ): { text: string; blocks: ChannelBlock[] } {
   const channel = `#${proposal.channelName}`;
-  const where = proposal.workspaceName
-    ? `${channel} in ${proposal.workspaceName}`
-    : channel;
+  /* UNIT_BOUNDARY_DESCRIPTION: the destination as ids as well as names, since a
+   * channel or a workspace can be renamed under a card that only said `#name`. */
+  const where = `${channel} (${proposal.channelId}) in ${
+    proposal.workspaceName ?? proposal.teamId
+  } (${proposal.teamId})`;
+  const connection = proposal.plan.providerConnectionId ?? "none";
   const audience =
     `Members of ${channel} will use this agent on your account and budget. ` +
-    `It will run on ${proposal.plan.runsOn}.`;
+    `It will run on ${proposal.plan.runsOn}, on the Connection ${connection}, ` +
+    "and holds no other Connection of yours besides the platform's own.";
   const text = literalMrkdwn(
     [
       `Create the agent "${proposal.name}" for ${where}.`,
@@ -322,6 +406,7 @@ export function channelAgentProposalCard(
         fields: [
           plainField("Channel", where),
           plainField("Runs on", proposal.plan.runsOn),
+          plainField("Connection", connection),
         ],
       },
       {
@@ -395,36 +480,30 @@ export function channelAgentProposalOutcomeCard(outcome: {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a channel is told when an Agent joins it: the
- * agent's name as the person approved it, a mention of its owner that the
- * platform writes itself, and how to reach it. The name sits in a `plain_text`
- * block, so no character of it can become a link, an image, a mention or
- * formatting; the owner's mention is a block of its own, written from the Slack
- * id; and the post must be sent without unfurling. It carries nothing of the
- * DM's purpose, and the line about a plain mention is true only when this agent
- * is the conversation's default, which the caller states by id. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a channel is told when an Agent joins it, as
+ * a platform notice rather than an Agent's own post: the Agent's name as the
+ * person approved it sits in a `plain_text` block, the owner's mention is the
+ * only markup the platform builds, and the usage line is `plain_text` too because
+ * it repeats the name. The fallback Slack shows when blocks cannot render names
+ * nobody, so nothing the DM chose is ever rendered as Slack markup. */
 export function channelJoinNotice(args: {
   agentName: string;
   ownerSlackUserId: string;
   isDefault: boolean;
   defaultAgentName: string | null;
   brand: { name: string; short: string };
-}): { text: string; blocks: ChannelBlock[] } {
+}): { fallback: string; blocks: ChannelBlock[] } {
   const usage = args.isDefault
-    ? `Send \`@${literalMrkdwn(args.brand.name)}\` to talk to it.`
+    ? `Send @${args.brand.name} to talk to it.`
     : [
-        `Send \`@${literalMrkdwn(args.brand.name)} ${literalMrkdwn(args.agentName)}\` to talk to it.`,
+        `Send @${args.brand.name} ${args.agentName} to talk to it.`,
         args.defaultAgentName
-          ? ` \`@${literalMrkdwn(args.brand.name)}\` with no name goes to ${literalMrkdwn(args.defaultAgentName)}, the default agent here.`
+          ? ` @${args.brand.name} with no name goes to ${args.defaultAgentName}, the default agent here.`
           : "",
       ].join("");
   return {
-    text: literalMrkdwn(
-      [
-        `This channel is now connected to ${args.agentName}, owned by the person tagged below. Everyone here can use it.`,
-        usage,
-      ].join("\n\n"),
-    ),
+    fallback:
+      "This channel is now connected to an agent owned by the person mentioned below. Everyone here can use it.",
     blocks: [
       { type: "section", text: { type: "plain_text", text: args.agentName } },
       {
@@ -434,7 +513,7 @@ export function channelJoinNotice(args: {
           text: `is now connected to this channel, owned by <@${args.ownerSlackUserId}>. Everyone here can use it.`,
         },
       },
-      { type: "section", text: { type: "mrkdwn", text: usage } },
+      { type: "section", text: { type: "plain_text", text: usage } },
     ],
   };
 }

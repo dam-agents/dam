@@ -114,7 +114,8 @@ function fakeSlackWorker(): SlackWorker {
       ok: false as const,
       error: "not available",
     })),
-    sweepDmActions: vi.fn(async () => {}),
+    reportDmProposals: vi.fn(async () => {}),
+    postNotice: vi.fn(async () => ({ ok: true as const })),
   };
 }
 
@@ -965,6 +966,7 @@ describe("declarative RPC wire parity across replicas", () => {
       "settleOwnerQuestion",
       "slackDmPropose",
       "slackDmSweep",
+      "slackNotice",
       "notifyPerson",
     ];
     for (const method of expectedMethods) {

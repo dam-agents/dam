@@ -1243,10 +1243,23 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   resolveConversationLabels(
     refs: SlackConversationRef[],
   ): Promise<SlackLabelledConversation[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: ends an offer past its time and reports a claim
-   * stranded mid-apply on its card, without applying anything. A worker with no
-   * broker does nothing. */
-  sweepDmActions(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: reports on the cards of rows the database already
+   * ended — an offer past its time, a claim stranded mid-apply — without applying
+   * anything, and only for an owner whose switch still allows it. A worker with
+   * no broker does nothing. */
+  reportDmProposals(input: {
+    expired: string[];
+    stranded: string[];
+  }): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: a platform notice in one conversation: blocks and
+   * fallback the platform built itself, sent with unfurling off and never rendered
+   * as an Agent's post, so nothing a person's DM chose becomes its markup. */
+  postNotice(input: {
+    teamId: SlackWorkspace;
+    channelId: string;
+    fallback: string;
+    blocks: SlackBlock[];
+  }): Promise<{ ok: true } | { ok: false; reason: string }>;
   /* UNIT_BOUNDARY_DESCRIPTION: the proposal tool the assistant calls on an
    * eligible DM turn: the input is the closed set the card shows, the
    * capability is the turn's own, and the answer is what the model is told. */
@@ -10400,8 +10413,26 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       gateway = null;
     },
 
-    sweepDmActions() {
-      return dmActions ? dmActions.sweep() : Promise.resolve();
+    reportDmProposals(input) {
+      return dmActions ? dmActions.reportEnded(input) : Promise.resolve();
+    },
+
+    async postNotice({ teamId, channelId, fallback, blocks }) {
+      const gw = await ensureGateway();
+      if (!gw) return { ok: false as const, reason: "no-gateway" };
+      const posted = await gw
+        .postMessage({
+          channel: channelId,
+          teamId,
+          text: fallback,
+          blocks,
+          unfurlLinks: false,
+          unfurlMedia: false,
+        })
+        .catch(() => null);
+      return posted
+        ? { ok: true as const }
+        : { ok: false as const, reason: "post-failed" };
     },
 
     proposeChannelAgent(input) {

@@ -1,27 +1,63 @@
 import type { Db, DbTx } from "db";
-import { identityLinks, eq, and, asc, sql, slackDmBridges } from "db";
-import { createHash } from "node:crypto";
+import {
+  identityLinkGenerations,
+  identityLinks,
+  eq,
+  and,
+  asc,
+  sql,
+  slackDmBridges,
+} from "db";
 import { securityLog } from "../../../core/security-log.js";
 import { lockSlackDm } from "./slack-dm-bridges-repository.js";
 
 export type IdentityLinkSource = "oauth" | "email";
 
-/* UNIT_BOUNDARY_DESCRIPTION: which identity link a decision was taken under, as
- * a digest of the row that proves it. The person and the workspace are read
- * from that row, so a reassignment to another account differs; a link removed and
- * made again differs by the time it was made. A caller that stored one compares
- * it against the row it reads under its own lock, and a card drawn under the old
- * one cannot commit. */
-export function identityLinkGeneration(row: {
-  keycloakSub: string;
-  teamId: string | null;
-  createdAt: Date;
-}): string {
-  return createHash("sha256")
-    .update(
-      `${row.keycloakSub}|${row.teamId ?? ""}|${row.createdAt.toISOString()}`,
+/* UNIT_BOUNDARY_DESCRIPTION: which incarnation of a person's identity a decision
+ * was taken under. The counter is incremented by every write that changes who
+ * holds the link or which workspace proves it, deletion included, and it outlives
+ * the link row: an unlink and a later relink to the same owner cannot return it
+ * to a value an older card stored. A missing row is a link nothing has counted
+ * yet, which reads as `0`. */
+export async function readIdentityLinkGeneration(
+  db: Db | DbTx,
+  provider: string,
+  externalUserId: string,
+): Promise<string> {
+  const rows = await db
+    .select({ generation: identityLinkGenerations.generation })
+    .from(identityLinkGenerations)
+    .where(
+      and(
+        eq(identityLinkGenerations.provider, provider),
+        eq(identityLinkGenerations.externalUserId, externalUserId),
+      ),
     )
-    .digest("hex");
+    .limit(1);
+  return String(rows[0]?.generation ?? 0);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: every authority change to one person's identity is
+ * serialized by the lock its writer already takes, and this is called inside that
+ * same transaction, so two writers cannot both believe they made generation n. */
+export async function bumpIdentityLinkGeneration(
+  db: Db | DbTx,
+  provider: string,
+  externalUserId: string,
+): Promise<void> {
+  await db
+    .insert(identityLinkGenerations)
+    .values({ provider, externalUserId, generation: 1 })
+    .onConflictDoUpdate({
+      target: [
+        identityLinkGenerations.provider,
+        identityLinkGenerations.externalUserId,
+      ],
+      set: {
+        generation: sql`${identityLinkGenerations.generation} + 1`,
+        updatedAt: sql`now()`,
+      },
+    });
 }
 
 export interface IdentityLink {
@@ -135,6 +171,10 @@ export function insertEmailIdentityLinkIfAbsent(db: Db | DbTx) {
         target: [identityLinks.provider, identityLinks.externalUserId],
       })
       .returning({ externalUserId: identityLinks.externalUserId });
+    /* UNIT_BOUNDARY_DESCRIPTION: a link that did not exist before is a new
+     * incarnation, so every card drawn without it stays unable to commit. */
+    if (inserted.length > 0)
+      await bumpIdentityLinkGeneration(db, provider, externalUserId);
     return inserted.length > 0;
   };
 }
@@ -161,6 +201,10 @@ export function deleteEmailIdentityLink(db: Db | DbTx) {
         ),
       )
       .returning({ externalUserId: identityLinks.externalUserId });
+    /* UNIT_BOUNDARY_DESCRIPTION: taking a link away is an authority change even
+     * though the row leaves the table, so the incarnation moves. */
+    if (removed.length > 0)
+      await bumpIdentityLinkGeneration(db, provider, externalUserId);
     return removed.length;
   };
 }
@@ -242,6 +286,10 @@ export function upsertIdentityLink(db: Db) {
           })
       )[0];
       if (provider !== "slack" || settled === undefined) return;
+      /* UNIT_BOUNDARY_DESCRIPTION: a sign-in settles who holds the link and in
+       * which workspace, which is what a card was drawn under, so it is a new
+       * incarnation whether it moved the row or re-affirmed it. */
+      await bumpIdentityLinkGeneration(tx, provider, externalUserId);
       await tx
         .update(slackDmBridges)
         .set({ state: "revoking", updatedAt: sql`now()` })
@@ -263,14 +311,17 @@ export function deleteIdentityLink(db: Db) {
   return async (provider: string, externalUserId: string): Promise<void> => {
     await db.transaction(async (tx) => {
       if (provider === "slack") await lockSlackDm(tx, externalUserId);
-      await tx
+      const removed = await tx
         .delete(identityLinks)
         .where(
           and(
             eq(identityLinks.provider, provider),
             eq(identityLinks.externalUserId, externalUserId),
           ),
-        );
+        )
+        .returning({ externalUserId: identityLinks.externalUserId });
+      if (removed.length > 0)
+        await bumpIdentityLinkGeneration(tx, provider, externalUserId);
     });
   };
 }

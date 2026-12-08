@@ -1069,6 +1069,23 @@ export const connections = pgTable(
   ],
 );
 
+export const identityLinkGenerations = pgTable(
+  "identity_link_generations",
+  {
+    provider: text("provider").notNull(),
+    externalUserId: text("external_user_id").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: incremented by every write that changes who
+     * holds a person's identity or which workspace it is proven in, including a
+     * deletion, so an incarnation never returns to a value a decision was
+     * already taken under. It outlives the link row it counts. */
+    generation: integer("generation").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.provider, table.externalUserId] })],
+);
+
 /* UNIT_BOUNDARY_DESCRIPTION: what a child Agent (a sub-agent or an Environment) takes from the Agent that launched it, chosen once at launch: its connections (`parent`, the parent's grants mirrored live, revokes included; `subset`, the ones named, copied once; `none`) and its egress (`parent`, the root's rules, live). A child without a row is one launched before the choice existed, whose grants are its own. */
 export const agentInheritance = pgTable(
   "agent_inheritance",
@@ -2117,13 +2134,15 @@ export const slackDmProposals = pgTable(
      * reads the same. */
     revision: text("revision").notNull(),
     threadTs: text("thread_ts"),
-    /* UNIT_BOUNDARY_DESCRIPTION: the IM binding's own creation time, so a
-     * rebind leaves an older card unable to redeem. */
-    bindingCreatedAt: text("binding_created_at").notNull(),
-    /* UNIT_BOUNDARY_DESCRIPTION: which identity link the request was proven
-     * against, as a digest of the exact row: an unlink, a relink or a
-     * reassignment to another account gives a different generation, so a card
-     * drawn before it cannot commit. */
+    /* UNIT_BOUNDARY_DESCRIPTION: which IM binding the card was drawn under, as a
+     * generation of its exact owner, workspace, conversation, Assistant,
+     * creation time and Bridge reconnect count, so a rebind, a takeover or a
+     * reconnect leaves an older card unable to commit. */
+    bindingGeneration: text("binding_generation").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: the identity link's own incarnation counter, the
+     * one every change to that person's authority increments, so a link taken
+     * away and given back is a different generation and a card drawn before it
+     * cannot commit. */
     linkGeneration: text("link_generation").notNull(),
     cardTs: text("card_ts"),
     /* UNIT_BOUNDARY_DESCRIPTION: the id reserved for the agent before anything

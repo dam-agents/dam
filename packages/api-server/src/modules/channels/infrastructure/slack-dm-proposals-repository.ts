@@ -28,7 +28,7 @@ export interface SlackDmProposalRow {
   sourceTs: string;
   revision: string;
   threadTs: string | null;
-  bindingCreatedAt: string;
+  bindingGeneration: string;
   linkGeneration: string;
   cardTs: string | null;
   reservedAgentId: string | null;
@@ -82,7 +82,7 @@ export interface SlackDmProposalsRepository {
     sourceTs: string;
     revision: string;
     threadTs: string | null;
-    bindingCreatedAt: string;
+    bindingGeneration: string;
     linkGeneration: string;
     expiresAt: Date;
   }): Promise<MintOutcome>;
@@ -145,11 +145,16 @@ export interface SlackDmProposalsRepository {
   /* UNIT_BOUNDARY_DESCRIPTION: a card that never reached Slack, so nothing can be
    * clicked and there is no claim token to finish it with. */
   abandon(id: string, error: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the claims whose own lease ran out while they were
-   * being applied. The sweep ends each one as failed with a report-only outcome
-   * and invalidates its token, so no later click or holder can run the work
-   * again; it never creates, binds or deletes anything. */
-  strandClaims(): Promise<SlackDmProposalRow[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the live claim's own right to keep going, renewed
+   * by one conditional update after the remote reads a click waits on. False
+   * means the lease ran out or the sweep ended the row, so the caller must not
+   * start an effect. */
+  holdClaim(input: { id: string; token: string }): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the rows whose time is up, as the ids a caller may
+   * report on: offers that expired before a click, and claims whose lease ran
+   * out. It ends both in SQL alone, invalidating a stranded claim's token, and
+   * touches nothing else; whether a card is redrawn is the caller's business. */
+  endStale(): Promise<{ expired: string[]; stranded: string[] }>;
   /* UNIT_BOUNDARY_DESCRIPTION: an edit or a delete of the source message takes
    * back the offer it made, under the same lock as minting, while no click has
    * claimed it. */
@@ -159,9 +164,6 @@ export interface SlackDmProposalsRepository {
     sourceTs: string;
   }): Promise<SlackDmProposalRow[]>;
   expireTurn(id: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: rows past their own time end here, against the
-   * database's clock rather than a time some caller read before it waited. */
-  expireStale(): Promise<number>;
   /* UNIT_BOUNDARY_DESCRIPTION: bounded retention. A terminal row loses the name
    * and purpose it stored an hour after its offer and the row itself a day
    * after; a row that is open or claimed is never touched, because its card or
@@ -182,7 +184,7 @@ function toRow(row: typeof slackDmProposals.$inferSelect): SlackDmProposalRow {
     sourceTs: row.sourceTs,
     revision: row.revision,
     threadTs: row.threadTs,
-    bindingCreatedAt: row.bindingCreatedAt,
+    bindingGeneration: row.bindingGeneration,
     linkGeneration: row.linkGeneration,
     cardTs: row.cardTs,
     reservedAgentId: row.reservedAgentId,
@@ -464,7 +466,36 @@ export function createSlackDmProposalsRepository(
         );
     },
 
-    async strandClaims() {
+    async holdClaim({ id, token }) {
+      const held = await db
+        .update(slackDmProposals)
+        .set({
+          claimedAt: sql`clock_timestamp()`,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(
+          and(
+            eq(slackDmProposals.id, id),
+            eq(slackDmProposals.status, "claimed"),
+            eq(slackDmProposals.claimToken, token),
+            sql`${slackDmProposals.claimedAt} > clock_timestamp() - make_interval(secs => ${CLAIM_LEASE_SECONDS})`,
+          ),
+        )
+        .returning({ id: slackDmProposals.id });
+      return held.length > 0;
+    },
+
+    async endStale() {
+      const expired = await db
+        .update(slackDmProposals)
+        .set({ status: "expired", updatedAt: sql`clock_timestamp()` })
+        .where(
+          and(
+            eq(slackDmProposals.status, "open"),
+            sql`${slackDmProposals.expiresAt} < clock_timestamp()`,
+          ),
+        )
+        .returning({ id: slackDmProposals.id });
       /* UNIT_BOUNDARY_DESCRIPTION: the lease is the claim's own, counted from the
        * moment it was taken, so a long create cannot be declared stranded while
        * it is still running and a replica that died mid-apply ends here. */
@@ -482,8 +513,11 @@ export function createSlackDmProposalsRepository(
             sql`${slackDmProposals.claimedAt} < clock_timestamp() - make_interval(secs => ${CLAIM_LEASE_SECONDS})`,
           ),
         )
-        .returning();
-      return stranded.map(toRow);
+        .returning({ id: slackDmProposals.id });
+      return {
+        expired: expired.map((row) => row.id),
+        stranded: stranded.map((row) => row.id),
+      };
     },
 
     async markNotified(id) {
@@ -530,20 +564,6 @@ export function createSlackDmProposalsRepository(
             eq(slackDmProposals.status, "open"),
           ),
         );
-    },
-
-    async expireStale() {
-      const expired = await db
-        .update(slackDmProposals)
-        .set({ status: "expired", updatedAt: sql`clock_timestamp()` })
-        .where(
-          and(
-            eq(slackDmProposals.status, "open"),
-            sql`${slackDmProposals.expiresAt} < clock_timestamp()`,
-          ),
-        )
-        .returning({ id: slackDmProposals.id });
-      return expired.length;
     },
 
     async purge(olderThan, scrubBefore) {

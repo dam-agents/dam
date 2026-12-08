@@ -9,11 +9,11 @@ import {
   type ChannelRpcRequest,
 } from "../../modules/channels/services/channel-manager.js";
 import { createBusRpc } from "../../core/bus-rpc.js";
-import { ChannelType } from "api-server-api";
 import {
   channelAgentProposalOutcomeCard,
   channelJoinNotice,
   dmCreatePlanOf,
+  isOwnProposalClick,
   persistedMatchesPlan,
   DM_PROPOSAL_CANCEL_ACTION,
   DM_PROPOSAL_CONFIRM_ACTION,
@@ -212,21 +212,40 @@ function memoryProposals(): SlackDmProposalsRepository & {
         row.error = error;
       }
     },
-    async strandClaims() {
+    async holdClaim({ id, token }) {
+      const row = rows.get(id);
       /* UNIT_BOUNDARY_DESCRIPTION: the lease counts from the claim, as the SQL
        * does, so a long create is not declared stranded while it still runs. */
-      const stranded = [...rows.values()].filter(
-        (row) =>
+      if (
+        !row ||
+        row.status !== "claimed" ||
+        row.claimToken !== token ||
+        row.claimedAt === null ||
+        row.claimedAt.getTime() < Date.now() - 11 * 60 * 1000
+      )
+        return false;
+      row.claimedAt = new Date();
+      return true;
+    },
+    async endStale() {
+      const expired: string[] = [];
+      const stranded: string[] = [];
+      for (const row of rows.values()) {
+        if (row.status === "open" && row.expiresAt < new Date()) {
+          row.status = "expired";
+          expired.push(row.id);
+        } else if (
           row.status === "claimed" &&
           row.claimedAt !== null &&
-          row.claimedAt.getTime() < Date.now() - 11 * 60 * 1000,
-      );
-      for (const row of stranded) {
-        row.status = "failed";
-        row.error = "check";
-        row.claimToken = null;
+          row.claimedAt.getTime() < Date.now() - 11 * 60 * 1000
+        ) {
+          row.status = "failed";
+          row.error = "check";
+          row.claimToken = null;
+          stranded.push(row.id);
+        }
       }
-      return stranded.map((row) => ({ ...row }));
+      return { expired, stranded };
     },
     async markNotified(id) {
       const row = rows.get(id);
@@ -249,15 +268,6 @@ function memoryProposals(): SlackDmProposalsRepository & {
       const row = rows.get(id);
       if (row && row.kind === "capability" && row.status === "open")
         row.status = "expired";
-    },
-    async expireStale() {
-      let count = 0;
-      for (const row of rows.values())
-        if (row.status === "open" && row.expiresAt < new Date()) {
-          row.status = "expired";
-          count += 1;
-        }
-      return count;
     },
     /* UNIT_BOUNDARY_DESCRIPTION: the fake keeps the SQL's own rule — only a
      * terminal row is scrubbed and then deleted, and a row that is open or
@@ -322,7 +332,7 @@ interface World {
     plan: DmCreatePlan;
   }[];
   bound: { agentId: string; channelId: string; teamId: string }[];
-  notices: { agentId: string; channelId: string; slackUserId: string }[];
+  notices: { agentName: string; channelId: string; slackUserId: string }[];
   commits: { assistantAgentId: string; destinationAgentId: string }[];
   turns: { agentId: string; text: string }[];
   schedules: string[];
@@ -368,6 +378,7 @@ function dmWorld(
       name: string;
       botIsMember: boolean;
       memberKnown: boolean;
+      kindUnknown: boolean;
       members: string[];
       isShared: boolean | null;
       isArchived: boolean | null;
@@ -409,6 +420,7 @@ function dmWorld(
     name: opts.channel?.name ?? "general",
     botIsMember: opts.channel?.botIsMember ?? true,
     ...(opts.channel?.memberKnown === false ? { memberKnown: false } : {}),
+    ...(opts.channel?.kindUnknown ? { kindUnknown: true } : {}),
     members: opts.channel?.members ?? [OWNER],
     isShared:
       opts.channel?.isShared === undefined ? false : opts.channel.isShared,
@@ -426,7 +438,7 @@ function dmWorld(
     linkOf: async () =>
       state.exactLink ? { generation: state.linkGeneration } : null,
     bindingOf: async () =>
-      state.bindingAt === null ? null : { createdAt: state.bindingAt },
+      state.bindingAt === null ? null : { generation: state.bindingAt },
     bridgeClosed: async () => state.bridgeClosed,
     termsAccepted: async () => state.terms,
     planOf: async () => state.plan,
@@ -451,10 +463,14 @@ function dmWorld(
         /* UNIT_BOUNDARY_DESCRIPTION: the production proof, in the transaction's
          * own shape: the link generation the card stored must still be the live
          * one, so an unlink or reassignment during the create aborts the bind. */
-        verify: async () =>
-          state.commit.ok &&
-          proposals.rows.get(proposalId)?.linkGeneration ===
-            state.linkGeneration,
+        verify: async () => {
+          const row = proposals.rows.get(proposalId);
+          return (
+            state.commit.ok &&
+            row?.linkGeneration === state.linkGeneration &&
+            row?.bindingGeneration === state.bindingAt
+          );
+        },
         write: async () => {
           if (!state.commit.ok) throw new Error("refused");
           bound.push({ agentId: destinationAgentId, channelId, teamId });
@@ -477,32 +493,27 @@ function dmWorld(
         ? { ok: true as const }
         : { ok: false as const, reason: outcome.reason };
     },
-    /* UNIT_BOUNDARY_DESCRIPTION: the production call shape — the notice as a card
-     * with unfurling off, posted through the worker's own post path — so a spec
-     * reads what Slack would actually receive. */
-    announceJoin: async ({ agentId, channelId, slackUserId }) => {
-      notices.push({ agentId, channelId, slackUserId });
+    /* UNIT_BOUNDARY_DESCRIPTION: the production call shape — the platform notice
+     * over the channel manager's own RPC, so a spec reads the payload Slack would
+     * actually receive rather than the arguments of this port. */
+    announceJoin: async ({ teamId, channelId, slackUserId, agentName }) => {
+      notices.push({ agentName, channelId, slackUserId });
       const notice = channelJoinNotice({
-        agentName: agentNames[agentId] ?? agentId,
+        agentName,
         ownerSlackUserId: slackUserId,
-        isDefault: true,
+        isDefault: false,
         defaultAgentName: null,
         brand: { name: "DAM", short: "dam" },
       });
-      const posted = await world.leader.postMessage(
-        agentId,
-        ChannelType.Slack,
-        notice.text,
-        {
-          conversationId: channelId,
-          card: { text: notice.text, blocks: notice.blocks },
-          unfurlLinks: false,
-          unfurlMedia: false,
-        },
-      );
-      return "error" in posted
-        ? { ok: false as const, reason: "post-failed" }
-        : { ok: true as const };
+      const posted = await world.leader.slackNotice({
+        teamId,
+        channelId,
+        fallback: notice.fallback,
+        blocks: notice.blocks,
+      });
+      return posted.ok
+        ? { ok: true as const }
+        : { ok: false as const, reason: posted.reason };
     },
     workspaceName: async () => "Acme",
     connectionsUrl: "http://ui/connections",
@@ -873,53 +884,96 @@ describe("the plan the card promises", () => {
           settings: { toolApproval: "allow" },
         },
         connectionId: "conn-provider",
-      }).settings,
+      })?.settings,
     ).toEqual({ toolApproval: "allow" });
+    /* UNIT_BOUNDARY_DESCRIPTION: a profile naming a sub-agent of its own is not
+     * promised by this card, so it makes no plan at all. */
     expect(
-      planFingerprint({ ...named, settings: { toolApproval: "allow" } }),
+      dmCreatePlanOf({
+        profile: {
+          id: "profile-2",
+          settings: {},
+          subagentModel: "claude/haiku",
+        },
+        pair: { harness: "claude-code", model: "sonnet-5" },
+        connectionId: "conn-provider",
+      }),
+    ).toBeNull();
+    expect(
+      planFingerprint({ ...named!, settings: { toolApproval: "allow" } }),
     ).not.toBe(planFingerprint(named));
     expect(
       planFingerprint({
-        ...named,
+        ...named!,
         connectionIds: ["conn-provider", "conn-more"],
       }),
     ).not.toBe(planFingerprint(named));
   });
 
   /**
-   * TEST_SCENARIO: 🔴4 — what the create persisted is verified before anything is
-   * shared: a leftover Agent granted more, a create that lost its model or its
-   * settings, and one granted fewer Connections all read as a mismatch.
+   * TEST_SCENARIO: 🔴1, 🔴4 — what the create persisted is verified from the saved
+   * row before anything is shared: a pair that lost its model or settings, a
+   * different provider Connection, and a missing promised grant all read as a
+   * mismatch, and a model the save lowercased still reads as the same one.
    */
-  it("verifies what the create persisted against the plan", () => {
+  it("verifies the saved pair and the grants against the plan", () => {
     const wanted = plan({
       settings: { toolApproval: "ask" },
       connectionIds: ["conn-provider"],
     });
-    const persisted = {
-      plan: wanted,
+    const saved = {
       harness: "claude-code",
-      model: "sonnet-5",
-      settings: { toolApproval: "ask" as string },
+      model: "claude/sonnet-5",
+      provider: "conn-provider",
+      settings: { toolApproval: "ask" },
+    };
+    const persisted = {
+      plan: { ...wanted, model: "claude/sonnet-5" },
+      savedPair: saved,
       grantedConnectionIds: ["conn-provider", "conn-platform-self"],
     };
     expect(persistedMatchesPlan(persisted)).toBe(true);
     expect(
       persistedMatchesPlan({
         ...persisted,
-        grantedConnectionIds: ["conn-platform-self"],
+        savedPair: { ...saved, model: "claude/opus-5" },
       }),
     ).toBe(false);
-    expect(persistedMatchesPlan({ ...persisted, model: "opus-5" })).toBe(false);
     expect(
       persistedMatchesPlan({
         ...persisted,
-        settings: { toolApproval: "allow" },
+        savedPair: { ...saved, provider: "conn-other" },
       }),
     ).toBe(false);
-    expect(persistedMatchesPlan({ ...persisted, harness: "gemini-cli" })).toBe(
-      false,
-    );
+    expect(
+      persistedMatchesPlan({
+        ...persisted,
+        savedPair: { ...saved, settings: { toolApproval: "allow" } },
+      }),
+    ).toBe(false);
+    expect(
+      persistedMatchesPlan({
+        ...persisted,
+        savedPair: { ...saved, harness: "gemini-cli" },
+      }),
+    ).toBe(false);
+    expect(
+      persistedMatchesPlan({
+        ...persisted,
+        grantedConnectionIds: ["conn-platform-self"],
+      }),
+    ).toBe(false);
+    /* UNIT_BOUNDARY_DESCRIPTION: a save derived into the harness's own subagent
+     * keys is not the owner's settings and does not fail the comparison. */
+    expect(
+      persistedMatchesPlan({
+        ...persisted,
+        savedPair: {
+          ...saved,
+          settings: { toolApproval: "ask", subagentModel: "claude/haiku" },
+        },
+      }),
+    ).toBe(true);
   });
 });
 
@@ -1002,7 +1056,7 @@ describe("the assistant's tool, over the channel manager", () => {
       { agentId: reserved, channelId: CHANNEL, teamId: "" },
     ]);
     expect(w.notices).toEqual([
-      { agentId: reserved, channelId: CHANNEL, slackUserId: OWNER },
+      { agentName: "Janitor", channelId: CHANNEL, slackUserId: OWNER },
     ]);
     expect(p.row.status).toBe("applied");
     expect(p.row.notified).toBe(true);
@@ -1488,6 +1542,45 @@ describe("the click is the authority", () => {
   });
 
   /**
+   * TEST_SCENARIO: 🟡7 — the card named a destination by its name, so a channel
+   * renamed since it was drawn is a different destination: nothing is created and
+   * the person is asked for a new card.
+   */
+  it("refuses a destination the card named under another name", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    w.channel.name = "renamed";
+    await p.click("confirm");
+    await quiet();
+    expect(w.created).toEqual([]);
+    expect(w.bound).toEqual([]);
+    expect(p.row.error).toBe("channel-changed");
+    expect(w.h.gw.readUpdates().at(-1)!.text).toContain(
+      "since this card was drawn",
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: 🔴3 — a cancellation speaks for the person the card was drawn
+   * for too, so it applies nothing once that identity or the DM binding moved.
+   */
+  it("does not cancel on an identity that moved", async () => {
+    for (const move of [
+      (w: World) => (w.state.exactLink = false),
+      (w: World) => (w.state.bindingAt = "2026-03-01T00:00:00.000Z"),
+    ]) {
+      const w = dmWorld();
+      const p = await proposed(w);
+      move(w);
+      await p.click("cancel");
+      await quiet();
+      expect(p.row.status).toBe("failed");
+      expect(p.row.error).toBe("revoked");
+      expect(w.h.gw.readUpdates().at(-1)!.text).toContain("no longer allows");
+    }
+  });
+
+  /**
    * TEST_SCENARIO: 🔴3 — every live proof the proposal made is re-read at the
    * click, and any of them having moved applies nothing.
    */
@@ -1579,7 +1672,17 @@ describe("the click is the authority", () => {
     expect(w.created).toHaveLength(1);
     expect(w.bound).toEqual([]);
     expect(w.commits).toEqual([]);
+    /* TEST_SCENARIO: the create happened, so the card says so, with its page; the
+     * row keeps the reason the bind stopped. */
+    expect(p.row.status).toBe("failed");
     expect(p.row.error).toBe("channel-changed");
+    const update = w.h.gw.readUpdates().at(-1)!;
+    expect(update.text).toContain("Created the agent");
+    expect(update.text).toContain("not connected");
+    expect(update.text).toContain(
+      `http://ui/sandboxes/${p.row.reservedAgentId}/channels`,
+    );
+    expect(update.text).not.toContain("Nothing was created");
   });
 
   /**
@@ -1624,8 +1727,15 @@ describe("the click is the authority", () => {
     expect(w.created).toHaveLength(1);
     expect(w.commits).toEqual([]);
     expect(w.bound).toEqual([]);
-    expect(p.row.error).toBe("not-connected");
-    expect(w.h.gw.readUpdates().at(-1)!.text).toContain("Created the agent");
+    /* UNIT_BOUNDARY_DESCRIPTION: the create happened, so the card says exactly
+     * that with the Agent's page; the row keeps why the bind stopped. */
+    expect(p.row.error).toBe("link");
+    const update = w.h.gw.readUpdates().at(-1)!;
+    expect(update.text).toContain("Created the agent");
+    expect(update.text).toContain("not connected");
+    expect(update.text).toContain(
+      `http://ui/sandboxes/${p.row.reservedAgentId}/channels`,
+    );
   });
 
   /**
@@ -1855,8 +1965,9 @@ describe("the click is the authority", () => {
   });
 
   /**
-   * TEST_SCENARIO: 🟡5 — a claim stranded mid-apply ends as a report-only outcome
-   * with its page and its token invalidated; the sweep applies nothing.
+   * TEST_SCENARIO: 🟡5, 🟡9 — the database ends a claim whose lease ran out, and
+   * the platform reports it on its card with the page and a void token; nothing is
+   * applied, and a worker that is gone changes nothing about the ending.
    */
   it("reports a stranded claim and invalidates its token", async () => {
     const w = dmWorld();
@@ -1870,7 +1981,9 @@ describe("the click is the authority", () => {
     p.row.error = null;
     p.row.claimedAt = new Date(Date.now() - 20 * 60 * 1000);
     w.proposals.rows.set(p.row.id, p.row);
-    await w.h.worker.sweepDmActions();
+    const ended = await w.proposals.endStale();
+    expect(ended.stranded).toEqual([p.row.id]);
+    await w.h.worker.reportDmProposals(ended);
     await quiet();
     expect(p.row.status).toBe("failed");
     expect(p.row.error).toBe("check");
@@ -1909,9 +2022,9 @@ describe("the click is the authority", () => {
    * text block, with the owner's mention in a block of its own and no unfurling.
    */
   it("posts the join notice as a literal card with no unfurls", async () => {
+    const name = "A*b_c <https://x.test|click>";
     const w = dmWorld();
-    w.channel.id = CHANNEL;
-    const p = await proposed(w, { name: "A*b_c <https://x.test|click>" });
+    const p = await proposed(w, { name });
     await p.click("confirm");
     await quiet();
     const post = w.h.gw
@@ -1921,32 +2034,74 @@ describe("the click is the authority", () => {
     expect(post.unfurlLinks).toBe(false);
     expect(post.unfurlMedia).toBe(false);
     /* UNIT_BOUNDARY_DESCRIPTION: the name is one plain-text block exactly as it
-     * was approved, the owner's mention is a block of its own, and the one
-     * formatted line carries platform copy only. */
+     * was approved, the owner's mention is the only formatted block, and the
+     * fallback Slack shows when blocks cannot render names nobody. */
     const blocks = (post.blocks ?? []) as unknown as {
       type: string;
       text?: { type: string; text: string };
     }[];
+    expect(post.text).not.toContain("A*b_c");
+    expect(post.text).not.toContain("Triages");
     expect(
       blocks.some(
         (block) =>
-          block.text?.type === "plain_text" &&
-          block.text.text === "A*b_c <https://x.test|click>",
+          block.text?.type === "plain_text" && block.text.text === name,
       ),
     ).toBe(true);
+    for (const block of blocks) expect(block.text?.type).not.toBe("markdown");
+    for (const block of blocks.filter(
+      (candidate) => candidate.text?.type === "mrkdwn",
+    ))
+      expect(block.text!.text).not.toContain("A*b_c");
     expect(
-      blocks.some(
+      blocks.filter(
         (block) =>
           block.text?.type === "mrkdwn" &&
           block.text.text.includes("<@U0OWNER>"),
       ),
-    ).toBe(true);
+    ).toHaveLength(1);
+    expect(JSON.stringify(blocks)).not.toContain("Triages");
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡6 — a channel whose default Agent is somebody else gets a
+   * usage line naming both Agents, and it is `plain_text` too, so neither name can
+   * become a link or a mention there; the fallback names nobody.
+   */
+  it("keeps every name in the notice plain, the usage line included", () => {
+    const notice = channelJoinNotice({
+      agentName: "<https://x.test|trap>",
+      ownerSlackUserId: OWNER,
+      isDefault: false,
+      defaultAgentName: "*Default*",
+      brand: { name: "DAM", short: "dam" },
+    });
+    const blocks = notice.blocks as unknown as {
+      type: string;
+      text?: { type: string; text: string };
+    }[];
+    const usage = blocks.find((block) =>
+      block.text?.text.includes("to talk to it"),
+    )!;
+    expect(usage.text?.type).toBe("plain_text");
+    expect(usage.text?.text).toContain("<https://x.test|trap>");
+    expect(usage.text?.text).toContain("*Default*");
     expect(
-      blocks.some(
-        (block) =>
-          block.text?.type === "mrkdwn" && block.text.text.includes("A*b_c"),
+      blocks.filter((block) => block.text?.type === "mrkdwn"),
+    ).toHaveLength(1);
+    expect(notice.fallback).not.toContain("trap");
+    const own = channelJoinNotice({
+      agentName: "Janitor",
+      ownerSlackUserId: OWNER,
+      isDefault: true,
+      defaultAgentName: null,
+      brand: { name: "DAM", short: "dam" },
+    });
+    expect(
+      (own.blocks as unknown as { text?: { text: string } }[]).some((block) =>
+        block.text?.text.includes("Janitor"),
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   /**
@@ -2016,5 +2171,131 @@ describe("the click is the authority", () => {
     expect(revisionOf("one")).toBe(revisionOf("one"));
     expect(revisionOf("one")).not.toBe(revisionOf("one "));
     expect(revisionOf("one")).toHaveLength(64);
+  });
+});
+
+describe("the evidence a click and a proposal rest on", () => {
+  /**
+   * TEST_SCENARIO: 🟡10 — a click counts only when the payload states the whole
+   * message container and agrees with itself; each fact it leaves out is enough to
+   * make it not a click on a card.
+   */
+  it("needs the whole message container a card click carries", () => {
+    const good = {
+      actionType: "button",
+      channelId: "D0OWNER",
+      contextTeamId: "T0",
+      bodyTeamId: "T0",
+      messageTs: "1796600001.000200",
+      container: {
+        type: "message",
+        channel_id: "D0OWNER",
+        message_ts: "1796600001.000200",
+        is_ephemeral: false,
+      },
+    };
+    expect(isOwnProposalClick(good)).toBe(true);
+    for (const container of [
+      undefined,
+      { ...good.container, type: undefined },
+      { ...good.container, type: "view" },
+      { ...good.container, channel_id: "D0OTHER" },
+      { ...good.container, message_ts: "1796600009.000200" },
+      { ...good.container, message_ts: undefined },
+      { ...good.container, is_ephemeral: true },
+    ])
+      expect(isOwnProposalClick({ ...good, container })).toBe(false);
+    expect(isOwnProposalClick({ ...good, messageTs: undefined })).toBe(false);
+    expect(isOwnProposalClick({ ...good, contextTeamId: undefined })).toBe(
+      false,
+    );
+    expect(isOwnProposalClick({ ...good, bodyTeamId: "T1" })).toBe(false);
+    expect(isOwnProposalClick({ ...good, actionType: "overflow" })).toBe(false);
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡10 — Slack not saying what kind of conversation a channel is
+   * is not evidence it is one, so nothing is proposed for it.
+   */
+  it("refuses a destination Slack did not call a channel", async () => {
+    const w = dmWorld({ channel: { kindUnknown: true } });
+    await w.connect();
+    await dm(w);
+    expect(capabilityOf(w.h)).not.toBeNull();
+    expect(w.cards()).toEqual([]);
+    expect(w.proposals.rows.size).toBe(1);
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡10 — the source message must still be the one the card was
+   * drawn from, written by the person it was drawn for: another author with the
+   * same words and the same revision redeems nothing.
+   */
+  it("refuses a source written by somebody else with the same words", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    const original = w.h.gw.getMessage.bind(w.h.gw);
+    w.h.gw.getMessage = async (args) => {
+      const found = await original(args);
+      return found ? { ...found, user: "U0STRANGER" } : found;
+    };
+    await p.click("confirm");
+    await quiet();
+    expect(w.created).toEqual([]);
+    expect(w.bound).toEqual([]);
+    expect(p.row.error).toBe("source-changed");
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡8 — a claim the database ended while the click waited on
+   * Slack may not start a create: one conditional update answers who still owns
+   * it, and a claim that lost it stops with the report the sweep already drew.
+   */
+  it("does not start a create after the claim was ended", async () => {
+    const w = dmWorld();
+    const p = await proposed(w);
+    const originalPlan = w.ports.planOf;
+    w.ports.planOf = async (ownerSub) => {
+      /* TEST_SCENARIO: the sweep wins while the click reads its defaults. */
+      p.row.status = "failed";
+      p.row.error = "check";
+      p.row.claimToken = null;
+      return originalPlan(ownerSub);
+    };
+    await p.click("confirm");
+    await quiet();
+    expect(w.created).toEqual([]);
+    expect(w.bound).toEqual([]);
+    expect(p.row.status).toBe("failed");
+    expect(p.row.error).toBe("check");
+  });
+
+  /**
+   * TEST_SCENARIO: 🟡9 — an owner who turned the feature off gets no card redrawn
+   * when the database ends its offer, and the row still ends.
+   */
+  it("ends an expired offer without redrawing it for an owner who switched off", async () => {
+    const drawing = dmWorld();
+    const a = await proposed(drawing);
+    a.row.expiresAt = new Date(Date.now() - 1000);
+    const ended = await drawing.proposals.endStale();
+    expect(ended.expired).toEqual([a.row.id]);
+    await drawing.h.worker.reportDmProposals(ended);
+    await quiet();
+    expect(drawing.h.gw.readUpdates().at(-1)!.text).toContain(
+      "This offer no longer applies",
+    );
+
+    const quietWorld = dmWorld();
+    const b = await proposed(quietWorld);
+    b.row.expiresAt = new Date(Date.now() - 1000);
+    quietWorld.state.on = false;
+    const endedQuiet = await quietWorld.proposals.endStale();
+    expect(endedQuiet.expired).toEqual([b.row.id]);
+    const before = quietWorld.h.gw.readUpdates().length;
+    await quietWorld.h.worker.reportDmProposals(endedQuiet);
+    await quiet();
+    expect(quietWorld.h.gw.readUpdates().length).toBe(before);
+    expect(b.row.status).toBe("expired");
   });
 });

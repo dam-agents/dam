@@ -3,6 +3,7 @@ import { OWNER_REQUEST_METADATA } from "../domain/owner-request-cards.js";
 import {
   DM_PROPOSAL_METADATA,
   dmProposalAnswerOf,
+  isOwnProposalClick,
   rawShapeOf,
   revisionOf,
 } from "../domain/slack-dm-actions.js";
@@ -207,13 +208,25 @@ function sharedReachOf(channel: {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: a card the platform posted stays out of every read
- * an Agent gets, so neither an owner-request card nor a DM proposal is ever
- * read back as conversation, or as something the Agent may act on. */
-function notPlatformCard(message: {
-  metadata?: { event_type?: string };
-}): boolean {
+ * an Agent gets, so neither an owner-request card nor a DM proposal is ever read
+ * back as conversation, or as something the Agent may act on. The DM proposal
+ * type is filtered only for a post this install's own app made: any app may put
+ * that metadata type on its message, and another app's message is its own
+ * conversation, not a card of ours to hide. */
+export function notPlatformCard(
+  message: {
+    metadata?: { event_type?: string };
+    user?: string;
+    bot_id?: string;
+    app_id?: string;
+    bot_profile?: { app_id?: string };
+  },
+  self: SlackSelf,
+): boolean {
   const type = message.metadata?.event_type;
-  return type !== OWNER_REQUEST_METADATA && type !== DM_PROPOSAL_METADATA;
+  if (type === OWNER_REQUEST_METADATA) return false;
+  if (type !== DM_PROPOSAL_METADATA) return true;
+  return slackPostOrigin(message, self) !== "own";
 }
 
 function toSlackMessage(
@@ -625,29 +638,20 @@ export function createBoltSlackGateway(
          * message, with the workspace, the message and the container all naming
          * the same thing. A payload that contradicts itself enters nothing. */
         if (dmProposalAnswerOf(action.action_id) !== null) {
-          const messageTs = body.message?.ts;
-          const containerTs = body.container?.["message_ts"];
-          const teamMismatch =
-            body.team?.id !== undefined &&
-            context.teamId !== undefined &&
-            body.team.id !== context.teamId;
-          const container = body.container;
-          const containerMismatch =
-            container !== undefined &&
-            ((container["type"] !== undefined &&
-              container["type"] !== "message") ||
-              (container["channel_id"] !== undefined &&
-                container["channel_id"] !== channel.id));
+          /* UNIT_BOUNDARY_DESCRIPTION: a platform card's click must be what it
+           * looks like before anything is normalized: a button on a message, with
+           * the workspace, the message and the container all naming the same
+           * thing. A payload that leaves any of that unsaid, or contradicts
+           * itself, enters nothing. */
           if (
-            action.type !== "button" ||
-            !channel.id ||
-            !context.teamId ||
-            teamMismatch ||
-            containerMismatch ||
-            typeof messageTs !== "string" ||
-            messageTs === "" ||
-            (containerTs !== undefined && containerTs !== messageTs) ||
-            container?.["is_ephemeral"] === true
+            !isOwnProposalClick({
+              actionType: action.type,
+              channelId: channel.id,
+              contextTeamId: context.teamId,
+              bodyTeamId: body.team?.id,
+              messageTs: body.message?.ts,
+              container: body.container,
+            })
           )
             return;
         }
@@ -940,7 +944,7 @@ export function createBoltSlackGateway(
       const self = await selfOf(args.teamId);
       return {
         messages: (replies.messages ?? [])
-          .filter(notPlatformCard)
+          .filter((m) => notPlatformCard(m, self))
           .map((m) => toSlackMessage(self, m)),
         hasMore: Boolean(
           replies.has_more || replies.response_metadata?.next_cursor,
@@ -996,7 +1000,7 @@ export function createBoltSlackGateway(
         });
         newestFirst.push(
           ...(history.messages ?? [])
-            .filter(notPlatformCard)
+            .filter((m) => notPlatformCard(m, self))
             .map((m) => toSlackMessage(self, m)),
         );
         cursor = history.response_metadata?.next_cursor || undefined;
@@ -1162,6 +1166,17 @@ export function createBoltSlackGateway(
               : null,
           isDirectMessage,
           isGroupDirectMessage: !!info.channel.is_mpim,
+          /* UNIT_BOUNDARY_DESCRIPTION: only a flag Slack actually set names the
+           * kind; a conversation whose flags it omitted is unknown, never a
+           * channel by default. */
+          channelKind:
+            info.channel.is_im === true
+              ? "im"
+              : info.channel.is_mpim === true
+                ? "mpim"
+                : info.channel.is_channel === true
+                  ? "channel"
+                  : null,
           name: info.channel.name ?? null,
           directMessageUser: directMessageUserOf(info.channel),
           isShared: sharedReachOf(info.channel),

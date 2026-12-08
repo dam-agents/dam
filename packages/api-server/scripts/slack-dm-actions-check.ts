@@ -6,10 +6,12 @@
  * serialises distinct sources of one DM, that the first click records its answer
  * and no later click takes a claim over, that the claim token fences an old
  * executor, that a claim whose lease ran out ends as a report-only failure, that
- * the one committing transaction binds the Agent the change creates and marks
- * the outcome applied together, only while the row is claimed by that token and
- * the identity link and the assistant's DM binding still hold, that an expiry is
- * the database's wall clock taken after the lock, and that retention touches only
+ * the one committing transaction binds the Agent the change creates and marks the
+ * outcome applied together, only while the proposal is claimed by that token, the
+ * identity link is the incarnation the card stored, the assistant's DM binding is
+ * the generation it stored and the new Agent holds exactly the plan's grants, that
+ * the destination is inserted rather than written over, that an expiry is the
+ * database's wall clock taken after the lock, and that retention touches only
  * terminal rows.
  *
  * Run by `mise run //packages/api-server:test:slack-dm-actions` against a
@@ -18,12 +20,21 @@
 import { createDb, sql } from "db";
 import { createSlackDmProposalsRepository } from "../src/modules/channels/infrastructure/slack-dm-proposals-repository.js";
 import {
+  slackBindingGeneration,
   verifySlackDmCommit,
   writeSlackDmCommit,
   type SlackDmCommitRef,
 } from "../src/modules/channels/infrastructure/slack-dm-commit.js";
-import { identityLinkGeneration } from "../src/modules/channels/infrastructure/identity-links-repository.js";
-import type { ChannelAgentProposal } from "../src/modules/channels/domain/slack-dm-actions.js";
+import {
+  readIdentityLinkGeneration,
+  upsertIdentityLink,
+} from "../src/modules/channels/infrastructure/identity-links-repository.js";
+import { createSessionPairRepo } from "../src/modules/harness-config/infrastructure/session-pair-repo.js";
+import {
+  savedPairMatches,
+  type ChannelAgentProposal,
+  type DmCreatePlan,
+} from "../src/modules/channels/domain/slack-dm-actions.js";
 
 const url = process.env.SLACK_DM_ACTIONS_DATABASE_URL;
 if (!url) {
@@ -57,6 +68,19 @@ const OTHER_USER = "U0DMACTIONSOTHER";
 const CHANNEL = "C0DMACTIONS";
 
 const proposals = createSlackDmProposalsRepository(db);
+const PROVIDER = "conn-dm-actions-provider";
+const PLATFORM = "conn-dm-actions-platform";
+const OTHER = "conn-dm-actions-other";
+
+const PLAN: DmCreatePlan = {
+  profileId: "profile-1",
+  harness: "claude-code",
+  model: "claude/sonnet-5",
+  settings: null,
+  providerConnectionId: PROVIDER,
+  connectionIds: [PROVIDER],
+  runsOn: "claude-code claude/sonnet-5",
+};
 
 async function cleanup(): Promise<void> {
   await db.execute(
@@ -66,36 +90,70 @@ async function cleanup(): Promise<void> {
     sql`delete from channels where agent_id in (${AGENT}, ${DESTINATION})`,
   );
   await db.execute(
+    sql`delete from agents where id in (${AGENT}, ${DESTINATION})`,
+  );
+  await db.execute(sql`delete from connections where owner = ${OWNER}`);
+  await db.execute(
     sql`delete from identity_links where external_user_id = ${USER}`,
+  );
+  await db.execute(
+    sql`delete from identity_link_generations where external_user_id = ${USER}`,
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the two rows the committing transaction proves
- * against, written as the production writers write them: this person's Slack
- * link, and the assistant's live binding to the DM the card was answered in. The
- * Agent the change creates is a different id, which has no binding until the
- * transaction writes one. */
-async function seed(): Promise<SlackDmCommitRef> {
+/* UNIT_BOUNDARY_DESCRIPTION: the rows the committing transaction proves against,
+ * written as the production writers write them: this person's Slack link with the
+ * counter its writers keep, the assistant's live binding to the DM the card was
+ * answered in, and the new Agent as a create leaves it — its saved chat default
+ * and its grants, with no runtime capability at all, since nothing has started.
+ * The destination is a different id, which has no binding until the transaction
+ * writes one. */
+async function seed(grants: { extra?: boolean; wide?: boolean } = {}) {
   await db.execute(
     sql`insert into identity_links (provider, external_user_id, keycloak_sub, team_id) values ('slack', ${USER}, ${OWNER}, ${TEAM})`,
   );
   await db.execute(
+    sql`insert into identity_link_generations (provider, external_user_id, generation) values ('slack', ${USER}, 1)`,
+  );
+  await db.execute(
     sql`insert into channels (agent_id, owner, type, config) values (${AGENT}, ${OWNER}, 'slack', ${JSON.stringify({ slackChannelId: IM, teamId: TEAM })}::jsonb)`,
   );
-  const link = (
-    await db.execute<{
-      keycloakSub: string;
-      teamId: string;
-      createdAt: string;
-    }>(
-      sql`select keycloak_sub as "keycloakSub", team_id as "teamId", created_at as "createdAt" from identity_links where provider = 'slack' and external_user_id = ${USER}`,
-    )
-  )[0]!;
+  await db.execute(
+    sql`insert into agents (id, owner_sub, session_pair) values (${DESTINATION}, ${OWNER}, ${JSON.stringify({ harness: PLAN.harness, provider: PROVIDER, model: PLAN.model })}::jsonb)`,
+  );
+  const connections: [string, string][] = [
+    [PROVIDER, "anthropic"],
+    [PLATFORM, "dam"],
+    ...(grants.extra ? ([[OTHER, "github"]] as [string, string][]) : []),
+  ];
+  for (const [id, templateId] of connections)
+    await db.execute(
+      sql`insert into connections (id, owner, template_id, name, inputs, auth, contributions) values (${id}, ${OWNER}, ${templateId}, ${id}, '{}'::jsonb, '{}'::jsonb, '[]'::jsonb)`,
+    );
+  await db.execute(
+    sql`insert into connection_grants (connection_id, agent_id) values (${PROVIDER}, ${DESTINATION})`,
+  );
+  await db.execute(
+    sql`insert into connection_grants (connection_id, agent_id, scope) values (${PLATFORM}, ${DESTINATION}, ${JSON.stringify({ kind: "platform", reach: grants.wide ? "owner" : "own" })}::jsonb)`,
+  );
+  if (grants.extra)
+    await db.execute(
+      sql`insert into connection_grants (connection_id, agent_id) values (${OTHER}, ${DESTINATION})`,
+    );
   const binding = (
-    await db.execute<{ createdAt: string }>(
-      sql`select created_at as "createdAt" from channels where agent_id = ${AGENT} and type = 'slack'`,
+    await db.execute<{ createdAt: string; owner: string }>(
+      sql`select created_at as "createdAt", owner from channels where agent_id = ${AGENT} and type = 'slack'`,
     )
   )[0]!;
+  seededBinding = slackBindingGeneration({
+    agentId: AGENT,
+    owner: binding.owner,
+    teamId: TEAM,
+    imId: IM,
+    createdAt: new Date(binding.createdAt),
+    bridge: null,
+  });
+  seededLink = await readIdentityLinkGeneration(db, "slack", USER);
   return {
     ownerSub: OWNER,
     assistantAgentId: AGENT,
@@ -104,15 +162,18 @@ async function seed(): Promise<SlackDmCommitRef> {
     channelId: CHANNEL,
     imId: IM,
     slackUserId: USER,
-    bindingCreatedAt: new Date(binding.createdAt).toISOString(),
-    linkGeneration: identityLinkGeneration({
-      ...link,
-      createdAt: new Date(link.createdAt),
-    }),
-  };
+    bindingGeneration: seededBinding,
+    linkGeneration: seededLink,
+    plan: PLAN,
+  } satisfies SlackDmCommitRef;
 }
 
-function change(channelId = "C0DMACTIONS"): ChannelAgentProposal {
+/* UNIT_BOUNDARY_DESCRIPTION: the saved chat default as the production reader
+ * answers it for an Agent nothing has started: no runtime capability is asked
+ * for, so a cold create still compares like with like. */
+const sessionPairs = createSessionPairRepo(db, async () => null);
+
+function change(channelId = CHANNEL): ChannelAgentProposal {
   return {
     name: "Janitor",
     purpose: "Triages new issues",
@@ -120,18 +181,15 @@ function change(channelId = "C0DMACTIONS"): ChannelAgentProposal {
     channelName: "general",
     teamId: TEAM,
     workspaceName: "Acme",
-    plan: {
-      profileId: "profile-1",
-      harness: "claude-code",
-      model: "sonnet-5",
-      settings: null,
-      providerConnectionId: "conn-provider",
-      connectionIds: ["conn-provider"],
-      runsOn: "claude-code sonnet-5",
-    },
+    plan: PLAN,
     planFingerprint: "fingerprint-1",
   };
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: the generations the seeded rows carry, which a
+ * proposal drawn after the seed stores. */
+let seededBinding = "generation-check";
+let seededLink = "generation-check";
 
 let sources = 0;
 
@@ -150,8 +208,8 @@ async function capability(sourceTs: string, revision = "revision-1") {
     sourceTs,
     revision,
     threadTs: null,
-    bindingCreatedAt: "2026-01-02T00:00:00.000Z",
-    linkGeneration: "generation-check",
+    bindingGeneration: seededBinding,
+    linkGeneration: seededLink,
     expiresAt: new Date(Date.now() + 10 * 60 * 1000),
   });
 }
@@ -173,6 +231,25 @@ async function propose(
     windowMs: 10 * 60 * 1000,
     cardsPerWindow,
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one click ready to commit: a card for this channel,
+ * posted and claimed, so a check can drive the committing transaction directly. */
+async function clickFor(channelId: string) {
+  const drawn = await propose(source(), channelId, 100);
+  if (!drawn.ok) throw new Error("the card was not drawn");
+  const cardTs = `${drawn.row.sourceTs}9`;
+  await proposals.setCardTsIfOpen(drawn.row.id, cardTs);
+  const claimed = await proposals.claim({
+    handle: `handle-${drawn.row.id}`,
+    answer: "confirm",
+    teamId: TEAM,
+    imId: IM,
+    slackUserId: USER,
+    cardTs,
+  });
+  if (!claimed?.claimToken) throw new Error("the click was not claimed");
+  return [drawn, { row: drawn.row, token: claimed.claimToken }] as const;
 }
 
 async function main(): Promise<void> {
@@ -269,8 +346,11 @@ async function main(): Promise<void> {
       (await proposals.byId(second.replaced[0]!.id))?.status === "cancelled",
   );
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the click binds to the card it was posted as. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the click binds to the card it was posted as, drawn
+   * under the rows the commit will prove against. */
   await cleanup();
+  const ref0 = await seed();
+  const ref = { ...ref0, channelId: "C0CLICK" };
   const clickable = await propose("1796600600.000100", "C0CLICK");
   check("a clickable card is drawn", clickable.ok === true);
   const row = clickable.ok ? clickable.row : null;
@@ -324,7 +404,6 @@ async function main(): Promise<void> {
    * change creates — not the assistant whose DM it was — and marks the row
    * applied in that same transaction, only while the identities the card was
    * drawn under still hold. It is the production adapter's own verify and write. */
-  const ref = { ...(await seed()), channelId: "C0CLICK" };
   const moved = await proposals.commitApplied({
     id: row!.id,
     token: firstClick!.claimToken!,
@@ -424,6 +503,135 @@ async function main(): Promise<void> {
     )[0]!.n === 0,
   );
 
+  /* UNIT_BOUNDARY_DESCRIPTION: an authoritative grant set is verified, so a
+   * leftover Connection or a wider platform reach refuses the bind. */
+  for (const [label, grants] of [
+    ["an unrelated grant", { extra: true } as const],
+    ["a widened platform grant", { wide: true } as const],
+  ]) {
+    await cleanup();
+    const [, fresh] = await clickFor("C0GRANTS");
+    const guarded = await seed(grants);
+    const outcome = await proposals.commitApplied({
+      id: fresh.row.id,
+      token: fresh.token,
+      verify: async (tx) =>
+        verifySlackDmCommit(tx, { ...guarded, channelId: "C0GRANTS" }),
+      write: async (tx) =>
+        writeSlackDmCommit(tx, { ...guarded, channelId: "C0GRANTS" }),
+    });
+    check(
+      `${label} aborts the commit`,
+      outcome.ok === false && outcome.reason === "moved",
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the binding is proved by its live identity, not by
+   * its creation time alone: a row moved in place to another owner is a different
+   * binding, so a card drawn before it cannot commit. */
+  await cleanup();
+  const movedRef = await seed();
+  const [, movedBinding] = await clickFor("C0MOVEDBIND");
+  await db.execute(
+    sql`update channels set owner = ${OTHER_OWNER} where agent_id = ${AGENT} and type = 'slack'`,
+  );
+  const inPlace = await proposals.commitApplied({
+    id: movedBinding.row.id,
+    token: movedBinding.token,
+    verify: async (tx) =>
+      verifySlackDmCommit(tx, { ...movedRef, channelId: "C0MOVEDBIND" }),
+    write: async (tx) =>
+      writeSlackDmCommit(tx, { ...movedRef, channelId: "C0MOVEDBIND" }),
+  });
+  check(
+    "a binding moved in place aborts the commit",
+    inPlace.ok === false && inPlace.reason === "moved",
+  );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the destination is inserted, never written over,
+   * and it is the workspace's own row: a binding this Agent already holds for the
+   * same channel id in another workspace is not it, and a row already holding this
+   * workspace's conversation refuses the change instead of being replaced. */
+  await cleanup();
+  const destRef = await seed();
+  await db.execute(
+    sql`insert into channels (agent_id, owner, type, config) values (${DESTINATION}, ${OWNER}, 'slack', ${JSON.stringify({ slackChannelId: CHANNEL, teamId: "T0OTHER" })}::jsonb)`,
+  );
+  const [, firstBinding] = await clickFor(CHANNEL);
+  const otherWorkspace = await proposals.commitApplied({
+    id: firstBinding.row.id,
+    token: firstBinding.token,
+    verify: async (tx) => verifySlackDmCommit(tx, destRef),
+    write: async (tx) => writeSlackDmCommit(tx, destRef),
+  });
+  check(
+    "another workspace's row for the same channel does not hold this one",
+    otherWorkspace.ok === true,
+    JSON.stringify(otherWorkspace),
+  );
+  check(
+    "so this workspace's binding is written beside it",
+    (
+      await db.execute<{ n: number }>(
+        sql`select count(*)::int as n from channels where agent_id = ${DESTINATION} and config->>'slackChannelId' = ${CHANNEL}`,
+      )
+    )[0]!.n === 2,
+  );
+  const [, secondBinding] = await clickFor(CHANNEL);
+  const overWritten = await proposals.commitApplied({
+    id: secondBinding.row.id,
+    token: secondBinding.token,
+    verify: async (tx) => verifySlackDmCommit(tx, destRef),
+    write: async (tx) => writeSlackDmCommit(tx, destRef),
+  });
+  check(
+    "a destination binding that already exists refuses the write",
+    overWritten.ok === false && overWritten.reason === "write-failed",
+  );
+  check(
+    "and the transaction left no second row and no applied status",
+    (
+      await db.execute<{ n: number; status: string }>(
+        sql`select (select count(*)::int from channels where agent_id = ${DESTINATION} and config->>'teamId' = ${TEAM}) as n`,
+      )
+    )[0]!.n === 1 &&
+      (
+        await db.execute<{ status: string }>(
+          sql`select status from slack_dm_proposals where id = ${secondBinding.row.id}`,
+        )
+      )[0]!.status === "claimed",
+  );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the identity's incarnation is a counter its own
+   * writers keep, so a link reassigned away and back does not resurrect the card
+   * drawn before it. */
+  const generationBefore = await readIdentityLinkGeneration(db, "slack", USER);
+  await upsertIdentityLink(db)("slack", USER, OTHER_OWNER, TEAM);
+  const away = await readIdentityLinkGeneration(db, "slack", USER);
+  await upsertIdentityLink(db)("slack", USER, OWNER, TEAM);
+  const back = await readIdentityLinkGeneration(db, "slack", USER);
+  check(
+    "a link reassigned away and back never returns to its old generation",
+    away !== generationBefore && back !== generationBefore && back !== away,
+  );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the saved chat default is read from its row, with
+   * no runtime asked: a cold Agent with no capabilities still matches the plan,
+   * and one whose pair never saved does not, though a run would resolve it. */
+  const cold = await sessionPairs.readSaved(DESTINATION);
+  check(
+    "a cold Agent's saved pair matches the plan",
+    savedPairMatches(cold.chat, PLAN) && cold.chat?.provider === PROVIDER,
+  );
+  await db.execute(
+    sql`update agents set session_pair = null where id = ${DESTINATION}`,
+  );
+  const missing = await sessionPairs.readSaved(DESTINATION);
+  check(
+    "a pair that never saved does not match the plan",
+    !savedPairMatches(missing.chat, PLAN),
+  );
+
   /* UNIT_BOUNDARY_DESCRIPTION: a claim is never taken over. Once its lease has run
    * out only the retention pass ends it, as a terminal report-only outcome whose
    * token is voided, so no later click and no old executor runs the work again. */
@@ -454,10 +662,10 @@ async function main(): Promise<void> {
   await db.execute(
     sql`update slack_dm_proposals set claimed_at = clock_timestamp() - interval '11 minutes' where id = ${strandedRow!.id}`,
   );
-  const ended = await proposals.strandClaims();
+  const ended = await proposals.endStale();
   check(
     "a claim past its lease ends as a report-only failure",
-    ended.some((row) => row.id === strandedRow!.id),
+    ended.stranded.includes(strandedRow!.id),
   );
   check(
     "with its token voided and its outcome recorded",
@@ -500,7 +708,7 @@ async function main(): Promise<void> {
   );
   check(
     "and the sweep ends it",
-    (await proposals.expireStale()) >= 1 &&
+    (await proposals.endStale()).expired.includes(expiringRow!.id) &&
       (await proposals.byId(expiringRow!.id))?.status === "expired",
   );
 

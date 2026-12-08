@@ -314,6 +314,8 @@ export interface SlackChannelInfo {
   isPrivate: boolean;
 }
 
+export type SlackChannelKind = "im" | "mpim" | "channel";
+
 export interface SlackConversationInfo {
   /* UNIT_BOUNDARY_DESCRIPTION: whether the bot is in the conversation; null is
    * Slack not saying, which a caller that must be sure reads as unknown rather
@@ -321,6 +323,11 @@ export interface SlackConversationInfo {
   isMember: boolean | null;
   isDirectMessage: boolean;
   isGroupDirectMessage: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: what kind of conversation Slack said this is:
+   * `im` by its own IM flag, `mpim` by its group-DM flag, `channel` by its
+   * channel flag, and null when Slack stated none of them, which a reader that
+   * must be sure treats as unknown rather than as a channel. */
+  channelKind: SlackChannelKind | null;
   name: string | null;
   directMessageUser: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: whether Slack says this conversation is shared

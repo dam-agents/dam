@@ -10,6 +10,7 @@ import {
 } from "db";
 import { ChannelType } from "api-server-api";
 import {
+  bumpIdentityLinkGeneration,
   insertEmailIdentityLinkIfAbsent,
   type IdentityLinkSource,
 } from "./identity-links-repository.js";
@@ -422,6 +423,11 @@ export function createSlackDmBridgesRepository(db: Db) {
               )
               .returning({ externalUserId: identityLinks.externalUserId })
           : [];
+      /* UNIT_BOUNDARY_DESCRIPTION: a revoke that removes the last email link
+       * moves that person's incarnation, so a card drawn while the link was
+       * live cannot commit after it is gone. */
+      if (links.length > 0)
+        await bumpIdentityLinkGeneration(t, "slack", input.slackUserId);
       await t
         .update(slackDmBridges)
         .set({ state: "revoked", updatedAt: sql`now()` })
