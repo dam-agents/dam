@@ -1596,8 +1596,15 @@ impl Server {
         if reason == REASON_OUT_OF_CAPACITY {
             self.metrics.refused();
         }
-        let (_, status) = self.report(id);
-        self.refuse(id, status, reason, e.to_string());
+        // UNIT_BOUNDARY_DESCRIPTION: a spec stored while the claim was measured is planned again by the worker, so the refusal is kept only while the spec it judged is the newest: a wake cancelled meanwhile does not leave its refusal on a stopped machine.
+        let mut machines = locked(&self.machines);
+        if let Some(entry) = machines.entries.get_mut(id).filter(|e| e.asked == asked) {
+            entry.failure = Some(Failed {
+                message: e.to_string(),
+                reason,
+            });
+            self.bump(entry);
+        }
         Err(asked)
     }
 

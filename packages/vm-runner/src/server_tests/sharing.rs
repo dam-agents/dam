@@ -129,6 +129,33 @@ async fn a_wake_queued_behind_a_stop_is_refused_once_another_machine_took_the_sl
     assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
 }
 
+// TEST_SCENARIO: a wake queued behind a stop that asks for a larger disk is booted by the worker once the stop ends; if the claim filled meanwhile, the boot keeps the disk size it has, as a put's would, while it is still the one machine allowed up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_queued_behind_a_stop_keeps_its_disk_size_on_a_full_claim() {
+    let (h, claim) = with_claim("storage-full-growth");
+    *locked(&claim) = filled(50);
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+
+    let (stopping, release) = h.fake.hold_stop();
+    h.server.put("m1", spec(false)).unwrap();
+    stopping
+        .recv_timeout(ACTION_DEADLINE)
+        .expect("the stop never reached the runtime");
+    let mut grown = spec(true);
+    grown.storage_gib = 50;
+    h.server.put("m1", grown).unwrap();
+    *locked(&claim) = filled(95);
+    release.send(()).unwrap();
+
+    let woken = h.settle("m1").await;
+    assert_eq!(
+        (woken.state.as_str(), woken.disk_gib),
+        (STATE_RUNNING, 5),
+        "{woken:?}"
+    );
+}
+
 // TEST_SCENARIO: a guest whose writes fail on a full claim makes its boot fail with nothing typed in the error, so a failed boot on a critical claim is reported as the owner's storage being full, with the console it left, rather than as a boot to retry.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_boot_that_fails_on_a_critical_claim_reports_full_storage() {
