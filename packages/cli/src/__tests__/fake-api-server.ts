@@ -7,24 +7,29 @@ import {
 } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TRPCError } from "@trpc/server";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import type { AgentRuntimeContext } from "agent-runtime-api";
 import { appRouter as runtimeRouter } from "agent-runtime-api/router";
 import {
-  ALL_SCOPES,
+  accountOfUser,
   type Agent,
   type AgentsService,
   type ApiContext,
-  type UserIdentity,
+  type Authenticated,
+  type Permission,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { ownedAgents } from "./owned-agents.js";
 
-export const FIXTURE_USER: UserIdentity = {
-  sub: "fixture-user",
-  preferredUsername: "fixture-user",
-  scopes: ALL_SCOPES,
-  agentIds: "*",
+export const FIXTURE_CALLER: Authenticated = {
+  principal: {
+    kind: "user",
+    id: "fixture-user",
+    verifiedEmail: null,
+    operator: false,
+  },
+  credential: { kind: "session" },
 };
 
 export function makeAgent(overrides: Partial<Agent> = {}): Agent {
@@ -52,6 +57,8 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
 export interface FakeApiServerOptions {
   agents?: Partial<AgentsService>;
   ctx?: Record<string, unknown>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the permissions the fake server refuses, as the enforcement point refuses a key that does not hold them; every other call is allowed. */
+  refuses?: (permission: Permission) => boolean;
   version?: { serverVersion: string; minClientVersion: string };
   expectAuthorization?: string;
   onRequest?: (
@@ -77,7 +84,12 @@ export async function startFakeApiServer(
   const target: Record<string, unknown> = {
     invocationsQuery: { listTargets: async () => [] },
     terms: { isAccepted: async () => true },
-    user: FIXTURE_USER,
+    caller: FIXTURE_CALLER,
+    access: {
+      actor: FIXTURE_CALLER.principal,
+      account: accountOfUser("fixture-user"),
+      agents: "*",
+    },
     ...(opts.agents ? { agents: ownedAgents(opts.agents) } : {}),
   };
 
@@ -91,7 +103,14 @@ export async function startFakeApiServer(
     },
   }) as unknown as ApiContext;
 
-  target.actOnAgent = async () => ({ ok: true, ctx });
+  target.enforce = async (permission: Permission) => {
+    if (opts.refuses?.(permission))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `This key does not hold "${permission}".`,
+      });
+    return ctx;
+  };
   if (opts.ctx) {
     Object.defineProperties(target, Object.getOwnPropertyDescriptors(opts.ctx));
   }

@@ -36,8 +36,14 @@ import {
   type UpgradeAgentError,
   type SessionChoiceSlots,
   type GrantScope,
+  type AgentAccess,
+  type Authenticated,
+  ALL_PERMISSIONS,
+  authorize,
   ChannelType,
+  signedInEmailOf,
   isSlackDirectMessageId,
+  rolesOn,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { match } from "ts-pattern";
@@ -45,8 +51,8 @@ import type { AgentsRepository } from "../infrastructure/agents-repository.js";
 import type { AgentEnvRepository } from "../infrastructure/agent-env-repository.js";
 import type { AgentServiceStatusClient } from "../infrastructure/agent-service-status-client.js";
 import type { AgentEditorsRepository } from "../infrastructure/agent-editors-repository.js";
-import { accessTo, namesOwner } from "../domain/agent-access.js";
-import { permissionsOf } from "../domain/agent-permissions.js";
+import { namesOwner } from "../domain/agent-access.js";
+import { agentResource } from "../domain/agent-resource.js";
 import { minutesToDuration } from "../../../duration.js";
 import { getLogger } from "../../../core/logger.js";
 import {
@@ -902,9 +908,12 @@ export function createAgentsService(deps: {
     slackChannelIds: string[],
   ) => Promise<Map<string, SlackLoopGuardDrops>>;
   editors: AgentEditorsRepository;
-  editorEmail: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: who the access of each Agent is shown for: the request's caller, or null for the platform's own work, which shows nobody's. */
+  viewer: Authenticated | null;
   resolveUserEmail: (sub: string) => Promise<string | null>;
 }): AgentsService {
+  const editorEmail =
+    deps.viewer === null ? null : signedInEmailOf(deps.viewer);
   // UNIT_BOUNDARY_DESCRIPTION: every key of the Secret a secretRef names becomes the agent's environment, and the name alone reaches any Secret in the agent namespace, so a secretRef is accepted only for a Secret its agent's owner holds. An empty one clears the field and needs no check. The refusal reads the same whether the Secret is missing or belongs to someone else, so it cannot be used to learn which Secrets exist.
   async function assertOwnSecretRef(
     secretRef: string | undefined,
@@ -1494,31 +1503,52 @@ export function createAgentsService(deps: {
     });
   }
 
-  async function editorAccess(infra: InfraAgent, editors: string[]) {
+  /* UNIT_BOUNDARY_DESCRIPTION: what the viewer is shown of their access to one Agent: the role they hold on it and every permission the one access decision allows them there. Only a viewer allowed to read the Agent is shown it; an editor also reads who owns it and who else edits it, and an Agent reading itself reads no one's email, since whoever makes it act can use its key. */
+  async function accessOf(
+    infra: { id: string; owner?: string | undefined },
+    editors: string[],
+  ): Promise<AgentAccess | null> {
+    const resource = agentResource(infra, editors);
+    if (deps.viewer === null || resource === null) return null;
+    const viewer = deps.viewer;
+    if (!authorize(viewer, "agents:read", resource).allowed) return null;
+    const permissions = ALL_PERMISSIONS.filter(
+      (p) => authorize(viewer, p, resource).allowed,
+    );
+    const roles = rolesOn(viewer.principal, resource);
+    if (roles.includes("owner")) return { role: "owner", editors, permissions };
+    if (roles.includes("editor"))
+      return {
+        role: "editor",
+        ownerEmail: await deps
+          .resolveUserEmail(resource.account.owner)
+          .catch(() => null),
+        editors,
+        permissions,
+      };
     return {
-      role: "editor" as const,
-      ownerEmail: infra.owner
-        ? await deps.resolveUserEmail(infra.owner).catch(() => null)
-        : null,
-      editors,
-      permissions: permissionsOf("editor"),
+      role: roles.includes("agent") ? "agent" : "parentAgent",
+      permissions,
     };
   }
 
+  async function withAccess(
+    infra: InfraAgent,
+    editors: string[],
+  ): Promise<AgentWithAccess | null> {
+    const access = await accessOf(infra, editors);
+    return access === null ? null : { agent: await project(infra), access };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents of other accounts whose Editor List holds the viewer's verified email, each shown only when the access decision lets the viewer read it. */
   async function listShared(): Promise<AgentWithAccess[]> {
-    if (deps.editorEmail === null || deps.owner === undefined) return [];
-    const caller = { sub: deps.owner, editorEmail: deps.editorEmail };
+    if (editorEmail === null) return [];
     const shared = await Promise.all(
-      (await deps.editors.agentIdsFor(deps.editorEmail)).map(async (id) => {
+      (await deps.editors.agentIdsFor(editorEmail)).map(async (id) => {
         const infra = await deps.repo.get(id);
-        if (!infra) return [];
-        const editors = await deps.editors.list(id);
-        if (accessTo(infra.owner, editors, caller) !== "editor") return [];
-        const [agent, access] = await Promise.all([
-          project(infra),
-          editorAccess(infra, editors),
-        ]);
-        return [{ agent, access }];
+        if (!infra || infra.owner === deps.owner) return [];
+        const listed = await withAccess(infra, await deps.editors.list(id));
+        return listed === null ? [] : [listed];
       }),
     );
     return shared.flat();
@@ -1530,14 +1560,17 @@ export function createAgentsService(deps: {
     async listWithAccess(scope) {
       const owned = await listOwned();
       const editors = await deps.editors.listMany(owned.map((a) => a.id));
-      const mine = owned.map((agent) => ({
-        agent,
-        access: {
-          role: "owner" as const,
-          editors: editors.get(agent.id) ?? [],
-          permissions: permissionsOf("owner"),
-        },
-      }));
+      const mine = (
+        await Promise.all(
+          owned.map(async (agent) => {
+            const access = await accessOf(
+              { id: agent.id, owner: deps.owner },
+              editors.get(agent.id) ?? [],
+            );
+            return access === null ? [] : [{ agent, access }];
+          }),
+        )
+      ).flat();
       return match(scope)
         .with("mine", () => mine)
         .with("all", async () => [...mine, ...(await listShared())])
@@ -1547,30 +1580,21 @@ export function createAgentsService(deps: {
     async getWithAccess(id) {
       const infra = await deps.repo.get(id);
       if (!infra) return null;
-      const editors = await deps.editors.list(id);
-      const role =
-        deps.owner === undefined
-          ? "owner"
-          : accessTo(infra.owner, editors, {
-              sub: deps.owner,
-              editorEmail: deps.editorEmail,
-            });
-      if (role === null) return null;
-      const agent = await project(infra);
-      return {
-        agent,
-        access:
-          role === "owner"
-            ? { role, editors, permissions: permissionsOf(role) }
-            : await editorAccess(infra, editors),
-      };
+      return withAccess(infra, await deps.editors.list(id));
+    },
+
+    async accessToNewAgent(id) {
+      const access = await accessOf({ id, owner: deps.owner }, []);
+      if (access === null)
+        throw new Error(`the maker of agent ${id} may not read it`);
+      return access;
     },
 
     async setEditors(id, emails) {
       if (!deps.owner || !(await ownsOrDeny(id, "set-editors")))
         return { ok: false, error: { type: "AgentNotFound" } };
       const ownerEmail = await deps.resolveUserEmail(deps.owner);
-      if (namesOwner(emails, [ownerEmail, deps.editorEmail]))
+      if (namesOwner(emails, [ownerEmail, editorEmail]))
         return { ok: false, error: { type: "OwnEmail" } };
       const change = await deps.editors.replace(id, emails);
       securityLog("info", "agent.editors_set", {
@@ -1597,11 +1621,11 @@ export function createAgentsService(deps: {
     },
 
     async leave(id) {
-      if (deps.editorEmail === null)
+      if (editorEmail === null)
         return { ok: false, error: { type: "NotAnEditor" } };
       const infra = await deps.repo.get(id);
       if (!infra) return { ok: false, error: { type: "AgentNotFound" } };
-      if (!(await deps.editors.remove(id, deps.editorEmail)))
+      if (!(await deps.editors.remove(id, editorEmail)))
         return { ok: false, error: { type: "NotAnEditor" } };
       securityLog("info", "agent.editor_leave", {
         category: "authz-list",
@@ -1614,7 +1638,7 @@ export function createAgentsService(deps: {
         type: EventType.AgentEditorsChanged,
         agentId: id,
         ...(infra.owner ? { ownerSub: infra.owner } : {}),
-        emails: [deps.editorEmail],
+        emails: [editorEmail],
       });
       return { ok: true, value: { name: infra.name } };
     },

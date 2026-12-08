@@ -1,24 +1,16 @@
-// TEST_OVERVIEW: The harnessConfig router refuses API keys that lack an agent scope, are bound to another agent, or try to change config without agents:manage, before the service is reached.
+// TEST_OVERVIEW: The harnessConfig router, through the enforcement point, refuses API keys that lack a read of the Agent's settings, a key made for another Agent, and a change of the settings without harnessConfig:manage, before the service is reached.
 import { describe, expect, it, vi } from "vitest";
-import type { ApiContext } from "api-server-api";
+import { KEY_PERMISSIONS, ROLES, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
-import { callerContext } from "../helpers/caller-context.js";
+import {
+  agentKeyCaller,
+  callerContext,
+  signedIn,
+  userKeyCaller,
+} from "../helpers/caller-context.js";
 
-type User = ApiContext["user"];
-
-const key = (
-  scopes: User["scopes"],
-  agentIds: User["agentIds"] = "*",
-): User => ({
-  sub: "owner-1",
-  preferredUsername: "test",
-  scopes,
-  agentIds,
-  keyId: "key-1",
-});
-
-function setup(user: User) {
+function setup(user: Authenticated) {
   const harnessConfig = {
     status: vi.fn(async (_agentId: string) => ({
       supported: true,
@@ -35,7 +27,7 @@ function setup(user: User) {
     })),
     apply: vi.fn(async () => {}),
   };
-  const ctx = callerContext({ harnessConfig, user });
+  const ctx = callerContext({ harnessConfig }, user);
   markTermsProven(ctx);
   return { caller: appRouter.createCaller(ctx), harnessConfig };
 }
@@ -43,56 +35,76 @@ function setup(user: User) {
 const reads = ["status", "snapshot"] as const;
 
 describe("harnessConfig router authorization", () => {
+  // TEST_SCENARIO: a key holding no read of the Agent's settings is refused the read, and the service is never asked.
   it.each(reads)("refuses %s to a key without an agent scope", async (op) => {
-    const { caller, harnessConfig } = setup(key(["credentials:read"]));
+    const { caller, harnessConfig } = setup(
+      userKeyCaller(["credentials:read"]),
+    );
     await expect(
       caller.harnessConfig[op]({ agentId: "agent-a" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(harnessConfig[op]).not.toHaveBeenCalled();
   });
 
+  // TEST_SCENARIO: a key made for one Agent proves that Agent, which holds no role on another Agent of the account, so the other Agent is not found for it.
   it.each(reads)(
     "refuses %s for an agent the key is not bound to",
     async (op) => {
       const { caller, harnessConfig } = setup(
-        key(["agents:read"], ["agent-a"]),
+        agentKeyCaller("agent-a", ROLES.agent),
       );
       await expect(
         caller.harnessConfig[op]({ agentId: "agent-b" }),
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
       expect(harnessConfig[op]).not.toHaveBeenCalled();
     },
   );
 
+  // TEST_SCENARIO: a key made for one Agent reads that Agent's settings.
   it.each(reads)("serves %s for the key's own agent", async (op) => {
-    const { caller, harnessConfig } = setup(key(["agents:read"], ["agent-a"]));
+    const { caller, harnessConfig } = setup(
+      agentKeyCaller("agent-a", ROLES.agent),
+    );
     await caller.harnessConfig[op]({ agentId: "agent-a" });
     expect(harnessConfig[op].mock.calls[0]?.[0]).toBe("agent-a");
   });
 
+  // TEST_SCENARIO: an owner key without harnessConfig:manage is refused a change of the settings; a key made for one Agent is refused one on itself, since no Agent role includes it, and does not find another Agent.
   it.each([
-    { label: "an agents:read key", user: key(["agents:read"]) },
-    { label: "an agents:operate key", user: key(["agents:operate"]) },
-    { label: "a credentials:read key", user: key(["credentials:read"]) },
     {
-      label: "an agent-bound agents:manage key",
-      user: key(["agents:manage"], ["agent-a"]),
+      label: "an owner key holding every read",
+      user: userKeyCaller(KEY_PERMISSIONS.filter((p) => p.endsWith(":read"))),
+      code: "FORBIDDEN",
     },
-  ])("refuses set to $label", async ({ user }) => {
+    {
+      label:
+        "an owner key holding every key permission but harnessConfig:manage",
+      user: userKeyCaller(
+        KEY_PERMISSIONS.filter((p) => p !== "harnessConfig:manage"),
+      ),
+      code: "FORBIDDEN",
+    },
+    {
+      label: "an Agent's key, on its own agent",
+      user: agentKeyCaller("agent-b", ROLES.agent),
+      code: "FORBIDDEN",
+    },
+    {
+      label: "an Agent's key, on another agent",
+      user: agentKeyCaller("agent-a", ROLES.agent),
+      code: "NOT_FOUND",
+    },
+  ])("refuses set to $label", async ({ user, code }) => {
     const { caller, harnessConfig } = setup(user);
     await expect(
       caller.harnessConfig.set({ agentId: "agent-b", model: "m" }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    ).rejects.toMatchObject({ code });
     expect(harnessConfig.apply).not.toHaveBeenCalled();
   });
 
+  // TEST_SCENARIO: the owner signed in changes the settings.
   it("applies set for a browser session", async () => {
-    const { caller, harnessConfig } = setup({
-      sub: "owner-1",
-      preferredUsername: "test",
-      scopes: ["agents:read", "agents:operate", "agents:manage"],
-      agentIds: "*",
-    });
+    const { caller, harnessConfig } = setup(signedIn());
     await caller.harnessConfig.set({ agentId: "agent-b", model: "m" });
     expect(harnessConfig.apply).toHaveBeenCalledWith("agent-b", { model: "m" });
   });

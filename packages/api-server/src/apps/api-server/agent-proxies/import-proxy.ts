@@ -1,20 +1,18 @@
 import type { Context } from "hono";
 import { getLogger } from "../../../core/logger.js";
-import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType, type TurnOutcome } from "../../../events.js";
 import {
   isAgentStoppedError,
   isAgentWakeTimeoutError,
 } from "../../../modules/agents/index.js";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
-import { clientIp, hasAgentBinding, hasScope } from "../admission/auth.js";
+import { enforceRuntimeCall } from "../access/http-enforce.js";
 import type { ApiVariables } from "../deps.js";
 import { streamToAgent } from "./stream-to-agent.js";
 
 export interface ImportProxyDeps {
   namespace: string;
   maxImportBundleBytes: number;
-  verifyOwner: (agentId: string, ownerSub: string) => Promise<boolean>;
   ensureReady: (agentId: string) => Promise<unknown>;
 }
 
@@ -24,36 +22,9 @@ type ImportCtx = Context<{
 
 export function createImportProxy(deps: ImportProxyDeps) {
   return async (c: ImportCtx) => {
-    const user = c.get("user");
+    const actor = c.get("caller").principal.id;
     const agentId = c.req.param("id")!;
-    if (!(await deps.verifyOwner(agentId, user.sub))) {
-      securityLog("warn", "authz.owner_mismatch", {
-        category: "authz",
-        actor: user.sub,
-        actorKind: "user",
-        agentId,
-        decision: "deny",
-        reason: "not-owner",
-        sourceIp: clientIp(c),
-        detail: { surface: "import" },
-      });
-      return c.json({ error: "not found" }, 404);
-    }
-    if (!hasScope(user, "agents:operate")) {
-      return c.json(
-        { error: "forbidden", message: "Requires agents:operate" },
-        403,
-      );
-    }
-    if (!hasAgentBinding(user, agentId)) {
-      return c.json(
-        {
-          error: "forbidden",
-          message: `API key is not bound to agent ${agentId}`,
-        },
-        403,
-      );
-    }
+    await enforceRuntimeCall(c, agentId, ["files.import"]);
     const lengthHeader = c.req.header("content-length");
     if (!lengthHeader) {
       return c.json(
@@ -71,7 +42,7 @@ export function createImportProxy(deps: ImportProxyDeps) {
       emitted = true;
       emit({
         type: EventType.FilesImported,
-        actorSub: user.sub,
+        actorSub: actor,
         agentId,
         surface: c.get("surface"),
         outcome,

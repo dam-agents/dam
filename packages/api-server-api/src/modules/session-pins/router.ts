@@ -1,25 +1,21 @@
 import { t } from "../../trpc.js";
-import {
-  browserOnlyProcedure,
-  readOwnerProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+import { onAccount } from "../../access-procedures.js";
 import { sessionPinKeySchema, sessionPinOrderInputSchema } from "./schemas.js";
 
 export const sessionPinsRouter = t.router({
-  list: readOwnerProcedure
-    .use(requireWildcardBinding)
-    .query(({ ctx }) => ctx.sessionPins.list()),
+  list: onAccount({ permission: "preferences:read" }).query(({ ctx }) =>
+    ctx.sessionPins.list(),
+  ),
 
-  pin: browserOnlyProcedure
+  pin: onAccount({ permission: "preferences:manage" })
     .input(sessionPinKeySchema)
     .mutation(({ ctx, input }) => ctx.sessionPins.pin(input)),
 
-  unpin: browserOnlyProcedure
+  unpin: onAccount({ permission: "preferences:manage" })
     .input(sessionPinKeySchema)
     .mutation(({ ctx, input }) => ctx.sessionPins.unpin(input)),
 
-  setOrder: browserOnlyProcedure
+  setOrder: onAccount({ permission: "preferences:manage" })
     .input(sessionPinOrderInputSchema)
     .mutation(({ ctx, input }) => ctx.sessionPins.setOrder(input)),
 });

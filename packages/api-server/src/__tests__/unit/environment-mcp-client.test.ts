@@ -29,6 +29,7 @@ import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import type { EnvironmentRecord } from "../../modules/environments/domain/environment.js";
 import { createEnvironmentGate } from "../../modules/environments/gate/environment-gate.js";
 import { createEnvironmentSignIn } from "../../modules/environments/services/environment-signin.js";
+import { roleOpensFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
 const OWNER = "owner-sub";
@@ -238,7 +239,7 @@ async function world() {
     repo: { getByHost: async (h) => records.find((r) => r.host === h) ?? null },
     agentMembers: async () => [],
     environmentMembers: async () => lists.members,
-    editorsOf: async () => [],
+    roleOpens: roleOpensFor(OWNER),
     memberAgents: async () => [],
     agentOfKey: async () => null,
     recordAgentVisit: async () => {},

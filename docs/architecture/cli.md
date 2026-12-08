@@ -47,7 +47,7 @@ For CI and other headless use, a `DAM_TOKEN` bearer is used as it is and bypasse
 It may be a Keycloak access token or a Platform **API key**, and the server tells them apart.
 No flag takes a token, which keeps it out of shell history and process lists.
 
-API keys are long-lived, scoped to capabilities, and optionally bound to Agents.
+API keys are long-lived and hold permissions; one made for an Agent acts as it.
 A new key's plaintext is shown once.
 A principal signed in with an API key cannot mint further keys; the server enforces that.
 

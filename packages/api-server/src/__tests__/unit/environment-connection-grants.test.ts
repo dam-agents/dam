@@ -1,21 +1,18 @@
 // TEST_OVERVIEW: An Environment holds no connections. A grant or removal on one is refused for every caller — an API key, which an agent or a script may hold, and the owner's own session alike — before the connections service is reached, so an Owning Agent cannot pass its own connections to the software it runs; the same callers still manage an ordinary agent's connections.
 import { describe, expect, it, vi } from "vitest";
-import type { ApiContext } from "api-server-api";
+import { KEY_PERMISSIONS, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
-import { callerContext } from "../helpers/caller-context.js";
+import {
+  callerContext,
+  userKeyCaller,
+  signedIn,
+} from "../helpers/caller-context.js";
 
-type User = ApiContext["user"];
+const owner = (keyId?: string): Authenticated =>
+  keyId ? userKeyCaller(KEY_PERMISSIONS) : signedIn();
 
-const owner = (keyId?: string): User => ({
-  sub: "owner-1",
-  preferredUsername: "owner",
-  scopes: ["agents:manage", "agents:read"],
-  agentIds: "*",
-  ...(keyId ? { keyId } : {}),
-});
-
-function setup(user: User) {
+function setup(user: Authenticated) {
   const connections = {
     setAgentConnections: vi.fn(async () => {}),
     updateAgentConnections: vi.fn(async () => {}),
@@ -27,7 +24,7 @@ function setup(user: User) {
         spec: id === "agent-env" ? { environmentOf: "agent-owning" } : {},
       }) as never,
   };
-  const ctx = callerContext({ connections, agents, user });
+  const ctx = callerContext({ connections, agents }, user);
   markTermsProven(ctx);
   return { caller: appRouter.createCaller(ctx), connections };
 }

@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: An agent's settings show no Environments surface until the agent owns one: their section navigation has no Environments entry, and while it has none the Manage card of the General section links to the section instead, so the owner can still name the people who may open the Environments it creates. The section itself still opens, with its empty text, so an old link to it works.
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import type { AgentView } from "../../types.js";
 
 vi.stubGlobal("window", new EventTarget());
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 const state = vi.hoisted(() => ({
   count: 0,

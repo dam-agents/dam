@@ -90,6 +90,15 @@ export function uiAgents(world: World, pages: Pages): AgentsDriver {
           page.getByTestId("open-connection-catalog").first(),
         ).toBeVisible();
     },
+    async expectOwnedBy() {
+      test.skip(true, "no UI driver for a shared agent's owner yet");
+    },
+    async describe() {
+      test.skip(true, "no UI driver for an agent's description yet");
+    },
+    async restart() {
+      test.skip(true, "no UI driver for restarting an agent yet");
+    },
     async remove(person, name) {
       const page = await pages.of(person);
       await openHome(page);

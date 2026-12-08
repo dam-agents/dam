@@ -2,14 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { t } from "../../trpc.js";
 import type { ApiContext } from "../../context.js";
-import {
-  agentPermission,
-  agentTarget,
-  checkAgentBinding,
-  manageAgentsProcedure,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
-} from "../../auth-procedures.js";
+import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
 import {
   localSkillSchema,
   skillApplyBatchInputSchema,
@@ -48,7 +41,6 @@ async function listSkills(
   ctx: ApiContext,
   input: { sourceId: string; agentId?: string },
 ): Promise<SkillListResult> {
-  if (input.agentId) checkAgentBinding(ctx, input.agentId);
   const src = await ctx.skills.getSource(input.sourceId);
   if (!src) throw new TRPCError({ code: "NOT_FOUND" });
   return ctx.skills.list(input.sourceId, input.agentId);
@@ -56,55 +48,61 @@ async function listSkills(
 
 export const skillsRouter = t.router({
   sources: t.router({
-    list: readOwnerProcedure
-      .input(skillListSourcesInputSchema)
-      .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
+    list: onAgent({
+      permission: "skills:read",
+      input: skillListSourcesInputSchema,
+      agent: (input) => agentRef(input?.agentId),
+    })
       .output(z.array(skillSourceSchema))
       .query(({ ctx, input }) => {
-        if (input?.agentId) checkAgentBinding(ctx, input.agentId);
         return ctx.skills.listSources(input?.agentId);
       }),
 
-    create: manageAgentsProcedure
+    create: onAccount({ permission: "skills:manage" })
       .input(skillCreateSourceInputSchema)
       .output(skillSourceSchema)
       .mutation(({ ctx, input }) => ctx.skills.createSource(input)),
 
-    delete: manageAgentsProcedure
+    delete: onAccount({ permission: "skills:manage" })
       .input(skillDeleteSourceInputSchema)
       .mutation(({ ctx, input }) => ctx.skills.deleteSource(input.id)),
 
-    refresh: manageAgentsProcedure
+    refresh: onAccount({ permission: "skills:manage" })
       .input(skillRefreshSourceInputSchema)
       .mutation(({ ctx, input }) => ctx.skills.refreshSource(input.id)),
 
-    setHidden: manageAgentsProcedure
-      .input(skillSetSourceHiddenInputSchema)
-      .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
-      .mutation(({ ctx, input }) => {
-        checkAgentBinding(ctx, input.agentId);
-        return ctx.skills.setSourceHidden(input);
-      }),
+    setHidden: onAgent({
+      permission: "skills:manage",
+      input: skillSetSourceHiddenInputSchema,
+      agent: (input) => agentRef(input.agentId),
+    }).mutation(({ ctx, input }) => {
+      return ctx.skills.setSourceHidden(input);
+    }),
   }),
 
-  list: readOwnerProcedure
-    .input(skillListInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  list: onAgent({
+    permission: "skills:read",
+    input: skillListInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(z.array(skillSchema))
     .query(async ({ ctx, input }) => (await listSkills(ctx, input)).skills),
 
-  listWithScan: readOwnerProcedure
-    .input(skillListInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  listWithScan: onAgent({
+    permission: "skills:read",
+    input: skillListInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(skillListResultSchema)
     .query(({ ctx, input }) => listSkills(ctx, input)),
 
-  getSkillContent: readOwnerProcedure
-    .input(skillGetContentInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  getSkillContent: onAgent({
+    permission: "skills:read",
+    input: skillGetContentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(skillContentSchema)
     .query(async ({ ctx, input }) => {
-      if (input.agentId) checkAgentBinding(ctx, input.agentId);
       return ctx.skills.getSkillContent(
         input.sourceId,
         input.name,
@@ -112,80 +110,98 @@ export const skillsRouter = t.router({
       );
     }),
 
-  install: manageAgentsProcedure
-    .input(skillInstallInputSchema)
-    .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
+  install: onAgent({
+    permission: "skills:manage",
+    input: skillInstallInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(z.array(skillRefSchema))
     .mutation(({ ctx, input }) => ctx.skills.install(input)),
 
-  uninstall: manageAgentsProcedure
-    .input(skillUninstallInputSchema)
-    .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
+  uninstall: onAgent({
+    permission: "skills:manage",
+    input: skillUninstallInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(z.array(skillRefSchema))
     .mutation(({ ctx, input }) => ctx.skills.uninstall(input)),
 
-  applyBatch: manageAgentsProcedure
-    .input(skillApplyBatchInputSchema)
-    .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
+  applyBatch: onAgent({
+    permission: "skills:manage",
+    input: skillApplyBatchInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(z.array(skillRefSchema))
     .mutation(({ ctx, input }) => ctx.skills.applyBatch(input)),
 
   sets: t.router({
-    list: readOwnerProcedure
-      .input(skillSetListInputSchema)
-      .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
+    list: onAgent({
+      permission: "skills:read",
+      input: skillSetListInputSchema,
+      agent: (input) => agentRef(input?.agentId),
+    })
       .output(z.array(skillSetSchema))
       .query(({ ctx }) => ctx.skills.listSets()),
 
-    create: manageAgentsProcedure
+    create: onAccount({ permission: "skills:manage" })
       .input(skillSetCreateInputSchema)
       .output(skillSetSchema)
       .mutation(({ ctx, input }) => ctx.skills.createSet(input)),
 
-    delete: manageAgentsProcedure
+    delete: onAccount({ permission: "skills:manage" })
       .input(skillSetDeleteInputSchema)
       .mutation(({ ctx, input }) => ctx.skills.deleteSet(input)),
 
-    applyToAgent: manageAgentsProcedure
-      .input(skillSetApplyInputSchema)
-      .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
+    applyToAgent: onAgent({
+      permission: "skills:manage",
+      input: skillSetApplyInputSchema,
+      agent: (input) => agentRef(input.agentId),
+    })
       .output(skillSetApplyResultSchema)
       .mutation(({ ctx, input }) => ctx.skills.applySets(input)),
   }),
 
-  createLocal: manageAgentsProcedure
-    .input(skillCreateLocalInputSchema)
-    .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
+  createLocal: onAgent({
+    permission: "skills:manage",
+    input: skillCreateLocalInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(z.array(localSkillSchema))
     .mutation(({ ctx, input }) => ctx.skills.createLocal(input)),
 
-  deleteLocal: manageAgentsProcedure
-    .input(skillDeleteLocalInputSchema)
-    .use(agentPermission("skills", (input) => agentTarget(input.agentId)))
+  deleteLocal: onAgent({
+    permission: "skills:manage",
+    input: skillDeleteLocalInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(z.array(localSkillSchema))
     .mutation(({ ctx, input }) => ctx.skills.deleteLocal(input)),
 
-  readLocal: readBoundAgentProcedure
-    .input(skillReadLocalInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  readLocal: onAgent({
+    permission: "skills:read",
+    input: skillReadLocalInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(skillLocalFilesSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.skills.readLocal(input);
     }),
 
-  state: readBoundAgentProcedure
-    .input(skillStateInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  state: onAgent({
+    permission: "skills:read",
+    input: skillStateInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(skillStateOutputSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.skills.getState(input.agentId);
     }),
 
-  publish: manageAgentsProcedure
-    .input(skillPublishInputSchema)
-    .use(agentPermission("skillPublish", (input) => agentTarget(input.agentId)))
+  publish: onAgent({
+    permission: "skillPublish:manage",
+    input: skillPublishInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(skillPublishResultSchema)
     .mutation(({ ctx, input }) => ctx.skills.publish(input)),
 });

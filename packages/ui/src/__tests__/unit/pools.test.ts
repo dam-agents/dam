@@ -1,4 +1,4 @@
-import { AGENT_PERMISSIONS, type BudgetVmUsage } from "api-server-api";
+import { type BudgetVmUsage, ROLES } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import { agentUsage } from "../../modules/agents/utils/sandbox-subtitle.js";
@@ -284,7 +284,7 @@ describe("agent usage", () => {
     channels: [],
     spawnedBy: null,
     environmentOf: null,
-    access: { role: "owner", editors: [], permissions: [...AGENT_PERMISSIONS] },
+    access: { role: "owner", editors: [], permissions: [...ROLES.owner] },
   };
   const poolUsage = (memoryUsedBytes: number, storageUsedBytes: number) => ({
     memory: { usedBytes: 0, limitBytes: 0, level: "ok" as const },

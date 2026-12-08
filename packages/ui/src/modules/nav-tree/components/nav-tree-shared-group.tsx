@@ -42,7 +42,7 @@ export function NavTreeSharedGroup({
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const selectAgent = useStore((s) => s.selectAgent);
   const startSession = useStartSession();
-  const usesSessions = holds(agent.access, "sessions");
+  const usesSessions = holds(agent.access, "sessions:manage");
   const canUnfold = usesSessions && !agent.disabled;
   const unfolded = canUnfold && wanted;
   useAutoWakeOnSidebarOpen(agent, unfolded);

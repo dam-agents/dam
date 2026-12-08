@@ -93,7 +93,7 @@ export function stubAgentsService(
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
-    editorEmail: null,
+    viewer: null,
     resolveUserEmail: async () => null,
     ...extra,
   });

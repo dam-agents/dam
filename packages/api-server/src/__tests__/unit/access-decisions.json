@@ -1,0 +1,462 @@
+{
+  "agents:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "agents:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "apiKeys:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her account"
+  ],
+  "approvals:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "artifacts:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "artifacts:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "assistant:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her account"
+  ],
+  "backgroundWork:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "caseStudies:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "caseStudies:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "channelLinks:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "channelLinks:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "channels:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "chatForms:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "chatForms:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "connections:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "connections:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "costReviews:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "credentialInjection:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "credentials:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "credentials:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "editors:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her account"
+  ],
+  "editorship:manage": [
+    "Ada, signed in, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account"
+  ],
+  "egressRules:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "egressRules:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "envVars:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "environmentMembers:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "environments:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "environments:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "feed:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "feed:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "files:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "firstResult:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "grantScopes:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her account"
+  ],
+  "harnessConfig:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "harnessConfig:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "install:manage": [
+    "Kim, signed in, a platform operator, on the install"
+  ],
+  "invocations:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "invocations:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "kbShares:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her account"
+  ],
+  "kbShares:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "kits:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "kits:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "knowledge:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "lifecycle:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "metrics:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "platform:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "preferences:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her account"
+  ],
+  "preferences:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "profiles:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "profiles:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "satelliteJobs:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "satellites:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "satellites:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "schedules:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "schedules:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "securityChecks:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "sessions:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "sessions:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "skillPublish:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "skills:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "skills:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "spend:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "spendLimits:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "telegramChats:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "telemetry:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ],
+  "terminal:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
+  ]
+}

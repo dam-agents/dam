@@ -171,7 +171,9 @@ function SectionBody({
     .with("setup", () => (
       <>
         <AgentDescriptionSection agent={agent} />
-        {holds(agent.access, "sessions") && <AgentUsageActions agent={agent} />}
+        {holds(agent.access, "sessions:manage") && (
+          <AgentUsageActions agent={agent} />
+        )}
         <AgentModelSettingsSection agentId={agent.id} />
         <SecurityCheckLevelSetting agentId={agent.id} />
         <AgentManagementActions agent={agent} display={display} />

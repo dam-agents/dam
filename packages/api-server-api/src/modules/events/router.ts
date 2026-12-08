@@ -1,17 +1,13 @@
-import {
-  readOwnerProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+import { onAccount } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
-import { editorEmailOf } from "../agents/editor-email.js";
+import { signedInEmailOf } from "../access/principals.js";
 
 export const eventsRouter = t.router({
-  owner: readOwnerProcedure
-    .use(requireWildcardBinding)
-    .subscription(({ ctx, signal }) =>
+  owner: onAccount({ permission: "feed:read" }).subscription(
+    ({ ctx, signal }) =>
       ctx.liveEvents.ownerStream(
-        { sub: ctx.user.sub, editorEmail: editorEmailOf(ctx.user) },
+        { sub: ctx.access.account, editorEmail: signedInEmailOf(ctx.caller) },
         signal,
       ),
-    ),
+  ),
 });

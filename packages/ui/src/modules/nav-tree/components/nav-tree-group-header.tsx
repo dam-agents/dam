@@ -15,7 +15,11 @@ import {
 import { OrderDropIndicator } from "../../agents/components/order-drop-indicator.js";
 import { SharedAgentIcon } from "../../agents/components/shared-agent-icon.js";
 import { useOrderDrag } from "../../agents/hooks/use-order-drag.js";
-import { isOwnAgent, isSharedAgent } from "../../agents/lib/agent-editors.js";
+import {
+  editorsOf,
+  isOwnAgent,
+  isSharedAgent,
+} from "../../agents/lib/agent-editors.js";
 import type { OrderDrop } from "../../agents/lib/sidebar-order.js";
 import {
   ACTION_COLUMN,
@@ -164,7 +168,7 @@ export function NavTreeGroupHeader({
         )}
         {isOwnAgent(agent) && isSharedAgent(agent) && (
           <SharedAgentIcon
-            editors={agent.access.editors}
+            editors={editorsOf(agent.access)}
             onOpen={onOpenPeople}
           />
         )}

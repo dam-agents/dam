@@ -61,15 +61,22 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1796651677684,
-      "tag": "0008_session_pin_position",
+      "when": 1796726502787,
+      "tag": "0008_keys_hold_permissions",
       "breakpoints": true
     },
     {
       "idx": 9,
       "version": "7",
-      "when": 1796652193571,
-      "tag": "0009_attention_failed_prompted",
+      "when": 1796734122649,
+      "tag": "0009_session_pin_position",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796734123649,
+      "tag": "0010_attention_failed_prompted",
       "breakpoints": true
     }
   ]

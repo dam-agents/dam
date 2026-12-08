@@ -1,12 +1,10 @@
 import {
-  AGENT_SCOPES,
-  CREDENTIAL_SCOPES,
   DAM_TEMPLATE_ID,
   damKeyName,
   isGatewayHostname,
   type ApiKeysService,
   type Contribution,
-  type Scope,
+  type Permission,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { CONNECTION_TOKEN_PLACEHOLDER } from "./connection-sds.js";
@@ -61,9 +59,66 @@ export function damTargetOf(apiserverUrl: string): DamTarget | null {
   return { baseUrl: `https://${host}`, host };
 }
 
-export const DAM_KEY_SCOPES: readonly Scope[] = [
-  ...AGENT_SCOPES,
-  ...CREDENTIAL_SCOPES,
+/* UNIT_BOUNDARY_DESCRIPTION: what the owner's key of the Connection that drives this install holds: exactly the calls its five earlier scopes (read, operate and manage Agents; read and manage credentials) were enough for. It names no permission only a person signed in may use, so making the key would refuse one. */
+export const DAM_KEY_PERMISSIONS: readonly Permission[] = [
+  "agents:manage",
+  "agents:read",
+  "approvals:manage",
+  "artifacts:manage",
+  "artifacts:read",
+  "backgroundWork:read",
+  "caseStudies:manage",
+  "caseStudies:read",
+  "channelLinks:manage",
+  "channelLinks:read",
+  "channels:manage",
+  "chatForms:manage",
+  "chatForms:read",
+  "connections:manage",
+  "connections:read",
+  "costReviews:manage",
+  "credentialInjection:manage",
+  "credentials:manage",
+  "credentials:read",
+  "egressRules:manage",
+  "egressRules:read",
+  "envVars:manage",
+  "environmentMembers:manage",
+  "environments:manage",
+  "environments:read",
+  "feed:manage",
+  "feed:read",
+  "files:manage",
+  "firstResult:manage",
+  "harnessConfig:manage",
+  "harnessConfig:read",
+  "invocations:manage",
+  "invocations:read",
+  "kbShares:read",
+  "kits:manage",
+  "kits:read",
+  "knowledge:read",
+  "lifecycle:manage",
+  "metrics:read",
+  "platform:read",
+  "preferences:read",
+  "profiles:manage",
+  "profiles:read",
+  "satellites:manage",
+  "satellites:read",
+  "schedules:manage",
+  "schedules:read",
+  "securityChecks:manage",
+  "sessions:manage",
+  "sessions:read",
+  "skillPublish:manage",
+  "skills:manage",
+  "skills:read",
+  "spend:read",
+  "spendLimits:manage",
+  "telegramChats:read",
+  "telemetry:read",
+  "terminal:manage",
 ];
 
 /* UNIT_BOUNDARY_DESCRIPTION: the owner's API keys, as the Connection that drives this install mints, revokes and reads one. `revoke` treats a key that is already revoked as done and throws only when the key store cannot be reached. `ledger` is the record a key is written to before anything uses it: an entry means the key is not a Connection's yet and must be revoked, so a crash anywhere between minting and the Connection naming it costs a key rather than leaving one live and untracked. */
@@ -105,8 +160,7 @@ export function damKeyPortFor(
     async mint() {
       const created = await keys.create({
         name: damKeyName(brandName),
-        scopes: [...DAM_KEY_SCOPES],
-        agentIds: "*",
+        scopes: [...DAM_KEY_PERMISSIONS],
       });
       return { id: created.key.id, plaintext: created.plaintext };
     },

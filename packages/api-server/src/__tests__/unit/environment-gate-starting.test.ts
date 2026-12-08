@@ -13,6 +13,7 @@ import {
 } from "../../modules/environments/gate/environment-gate.js";
 import { createAgentWake } from "../../modules/agents/infrastructure/agent-wake.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
+import { roleOpensFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
 const HOST = `app-pr-1-abcdef.${DOMAIN}`;
@@ -100,7 +101,7 @@ async function world(
     repo: { getByHost: async (h) => (h === record.host ? record : null) },
     agentMembers: async () => [],
     environmentMembers: async () => [],
-    editorsOf: async () => [],
+    roleOpens: roleOpensFor("owner-sub"),
     memberAgents: async () => [],
     agentOfKey: async (key) =>
       key === OWNING_KEY ? { agentId: record.owningAgentId } : null,

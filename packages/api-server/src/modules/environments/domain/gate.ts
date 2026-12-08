@@ -175,43 +175,46 @@ export function decideAgentAccess(
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The people who may open one Environment: its
- * owning agent's Agent Environment Members, the Environment's own Environment
- * Members, and the owning agent's Agent Editors. Each list only adds people,
- * so no list narrows another, and the agent sets none of them. Emails compare
- * trimmed and lowercased.
+ * UNIT_BOUNDARY_DESCRIPTION: The people on any of an Environment's lists,
+ * such as its owning agent's Agent Environment Members and its own
+ * Environment Members. Each list only adds people, so no list narrows
+ * another, and the agent sets none of them. Emails compare trimmed and
+ * lowercased.
  */
 export function effectiveAccess(
-  agentMembers: readonly string[],
-  environmentMembers: readonly string[],
-  editors: readonly string[],
+  ...lists: readonly (readonly string[])[]
 ): string[] {
   const normalize = (e: string) => e.trim().toLowerCase();
-  return [
-    ...new Set(
-      [...agentMembers, ...environmentMembers, ...editors].map(normalize),
-    ),
-  ];
+  return [...new Set(lists.flat().map(normalize))];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a person at an Environment's address, as the access decision is asked about them: who they are, and their email only when their identity provider verified it. */
+export interface GateVisitor {
+  sub: string;
+  email: string | null;
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Who may open an Environment. Its owner always,
- * and anyone whose identity provider verified an email on the effective list.
- * A session made for another address counts as no session, so a cookie
- * carried to another Environment opens nothing; a session without a verified
- * email matches no list.
+ * UNIT_BOUNDARY_DESCRIPTION: Who may open an Environment: a person whose role
+ * on its Owning Agent allows `environments:read`, which the one access
+ * decision answers (its owner and the Agent's editors), and anyone whose
+ * identity provider verified an email on the members' lists. A session made
+ * for another address counts as no session, so a cookie carried to another
+ * Environment opens nothing; a session without a verified email matches no
+ * list.
  */
-export function decideAccess(
-  record: Pick<EnvironmentRecord, "owner">,
-  allowed: readonly string[],
+export async function decideAccess(
+  opensByRole: (visitor: GateVisitor) => Promise<boolean>,
+  members: readonly string[],
   session: EnvironmentSession | null,
   address: string,
-): AccessDecision {
+): Promise<AccessDecision> {
   if (!session || session.address !== address)
     return { allow: false, reason: "not-signed-in" };
-  if (session.sub === record.owner) return { allow: true };
+  if (await opensByRole({ sub: session.sub, email: session.email }))
+    return { allow: true };
   const email = session.email?.trim().toLowerCase();
-  if (email && allowed.includes(email)) return { allow: true };
+  if (email && members.includes(email)) return { allow: true };
   return { allow: false, reason: "not-allowed" };
 }
 

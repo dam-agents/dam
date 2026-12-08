@@ -55,7 +55,7 @@ function sharedAgent(id: string, name: string, disabled: boolean): AgentView {
     access: {
       role: "editor",
       editors: [],
-      permissions: ["sessions", "lifecycle"],
+      permissions: ["sessions:manage", "lifecycle:manage"],
     },
   } as unknown as AgentView;
 }

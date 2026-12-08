@@ -143,6 +143,6 @@ Turning the Agent's session report into a push would make cost track events, but
 - [sessions](sessions.md): what a Session is, inside the machine.
 - [tool-approval](tool-approval.md): where tool approvals come from.
 - [security-and-credentials](security-and-credentials.md): network approvals.
-- [agent-editors](agent-editors.md): Shared Agents and Agent Permissions.
+- [agent-editors](agent-editors.md): Shared Agents and their editors.
 - [sidebar](sidebar.md): the lists of Sessions that read the record, and pins.
 - [getting-started](getting-started.md): the checklist in the sidebar footer.

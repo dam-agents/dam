@@ -1,5 +1,5 @@
 {
-  "id": "b564bb3b-8db4-403c-88e7-97e883fdc126",
+  "id": "5ce4c3e2-6875-45bb-a33f-a98f99773a9a",
   "prevId": "340b03e9-1517-4e02-99f7-bc00a2a25e41",
   "version": "7",
   "dialect": "postgresql",
@@ -1523,15 +1523,15 @@
           "primaryKey": false,
           "notNull": true
         },
-        "agent_ids": {
-          "name": "agent_ids",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": false
-        },
         "agent_id": {
           "name": "agent_id",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sub_agent_scopes": {
+          "name": "sub_agent_scopes",
+          "type": "text[]",
           "primaryKey": false,
           "notNull": false
         },
@@ -1559,6 +1559,19 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "revoked_reason": {
+          "name": "revoked_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "holds_roles": {
+          "name": "holds_roles",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -1598,7 +1611,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "api_keys_holds_roles_stores_no_list": {
+          "name": "api_keys_holds_roles_stores_no_list",
+          "value": "NOT \"api_keys\".\"holds_roles\" OR (\"api_keys\".\"agent_id\" IS NOT NULL AND cardinality(\"api_keys\".\"scopes\") = 0 AND coalesce(cardinality(\"api_keys\".\"sub_agent_scopes\"), 0) = 0)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.artifact_folders": {
@@ -6386,12 +6404,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
