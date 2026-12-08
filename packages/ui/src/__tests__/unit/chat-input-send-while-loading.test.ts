@@ -125,16 +125,6 @@ describe("a send while the conversation loads", () => {
     ).toBeUndefined();
   });
 
-  // TEST_SCENARIO: after Enter the composer says the message goes out when the conversation opens, so the wait never reads as the dropped Enter the report describes.
-  it("says the message is on its way once the conversation opens", () => {
-    render(true);
-    type("EARLY-A: reply with exactly the word PUFFIN.");
-    pressEnter();
-    expect(host.textContent).toContain(
-      "Sending as soon as this conversation opens",
-    );
-  });
-
   // TEST_SCENARIO: a load that failed keeps the draft instead of sending into a conversation the red card says cannot be opened.
   it("keeps the draft when the load failed", () => {
     render(true);

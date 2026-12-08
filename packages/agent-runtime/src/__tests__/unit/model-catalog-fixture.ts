@@ -112,6 +112,7 @@ export function catalogOn(opts: {
     table: VENDORED_PRICE_TABLE,
     log: () => {},
     cachePath: opts.cachePath,
+    spawnWaitMs: 10_000,
     ...(opts.now !== undefined && { now: opts.now }),
   });
   return { catalog, release };

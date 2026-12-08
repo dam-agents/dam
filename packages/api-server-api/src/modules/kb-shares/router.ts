@@ -1,11 +1,5 @@
 import { t } from "../../trpc.js";
-import {
-  browserOnlyProcedure,
-  checkAgentBinding,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
 import {
   kbShareAgentInputSchema,
   kbShareCreateInputSchema,
@@ -13,34 +7,35 @@ import {
 } from "./schemas.js";
 
 export const kbSharesRouter = t.router({
-  status: readBoundAgentProcedure
-    .input(kbShareAgentInputSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.kbShares.status(input.agentId);
-    }),
+  status: onAgent({
+    permission: "knowledge:read",
+    input: kbShareAgentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(({ ctx, input }) => {
+    return ctx.kbShares.status(input.agentId);
+  }),
 
-  list: readOwnerProcedure
-    .use(requireWildcardBinding)
-    .query(({ ctx }) => ctx.kbShares.list()),
+  list: onAccount({ permission: "kbShares:read" }).query(({ ctx }) =>
+    ctx.kbShares.list(),
+  ),
 
-  create: browserOnlyProcedure
+  create: onAccount({ permission: "kbShares:manage" })
     .input(kbShareCreateInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.create(input)),
 
-  reveal: browserOnlyProcedure
+  reveal: onAccount({ permission: "kbShares:manage" })
     .input(kbShareAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.reveal(input.agentId)),
 
-  rotate: browserOnlyProcedure
+  rotate: onAccount({ permission: "kbShares:manage" })
     .input(kbShareAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.rotate(input.agentId)),
 
-  revoke: browserOnlyProcedure
+  revoke: onAccount({ permission: "kbShares:manage" })
     .input(kbShareAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.revoke(input.agentId)),
 
-  refresh: browserOnlyProcedure
+  refresh: onAccount({ permission: "kbShares:manage" })
     .input(kbShareRefreshInputSchema)
     .mutation(({ ctx, input }) => ctx.kbShares.refresh(input)),
 });

@@ -106,6 +106,11 @@ export function apiConnections(world: World): ConnectionsDriver {
       );
       world.note({ step: "platform connection taken", agentName });
     },
+    async switchOffAsItself(_person, agentName, permission) {
+      throw new Error(
+        `not built yet: switching off "${permission}" for ${agentName} on itself; it waits for the scopes an Agent's key holds on itself (ADR-143)`,
+      );
+    },
     async expectPlatformHeld(person, agentName, asItself) {
       const agentId = world.agent(agentName).id;
       const connectionId = await platformConnection(person);

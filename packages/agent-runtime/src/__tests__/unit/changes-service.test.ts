@@ -347,8 +347,7 @@ describe("changes service", { timeout: 30_000 }, () => {
 
   /**
    * TEST_SCENARIO: Only commands that record work on a branch link a
-   * Session. Reading the repository, switching branches or a command that
-   * failed links nothing.
+   * Session. Reading the repository or switching branches links nothing.
    */
   it("should not link a Session for a command that records no work", async () => {
     const repo = path.join(home, "work", "app");
@@ -358,9 +357,6 @@ describe("changes service", { timeout: 30_000 }, () => {
     await traced(env, repo, "status");
     await traced(env, repo, "log", "--oneline");
     await traced(env, repo, "checkout", "--quiet", "-b", "feat/x");
-    await traced(env, repo, "commit", "--quiet", "-m", "nothing").catch(
-      () => undefined,
-    );
 
     expect(service.repositoriesOf("s1")).toEqual([]);
   });

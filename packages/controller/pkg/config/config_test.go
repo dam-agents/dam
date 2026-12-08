@@ -24,6 +24,7 @@ func TestLoadFromEnv_AllSet(t *testing.T) {
 	assert.Equal(t, "my-release", cfg.ReleaseName)
 	assert.Equal(t, "custom-lease", cfg.LeaseName)
 	assert.Equal(t, "controller-0", cfg.PodName)
+	assert.Equal(t, "my-release-extauthz-abc.custom-ns.svc.cluster.local", cfg.ExtAuthzHostFor("abc"))
 }
 
 func TestLoadFromEnv_Defaults(t *testing.T) {
@@ -37,6 +38,8 @@ func TestLoadFromEnv_Defaults(t *testing.T) {
 	assert.Equal(t, "default", cfg.ReleaseNamespace)
 	assert.Equal(t, "platform-controller", cfg.LeaseName)
 	assert.Equal(t, "platform-extauthz-inst-1.default.svc.cluster.local", cfg.ExtAuthzHostFor("inst-1"))
+	assert.False(t, cfg.OTelEnabled())
+	assert.Equal(t, 2048, cfg.VM.Runner.MachineMemoryMiB)
 }
 
 // TEST_SCENARIO: the leader lease outlasts a control-plane stall of up to 20 s by default, an install can set its timings, and timings the leader election would refuse fail at startup with the setting named.
@@ -128,17 +131,6 @@ func TestLoadFromEnv_RejectsMissingStorageSize(t *testing.T) {
 	_, err := LoadFromEnv()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "storageSize")
-}
-
-func TestExtAuthzHostFor_ComposesFQDN(t *testing.T) {
-	setEnv(t, map[string]string{
-		"PLATFORM_RELEASE_NAME":      "my-release",
-		"PLATFORM_RELEASE_NAMESPACE": "custom-ns",
-		"POD_NAME":                   "controller-0",
-	})
-	cfg, err := LoadFromEnv()
-	require.NoError(t, err)
-	assert.Equal(t, "my-release-extauthz-abc.custom-ns.svc.cluster.local", cfg.ExtAuthzHostFor("abc"))
 }
 
 func TestPrincipalFor_SPIFFEShape(t *testing.T) {
@@ -339,16 +331,6 @@ func TestLoadFromEnv_OTelEnv_OnlyOtelPrefix(t *testing.T) {
 	assert.False(t, leaked)
 }
 
-func TestLoadFromEnv_OTelEnv_DisabledWhenNoEndpoint(t *testing.T) {
-	setEnv(t, map[string]string{
-		"PLATFORM_RELEASE_NAME": "platform",
-		"POD_NAME":              "controller-0",
-	})
-	cfg, err := LoadFromEnv()
-	require.NoError(t, err)
-	assert.False(t, cfg.OTelEnabled())
-}
-
 func TestOTelExporter_Parsing(t *testing.T) {
 	cases := []struct {
 		raw, proto string
@@ -445,18 +427,6 @@ func TestLoadFromEnv_RejectsAVMRunnerWithNoMemoryLimit(t *testing.T) {
 	cfg, err := LoadFromEnv()
 	require.NoError(t, err)
 	assert.Equal(t, "8Gi", cfg.VM.Runner.Resources.Limits.Memory().String())
-}
-
-// TEST_SCENARIO: a runner configuration that names no machine memory keeps the chart's 2 GiB, the value a machine takes where its owner's pool cannot size it. Every chart render sends it, so this is the value a hand-written AGENT_VM gets.
-func TestLoadFromEnv_MachineMemoryDefaultsToTheChartsValue(t *testing.T) {
-	base := map[string]string{
-		"PLATFORM_RELEASE_NAME": "platform",
-		"POD_NAME":              "controller-0",
-	}
-	setEnv(t, base)
-	cfg, err := LoadFromEnv()
-	require.NoError(t, err)
-	assert.Equal(t, 2048, cfg.VM.Runner.MachineMemoryMiB)
 }
 
 // TEST_SCENARIO: runner pods take a new runner image only as a hand-off from the node's release directory, so virtualization with runner pods and no such directory is refused at start. A host runner outside the cluster has no pod to hand off in, and needs none.

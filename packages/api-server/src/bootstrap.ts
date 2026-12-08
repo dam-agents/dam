@@ -102,6 +102,7 @@ import {
   childEgressGrants,
   ownEgressAgentIds,
   composeAgentEditors,
+  composeAgentResources,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -300,6 +301,7 @@ import {
   type SurfaceAttribution,
 } from "./apps/api-server/admission/auth.js";
 import { startJwksWarmup } from "./apps/api-server/admission/jwks-warmup.js";
+import { createRoleOpens } from "./apps/api-server/access/environment-opening.js";
 import { createSessionPresence } from "./apps/api-server/agent-proxies/session-presence.js";
 import { readAgentSkill } from "./apps/api-server/routes/agent-discovery.js";
 import { createBrandIconRoutes } from "./apps/api-server/routes/brand.js";
@@ -992,7 +994,9 @@ export async function bootstrap() {
   const { gate: environmentGate, frontDoor: environmentFrontDoor } =
     composeEnvironmentGate({
       db,
-      editorsOf: composeAgentEditors(db).editorsOf,
+      roleOpens: createRoleOpens(
+        composeAgentResources({ db, repo: agentsRepo }),
+      ),
       redis: sharedRedis,
       urlTemplate: config.environmentsUrl,
       shareBaseUrl: config.shareBaseUrl,
@@ -1769,7 +1773,7 @@ export async function bootstrap() {
       memory: config.agentDefaultMemoryLimit,
     },
     owner: undefined,
-    editorEmail: null,
+    viewer: null,
     resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
     db,
     readTemplateSpec: async () => null,
@@ -3121,7 +3125,7 @@ export async function bootstrap() {
         memory: config.agentDefaultMemoryLimit,
       },
       owner,
-      editorEmail: null,
+      viewer: null,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       db,
       readTemplateSpec: templatesRepo.readSpec,

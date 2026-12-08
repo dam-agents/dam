@@ -56,7 +56,7 @@ export function useAgentConnectionGrants(
   const connectionsQ = useAgentPageConnections(agentId);
   const agent = useAgent(agentId);
   const access = agent?.access;
-  const managesConnections = !!access && holds(access, "connections");
+  const managesConnections = !!access && holds(access, "connections:manage");
   const agentConnectionsQ = useAgentConnections(agentId);
   const changeConnections = useChangeAgentConnections();
   const sharedChannels = useSharedChannels(agentId);

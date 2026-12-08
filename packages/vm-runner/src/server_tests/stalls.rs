@@ -1,10 +1,8 @@
 use super::support::*;
 use super::*;
 
-// TEST_SCENARIO: a machine that answered once and then went quiet for longer than any boot is restarted and counted; the count is what the controller reports as the agent's restarts. The next spec, with the new guest not yet answering, must not restart it again.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_guest_that_went_quiet_is_restarted_once_and_counted() {
-    let h = Harness::new("dead");
+async fn quiet_guest_restart(name: &str) -> Harness {
+    let h = Harness::new(name);
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
     h.machine("m1", |m| {
@@ -14,6 +12,13 @@ async fn a_guest_that_went_quiet_is_restarted_once_and_counted() {
         }
     });
     h.server.put("m1", spec(true)).unwrap();
+    h
+}
+
+// TEST_SCENARIO: a machine that answered once and then went quiet for longer than any boot is restarted and counted; the count is what the controller reports as the agent's restarts. The next spec, with the new guest not yet answering, must not restart it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_that_went_quiet_is_restarted_once_and_counted() {
+    let h = quiet_guest_restart("dead").await;
     let status = h.settle("m1").await;
     assert_eq!(status.restarts, 1);
     let calls = vec!["create m1", "start m1", "stop m1", "update m1", "start m1"];
@@ -27,16 +32,7 @@ async fn a_guest_that_went_quiet_is_restarted_once_and_counted() {
 // TEST_SCENARIO: a stop the controller asks for, as hibernation does, clears the count of restarts, so the wake after it does not read as a crash; a restart the runner chose for a quiet guest keeps it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_requested_stop_clears_the_restart_count() {
-    let h = Harness::new("stop-clears");
-    h.server.put("m1", spec(true)).unwrap();
-    h.settle("m1").await;
-    h.machine("m1", |m| {
-        m.health = Health {
-            ever_ready: true,
-            quiet_since: Some(SystemTime::now() - UNHEALTHY_RESTART - Duration::from_secs(1)),
-        }
-    });
-    h.server.put("m1", spec(true)).unwrap();
+    let h = quiet_guest_restart("stop-clears").await;
     assert_eq!(h.settle("m1").await.restarts, 1);
 
     h.server.put("m1", spec(false)).unwrap();

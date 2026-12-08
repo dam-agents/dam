@@ -3,6 +3,8 @@ import type { Driver } from "../driver.js";
 import { uiConnections } from "./connections.js";
 import { uiArtifacts } from "./artifacts.js";
 import { uiAgents } from "./agents.js";
+import { uiEditors } from "./editors.js";
+import { uiSchedules } from "./schedules.js";
 import { uiChat } from "./chat.js";
 import type { Pages } from "./pages.js";
 import { uiAssistant } from "./assistant.js";
@@ -23,6 +25,8 @@ export function uiDriver(world: World, pages: Pages): Driver {
     surface: "ui",
     session: uiSession(pages),
     agents: uiAgents(world, pages),
+    editors: uiEditors(),
+    schedules: uiSchedules(),
     chat: uiChat(world, pages),
     artifacts: uiArtifacts(pages),
     connections: uiConnections(world, pages),

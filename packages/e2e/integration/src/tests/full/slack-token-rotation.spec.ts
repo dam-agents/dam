@@ -1,10 +1,9 @@
 import { expect, test } from "@playwright/test";
 
 import { ensureAgentRunning } from "../../lib/agents.js";
-import { type ApiClient, createApiClient } from "../../lib/api-client.js";
+import { createApiClient } from "../../lib/api-client.js";
 import { acceptTerms, getAccessToken } from "../../lib/auth.js";
-import { mockDefaultReply } from "../../lib/fixtures.js";
-import { connectSlackAsMember } from "../../lib/slack.js";
+import { connectSlackAsMember, expectSlackReply } from "../../lib/slack.js";
 
 const agentName = "e2e-slack-rotation";
 
@@ -17,16 +16,6 @@ const slackUserId = "U-E2E-ROT";
 
 const HOUR_S = 3600;
 const EXCHANGE_RETRY_S = 11 * 60;
-
-async function replyIn(api: ApiClient) {
-  const { records } = await api.e2e.slackReadOutbound.query();
-  return records.find(
-    (r) =>
-      r.kind === "message" &&
-      r.channel === legacyChannel &&
-      r.text.includes(mockDefaultReply),
-  );
-}
 
 test("Slack bot tokens import from Helm, exchange for rotating ones and refresh", async () => {
   test.setTimeout(360_000);
@@ -64,14 +53,7 @@ test("Slack bot tokens import from Helm, exchange for rotating ones and refresh"
       text: "hello after the import",
       teamId: helmTeamId,
     });
-    await expect
-      .poll(() => replyIn(api).then(Boolean), {
-        timeout: 180_000,
-        intervals: [5_000],
-        message: `no reply landed in ${legacyChannel}`,
-      })
-      .toBe(true);
-    expect(await replyIn(api)).toMatchObject({ teamId: helmTeamId });
+    await expectSlackReply(api, legacyChannel, helmTeamId);
   });
 
   await test.step("while the Slack app has rotation off, tokens stay as they are", async () => {

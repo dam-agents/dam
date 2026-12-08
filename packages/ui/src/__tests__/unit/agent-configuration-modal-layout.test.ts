@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: In the Agent's settings modal, as the design draws it, the section list fills the left column, two lines a row, and scrolls up and down on its own when it does not fit, never sideways; the open section scrolls beside it with room for its bar. The Agent's editable name and avatar are no longer above the list: they head the General section. The scrolling column holds its own side padding and keeps room for its bar, so the bar never sits on the content. On the configuration page the nav keeps its sticky place in the page's own scroll. Every owner sees Interactive chat in navigation and opens its settings, and General shows lifecycle actions without a per-agent idle-sleep setting or Always on label.
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -83,7 +83,7 @@ const agent = {
   name: "Alpha",
   disabled: false,
   env: [],
-  access: { role: "owner", editors: [], permissions: ["sessions"] },
+  access: { role: "owner", editors: [], permissions: ["sessions:manage"] },
 } as unknown as AgentView;
 
 function renderHtml(
@@ -209,7 +209,7 @@ describe("the settings modal's layout", () => {
       access: {
         role: "owner",
         editors: [],
-        permissions: [...AGENT_PERMISSIONS],
+        permissions: [...ROLES.owner],
       },
     } as unknown as AgentView;
     const nav = render("setup", ownerAgent).querySelector(
@@ -230,7 +230,7 @@ describe("the settings modal's layout", () => {
         access: {
           role: "owner",
           editors: [],
-          permissions: [...AGENT_PERMISSIONS],
+          permissions: [...ROLES.owner],
         },
       } as unknown as AgentView);
       expect(html).toContain("Restart agent");

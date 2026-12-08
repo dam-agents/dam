@@ -1,5 +1,7 @@
 import { and, assistantSchedules, eq, sql, type Db } from "db";
 
+import { SECURITY_CHECK_KIND } from "../domain/security-check.js";
+
 export interface AssistantScheduleRow {
   agentId: string;
   scheduleId: string | null;
@@ -9,24 +11,22 @@ export interface AssistantScheduleRow {
 }
 
 export interface AssistantSchedulesRepository {
-  find(owner: string, kind: string): Promise<AssistantScheduleRow | null>;
+  find(owner: string): Promise<AssistantScheduleRow | null>;
   save(
     owner: string,
-    kind: string,
     schedule: {
       agentId: string;
       scheduleId: string | null;
       level: string | null;
     },
   ): Promise<void>;
-  setLevel(owner: string, kind: string, level: string): Promise<void>;
+  setLevel(owner: string, level: string): Promise<void>;
   report(
     owner: string,
-    kind: string,
     items: readonly string[],
     when: { at: Date; keepTime: boolean },
   ): Promise<AssistantScheduleRow | null>;
-  delete(owner: string, kind: string): Promise<void>;
+  delete(owner: string): Promise<void>;
 }
 
 const toRow = (row: AssistantScheduleRow): AssistantScheduleRow => ({
@@ -38,48 +38,48 @@ const toRow = (row: AssistantScheduleRow): AssistantScheduleRow => ({
 });
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the Schedules the platform gave a person's
- * assistant, one row per owner and kind: the Agent, the Schedule, and the
- * last alert a run of it raised. Saving a Schedule starts its row over, so an
- * alert about an earlier Schedule or Agent never shows beside a new one. An
- * alert only lands on a row that exists, which is what keeps a person the
- * platform gave no such Schedule from getting one. An alert that updates
- * the one before it keeps that one's time, which is what names it. A row
- * with no Schedule is a person who chose to have none.
+ * UNIT_BOUNDARY_DESCRIPTION: the security-check Schedule the platform gave a
+ * person's assistant, one row per owner under the literal "security-check"
+ * kind: the Agent, the Schedule, and the last alert a run of it raised. Saving
+ * a Schedule starts its row over, so an alert about an earlier Schedule or
+ * Agent never shows beside a new one. An alert only lands on a row that exists,
+ * which is what keeps a person the platform gave no such Schedule from getting
+ * one. An alert that updates the one before it keeps that one's time, which is
+ * what names it. A row with no Schedule is a person who chose to have none.
  */
 export function createAssistantSchedulesRepository(
   db: Db,
 ): AssistantSchedulesRepository {
-  const rowOf = (owner: string, kind: string) =>
-    and(eq(assistantSchedules.owner, owner), eq(assistantSchedules.kind, kind));
+  const rowOf = (owner: string) =>
+    and(
+      eq(assistantSchedules.owner, owner),
+      eq(assistantSchedules.kind, SECURITY_CHECK_KIND),
+    );
 
   return {
-    async find(owner, kind) {
+    async find(owner) {
       const [row] = await db
         .select()
         .from(assistantSchedules)
-        .where(rowOf(owner, kind));
+        .where(rowOf(owner));
       return row ? toRow(row) : null;
     },
 
-    async save(owner, kind, schedule) {
+    async save(owner, schedule) {
       await db
         .insert(assistantSchedules)
-        .values({ owner, kind, ...schedule })
+        .values({ owner, kind: SECURITY_CHECK_KIND, ...schedule })
         .onConflictDoUpdate({
           target: [assistantSchedules.owner, assistantSchedules.kind],
           set: { ...schedule, items: [], reportedAt: null },
         });
     },
 
-    async setLevel(owner, kind, level) {
-      await db
-        .update(assistantSchedules)
-        .set({ level })
-        .where(rowOf(owner, kind));
+    async setLevel(owner, level) {
+      await db.update(assistantSchedules).set({ level }).where(rowOf(owner));
     },
 
-    async report(owner, kind, items, when) {
+    async report(owner, items, when) {
       const [row] = await db
         .update(assistantSchedules)
         .set({
@@ -88,13 +88,13 @@ export function createAssistantSchedulesRepository(
             ? sql`coalesce(${assistantSchedules.reportedAt}, ${when.at.toISOString()}::timestamptz)`
             : when.at,
         })
-        .where(rowOf(owner, kind))
+        .where(rowOf(owner))
         .returning();
       return row ? toRow(row) : null;
     },
 
-    async delete(owner, kind) {
-      await db.delete(assistantSchedules).where(rowOf(owner, kind));
+    async delete(owner) {
+      await db.delete(assistantSchedules).where(rowOf(owner));
     },
   };
 }

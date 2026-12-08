@@ -1,4 +1,4 @@
-import type { ConnectionView } from "api-server-api";
+import type { AgentConnections, ConnectionView } from "api-server-api";
 import type { Result } from "../../../result.js";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
@@ -11,7 +11,6 @@ import {
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
-import type { AgentGrant } from "../domain/default-account.js";
 
 export type ConnectionCommandDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
@@ -20,19 +19,13 @@ export type ConnectionCommandDeps = TrpcCommandDeps & {
 export function readAgentGrants(
   trpc: TrpcClient,
   agentId: string,
-): Promise<Result<readonly AgentGrant[], TransportError | AuthRequiredError>> {
-  return trpcCall(async () =>
-    (
-      await trpc.connections.getAgentConnections.query({ agentId })
-    ).connections.map(
-      ({ connectionId, grantedAt, preferred, toolAccess, scope }) => ({
-        connectionId,
-        grantedAt,
-        preferred,
-        ...(toolAccess && { toolAccess }),
-        ...(scope && { scope }),
-      }),
-    ),
+): Promise<
+  Result<AgentConnections["connections"], TransportError | AuthRequiredError>
+> {
+  return trpcCall(
+    async () =>
+      (await trpc.connections.getAgentConnections.query({ agentId }))
+        .connections,
   );
 }
 

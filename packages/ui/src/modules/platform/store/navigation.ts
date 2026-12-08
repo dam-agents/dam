@@ -67,9 +67,19 @@ function initialPath(): string {
   return restored;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: every move to another page goes through here. The
+ * Agent's settings modal sits above every view, so a page opened from it — its
+ * Connect a provider or Manage providers link — would open hidden behind it;
+ * the move closes it, and only once the chat lets the person leave.
+ */
 function leaveView(get: () => PlatformStore, navigate: () => void): void {
-  if (get().view === "chat") get().leaveChatContext(navigate);
-  else navigate();
+  const go = () => {
+    get().closeAgentSettings();
+    navigate();
+  };
+  if (get().view === "chat") get().leaveChatContext(go);
+  else go();
 }
 
 export const createNavigationSlice: StateCreator<

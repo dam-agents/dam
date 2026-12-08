@@ -35,7 +35,7 @@ export function WebSearchControlCard({ agent }: { agent: AgentView }) {
     isPending: stateLoading,
     refetch: reloadState,
   } = useWebSearchState(agent.id);
-  const editable = holds(agent.access, "egressRules");
+  const editable = holds(agent.access, "egressRules:manage");
   const on =
     (setControl.isPending
       ? setControl.variables.webSearchControl

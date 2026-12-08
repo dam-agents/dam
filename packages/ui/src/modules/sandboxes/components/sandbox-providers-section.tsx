@@ -35,7 +35,7 @@ export function SandboxProvidersSection({
   const root = useRootDriver(agentId);
   const usage = useProviderUsage(agentId);
   const access = useAgent(agentId)?.access;
-  const managesProviders = !access || holds(access, "connections");
+  const managesProviders = !access || holds(access, "connections:manage");
 
   return (
     <div className="flex flex-col gap-3">

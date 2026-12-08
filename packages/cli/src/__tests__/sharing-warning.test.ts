@@ -1,4 +1,5 @@
 import {
+  type AgentAccess,
   type ChannelConfig,
   ChannelType,
   type ConnectionView,
@@ -20,6 +21,12 @@ import {
   sharingWarning,
 } from "../modules/sharing/index.js";
 import { captureOutput, deps, ok, output, run } from "./connection-commands.js";
+
+const SHARED_WITH_ANA: AgentAccess = {
+  role: "owner",
+  editors: ["ana@example.com"],
+  permissions: [],
+};
 
 /**
  * TEST_OVERVIEW: Anyone who can steer an Agent uses every connection and
@@ -162,7 +169,7 @@ describe("the sharing warning", () => {
   it("counts the editors and every conversation but a 1:1 one", () => {
     const audience = audienceOf(
       {
-        access: { editors: ["ana@example.com"] },
+        access: SHARED_WITH_ANA,
         channels: [
           slack("D0123"),
           slack("C0456", { kind: "channel", name: "eng" }),
@@ -191,7 +198,7 @@ describe("commands that share an Agent's grants", () => {
   /** TEST_SCENARIO: granting a connection to an Agent that editors and a channel steer warns after the grant succeeds, and still prints the JSON result on stdout. */
   it("warns when a connection is granted to an Agent others steer", async () => {
     const agent = agentView({
-      access: { editors: ["ana@example.com"] },
+      access: SHARED_WITH_ANA,
       channels: [slack("C0456", { kind: "channel", name: "eng" })],
     });
     const setAgentConnections = vi.fn(async () => ok(undefined));
@@ -266,7 +273,7 @@ describe("commands that share an Agent's grants", () => {
 
   /** TEST_SCENARIO: binding a channel lets everyone in it use what the Agent already holds, so the warning names the Agent's whole audience, its editors and Telegram groups included; binding a 1:1 DM shares nothing and does not warn. */
   it("warns when a shared Slack channel is bound, and not for a DM", async () => {
-    const agent = agentView({ access: { editors: ["ana@example.com"] } });
+    const agent = agentView({ access: SHARED_WITH_ANA });
     const connectSlack = vi.fn(
       async ({ slackChannelId }: { slackChannelId: string }) => ({
         channels: [slack(slackChannelId)],
@@ -303,7 +310,7 @@ describe("commands that share an Agent's grants", () => {
 
   /** TEST_SCENARIO: a satellite granted to an Agent others steer lets them run its tools, so the grant warns. */
   it("warns when a satellite is granted to an Agent others steer", async () => {
-    const agent = agentView({ access: { editors: ["ana@example.com"] } });
+    const agent = agentView({ access: SHARED_WITH_ANA });
     const mutate = vi.fn(async () => undefined);
     await run(
       buildSatelliteGrantCommand(

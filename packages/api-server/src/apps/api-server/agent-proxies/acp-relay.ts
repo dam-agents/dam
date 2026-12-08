@@ -64,8 +64,8 @@ function sessionLoad(frame: unknown): string | null {
  * UNIT_BOUNDARY_DESCRIPTION: the chat relay, between the socket a client opens
  * and the runtime's own. It runs on `wake-gated-relay` for socket lifecycle,
  * wake-gating, pending buffering, and send-queue backpressure, and layers ACP
- * frame handling on top: sender stamping, saved-default filling, editor
- * mark-seen interception, and permission mirroring.
+ * frame handling on top: sender stamping, saved-default filling, keeping
+ * read state the owner's, and permission mirroring.
  */
 export function createAcpRelay(
   namespace: string,
@@ -85,7 +85,7 @@ export function createAcpRelay(
     upstreamPath: (_agentId, req, actor) => {
       const query = new URLSearchParams();
       if (isPassive(req)) query.set("passive", "1");
-      if (actor.editor) query.set("seen", "0");
+      if (!actor.marksSeen) query.set("seen", "0");
       return `/api/acp${query.size > 0 ? `?${query.toString()}` : ""}`;
     },
     ensureReady: (agentId, req) =>
@@ -109,7 +109,7 @@ export function createAcpRelay(
     onConnection: ({ client, agentId, req, actor, sendToClient }) => {
       const passive = isPassive(req);
       let identity: { owner: string; agentId: string } | null = null;
-      const email = actor.editor?.email ?? actor.email;
+      const email = actor.email;
       const person = { sub: actor.sub, ...(email !== null && { email }) };
       const mirroredRows = new Map<string, string>();
       const unsubInjects = approvals.subscribeFrameInjects(agentId, (frame) => {
@@ -168,9 +168,10 @@ export function createAcpRelay(
         });
       }
 
-      function answeredForEditor(parsed: unknown): boolean {
+      /* UNIT_BOUNDARY_DESCRIPTION: answers a mark-seen itself when the socket's views leave read state the owner's, so it never reaches the runtime. */
+      function answeredWithoutMarking(parsed: unknown): boolean {
         if (
-          !actor.editor ||
+          actor.marksSeen ||
           !isRequest(parsed) ||
           parsed.method !== "platform/markSeen"
         )
@@ -210,7 +211,7 @@ export function createAcpRelay(
         },
         onClientMessage: (data, isBinary, live, send) => {
           const parsed = tryParse(data);
-          if (answeredForEditor(parsed)) return;
+          if (answeredWithoutMarking(parsed)) return;
           if (parsed !== null) trackIfPrompt(parsed);
           if (live && !passive) stamper.bump(agentId);
 

@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-04
+Last verified: 2026-12-08
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
@@ -40,8 +40,8 @@ The page holds no credential: the host app checks the sending frame and makes ev
 - **A prompt.** A button can send a prompt into the open chat with the publishing Agent, through the normal chat path.
   Outside that chat, the page can ask for a Session of its own, one per owner and artifact, or one per named conversation.
 - **A request.** A page can share state with its Agent through the **Artifact API**, an HTTP server that the Agent runs on loopback in its own sandbox.
+  It works wherever the owner opens the page in the app.
   The `api-server` reads the Agent from the artifact, never from the caller, so a page reaches only the Agent that published it.
-  The Agent starts and keeps its server alive; the platform never supervises it.
   Every request names who is calling, owner or viewer, in headers the page cannot set.
   That identity tells the server whose data to serve and grants nothing, because every call runs under the owner's grant.
 

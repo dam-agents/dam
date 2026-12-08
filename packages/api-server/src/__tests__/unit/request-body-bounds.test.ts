@@ -19,6 +19,11 @@ import {
   MAX_USER_REQUEST_BODY_BYTES,
 } from "../../core/request-body-bounds.js";
 import { LABEL_OWNER } from "../../modules/agents/infrastructure/labels.js";
+import {
+  callerContext,
+  signedIn,
+  verified,
+} from "../helpers/caller-context.js";
 
 const servers: Server[] = [];
 const sockets: WebSocket[] = [];
@@ -44,7 +49,7 @@ async function userTrpc() {
     createTrpcHttpRoutes({
       composeApiContext: async () => {
         composed.count++;
-        return {} as ApiContext;
+        return callerContext({});
       },
     }),
   );
@@ -215,14 +220,7 @@ describe("request body bounds", () => {
       authenticate: async () => ({
         ok: true,
         principal: {
-          user: {
-            sub: "u1",
-            preferredUsername: "u1",
-            scopes: [],
-            agentIds: [],
-          },
-          azp: "ui",
-          roles: [],
+          ...verified(signedIn("u1"), "ui"),
           expiresAt: new Date(Date.now() + 60_000),
         },
       }),

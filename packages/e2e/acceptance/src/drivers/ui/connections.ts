@@ -129,6 +129,9 @@ export function uiConnections(world: World, pages: Pages): ConnectionsDriver {
     async takePlatform() {
       test.skip(true, "no UI driver for taking a connection from an agent yet");
     },
+    async switchOffAsItself() {
+      test.skip(true, "no UI driver for what an agent may do as itself yet");
+    },
     async expectPlatformHeld(person, agentName, asItself) {
       const page = await pages.of(person);
       const agent = world.agent(agentName);

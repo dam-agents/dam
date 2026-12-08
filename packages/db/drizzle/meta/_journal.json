@@ -61,15 +61,22 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1796720337174,
-      "tag": "0008_ui_events",
+      "when": 1796726502787,
+      "tag": "0008_keys_hold_permissions",
       "breakpoints": true
     },
     {
       "idx": 9,
       "version": "7",
-      "when": 1796720338638,
-      "tag": "0009_ui_events_views",
+      "when": 1796733324101,
+      "tag": "0009_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796733325723,
+      "tag": "0010_ui_events_views",
       "breakpoints": true
     }
   ]

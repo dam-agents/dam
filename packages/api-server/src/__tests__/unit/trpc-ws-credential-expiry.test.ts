@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { createTrpcWsEndpoint } from "../../apps/api-server/trpc/ws.js";
+import { signedIn, verified } from "../helpers/caller-context.js";
 
 const servers: Server[] = [];
 const sockets: WebSocket[] = [];
@@ -20,9 +21,7 @@ async function admit(expiresInMs: number) {
     authenticate: async () => ({
       ok: true,
       principal: {
-        user: { sub: "u1", preferredUsername: "u1", scopes: [], agentIds: [] },
-        azp: "ui",
-        roles: [],
+        ...verified(signedIn("u1"), "ui"),
         expiresAt: new Date(Date.now() + expiresInMs),
       },
     }),

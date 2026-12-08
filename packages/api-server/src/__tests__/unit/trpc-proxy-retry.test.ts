@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { Hono } from "hono";
 import type { ApiVariables } from "../../apps/api-server/deps.js";
 import { createAgentTrpcProxy } from "../../apps/api-server/agent-proxies/trpc-proxy.js";
+import { signedIn, signedInRequest } from "../helpers/caller-context.js";
 
 const closers: (() => Promise<void>)[] = [];
 
@@ -43,21 +44,11 @@ async function freePort(): Promise<number> {
 
 function proxyApp(port: number) {
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", async (c, next) => {
-    c.set("user", {
-      sub: "owner",
-      preferredUsername: "owner",
-      scopes: ["agents:operate"],
-      agentIds: "*",
-    });
-    await next();
-  });
+  app.use("*", signedInRequest(signedIn("owner")));
   app.all(
     "/api/agents/:id/trpc/*",
     createAgentTrpcProxy({
       namespace: "ns",
-      verifyOwner: async () => true,
-      editorRuntime: async () => false,
       ensureReady: async () => undefined,
       upstreamBase: () => `http://127.0.0.1:${port}`,
     }),

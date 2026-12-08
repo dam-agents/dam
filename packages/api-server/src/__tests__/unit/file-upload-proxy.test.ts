@@ -1,11 +1,16 @@
-// TEST_OVERVIEW: A raw file upload from the Files panel or a chat attachment reaches the Agent's runtime as the request body itself, with only its path and overwrite flag in the query. The owner and an Agent Editor allowed `files.upload` may send one; anyone else gets 404 and the runtime is not called. A file over the cap is refused before the runtime is called, and the runtime's own answer comes back as it is.
+// TEST_OVERVIEW: A raw file upload from the Files panel or a chat attachment reaches the Agent's runtime as the request body itself, with only its path and overwrite flag in the query. The owner and an Agent Editor may send one; anyone else gets 404, and the runtime is not called. A file over the cap is refused before the runtime is called, and the runtime's own answer comes back as it is.
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Hono } from "hono";
 import type { ApiVariables } from "../../apps/api-server/deps.js";
-import type { EditorRuntimeAccess } from "../../apps/api-server/agent-proxies/editor-runtime-access.js";
+import type { Authenticated } from "api-server-api";
 import { createFileUploadProxy } from "../../apps/api-server/agent-proxies/file-upload-proxy.js";
+import {
+  signedIn,
+  signedInRequest,
+  type AccessWorld,
+} from "../helpers/caller-context.js";
 
 interface Received {
   method: string;
@@ -53,24 +58,15 @@ async function runtime(status = 200): Promise<{
 
 function proxyApp(
   port: number,
-  opts: { owner?: boolean; editorRuntime?: EditorRuntimeAccess } = {},
+  caller: Authenticated = signedIn("someone"),
+  world: AccessWorld = {},
 ) {
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", async (c, next) => {
-    c.set("user", {
-      sub: "someone",
-      preferredUsername: "someone",
-      scopes: ["agents:operate"],
-      agentIds: "*",
-    });
-    await next();
-  });
+  app.use("*", signedInRequest(caller, world));
   app.put(
     "/api/agents/:id/files/upload",
     createFileUploadProxy({
       namespace: "ns",
-      verifyOwner: async () => opts.owner ?? true,
-      editorRuntime: opts.editorRuntime ?? (async () => false),
       ensureReady: async () => undefined,
       maxBytes: 16,
       upstreamBase: () => `http://127.0.0.1:${port}`,
@@ -174,11 +170,11 @@ describe("raw file upload proxy", () => {
     expect(rt.received).toEqual([]);
   });
 
-  // TEST_SCENARIO: a caller who is not the owner and whom the editor rules do not allow `files.upload` gets 404, as for any agent they cannot see, and the runtime is not called.
+  // TEST_SCENARIO: a caller who holds no role on the Agent gets 404, as for any agent they cannot see, and the runtime is not called.
   it("hides the agent from a caller who may not upload", async () => {
     const rt = await runtime();
     const res = await put(
-      proxyApp(rt.port, { owner: false }),
+      proxyApp(rt.port, signedIn("someone"), { ownerOf: () => "owner" }),
       "path=a.txt",
       new Uint8Array(1),
     );
@@ -186,23 +182,19 @@ describe("raw file upload proxy", () => {
     expect(rt.received).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Agent Editor is checked against the same runtime procedure the tRPC upload uses, as a mutation, so the same permission admits both.
-  it("admits an editor whom the rules allow files.upload", async () => {
+  // TEST_SCENARIO: an Agent Editor works in the Agent's sessions, which a file upload needs as the tRPC upload does, so their upload reaches the runtime.
+  it("lets an Agent Editor upload", async () => {
     const rt = await runtime();
-    const calls: { paths: readonly string[]; mutation: boolean }[] = [];
     const res = await put(
-      proxyApp(rt.port, {
-        owner: false,
-        editorRuntime: async (_agentId, _user, call) => {
-          calls.push(call);
-          return true;
-        },
+      proxyApp(rt.port, signedIn("someone", { email: "someone@example.com" }), {
+        ownerOf: () => "owner",
+        editors: { a1: ["someone@example.com"] },
       }),
       "path=a.txt",
       new Uint8Array(1),
     );
     expect(res.status).toBe(200);
-    expect(calls).toEqual([{ paths: ["files.upload"], mutation: true }]);
+    expect(rt.received).toHaveLength(1);
   });
 
   // TEST_SCENARIO: the runtime's refusal — here a file already at the path — reaches the browser with its status and message, so the Files panel can ask to overwrite.

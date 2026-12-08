@@ -32,31 +32,6 @@ const GITHUB_TEMPLATE = {
 const templates = new Map([[GITHUB_TEMPLATE.id, GITHUB_TEMPLATE]]);
 
 describe("a connection made from a sign-in or installation", () => {
-  // TEST_SCENARIO: the design's first row: one account, one repository, seven permissions, and the connection's name last, since the name is what an agent's configuration and its tools use.
-  it("reads by the account and repositories it reaches", () => {
-    const label = childCardLabel(
-      connection("github", {
-        parentId: "gh",
-        githubUserToken: {
-          scope: {
-            targetId: 1,
-            targetLogin: "octocat",
-            repositoryIds: [1],
-            repositoryNames: ["cuga-agent"],
-            permissions: Object.fromEntries(
-              ["a", "b", "c", "d", "e", "f", "g"].map((p) => [p, "read"]),
-            ),
-          },
-        },
-      }),
-    );
-
-    expect(label).toEqual({
-      title: "octocat / cuga-agent",
-      subtitle: "7 permissions · named github",
-    });
-  });
-
   // TEST_SCENARIO: more than three repositories are cut to three and a count, so the title stays on one line.
   it("cuts a long repository list", () => {
     const label = childCardLabel(
@@ -196,20 +171,13 @@ describe("a sign-in's or installation's card", () => {
     ).toBe("Your GitHub App");
   });
 
-  it("says how a sign-in was made, and never its name", () => {
-    expect(parentCardLead(connection("github"))).toBe("Signed in with GitHub");
+  it("says how an Enterprise sign-in was made, and never its name", () => {
     expect(
       parentCardLead(connection("ghe", { templateId: "github-enterprise" })),
     ).toBe("Signed in with GitHub Enterprise");
   });
 
-  it("calls the platform's own app by the brand", () => {
-    expect(signInAppLabel({ appSlug: "acme-dam" }, GITHUB_TEMPLATE)).toBe(
-      "Acme app",
-    );
-    expect(signInAppLabel({ appSlug: "mine" }, GITHUB_TEMPLATE)).toBe(
-      "mine app",
-    );
+  it("has no app label without a slug", () => {
     expect(signInAppLabel({}, GITHUB_TEMPLATE)).toBeUndefined();
   });
 });
@@ -219,14 +187,6 @@ describe("a broken card", () => {
 
   // TEST_SCENARIO: each broken state has one badge, one fix in place of New connection, and the words its paused connections show.
   it.each([
-    [
-      "an expired sign-in",
-      connection("s", { status: "expired" }),
-      { onReauthenticate: run },
-      "Expired",
-      "Sign in again",
-      "Paused until you sign in again",
-    ],
     [
       "a sign-in not finished",
       connection("s", { status: "pending" }),

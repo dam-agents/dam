@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: the Processes panel shows a container row by what it is: its engine and kind in the caption, its short id as the title in place of the shim command line, and below the user's own detached work in its group. A finished container row has the same title.
-import type { FinishedRow, ProcessRow } from "agent-runtime-api";
+import type { ProcessRow } from "agent-runtime-api";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -66,19 +66,12 @@ describe("container row copy", () => {
 
 describe("finished container row copy", () => {
   test("titles a finished container by its short id", () => {
-    const finished: FinishedRow = {
-      key: "shim",
-      kind: "detached",
-      command: "command of shim",
-      startedAt: "2026-10-13T10:00:00Z",
-      finishedAt: "2026-10-13T11:00:00Z",
-      endedBy: "exit",
-      outputPath: null,
-      keptAwake: false,
-      keepSource: "default",
-      container: { role: "container", engine: "k3s", id: "9e8d7c6b5a4f" },
-    };
-    expect(processTitle(finished)).toBe("9e8d7c6b5a4f");
+    expect(
+      processTitle({
+        command: "command of shim",
+        container: { role: "container", engine: "k3s", id: "9e8d7c6b5a4f" },
+      }),
+    ).toBe("9e8d7c6b5a4f");
   });
 });
 

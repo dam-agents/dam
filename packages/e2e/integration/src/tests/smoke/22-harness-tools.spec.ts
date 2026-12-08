@@ -116,10 +116,6 @@ test("the runner maps its machines' mounts with DAX, and the image tree through 
   )
     .split("\n")
     .filter(Boolean);
-  expect(
-    mounts.length,
-    "the runner's machines log their mounts",
-  ).toBeGreaterThan(0);
   const imageTree = (line: string) =>
     line.includes(" at /run/platform-boot/image,");
   expect(

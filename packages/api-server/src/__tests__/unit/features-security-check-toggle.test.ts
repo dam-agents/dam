@@ -1,7 +1,7 @@
 // TEST_OVERVIEW: the `security-check` switch gives and takes away the weekly check, since a flag change makes no new request context. Turning it on asks for the check and turning it off asks to remove it. A step that failed puts the switch back where it was and its error reaches the person, so the switch never promises a check nothing made.
-import type { ApiContext } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { describe, expect, it, vi } from "vitest";
+import { callerContext, signedIn } from "../helpers/caller-context.js";
 
 function setup(opts: { enableFails?: boolean; disableFails?: boolean } = {}) {
   const stored: Record<string, boolean> = {};
@@ -15,12 +15,14 @@ function setup(opts: { enableFails?: boolean; disableFails?: boolean } = {}) {
   const disable = vi.fn(async () => {
     if (opts.disableFails === true) throw new Error("the schedule stayed");
   });
-  const ctx = {
-    features: { flags: async () => ({ ...stored }), setFlag },
-    securityChecks: { enable, disable },
-    terms: { isAccepted: async () => true },
-    user: { sub: "user-1", preferredUsername: "u", scopes: [], agentIds: "*" },
-  } as unknown as ApiContext;
+  const ctx = callerContext(
+    {
+      features: { flags: async () => ({ ...stored }), setFlag },
+      securityChecks: { enable, disable },
+      terms: { isAccepted: async () => true },
+    },
+    signedIn("user-1"),
+  );
   return {
     caller: appRouter.createCaller(ctx),
     setFlag,

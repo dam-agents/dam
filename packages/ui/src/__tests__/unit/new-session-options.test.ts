@@ -1,5 +1,5 @@
-// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the Agent Permission it needs, so an Agent Editor of a Shared Agent is offered no terminal, local editor or messenger.
-import { AGENT_PERMISSIONS, type AgentPermission } from "api-server-api";
+// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the permission it needs, so an Agent Editor of a Shared Agent is offered no terminal, local editor or messenger.
+import { type Permission, ROLES } from "api-server-api";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -25,9 +25,9 @@ vi.mock("../../modules/sessions/components/terminal-harness-menu.js", () => ({
   TerminalHarnessMenu: ({ children }: { children: ReactElement }) => children,
 }));
 
-const OWNER = { role: "owner", editors: [], permissions: AGENT_PERMISSIONS };
-const EDITOR_PERMISSIONS: AgentPermission[] = AGENT_PERMISSIONS.filter(
-  (p) => p !== "terminal" && p !== "channels",
+const OWNER = { role: "owner", editors: [], permissions: [...ROLES.owner] };
+const EDITOR_PERMISSIONS: Permission[] = ROLES.owner.filter(
+  (p) => p !== "terminal:manage" && p !== "channels:manage",
 );
 const EDITOR = {
   role: "editor",
@@ -63,7 +63,7 @@ it("offers an editor no launcher cards", () => {
 it("keeps the terminal cards without the channels permission", () => {
   const html = render({
     ...OWNER,
-    permissions: AGENT_PERMISSIONS.filter((p) => p !== "channels"),
+    permissions: ROLES.owner.filter((p) => p !== "channels:manage"),
   });
   expect(html).toContain("Web terminal");
   expect(html).toContain("VS Code and Zed");

@@ -127,7 +127,7 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
     if (!roles.includes(deps.installerRole)) {
       securityLog("warn", "slack.install.denied", {
         category: "privileged",
-        actor: c.get("user")?.sub ?? null,
+        actor: c.get("caller")?.principal.id ?? null,
         actorKind: "user",
         surface: "slack",
         decision: "deny",
@@ -148,7 +148,7 @@ export function createSlackInstallRoutes(deps: SlackInstallRoutesDeps) {
     const state = crypto.randomUUID();
     await deps.pendingInstalls.set(state, {
       createdAt: Date.now(),
-      startedBy: c.get("user")?.sub ?? "",
+      startedBy: c.get("caller")?.principal.id ?? "",
     });
     const authorize = new URL("https://slack.com/oauth/v2/authorize");
     authorize.searchParams.set("client_id", deps.oauth.clientId);

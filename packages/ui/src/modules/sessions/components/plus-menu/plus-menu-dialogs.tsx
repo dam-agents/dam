@@ -91,7 +91,7 @@ function SkillsModalDialog({
   onClose: () => void;
 }) {
   const agent = useAgent(agentId);
-  const readOnly = !agent || !holds(agent.access, "skills");
+  const readOnly = !agent || !holds(agent.access, "skills:manage");
   const surface = useSkillsSurface(agentId, { readOnly, isError: false });
   const derived = useSkillsDerivations(surface, { readOnly, query: "" });
   const { deleteStandaloneWithConfirm } = useSkillsConfirms(surface, derived);
