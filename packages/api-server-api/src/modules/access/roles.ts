@@ -17,12 +17,47 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * host, a secret, a Connection, a machine, money, a person who can make it
  * act, a looser rule, or speaking as the owner. Each `manage` in them changes
  * the Agent's own work only.
+ *
+ * `editor` works with the Agent as its owner does: it reads everything an
+ * Agent may read of itself, talks to it, changes its files, starts and stops
+ * it, answers and stops its sub-agents, and manages its work. It includes
+ * nothing that changes what the Agent holds or who reaches it, which stays
+ * with the owner: its name, Connections, network rules and approvals,
+ * channels, editors, Environment members, settings, environment variables,
+ * terminal, spend limits and published skills. An editor who talks to the
+ * Agent makes it act with what the owner gave it, so naming an editor
+ * trusts them with that.
  */
 export type Role = "owner" | "editor" | "agent" | "parentAgent" | "admin";
 
 export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   owner: ALL_PERMISSIONS.filter((p) => p !== "install:manage"),
-  editor: ["agents:read", "editorship:manage", "schedules:manage"],
+  editor: [
+    "agents:read",
+    "artifacts:manage",
+    "backgroundWork:read",
+    "caseStudies:read",
+    "chatForms:manage",
+    "connections:read",
+    "editorship:manage",
+    "egressRules:read",
+    "environments:manage",
+    "files:manage",
+    "harnessConfig:read",
+    "invocations:manage",
+    "knowledge:read",
+    "lifecycle:manage",
+    "metrics:read",
+    "platform:read",
+    "profiles:read",
+    "satellites:read",
+    "schedules:manage",
+    "sessions:manage",
+    "skills:manage",
+    "spend:read",
+    "telegramChats:read",
+    "telemetry:read",
+  ],
   agent: [
     "agents:read",
     "artifacts:manage",
@@ -69,7 +104,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   admin: ["install:manage"],
 };
 
-/* UNIT_BOUNDARY_DESCRIPTION: what the key the platform issues to every Agent allows: on itself, reading it and managing its schedules; nothing on its sub-agents. An Agent Editor holds the same on a Shared Agent, and may leave it, so a person the owner lets help never holds less than the Agent does. */
+/* UNIT_BOUNDARY_DESCRIPTION: what the key the platform issues to every Agent allows: on itself, reading it and managing its schedules; nothing on its sub-agents. An Agent Editor holds all of it and more on a Shared Agent, so a person the owner lets help never holds less than the Agent does. */
 export const PLATFORM_AGENT_KEY_SCOPES = {
   itself: ["agents:read", "schedules:manage"],
   subAgents: [],

@@ -224,14 +224,14 @@ describe("the access decision", () => {
     expect(
       authorize(
         signedIn(user("ben", { email: "ben@example.test" })),
-        "lifecycle:manage",
+        "terminal:manage",
         builder,
       ),
     ).toEqual({
       allowed: false,
       denial: {
         principal: user("ben", { email: "ben@example.test" }),
-        permission: "lifecycle:manage",
+        permission: "terminal:manage",
         resource: { kind: "agent", id: "builder" },
         reason: "roleLacks",
       },
@@ -247,14 +247,46 @@ describe("the access decision", () => {
 });
 
 describe("the roles", () => {
-  // TEST_SCENARIO: the owner includes everything an editor does, and an editor everything the key the platform issues to an Agent allows on itself; that key allows nothing on sub-agents, and stays within the roles of an Agent.
-  it("hold the ladder owner, editor, platform-issued Agent key", () => {
-    for (const p of ROLES.editor) expect(grants(ROLES.owner, p)).toBe(true);
-    for (const p of PLATFORM_AGENT_KEY_SCOPES.itself) {
-      expect(grants(ROLES.editor, p)).toBe(true);
-      expect(grants(ROLES.agent, p)).toBe(true);
-    }
+  // TEST_SCENARIO: the owner includes everything an editor does, an editor everything an Agent may ever do on itself, and that everything the key the platform issues to an Agent allows; that key allows nothing on sub-agents.
+  it("hold the ladder owner, editor, Agent, platform-issued Agent key", () => {
+    for (const p of ROLES.editor) expect(grants(ROLES.owner, p), p).toBe(true);
+    for (const p of ROLES.agent) expect(grants(ROLES.editor, p), p).toBe(true);
+    for (const p of PLATFORM_AGENT_KEY_SCOPES.itself)
+      expect(grants(ROLES.agent, p), p).toBe(true);
     expect(PLATFORM_AGENT_KEY_SCOPES.subAgents).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the changes an editor may make are exactly working with the Agent: talking to it, its files, starting and stopping it, answering and stopping its sub-agents, its work, and leaving it. Everything that changes what the Agent holds or who reaches it is the owner's: a new one fails here until a person has decided it is not.
+  it("let an editor change only the closed list of working with the Agent", () => {
+    expect(ROLES.editor.filter((p) => p.endsWith(":manage"))).toEqual([
+      "artifacts:manage",
+      "chatForms:manage",
+      "editorship:manage",
+      "environments:manage",
+      "files:manage",
+      "invocations:manage",
+      "lifecycle:manage",
+      "schedules:manage",
+      "sessions:manage",
+      "skills:manage",
+    ]);
+    for (const p of [
+      "agents:manage",
+      "approvals:manage",
+      "channels:manage",
+      "connections:manage",
+      "credentialInjection:manage",
+      "editors:manage",
+      "egressRules:manage",
+      "environmentMembers:manage",
+      "envVars:manage",
+      "grantScopes:manage",
+      "harnessConfig:manage",
+      "skillPublish:manage",
+      "spendLimits:manage",
+      "terminal:manage",
+    ] as const)
+      expect(grants(ROLES.editor, p), p).toBe(false);
   });
 
   // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its artifacts, Environments, schedules and skills, and its sub-agents' schedules. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.

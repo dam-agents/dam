@@ -28,6 +28,7 @@
   "artifacts:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
@@ -35,6 +36,7 @@
   "artifacts:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -47,6 +49,7 @@
   "backgroundWork:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -61,6 +64,7 @@
   "caseStudies:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -87,12 +91,14 @@
   "chatForms:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
   "chatForms:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -107,6 +113,7 @@
   "connections:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -154,6 +161,7 @@
   "egressRules:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -174,6 +182,7 @@
   "environments:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
@@ -181,6 +190,7 @@
   "environments:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -201,6 +211,7 @@
   "files:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -223,6 +234,7 @@
   "harnessConfig:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -234,12 +246,14 @@
   "invocations:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
   "invocations:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -268,6 +282,7 @@
   "knowledge:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -276,12 +291,14 @@
   "lifecycle:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
   "metrics:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -290,6 +307,7 @@
   "platform:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
@@ -313,6 +331,7 @@
   "profiles:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -333,6 +352,7 @@
   "satellites:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -367,12 +387,14 @@
   "sessions:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
   "sessions:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -387,6 +409,7 @@
   "skills:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
@@ -394,6 +417,7 @@
   "skills:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -402,6 +426,7 @@
   "spend:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -416,6 +441,7 @@
   "telegramChats:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
@@ -424,6 +450,7 @@
   "telemetry:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
     "the Agent's key with all its roles allow, on itself",
     "the Agent's key with all its roles allow, on its sub-agent",
     "Ada, signed in, on her account",
