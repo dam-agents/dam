@@ -86,10 +86,12 @@ import {
   TrySomethingNew,
 } from "../../assistants/components/assistant-greeting.js";
 import { AssistantUnlockCelebration } from "../../assistants/components/assistant-unlock-celebration.js";
+import { AssistantWelcome } from "../../assistants/components/assistant-welcome.js";
 import {
   useAssistantChat,
   useAssistantGreeting,
 } from "../../assistants/hooks/use-assistant-greeting.js";
+import { useAssistantWelcome } from "../../assistants/hooks/use-assistant-welcome.js";
 import { ideasNotStarted } from "../../assistants/lib/greeting.js";
 import { DockedBrowserPanel } from "../../browser/components/docked-browser-panel.js";
 import { useOpenBrowser } from "../../browser/hooks/use-auto-open-browser.js";
@@ -146,7 +148,6 @@ import {
   ContinuedFromPrelude,
   ContinuedFromUnavailable,
 } from "../components/continued-from-prelude.js";
-import { CurveBenderAlert } from "../components/curve-bender-alert.js";
 import { ModelIndicator } from "../components/model-indicator.js";
 import { NewSessionOptions } from "../components/new-session-launcher.js";
 import { PermissionStatusLine } from "../components/permission-prompt.js";
@@ -171,7 +172,6 @@ import {
   type ChatSectionId,
   useChatSections,
 } from "../hooks/use-chat-sections.js";
-import { useCurveBender } from "../hooks/use-curve-bender.js";
 import { useDeleteUndelivered } from "../hooks/use-delete-undelivered.js";
 import { useNewSessionChoice } from "../hooks/use-new-session-choice.js";
 import { useOpenInitializationSession } from "../hooks/use-open-initialization-session.js";
@@ -192,7 +192,7 @@ import {
 import { rememberedDock } from "../lib/agent-panels.js";
 import { classicDockToggle } from "../lib/classic-chat-layout.js";
 import { composerBlock } from "../lib/composer-block.js";
-import { curveBenderNotice, sharedCurveBender } from "../lib/curve-bender.js";
+import { sharedCurveBender } from "../lib/curve-bender.js";
 import { defaultKindOf } from "../lib/default-kind.js";
 import { dockKey, maximizableView } from "../lib/dock.js";
 import { draftKey } from "../lib/draft-key.js";
@@ -378,7 +378,6 @@ export function ChatView() {
     choice,
     newSessionAgent,
     pair,
-    pairSettled,
     pairHarness,
     noProviders,
     noGrantedProvider,
@@ -395,25 +394,12 @@ export function ChatView() {
   const shared = sharedCurveBender(providers.owned);
   const routed =
     choice.kind === "picker" ? choice.routed : harnessStatus?.modelRouter;
-  const notice = curveBenderNotice({ sessionId, shared, pair, pairSettled });
   const sendHarness =
     (sessionId ? currentSession?.harness : pairHarness) ?? agentView?.harness;
   const sendCatalog = useHarnessCatalogModels(
     selectedAgent,
     routed ? (sendHarness ?? null) : null,
   );
-  const curveBender = useCurveBender({
-    agentId: selectedAgent,
-    routed,
-    session:
-      sessionId && currentSession
-        ? {
-            harness: currentSession.harness ?? null,
-            model: currentSession.model ?? null,
-          }
-        : null,
-    onChooseSessionModel: chooseSessionModel,
-  });
   const setNextSessionPair = useStore((s) => s.setNextSessionPair);
   const setDraft = useStore((s) => s.setDraft);
   const { data: profiles = [] } = useProfiles(selectedAgent);
@@ -436,8 +422,9 @@ export function ChatView() {
   const [providersModal, setProvidersModal] = useState<boolean | null>(null);
   const { openSettings } = useAgentSettingsModal(agentView);
   const dialog = useStore((s) => s.dialog);
-  /* UNIT_BOUNDARY_DESCRIPTION: the prompt for a provider covers the chat, whether it opened by itself — the agent holds none — or the composer asked for it, and the unlock celebration waits behind it. */
-  const providerPromptOpen = providersModal ?? noProviders;
+  const welcome = useAssistantWelcome(selectedAgent);
+  /* UNIT_BOUNDARY_DESCRIPTION: the prompt for a provider covers the chat, whether it opened by itself — the agent holds none — or the composer asked for it, and the unlock celebration waits behind it. The welcome comes first: the prompt waits until it closes. */
+  const providerPromptOpen = !welcome.open && (providersModal ?? noProviders);
 
   const view = useStore((s) => s.view);
   const continuesInvocation = useStore((s) =>
@@ -710,17 +697,9 @@ export function ChatView() {
   );
 
   const [pairPickerOpen, setPairPickerOpen] = useState(false);
-  /* UNIT_BOUNDARY_DESCRIPTION: the CurveBender notice asks which provider to use, so the panel it opens lands on that row rather than on the harness. */
-  const [pairPickerFocus, setPairPickerFocus] = useState<"provider" | null>(
-    null,
-  );
-  const setPickerOpen = (open: boolean) => {
-    setPairPickerOpen(open);
-    if (!open) setPairPickerFocus(null);
-  };
   useEffect(() => {
     if (!sessionId) return;
-    setPickerOpen(false);
+    setPairPickerOpen(false);
   }, [sessionId]);
   const handleNewSession = useCallback(
     (pickPair = false) => {
@@ -1218,19 +1197,13 @@ export function ChatView() {
           <div className="pb-4">
             {assistantChat && (
               <AssistantUnlockCelebration
-                covered={providerPromptOpen || dialog !== null}
+                covered={
+                  providerPromptOpen || dialog?.open === true || welcome.open
+                }
               />
             )}
             <KitUpdateBar agentId={selectedAgent} />
             <HomeVolumeBar agentId={selectedAgent} />
-            <CurveBenderAlert
-              variant={notice}
-              onTry={curveBender.tryIt}
-              onPickProvider={() => {
-                setPairPickerFocus("provider");
-                setPairPickerOpen(true);
-              }}
-            />
             {assistantChat &&
               selectedAgent &&
               !(emptyChat && greeting.kind !== "none") && (
@@ -1293,8 +1266,7 @@ export function ChatView() {
                         defaultHarness={choice.defaultHarness}
                         routed={choice.routed}
                         open={pairPickerOpen}
-                        initialFocus={pairPickerFocus ?? undefined}
-                        onOpenChange={setPickerOpen}
+                        onOpenChange={setPairPickerOpen}
                         onConnectProviders={() => setProvidersModal(true)}
                         onManageProviders={() => openSettings("providers")}
                       />
@@ -1304,7 +1276,7 @@ export function ChatView() {
                         agentHarness={agentView?.harness}
                         pending
                         open={pairPickerOpen}
-                        onOpenChange={setPickerOpen}
+                        onOpenChange={setPairPickerOpen}
                         onConnectProviders={() => setProvidersModal(true)}
                       />
                     )}
@@ -1414,6 +1386,9 @@ export function ChatView() {
   return (
     <div className="flex flex-col h-full bg-background relative overflow-hidden">
       {}
+      {welcome.open && selectedAgent && (
+        <AssistantWelcome agentId={selectedAgent} />
+      )}
       {providerPromptOpen && (
         <ProviderSettingsModal
           agentId={newSessionAgent}
