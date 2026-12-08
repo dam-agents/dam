@@ -160,34 +160,34 @@ url = "https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s"
 url_api = "https://api.github.com/repos/k3s-io/k3s/releases/assets/706478955"
 
 [[tools.kubectl]]
-version = "1.37.2"
+version = "1.37.3"
 backend = "aqua:kubernetes/kubernetes/kubectl"
 specifiers = ["latest"]
 
 [tools.kubectl."platforms.linux-arm64"]
-checksum = "sha256:fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509"
-url = "https://dl.k8s.io/v1.37.2/bin/linux/arm64/kubectl"
+checksum = "sha256:da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f"
+url = "https://dl.k8s.io/v1.37.3/bin/linux/arm64/kubectl"
 
 [tools.kubectl."platforms.linux-x64"]
-checksum = "sha256:c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4"
-url = "https://dl.k8s.io/v1.37.2/bin/linux/amd64/kubectl"
+checksum = "sha256:9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c"
+url = "https://dl.k8s.io/v1.37.3/bin/linux/amd64/kubectl"
 
 [[tools.node]]
-version = "26.13.1"
+version = "26.14.0"
 backend = "core:node"
 specifiers = ["26"]
 
 [tools.node."platforms.linux-arm64"]
-checksum = "sha256:80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d"
-url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-arm64.tar.gz"
+checksum = "sha256:206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7"
+url = "https://nodejs.org/dist/v26.14.0/node-v26.14.0-linux-arm64.tar.gz"
 
 [tools.node."platforms.linux-x64"]
-checksum = "sha256:518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778"
-url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.gz"
+checksum = "sha256:a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c"
+url = "https://nodejs.org/dist/v26.14.0/node-v26.14.0-linux-x64.tar.gz"
 
 [[tools."npm:@agentclientprotocol/claude-agent-acp"]]
 version = "0.112.0"
-aube = { path = ".mise/locks/npm-agentclientprotocol-claude-agent-acp/0.112.0", digest = "sha256:1ea6ed9b8b19aaa13f9ed8082f3836e0f744463e37f75d9cf8131c294cc053b1" }
+aube = { path = ".mise/locks/npm-agentclientprotocol-claude-agent-acp/0.112.0", digest = "sha256:61c81b67fe33c5fcfd84be1bc58acbe96a50d42a4d92cded35b70287231132c1" }
 backend = "npm:@agentclientprotocol/claude-agent-acp"
 specifiers = ["0.112.0"]
 
@@ -198,10 +198,10 @@ backend = "npm:@agentclientprotocol/codex-acp"
 specifiers = ["2.1.1"]
 
 [[tools."npm:@earendil-works/pi-coding-agent"]]
-version = "1.6.0"
-aube = { path = ".mise/locks/npm-earendil-works-pi-coding-agent/1.6.0", digest = "sha256:c355287362f3a60df839dc729b542626b0f10c6a281893d5468c9810c43aaaad" }
+version = "1.8.0"
+aube = { path = ".mise/locks/npm-earendil-works-pi-coding-agent/1.8.0", digest = "sha256:acc57d46262d5a66044dd82a08b3e789a75da15dfa0af498b913dcbbd31f3498" }
 backend = "npm:@earendil-works/pi-coding-agent"
-specifiers = ["1.6.0"]
+specifiers = ["1.8.0"]
 
 [[tools."npm:@github/copilot"]]
 version = "1.0.115"
@@ -232,7 +232,7 @@ specifiers = ["0.44.0"]
 
 [[tools."npm:pi-acp"]]
 version = "0.0.35"
-aube = { path = ".mise/locks/npm-pi-acp/0.0.35", digest = "sha256:6d354c49adf7dd7326ec01385b5a977f7a7d4a9971f0e3202fdec1928dd9f526" }
+aube = { path = ".mise/locks/npm-pi-acp/0.0.35", digest = "sha256:753a3c6a5daaefdd5aa40677ae53165070278e71277ce459abe91233aa79a5d8" }
 backend = "npm:pi-acp"
 specifiers = ["0.0.35"]
 
@@ -246,15 +246,6 @@ specifiers = ["1.65.1"]
 version = "v0.5.0"
 backend = "pipx:AI-native-Systems-Research/agentic-strategy-evolution"
 specifiers = ["v0.5.0"]
-
-[[tools."pipx:hermes-agent"]]
-version = "0.19.0"
-backend = "pipx:hermes-agent"
-specifiers = ["0.19.0"]
-uv = { path = ".mise/locks/pipx-hermes-agent/0.19.0~857ab2fa", digest = "sha256:8c7d9fec4d94c4eab28869954044fff88f09a79e9ac362cf232f5a73dc74e9ce" }
-
-[tools."pipx:hermes-agent".options]
-extras = "acp,mcp"
 
 [[tools."pipx:openevolve"]]
 version = "0.4.1"
