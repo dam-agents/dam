@@ -5,14 +5,14 @@ The facts below carry their code references in the review notes of the sessions 
 
 ## Who holds a conversation
 
-| Copy | Lives in | Written by | Dropped when |
-|---|---|---|---|
-| Harness history | the agent's home | the harness | never; it is the authority |
-| Session Transcript | runtime memory, one per harness lease | whatever frame arrives first | idle reap 3 s after the last viewer leaves, lease teardown, a move to another lease, reset |
-| Replay Log | the agent's home, one store shared by every lease | each lease's transcript, through a write queue and a merger | failed write, rewind, Reload history, format change |
-| Prompt queue | runtime memory, one per lease | the prompt scheduler | turn start, a move, teardown, crash |
-| Session cache | browser tab memory | the chat, after 1 s of quiet | tab reload, 20 MB cap |
-| Message list on screen | the browser | six writers: cache, preview, load, pages, live updates, sends | every switch, reconnect and failed load |
+| Copy                   | Lives in                                          | Written by                                                    | Dropped when                                                                               |
+| ---------------------- | ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Harness history        | the agent's home                                  | the harness                                                   | never; it is the authority                                                                 |
+| Session Transcript     | runtime memory, one per harness lease             | whatever frame arrives first                                  | idle reap 3 s after the last viewer leaves, lease teardown, a move to another lease, reset |
+| Replay Log             | the agent's home, one store shared by every lease | each lease's transcript, through a write queue and a merger   | failed write, rewind, Reload history, format change                                        |
+| Prompt queue           | runtime memory, one per lease                     | the prompt scheduler                                          | turn start, a move, teardown, crash                                                        |
+| Session cache          | browser tab memory                                | the chat, after 1 s of quiet                                  | tab reload, 20 MB cap                                                                      |
+| Message list on screen | the browser                                       | six writers: cache, preview, load, pages, live updates, sends | every switch, reconnect and failed load                                                    |
 
 ## Runtime: one session's state is about twenty structures in three places
 
@@ -50,9 +50,9 @@ Contradictory combinations are reachable:
 
 ## What this explains
 
-| Seen | Cause |
-|---|---|
-| Hours missing from a long Session | another lease closed the shared file |
-| Half an hour missing | a move to another lease closed the file the new lease wrote |
-| Only "hey" after a held send | a prompt after an idle close reached the harness with no refill; on main the file restarts with only the new turn |
-| A prompt vanishes after a switch and back | queued prompts are not history, the cache leaves them out, and the open resets the queue |
+| Seen                                      | Cause                                                                                                             |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Hours missing from a long Session         | another lease closed the shared file                                                                              |
+| Half an hour missing                      | a move to another lease closed the file the new lease wrote                                                       |
+| Only "hey" after a held send              | a prompt after an idle close reached the harness with no refill; on main the file restarts with only the new turn |
+| A prompt vanishes after a switch and back | queued prompts are not history, the cache leaves them out, and the open resets the queue                          |
