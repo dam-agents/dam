@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  companyRulesForAgentInputSchema,
+  companyRulesForAgentSchema,
   COMPANY_RULE_MAX_CHARS,
   COMPANY_RULE_MAX_ITEMS,
   COMPANY_RULES_MAX,
@@ -60,3 +62,9 @@ export const agentPolicySaveInputSchema = z.object({
       `the policy is at most ${AGENT_POLICY_MAX_CHARS} characters`,
     ),
 });
+
+export const agentPolicyForConnectionInputSchema =
+  companyRulesForAgentInputSchema;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rules of an Agent's own policy that decide its calls on one of its MCP Connections, read-only, in the shape of the company rules an Agent's tool access shows: the policy version they come from, the rules of every call of the Agent, and the rules of a tool (operation null) or of one operation of it on the Connection's MCP server, each with its kind. Empty for an Agent with Sentry off, which its policy does not decide. */
+export const agentPolicyForConnectionSchema = companyRulesForAgentSchema;

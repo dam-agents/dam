@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { appRouter } from "api-server-api/router";
 
-// TEST_OVERVIEW: an Agent's policy rules are read-only in the product: the only way to change them is to edit the policy's text, which Sentry splits again. Nothing structural stops other code from writing `agent_policy_rules`, so this guard does: only the agent policy's repository names the table, only the rules writer replaces them, and only the in-cluster Sentry API, behind the install's service token, calls that writer. The app's API offers the policy's text alone: a read of an Agent's policy and a save of its text, and no procedure of a single rule.
+// TEST_OVERVIEW: an Agent's policy rules are read-only in the product: the only way to change them is to edit the policy's text, which Sentry splits again. Nothing structural stops other code from writing `agent_policy_rules`, so this guard does: only the agent policy's repository names the table, only the rules writer replaces them, and only the in-cluster Sentry API, behind the install's service token, calls that writer. The app's API offers the policy's text alone: a read of an Agent's policy and a save of its text, a read of the rules that cover the Agent on a Connection for its tool access, and no procedure of a single rule.
 
 const SOURCE_ROOT = new URL("../../", import.meta.url).pathname;
 
@@ -45,7 +45,7 @@ describe("who writes an Agent's policy rules", () => {
     );
   });
 
-  // TEST_SCENARIO: the app's API has a read of an Agent's policy, and the owner's save of its text, which takes the Agent and the text alone, so no procedure creates, edits or deletes a single rule.
+  // TEST_SCENARIO: the app's API has a read of an Agent's policy and of the rules that cover it on a Connection, and the owner's save of its text, which takes the Agent and the text alone, so no procedure creates, edits or deletes a single rule.
   it("offers no procedure of a single rule", () => {
     const procedures = Object.entries(
       appRouter._def.procedures as unknown as Record<
@@ -54,6 +54,7 @@ describe("who writes an Agent's policy rules", () => {
       >,
     ).filter(([name]) => /agentpolic/iu.test(name));
     expect(procedures.map(([name, p]) => [name, p._def.type]).sort()).toEqual([
+      ["agentPolicy.forConnection", "query"],
       ["agentPolicy.get", "query"],
       ["agentPolicy.save", "mutation"],
     ]);

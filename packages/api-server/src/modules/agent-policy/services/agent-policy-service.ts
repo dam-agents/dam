@@ -39,9 +39,11 @@ export async function agentPolicyOf(
 // UNIT_BOUNDARY_DESCRIPTION: a person's read and save of an Agent's policy; the router decides who may call each, so only the Agent's owner saves. A save logs who saved which version of which Agent's policy and how long the text is, never the text; Sentry picks the new version up and splits it, with no Agent or gateway restart.
 export function createAgentPolicyForUser(deps: {
   repo: AgentPolicyRepository;
+  forConnection: AgentPolicyService["forConnection"];
 }): AgentPolicyForUser {
   return (user) => ({
     get: ({ agentId }) => agentPolicyOf(deps.repo, agentId),
+    forConnection: deps.forConnection,
     async save({ agentId, text }) {
       const saved = await deps.repo.save(agentId, text, user);
       securityLog("info", "agent_policy.saved", {
@@ -57,6 +59,44 @@ export function createAgentPolicyForUser(deps: {
       return agentPolicyOf(deps.repo, agentId);
     },
   });
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the rules of an Agent's policy that decide its calls on one of its MCP Connections, as its tool access shows them, read-only, in the company rules' shape. An Agent with Sentry off, or a Connection that is not one of its MCP Connections, gets none. A rule that names no operation covers every call of the Agent; one that names a tool or an operation of it on the Connection's MCP server shows under that tool or operation.
+export function createAgentPolicyRulesReader(deps: {
+  repo: AgentPolicyRepository;
+  sentryOn: (agentId: string) => Promise<boolean>;
+  mcpHostOf: (agentId: string, connectionId: string) => Promise<string | null>;
+}): AgentPolicyService["forConnection"] {
+  return async ({ agentId, connectionId }) => {
+    const [stored, on, host] = await Promise.all([
+      deps.repo.readRules(agentId),
+      deps.sentryOn(agentId),
+      deps.mcpHostOf(agentId, connectionId),
+    ]);
+    if (!on || host === null)
+      return { version: stored.version, agentWide: [], tools: [] };
+    return {
+      version: stored.version,
+      agentWide: stored.rules
+        .filter((rule) => rule.operations.length === 0)
+        .map((rule) => ({
+          text: rule.text,
+          kind: rule.kind,
+          roles: [...rule.roles],
+        })),
+      tools: stored.rules.flatMap((rule) =>
+        rule.operations
+          .filter((o) => o.host.toLowerCase() === host.toLowerCase())
+          .map((o) => ({
+            tool: o.tool,
+            operation: o.operation,
+            text: rule.text,
+            kind: rule.kind,
+            roles: [...rule.roles],
+          })),
+      ),
+    };
+  };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: rules Sentry wrote that an Agent's policy cannot take: an operation on a host none of the Agent's MCP Connections serves, or one its tool does not read from a call there. */

@@ -3,19 +3,29 @@ import { createAgentPolicyRepository } from "./infrastructure/agent-policy-repos
 import {
   agentPolicyOf,
   createAgentPolicyForUser,
+  createAgentPolicyRulesReader,
   createAgentPolicyRulesWriter,
   type PolicyTarget,
 } from "./services/agent-policy-service.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: the policies of Agents, wired for the api-server: a person's read and the owner's save, Sentry's read and its write of the rules split from a version, every Agent's rules as the tool-access policy's data reads them, and the clean-up of a deleted Agent's policy.
+// UNIT_BOUNDARY_DESCRIPTION: the policies of Agents, wired for the api-server: a person's read, the owner's save and the rules an Agent's tool access shows, Sentry's read and its write of the rules split from a version, every Agent's rules as the tool-access policy's data reads them, and the clean-up of a deleted Agent's policy.
 export function composeAgentPolicyModule(deps: {
   db: Db;
   changed: () => Promise<void> | void;
   targetsOf: (agentId: string) => Promise<readonly PolicyTarget[] | null>;
+  sentryOn: (agentId: string) => Promise<boolean>;
+  mcpHostOf: (agentId: string, connectionId: string) => Promise<string | null>;
 }) {
   const repo = createAgentPolicyRepository(deps.db);
   return {
-    forUser: createAgentPolicyForUser({ repo }),
+    forUser: createAgentPolicyForUser({
+      repo,
+      forConnection: createAgentPolicyRulesReader({
+        repo,
+        sentryOn: deps.sentryOn,
+        mcpHostOf: deps.mcpHostOf,
+      }),
+    }),
     read: (agentId: string) => agentPolicyOf(repo, agentId),
     rules: createAgentPolicyRulesWriter({
       repo,

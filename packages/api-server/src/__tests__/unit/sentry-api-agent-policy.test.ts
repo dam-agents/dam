@@ -39,7 +39,10 @@ function world() {
     "agent-w": { sentry: true },
     "agent-off": { sentry: false },
   };
-  const owner = createAgentPolicyForUser({ repo })({
+  const owner = createAgentPolicyForUser({
+    repo,
+    forConnection: () => Promise.reject(new Error("not in this test")),
+  })({
     sub: "owner-1",
     email: "owner@platform.local",
   });

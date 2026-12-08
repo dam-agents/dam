@@ -31,7 +31,14 @@ function setup() {
         : null;
     const ctx = callerContext(
       {
-        agentPolicy: createAgentPolicyForUser({ repo })({
+        agentPolicy: createAgentPolicyForUser({
+          repo,
+          forConnection: async () => ({
+            version: null,
+            agentWide: [],
+            tools: [],
+          }),
+        })({
           sub: caller.principal.id,
           email,
         }),

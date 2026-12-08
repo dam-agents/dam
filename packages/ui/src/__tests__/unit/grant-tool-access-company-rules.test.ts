@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the company security policy's rules in an Agent's Tool access dialog, read-only. A rule that covers an operation shows under that operation, a rule of a whole tool under the tool, and a rule of the whole Agent once at the top, each with a lock, who it leaves the call to ("Company policy · only testers"), the policy's sentence quoted and "can't be changed here", and no control of its own. On a row a company rule covers, the mode control is the owner's own: captioned "Your rule" and named "Your rule for <tool>" or "Your rule for <tool> <operation>", editable in every direction, and an "In effect" line under the company rule takes the two together. Rows a company rule does not cover, and the rows under an Agent-wide rule, keep their control's name and show no caption and no "In effect" line. An Agent no company rule covers shows nothing extra. A company restrict changes nothing on a row that is blocked anyway, so such a row shows no company line, no caption and no "In effect" line, and keeps its plain name; the draft counts. A company grant ("Company policy · developers or testers may") shows only where it opens a row, one whose mode does not allow and comes from a Default, not from a rule of the tool or the operation itself: its "In effect" line names whom the grant opens the row to, then what anyone else gets.
+// TEST_OVERVIEW: the company security policy's rules in an Agent's Tool access dialog, read-only. A rule that covers an operation shows under that operation, a rule of a whole tool under the tool, and a rule of the whole Agent once at the top, each with a lock, who it leaves the call to ("Company policy · only testers"), the policy's sentence quoted and "can't be changed here", and no control of its own. On a row a company rule covers, the mode control is the owner's own: captioned "Your rule" and named "Your rule for <tool>" or "Your rule for <tool> <operation>", editable in every direction, and an "In effect" line under the company rule takes the two together. Rows a company rule does not cover, and the rows under an Agent-wide rule, keep their control's name and show no caption and no "In effect" line. An Agent no company rule covers shows nothing extra. A company restrict changes nothing on a row that is blocked anyway, so such a row shows no company line, no caption and no "In effect" line, and keeps its plain name; the draft counts. The Agent's own policy's rules show the same way, read-only, as "Agent policy · …", above the company's at the top, each lock named for its policy. A company grant ("Company policy · developers or testers may") shows only where it opens a row, one whose mode does not allow and comes from a Default, not from a rule of the tool or the operation itself: its "In effect" line names whom the grant opens the row to, then what anyone else gets.
 import type {
   CompanyRulesForAgent,
   ConnectionView,
@@ -14,6 +14,7 @@ vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 const world = vi.hoisted(() => ({
   rules: undefined as CompanyRulesForAgent | undefined,
+  agentRules: undefined as CompanyRulesForAgent | undefined,
 }));
 
 vi.mock("@/components/ui/tooltip", () => ({
@@ -24,6 +25,9 @@ vi.mock("../../auth.js", () => ({
 }));
 vi.mock("../../modules/company-policy/api/agent-rules.js", () => ({
   useCompanyRulesForAgent: () => ({ data: world.rules }),
+}));
+vi.mock("../../modules/agent-policy/api/agent-rules.js", () => ({
+  useAgentPolicyRulesForConnection: () => ({ data: world.agentRules }),
 }));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
   useSetGrantToolAccess: () => ({
@@ -139,6 +143,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   world.rules = undefined;
+  world.agentRules = undefined;
 });
 
 describe("company rules in the Tool access dialog", () => {
@@ -481,5 +486,110 @@ describe("company grants in the Tool access dialog", () => {
     expect(byTestId("grant-tool-access-company")!.textContent).toContain(
       "Company policy · testers may · “Testers may use the QA sign-off agent.”",
     );
+  });
+});
+
+describe("agent policy rules in the Tool access dialog", () => {
+  const TESTERS_ONLY = {
+    text: "This agent is used by testers only.",
+    kind: "restrict" as const,
+    roles: ["tester"],
+  };
+  const ONLY_TESTERS_CLOSE = {
+    tool: "issue_write",
+    operation: "close",
+    text: "Only testers close an issue from this agent.",
+    kind: "restrict" as const,
+    roles: ["tester"],
+  };
+
+  // TEST_SCENARIO: the Agent's policy reserves the Agent for testers, and the company reserves it too: the box at the top lists the Agent's policy's line above the company's, each read-only with its own lock, named for its policy.
+  it("lists the agent policy's rules above the company's", () => {
+    world.agentRules = { version: 2, agentWide: [TESTERS_ONLY], tools: [] };
+    world.rules = { ...RULES, tools: [] };
+    open();
+    const box = byTestId("grant-tool-access-company")!;
+    const mine = byTestId("grant-tool-access-agent-policy-rules-0")!;
+    const company = byTestId("grant-tool-access-company-rules-0")!;
+    expect(mine.textContent).toBe(
+      "Agent policy · only testers · “This agent is used by testers only.” · can't be changed here",
+    );
+    expect(
+      mine.compareDocumentPosition(company) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(mine.querySelector("svg")!.getAttribute("aria-label")).toBe(
+      "Set by this agent's policy",
+    );
+    expect(company.querySelector("svg")!.getAttribute("aria-label")).toBe(
+      "Set by the company security policy",
+    );
+    expect(box.querySelector('[role="radiogroup"]')).toBeNull();
+  });
+
+  // TEST_SCENARIO: the Agent's policy reserves closing for testers, and the company has no rule: the close row shows the Agent's policy's line, read-only, with a lock named for it, and says a tester gets the row's own rule; rows it does not name show nothing of it, and there is no box at the top.
+  it("shows an agent policy rule on the rows it covers, read-only", () => {
+    world.agentRules = {
+      version: 2,
+      agentWide: [],
+      tools: [ONLY_TESTERS_CLOSE],
+    };
+    open();
+    const close = "tool-operation-issue_write-close";
+    expect(byTestId(`${close}-company`)!.textContent).toBe(
+      "Agent policy · only testers · “Only testers close an issue from this agent.” · can't be changed here",
+    );
+    expect(
+      byTestId(`${close}-company`)!
+        .querySelector("svg")!
+        .getAttribute("aria-label"),
+    ).toBe("Set by this agent's policy");
+    expect(byTestId(`${close}-effect`)!.textContent).toBe(
+      "In effect: a tester, allowed",
+    );
+    expect(byTestId("tool-operation-issue_write-label-company")).toBeNull();
+    expect(byTestId("grant-tool-access-company")).toBeNull();
+  });
+
+  // TEST_SCENARIO: the Default blocks every tool that posts or changes, and the Agent's policy grants labelling to developers: the In effect line names the Agent's policy as what opens the row, and the block for anyone else.
+  it("names an agent policy grant that opens a row", () => {
+    world.agentRules = {
+      version: 2,
+      agentWide: [],
+      tools: [
+        {
+          tool: "issue_write",
+          operation: "label",
+          text: "Developers may label issues from this agent.",
+          kind: "grant" as const,
+          roles: ["developer"],
+        },
+      ],
+    };
+    open({ read: "allow", write: "block", overrides: {} });
+    expect(
+      byTestId("tool-operation-issue_write-label-company")!.textContent,
+    ).toBe(
+      "Agent policy · developers may · “Developers may label issues from this agent.” · can't be changed here",
+    );
+    expect(
+      byTestId("tool-operation-issue_write-label-effect")!.textContent,
+    ).toBe(
+      "In effect: a developer, allowed by this agent's policy; anyone else, blocked",
+    );
+  });
+
+  // TEST_SCENARIO: on a row a policy decides, every mode stays choosable: a grant's outcome is Allow, which no mode is looser than, and a restrict refuses only people the row's own rule never reaches.
+  it("keeps every mode of a policy's row choosable", () => {
+    world.agentRules = {
+      version: 2,
+      agentWide: [],
+      tools: [ONLY_TESTERS_CLOSE],
+    };
+    open();
+    const items = byTestId(
+      "tool-operation-issue_write-close-rule",
+    )!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(items.length).toBe(4);
+    expect([...items].filter((item) => item.disabled)).toEqual([]);
   });
 });

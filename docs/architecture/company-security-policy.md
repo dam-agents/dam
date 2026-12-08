@@ -117,6 +117,11 @@ An agent policy names no other Agent, so a rule has no Agents of its own.
 A data rule, a rule without a kind or a role, and an operation none of the Agent's MCP Connections reads are refused.
 Until Sentry writes a new version's rules, the earlier version's still decide, and the Agent's settings say so.
 The rules are stored beside the company rules and are read-only everywhere: only the policy's text changes them.
+An Agent's tool access dialog shows the rules of its policy that cover it, on an Agent with Sentry on, read-only, as it shows the company's, and above them.
+Those of every call show at the top, as "Agent policy · only testers · “<its words>” · can't be changed here", and those of a tool or an operation under each row they cover and matter on, a grant as "Agent policy · developers may · …".
+Each lock is named for its policy: "Set by this agent's policy" or "Set by the company security policy".
+Where an agent policy's grant opens a row, the "In effect" line names it, such as "In effect: a developer, allowed by this agent's policy; anyone else, blocked".
+Every mode of a row a policy decides stays the owner's to choose: a grant's outcome is allow, which no mode is looser than, and a restrict refuses only people the row's own rule never reaches.
 
 ## Guarantees
 

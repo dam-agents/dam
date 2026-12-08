@@ -83,6 +83,7 @@ And a policy can only restrict: a company that wants testers to be able to do so
 
 - **The tool access screen** shows, read-only under the lock, the agent policy's rules ("Agent policy · …") above the company's, on the rows they cover.
   On a row a policy decides, the modes looser than the policy's outcome are greyed out, with the reason in their tooltip.
+  As built: under the decision above no mode is looser than a policy's outcome on a row, since a grant's outcome is allow and a restrict refuses only people the row's own rule never reaches, so the screen greys out no mode and every mode stays choosable; which modes to grey out needs a rule beyond this model.
 
 - **The fixed policy (Rego)** evaluates both kinds of rule from data, in the order above; no Rego is generated.
 

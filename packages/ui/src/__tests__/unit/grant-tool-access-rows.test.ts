@@ -32,6 +32,9 @@ vi.mock("../../modules/connections/components/connection-icon.js", () => ({
 vi.mock("../../modules/company-policy/api/agent-rules.js", () => ({
   useCompanyRulesForAgent: () => ({ data: undefined }),
 }));
+vi.mock("../../modules/agent-policy/api/agent-rules.js", () => ({
+  useAgentPolicyRulesForConnection: () => ({ data: undefined }),
+}));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
   useResetToolAnswer: () => ({
     isPending: false,

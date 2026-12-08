@@ -1347,6 +1347,12 @@ export async function bootstrap() {
     agents: agentsRepo,
   });
   const agentHasSentry = sentryAgents.has;
+  const mcpHostOfGrant = async (agentId: string, connectionId: string) => {
+    const granted =
+      await createConnectionsRepository(db).listGrantedConnections(agentId);
+    const held = granted.find((grant) => grant.connection.id === connectionId);
+    return held ? (mcpServerOf(held.connection)?.host ?? null) : null;
+  };
   const companyPolicy = composeCompanyPolicyModule({
     db,
     agentNames: async () =>
@@ -1357,19 +1363,14 @@ export async function bootstrap() {
       ),
     changed: () => toolPolicy.sync.changed(),
     sentryOn: agentHasSentry,
-    mcpHostOf: async (agentId, connectionId) => {
-      const granted =
-        await createConnectionsRepository(db).listGrantedConnections(agentId);
-      const held = granted.find(
-        (grant) => grant.connection.id === connectionId,
-      );
-      return held ? (mcpServerOf(held.connection)?.host ?? null) : null;
-    },
+    mcpHostOf: mcpHostOfGrant,
   });
   const agentPolicy = composeAgentPolicyModule({
     db,
     changed: () => toolPolicy.sync.changed(),
     targetsOf: (agentId) => sentryToolRules.targets(agentId),
+    sentryOn: agentHasSentry,
+    mcpHostOf: mcpHostOfGrant,
   });
   const toolAccessData = createToolAccessData(db, connectionsBoot.templates);
   const toolPolicy = composeToolPolicy({
