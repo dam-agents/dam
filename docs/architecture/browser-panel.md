@@ -1,6 +1,6 @@
 # Browser panel
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 The **Browser Panel** lets a user see and use a web app their Agent runs, from a panel beside the chat.
 It may be a dev server or a whole nested platform, with no SSH port-forwarding.
@@ -93,6 +93,15 @@ The chat renders that link as a button that opens the panel there.
 A fresh link opens the panel by itself, once; a conversation opened later opens nothing.
 The link carries only an address, and the click is the user's.
 
+### When the chat offers it
+
+The agent menu lists Browser while the browser has a page open, a tab whose address is not blank, in every chat of the Agent ([chat-view](chat-view.md#the-agent-menu)).
+The runtime answers from the running Chromium's own tab list, found through the pid and DevTools port the launcher keeps beside the profile.
+Asking launches nothing and holds no viewer, so a closed browser simply has no page open.
+A server in the machine that no tab shows does not count.
+The command palette's *toggle browser* opens the panel whatever is open, so a user can sign in to a site before the Agent opens it.
+A runtime too old to answer keeps Browser listed.
+
 ### Sign-ins and lifetime
 
 The browser's profile lives in the Agent's home, so sign-ins survive sleep and a closed panel.
@@ -117,6 +126,7 @@ Selkies streams VP8 alone, which is royalty-free and light to encode; the patent
 - The panel and its stream work only on an Agent that requires named connections.
 - Only http and https addresses open, from the toolbar or from a link.
 - The panel never wakes a sleeping Agent.
+- Asking whether the browser has a page open never starts it.
 - The tab on screen is always the active tab, shared by the user and the Agent.
 
 ## Limits

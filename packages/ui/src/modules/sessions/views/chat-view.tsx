@@ -95,6 +95,7 @@ import { useAssistantWelcome } from "../../assistants/hooks/use-assistant-welcom
 import { ideasNotStarted } from "../../assistants/lib/greeting.js";
 import { DockedBrowserPanel } from "../../browser/components/docked-browser-panel.js";
 import { useOpenBrowser } from "../../browser/hooks/use-auto-open-browser.js";
+import { useBrowserInUse } from "../../browser/hooks/use-browser-in-use.js";
 import { DockedChangesPanel } from "../../changes/components/docked-changes-panel.js";
 import { SessionPullRequests } from "../../changes/components/session-pull-requests.js";
 import { useChangesAvailable } from "../../changes/hooks/use-changes-available.js";
@@ -758,6 +759,7 @@ export function ChatView() {
 
   const canOpenBrowser =
     agentView?.requireConnectionAddress === true && !agentDisabled;
+  const browserInUse = useBrowserInUse(selectedAgent, canOpenBrowser);
   const sessionsElsewhere =
     agentView === null ||
     holds(agentView.access, "terminal") ||
@@ -1414,7 +1416,10 @@ export function ChatView() {
                   }
             }
             browser={
-              canOpenBrowser && selectedAgent
+              /* UNIT_BOUNDARY_DESCRIPTION: the agent menu lists the browser while it has a page open, from any chat of the Agent, and while its panel is open here, so the panel can still be closed from it; the command palette reaches it on a fresh browser. */
+              canOpenBrowser &&
+              selectedAgent &&
+              (browserInUse || shownDock?.kind === "browser")
                 ? {
                     open: browserToggle.pressed,
                     onToggle: () => {

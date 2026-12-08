@@ -8,7 +8,7 @@ import type { Pages } from "./pages.js";
 const syncMs = 45_000;
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: an agent's browser in the web UI: the panel beside the agent's chat, opened from the agent's menu, whose tab bar shows from two tabs on and whose top bar holds the new-tab button. A tab is found by its title. Closing the only tab and the refusals of the browser control are not reachable from the panel, so those checks skip here.
+ * UNIT_BOUNDARY_DESCRIPTION: an agent's browser in the web UI: the panel beside the agent's chat, opened from the agent's menu while the browser has a page open and from the command palette's "toggle browser" otherwise, whose tab bar shows from two tabs on and whose top bar holds the new-tab button. A tab is found by its title. Closing the only tab and the refusals of the browser control are not reachable from the panel, so those checks skip here.
  */
 export function uiBrowser(world: World, pages: Pages): BrowserDriver {
   const tabs = (page: Page) =>
@@ -36,8 +36,27 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
     const page = await pages.of(person);
     await openPanel(page, agentName);
     const entry = page.getByRole("menuitem", { name: "Browser" });
-    if ((await entry.count()) === 0) return;
-    await entry.click();
+    if ((await entry.count()) > 0) await entry.click();
+    else {
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByTestId("command-palette-input").fill("toggle browser");
+      const command = page
+        .getByTestId("command-palette-item")
+        .filter({ hasText: "toggle browser" });
+      const offered = await command
+        .first()
+        .waitFor({ timeout: 5_000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!offered) {
+        await page.keyboard.press("Escape");
+        return;
+      }
+      await command.first().click();
+    }
     await expect(page.getByLabel("Address in the agent's browser")).toBeVisible(
       {
         timeout: 120_000,
@@ -57,6 +76,9 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
       await expect(page.getByRole("menuitem", { name: "Browser" })).toHaveCount(
         0,
       );
+      await expect(
+        page.getByLabel("Address in the agent's browser"),
+      ).toHaveCount(0);
     },
     async expectTabs(person, agentName, count) {
       const page = await panelOf(person, agentName);
