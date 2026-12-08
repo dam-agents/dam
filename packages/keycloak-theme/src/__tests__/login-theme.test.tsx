@@ -117,18 +117,20 @@ describe("useLoginPageSetup theme application", () => {
     expect(localStorage.getItem("platform-theme")).toBe("dark");
   });
 
-  // TEST_SCENARIO: when storage access throws, theme resolution falls back cleanly to system preference without throwing or warning.
-  it("falls back to system theme when localStorage throws", () => {
+  // TEST_SCENARIO: when storage access throws, a valid kc_theme URL param still wins over the system preference even if setItem fails, and without a URL param a failing getItem falls back cleanly to system preference without throwing or warning.
+  it("falls back cleanly when localStorage throws on setItem or getItem", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    const getItem = vi.fn(() => {
       throw new DOMException("denied", "SecurityError");
     });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const setItem = vi.fn(() => {
       throw new DOMException("denied", "SecurityError");
     });
+    vi.stubGlobal("localStorage", { getItem, setItem });
 
-    setSystemDark(true);
+    setSystemDark(false);
     mount("?kc_theme=dark");
+    expect(setItem).toHaveBeenCalledWith("platform-theme", "dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(warn).not.toHaveBeenCalled();
 
@@ -137,6 +139,7 @@ describe("useLoginPageSetup theme application", () => {
     document.documentElement.className = "";
     setSystemDark(true);
     mount("");
+    expect(getItem).toHaveBeenCalledWith("platform-theme");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     expect(warn).not.toHaveBeenCalled();
   });

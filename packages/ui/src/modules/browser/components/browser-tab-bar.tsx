@@ -1,6 +1,12 @@
 import { ChevronDown } from "@carbon/icons-react";
 import type { TabState } from "agent-runtime-api";
-import { type KeyboardEvent, useEffect, useRef, type WheelEvent } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  type WheelEvent,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -36,16 +42,27 @@ interface Props {
  */
 export function BrowserTabBar({ tabs, activeTab, onSelect, onClose }: Props) {
   const triggers = useRef(new Map<string, HTMLButtonElement>());
+  const tablistRef = useRef<HTMLDivElement>(null);
   const tabStop = tabs.some((t) => t.id === activeTab)
     ? activeTab
     : tabs[0]?.id;
 
-  useEffect(() => {
+  const revealActive = useCallback(() => {
     if (!activeTab) return;
     triggers.current
       .get(activeTab)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeTab, tabs.length]);
+  }, [activeTab]);
+
+  useEffect(revealActive, [revealActive, tabs.length]);
+
+  useEffect(() => {
+    const list = tablistRef.current;
+    if (!list) return;
+    const ro = new ResizeObserver(revealActive);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [revealActive]);
 
   function handleKeyDown(event: KeyboardEvent, focused: string) {
     const at = tabs.findIndex((t) => t.id === focused);
@@ -82,6 +99,7 @@ export function BrowserTabBar({ tabs, activeTab, onSelect, onClose }: Props) {
       className="flex h-9 shrink-0 items-center gap-1 border-b border-border bg-muted/40 px-2"
     >
       <div
+        ref={tablistRef}
         role="tablist"
         aria-label="Tabs in the agent's browser"
         onWheel={handleWheel}

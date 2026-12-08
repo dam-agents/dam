@@ -123,6 +123,7 @@ describe("BrowserTabBar", () => {
     act(() => root.unmount());
     container.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   const renderBar = ({
@@ -300,5 +301,49 @@ describe("BrowserTabBar", () => {
       activeTab: "b",
     });
     expect(scrollIntoView).toHaveBeenCalledTimes(3);
+  });
+
+  // TEST_SCENARIO: narrowing the docked browser panel resizes the tablist, so the ResizeObserver re-reveals the active tab without recomputing JS widths and disconnects on unmount.
+  test("re-reveals the active tab when the tablist resizes and disconnects on unmount", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    let onResize: ResizeObserverCallback | undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          onResize = cb;
+        }
+        observe = observe;
+        disconnect = disconnect;
+        unobserve = vi.fn();
+      },
+    );
+
+    renderBar({
+      tabs: [tab("a"), tab("b"), tab("c")],
+      activeTab: "c",
+    });
+
+    const tablist = container.querySelector('[role="tablist"]');
+    expect(observe).toHaveBeenCalledWith(tablist);
+
+    scrollIntoView.mockClear();
+    onResize?.([], {} as ResizeObserver);
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+    expect(scrollIntoView.mock.contexts[0]).toBe(
+      container.querySelectorAll('[role="tab"]')[2],
+    );
+
+    act(() => root.unmount());
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 });
