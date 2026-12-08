@@ -11,8 +11,6 @@ export interface InheritanceRepository {
     parentAgentId: string;
     egressFrom: ChildInheritance["egressFrom"];
   } | null>;
-  deleteForAgent(agentId: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
   listOwnEgressAgentIds(): Promise<string[]>;
 }
 
@@ -87,24 +85,11 @@ export function createInheritanceRepository(db: Db): InheritanceRepository {
         : null;
     },
 
-    async deleteForAgent(agentId) {
-      await db
-        .delete(agentInheritance)
-        .where(eq(agentInheritance.agentId, agentId));
-    },
-
     async listOwnEgressAgentIds() {
       const rows = await db
         .select({ agentId: agentInheritance.agentId })
         .from(agentInheritance)
         .where(ne(agentInheritance.egressFrom, "parent"));
-      return rows.map((r) => r.agentId);
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .select({ agentId: agentInheritance.agentId })
-        .from(agentInheritance);
       return rows.map((r) => r.agentId);
     },
   };

@@ -1,6 +1,5 @@
 import { useCallback } from "react";
 
-import { useDockDraftGuard } from "../../../hooks/use-dock-draft-guard.js";
 import { useStore } from "../../../store.js";
 
 export function useFileTree(selectedAgent: string | null) {
@@ -8,23 +7,23 @@ export function useFileTree(selectedAgent: string | null) {
     s.dock?.kind === "file" ? s.dock.path : null,
   );
   const setDock = useStore((s) => s.setDock);
-  const setOpenFileEdit = useStore((s) => s.setOpenFileEdit);
-  const setSidePanelTab = useStore((s) => s.setSidePanelTab);
+  const setDockEdit = useStore((s) => s.setDockEdit);
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
   const setAgentSection = useStore((s) => s.setAgentSection);
   const setMobileScreen = useStore((s) => s.setMobileScreen);
-  const confirmDiscard = useDockDraftGuard();
+  const confirmDiscard = useStore((s) => s.confirmDockDiscard);
 
   const revealFiles = useCallback(() => {
-    setSidePanelTab("files");
+    setApprovalsOpen(false);
     if (selectedAgent) setAgentSection(selectedAgent, "files", true);
     setMobileScreen("files");
-  }, [selectedAgent, setSidePanelTab, setAgentSection, setMobileScreen]);
+  }, [selectedAgent, setApprovalsOpen, setAgentSection, setMobileScreen]);
 
   const openFileHandler = useCallback(
     async (path: string, opts?: { edit?: boolean }) => {
       if (!selectedAgent) return;
       if (openFilePath === path) {
-        if (opts?.edit) setOpenFileEdit(true);
+        if (opts?.edit) setDockEdit(true);
         revealFiles();
         return;
       }
@@ -37,7 +36,7 @@ export function useFileTree(selectedAgent: string | null) {
       openFilePath,
       confirmDiscard,
       setDock,
-      setOpenFileEdit,
+      setDockEdit,
       revealFiles,
     ],
   );

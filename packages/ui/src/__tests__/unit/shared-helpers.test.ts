@@ -4,6 +4,7 @@ import { getErrorMessage } from "../../lib/errors.js";
 import { formatBytes } from "../../lib/format-size.js";
 import {
   formatDate,
+  formatDuration,
   formatTimestamp,
   largestUnit,
   timeAgo,
@@ -103,5 +104,32 @@ describe("getErrorMessage", () => {
   });
   test("no fallback stringifies the unknown", () => {
     expect(getErrorMessage("bare string")).toBe("bare string");
+  });
+  test("turns a tRPC input-validation message into the issue text", () => {
+    const message = JSON.stringify([
+      {
+        code: "invalid_format",
+        path: ["envName"],
+        message:
+          "env var name must be letters, digits, and underscores (not starting with a digit)",
+      },
+      { code: "too_small", path: [], message: "required" },
+    ]);
+    expect(getErrorMessage(new Error(message))).toBe(
+      "env var name must be letters, digits, and underscores (not starting with a digit); required",
+    );
+  });
+  test("leaves a plain or bracketed non-issue message alone", () => {
+    expect(getErrorMessage(new Error("boom"))).toBe("boom");
+    expect(getErrorMessage(new Error("[1,2]"))).toBe("[1,2]");
+    expect(getErrorMessage(new Error("[not json"))).toBe("[not json");
+  });
+});
+
+describe("formatDuration", () => {
+  test("scales units up to days", () => {
+    expect(formatDuration(42_000)).toBe("42s");
+    expect(formatDuration(252_000)).toBe("4m 12s");
+    expect(formatDuration(190_800_000)).toBe("2d 5h");
   });
 });

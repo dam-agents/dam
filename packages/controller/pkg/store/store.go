@@ -42,7 +42,6 @@ type Store struct {
 	conn      *pgxpool.Config
 
 	mu       sync.RWMutex
-	fleet    map[string]*unstructured.Unstructured
 	indexer  cache.Indexer
 	synced   bool
 	feedDown bool
@@ -72,7 +71,6 @@ func Open(ctx context.Context, url, namespace string) (*Store, error) {
 		namespace: namespace,
 		pool:      pool,
 		conn:      config,
-		fleet:     map[string]*unstructured.Unstructured{},
 		indexer:   cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}),
 	}
 	return s, nil
@@ -144,7 +142,7 @@ func (s *Store) Get(ctx context.Context, name string) (*unstructured.Unstructure
 // UNIT_BOUNDARY_DESCRIPTION: took. An exact owner is the definition's own column, so an owner's list asks the
 // UNIT_BOUNDARY_DESCRIPTION: server for that owner's definitions and children alone, and never reads the fleet.
 func (s *Store) List(ctx context.Context, selector labels.Selector) ([]unstructured.Unstructured, error) {
-	owner, _ := selector.RequiresExactMatch(labelOwner)
+	owner, _ := selector.RequiresExactMatch(apiv1.LabelOwner)
 	rows, err := s.read(ctx, "", owner)
 	if err != nil {
 		return nil, err
@@ -265,57 +263,43 @@ func (s *Store) fill(ctx context.Context, tx pgx.Tx, loaded []loadedAgent, ids [
 	if err != nil {
 		return fmt.Errorf("reading Agent conditions: %w", err)
 	}
-	for conditions.Next() {
-		var agentID string
-		var condition metav1Condition
-		if err := conditions.Scan(&agentID, &condition.Type, &condition.Status, &condition.Reason,
-			&condition.Message, &condition.ObservedGeneration, &condition.LastTransitionAt); err != nil {
-			conditions.Close()
-			return fmt.Errorf("reading Agent conditions: %w", err)
-		}
+	var agentID string
+	var condition metav1.Condition
+	if _, err := pgx.ForEachRow(conditions, []any{
+		&agentID, &condition.Type, (*string)(&condition.Status), &condition.Reason,
+		&condition.Message, &condition.ObservedGeneration, &condition.LastTransitionTime.Time,
+	}, func() error {
 		if i, ok := byID[agentID]; ok {
-			loaded[i].children.conditions = append(loaded[i].children.conditions, condition.Condition())
+			loaded[i].children.conditions = append(loaded[i].children.conditions, condition)
 		}
-	}
-	if err := conditions.Err(); err != nil {
-		conditions.Close()
+		return nil
+	}); err != nil {
 		return fmt.Errorf("reading Agent conditions: %w", err)
 	}
-	conditions.Close()
 
 	hosts, err := tx.Query(ctx,
 		`SELECT agent_id, host FROM control.agent_l7_hosts WHERE agent_id = ANY($1) ORDER BY agent_id, host`, ids)
 	if err != nil {
 		return fmt.Errorf("reading Agent L7 hosts: %w", err)
 	}
-	for hosts.Next() {
-		var agentID, host string
-		if err := hosts.Scan(&agentID, &host); err != nil {
-			hosts.Close()
-			return fmt.Errorf("reading Agent L7 hosts: %w", err)
-		}
+	var host string
+	if _, err := pgx.ForEachRow(hosts, []any{&agentID, &host}, func() error {
 		if i, ok := byID[agentID]; ok {
 			loaded[i].children.hosts = append(loaded[i].children.hosts, host)
 		}
-	}
-	if err := hosts.Err(); err != nil {
-		hosts.Close()
+		return nil
+	}); err != nil {
 		return fmt.Errorf("reading Agent L7 hosts: %w", err)
 	}
-	hosts.Close()
 
 	grants, err := tx.Query(ctx,
 		`SELECT agent_id, connection_id, derived_key FROM control.agent_connection_grants WHERE agent_id = ANY($1) ORDER BY agent_id, connection_id`, ids)
 	if err != nil {
 		return fmt.Errorf("reading Agent connection grants: %w", err)
 	}
-	for grants.Next() {
-		var agentID, connectionID string
-		var derivedKey *string
-		if err := grants.Scan(&agentID, &connectionID, &derivedKey); err != nil {
-			grants.Close()
-			return fmt.Errorf("reading Agent connection grants: %w", err)
-		}
+	var connectionID string
+	var derivedKey *string
+	if _, err := pgx.ForEachRow(grants, []any{&agentID, &connectionID, &derivedKey}, func() error {
 		if i, ok := byID[agentID]; ok {
 			loaded[i].children.grants = append(loaded[i].children.grants, connectionID)
 			if derivedKey != nil && *derivedKey != "" {
@@ -323,35 +307,11 @@ func (s *Store) fill(ctx context.Context, tx pgx.Tx, loaded []loadedAgent, ids [
 					map[string]any{"connectionId": connectionID, "key": *derivedKey})
 			}
 		}
-	}
-	if err := grants.Err(); err != nil {
-		grants.Close()
+		return nil
+	}); err != nil {
 		return fmt.Errorf("reading Agent connection grants: %w", err)
 	}
-	grants.Close()
 	return nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: metav1Condition is the scan target for a condition row, converted to the
-// UNIT_BOUNDARY_DESCRIPTION: metav1 type only once the whole row is read.
-type metav1Condition struct {
-	Type               string
-	Status             string
-	Reason             string
-	Message            string
-	ObservedGeneration int64
-	LastTransitionAt   time.Time
-}
-
-func (c metav1Condition) Condition() metav1.Condition {
-	return metav1.Condition{
-		Type:               c.Type,
-		Status:             metav1.ConditionStatus(c.Status),
-		Reason:             c.Reason,
-		Message:            c.Message,
-		ObservedGeneration: c.ObservedGeneration,
-		LastTransitionTime: metav1.NewTime(c.LastTransitionAt),
-	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: Notify is one wake-up from the change feed: the Agent that moved, whether the
@@ -545,25 +505,18 @@ func (s *Store) refresh(ctx context.Context, name string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.setLocked(agent)
+	_ = s.indexer.Update(agent)
 	return nil
 }
 
 func (s *Store) forget(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.fleet[name]; !ok {
-		return
+	key := name
+	if s.namespace != "" {
+		key = s.namespace + "/" + name
 	}
-	delete(s.fleet, name)
-	_ = s.indexer.Delete(&unstructured.Unstructured{Object: map[string]any{
-		"metadata": map[string]any{"name": name, "namespace": s.namespace},
-	}})
-}
-
-func (s *Store) setLocked(agent *unstructured.Unstructured) {
-	s.fleet[agent.GetName()] = agent
-	_ = s.indexer.Update(agent)
+	_ = s.indexer.Delete(cache.ExplicitKey(key))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: relist reads the whole fleet and reports what moved since the last pass.
@@ -574,41 +527,41 @@ func (s *Store) relist(ctx context.Context) (changed, deleted []string, err erro
 	if err != nil {
 		return nil, nil, err
 	}
-	seen := make(map[string]bool, len(rows))
 	fresh := make(map[string]*unstructured.Unstructured, len(rows))
 	for _, row := range rows {
 		agent := hydrate(s.namespace, row.row, row.children)
-		name := agent.GetName()
-		seen[name] = true
-		fresh[name] = agent
+		fresh[agent.GetName()] = agent
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for name, agent := range fresh {
-		old, ok := s.fleet[name]
-		if ok && string(old.GetUID()) != string(agent.GetUID()) {
+	for _, item := range s.indexer.List() {
+		old := item.(*unstructured.Unstructured)
+		name := old.GetName()
+		agent, ok := fresh[name]
+		if !ok {
+			deleted = append(deleted, name)
+			_ = s.indexer.Delete(old)
+			continue
+		}
+		delete(fresh, name)
+		if string(old.GetUID()) != string(agent.GetUID()) {
 			// UNIT_BOUNDARY_DESCRIPTION: an Agent re-created under the same name is a different Agent, and
 			// UNIT_BOUNDARY_DESCRIPTION: the children of the old one must go. A relist that saw the delete and
 			// UNIT_BOUNDARY_DESCRIPTION: the create in the gap reports both, so the new incarnation is not
 			// UNIT_BOUNDARY_DESCRIPTION: taken for the old one.
 			deleted = append(deleted, name)
 			changed = append(changed, name)
-			s.setLocked(agent)
+			_ = s.indexer.Update(agent)
 			continue
 		}
-		if !ok || !equalAgent(old, agent) {
+		if !equalAgent(old, agent) {
 			changed = append(changed, name)
-			s.setLocked(agent)
+			_ = s.indexer.Update(agent)
 		}
 	}
-	for name := range s.fleet {
-		if !seen[name] {
-			deleted = append(deleted, name)
-			delete(s.fleet, name)
-			_ = s.indexer.Delete(&unstructured.Unstructured{Object: map[string]any{
-				"metadata": map[string]any{"name": name, "namespace": s.namespace},
-			}})
-		}
+	for name, agent := range fresh {
+		changed = append(changed, name)
+		_ = s.indexer.Update(agent)
 	}
 	s.markServed()
 	s.synced = true
@@ -623,9 +576,10 @@ func equalAgent(a, b *unstructured.Unstructured) bool {
 func (s *Store) Names() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	names := make([]string, 0, len(s.fleet))
-	for name := range s.fleet {
-		names = append(names, name)
+	items := s.indexer.List()
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		names = append(names, item.(*unstructured.Unstructured).GetName())
 	}
 	return sorted(names)
 }

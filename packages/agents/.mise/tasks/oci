@@ -253,6 +253,7 @@ build_default() (
   cp -a "$runtime/package.json" "$runtime/node_modules" "$b/app/"
   cp -a packages/agent-runtime/dist/js "$b/app/dist"
   install -m 644 packages/driver-sdk/dist/js/driver-sdk.mjs "$b/usr/local/lib/driver-sdk.mjs"
+  install -m 644 packages/agent-runtime/src/core/settings-file-lock.mts "$b/usr/local/lib/settings-file-lock.mts"
   # The dam CLI this image carries, as one file the /usr/local/bin/dam wrapper
   # runs. The image ships no install command for it: an agent gets the server
   # URL and a placeholder token from the Connection that grants this install.

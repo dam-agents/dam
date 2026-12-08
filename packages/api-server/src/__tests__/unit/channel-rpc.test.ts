@@ -7,6 +7,7 @@ import {
   type BusListener,
 } from "../../core/redis-bus.js";
 import {
+  channelRpcRequestSchema,
   createChannelManager,
   slackEmailUserSchema,
   type ChannelRpcRequest,
@@ -801,5 +802,373 @@ describe("the mailbox answer over the RPC", () => {
     expect(
       slackEmailUserSchema.parse(JSON.parse(JSON.stringify(unreported))),
     ).toEqual(unreported);
+  });
+});
+
+describe("declarative RPC wire parity across replicas", () => {
+  // TEST_SCENARIO: editPost stashes and restores its attachment through blob handoff identically to postMessage and reply.
+  it("transfers an editPost attachment across replicas", async () => {
+    const bus = fakeBus();
+    const blobs = fakeBlobs();
+    const leaderWorker = fakeSlackWorker();
+    const rpc = () =>
+      createBusRpc<ChannelRpcRequest, unknown>({ bus, service: "channels" });
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: rpc(),
+      blobs: blobs.handoff,
+      isLeader: () => true,
+    });
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: rpc(),
+      blobs: blobs.handoff,
+      isLeader: () => false,
+    });
+    await leader.bootstrap(new Map());
+
+    const data = Buffer.from([9, 8, 7]);
+    expect(
+      await follower.editPost("agent-1", ChannelType.Slack, {
+        conversationId: "C1",
+        messageId: "1.1",
+        text: "edited",
+        attachment: { filename: "edit.bin", data },
+      }),
+    ).toEqual({ ok: true });
+    const passed = vi.mocked(leaderWorker.editPost).mock.calls[0]![1];
+    expect([...passed.attachment!.data]).toEqual([...data]);
+    expect(blobs.store.size).toBe(0);
+
+    await leader.stopAll();
+    await follower.stopAll();
+  });
+
+  // TEST_SCENARIO: resolveSlackConversationLabels uses the wire method name resolveConversationLabels, void methods resolve undefined after returning null on the wire, and fallback methods return empty lists when no leader answers.
+  it("preserves wire method aliases, void replies, and error fallbacks", async () => {
+    const bus = fakeBus();
+    const leaderWorker = fakeSlackWorker();
+    vi.mocked(leaderWorker.resolveConversationLabels).mockResolvedValueOnce([
+      {
+        channelId: "C1",
+        teamId: "T1",
+        label: { kind: "channel", name: "general" },
+      },
+    ]);
+    const seenMethods: string[] = [];
+    const spyingBus: RedisBus = {
+      ...bus,
+      publishNow: async (channel, payload) => {
+        if (channel === "rpc:channels") {
+          const parsed = JSON.parse(payload) as { body?: { method?: string } };
+          if (parsed.body?.method) seenMethods.push(parsed.body.method);
+        }
+        return bus.publishNow(channel, payload);
+      },
+    };
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      isLeader: () => true,
+    });
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      isLeader: () => false,
+    });
+    const orphan = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: fakeBus(),
+        service: "channels",
+        timeoutMs: 10,
+      }),
+      isLeader: () => false,
+    });
+    await leader.bootstrap(new Map());
+
+    expect(
+      await follower.resolveSlackConversationLabels([
+        { channelId: "C1", teamId: "T1" },
+      ]),
+    ).toEqual([
+      {
+        channelId: "C1",
+        teamId: "T1",
+        label: { kind: "channel", name: "general" },
+      },
+    ]);
+    expect(await follower.slackWelcome("agent-1", "T1", "D1")).toBeUndefined();
+    expect(leaderWorker.welcomeDm).toHaveBeenCalledWith("agent-1", "T1", "D1");
+    expect(seenMethods).toEqual(["resolveConversationLabels", "slackWelcome"]);
+
+    expect(
+      await orphan.resolveSlackConversationLabels([
+        { channelId: "C1", teamId: "T1" },
+      ]),
+    ).toEqual([]);
+    expect(
+      await orphan.listConversations("agent-1", ChannelType.Slack),
+    ).toEqual([]);
+    await expect(orphan.slackWelcome("agent-1", "T1", "D1")).rejects.toThrow();
+
+    await leader.stopAll();
+    await follower.stopAll();
+    await orphan.stopAll();
+  });
+
+  // TEST_SCENARIO: Rolling upgrades require every v0.3.5 wire method name to remain valid in channelRpcRequestSchema.
+  it("accepts every v0.3.5 wire RPC method name", () => {
+    const expectedMethods = [
+      "listConversations",
+      "postMessage",
+      "reply",
+      "editPost",
+      "react",
+      "declineTurn",
+      "handOffTurn",
+      "describeUsers",
+      "describeMessageReactions",
+      "getMessageLink",
+      "readThread",
+      "readChannelHistory",
+      "fetchAttachment",
+      "startThread",
+      "listThreads",
+      "leaveThread",
+      "resolveConversationLabels",
+      "slackConversationStanding",
+      "slackChannelChoices",
+      "slackChannelMembership",
+      "slackEmailUserByEmail",
+      "slackOpenDirectMessage",
+      "slackConversationInfo",
+      "slackGrantedScopes",
+      "placeOwnerRequest",
+      "ownerRequestWaitChanged",
+      "slackWelcome",
+      "settleOwnerRequest",
+      "ownerRequestSweep",
+      "ownerRequestAgentDeleted",
+      "placeOwnerQuestion",
+      "settleOwnerQuestion",
+      "notifyPerson",
+    ];
+    for (const method of expectedMethods) {
+      expect(channelRpcRequestSchema.parse({ method, args: [] })).toEqual({
+        method,
+        args: [],
+      });
+    }
+  });
+
+  // TEST_SCENARIO: Serialized RPC wire frames for postMessage (with and without options/attachment), reply, and editPost must stay byte-for-byte compatible with v0.3.5 replicas, including the 4-element null-padded postMessage tuple.
+  it("serializes exact wire payloads for postMessage, reply, and editPost", async () => {
+    const bus = fakeBus();
+    const blobs = fakeBlobs();
+    const leaderWorker = fakeSlackWorker();
+    const frames: unknown[] = [];
+    const spyingBus: RedisBus = {
+      ...bus,
+      publishNow: async (channel, payload) => {
+        if (channel === "rpc:channels") {
+          frames.push((JSON.parse(payload) as { body: unknown }).body);
+        }
+        return bus.publishNow(channel, payload);
+      },
+    };
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      blobs: blobs.handoff,
+      isLeader: () => true,
+    });
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      blobs: blobs.handoff,
+      isLeader: () => false,
+    });
+    await leader.bootstrap(new Map());
+
+    await follower.postMessage("a", ChannelType.Slack, "hi");
+    await follower.postMessage("a", ChannelType.Slack, "with-file", {
+      attachment: { filename: "x.txt", data: Buffer.from("abc") },
+    });
+    await follower.reply("a", ChannelType.Slack, {
+      text: "r",
+      threadTs: "1.1",
+    });
+    await follower.editPost("a", ChannelType.Slack, {
+      conversationId: "C1",
+      messageId: "1.1",
+      text: "e",
+    });
+
+    expect(vi.mocked(leaderWorker.postMessage).mock.calls[0]).toEqual([
+      "a",
+      "hi",
+      null,
+    ]);
+    expect(frames).toEqual([
+      { method: "postMessage", args: ["a", "slack", "hi", null] },
+      {
+        method: "postMessage",
+        args: [
+          "a",
+          "slack",
+          "with-file",
+          { attachment: { filename: "x.txt", dataKey: "blob:0" } },
+        ],
+      },
+      {
+        method: "reply",
+        args: ["a", "slack", { text: "r", threadTs: "1.1" }],
+      },
+      {
+        method: "editPost",
+        args: [
+          "a",
+          "slack",
+          { conversationId: "C1", messageId: "1.1", text: "e" },
+        ],
+      },
+    ]);
+
+    await leader.stopAll();
+    await follower.stopAll();
+  });
+
+  // TEST_SCENARIO: A malformed RPC request with a missing or null reply or editPost payload must fail before reaching the worker.
+  it("rejects missing or null reply and editPost payloads before calling the worker", async () => {
+    const bus = fakeBus();
+    const leaderWorker = fakeSlackWorker();
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus,
+        service: "channels",
+      }),
+      isLeader: () => true,
+    });
+    const rawCaller = createBusRpc<ChannelRpcRequest, unknown>({
+      bus,
+      service: "channels",
+    });
+    await leader.bootstrap(new Map());
+
+    await expect(
+      rawCaller.call({ method: "reply", args: ["a", ChannelType.Slack] }),
+    ).rejects.toThrow();
+    await expect(
+      rawCaller.call({
+        method: "reply",
+        args: ["a", ChannelType.Slack, null],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      rawCaller.call({ method: "editPost", args: ["a", ChannelType.Slack] }),
+    ).rejects.toThrow();
+    await expect(
+      rawCaller.call({
+        method: "editPost",
+        args: ["a", ChannelType.Slack, null],
+      }),
+    ).rejects.toThrow();
+
+    expect(leaderWorker.reply).not.toHaveBeenCalled();
+    expect(leaderWorker.editPost).not.toHaveBeenCalled();
+
+    const sentFrames: unknown[] = [];
+    const spyingBus: RedisBus = {
+      ...bus,
+      publishNow: async (channel, payload) => {
+        if (channel === "rpc:channels") sentFrames.push(payload);
+        return bus.publishNow(channel, payload);
+      },
+    };
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      isLeader: () => false,
+    });
+    await expect(
+      (follower.reply as (...args: unknown[]) => Promise<unknown>)(
+        "a",
+        ChannelType.Slack,
+      ),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      follower.reply("a", ChannelType.Slack, null as never),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      (follower.editPost as (...args: unknown[]) => Promise<unknown>)(
+        "a",
+        ChannelType.Slack,
+      ),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      follower.editPost("a", ChannelType.Slack, null as never),
+    ).rejects.toThrow(TypeError);
+    expect(sentFrames).toEqual([]);
+
+    rawCaller.close();
+    await follower.stopAll();
+    await leader.stopAll();
+  });
+
+  // TEST_SCENARIO: Passing a fixed-arity facade method as an Array.prototype.map callback must discard JS's extra (index, array) arguments so the leader's strict tuple schema still accepts the wire args.
+  it("caps fixed-arity facade methods when used as callbacks", async () => {
+    const bus = fakeBus();
+    const leaderWorker = fakeSlackWorker();
+    const frames: unknown[] = [];
+    const spyingBus: RedisBus = {
+      ...bus,
+      publishNow: async (channel, payload) => {
+        if (channel === "rpc:channels")
+          frames.push((JSON.parse(payload) as { body: unknown }).body);
+        return bus.publishNow(channel, payload);
+      },
+    };
+    const leader = createChannelManager({
+      slackWorker: leaderWorker,
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      isLeader: () => true,
+    });
+    const follower = createChannelManager({
+      slackWorker: fakeSlackWorker(),
+      rpc: createBusRpc<ChannelRpcRequest, unknown>({
+        bus: spyingBus,
+        service: "channels",
+      }),
+      isLeader: () => false,
+    });
+    await leader.bootstrap(new Map());
+
+    expect(await Promise.all(["id"].map(follower.placeOwnerRequest))).toEqual([
+      { placed: 0 },
+    ]);
+    expect(frames).toEqual([{ method: "placeOwnerRequest", args: ["id"] }]);
+
+    await follower.stopAll();
+    await leader.stopAll();
   });
 });

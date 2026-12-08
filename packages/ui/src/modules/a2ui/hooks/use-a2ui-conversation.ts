@@ -7,10 +7,9 @@ import type { A2uiConversationState } from "../contexts/a2ui-conversation-contex
 import { buildConversation } from "../lib/build-conversation.js";
 import { collectBlocks } from "../lib/collect-blocks.js";
 import {
-  answeredCallIds,
   MAX_AUTOMATIC_REPLIES,
   pendingResponses,
-  trailingAutomaticReplies,
+  summarizeUserReplies,
 } from "../lib/function-replies.js";
 import { openSurfaceIds } from "../lib/open-surfaces.js";
 import { withRendererMetadata as attachMetadata } from "../lib/outgoing.js";
@@ -36,15 +35,20 @@ export function useA2uiConversation(
   const last = lastReply(messages);
   const liveMessageId =
     last && last.role === "assistant" && !last.streaming ? last.id : null;
+  const userReplies = useMemo(() => summarizeUserReplies(messages), [messages]);
   const openSurfaces = useMemo(
-    () => openSurfaceIds(conversation, messages, liveMessageId),
-    [conversation, messages, liveMessageId],
+    () =>
+      openSurfaceIds(
+        conversation,
+        messages,
+        liveMessageId,
+        userReplies.answers,
+      ),
+    [conversation, messages, liveMessageId, userReplies.answers],
   );
-  const answeredCalls = useMemo(() => answeredCallIds(messages), [messages]);
-  const autoRepliesPaused = useMemo(
-    () => trailingAutomaticReplies(messages) >= MAX_AUTOMATIC_REPLIES,
-    [messages],
-  );
+  const { answeredCalls } = userReplies;
+  const autoRepliesPaused =
+    userReplies.trailingAutomaticReplies >= MAX_AUTOMATIC_REPLIES;
   const pending = useMemo(
     () => pendingResponses(conversation, liveMessageId, answeredCalls),
     [conversation, liveMessageId, answeredCalls],

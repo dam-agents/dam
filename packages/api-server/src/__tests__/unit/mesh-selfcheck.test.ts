@@ -50,19 +50,23 @@ function sharedRedis() {
     return entry;
   };
   const port: RedisPort = {
-    async scan(_cursor: string, _match: string, pattern: string) {
-      state.scans += 1;
-      state.scansInFlight += 1;
-      state.mostScansInFlight = Math.max(
-        state.mostScansInFlight,
-        state.scansInFlight,
-      );
-      if (state.hangScan) return new Promise(() => {});
-      const prefix = pattern.slice(0, -1);
-      state.scansInFlight -= 1;
-      const keys = [...entries.keys()].filter((key) => key.startsWith(prefix));
-      if (state.duplicate !== "") keys.push(state.duplicate);
-      return ["0", keys] as unknown as [string, string[]];
+    scanStream({ match: pattern }: { match: string }) {
+      return (async function* () {
+        state.scans += 1;
+        state.scansInFlight += 1;
+        state.mostScansInFlight = Math.max(
+          state.mostScansInFlight,
+          state.scansInFlight,
+        );
+        if (state.hangScan) await new Promise(() => {});
+        const prefix = pattern.slice(0, -1);
+        state.scansInFlight -= 1;
+        const keys = [...entries.keys()].filter((key) =>
+          key.startsWith(prefix),
+        );
+        if (state.duplicate !== "") keys.push(state.duplicate);
+        yield keys;
+      })();
     },
     async mget(...keys: string[]) {
       return keys.map((key) => live(key)?.value ?? null);

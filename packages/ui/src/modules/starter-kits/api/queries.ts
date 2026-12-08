@@ -1,7 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { LINKED_KIT_CATALOG } from "api-server-api";
 
-import { api } from "../../../api.js";
 import { trpc } from "../../../trpc.js";
 import { kitLinkUrl } from "../lib/kit-link.js";
 
@@ -52,10 +51,13 @@ export function useKitUpdateChanges(
   target: string | null,
   enabled: boolean,
 ) {
+  const base = trpc.starterKits.updateChanges.queryOptions({ agentId });
   return useQuery({
-    queryKey: [...trpc.starterKits.updateChanges.queryKey({ agentId }), target],
-    queryFn: () => api.starterKits.updateChanges.query({ agentId }),
-    enabled: enabled && target !== null,
+    queryKey: [...base.queryKey, target],
+    queryFn:
+      enabled && target !== null
+        ? (ctx) => base.queryFn!({ ...ctx, queryKey: base.queryKey })
+        : skipToken,
     staleTime: Infinity,
   });
 }

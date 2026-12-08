@@ -1,5 +1,5 @@
 import type { PromptUpdate } from "../../../core/acp-client.js";
-import { formatError } from "../../../core/format-error.js";
+import { slackErrorCode } from "./slack-error-code.js";
 import { getLogger } from "../../../core/logger.js";
 import { agentContextBlock, type AgentFooter } from "./agent-footer.js";
 import type { SlackBlock, SlackGateway } from "./slack-gateway.js";
@@ -75,7 +75,7 @@ export function createTurnPresenter(
   function onWriteFailed(err: unknown) {
     statusDisabled = true;
     getLogger().debug(
-      { agentId: instanceName, err: formatError(err) },
+      { agentId: instanceName, code: slackErrorCode(err) },
       "slack.status.failed (disabling status for this turn)",
     );
   }
@@ -174,7 +174,7 @@ export function createTurnPresenter(
         await gw.setStatus({ channel, threadTs, teamId, status: "" });
       } catch (err) {
         getLogger().debug(
-          { err: formatError(err) },
+          { code: slackErrorCode(err) },
           "slack status clear errored",
         );
       }

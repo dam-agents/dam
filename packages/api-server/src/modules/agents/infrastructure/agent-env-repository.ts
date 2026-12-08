@@ -6,8 +6,6 @@ export interface AgentEnvRepository {
   list(agentId: string): Promise<EnvVar[]>;
   listMany(agentIds: string[]): Promise<Map<string, EnvVar[]>>;
   replace(agentId: string, env: EnvVar[]): Promise<void>;
-  deleteForAgent(agentId: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
 }
 
 export function createAgentEnvRepository(db: Db): AgentEnvRepository {
@@ -50,17 +48,6 @@ export function createAgentEnvRepository(db: Db): AgentEnvRepository {
         await tx.delete(agentEnv).where(eq(agentEnv.agentId, agentId));
         if (rows.length > 0) await tx.insert(agentEnv).values(rows);
       });
-    },
-
-    async deleteForAgent(agentId) {
-      await db.delete(agentEnv).where(eq(agentEnv.agentId, agentId));
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .selectDistinct({ agentId: agentEnv.agentId })
-        .from(agentEnv);
-      return rows.map((r) => r.agentId);
     },
   };
 }

@@ -82,13 +82,35 @@ export interface Inheritance {
   onSpawned?: (id: string) => void;
 }
 
-export function inheritanceBody(
-  opts: Inheritance,
+export function targetBody(
+  opts: Setup & Inheritance & { label?: string; ttlMs?: number },
 ): Pick<
   SpawnInvocationRequest,
-  "connections" | "egress" | "keep" | "keepForMs" | "idleTimeoutMin"
+  | "harness"
+  | "image"
+  | "label"
+  | "ttlMs"
+  | "seed"
+  | "install"
+  | "env"
+  | "resources"
+  | "skills"
+  | "connections"
+  | "egress"
+  | "keep"
+  | "keepForMs"
+  | "idleTimeoutMin"
 > {
   return {
+    ...(opts.harness ? { harness: opts.harness } : {}),
+    ...(opts.image ? { image: opts.image } : {}),
+    ...(opts.label !== undefined ? { label: opts.label } : {}),
+    ...(opts.ttlMs !== undefined ? { ttlMs: opts.ttlMs } : {}),
+    ...(opts.seed ? { seed: opts.seed } : {}),
+    ...(opts.install ? { install: opts.install } : {}),
+    ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.resources ? { resources: opts.resources } : {}),
+    ...(opts.skills ? { skills: opts.skills } : {}),
     ...(opts.connections !== undefined
       ? { connections: opts.connections }
       : {}),
@@ -126,11 +148,6 @@ export async function spawn<T = unknown>(opts: SpawnOptions): Promise<T> {
     ttlMs,
     pollMs = 5000,
     timeoutMs = defaultTimeoutMs(ttlMs),
-    seed,
-    install,
-    env,
-    resources,
-    skills,
     signal,
   } = opts;
 
@@ -149,17 +166,8 @@ export async function spawn<T = unknown>(opts: SpawnOptions): Promise<T> {
   const body: SpawnInvocationRequest = {
     prompt,
     schema: s(schema),
-    ...inheritanceBody(opts),
+    ...targetBody(opts),
   };
-  if (harness) body.harness = harness;
-  if (image) body.image = image;
-  if (label !== undefined) body.label = label;
-  if (ttlMs !== undefined) body.ttlMs = ttlMs;
-  if (seed) body.seed = seed;
-  if (install) body.install = install;
-  if (env) body.env = env;
-  if (resources) body.resources = resources;
-  if (skills) body.skills = skills;
   const options =
     configOptions && Object.keys(configOptions).length > 0
       ? configOptions

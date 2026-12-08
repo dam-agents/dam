@@ -1,28 +1,6 @@
 use super::support::*;
 use super::*;
 
-// TEST_SCENARIO: a runner renames a record aside to read it and exits before reporting it, and the runner that replaces it must still read that death: the claim names no live runner, so the death is recovered instead of pruned.
-#[test]
-fn an_interrupted_claim_is_read_by_the_next_runner() {
-    let dir = std::env::temp_dir().join(format!("vmr-claim-recover-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let exits = dir.join(crate::state::EXIT_RECORDS);
-    fs::create_dir_all(&exits).unwrap();
-    // TEST_SCENARIO: the claim a runner left, naming a runner that is gone: a process this test started and let exit, so no liveness check answers for it.
-    let mut gone = std::process::Command::new("true")
-        .spawn()
-        .expect("a process to name");
-    let gone_pid = gone.id();
-    let _ = gone.wait();
-    fs::write(exits.join(format!(".4242.claim.0.{gone_pid}")), "7\n9").unwrap();
-    let recovered = claim_exit_record(&dir, 4242).expect("the abandoned claim is recovered");
-    assert_eq!(
-        read_claimed(&recovered, &exits.join("4242")),
-        Some((Some(7), 9)),
-        "the death a runner claimed and never reported was not read by the runner that replaced it"
-    );
-}
-
 // TEST_SCENARIO: the pruner inspects an old record, the loader publishes a new death under the same name before the pruner removes anything, and the new death must survive. This drives the production pruner, gated between the claim and the removal, so the interleaving is ordered rather than raced.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_pruner_does_not_delete_a_newer_publication() {

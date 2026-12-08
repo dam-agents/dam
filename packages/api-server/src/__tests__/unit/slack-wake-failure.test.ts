@@ -61,6 +61,8 @@ function harness(
       ],
     } as never,
     unbindSlackChannel: async () => {},
+    slackOwnerIn: async () => null,
+    ownedAgentNames: async () => [],
     setSlackChannelAmbient: async () => {},
     setSlackChannelHistory: async () => {},
     agentsFor: () => ({}) as never,
@@ -116,6 +118,32 @@ describe("slack wake-failure surfacing", () => {
     expect((h.turnEvents().at(-1) as { outcome: string }).outcome).toBe(
       "success",
     );
+  });
+
+  it("a refused ephemeral names its code and nothing of Slack's text", async () => {
+    const h = harness(async (_id, opts) => {
+      opts?.onWaking?.();
+    });
+    h.gw.postEphemeral = async () => {
+      throw Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "channel_not_found" },
+      });
+    };
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await h.mention();
+    } finally {
+      process.stderr.write = write;
+    }
+
+    const log = written.join("");
+    expect(log).toContain("[slack] postEphemeral failed (channel_not_found)");
+    expect(log).not.toContain("provider-marker");
   });
 
   it("hard failure: posts human copy, never the internal error string", async () => {

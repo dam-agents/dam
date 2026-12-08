@@ -304,93 +304,29 @@ export function unmetNeed(
   return null;
 }
 
-interface ScriptEnd {
-  exitCode: number | null;
-  streams: InvocationOutput;
+interface Polled {
+  id: string;
+  view: InvocationView | null;
 }
 
-interface RunOf {
-  run?: string;
-  session?: string;
-}
+const statusOf = (view: InvocationView | null) =>
+  !view
+    ? "unknown"
+    : view.status === "asking" && !view.question
+      ? "running"
+      : view.status;
 
-type EgressAnswersView = NonNullable<InvocationView["egress"]>;
+const runIdOf = ({ view }: Polled): string | undefined =>
+  view && view.status !== "idle" && view.run ? view.run : undefined;
 
-type Settled =
-  | ({
-      id: string;
-      status: "done";
-      result: unknown;
-      script?: ScriptEnd;
-      egress?: EgressAnswersView;
-    } & RunOf)
-  | ({
-      id: string;
-      status: "failed";
-      reason: string | undefined;
-      script?: ScriptEnd;
-      egress?: EgressAnswersView;
-    } & RunOf)
-  | ({ id: string; status: "running"; waiting?: string } & RunOf)
-  | ({
-      id: string;
-      status: "asking";
-      question: NonNullable<InvocationView["question"]>;
-    } & RunOf)
-  | { id: string; status: "idle" }
-  | { id: string; status: "unknown" };
-
-const runIdsOf = (settled: Settled[], wanted: Settled["status"][]): string[] =>
-  settled.flatMap((s) =>
-    wanted.includes(s.status) && "run" in s && s.run ? [s.run] : [],
-  );
-
-async function readAll(ops: DriverOps, ids: string[]): Promise<Settled[]> {
-  return Promise.all(
-    ids.map(async (id): Promise<Settled> => {
-      const view = await ops.get(id);
-      if (!view) return { id, status: "unknown" };
-      const script =
-        view.output !== undefined
-          ? {
-              script: { exitCode: view.exitCode ?? null, streams: view.output },
-            }
-          : {};
-      const runOf: RunOf = {
-        ...(view.run && { run: view.run }),
-        ...(view.session && { session: view.session }),
-      };
-      const egress = view.egress ? { egress: view.egress } : {};
-      if (view.status === "done")
-        return {
-          id,
-          status: "done",
-          result: view.result,
-          ...script,
-          ...egress,
-          ...runOf,
-        };
-      if (view.status === "failed")
-        return {
-          id,
-          status: "failed",
-          reason: view.errorReason,
-          ...script,
-          ...egress,
-          ...runOf,
-        };
-      if (view.status === "idle") return { id, status: "idle" };
-      if (view.status === "asking" && view.question)
-        return { id, status: "asking", question: view.question, ...runOf };
-      return {
-        id,
-        status: "running",
-        ...(view.waiting && { waiting: view.waiting }),
-        ...runOf,
-      };
-    }),
-  );
-}
+const runIdsOf = (
+  polled: Polled[],
+  wanted: readonly ReturnType<typeof statusOf>[],
+): string[] =>
+  polled.flatMap((p) => {
+    const run = runIdOf(p);
+    return run && wanted.includes(statusOf(p.view)) ? [run] : [];
+  });
 
 const PREVIEW_EDGE_BYTES = 1_000;
 
@@ -403,18 +339,19 @@ const PREVIEW_EDGE_BYTES = 1_000;
 async function scriptReport(
   ops: DriverOps,
   id: string,
-  script: ScriptEnd,
+  exitCode: number | null,
+  streams: InvocationOutput,
 ): Promise<object> {
-  const streams = await Promise.all(
+  const entries = await Promise.all(
     INVOCATION_OUTPUT_STREAMS.map(async (stream) => {
-      if (!script.streams[stream]) return [stream, "already read or expired"];
+      if (!streams[stream]) return [stream, "already read or expired"];
       const preview = await ops.outputPreview(id, stream, PREVIEW_EDGE_BYTES);
       return [stream, preview ?? "already read or expired"];
     }),
   );
   return {
-    exitCode: script.exitCode,
-    ...Object.fromEntries(streams),
+    exitCode,
+    ...Object.fromEntries(entries),
     read: "fetch_subagent_output saves a stream in full to a file",
   };
 }
@@ -434,10 +371,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a run's own id and session come back only when they differ from what the caller passed, so a one-off sub-agent's result reads as it always did.
-function runFields(s: { id: string } & RunOf): RunOf {
+function runFields(id: string, view: InvocationView) {
   return {
-    ...(s.run && s.run !== s.id && { run: s.run }),
-    ...(s.session && { session: s.session }),
+    ...(view.run && view.run !== id && { run: view.run }),
+    ...(view.session && { session: view.session }),
   };
 }
 
@@ -445,78 +382,96 @@ const OWNER_QUESTION_NOTE =
   "your owner sees this question in your chat and answers the sub-agent there. You cannot answer it and need not relay it: do not wait on it, carry on with your other work";
 
 // UNIT_BOUNDARY_DESCRIPTION: a question the driver has not been handed yet ends a wait like a finished sub-agent does; one it was handed keeps the wait open like a running one, since the sub-agent goes on once it is answered.
-const newlyAsking = (s: Settled): boolean =>
-  s.status === "asking" && !s.question.told;
-const stillAsking = (s: Settled): boolean =>
-  s.status === "asking" && s.question.told;
+const newlyAsking = ({ view }: Polled): boolean =>
+  view?.status === "asking" &&
+  view.question !== undefined &&
+  !view.question.told;
+const stillAsking = ({ view }: Polled): boolean =>
+  view?.status === "asking" &&
+  view.question !== undefined &&
+  view.question.told;
 
 async function summarize(
   ops: DriverOps,
-  all: Settled[],
+  all: Polled[],
   kept: boolean,
   inTurn: ReadonlySet<string>,
 ) {
-  const turned = (s: Settled) =>
-    "run" in s && s.run !== undefined && inTurn.has(s.run);
-  const settled = all.filter((s) => !turned(s));
-  const runFieldsOf = (s: { id: string } & RunOf): RunOf =>
-    kept ? runFields(s) : {};
+  const turned = (p: Polled) => {
+    const run = runIdOf(p);
+    return run !== undefined && inTurn.has(run);
+  };
+  const settled = all.filter((p) => !turned(p));
+  const runFieldsOf = (id: string, view: InvocationView) =>
+    kept ? runFields(id, view) : {};
   const ended = await Promise.all(
-    settled.map(async (s) =>
-      (s.status === "done" || s.status === "failed") && s.script
-        ? { ...s, report: await scriptReport(ops, s.run ?? s.id, s.script) }
-        : { ...s, report: undefined },
-    ),
+    settled.map(async (p) => ({
+      ...p,
+      report:
+        (p.view?.status === "done" || p.view?.status === "failed") &&
+        p.view.output !== undefined
+          ? await scriptReport(
+              ops,
+              runIdOf(p) ?? p.id,
+              p.view.exitCode ?? null,
+              p.view.output,
+            )
+          : undefined,
+    })),
   );
   return {
-    done: ended.flatMap((s) =>
-      s.status === "done"
+    done: ended.flatMap(({ id, view, report }) =>
+      view?.status === "done"
         ? [
             {
-              id: s.id,
-              ...runFieldsOf(s),
-              ...(s.report ?? { result: s.result }),
-              ...(s.egress && { egress: s.egress }),
+              id,
+              ...runFieldsOf(id, view),
+              ...(report ?? { result: view.result }),
+              ...(view.egress && { egress: view.egress }),
             },
           ]
         : [],
     ),
-    failed: ended.flatMap((s) =>
-      s.status === "failed"
+    failed: ended.flatMap(({ id, view, report }) =>
+      view?.status === "failed"
         ? [
             {
-              id: s.id,
-              ...runFieldsOf(s),
-              reason: s.reason ?? null,
-              ...s.report,
-              ...(s.egress && { egress: s.egress }),
+              id,
+              ...runFieldsOf(id, view),
+              reason: view.errorReason ?? null,
+              ...report,
+              ...(view.egress && { egress: view.egress }),
             },
           ]
         : [],
     ),
-    running: settled.flatMap((s) => (s.status === "running" ? [s.id] : [])),
-    waitingToStart: settled.flatMap((s) =>
-      s.status === "running" && s.waiting
-        ? [{ id: s.id, reason: s.waiting }]
+    running: settled.flatMap((p) =>
+      statusOf(p.view) === "running" ? [p.id] : [],
+    ),
+    waitingToStart: settled.flatMap((p) =>
+      statusOf(p.view) === "running" && p.view?.waiting
+        ? [{ id: p.id, reason: p.view.waiting }]
         : [],
     ),
-    needsOwnerAnswer: settled.flatMap((s) =>
-      s.status === "asking"
+    needsOwnerAnswer: settled.flatMap(({ id, view }) =>
+      view?.status === "asking" && view.question
         ? [
             {
-              id: s.id,
-              question: s.question.text,
-              options: s.question.options,
-              default: s.question.default,
-              answerBy: s.question.answerBy,
+              id,
+              question: view.question.text,
+              options: view.question.options,
+              default: view.question.default,
+              answerBy: view.question.answerBy,
               note: OWNER_QUESTION_NOTE,
             },
           ]
         : [],
     ),
-    idle: settled.flatMap((s) => (s.status === "idle" ? [s.id] : [])),
-    unknown: settled.flatMap((s) => (s.status === "unknown" ? [s.id] : [])),
-    deliveredAsTurn: all.filter(turned).map((s) => s.id),
+    idle: settled.flatMap(({ id, view }) =>
+      view?.status === "idle" ? [id] : [],
+    ),
+    unknown: settled.flatMap(({ id, view }) => (view === null ? [id] : [])),
+    deliveredAsTurn: all.filter(turned).map((p) => p.id),
   };
 }
 
@@ -919,15 +874,15 @@ export function registerSubAgentTools(
         const signal = requestSignal
           ? AbortSignal.any([extra.signal, requestSignal])
           : extra.signal;
-        const lease = (settled: Settled[]) =>
+        const lease = (polled: Polled[]) =>
           awaits.markAwaited(
-            runIdsOf(settled, ["running"]),
+            runIdsOf(polled, ["running"]),
             new Date(Date.now() + pollMs * LEASE_POLLS),
           );
         const progressToken = extra._meta?.progressToken;
         let beats = 0;
         let lastBeat = Date.now();
-        const heartbeat = async (settled: Settled[]) => {
+        const heartbeat = async (polled: Polled[]) => {
           if (
             progressToken === undefined ||
             Date.now() - lastBeat < PROGRESS_INTERVAL_MS
@@ -935,8 +890,8 @@ export function registerSubAgentTools(
             return;
           lastBeat = Date.now();
           beats += 1;
-          const running = settled.filter((s) => s.status === "running");
-          const waiting = running.filter((s) => s.waiting).length;
+          const running = polled.filter((p) => statusOf(p.view) === "running");
+          const waiting = running.filter((p) => p.view?.waiting).length;
           await extra
             .sendNotification({
               method: "notifications/progress",
@@ -948,17 +903,25 @@ export function registerSubAgentTools(
             })
             .catch(() => {});
         };
-        let settled = await readAll(ops, unique);
+        const pollAll = (): Promise<Polled[]> =>
+          Promise.all(
+            unique.map(async (id) => ({ id, view: await ops.get(id) })),
+          );
+        let polled = await pollAll();
         await awaits.markAwaited(
-          runIdsOf(settled, ["running", "done", "failed", "asking"]),
+          runIdsOf(polled, ["running", "done", "failed", "asking"]),
           new Date(Date.now() + pollMs * LEASE_POLLS),
         );
         while (
-          !settled.some(
-            (s) =>
-              s.status === "done" || s.status === "failed" || newlyAsking(s),
+          !polled.some(
+            (p) =>
+              p.view?.status === "done" ||
+              p.view?.status === "failed" ||
+              newlyAsking(p),
           ) &&
-          settled.some((s) => s.status === "running" || stillAsking(s)) &&
+          polled.some(
+            (p) => statusOf(p.view) === "running" || stillAsking(p),
+          ) &&
           Date.now() < deadline &&
           !signal.aborted
         ) {
@@ -966,14 +929,14 @@ export function registerSubAgentTools(
             Math.min(pollMs, Math.max(deadline - Date.now(), 0)),
             signal,
           );
-          await lease(settled);
-          settled = await readAll(ops, unique);
-          await heartbeat(settled);
+          await lease(polled);
+          polled = await pollAll();
+          await heartbeat(polled);
         }
         const grace = () => new Date(Date.now() + AWAIT_AGAIN_GRACE_MS);
         if (signal.aborted) {
           await awaits.markAwaited(
-            runIdsOf(settled, ["running", "done", "failed", "asking"]),
+            runIdsOf(polled, ["running", "done", "failed", "asking"]),
             grace(),
           );
           return json({});
@@ -981,14 +944,14 @@ export function registerSubAgentTools(
         const inTurn = new Set(
           (
             await awaits.collect([
-              ...runIdsOf(settled, ["done", "failed"]),
-              ...runIdsOf(settled.filter(newlyAsking), ["asking"]),
+              ...runIdsOf(polled, ["done", "failed"]),
+              ...runIdsOf(polled.filter(newlyAsking), ["asking"]),
             ])
           ).inTurn,
         );
-        const running = runIdsOf(settled, ["running"]);
+        const running = runIdsOf(polled, ["running"]);
         if (running.length > 0) await awaits.markAwaited(running, grace());
-        return json(await summarize(ops, settled, kept, inTurn));
+        return json(await summarize(ops, polled, kept, inTurn));
       }),
   );
 

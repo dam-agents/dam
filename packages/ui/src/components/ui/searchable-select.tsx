@@ -88,14 +88,21 @@ export function SearchableSelect({
       e.preventDefault();
       const opt = filtered[highlight];
       if (opt) commit(opt);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      close();
     }
   };
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div
+      ref={containerRef}
+      data-escape-layer={open ? "" : undefined}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          close();
+        }
+      }}
+      className="relative w-full"
+    >
       <button
         ref={triggerRef}
         type="button"

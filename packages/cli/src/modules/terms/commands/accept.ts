@@ -1,20 +1,19 @@
 import { Command } from "commander";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_RUNTIME_FAILURE, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   printServiceError,
   exitOnServiceError,
 } from "../../shared/trpc/print.js";
-import type { TermsService } from "../services/terms-service.js";
+import { fetchTermsDocument } from "./show.js";
 
-export function buildAcceptCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createTermsService: (host: string) => TermsService;
-}): Command {
+export function buildAcceptCommand(deps: TrpcCommandDeps): Command {
   return new Command("accept")
     .description(
       "Accept the current Terms of Use — interactive on a TTY, use --yes for CI/headless",
@@ -47,8 +46,7 @@ export function buildAcceptCommand(deps: {
           process.exit(EXIT_RUNTIME_FAILURE);
         }
 
-        const service = deps.createTermsService(host);
-        const doc = await service.document();
+        const doc = await fetchTermsDocument(host);
         exitOnServiceError(doc, host);
         const currentVersion = doc.value.version;
 
@@ -71,7 +69,9 @@ export function buildAcceptCommand(deps: {
             exitCancelled({ json: opts.json });
         }
 
-        const accepted = await service.accept(currentVersion);
+        const accepted = await trpcCall(() =>
+          deps.buildTrpc(host).terms.accept.mutate({ version: currentVersion }),
+        );
         if (!accepted.ok) {
           if (
             accepted.error.kind === "transport" &&

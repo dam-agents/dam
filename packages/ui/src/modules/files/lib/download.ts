@@ -1,3 +1,5 @@
+import { downloadBlob } from "@/lib/download-blob";
+
 import { fetchFileContent, type FileContent } from "../api/queries.js";
 
 export function base64ToBlob(base64: string, mimeType: string): Blob {
@@ -12,11 +14,7 @@ export function downloadFileContent(file: FileContent): void {
   const blob = file.binary
     ? base64ToBlob(file.content, file.mimeType ?? "application/octet-stream")
     : new Blob([file.content], { type: file.mimeType ?? "text/plain" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  downloadBlob(blob, name);
 }
 
 export async function downloadFileAt(

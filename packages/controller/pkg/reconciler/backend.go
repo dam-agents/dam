@@ -75,8 +75,7 @@ func (b crAgentBackend) List(ctx context.Context, selector labels.Selector) ([]u
 }
 
 func (b crAgentBackend) UpdateStatus(ctx context.Context, name string, mutate func(*apiv1.AgentStatus)) error {
-	_, err := updateAgentStatusWhile(ctx, b.dynamic, b.namespace, name, nil, mutate)
-	return err
+	return updateAgentStatus(ctx, b.dynamic, b.namespace, name, mutate)
 }
 
 func (b crAgentBackend) PatchAgent(ctx context.Context, name string, ann map[string]*string) error {
@@ -96,24 +95,12 @@ func (crAgentBackend) SpecWritable() bool { return true }
 func (crAgentBackend) Healthy() error { return nil }
 
 func updateAgentStatus(ctx context.Context, dyn dynamic.Interface, namespace, name string, mutate func(*apiv1.AgentStatus)) error {
-	_, err := updateAgentStatusWhile(ctx, dyn, namespace, name, nil, mutate)
-	return err
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a status update that applies only while `guard` holds for the Agent as read. The update carries the version it read, so a write to the Agent in between — its annotations included — makes it conflict and read again, and the guard is asked again of what changed. Reports whether the update was applied, or was already in place.
-func updateAgentStatusWhile(ctx context.Context, dyn dynamic.Interface, namespace, name string, guard func(*unstructured.Unstructured) bool, mutate func(*apiv1.AgentStatus)) (bool, error) {
 	cli := dyn.Resource(AgentsGVR).Namespace(namespace)
-	applied := false
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		applied = false
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		obj, err := cli.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return fmt.Errorf("getting agent %s/%s: %w", namespace, name, err)
 		}
-		if guard != nil && !guard(obj) {
-			return nil
-		}
-		applied = true
 		var current apiv1.AgentStatus
 		if raw, ok, _ := unstructured.NestedMap(obj.Object, "status"); ok && raw != nil {
 			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(raw, &current); err != nil {
@@ -135,7 +122,6 @@ func updateAgentStatusWhile(ctx context.Context, dyn dynamic.Interface, namespac
 		_, err = cli.UpdateStatus(ctx, obj, metav1.UpdateOptions{})
 		return err
 	})
-	return applied, err
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a nil value removes the annotation. Entries are sorted so one change always renders as one patch.

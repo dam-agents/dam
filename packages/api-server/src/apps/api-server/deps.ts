@@ -65,8 +65,10 @@ import type {
 import type { SchedulesBoot } from "../../modules/schedules/index.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import type { SkillSourceSeed } from "../../modules/skills/index.js";
-import type { MetricsReader } from "../../modules/metrics/index.js";
-import type { TelemetryReader } from "../../modules/telemetry/index.js";
+import type {
+  MetricsReader,
+  TelemetryReader,
+} from "../../modules/telemetry/index.js";
 import type { TemplatesRepository } from "../../modules/templates/infrastructure/templates-repository.js";
 import type {
   KitUpstream,
@@ -114,7 +116,6 @@ export interface ApiServerDeps {
     | { kind: "unreachable" }
     | { kind: "none" }
   >;
-  slackInstallCallbackUrl: string;
   telegramBindFlows?: TelegramBindFlowStore;
   slackBindFlows: SlackBindFlowStore;
   seedSources: SkillSourceSeed[];
@@ -155,8 +156,7 @@ export interface ApiServerDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: `agents` keeps its owner pseudonymised, so a
    * module that joins it by owner hashes the caller's subject the same way. */
   subPseudonymizer: SubPseudonymizer;
-  metricsReader: MetricsReader | null;
-  telemetryReader: TelemetryReader | null;
+  telemetryReader: (TelemetryReader & MetricsReader) | null;
   terms: TermsService;
   isTermsAccepted: IsAcceptedPort;
   e2e: E2eService;
@@ -184,7 +184,6 @@ export interface ApiServerDeps {
   auth: ReturnType<typeof createAuth>;
   jwksWarmup: ReturnType<typeof startJwksWarmup>;
   surfaceAttribution: SurfaceAttribution;
-  slackOauthCallbackUrl: string;
   addresses: AddressSets;
   shareHostGate: MiddlewareHandler;
   environmentGate: EnvironmentGate;

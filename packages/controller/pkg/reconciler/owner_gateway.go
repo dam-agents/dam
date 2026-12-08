@@ -183,7 +183,7 @@ func buildOwnerGatewayDeployment(owner string, cfg *config.Config, ownerRefs []m
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: everything an owner gateway reads from its files, in one Secret mounted as one volume: the bootstrap, the listener, cluster and leaf-SDS files, the Lua bodies, the resolver's Corefile, and the signing credentials and upstream CAs of the connections its agents' chains name. One volume is the point: the kubelet flips a projected volume once, all its keys together, so a file that names a credential and the credential itself become visible at the same moment. Across two volumes Envoy can read the file that names a credential while the other volume still lacks it, and a credentials provider built then never reads its file again, which is the failure this shape removes.
-func buildOwnerGatewaySecret(owner string, cfg *config.Config, rendered ownerGatewayConfig, corefile string, granted [][]corev1.Secret, ownerRefs []metav1.OwnerReference) (*corev1.Secret, []string) {
+func buildOwnerGatewaySecret(owner string, cfg *config.Config, rendered ownerGatewayConfig, corefile string, granted [][]corev1.Secret, ownerRefs []metav1.OwnerReference) *corev1.Secret {
 	data := map[string][]byte{
 		ownerGatewayBootstrap:  []byte(rendered.Bootstrap),
 		ownerGatewayLDSKey:     []byte(rendered.LDS),
@@ -208,16 +208,13 @@ func buildOwnerGatewaySecret(owner string, cfg *config.Config, rendered ownerGat
 	}
 	names := slices.Sorted(maps.Keys(byName))
 	h := sha256.New()
-	var keys []string
 	for _, name := range names {
 		for _, k := range gatewayDataKeys(byName[name]) {
 			key := name + "." + k
 			data[key] = byName[name].Data[k]
-			keys = append(keys, key)
 			fmt.Fprintf(h, "%s\n%x\n", key, sha256.Sum256(byName[name].Data[k]))
 		}
 	}
-	slices.Sort(keys)
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            ownerGatewayName(cfg.ReleaseName, owner),
@@ -228,7 +225,7 @@ func buildOwnerGatewaySecret(owner string, cfg *config.Config, rendered ownerGat
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: data,
-	}, keys
+	}
 }
 
 func secretSize(secret *corev1.Secret) int {
@@ -307,10 +304,9 @@ func (r *AgentReconciler) ownerGatewayServices(ctx context.Context, owner string
 	return out, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one render of an owner gateway: the Secret it writes, the credential files that Secret carries, and the agents its leaf certificate names. `revisions` is what each agent's health path will answer, which the probe compares against.
+// UNIT_BOUNDARY_DESCRIPTION: one render of an owner gateway: the Secret it writes and the agents its leaf certificate names. `revisions` is what each agent's health path will answer, which the probe compares against.
 type ownerRender struct {
 	files      *corev1.Secret
-	keys       []string
 	leafAgents []ownerLeafAgent
 	revisions  map[string]string
 }
@@ -342,7 +338,7 @@ func ownerGatewayFingerprint(members map[string]ownerGatewayMember, names []stri
 // UNIT_BOUNDARY_DESCRIPTION: renders and applies the owner gateway for every vm Agent of the owner, from an agent's reconcile while it holds the owner's lock. Every agent gets its slot first, recorded on its own gateway Service, so the listeners render on their final ports. The Secret holding the files and the credentials must fit in 1 MiB, the limit of one object, and it is one object so that a file and the credential it names reach the pod together; a larger owner is refused, until an xDS server in the controller replaces the files. A refused owner, or one whose flag is off, renders only the agents still on it, so their grants stay current while each moves back to its own gateway, and the owner gateway goes once none is left on it.
 func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) (map[string]ownerGatewayMember, error) {
 	refs := r.runnerOwnerRef(ctx)
-	items, err := r.ownerAgents(ctx, owner)
+	owned, err := r.ownerAgents(ctx, owner, true)
 	if err != nil {
 		return nil, err
 	}
@@ -352,9 +348,8 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	var vmAgents []*apiv1.Agent
 	var vmNames []string
-	for _, obj := range items {
-		agent, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil || agent.DeletionTimestamp != nil {
+	for _, agent := range owned {
+		if agent.DeletionTimestamp != nil {
 			continue
 		}
 		vmAgents = append(vmAgents, agent)
@@ -425,7 +420,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		if err != nil {
 			return out, err
 		}
-		out.files, out.keys = buildOwnerGatewaySecret(owner, r.config, rendered, ownerResolverCorefile(blocks), granted, refs)
+		out.files = buildOwnerGatewaySecret(owner, r.config, rendered, ownerResolverCorefile(blocks), granted, refs)
 		out.revisions = rendered.Revisions
 		return out, nil
 	}
@@ -436,7 +431,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the plan is built from the membership the owner keeps, never from a wider render it may refuse, so a discarded render cannot record a credential as published. Its requeues are made only for the plan that is kept, below: a refused wide render's plan named every member of the owner, and requeuing them reconciled every agent of a refused owner each time it was refused again.
 	planFor := func(names []string) *ownerGatewayRepairPlan {
-		return r.ownerGatewayRepairPlan(owner, memberKeys(held, names), credentialKeysFor(held, names), receipts, r.clockNow())
+		return r.ownerGatewayRepairPlan(owner, memberKeys(held, names), receipts, r.clockNow())
 	}
 	budget := cmp.Or(r.ownerGatewayBudget, ownerGatewayConfigBudget) - ownerGatewayHeadroom
 	// UNIT_BOUNDARY_DESCRIPTION: a refusal is remembered against what decides the wide render's size, so an owner that stays too large renders the membership it serves and nothing else: the wide render costs its whole configuration. A fingerprint that moved (an agent added or removed, a grant, a credential of another length, a promoted host, a moved Service address) renders wide again. The entry also expires, so an input the fingerprint misses, such as repair state a migration pruned, is re-checked at most once per re-check interval instead of never. In memory only, so a restart decides once more.
@@ -502,7 +497,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 				r.ownerGatewayRevisions.Store(agentName, rev)
 				r.ownerGatewayEpochs.Store(agentName, plan.arrivedOf(agentName))
 			}
-			plan.adopt(r.ownerGatewayOffersFor(owner), files)
+			plan.adopt(r.ownerGatewayOffersFor(owner))
 			r.refreshOwnerGatewayCredentials(ctx, owner, files.Annotations[annOwnerCredentialsHash], names, r.clockNow())
 			return nil
 		},
@@ -569,7 +564,6 @@ func (r *AgentReconciler) recordOwnerGatewaySlot(ctx context.Context, svcName, o
 }
 
 func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, owner string, refs []metav1.OwnerReference) error {
-	falseVal := false
 	desired := &corev1.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            ownerGatewayName(r.config.ReleaseName, owner),
@@ -577,16 +571,9 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 			Labels:          ownerGatewayLabels(r.config.ReleaseName, owner),
 			OwnerReferences: refs,
 		},
-		AutomountServiceAccountToken: &falseVal,
+		AutomountServiceAccountToken: new(false),
 	}
-	sas := r.client.CoreV1().ServiceAccounts(desired.Namespace)
-	if _, err := sas.Get(ctx, desired.Name, metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
-		return err
-	}
-	_, err := sas.Create(ctx, desired, metav1.CreateOptions{})
-	if k8serrors.IsAlreadyExists(err) {
-		return nil
-	}
+	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, nil)
 	return err
 }
 
@@ -745,55 +732,87 @@ const (
 	ownerListenerRecheck  = 2 * time.Second
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: the gateway Service of a vm Agent its owner gateway serves: it selects the owner gateway pod and maps each of its ports onto the agent's slot, the proxy, HTTP and TLS ports onto the proxy port and DNS onto the resolver port. Only these ports are declared, and a ClusterIP carries nothing on a port it does not declare (measured on OVN-Kubernetes and k3s), so a guest pinned to its own ClusterIP reaches only its own listener. The Service keeps its ClusterIP, so no machine spec changes. Until the agent is cut over its Service keeps selecting its own gateway pod.
-// UNIT_BOUNDARY_DESCRIPTION: with the flag turned off, or its owner refused, a moved agent goes back only once its own gateway pod is ready again, so its traffic is never sent to a pod that does not exist: until then its Service keeps the moved form, and the move back clears the mark, which drops the agent from its owner gateway on the owner's next render.
-func (r *AgentReconciler) ownerGatewayServiceFor(ctx context.Context, desired *corev1.Service, owner string) (*corev1.Service, error) {
-	existing, err := r.client.CoreV1().Services(desired.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
-	if k8serrors.IsNotFound(err) {
-		return desired, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	slot, holds := heldOwnerGatewaySlot(existing, owner)
-	if !holds || existing.Annotations[annOwnerGatewayServed] != "true" {
-		// UNIT_BOUNDARY_DESCRIPTION: the ordinary sync replaces the selector of a Service it renders, so a Service still selecting the owner gateway records what it holds first, or that selector is the last thing that named the slot and its owner. This is the first reconcile after an upgrade, when the flag is off and an older controller left the Service selecting the owner gateway with no slot annotation, with the annotation but no owner, or after a move back interrupted under it.
-		if existing.Spec.Selector[envoyOwnerLabel] == owner && (existing.Annotations[annOwnerGatewayOwner] != owner || (holds && existing.Annotations[annOwnerGatewaySlot] != strconv.Itoa(slot))) {
-			if err := r.recordOwnerGatewaySlot(ctx, desired.Name, owner, slot, holds); err != nil {
-				return nil, err
+// UNIT_BOUNDARY_DESCRIPTION: reconciles an agent's gateway Service from one live read: creates it when absent, keeps its ClusterIP in place, and brings its selector, ports, owner reference and owner-gateway annotations to the desired state in a single write. A Service served by its owner gateway keeps selecting that pod on its own slot until the flag is off or the owner is refused and the agent's own gateway pod is ready again, when the move back keeps the slot and owner and clears the served and desired-up marks in that same write. A Service still selecting the owner gateway without the served mark records its owner (and recoverable slot) in the same write that replaces the selector, so no reader sees the own-gateway selector without the reservation.
+func (r *AgentReconciler) reconcileGatewayService(ctx context.Context, desired *corev1.Service, owner string) (*corev1.Service, error) {
+	cli := r.client.CoreV1().Services(desired.Namespace)
+	var live *corev1.Service
+	movedBack := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		movedBack = false
+		existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
+			created, err := cli.Create(ctx, desired, metav1.CreateOptions{})
+			if err != nil {
+				return fmt.Errorf("creating gateway Service: %w", err)
+			}
+			live = created
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("getting gateway Service: %w", err)
+		}
+		target := desired
+		recordOwner, recordSlot := false, false
+		slot := 0
+		if owner == "" {
+			if existing.Annotations[annOwnerGatewayServed] == "true" {
+				return fmt.Errorf("gateway Service %s is served by an owner gateway, but the Agent carries no owner label", desired.Name)
+			}
+		} else {
+			var holds bool
+			slot, holds = heldOwnerGatewaySlot(existing, owner)
+			if !holds || existing.Annotations[annOwnerGatewayServed] != "true" {
+				if existing.Spec.Selector[envoyOwnerLabel] == owner {
+					recordOwner = existing.Annotations[annOwnerGatewayOwner] != owner
+					recordSlot = holds && existing.Annotations[annOwnerGatewaySlot] != strconv.Itoa(slot)
+				}
+			} else if !r.ownerGatewayOn(owner) && r.podCurrentAndReady(ctx, desired.Name) {
+				movedBack = true
+			} else {
+				target = retargetedGatewayService(desired, owner, slot)
 			}
 		}
-		return desired, nil
-	}
-	agent := desired.Labels[LabelAgent]
-	if !r.ownerGatewayOn(owner) && r.podCurrentAndReady(ctx, desired.Name) {
-		if err := r.clearOwnerGatewayMark(ctx, desired, owner); err != nil {
-			return nil, err
+		ownerAdopted := r.anchors && len(desired.OwnerReferences) > 0 &&
+			!slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID })
+		if !movedBack && !recordOwner && !recordSlot && !ownerAdopted &&
+			sameServicePorts(existing.Spec.Ports, target.Spec.Ports) &&
+			maps.Equal(existing.Spec.Selector, target.Spec.Selector) {
+			live = existing
+			return nil
 		}
-		slog.Info("owner gateway: the agent's Service selects its own gateway again", "agent", agent, "owner", owner)
-		return desired, nil
-	}
-	return retargetedGatewayService(desired, owner, slot), nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the slot stays: it belongs to the Service for the Service's lifetime and is freed when the Service is deleted, so no reconcile of the owner can give it away while that Service can still forward to it. The owner is recorded in the same write, which is the only place a Service from an older controller gets it: a later owner render skips a Service that is no longer marked as served. The selector and the ports change in that write too, so a reader never sees the Service on its own gateway without the slot and owner it held.
-func (r *AgentReconciler) clearOwnerGatewayMark(ctx context.Context, desired *corev1.Service, owner string) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, desired.Name, metav1.GetOptions{})
+		updated := existing.DeepCopy()
+		updated.Spec.Ports = target.Spec.Ports
+		updated.Spec.Selector = target.Spec.Selector
+		if ownerAdopted {
+			updated.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
+		}
+		if movedBack {
+			metav1.SetMetaDataAnnotation(&updated.ObjectMeta, annOwnerGatewayOwner, owner)
+			metav1.SetMetaDataAnnotation(&updated.ObjectMeta, annOwnerGatewaySlot, strconv.Itoa(slot))
+			delete(updated.Annotations, annOwnerGatewayServed)
+			delete(updated.Annotations, annDesiredUp)
+		} else {
+			if recordOwner {
+				metav1.SetMetaDataAnnotation(&updated.ObjectMeta, annOwnerGatewayOwner, owner)
+			}
+			if recordSlot {
+				metav1.SetMetaDataAnnotation(&updated.ObjectMeta, annOwnerGatewaySlot, strconv.Itoa(slot))
+			}
+		}
+		out, err := cli.Update(ctx, updated, metav1.UpdateOptions{})
 		if err != nil {
 			return err
 		}
-		metav1.SetMetaDataAnnotation(&svc.ObjectMeta, annOwnerGatewayOwner, owner)
-		if slot, holds := heldOwnerGatewaySlot(svc, owner); holds {
-			metav1.SetMetaDataAnnotation(&svc.ObjectMeta, annOwnerGatewaySlot, strconv.Itoa(slot))
-		}
-		delete(svc.Annotations, annOwnerGatewayServed)
-		delete(svc.Annotations, annDesiredUp)
-		svc.Spec.Selector = desired.Spec.Selector
-		svc.Spec.Ports = desired.Spec.Ports
-		_, err = r.client.CoreV1().Services(r.config.Namespace).Update(ctx, svc, metav1.UpdateOptions{})
-		return err
+		live = out
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if movedBack {
+		slog.Info("owner gateway: the agent's Service selects its own gateway again", "agent", desired.Labels[LabelAgent], "owner", owner)
+	}
+	return live, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether the agent's Service selects its owner gateway, whatever the flag says: until the agent has moved back, its policies must keep admitting the owner gateway, or the pod its traffic still reaches is refused at the harness and at ext-authz.
@@ -870,18 +889,15 @@ type ownerGatewayOffer struct {
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner gateway's repair state: one entry per agent that names a credential, and the sequence its arrivals draw from. The debt is `repaired < arrived`, always stored as two explicit numbers, so "published and awaiting its repair" is a value that survives a restart rather than an absence that a restart cannot tell from a settled baseline. `arrived` also goes into that agent's health revision, so the answer a repair is gated on belongs to the epoch the arrival began, and a content hash that comes back after a revoke and a regrant is a different revision.
 type ownerGatewayOffers struct {
-	owner string
-	mu    sync.Mutex
-	next  time.Time
-	// UNIT_BOUNDARY_DESCRIPTION: the files the last *applied* render wrote, and their key set. Both are only ever replaced by an adopted write, so a render the owner discards or refuses can never become the state a later arrival is measured against.
-	files     *corev1.Secret
-	published []string
-	seeded    bool
-	seq       int
-	baseline  bool
-	agents    map[string]*ownerGatewayRepair
-	offers    map[string]*ownerGatewayOffer
-	writes    int
+	owner    string
+	mu       sync.Mutex
+	next     time.Time
+	seeded   bool
+	seq      int
+	baseline bool
+	agents   map[string]*ownerGatewayRepair
+	offers   map[string]*ownerGatewayOffer
+	writes   int
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what one agent's listener owes: the epoch its credential key set last changed at, the epoch its internal listener was last rebuilt for, and a hash of the key set that epoch was taken at. The hash is what decides the next arrival, so it is the agent's *own* referenced keys and not the Secret's: a key a sibling already published is still new to the agent just granted it, and the pod can deliver both writes in one flip. A repair is owed exactly when `repaired < arrived`.
@@ -897,24 +913,19 @@ type ownerGatewayGenerations struct {
 	Agents map[string]*ownerGatewayRepair `json:"agents,omitempty"`
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one render's decision, computed without touching shared state: adopting a plan is what makes it true, so planning a render the owner goes on to discard changes nothing. `version` is what the files carry, one count per write this owner has made. `due` holds the agents whose next offer is still ahead, and when. `generations` is what each agent's internal listener carries this render, and `arrived` the epoch its health revision encodes.
+// UNIT_BOUNDARY_DESCRIPTION: one render's decision, computed without touching shared state: adopting a plan is what makes it true, so planning a render the owner goes on to discard changes nothing. `version` is what the files carry, one count per write this owner has made. `due` holds the agents whose next offer is still ahead, and when. `agents` holds each member's arrival epoch and repaired generation for this render.
 type ownerGatewayRepairPlan struct {
-	now         time.Time
-	version     string
-	due         map[string]time.Duration
-	generations map[string]int
-	arrived     map[string]int
-	members     []string
-	keys        []string
-	seq         int
-	agents      map[string]*ownerGatewayRepair
-	offers      map[string]*ownerGatewayOffer
-	next        time.Time
-	writes      int
-	wrote       bool
-	arrivals    bool
-	// UNIT_BOUNDARY_DESCRIPTION: which members took an arrival in this plan. A repair and an arrival must never share a write: the write that publishes a key is the flip whose gap builds the broken provider, so a member that arrived is owed its rebuild in a later write, however good its receipt is.
-	newArrival map[string]bool
+	now      time.Time
+	version  string
+	due      map[string]time.Duration
+	members  []string
+	seq      int
+	agents   map[string]*ownerGatewayRepair
+	offers   map[string]*ownerGatewayOffer
+	next     time.Time
+	writes   int
+	wrote    bool
+	arrivals bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner's state, one per owner for the controller's life.
@@ -940,7 +951,7 @@ func (r *AgentReconciler) seedOwnerGatewayOffers(ctx context.Context, owner stri
 		slog.Warn("owner gateway: reading the state it wrote last failed; retrying before deciding which credentials are new", "owner", owner, "error", err)
 		return
 	}
-	set.files, set.published, set.seeded = secret, ownerGatewayCredentialKeys(secret), true
+	set.seeded = true
 	var state ownerGatewayGenerations
 	// UNIT_BOUNDARY_DESCRIPTION: a Secret without this note is a baseline, not an arrival: a fresh owner, or one upgraded from the single-volume layout, whose pods roll onto fresh mounts anyway and read every file they start with. The baseline is written on the next apply, which is what makes the owner's *next* key set change an arrival; an owner that already carries the note and gains a member is where an absent entry means one.
 	if json.Unmarshal([]byte(secret.Annotations[annOwnerRegenerated]), &state) != nil {
@@ -977,41 +988,6 @@ func memberCredentialKeys(m ownerGatewayMember, owner string) []string {
 	return keys
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: every credential file the given members' chains name, which is exactly the set their render projects.
-func credentialKeysFor(members map[string][]string, names []string) []string {
-	var keys []string
-	for _, name := range names {
-		for _, key := range members[name] {
-			if !slices.Contains(keys, key) {
-				keys = append(keys, key)
-			}
-		}
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the credential files an owner gateway Secret carries: every key that is not one of the files the controller writes itself. An empty result is a real answer — an applied Secret with no credentials — and is never read as "there is no Secret", which is what `files == nil` says.
-func ownerGatewayCredentialKeys(files *corev1.Secret) []string {
-	var keys []string
-	for k := range files.Data {
-		if !slices.Contains(ownerGatewayFileKeys(files), k) {
-			keys = append(keys, k)
-		}
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the files an owner gateway writes itself, as opposed to the credential files it projects for its agents' chains.
-func ownerGatewayFileKeys(files *corev1.Secret) []string {
-	keys := []string{ownerGatewayBootstrap, ownerGatewayLDSKey, ownerGatewayCDSKey, ownerGatewayLeafSDSKey, machineDNSCorefileKey, luaSpendMeterKey, luaConnectionAddressKey, luaSigningGuardKey}
-	if _, ok := files.Data[envoyUpstreamCAKey]; ok {
-		keys = append(keys, envoyUpstreamCAKey)
-	}
-	return keys
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: a fixed-size digest of one member's sorted credential files, which is all the state needs to recognise that member's key set moving. Storing the names themselves would put every credential path into an annotation beside a Secret already near its own budget, and Kubernetes bounds all annotations of an object at 256 KiB.
 func ownerGatewayKeyDigest(keys []string) string {
 	if len(keys) == 0 {
@@ -1032,12 +1008,12 @@ func memberKeys(held map[string][]string, names []string) map[string][]string {
 	return out
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what an owner owes the members of the render it is about to write, decided from that render's own membership and key sets so a wider render the owner then refuses can never enter it. `members` is each agent's own credential files and `keys` the set the render publishes. An arrival is decided from the member's *own* key set, not the Secret's: a key a sibling already published is still new to a member that has just been granted it, and the pod may deliver both writes in one flip, so that member needs its own rebuild. Every arrival takes the next sequence number, which also enters that agent's health revision, so the answer a later repair is gated on cannot be an answer from before the arrival — not even when a revoke and a regrant have returned the rendering to the same content hash. `repaired` catches up only on an answer to that arrival's own revision, and only when the member had no arrival in this plan: a repair that shared a write with an arrival would stay in the flip it was meant to repair. This function mutates nothing; `adopt` is what makes a plan true.
-func (r *AgentReconciler) ownerGatewayRepairPlan(owner string, members map[string][]string, keys []string, receipts map[string]string, now time.Time) *ownerGatewayRepairPlan {
+// UNIT_BOUNDARY_DESCRIPTION: what an owner owes the members of the render it is about to write, decided from that render's own membership and key sets so a wider render the owner then refuses can never enter it. `members` is each agent's own credential files. An arrival is decided from the member's *own* key set, not the Secret's: a key a sibling already published is still new to a member that has just been granted it, and the pod may deliver both writes in one flip, so that member needs its own rebuild. Every arrival takes the next sequence number, which also enters that agent's health revision, so the answer a later repair is gated on cannot be an answer from before the arrival — not even when a revoke and a regrant have returned the rendering to the same content hash. `repaired` catches up only on an answer to that arrival's own revision, and only when the member had no arrival in this plan: a repair that shared a write with an arrival would stay in the flip it was meant to repair. This function mutates nothing; `adopt` is what makes a plan true.
+func (r *AgentReconciler) ownerGatewayRepairPlan(owner string, members map[string][]string, receipts map[string]string, now time.Time) *ownerGatewayRepairPlan {
 	set := r.ownerGatewayOffersFor(owner)
 	set.mu.Lock()
 	defer set.mu.Unlock()
-	p := &ownerGatewayRepairPlan{now: now, due: map[string]time.Duration{}, generations: map[string]int{}, arrived: map[string]int{}, newArrival: map[string]bool{}, keys: keys, seq: set.seq, agents: map[string]*ownerGatewayRepair{}, offers: map[string]*ownerGatewayOffer{}, next: set.next, writes: set.writes}
+	p := &ownerGatewayRepairPlan{now: now, due: map[string]time.Duration{}, seq: set.seq, agents: map[string]*ownerGatewayRepair{}, offers: map[string]*ownerGatewayOffer{}, next: set.next, writes: set.writes}
 	for name, offer := range set.offers {
 		copied := *offer
 		p.offers[name] = &copied
@@ -1057,7 +1033,6 @@ func (r *AgentReconciler) ownerGatewayRepairPlan(owner string, members map[strin
 		// UNIT_BOUNDARY_DESCRIPTION: an owner whose state has never been written records this render's key sets as its baseline, at epoch zero, so nothing rebuilds for a set the pod read at startup. From the next write on, an entry that is absent or whose digest moved is an arrival.
 		if !set.baseline && repair == nil {
 			p.agents[name] = &ownerGatewayRepair{Keys: own}
-			p.arrived[name] = 0
 			continue
 		}
 		// UNIT_BOUNDARY_DESCRIPTION: an arrival is this agent's own key set differing from the one its last state was taken at, an absent entry included — and it is decided by the hash, not by whether the Secret gained a key, so an agent granted a key a sibling already published still gets its own rebuild. A removal is an arrival too, which costs one rebuild and keeps the rule to a single comparison.
@@ -1067,12 +1042,9 @@ func (r *AgentReconciler) ownerGatewayRepairPlan(owner string, members map[strin
 			if repair != nil {
 				repaired = repair.Repaired
 			}
-			repair = &ownerGatewayRepair{Arrived: arrived, Repaired: repaired, Keys: own}
-			p.agents[name] = repair
-			p.arrivals, p.newArrival[name] = true, true
+			p.agents[name] = &ownerGatewayRepair{Arrived: arrived, Repaired: repaired, Keys: own}
+			p.arrivals = true
 		}
-		p.arrived[name] = repair.Arrived
-		p.generations[name] = repair.Repaired
 	}
 	for name := range p.agents {
 		if !slices.Contains(p.members, name) {
@@ -1099,7 +1071,6 @@ func (r *AgentReconciler) ownerGatewayRepairPlan(owner string, members map[strin
 			continue
 		}
 		repair.Repaired = repair.Arrived
-		p.generations[name] = repair.Repaired
 	}
 	for name := range p.offers {
 		if !slices.Contains(p.members, name) {
@@ -1154,10 +1125,10 @@ func (r *AgentReconciler) ownerGatewayRepairPlan(owner string, members map[strin
 
 // UNIT_BOUNDARY_DESCRIPTION: the epoch an agent's health revision encodes this render, which is the epoch its own key set last changed at.
 func (p *ownerGatewayRepairPlan) arrivedOf(name string) int {
-	if p == nil {
+	if p == nil || p.agents[name] == nil {
 		return 0
 	}
-	return p.arrived[name]
+	return p.agents[name].Arrived
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether this agent still owes its owner gateway a repair, which readiness reports while the rollout that blocks it is pending: an answer to the arrival's own revision proves the pod read the files, not that the provider it could not build has been rebuilt, so a gateway carrying that debt is not ready for the agent however current its listener looks.
@@ -1272,14 +1243,14 @@ func (p *ownerGatewayRepairPlan) regenerated() string {
 	return string(raw)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: adopts this render's state once the Secret carrying it is written, wholesale: what was applied is the new truth, whether the write was an offer, a rotation, a revocation or a grant. `published` becomes exactly the keys that write carried, so an empty set is recorded as empty and never as "no Secret", and a revocation's key leaves with it so its return is a new arrival.
-func (p *ownerGatewayRepairPlan) adopt(set *ownerGatewayOffers, files *corev1.Secret) {
+// UNIT_BOUNDARY_DESCRIPTION: adopts this render's state once the Secret carrying it is written, wholesale: what was applied is the new truth, whether the write was an offer, a rotation, a revocation or a grant.
+func (p *ownerGatewayRepairPlan) adopt(set *ownerGatewayOffers) {
 	if p == nil || set == nil {
 		return
 	}
 	set.mu.Lock()
 	defer set.mu.Unlock()
-	set.files, set.published, set.seq = files, p.keys, p.seq
+	set.seq = p.seq
 	set.agents, set.offers, set.next, set.writes = p.agents, p.offers, p.next, p.writes
 	// UNIT_BOUNDARY_DESCRIPTION: an applied write is when the owner's baseline becomes real, so a member that joins later is an arrival rather than another baseline entry.
 	set.baseline, set.seeded = true, true
@@ -1287,10 +1258,10 @@ func (p *ownerGatewayRepairPlan) adopt(set *ownerGatewayOffers, files *corev1.Se
 
 // UNIT_BOUNDARY_DESCRIPTION: the generation an agent's internal listener carries this render, 0 for the template's.
 func (p *ownerGatewayRepairPlan) generation(name string) int {
-	if p == nil {
+	if p == nil || p.agents[name] == nil {
 		return 0
 	}
-	return p.generations[name]
+	return p.agents[name].Repaired
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the version the owner's files carry: the template's revision, and a count of the writes this owner has made, so every write is a file the pod has not read and a render that owes nothing repeats the last one byte for byte.
@@ -1394,7 +1365,7 @@ func (r *AgentReconciler) cutOverToOwnerGateway(ctx context.Context, owner strin
 			// UNIT_BOUNDARY_DESCRIPTION: the move records the agent up when it should run, the wake its reconcile would record, and otherwise carries over whether its own gateway was up, since its reconcile records only a wake: a moved agent with no record would read as asleep, and a turn running past the idle timeout would lose its machine. A first start or a start after a park moves before its own gateway pod is applied, so its own gateway alone reads as down.
 			awake := shouldRun(m.agent.Annotations, effectiveIdleTimeout(m.agent.Spec.HibernationTimeout, r.config.AgentBase), time.Now().UTC())
 			if !awake {
-				if awake, err = r.pairAwake(ctx, name); err != nil {
+				if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
 					return err
 				}
 			}
@@ -1439,8 +1410,8 @@ func recordDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, 
 	})
 }
 
-func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up, ok bool, err error) {
-	svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
+func servedDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, name string) (up, ok bool, err error) {
+	svc, err := kube.CoreV1().Services(namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
 		return false, false, nil
 	}
@@ -1449,6 +1420,10 @@ func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up,
 	}
 	up, ok = desiredUpRecord(svc)
 	return up, ok, nil
+}
+
+func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up, ok bool, err error) {
+	return servedDesiredUp(ctx, r.client, r.config.Namespace, name)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose agents all sleep has no reconcile to carry a new owner gateway template, so the rollout sweep offers every existing owner gateway its turn, in name order, under its owner's lock. It only updates a gateway that exists, so it never brings back one the orphan sweep removed. It renders the gateway rather than only its Deployment: a template that mounts a files Secret the old layout never wrote would leave the new pod waiting for one, and an owner whose combined files are past the limit must be refused here too, so its old pod keeps the objects it mounts while its agents move back. With the flag off the same render removes a gateway none is left on, such as one whose last agent was deleted before it moved back.

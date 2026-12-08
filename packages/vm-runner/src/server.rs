@@ -1164,15 +1164,15 @@ impl Server {
             let action = self.next_action(id, &spec, state, status.ready);
             let converging = self.converging(id);
             let boots = spec.running && (converging || action.is_some_and(|a| a != Action::Stop));
+            let _admitting = boots.then(|| locked(&self.admission));
             if boots || action == Some(Action::Create) {
                 if let Some(full) = self.storage_critical() {
-                    if full.full() || self.writes_much(id, action) {
+                    if self.writes_much(id, action) || (full.full() && self.another_up(id)) {
                         return Ok(self.refuse(id, status, REASON_STORAGE_FULL, full.refusal()));
                     }
                     self.hold_growth(id, &mut spec);
                 }
             }
-            let _admitting = boots.then(|| locked(&self.admission));
             if boots {
                 if let Err((reason, e)) = self.room_for(id, &spec, false) {
                     // UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is not a refusal the alert is about: it is retried at the machine watch's cadence and ends when the node enacts the resize or the room it granted is freed, where an out-of-capacity refusal is the owner's pool being full until agents stop.
@@ -1495,27 +1495,33 @@ impl Server {
         };
         let mut planned = Some((first, asked));
         loop {
-            let (action, asked) = match planned.take() {
-                Some(planned) => planned,
+            // UNIT_BOUNDARY_DESCRIPTION: the admission of a planned boot is held until the boot is recorded as the machine's action, so a start admitted meanwhile on a full claim counts it as up; on a critical claim the boot keeps the disk size it has, as a put's would.
+            let (action, asked, admitted) = match planned.take() {
+                Some((action, asked)) => (action, asked, None),
                 None => match self.plan_next(id) {
                     Ok((action, asked)) => {
                         // UNIT_BOUNDARY_DESCRIPTION: an action planned here follows one that has ended, which may have left the machine holding nothing: a boot that failed, or a stop. It is a new operation, so it is admitted on its own merits and against the spec it will run with, rather than inheriting the admission of the action before it. The action in flight keeps the admission it was given, which is why this sits on the planned path only.
+                        let mut admitted = None;
                         if action != Action::Stop {
                             // UNIT_BOUNDARY_DESCRIPTION: a refusal ends this worker only while the count it refused is still the newest spec. A spec accepted behind it started no worker of its own, because this one still held the machine, so ending here would leave it stopped until something else asked again.
-                            if let Err(refused) = self.admit(id) {
-                                #[cfg(test)]
-                                if let Some((reached, release)) = locked(&self.refusal_gate).take()
-                                {
-                                    let _ = reached.send(());
-                                    let _ = release.recv();
+                            match self.admit(id, action, asked) {
+                                Ok(granted) => admitted = Some(granted),
+                                Err(refused) => {
+                                    #[cfg(test)]
+                                    if let Some((reached, release)) =
+                                        locked(&self.refusal_gate).take()
+                                    {
+                                        let _ = reached.send(());
+                                        let _ = release.recv();
+                                    }
+                                    if settle.settles(&mut locked(&self.machines), Some(refused)) {
+                                        return;
+                                    }
+                                    continue;
                                 }
-                                if settle.settles(&mut locked(&self.machines), Some(refused)) {
-                                    return;
-                                }
-                                continue;
                             }
                         }
-                        (action, asked)
+                        (action, asked, admitted)
                     }
                     Err(seen) => {
                         if settle.settles(&mut locked(&self.machines), Some(seen)) {
@@ -1525,7 +1531,7 @@ impl Server {
                     }
                 },
             };
-            let spec = {
+            let mut spec = {
                 let mut machines = locked(&self.machines);
                 if settle.settles(&mut machines, None) {
                     return;
@@ -1546,6 +1552,12 @@ impl Server {
                 entry.acting_mib = spec.memory_mib;
                 spec
             };
+            if let Some((admitting, critical)) = admitted {
+                drop(admitting);
+                if critical {
+                    self.hold_growth(id, &mut spec);
+                }
+            }
             self.run(id, action, spec);
             if settle.settles(&mut locked(&self.machines), Some(asked)) {
                 return;
@@ -1553,24 +1565,46 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether the machine may run the action about to be planned for it, refusing it in the machine's own words when the owner's pool or the node's grant has no room for the footprint that action asks for, and answering the count of specs the refusal was decided under. Under the admission lock, so two machines cannot both be admitted into the same room.
-    fn admit(&self, id: &str) -> Result<(), u64> {
-        let (spec, asked) = {
+    // UNIT_BOUNDARY_DESCRIPTION: whether the machine may run `action`, planned from spec count `asked`, refusing it in the machine's own words when the owner's pool or the node's grant has no room for the footprint that action asks for, or the claim refuses it as a put would (a write that adds much on a critical claim, a boot beside another machine up on a full one, see `another_up`), and answering the count of specs the refusal was decided under. A spec stored since the plan is not judged here: the worker plans again for it. Under the admission lock, which the caller keeps until it records the action, so two machines cannot both be admitted into the same room; the answer also says whether the claim is critical, so the boot holds its disk at the size it has.
+    fn admit(
+        &self,
+        id: &str,
+        action: Action,
+        asked: u64,
+    ) -> Result<(std::sync::MutexGuard<'_, ()>, bool), u64> {
+        let admitting = locked(&self.admission);
+        let spec = {
             let machines = locked(&self.machines);
-            let Some(entry) = machines.entries.get(id) else {
-                return Ok(());
-            };
-            (entry.desired.clone().unwrap_or_default(), entry.asked)
+            match machines.entries.get(id) {
+                None => return Ok((admitting, false)),
+                Some(entry) if entry.asked != asked => return Err(asked),
+                Some(entry) => entry.desired.clone().unwrap_or_default(),
+            }
         };
-        let _admitting = locked(&self.admission);
-        let Err((reason, e)) = self.room_for(id, &spec, true) else {
-            return Ok(());
+        let critical = self.storage_critical();
+        let refused = match critical {
+            Some(claim)
+                if self.writes_much(id, Some(action)) || (claim.full() && self.another_up(id)) =>
+            {
+                Err((REASON_STORAGE_FULL, anyhow::anyhow!(claim.refusal())))
+            }
+            _ => self.room_for(id, &spec, true),
+        };
+        let Err((reason, e)) = refused else {
+            return Ok((admitting, critical.is_some()));
         };
         if reason == REASON_OUT_OF_CAPACITY {
             self.metrics.refused();
         }
-        let (_, status) = self.report(id);
-        self.refuse(id, status, reason, e.to_string());
+        // UNIT_BOUNDARY_DESCRIPTION: a spec stored while the claim was measured is planned again by the worker, so the refusal is kept only while the spec it judged is the newest: a wake cancelled meanwhile does not leave its refusal on a stopped machine.
+        let mut machines = locked(&self.machines);
+        if let Some(entry) = machines.entries.get_mut(id).filter(|e| e.asked == asked) {
+            entry.failure = Some(Failed {
+                message: e.to_string(),
+                reason,
+            });
+            self.bump(entry);
+        }
         Err(asked)
     }
 
@@ -2386,9 +2420,37 @@ impl Server {
         (self.config.measure_storage)().filter(StorageUse::critical)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether bringing a machine to its spec writes much to the claim: a new machine's disk. A start or restart of an existing machine writes only its logs and what its guest does, so a critical claim still lets it through. An image is fetched onto the node's disk, not the claim.
+    // UNIT_BOUNDARY_DESCRIPTION: whether bringing a machine to its spec writes much to the claim: a new machine's disk, or a first boot that restores a seed into its home before the guest is held to any room. A start or restart of an existing home writes only its logs and what its guest does, so a critical claim still lets it through. An image is fetched onto the node's disk, not the claim.
     fn writes_much(&self, id: &str, action: Option<Action>) -> bool {
-        read_spec(&self.config.state_dir, id).is_none() || action == Some(Action::Create)
+        read_spec(&self.config.state_dir, id).is_none()
+            || action == Some(Action::Create)
+            || machine_dir(&self.config.state_dir, id)
+                .map(|dir| dir.join(SHARE_DIR))
+                .is_some_and(|share| {
+                    !share::seeded(&share) && share.join(share::SEED_FILE).exists()
+                })
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: whether a machine other than `id` may be writing to the claim, which on a full claim refuses the boot of `id`: one machine booting writes little, so an owner whose agents all sleep can still open one to clean it up, while a second could drain the reserve. Asked under the admission lock, which put and a worker's next action both hold until they record the boot they admit, so two boots cannot both find none up. A machine counts while any action or runtime call of its is in flight, a stop included, since its guest writes until the VMM is gone, and while its last state read is anything but stopped or absent. A machine with no state read of its own, as one left running by the runner before this one, is asked of the runtime. A listing of the machines that fails is no evidence that none is up.
+    fn another_up(&self, id: &str) -> bool {
+        let Ok(mut ids) = state::machine_ids(&self.config.state_dir) else {
+            return true;
+        };
+        ids.extend(locked(&self.machines).entries.keys().cloned());
+        ids.into_iter().filter(|other| other != id).any(|other| {
+            let seen = locked(&self.machines).entries.get(&other).map(|e| {
+                (
+                    e.action.is_some() || Arc::strong_count(&e.calls) > 1,
+                    e.seen.as_ref().map(|seen| seen.state),
+                )
+            });
+            match seen {
+                Some((true, _)) => true,
+                Some((false, Some(State::Stopped | State::Absent))) => false,
+                Some((false, Some(State::Unknown) | None)) | None => self.known_running(&other),
+                Some((false, Some(_))) => true,
+            }
+        })
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: on a critical claim a machine boots at the disk size it has, since a grow has ext4 fill in new block groups at boot; the larger size waits for a start that finds room, as any size change waits for the next start.

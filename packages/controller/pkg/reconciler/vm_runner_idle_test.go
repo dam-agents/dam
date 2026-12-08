@@ -28,29 +28,12 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
-func getRunnerDeployment(t *testing.T, r *AgentReconciler) *appsv1.Deployment {
-	t.Helper()
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	return dep
-}
-
-func editRunnerDeployment(t *testing.T, r *AgentReconciler, edit func(*appsv1.Deployment)) *appsv1.Deployment {
-	t.Helper()
-	ctx := context.Background()
-	dep := getRunnerDeployment(t, r)
-	if dep.Annotations == nil {
-		dep.Annotations = map[string]string{}
-	}
-	edit(dep)
-	updated, err := r.client.AppsV1().Deployments("test-agents").Update(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	return updated
-}
-
 func scaleRunnerToZero(t *testing.T, r *AgentReconciler) {
 	t.Helper()
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
 		dep.Spec.Replicas = new(int32(0))
 		dep.Annotations[annRunnerScaledDownAt] = time.Now().UTC().Format(time.RFC3339)
 	})
@@ -83,7 +66,7 @@ func settleRunnerTrimJob(t *testing.T, r *AgentReconciler, created time.Time, re
 
 func runnerReplicas(t *testing.T, r *AgentReconciler) int32 {
 	t.Helper()
-	dep := getRunnerDeployment(t, r)
+	dep := runnerDep(t, r, testOwner)
 	if dep.Spec.Replicas == nil {
 		return 1
 	}
@@ -105,7 +88,7 @@ func TestAnIdleOwnersRunnerIsScaledToZero(t *testing.T) {
 	left := r.scaleDownIdleRunner(ctx, testOwner, client)
 
 	assert.Zero(t, left, "an owner that just went idle is not due to come back")
-	dep := getRunnerDeployment(t, r)
+	dep := runnerDep(t, r, testOwner)
 	require.NotNil(t, dep.Spec.Replicas)
 	assert.Equal(t, int32(0), *dep.Spec.Replicas)
 	assert.Equal(t, "kvm-1", dep.Annotations[annRunnerLastNode], "the node the runner ran on is kept for the wake")
@@ -132,7 +115,7 @@ func TestAnIdleOwnersClaimIsTrimmedBeforeTheRunnerScalesToZero(t *testing.T) {
 			target, _, _ := unstructured.NestedString(job.Object, "spec", "target", "persistentVolumeClaim")
 			assert.Equal(t, r.runnerName(testOwner), target, "the job trims another claim than the runner's")
 			require.Len(t, job.GetOwnerReferences(), 1)
-			assert.Equal(t, getRunnerDeployment(t, r).Name, job.GetOwnerReferences()[0].Name, "a deleted runner would leave its trim job behind")
+			assert.Equal(t, runnerDep(t, r, testOwner).Name, job.GetOwnerReferences()[0].Name, "a deleted runner would leave its trim job behind")
 
 			settleRunnerTrimJob(t, r, time.Now(), "")
 			assert.Equal(t, runnerTrimPoll, r.scaleDownIdleRunner(ctx, testOwner, client), "a trim still running was not waited for")
@@ -267,14 +250,20 @@ func TestNothingButAnIdleOwnerScalesTheRunnerDown(t *testing.T) {
 	}, {
 		name: "a roll in flight",
 		arrange: func(t *testing.T, r *AgentReconciler, _ *fakeNode) {
-			editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+			editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
+				if dep.Annotations == nil {
+					dep.Annotations = map[string]string{}
+				}
 				dep.Annotations[annRunnerRolledAt] = time.Now().UTC().Format(time.RFC3339)
 			})
 		},
 	}, {
 		name: "a hand-off in flight",
 		arrange: func(t *testing.T, r *AgentReconciler, _ *fakeNode) {
-			editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+			editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
+				if dep.Annotations == nil {
+					dep.Annotations = map[string]string{}
+				}
 				dep.Annotations[annRunnerHandoffAt] = time.Now().UTC().Format(time.RFC3339)
 			})
 		},
@@ -289,7 +278,10 @@ func TestNothingButAnIdleOwnerScalesTheRunnerDown(t *testing.T) {
 	}, {
 		name: "a stalled hand-off, whose release a fresh pod would boot",
 		arrange: func(t *testing.T, r *AgentReconciler, _ *fakeNode) {
-			editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+			editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
+				if dep.Annotations == nil {
+					dep.Annotations = map[string]string{}
+				}
 				dep.Annotations[annRunnerHandoffStalled] = "the release exited right after it took over"
 			})
 		},
@@ -332,7 +324,7 @@ func TestNothingButAnIdleOwnerScalesTheRunnerDown(t *testing.T) {
 		agent.Annotations[annLastActivity] = time.Now().Add(-49 * time.Hour).UTC().Format(time.RFC3339)
 		r, _, _ := setupVMReconciler(t, agent)
 		r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
-		owned := getRunnerDeployment(t, r)
+		owned := runnerDep(t, r, testOwner)
 		client, err := r.runnerFor(ctx, testOwner)
 		require.NoError(t, err)
 		r.config.VM.Runner.HostAddress = "192.168.5.2"
@@ -352,7 +344,7 @@ func TestAHibernatedAgentLeavesAScaledDownRunnerAlone(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	scaleRunnerToZero(t, r)
 
-	st, reached, err := r.reconcileVMAgent(ctx, agent, metav1.OwnerReference{}, "10.96.42.42", false)
+	st, reached, _, err := r.reconcileVMAgent(ctx, agent, metav1.OwnerReference{}, "10.96.42.42", false)
 
 	require.NoError(t, err)
 	assert.True(t, reached, "nothing was asked of the runner, so nothing failed")
@@ -375,7 +367,7 @@ func TestAWakingAgentScalesTheScaledDownRunnerUp(t *testing.T) {
 		Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("32Mi")},
 		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
 	}
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		dep.Spec.Replicas = new(int32(0))
 		dep.Annotations[annRunnerScaledDownAt] = time.Now().UTC().Format(time.RFC3339)
 		dep.Annotations[annRunnerRolledAt] = time.Now().UTC().Format(time.RFC3339)
@@ -386,7 +378,7 @@ func TestAWakingAgentScalesTheScaledDownRunnerUp(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	dep := getRunnerDeployment(t, r)
+	dep := runnerDep(t, r, testOwner)
 	require.NotNil(t, dep.Spec.Replicas)
 	assert.Equal(t, int32(1), *dep.Spec.Replicas)
 	assert.NotContains(t, dep.Annotations, annRunnerScaledDownAt)
@@ -416,7 +408,7 @@ func TestTheSweepLeavesAScaledDownRunnerAlone(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	scaleRunnerToZero(t, r)
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 
 	r.ReconcileOrphanMachines(ctx)
 
@@ -433,12 +425,12 @@ func TestTheSweepScalesAScaledDownRunnerUpWhenItsOwnerHasNoAgents(t *testing.T) 
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	scaleRunnerToZero(t, r)
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
 
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, int32(1), runnerReplicas(t, r), "a runner nobody would ever start again is started so its machines can be collected")
 
-	r.orphanMachines.Store(testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
+	r.orphans.since.Store(orphanMachinePrefix+testOwner+"/my-agent", time.Now().Add(-orphanGrace-time.Minute))
 	r.ReconcileOrphanMachines(ctx)
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }
@@ -468,17 +460,17 @@ func TestTheRolloutSweepLeavesAScaledDownRunnerAlone(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	before := getRunnerDeployment(t, r)
+	before := runnerDep(t, r, testOwner)
 	r.config.VM.Runner.ReserveMiB = 1024
 	scaleRunnerToZero(t, r)
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		ten := int32(10)
 		dep.Spec.RevisionHistoryLimit = &ten
 	})
 
 	r.ReconcileRunnerRollout(ctx)
 
-	dep := getRunnerDeployment(t, r)
+	dep := runnerDep(t, r, testOwner)
 	require.NotNil(t, dep.Spec.RevisionHistoryLimit)
 	assert.Zero(t, *dep.Spec.RevisionHistoryLimit, "the sweep left the runner on the API server's default history")
 	assert.Equal(t, int32(0), *dep.Spec.Replicas, "the rollout sweep scaled a runner up")
@@ -523,7 +515,7 @@ func TestAScaleUpLeavesTheRenderedRunnerAsRendered(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	existing := editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	existing := editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		dep.Spec.Replicas = new(int32(0))
 		dep.Annotations[annRunnerLastNode] = "kvm-1"
 	})
@@ -534,7 +526,7 @@ func TestAScaleUpLeavesTheRenderedRunnerAsRendered(t *testing.T) {
 	require.NoError(t, r.startRunnerFromZero(ctx, testOwner, rendered, existing, "hash", runnerDemand{memoryMiB: 8192, vCPUs: 2}))
 
 	assert.Equal(t, before, rendered, "the scale-up wrote its size or node onto the rendered Deployment")
-	assert.NotNil(t, getRunnerDeployment(t, r).Spec.Template.Spec.Affinity, "the stored pod lost its node preference")
+	assert.NotNil(t, runnerDep(t, r, testOwner).Spec.Template.Spec.Affinity, "the stored pod lost its node preference")
 }
 
 // TEST_SCENARIO: a pod sized for the waking machines that no node has room for is dropped back to the install's request, so it is placed and its start waits for memory as on any running pod, rather than the wake waiting for a node that may never free that much.
@@ -547,15 +539,15 @@ func TestAPreSizedRunnerNoNodeFitsFallsBackToTheInstallRequest(t *testing.T) {
 		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
 	}
 	require.NoError(t, r.Reconcile(ctx, agent))
-	require.Equal(t, "32Mi", getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	require.Equal(t, "32Mi", runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		r.presizeRunnerTemplate(dep, runnerDemand{memoryMiB: 8192, vCPUs: 2})
 	})
-	require.Equal(t, "8704Mi", getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
+	require.Equal(t, "8704Mi", runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
 
 	r.dropRunnerPresize(ctx, testOwner)
 
-	assert.Equal(t, "32Mi", getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
+	assert.Equal(t, "32Mi", runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Resources.Requests.Memory().String())
 }
 
 // TEST_SCENARIO: where the install sets no memory request the pod's request is its limit, the owner's pool, so a pod pre-sized at the pool no node has room for fits only once the pool is lowered. The fallback must render the pool as it reads now, or the pending pod keeps the request it was created with and the wake never ends.
@@ -568,7 +560,7 @@ func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
 			Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")},
 		}
 		require.NoError(t, r.Reconcile(ctx, agent))
-		editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+		editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 			res := &dep.Spec.Template.Spec.Containers[0].Resources
 			res.Limits[corev1.ResourceMemory] = resource.MustParse("16Gi")
 			res.Requests[corev1.ResourceMemory] = resource.MustParse("16Gi")
@@ -577,7 +569,7 @@ func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
 
 		r.dropRunnerPresize(ctx, testOwner)
 
-		res := getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources
+		res := runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Resources
 		assert.Equal(t, "8Gi", res.Limits.Memory().String())
 		assert.Equal(t, "8Gi", res.Requests.Memory().String())
 	})
@@ -588,7 +580,7 @@ func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
 		Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Gi")},
 	}
 	require.NoError(t, r.Reconcile(ctx, agent))
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		res := &dep.Spec.Template.Spec.Containers[0].Resources
 		res.Limits[corev1.ResourceMemory] = resource.MustParse("16Gi")
 		res.Requests[corev1.ResourceMemory] = resource.MustParse("16Gi")
@@ -598,7 +590,7 @@ func TestAPendingRunnerTakesTheLoweredPoolAsItsRequest(t *testing.T) {
 
 	r.dropRunnerPresize(ctx, testOwner)
 
-	res := getRunnerDeployment(t, r).Spec.Template.Spec.Containers[0].Resources
+	res := runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Resources
 	assert.Equal(t, "8Gi", res.Limits.Memory().String())
 	assert.Equal(t, "8Gi", res.Requests.Memory().String())
 }
@@ -619,12 +611,12 @@ func TestAScaledUpRunnerIsNotReadyOnThePodItHadBefore(t *testing.T) {
 		require.NoError(t, err)
 	}
 	readyPod("old", "old-uid")
-	existing := editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	existing := editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		dep.Spec.Replicas = new(int32(0))
 	})
 	require.NoError(t, r.startRunnerFromZero(ctx, testOwner, existing.DeepCopy(), existing, "hash", runnerDemand{}))
 	r.runnerDeploys = nil
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		dep.Status = appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}
 	})
 
@@ -646,7 +638,7 @@ func TestARecreatedRunnerIgnoresAnOldFence(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	editRunnerDeployment(t, r, func(dep *appsv1.Deployment) {
+	editRunnerDep(t, r, testOwner, func(dep *appsv1.Deployment) {
 		dep.UID = "second-runner"
 		dep.Status = appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}
 	})

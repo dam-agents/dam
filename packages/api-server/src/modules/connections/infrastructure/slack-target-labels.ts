@@ -44,6 +44,7 @@ async function personName(
       accessToken,
       "GET",
       signal,
+      "Slack users.info",
     ),
   );
   if (!info.ok) return null;
@@ -67,6 +68,7 @@ async function conversationName(
       accessToken,
       "GET",
       signal,
+      "Slack conversations.info",
     ),
   );
   const channel = info.ok ? info.channel : undefined;

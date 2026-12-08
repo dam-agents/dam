@@ -7,9 +7,13 @@ import { TooltipProvider } from "../../components/ui/tooltip.js";
 import { PlanUseCheckbox } from "../../modules/spend/components/plan-use-checkbox.js";
 import { SHOW_PLAN_USE } from "../../modules/spend/lib/copy.js";
 
-vi.mock("../../modules/spend/hooks/use-spend-preferences.js", () => ({
-  useShowPlanUse: () => false,
-  useSetShowPlanUse: () => vi.fn(),
+vi.mock("../../store.js", () => ({
+  useStore: (
+    select: (s: {
+      showPlanUse: boolean;
+      setShowPlanUse: () => void;
+    }) => unknown,
+  ) => select({ showPlanUse: false, setShowPlanUse: vi.fn() }),
 }));
 
 function checkboxTag(): string {

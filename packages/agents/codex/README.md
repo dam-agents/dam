@@ -180,7 +180,7 @@ It patches four things:
 
 The hook patches only codex-acp 2.1.1 and only when every edit matches the bundle exactly.
 Otherwise it loads codex-acp unchanged and prints `codex-acp-patch: not applied …` to the machine's log.
-**To remove it** once a codex-acp release closes #663, by #595, #338 or a switch of its own, fails a turn whose model request failed with the error in `data.details` and no reply text, starts no turn from a steer that asks for `promptRequired`, and starts a new `codex` process when its own exits: bump `npm:@agentclientprotocol/codex-acp` in [`image.toml`](image.toml), delete `codex-acp-patch.mjs` and its check ([`check/codex-acp-patch`](../.mise/tasks/check/codex-acp-patch)), drop the `NODE_OPTIONS` line from `harness-chat`, and with #338 send the session's title on `session/new`.
+**To remove it** once a codex-acp release closes #663, by #595, #338 or a switch of its own, fails a turn whose model request failed with the error in `data.details` and no reply text, starts no turn from a steer that asks for `promptRequired`, and starts a new `codex` process when its own exits: bump `npm:@agentclientprotocol/codex-acp` in [`image.toml`](image.toml), delete `codex-acp-patch.mjs` and its entry in [`check/harness-patch-pins`](../.mise/tasks/check/harness-patch-pins), drop the `NODE_OPTIONS` line from `harness-chat`, and with #338 send the session's title on `session/new`.
 A release that fixes only some of the four lets you drop just their edits.
 #647 as proposed keeps the error text in the reply and puts the error in `data.message`, so a release with only that fix keeps the second edit.
 

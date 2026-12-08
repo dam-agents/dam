@@ -1,14 +1,13 @@
 import { spawn } from "node:child_process";
 import { Command } from "commander";
 import type { TokenProvider } from "../../auth/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { AgentService } from "../../agent/index.js";
-import type { EgressService } from "../../egress/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import {
   resolveActiveHost,
   resolveHostFromConfig,
+  type TrpcCommandDeps,
 } from "../../shared/preflight.js";
 import { createAgentTrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_RUNTIME_FAILURE } from "../../shared/exit-codes.js";
@@ -23,12 +22,9 @@ import {
 } from "../infrastructure/launch.js";
 import { ensureEditorEgress } from "../infrastructure/editor-egress.js";
 
-export interface SshDeps {
+export interface SshDeps extends TrpcCommandDeps {
   tokenProvider: TokenProvider;
-  configService: ConfigService;
-  compatService: CompatService;
   createAgentService: (host: string) => AgentService;
-  createEgressService: (host: string) => EgressService;
 }
 
 const MODES = ["ssh", "code", "zed"] as const;
@@ -114,7 +110,7 @@ export function buildSshCommand(deps: SshDeps): Command {
 
         if (mode === "code")
           await ensureEditorEgress({
-            egress: deps.createEgressService(host),
+            trpc: deps.buildTrpc(host),
             agentId: agent.id,
             note: (m) => process.stderr.write(`dam ssh: ${m}\n`),
           });

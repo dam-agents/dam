@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ConnectionOptions } from "bullmq";
-import {
-  runtimeFeaturesOf,
-  workspaceMutationEventKinds,
-  type RuntimeFeatures,
-} from "agent-runtime-api";
+import { workspaceMutationEventKinds } from "agent-runtime-api";
 import type { Db } from "db";
 import type {
   ContributionKind,
@@ -75,9 +71,6 @@ export interface RuntimeDeliveryComposition {
   runtimeMutator: RuntimeMutator;
   sessionMessages: SessionMessages;
   contributionsStatus(agentId: string): Promise<ContributionsStatus>;
-  runtimeFeaturesMany(
-    agentIds: string[],
-  ): Promise<Map<string, RuntimeFeatures>>;
   contributionsStatusMany(
     agentIds: string[],
   ): Promise<Map<string, ContributionsStatus>>;
@@ -98,7 +91,6 @@ export interface ContributionsStatus {
   failures: DriverFailure[];
   preparingWorkspace: boolean;
   workspaceFailures: WorkspaceFailure[];
-  features: RuntimeFeatures;
   unsupportedKinds: ContributionKind[];
 }
 
@@ -106,7 +98,6 @@ function statusOf(
   agentId: string,
   row: OutboxRow | null,
   preparing: ReadonlySet<string>,
-  features: ReadonlyMap<string, RuntimeFeatures>,
   workspace: ReadonlyMap<string, WorkspaceFailure[]>,
 ): ContributionsStatus {
   const { settled, failures } = progressOf(row);
@@ -115,7 +106,6 @@ function statusOf(
     failures,
     preparingWorkspace: preparing.has(agentId),
     workspaceFailures: workspace.get(agentId) ?? [],
-    features: features.get(agentId) ?? runtimeFeaturesOf(null),
     unsupportedKinds: row?.droppedContributionKinds ?? [],
   };
 }
@@ -264,13 +254,12 @@ export function composeRuntimeDelivery(
     runtimeMutator,
     sessionMessages,
     async contributionsStatus(agentId): Promise<ContributionsStatus> {
-      const [row, preparing, features, workspace] = await Promise.all([
+      const [row, preparing, workspace] = await Promise.all([
         outboxRepo.getRow(agentId),
         outboxRepo.preparingWorkspaceAgentIds([agentId]),
-        outboxRepo.runtimeFeaturesMany([agentId]),
         outboxRepo.workspaceFailures([agentId]),
       ]);
-      return statusOf(agentId, row, preparing, features, workspace);
+      return statusOf(agentId, row, preparing, workspace);
     },
 
     async retryWorkspaceMutation(agentId, kind): Promise<boolean> {
@@ -283,13 +272,6 @@ export function composeRuntimeDelivery(
       return true;
     },
 
-    async runtimeFeaturesMany(agentIds): Promise<Map<string, RuntimeFeatures>> {
-      const features = await outboxRepo.runtimeFeaturesMany(agentIds);
-      return new Map(
-        agentIds.map((id) => [id, features.get(id) ?? runtimeFeaturesOf(null)]),
-      );
-    },
-
     async contributionsProgress(agentId): Promise<ContributionsProgress> {
       return progressOf(await outboxRepo.getRow(agentId));
     },
@@ -299,17 +281,16 @@ export function composeRuntimeDelivery(
     ): Promise<Map<string, ContributionsStatus>> {
       const result = new Map<string, ContributionsStatus>();
       if (agentIds.length === 0) return result;
-      const [rows, preparing, features, workspace] = await Promise.all([
+      const [rows, preparing, workspace] = await Promise.all([
         outboxRepo.getRows(agentIds),
         outboxRepo.preparingWorkspaceAgentIds(agentIds),
-        outboxRepo.runtimeFeaturesMany(agentIds),
         outboxRepo.workspaceFailures(agentIds),
       ]);
       const byId = new Map(rows.map((r) => [r.agentId, r]));
       for (const id of agentIds) {
         result.set(
           id,
-          statusOf(id, byId.get(id) ?? null, preparing, features, workspace),
+          statusOf(id, byId.get(id) ?? null, preparing, workspace),
         );
       }
       return result;

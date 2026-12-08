@@ -1,6 +1,7 @@
 import { Close, Save } from "@carbon/icons-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { Button } from "@/components/ui/button";
 import { LoadFailed, PanelMessage } from "@/components/ui/empty-state";
 
@@ -16,8 +17,9 @@ import { useArtifactSessionPrompt } from "../hooks/use-artifact-session-prompt.j
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import {
+  canSendArtifactChatPrompt,
   canStartArtifactSession,
-  canUseArtifactBridge,
+  canUseArtifactAgentApi,
 } from "../lib/artifact-bridge.js";
 import { isEditableArtifact } from "../lib/editable.js";
 import { isRenderedKind } from "../lib/kinds.js";
@@ -60,10 +62,10 @@ export function ArtifactPanel({
   close?: ReactNode;
   standalone?: boolean;
 }) {
-  const openArtifactEdit = useStore((s) => s.openArtifactEdit);
-  const setOpenArtifactEdit = useStore((s) => s.setOpenArtifactEdit);
-  const setOpenArtifactDirty = useStore((s) => s.setOpenArtifactDirty);
-  const openArtifactDirty = useStore((s) => s.openArtifactDirty);
+  const dockEdit = useStore((s) => s.dockEdit);
+  const setDockEdit = useStore((s) => s.setDockEdit);
+  const setDockDirty = useStore((s) => s.setDockDirty);
+  const dockDirty = useStore((s) => s.dockDirty);
   const {
     data: stale,
     isPending: artifactPending,
@@ -72,7 +74,7 @@ export function ArtifactPanel({
     refetch: refetchArtifact,
   } = useArtifact(artifactId);
   const artifact =
-    artifactMissing(artifactFailure) && !openArtifactDirty ? undefined : stale;
+    artifactMissing(artifactFailure) && !dockDirty ? undefined : stale;
 
   const renderable = artifact ? isRenderedKind(artifact.kind) : false;
   const [dialog, setDialog] = useState<ArtifactDialog | null>(null);
@@ -94,17 +96,14 @@ export function ArtifactPanel({
     artifact,
     content: content.data,
     isHeadVersion: pinnedVersion === null,
-    initialEdit: openArtifactEdit,
-    onEditConsumed: useCallback(
-      () => setOpenArtifactEdit(false),
-      [setOpenArtifactEdit],
-    ),
+    initialEdit: dockEdit,
+    onEditConsumed: useCallback(() => setDockEdit(false), [setDockEdit]),
   });
 
   useEffect(() => {
-    setOpenArtifactDirty(editor.dirty);
-    return () => setOpenArtifactDirty(false);
-  }, [editor.dirty, setOpenArtifactDirty]);
+    setDockDirty(editor.dirty);
+    return () => setDockDirty(false);
+  }, [editor.dirty, setDockDirty]);
 
   const showFrame = renderable && !source && !editor.editing;
   const preview = useArtifactPreview(
@@ -114,7 +113,12 @@ export function ArtifactPanel({
   const startSession = useStartArtifactSession(artifact);
   const confirmDelete = useConfirmDeleteArtifact();
 
-  const bridgeOpen = canUseArtifactBridge(artifact, agentId, shownVersion);
+  const chatPromptOpen = canSendArtifactChatPrompt(
+    artifact,
+    agentId,
+    shownVersion,
+  );
+  const agentApiOpen = canUseArtifactAgentApi(artifact, shownVersion);
   const sessionPrompt = useArtifactSessionPrompt(
     canStartArtifactSession(artifact, shownVersion) ? artifact?.id : undefined,
   );
@@ -126,9 +130,9 @@ export function ArtifactPanel({
         title={artifact.title}
         className="h-full w-full bg-white"
         deferMs={0}
-        onSendPrompt={bridgeOpen ? onSendPrompt : undefined}
+        onSendPrompt={chatPromptOpen ? onSendPrompt : undefined}
         onNewSessionPrompt={sessionPrompt}
-        agentApiArtifactId={bridgeOpen ? artifact.id : undefined}
+        agentApiArtifactId={agentApiOpen ? artifact.id : undefined}
       />
     ) : null;
   const frameFallback = (
@@ -139,7 +143,7 @@ export function ArtifactPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <DockedPanelHeader>
         <span
           className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
           title={artifact?.title}
@@ -209,7 +213,7 @@ export function ArtifactPanel({
           )
         )}
         {close}
-      </div>
+      </DockedPanelHeader>
 
       <div className="min-h-0 flex-1">
         {artifactError && !artifactMissing(artifactFailure) ? (

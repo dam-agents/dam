@@ -18,7 +18,7 @@ vi.mock("../../store.js", () => ({
   useStore: (select: (s: Record<string, unknown>) => unknown) =>
     select({ showConfirm: vi.fn() }),
 }));
-vi.mock("../../modules/web-search/api/queries.js", () => ({
+vi.mock("../../modules/egress-rules/api/queries.js", () => ({
   useWebSearchState: () => ({
     data:
       world.load === "done"
@@ -37,13 +37,13 @@ vi.mock("../../modules/web-search/api/queries.js", () => ({
     refetch: vi.fn(),
   }),
 }));
-vi.mock("../../modules/web-search/api/mutations.js", () => ({
+vi.mock("../../modules/egress-rules/api/mutations.js", () => ({
   useSetWebSearchControl: () => ({ mutate: vi.fn(), isPending: false }),
   useSetWebSearchRule: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 const { WebSearchControlCard } =
-  await import("../../modules/web-search/components/web-search-control-card.js");
+  await import("../../modules/egress-rules/components/web-search-control-card.js");
 
 function render(
   rule: null | { verdict: WebSearchVerdict },

@@ -59,10 +59,10 @@ Bob's watch on the file is untouched, so a Connection's MCP entry written mid-pr
 `bob chat` runs without the preload and reads the whole file, so terminal sessions keep the platform tools and, like every harness's terminal, name no session.
 One visible side effect: Bob's own `read_file` tool, in a chat session, shows `mcp.json` without the platform entry, while `cat`, the terminal and SSH show the whole file.
 The preload takes its own `--import` out of `NODE_OPTIONS` only once the process reads the file, so a parent that merely starts the real Bob still hands it down, and it writes one line to stderr the first time it reads the file and finds nothing to hide, since the only other symptom would be anonymous platform calls.
-The Bob preloads share [`bob-preload-lib.mjs`](rootfs/usr/local/lib/bob-preload-lib.mjs): the path an fs call names, the wrapping of renames and copies, and the `NODE_OPTIONS` cleanup.
+The Bob preloads share [`bob-preload-lib.mjs`](rootfs/usr/local/lib/bob-preload-lib.mjs): the path an fs call names, the file read/write/move interception, and the `NODE_OPTIONS` cleanup.
 
 The preload is written against Bob 2.1.0, which reads and writes the file through `node:fs` by that path.
-`mise run //packages/agents:check:bob-mcp-file` fails when the image pins another Bob than the preload names, so a bump runs `mise run //packages/agents:test:bob-session-ref` with `BOB_CLI` naming the new Bob: its control scenario fails when Bob starts preferring a session's own entry, which is the moment to delete the preload, its line in `harness-chat`, and these tests; its other scenarios fail when Bob stops reading the file the way the preload expects.
+`mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the preload names, so a bump runs `mise run //packages/agents:test:bob-session-ref` with `BOB_CLI` naming the new Bob: its control scenario fails when Bob starts preferring a session's own entry, which is the moment to delete the preload, its line in `harness-chat`, its pin entry, and these tests; its other scenarios fail when Bob stops reading the file the way the preload expects.
 `mise run //packages/agents:test:bob-mcp-file` checks the preload itself with a fake Bob and runs in CI.
 
 ### MCP startup
@@ -79,7 +79,7 @@ The servers a session carries, the platform entry among them, are registered aft
 A server that never gets ready still has its name in Bob's own log, `~/.bob/logs/shell/`, and nowhere in the chat.
 The patch takes its own `--import` out of `NODE_OPTIONS` once Bob's bundle loads, and writes one `bob-acp-patch: not applied` line to stderr when the bundle is not the Bob it targets or its edit no longer matches.
 
-`mise run //packages/agents:check:bob-acp-patch` fails when the image pins another Bob than the patch names, so a bump runs `mise run //packages/agents:test:bob-mcp-startup` with `BOB_CLI` naming the new Bob.
+`mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the patch names, so a bump runs `mise run //packages/agents:test:bob-mcp-startup` with `BOB_CLI` naming the new Bob.
 Its control scenario fails when Bob starts the servers in the background on its own, which is the moment to delete the patch, its line in `harness-chat`, the test and the check; its other scenario fails when the patch stops working.
 
 ### Compaction and cancel
@@ -167,7 +167,7 @@ The posture never reaches the file.
 In what Bob writes back, to the file or to its `settings.json.bak` backup, each group whose value is still the one the preload laid over gets the file's own entries back, or none, while every other change Bob saves, a group a person changes in the TUI included, lands as written.
 A `bob` started by hand, over SSH for example, runs without the preload and reads the file as it is.
 The preload comes after [`bob-settings-file.mjs`](rootfs/usr/local/lib/bob-settings-file.mjs) in `harness-chat`, so it works on the path Bob names whether or not the process has a settings copy of its own.
-`mise run //packages/agents:test:bob-outside-workspace` checks the posture, the write-back and both harness scripts; `mise run //packages/agents:check:bob-outside-workspace` fails when the image pins another Bob than the preload names, so a bump checks the protected rule and the group list again.
+`mise run //packages/agents:test:bob-outside-workspace` checks the posture, the write-back and both harness scripts; `mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the preload names, so a bump checks the protected rule and the group list again.
 
 ## Configuration
 

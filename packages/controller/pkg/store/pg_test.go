@@ -31,14 +31,19 @@ import (
 // TEST_OVERVIEW: Run by `mise run //packages/controller:test:agent-store` against a disposable
 // TEST_OVERVIEW: database with this branch's migrations applied and the controller's grants
 // TEST_OVERVIEW: made.
-func postgresURLs(t *testing.T) (ownerURL, controllerURL string) {
+func openPostgresOwner(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
-	ownerURL = os.Getenv("AGENT_STORE_DATABASE_URL")
-	controllerURL = os.Getenv("AGENT_STORE_CONTROLLER_URL")
+	ownerURL := os.Getenv("AGENT_STORE_DATABASE_URL")
+	controllerURL := os.Getenv("AGENT_STORE_CONTROLLER_URL")
 	if ownerURL == "" || controllerURL == "" {
 		t.Skip("AGENT_STORE_DATABASE_URL and AGENT_STORE_CONTROLLER_URL are not set")
 	}
-	return ownerURL, controllerURL
+	owner, err := pgxpool.New(context.Background(), ownerURL)
+	if err != nil {
+		t.Fatalf("connecting as the owner: %v", err)
+	}
+	t.Cleanup(owner.Close)
+	return owner, controllerURL
 }
 
 const (
@@ -105,12 +110,7 @@ func openAs(t *testing.T, url string) (*Store, *pgxpool.Pool) {
 }
 
 func TestPostgresStoreReadsAndWrites(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 
@@ -130,8 +130,8 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the Agent: %v", err)
 	}
-	if agent.GetLabels()[labelOwner] != testOwner {
-		t.Fatalf("owner label = %q", agent.GetLabels()[labelOwner])
+	if agent.GetLabels()[apiv1.LabelOwner] != testOwner {
+		t.Fatalf("owner label = %q", agent.GetLabels()[apiv1.LabelOwner])
 	}
 	if types.UID(agent.GetUID()) == "" {
 		t.Fatal("the incarnation is not the object's uid")
@@ -142,10 +142,10 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if got := agent.GetResourceVersion(); got != "11" {
 		t.Fatalf("resourceVersion = %q, want the signals version 11", got)
 	}
-	if got := agent.GetAnnotations()[annLastActivity]; got == "" {
+	if got := agent.GetAnnotations()[apiv1.AnnLastActivity]; got == "" {
 		t.Fatal("the activity stamp is missing")
 	}
-	if agent.GetAnnotations()[annReclaimedAt] != "" {
+	if agent.GetAnnotations()[apiv1.AnnReclaimedAt] != "" {
 		t.Fatal("a reclaim mark without its token was published")
 	}
 	spec, _, _ := unstructured.NestedMap(agent.Object, "spec")
@@ -165,7 +165,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 
 	// TEST_SCENARIO: The status write takes the locks and keeps the observation
 	// TEST_SCENARIO: columns the reconciler never mutates.
-	machineUp := agent.GetAnnotations()[annMachineUp]
+	machineUp := agent.GetAnnotations()[apiv1.AnnMachineUp]
 	if err := s.UpdateStatus(ctx, testAgent, func(status *apiv1.AgentStatus) {
 		status.ObservedGeneration = 8
 		status.AgentPodRestarts = 3
@@ -187,7 +187,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if conditionReason(writtenStatus.Conditions, apiv1.ConditionReady) != "PodsNotReady" {
 		t.Fatalf("the condition write did not land: %+v", writtenStatus.Conditions)
 	}
-	if written.GetAnnotations()[annMachineUp] != machineUp {
+	if written.GetAnnotations()[apiv1.AnnMachineUp] != machineUp {
 		t.Fatal("a status write moved the machine stamp it never set")
 	}
 	var version, observedSignals int64
@@ -202,17 +202,17 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	// TEST_SCENARIO: The machine marks are status columns written through the
 	// TEST_SCENARIO: annotation vocabulary, and a patch leaves the rest of the row alone.
 	down := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.PatchAgent(ctx, testAgent, map[string]*string{annMachineDown: &down}); err != nil {
+	if err := s.PatchAgent(ctx, testAgent, map[string]*string{apiv1.AnnMachineDown: &down}); err != nil {
 		t.Fatalf("stamping the machine: %v", err)
 	}
 	patched, err := s.Get(ctx, testAgent)
 	if err != nil {
 		t.Fatalf("reading the stamped Agent: %v", err)
 	}
-	if patched.GetAnnotations()[annMachineDown] == "" {
+	if patched.GetAnnotations()[apiv1.AnnMachineDown] == "" {
 		t.Fatal("the machine stamp did not land")
 	}
-	if patched.GetAnnotations()[annMachineUp] != machineUp {
+	if patched.GetAnnotations()[apiv1.AnnMachineUp] != machineUp {
 		t.Fatal("a patch cleared a stamp it did not name")
 	}
 
@@ -250,7 +250,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the rotated Agent: %v", err)
 	}
-	if rotated.GetAnnotations()[annReclaimedAt] != "" {
+	if rotated.GetAnnotations()[apiv1.AnnReclaimedAt] != "" {
 		t.Fatal("the reclaim mark outlived the activity it was stamped for")
 	}
 
@@ -273,7 +273,7 @@ func TestPostgresStoreReadsAndWrites(t *testing.T) {
 		t.Fatalf("holder = %q, err = %v", holder, err)
 	}
 
-	items, err := s.Lister().ByNamespace(testNamespace).List(labels.SelectorFromSet(labels.Set{labelOwner: testOwner}))
+	items, err := s.Lister().ByNamespace(testNamespace).List(labels.SelectorFromSet(labels.Set{apiv1.LabelOwner: testOwner}))
 	if err != nil || len(items) != 1 {
 		t.Fatalf("the lister answered %d agents, err = %v", len(items), err)
 	}
@@ -317,12 +317,7 @@ func (r *statementRecorder) controlReads() []recordedStatement {
 // TEST_SCENARIO: the whole fleet's, which a sweep of one owner hydrated for nothing. A selector without an
 // TEST_SCENARIO: owner still reads the fleet.
 func TestPostgresListReadsOneOwner(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	const wanted, other = "sub-store-wanted", "sub-store-other"
 	removeSeeded := func() {
 		mustExec(t, owner, "DELETE FROM control.agents WHERE owner_sub IN ($1, $2)", wanted, other)
@@ -352,7 +347,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	items, err := s.List(ctx, labels.SelectorFromSet(labels.Set{labelOwner: wanted}))
+	items, err := s.List(ctx, labels.SelectorFromSet(labels.Set{apiv1.LabelOwner: wanted}))
 	if err != nil {
 		t.Fatalf("listing the owner's Agents: %v", err)
 	}
@@ -360,7 +355,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 		t.Fatalf("the owner's list answered %d Agents, want its own 2", len(items))
 	}
 	for _, item := range items {
-		if got := item.GetLabels()[labelOwner]; got != wanted {
+		if got := item.GetLabels()[apiv1.LabelOwner]; got != wanted {
 			t.Fatalf("the owner's list answered an Agent of %q", got)
 		}
 	}
@@ -388,7 +383,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 	}
 	owners := map[string]bool{}
 	for _, item := range items {
-		owners[item.GetLabels()[labelOwner]] = true
+		owners[item.GetLabels()[apiv1.LabelOwner]] = true
 	}
 	if !owners[wanted] || !owners[other] {
 		t.Fatalf("an unfiltered list answered the Agents of %v, want every owner's", owners)
@@ -398,12 +393,7 @@ func TestPostgresListReadsOneOwner(t *testing.T) {
 // TEST_SCENARIO: A real LISTEN delivers what an owner writes, and the store's
 // TEST_SCENARIO: own write is answered from the row rather than from the next relist.
 func TestPostgresStoreFeed(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	cleanup(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 
@@ -457,12 +447,9 @@ func TestPostgresStoreFeed(t *testing.T) {
 	// TEST_SCENARIO: A child row's delete is not the Agent's. Every host is deleted and re-inserted on a spec
 	// TEST_SCENARIO: write, and a recovered condition is dropped; reading either as a delete took a live Agent
 	// TEST_SCENARIO: out of the cache and handed it to the delete worker for nothing.
-	hostDeleted := waitFor(func(event Notify) bool {
+	waitFor(func(event Notify) bool {
 		return event.Name == testAgent && event.Table == "agent_l7_hosts" && !event.Delete
 	})
-	if hostDeleted.Delete {
-		t.Fatal("a child row's delete arrived as the Agent's delete")
-	}
 	if _, err := s.Lister().ByNamespace(testNamespace).Get(testAgent); err != nil {
 		t.Fatalf("a child row's delete removed the live Agent from the cache: %v", err)
 	}
@@ -474,21 +461,13 @@ func TestPostgresStoreFeed(t *testing.T) {
 		t.Fatalf("the controller's own status write arrived urgent: %+v", echo)
 	}
 	mustExec(t, owner, `DELETE FROM control.agents WHERE id = $1`, testAgent)
-	gone := waitFor(func(event Notify) bool { return event.Name == testAgent && event.Delete })
-	if gone.Name != testAgent {
-		t.Fatalf("a delete arrived as %+v", gone)
-	}
+	waitFor(func(event Notify) bool { return event.Name == testAgent && event.Delete })
 }
 
 // TEST_SCENARIO: The grant is the boundary, not the code: every statement the
 // TEST_SCENARIO: controller's login must not issue is refused by the server.
 func TestPostgresStoreGrants(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 
@@ -543,12 +522,7 @@ func conditionReason(conditions []metav1.Condition, condType string) string {
 // TEST_SCENARIO: The absorb stamp is the database's half of the fence. A store with none, or with another
 // TEST_SCENARIO: install's, is a database the sweeps must not read as an empty fleet.
 func TestPostgresStoreAbsorbed(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 	controller, _ := openAs(t, controllerURL)
@@ -581,12 +555,7 @@ func TestPostgresStoreAbsorbed(t *testing.T) {
 // TEST_SCENARIO: is created first. A machine stamp committed in that window was overwritten by the columns
 // TEST_SCENARIO: the status write had read as absent.
 func TestPostgresFirstStatusWriteKeepsAConcurrentStamp(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	t.Cleanup(func() { cleanup(t, owner) })
 	controller, _ := openAs(t, controllerURL)
 	ctx := context.Background()
@@ -599,7 +568,7 @@ func TestPostgresFirstStatusWriteKeepsAConcurrentStamp(t *testing.T) {
 		mustExec(t, owner, `INSERT INTO control.agent_signals (agent_id) VALUES ($1)`, testAgent)
 		down := time.Now().UTC().Format(time.RFC3339Nano)
 		errs := make(chan error, 2)
-		go func() { errs <- controller.PatchAgent(ctx, testAgent, map[string]*string{annMachineDown: &down}) }()
+		go func() { errs <- controller.PatchAgent(ctx, testAgent, map[string]*string{apiv1.AnnMachineDown: &down}) }()
 		go func() {
 			errs <- controller.UpdateStatus(ctx, testAgent, func(status *apiv1.AgentStatus) {
 				status.ObservedGeneration = 3
@@ -615,7 +584,7 @@ func TestPostgresFirstStatusWriteKeepsAConcurrentStamp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d: %v", round, err)
 		}
-		if agent.GetAnnotations()[annMachineDown] == "" {
+		if agent.GetAnnotations()[apiv1.AnnMachineDown] == "" {
 			t.Fatalf("round %d: the machine stamp was overwritten by the first status write", round)
 		}
 		status, err := statusOf(t, agent)
@@ -631,12 +600,7 @@ func TestPostgresFirstStatusWriteKeepsAConcurrentStamp(t *testing.T) {
 // TEST_SCENARIO: signals row. A definition lock of FOR UPDATE is a deadlock the api-server loses; FOR NO KEY
 // TEST_SCENARIO: UPDATE is compatible, and both commit.
 func TestPostgresInterleavedWritersDoNotDeadlock(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 	controller, _ := openAs(t, controllerURL)
@@ -695,12 +659,7 @@ func TestPostgresInterleavedWritersDoNotDeadlock(t *testing.T) {
 // TEST_SCENARIO: The relist reports the old one's deletion as well as the change, so its children are
 // TEST_SCENARIO: collected and the new incarnation is not mistaken for the old.
 func TestPostgresRelistSeesAnIncarnationChange(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 	s, _ := openAs(t, controllerURL)
@@ -719,6 +678,26 @@ func TestPostgresRelistSeesAnIncarnationChange(t *testing.T) {
 	if !slices.Contains(deleted, testAgent) || !slices.Contains(changed, testAgent) {
 		t.Fatalf("changed %v, deleted %v", changed, deleted)
 	}
+	changed, deleted, err = s.relist(ctx)
+	if err != nil {
+		t.Fatalf("unchanged relist: %v", err)
+	}
+	if len(changed) != 0 || len(deleted) != 0 {
+		t.Fatalf("unchanged relist reported changed=%v deleted=%v", changed, deleted)
+	}
+	if got := s.Names(); !slices.Equal(got, []string{testAgent}) {
+		t.Fatalf("Names() = %v, want [%s]", got, testAgent)
+	}
+	if _, err := s.Lister().ByNamespace(testNamespace).Get(testAgent); err != nil {
+		t.Fatalf("lister lookup: %v", err)
+	}
+	s.forget(testAgent)
+	if got := s.Names(); len(got) != 0 {
+		t.Fatalf("Names() after forget = %v, want empty", got)
+	}
+	if _, err := s.Lister().ByNamespace(testNamespace).Get(testAgent); !apierrors.IsNotFound(err) {
+		t.Fatalf("lister lookup after forget = %v, want NotFound", err)
+	}
 }
 
 // TEST_SCENARIO: A status write that changes nothing writes nothing. Every
@@ -728,12 +707,7 @@ func TestPostgresRelistSeesAnIncarnationChange(t *testing.T) {
 // TEST_SCENARIO: again, for ever. The conditions are those of a hibernated vm
 // TEST_SCENARIO: agent, written by the same mutation twice.
 func TestPostgresUnchangedStatusWritesNothing(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 	s, _ := openAs(t, controllerURL)
@@ -786,12 +760,7 @@ func TestPostgresUnchangedStatusWritesNothing(t *testing.T) {
 // TEST_SCENARIO: them told the api-server five conditions had moved when one had,
 // TEST_SCENARIO: and queued the Agent for five reconciles of the same rows.
 func TestPostgresStatusWriteRewritesOnlyChangedConditions(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	t.Cleanup(func() { cleanup(t, owner) })
 	s, _ := openAs(t, controllerURL)
@@ -883,12 +852,7 @@ func TestPostgresStatusWriteRewritesOnlyChangedConditions(t *testing.T) {
 // TEST_SCENARIO: with no scope reaches it as before. Changing the key advances the Agent's generation, so its
 // TEST_SCENARIO: gateway renders again; changing the scope alone, which the gateway never sees, does not.
 func TestPostgresStoreDerivedCredentials(t *testing.T) {
-	ownerURL, controllerURL := postgresURLs(t)
-	owner, err := pgxpool.New(context.Background(), ownerURL)
-	if err != nil {
-		t.Fatalf("connecting as the owner: %v", err)
-	}
-	t.Cleanup(func() { owner.Close() })
+	owner, controllerURL := openPostgresOwner(t)
 	seedAgent(t, owner)
 	removeConnections := func() {
 		mustExec(t, owner, "DELETE FROM public.connections WHERE id IN ('conn-dam', 'conn-github')")

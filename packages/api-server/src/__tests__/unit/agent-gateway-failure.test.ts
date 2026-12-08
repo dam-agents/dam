@@ -1,5 +1,4 @@
 // TEST_OVERVIEW: a crash-looping gateway leaves the agent's machine ready, so the agent still reads as running; only gatewayFailure tells the user their egress is down. It must carry hard gateway failures and stay quiet while the gateway is merely starting, rolling or hibernated.
-import type { RuntimeFeatures } from "agent-runtime-api";
 import { toAgentView } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -37,17 +36,7 @@ describe("gatewayFailure", () => {
     expect(infra.gatewayFailure).toBe("exited with code 1 (Error)");
     expect(computeAgentState(infra)).toBe("running");
     const view = toAgentView(
-      assembleAgent(
-        infra,
-        [],
-        [],
-        5,
-        false,
-        undefined,
-        {} as RuntimeFeatures,
-        [],
-        [],
-      ),
+      assembleAgent(infra, [], [], 5, false, undefined, [], []),
     );
     expect(view.gatewayFailure).toBe("exited with code 1 (Error)");
   });

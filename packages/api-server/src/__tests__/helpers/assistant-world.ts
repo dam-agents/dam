@@ -25,6 +25,7 @@ export function rowStore(initial?: AssistantRow) {
         state: "creating",
         used: false,
         resetAt: null,
+        welcomed: false,
         firstResult: null,
         epoch: 0,
       });
@@ -42,6 +43,7 @@ export function rowStore(initial?: AssistantRow) {
         agentId: toAgentId,
         state: "creating",
         used: false,
+        welcomed: false,
         resetAt: new Date(),
       });
       return true;
@@ -90,10 +92,20 @@ export function rowStore(initial?: AssistantRow) {
       for (const [owner, row] of rows)
         if (row.agentId === agentId) rows.set(owner, { ...row, used: true });
     },
-    /* UNIT_BOUNDARY_DESCRIPTION: as PostgreSQL behaves — the used mark and its epoch are this write's, and the first result is cleared by the reset's own locked statement, not here. */
+    /* UNIT_BOUNDARY_DESCRIPTION: as PostgreSQL behaves — the used mark, the welcome mark and the epoch are this write's, and the first result is cleared by the reset's own locked statement, not here. */
     resetUsed: async (owner) => {
       const row = rows.get(owner);
-      if (row) rows.set(owner, { ...row, used: false, resetAt: new Date() });
+      if (row)
+        rows.set(owner, {
+          ...row,
+          used: false,
+          welcomed: false,
+          resetAt: new Date(),
+        });
+    },
+    markWelcomed: async (owner) => {
+      const row = rows.get(owner);
+      if (row) rows.set(owner, { ...row, welcomed: true });
     },
   };
   return { rows, repo };

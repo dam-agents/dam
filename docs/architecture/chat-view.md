@@ -1,6 +1,6 @@
 # Chat view
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 The **chat view** is where a person works with an Agent in the browser.
 It holds the conversation, the composer under it, a header with the agent menu, and a thin strip across the top with the notifications bell.
@@ -43,6 +43,7 @@ It is mounted beside the app's other overlays, so it opens over wherever the per
 The chat's agent menu, a sidebar row, a Home card, and every prompt that sends a person to a setting open it, each on its own section.
 Opened from the chat, the modal keeps the open section to itself, so the conversation stays where it was.
 The old agent page's address, which Slack, Telegram and spend alerts still carry, opens the Agent's chat with the modal on that section.
+A link in the modal that leads to another page, such as Manage providers to Settings, closes the modal, so the page does not open hidden behind it.
 
 ### A turn that failed
 
@@ -50,6 +51,12 @@ A reply whose turn ended in an error shows a card under it, naming what went wro
 For the Agent's owner, the card also offers to ask the [assistant](assistant.md#asking-from-where-an-error-shows).
 That opens the assistant's chat with the failure already in its composer, and sends nothing.
 The assistant's own chat never offers it.
+
+### A turn that ended with no answer
+
+A model can end its turn right after a tool step, with no text, and the harness still reports the turn as done.
+The last reply of such a turn shows a quiet notice under its last step, so it does not read as a finished answer.
+A message sent into a running turn closes the reply above it while the turn goes on, so only a turn's last reply can carry the notice.
 
 ## Guarantees
 

@@ -86,8 +86,7 @@ func TestGatewayAccessLog_AnAgentGatewayLogsEveryRequestWithoutHeaderValuesOrQue
 	chains := chainsFromSecrets([]corev1.Secret{signingSecret("platform-conn-cos", "conn-cos", "s3.example.cloud")}, nil)
 	chains = append(chains, credentialedChain("platform-conn-github", "api.github.com"))
 
-	got, err := renderEnvoyBootstrap("agent-7", "", &cfg, chains, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", &cfg, chains...)
 
 	assertEveryManagerLogsOnlySafeFields(t, got)
 	assert.Contains(t, got, "agent_id: agent-7")
@@ -120,8 +119,7 @@ func TestGatewayAccessLog_AnInstallWithAnExporterKeepsItsLineAsItWas(t *testing.
 	cfg := *otelCfg(testOTLPEndpoint)
 	cfg.GatewayAccessLog = true
 
-	got, err := renderEnvoyBootstrap("agent-7", "", &cfg, []envoyHostChain{credentialedChain("platform-conn-github", "api.github.com")}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "agent-7", &cfg, credentialedChain("platform-conn-github", "api.github.com"))
 
 	assert.Contains(t, got, "x_request_id: '%REQ(X-REQUEST-ID)%'")
 	assert.NotContains(t, got, "RESPONSE_DURATION", "the flag adds nothing to a line an exporter-enabled install already writes")

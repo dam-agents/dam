@@ -235,10 +235,7 @@ func TestBuildChainForwardRoutes_UnlabelledCredentialKeepsTodaysSingleRoute(t *t
 func TestRenderEnvoyBootstrap_TwoConnectionsOnOneHostRenderDistinctInjectors(t *testing.T) {
 	a := connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "mcp.slack.com")
 	b := connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "mcp.slack.com")
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		connectionChain("mcp.slack.com", a, b),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, connectionChain("mcp.slack.com", a, b))
 
 	assert.NotEqual(t, a.FilterName(), b.FilterName())
 	assert.Contains(t, got, a.FilterName())
@@ -249,13 +246,12 @@ func TestRenderEnvoyBootstrap_TwoConnectionsOnOneHostRenderDistinctInjectors(t *
 }
 
 func TestRenderEnvoyBootstrap_ConnectionChainReadsTheAddressFirst(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("api.github.com",
 			connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "api.github.com"),
 			connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "api.github.com"),
 		),
-	}, false)
-	require.NoError(t, err)
+	)
 
 	assert.Contains(t, got, luaFilterType)
 	assert.Contains(t, got, `local HEADERS = {"authorization"}`)
@@ -272,55 +268,6 @@ func TestRenderEnvoyBootstrap_ConnectionChainReadsTheAddressFirst(t *testing.T) 
 		"the marker is the gateway's own and never reaches the upstream")
 }
 
-func httpFilterNamesForHost(t *testing.T, doc map[string]any, host string) []string {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		filters, _ := fc["filters"].([]any)
-		require.NotEmpty(t, filters)
-		hcm, _ := filters[0].(map[string]any)["typed_config"].(map[string]any)
-		httpFilters, _ := hcm["http_filters"].([]any)
-		names := make([]string, 0, len(httpFilters))
-		for _, f := range httpFilters {
-			names = append(names, f.(map[string]any)["name"].(string))
-		}
-		return names
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
-}
-
-func httpFiltersForHost(t *testing.T, doc map[string]any, host string) []map[string]any {
-	t.Helper()
-	httpFilters, _ := hcmForHost(t, doc, host)["http_filters"].([]any)
-	out := make([]map[string]any, 0, len(httpFilters))
-	for _, f := range httpFilters {
-		out = append(out, f.(map[string]any))
-	}
-	return out
-}
-
-func hcmForHost(t *testing.T, doc map[string]any, host string) map[string]any {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		filters, _ := fc["filters"].([]any)
-		require.NotEmpty(t, filters)
-		hcm, _ := filters[0].(map[string]any)["typed_config"].(map[string]any)
-		return hcm
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
-}
-
 func injectorFilters(filters []map[string]any) []map[string]any {
 	var out []map[string]any
 	for _, f := range filters {
@@ -332,10 +279,7 @@ func injectorFilters(filters []map[string]any) []map[string]any {
 }
 
 func TestRenderEnvoyBootstrap_UnlabelledChainReadsNoAddress(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-cred-legacy", "api.example.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-cred-legacy", "api.example.com"))
 	assert.NotContains(t, got, "connection_address")
 }
 
@@ -372,12 +316,11 @@ func assertInjectsOnlyWhenAddressed(t *testing.T, filter map[string]any, connect
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressGatesASingleConnection(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("api.anthropic.com",
 			connectionCredential("conn-one", "platform-conn-one", "Authorization", "api.anthropic.com"),
 		),
-	}, false)
-	require.NoError(t, err)
+	)
 
 	injectors := injectorFilters(httpFiltersForHost(t, mustParseBootstrap(t, got), "api.anthropic.com"))
 	require.Len(t, injectors, 1)
@@ -388,13 +331,12 @@ func TestRenderEnvoyBootstrap_RequireAddressGatesASingleConnection(t *testing.T)
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressGatesRivalsByTheirOwnAddress(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("api.github.com",
 			connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "api.github.com"),
 			connectionCredential("conn-bbb", "platform-conn-bbb", "Authorization", "api.github.com"),
 		),
-	}, false)
-	require.NoError(t, err)
+	)
 	doc := mustParseBootstrap(t, got)
 
 	injectors := injectorFilters(httpFiltersForHost(t, doc, "api.github.com"))
@@ -424,13 +366,12 @@ func TestBuildChainForwardRoutes_RequireAddressSendsTheUnaddressedPathUpstream(t
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressRefusesNoContestedPathScope(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
 		connectionChain("www.googleapis.com",
 			scopedCredential("conn-a", "platform-conn-a", "Authorization", "www.googleapis.com", "/gmail/*"),
 			scopedCredential("conn-b", "platform-conn-b", "Authorization", "www.googleapis.com", "/gmail/*"),
 		),
-	}, false)
-	require.NoError(t, err)
+	)
 
 	assert.NotContains(t, got, "More than one connection")
 }
@@ -438,10 +379,7 @@ func TestRenderEnvoyBootstrap_RequireAddressRefusesNoContestedPathScope(t *testi
 func TestRenderEnvoyBootstrap_RequireAddressGatesTheQueryParamStep(t *testing.T) {
 	cred := connectionCredential("conn-q", "platform-conn-q", "X-Key", "api.example.com")
 	cred.QueryParamName = "key"
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		connectionChain("api.example.com", cred),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, connectionChain("api.example.com", cred))
 
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "api.example.com")
 	var queryStep map[string]any
@@ -455,10 +393,7 @@ func TestRenderEnvoyBootstrap_RequireAddressGatesTheQueryParamStep(t *testing.T)
 }
 
 func TestRenderEnvoyBootstrap_RequireAddressLeavesCredentialsWithoutAConnectionPlain(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		credentialedChain("platform-conn-github", "api.github.com"),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, credentialedChain("platform-conn-github", "api.github.com"))
 
 	for _, f := range injectorFilters(httpFiltersForHost(t, mustParseBootstrap(t, got), "api.github.com")) {
 		assert.Equal(t,
@@ -537,10 +472,7 @@ func TestBuildChainForwardRoutes_TwoSigningConnectionsOnOneHostAreNotRivals(t *t
 func TestRenderEnvoyBootstrap_TwoSigningConnectionsOnOneHostRenderDistinctSteps(t *testing.T) {
 	a := signingConnection("conn-aaa", "platform-conn-aaa")
 	b := signingConnection("conn-bbb", "platform-conn-bbb")
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{
-		signingChain("s3.example.cloud", a, b),
-	}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, signingChain("s3.example.cloud", a, b))
 
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
 	assertInjectsOnlyWhenAddressed(t, signingFilter(t, filters, a.FilterName()), "conn-aaa")
@@ -559,8 +491,7 @@ func TestRenderEnvoyBootstrap_EachSignerIsBoundedByItsOwnConnectionsScopes(t *te
 	scratch.PathPatterns = []string{"/scratch", "/scratch?*", "/scratch/*"}
 	wide := signingConnection("conn-wide", "platform-conn-wide")
 	chain := signingChain("s3.example.cloud", scratch, wide)
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{chain}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chain)
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
 
 	scratchScript := guardScriptOf(t, filters, scratch)
@@ -583,8 +514,7 @@ func TestRenderEnvoyBootstrap_ABucketScopedSignerRefusesAServerSideCopy(t *testi
 	scoped.PathPatterns = []string{"/scratch", "/scratch?*", "/scratch/*"}
 	wide := signingConnection("conn-wide", "platform-conn-wide")
 	chain := signingChain("s3.example.cloud", scoped, wide)
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{chain}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chain)
 	filters := httpFiltersForHost(t, mustParseBootstrap(t, got), "s3.example.cloud")
 
 	scopedScript := guardScriptOf(t, filters, scoped)
@@ -691,8 +621,7 @@ func TestRenderEnvoyBootstrap_MatchSpecifiersPassEnvoyValidation(t *testing.T) {
 		connectionCredential("conn-bob", "platform-conn-bob", "Authorization", "bob.example.com"))
 	bob.PathRewrites = []envoyPathRewrite{{Prefix: "/inference/v1/", Replacement: "/v1/"}}
 
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{exact, trailing, bob}, false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, exact, trailing, bob)
 	specs := pathSpecifiers(mustParseBootstrap(t, got), map[string][]string{})
 
 	segmentPrefix := regexp.MustCompile(`^[^?#]+[^?#/]$`)
@@ -776,8 +705,7 @@ func TestRenderEnvoyBootstrap_PathScopedChainNormalizesPaths(t *testing.T) {
 		{name: "the deployment CurveBender's scoped chain", chain: scoped, fields: true},
 		{name: "a host-wide chain", chain: unscoped, fields: false},
 	} {
-		got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, []envoyHostChain{tc.chain}, false)
-		require.NoError(t, err)
+		got := renderBootstrap(t, "inst-1", bootstrapTestCfg, tc.chain)
 		chain := filterChainNamed(t, mustParseBootstrap(t, got), "terminate_"+tc.chain.ChainID)
 		require.NotNil(t, chain)
 		hcm := chain["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
@@ -867,8 +795,7 @@ func TestRenderEnvoyBootstrap_DamChainPinsTheApiServerService(t *testing.T) {
 	dam.Annotations[envoyInjectionHostsAnn] = fmt.Sprintf(`[{"host":%q,"pathPattern":"/api/","headerName":"Authorization"}]`, host)
 	dam = withHostSDS(dam, host)
 
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{dam}, nil), false)
-	require.NoError(t, err)
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{dam}, nil)...)
 	doc := mustParseBootstrap(t, got)
 
 	clusters := staticClusters(t, doc)
@@ -930,11 +857,8 @@ func TestChainsFromSecrets_APeerOnTheInstallsServiceIsDropped(t *testing.T) {
 
 func staticClusters(t *testing.T, doc map[string]any) []map[string]any {
 	t.Helper()
-	sr, _ := doc["static_resources"].(map[string]any)
-	raw, _ := sr["clusters"].([]any)
-	out := make([]map[string]any, 0, len(raw))
-	for _, c := range raw {
-		m, _ := c.(map[string]any)
+	var out []map[string]any
+	for _, m := range bootstrapClusters(t, doc) {
 		if name, _ := m["name"].(string); strings.HasPrefix(name, "upstream_") {
 			out = append(out, m)
 		}
@@ -942,53 +866,17 @@ func staticClusters(t *testing.T, doc map[string]any) []map[string]any {
 	return out
 }
 
+func pinnedClusterSocketAddr(cluster map[string]any) map[string]any {
+	endpoints := cluster["load_assignment"].(map[string]any)["endpoints"].([]any)
+	return endpoints[0].(map[string]any)["lb_endpoints"].([]any)[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)
+}
+
 func pinnedClusterHost(t *testing.T, cluster map[string]any) string {
 	t.Helper()
-	endpoints := cluster["load_assignment"].(map[string]any)["endpoints"].([]any)
-	return endpoints[0].(map[string]any)["lb_endpoints"].([]any)[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)["address"].(string)
+	return pinnedClusterSocketAddr(cluster)["address"].(string)
 }
 
 func pinnedClusterPort(t *testing.T, cluster map[string]any) int {
 	t.Helper()
-	endpoints := cluster["load_assignment"].(map[string]any)["endpoints"].([]any)
-	port := endpoints[0].(map[string]any)["lb_endpoints"].([]any)[0].(map[string]any)["endpoint"].(map[string]any)["address"].(map[string]any)["socket_address"].(map[string]any)["port_value"]
-	return int(port.(float64))
-}
-
-func vhostHeadersRemoved(t *testing.T, doc map[string]any, host string) []any {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		hcm := fc["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
-		vhost := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)[0].(map[string]any)
-		raw, _ := vhost["request_headers_to_remove"].([]any)
-		return raw
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
-}
-
-func chainRoutesForHost(t *testing.T, doc map[string]any, host string) []map[string]any {
-	t.Helper()
-	for _, fc := range internalFilterChains(t, doc) {
-		match, _ := fc["filter_chain_match"].(map[string]any)
-		serverNames, _ := match["server_names"].([]any)
-		if len(serverNames) != 1 || serverNames[0] != host {
-			continue
-		}
-		hcm := fc["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
-		hosts := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)
-		raw := hosts[0].(map[string]any)["routes"].([]any)
-		out := make([]map[string]any, 0, len(raw))
-		for _, r := range raw {
-			out = append(out, r.(map[string]any))
-		}
-		return out
-	}
-	require.FailNow(t, "no terminating chain for "+host)
-	return nil
+	return int(pinnedClusterSocketAddr(cluster)["port_value"].(float64))
 }

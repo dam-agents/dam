@@ -19,12 +19,14 @@ import {
 import type { Checklist } from "../../modules/getting-started/domain/unlocks.js";
 import type { GettingStartedRepository } from "../../modules/getting-started/infrastructure/getting-started-repository.js";
 import { startUnlockAvatarsSaga } from "../../modules/getting-started/sagas/unlock-avatars.js";
-import { createEnrollment } from "../../modules/getting-started/services/enrollment.js";
 import {
   recordProvisionedAgent,
   recordTaskSeenIn,
 } from "../../modules/getting-started/services/first-agent.js";
-import { createGettingStartedService } from "../../modules/getting-started/services/getting-started-service.js";
+import {
+  createGettingStartedService,
+  createReadOrEnroll,
+} from "../../modules/getting-started/services/getting-started-service.js";
 import { createUnlockRecorder } from "../../modules/getting-started/services/unlock-recorder.js";
 
 function memoryRepo(): GettingStartedRepository & {
@@ -134,17 +136,17 @@ function memoryRepo(): GettingStartedRepository & {
 
 function setup(owned: Record<string, string[]> = {}) {
   const repo = memoryRepo();
-  const enrollment = createEnrollment({
+  const readOrEnroll = createReadOrEnroll({
     repo,
     ownedAgentIds: async (owner) => owned[owner] ?? [],
   });
   const recorder = createUnlockRecorder({
     repo,
-    enrollment,
+    readOrEnroll,
     random: () => 0,
   });
   const service = (owner: string) =>
-    createGettingStartedService({ repo, enrollment, owner });
+    createGettingStartedService({ repo, readOrEnroll, owner });
   return { repo, recorder, service };
 }
 
@@ -236,6 +238,26 @@ describe("enrollment", () => {
     expect(progress.unlocks).toEqual([
       expect.objectContaining({ task: "create-agent", character: "tower" }),
     ]);
+  });
+
+  /** TEST_SCENARIO: an enrolled owner's steady-state progress reads the checklist once, and dismissing it reads once to ensure enrollment and once after the update instead of enrolling twice. */
+  it("reuses the checklist enrollment read on progress and setDismissed", async () => {
+    const { repo, service } = setup();
+    await service("alice").progress();
+    let finds = 0;
+    const origFind = repo.find;
+    repo.find = async (owner) => {
+      finds += 1;
+      return origFind(owner);
+    };
+
+    await service("alice").progress();
+    expect(finds).toBe(1);
+
+    finds = 0;
+    const dismissed = await service("alice").setDismissed(true);
+    expect(dismissed.dismissed).toBe(true);
+    expect(finds).toBe(2);
   });
 });
 

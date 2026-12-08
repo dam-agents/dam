@@ -18,6 +18,8 @@ import {
   type SlackDmBridgeStore,
 } from "../../modules/channels/services/slack-dm-bridge-service.js";
 
+const MARKER = "provider-marker";
+
 const OWNER = "kc|owner";
 const OTHER_OWNER = "kc|other";
 const AGENT = "agent-1";
@@ -318,6 +320,7 @@ interface HarnessOptions {
   linkDeleteFails?: boolean;
   helloFails?: "refused" | "unknown";
   lookup?: "throws" | "hangs";
+  openDmFails?: boolean;
 }
 
 function harness(opts: HarnessOptions = {}) {
@@ -372,7 +375,9 @@ function harness(opts: HarnessOptions = {}) {
           : gw.lookupUserByEmail(email, teamId),
     proofTimeoutMs: 50,
     openDirectMessage: async (slackUserId) =>
-      gw.openDirectMessage(slackUserId, TEAM),
+      opts.openDmFails
+        ? Promise.reject(new Error(`Slack said: ${MARKER}`))
+        : gw.openDirectMessage(slackUserId, TEAM),
     conversationInfo: async (channelId) =>
       opts.conversation ?? {
         kind: "found",
@@ -407,6 +412,7 @@ function harness(opts: HarnessOptions = {}) {
       });
     },
     brandShort: "dam",
+    webUrlOf: (agentId) => `http://ui/chat/${agentId}`,
   };
 
   return {
@@ -526,6 +532,20 @@ describe("slack dm bridge status", () => {
     });
   });
 
+  // TEST_SCENARIO: Slack refuses to open the 1:1 DM, and its refusal names what it refused and the call behind it. The connect answers with this platform's own line.
+  it("answers a failed direct message in its own words", async () => {
+    const h = harness({ openDmFails: true });
+
+    const result = await h.service.connect(OWNER, { agentId: AGENT });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: "slack-failed",
+      message: "Slack could not open the direct message.",
+    });
+    expect(JSON.stringify(result)).not.toContain(MARKER);
+  });
+
   // TEST_SCENARIO: A proven link in a trusted, ready workspace is ready without any lookup, and the destination is the same one on every read.
   it("reports linked for an existing identity and picks it deterministically", async () => {
     const h = harness({
@@ -573,7 +593,7 @@ describe("slack dm bridge connect", () => {
     expect(h.hellos[0]).toContain("Hi, I'm Dammy from dam.");
     expect(h.hellos[0]).toContain("I'll send you your Friday draft here");
     expect(h.hellos[0]).toContain(
-      "You can ask me about your results here. To change what I do, ask me in dam.",
+      "You can ask me about your results here. To change what I do, ask me in dam: [open dam](http://ui/chat/agent-1).",
     );
     expect(h.hellos[0]).toContain("Type `/dam unbind` here.");
     expect(h.announced).toEqual([`U0OWNER|${OWNER}`]);

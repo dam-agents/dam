@@ -24,6 +24,9 @@ pub(super) struct Fake {
     start_held: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     start_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pub(super) stop_delay: Mutex<Duration>,
+    // UNIT_BOUNDARY_DESCRIPTION: the stop counterpart of the start gate: the next stop reports it is inside and waits for the test to let it go.
+    stop_held: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    stop_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pub(super) delete_delay: Mutex<Duration>,
     pub(super) fail_start_once: Mutex<Option<String>>,
     // UNIT_BOUNDARY_DESCRIPTION: a signal the VMM of the next start dies by, which that start returns as the kill the runtime read, as the real one does when its boot monitor reaps the child.
@@ -86,6 +89,14 @@ impl Fake {
         let (release, released) = std::sync::mpsc::channel();
         *locked(&self.start_held) = Some(held);
         *locked(&self.start_release) = Some(released);
+        (held_at, release)
+    }
+
+    pub(super) fn hold_stop(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (held, held_at) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *locked(&self.stop_held) = Some(held);
+        *locked(&self.stop_release) = Some(released);
         (held_at, release)
     }
 
@@ -253,6 +264,12 @@ impl Runtime for Fake {
 
     fn stop(&self, id: &str) -> anyhow::Result<()> {
         std::thread::sleep(*locked(&self.stop_delay));
+        if let Some(held) = locked(&self.stop_held).take() {
+            let _ = held.send(());
+            if let Some(release) = locked(&self.stop_release).take() {
+                let _ = release.recv();
+            }
+        }
         self.record(format!("stop {id}"));
         locked(&self.states).insert(id.to_string(), State::Stopped);
         Ok(())

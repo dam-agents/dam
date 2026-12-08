@@ -1,6 +1,31 @@
-import type { ConnectionView, GitHubUserTokenProbe } from "api-server-api";
+import type {
+  ClusterCaProbe,
+  ConnectionCreateInput,
+  ConnectionCredentialUpdate,
+  ConnectionRequestSecretInput,
+  ConnectionTemplateView,
+  ConnectionToolAccess,
+  ConnectionView,
+  CredentialCheck,
+  GitHubAppInstallationProbe,
+  GitHubUserTokenProbe,
+  GrantScope,
+  GrantToolAccess,
+  SecretRequestState,
+  SecretRequestTicket,
+  ToolMode,
+} from "api-server-api";
+import type { Result } from "../result.js";
 import type { AgentService } from "../modules/agent/index.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
+import type { AgentGrant } from "../modules/connection/domain/default-account.js";
+import type {
+  AuthRequiredError,
+  TransportError,
+} from "../modules/shared/errors.js";
+import {
+  AuthRequiredAtTransportError,
+  type TrpcClient,
+} from "../modules/shared/trpc/trpc-client.js";
 import { NO_GRANTS, type SharingService } from "../modules/sharing/index.js";
 import {
   captureCommandOutput,
@@ -9,6 +34,164 @@ import {
   okPreflightDeps,
   runCommand,
 } from "./command-harness.js";
+
+type StubResult<T> = Promise<Result<T, TransportError | AuthRequiredError>>;
+
+export interface ConnectionStubs {
+  list?: () => StubResult<readonly ConnectionView[]>;
+  listTemplates?: () => StubResult<readonly ConnectionTemplateView[]>;
+  createConnection?: (
+    input: ConnectionCreateInput,
+  ) => StubResult<{ id: string }>;
+  update?: (
+    id: string,
+    credential: ConnectionCredentialUpdate,
+  ) => StubResult<void>;
+  startOAuth?: (connectionId: string) => StubResult<{ authUrl: string }>;
+  requestSecret?: (
+    input: ConnectionRequestSecretInput,
+  ) => StubResult<SecretRequestTicket>;
+  secretRequestStatus?: (requestId: string) => StubResult<SecretRequestState>;
+  discoverMcp?: (url: string) => StubResult<{ auth: "oauth" | "none" }>;
+  probeClusterCa?: (host: string) => StubResult<ClusterCaProbe>;
+  getConnection?: (id: string) => StubResult<ConnectionView | null>;
+  checkCredential?: (id: string) => StubResult<CredentialCheck | null>;
+  agentGrants?: (agentId: string) => StubResult<readonly AgentGrant[]>;
+  setDefault?: (agentId: string, connectionId: string) => StubResult<void>;
+  setAgentConnections?: (input: {
+    agentId: string;
+    connectionIds: string[];
+  }) => StubResult<void>;
+  disconnect?: (id: string) => StubResult<void>;
+  probeGitHubUserToken?: (id: string) => StubResult<GitHubUserTokenProbe>;
+  probeGitHubApp?: (id: string) => StubResult<GitHubAppInstallationProbe>;
+  setToolMode?: (input: { id: string; mode: ToolMode }) => StubResult<void>;
+  setGrantToolAccess?: (input: {
+    agentId: string;
+    connectionId: string;
+    access: GrantToolAccess;
+  }) => StubResult<void>;
+  setGrantScope?: (input: {
+    agentId: string;
+    connectionId: string;
+    scope: GrantScope | null;
+  }) => StubResult<void>;
+  refreshTools?: (id: string) => StubResult<ConnectionToolAccess>;
+}
+
+function unwrap<T>(res: Result<T, TransportError | AuthRequiredError>): T {
+  if (res.ok) return res.value;
+  if (res.error.kind === "auth-required") {
+    throw new AuthRequiredAtTransportError(res.error.reason);
+  }
+  throw new Error(res.error.reason);
+}
+
+function fakeConnectionsTrpc(stubs: ConnectionStubs): TrpcClient {
+  return {
+    connections: {
+      list: { query: async () => unwrap(await stubs.list!()) },
+      listTemplates: {
+        query: async () => unwrap(await stubs.listTemplates!()),
+      },
+      create: {
+        mutate: async (input: ConnectionCreateInput) =>
+          unwrap(await stubs.createConnection!(input)),
+      },
+      update: {
+        mutate: async ({
+          id,
+          ...credential
+        }: { id: string } & ConnectionCredentialUpdate) =>
+          unwrap(await stubs.update!(id, credential)),
+      },
+      startOAuth: {
+        mutate: async ({ connectionId }: { connectionId: string }) =>
+          unwrap(await stubs.startOAuth!(connectionId)),
+      },
+      requestSecret: {
+        mutate: async (input: ConnectionRequestSecretInput) =>
+          unwrap(await stubs.requestSecret!(input)),
+      },
+      secretRequestStatus: {
+        query: async ({ requestId }: { requestId: string }) =>
+          unwrap(await stubs.secretRequestStatus!(requestId)),
+      },
+      discoverMcp: {
+        mutate: async ({ url }: { url: string }) =>
+          unwrap(await stubs.discoverMcp!(url)),
+      },
+      probeClusterCa: {
+        mutate: async ({ host }: { host: string }) =>
+          unwrap(await stubs.probeClusterCa!(host)),
+      },
+      get: {
+        query: async ({ id }: { id: string }) =>
+          unwrap(await stubs.getConnection!(id)),
+      },
+      checkCredential: {
+        mutate: async ({ id }: { id: string }) =>
+          unwrap(await stubs.checkCredential!(id)),
+      },
+      getAgentConnections: {
+        query: async ({ agentId }: { agentId: string }) => ({
+          connections: stubs.agentGrants
+            ? unwrap(await stubs.agentGrants(agentId))
+            : [],
+        }),
+      },
+      setPreferredConnection: {
+        mutate: async ({
+          agentId,
+          connectionId,
+        }: {
+          agentId: string;
+          connectionId: string;
+        }) => unwrap(await stubs.setDefault!(agentId, connectionId)),
+      },
+      setAgentConnections: {
+        mutate: async (input: { agentId: string; connectionIds: string[] }) =>
+          stubs.setAgentConnections
+            ? unwrap(await stubs.setAgentConnections(input))
+            : undefined,
+      },
+      delete: {
+        mutate: async ({ id }: { id: string }) =>
+          unwrap(await stubs.disconnect!(id)),
+      },
+      probeGitHubUserTokenForConnection: {
+        mutate: async ({ connectionId }: { connectionId: string }) =>
+          unwrap(await stubs.probeGitHubUserToken!(connectionId)),
+      },
+      probeGitHubAppInstallationForConnection: {
+        mutate: async ({ connectionId }: { connectionId: string }) =>
+          unwrap(await stubs.probeGitHubApp!(connectionId)),
+      },
+      setToolMode: {
+        mutate: async (input: { id: string; mode: ToolMode }) =>
+          unwrap(await stubs.setToolMode!(input)),
+      },
+      setGrantToolAccess: {
+        mutate: async (input: {
+          agentId: string;
+          connectionId: string;
+          access: GrantToolAccess;
+        }) => unwrap(await stubs.setGrantToolAccess!(input)),
+      },
+      setGrantScope: {
+        mutate: async (input: {
+          agentId: string;
+          connectionId: string;
+          scope: GrantScope | null;
+        }) => unwrap(await stubs.setGrantScope!(input)),
+      },
+      refreshTools: {
+        mutate: async ({ id }: { id: string }) =>
+          unwrap(await stubs.refreshTools!(id)),
+      },
+    },
+  } as unknown as TrpcClient;
+}
 
 export const view = (over: Partial<ConnectionView>): ConnectionView => ({
   id: "conn-x",
@@ -115,15 +298,15 @@ export const probe: GitHubUserTokenProbe = {
 };
 
 export const deps = (
-  svc: Partial<ConnectionService>,
+  stubs: ConnectionStubs,
   agents?: Partial<AgentService>,
 ) => ({
   ...okPreflightDeps(),
+  buildTrpc: () => fakeConnectionsTrpc(stubs),
   createAgentService: () => {
     if (!agents) throw new Error("no agent lookup expected");
     return agents as AgentService;
   },
-  createConnectionService: () => svc as ConnectionService,
   createSharingService: (): SharingService => ({
     telegramChats: async () => ok([]),
     heldGrants: async () => ok(NO_GRANTS),

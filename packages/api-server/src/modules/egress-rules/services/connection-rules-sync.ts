@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { EgressRuleSource } from "api-server-api";
 import type { EgressRulesRepository } from "../infrastructure/egress-rules-repository.js";
+import { userRuleKeepsOut } from "../domain/connection-rule-yield.js";
 
 export interface ConnectionRulesSync {
   syncForAgent(input: {
@@ -8,12 +8,6 @@ export interface ConnectionRulesSync {
     decidedBy: string;
     grants: Map<string, { hosts: readonly EgressHostRule[] }>;
     ownedSourceIds: ReadonlySet<string>;
-  }): Promise<void>;
-
-  adoptSources(input: {
-    agentId: string;
-    fromSources: string[];
-    toSource: string;
   }): Promise<void>;
 }
 
@@ -37,14 +31,6 @@ export function createConnectionRulesSync(deps: {
   repo: EgressRulesRepository;
 }): ConnectionRulesSync {
   return {
-    async adoptSources({ agentId, fromSources, toSource }) {
-      await deps.repo.reassignActiveSource(
-        agentId,
-        fromSources,
-        toSource as EgressRuleSource,
-      );
-    },
-
     async syncForAgent({ agentId, decidedBy, grants, ownedSourceIds }) {
       const current = await deps.repo.listConnectionDerivedForAgent(agentId);
       const currentByTriple = new Map<string, (typeof current)[number]>();
@@ -82,15 +68,21 @@ export function createConnectionRulesSync(deps: {
           const pathPattern = normalizePath(rule.pathPattern);
           if (currentByTriple.has(tripleKey(connId, rule.host, pathPattern)))
             continue;
-          if (await deps.repo.hasUserOwnedRuleForHost(agentId, rule.host))
-            continue;
-          await deps.repo.insertOrPromoteFromPreset({
-            id: randomUUID(),
-            agentId,
+          const allow = {
             host: rule.host,
             ...(rule.port ? { port: rule.port } : {}),
             method: "*",
             pathPattern,
+          };
+          const userRules = await deps.repo.listUserRulesForHost(
+            agentId,
+            rule.host,
+          );
+          if (userRules.some((own) => userRuleKeepsOut(allow, own))) continue;
+          await deps.repo.insertOrPromoteFromPreset({
+            id: randomUUID(),
+            agentId,
+            ...allow,
             verdict: "allow",
             decidedBy,
             source,

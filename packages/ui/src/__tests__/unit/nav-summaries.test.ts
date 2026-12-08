@@ -5,31 +5,7 @@ import {
   schedulesNavSummary,
   skillsNavSummary,
 } from "../../modules/sandboxes/lib/nav-summaries.js";
-import type { Schedule } from "../../types.js";
-
-const base: Schedule = {
-  id: "s",
-  name: "s",
-  agentId: "agent-1",
-  type: "rrule",
-  cron: null,
-  rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
-  timezone: "UTC",
-  quietHours: [],
-  task: "Triage the new issues",
-  precheck: null,
-  enabled: true,
-  createdBy: "user",
-  status: null,
-  at: null,
-  inSession: null,
-  harness: null,
-  model: null,
-  settings: null,
-  profile: null,
-  migrationNote: null,
-  sessionTitle: null,
-};
+import { schedule } from "./support/schedule.js";
 
 const skill = (name: string) => ({ name });
 
@@ -72,7 +48,7 @@ describe("skillsNavSummary", () => {
 describe("schedulesNavSummary", () => {
   // TEST_SCENARIO: a kit creates its schedule paused, so it is not upcoming; the page lists it and the navigation must count it.
   it("counts a paused schedule the page lists", () => {
-    expect(schedulesNavSummary([{ ...base, enabled: false }])).toBe(
+    expect(schedulesNavSummary([schedule({ enabled: false })])).toBe(
       "1 schedule",
     );
   });
@@ -81,13 +57,12 @@ describe("schedulesNavSummary", () => {
   it("leaves out a past one-time task", () => {
     expect(
       schedulesNavSummary([
-        base,
-        {
-          ...base,
+        schedule(),
+        schedule({
           id: "once",
           type: "once",
           status: { lastRun: "2026-11-01T00:00:00Z", lastResult: "success" },
-        },
+        }),
       ]),
     ).toBe("1 schedule");
   });

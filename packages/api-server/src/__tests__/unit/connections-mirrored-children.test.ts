@@ -6,20 +6,12 @@ import { createConnectionsService } from "../../modules/connections/services/con
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  unused,
 } from "../helpers/connections-service.js";
 
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
 
 const OWNER = "owner-1";
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
 
 function connection(id: string, templateId: string): Connection {
   const template = buildCatalog().find((t) => t.id === templateId);
@@ -38,7 +30,10 @@ function connection(id: string, templateId: string): Connection {
 const github = connection("github", "github");
 const slack = connection("slack", "slack");
 
-function setup(mirrors: Record<string, string[]>) {
+function setup(
+  mirrors: Record<string, string[]>,
+  onPublish: (agentId: string) => Promise<void> = async () => {},
+) {
   const rows = [github, slack];
   const byId = new Map(rows.map((c) => [c.id, c]));
   const grants = new Map<string, Set<string>>();
@@ -68,6 +63,9 @@ function setup(mirrors: Record<string, string[]>) {
       grant: async (connectionId, agentId) => {
         held(agentId).add(connectionId);
       },
+      grantSet: async (agentId, { grants: wanted }) => {
+        for (const row of wanted) held(agentId).add(row.connectionId);
+      },
       revoke: async (connectionId, agentId) => {
         held(agentId).delete(connectionId);
       },
@@ -76,7 +74,7 @@ function setup(mirrors: Record<string, string[]>) {
     secretStore: unused(),
     fanOut: {
       project: vi.fn(async () => {}),
-      publish: vi.fn(async () => {}),
+      publish: vi.fn(onPublish),
       apply: vi.fn(async () => {}),
     },
     oauthFlow: unused(),
@@ -114,5 +112,22 @@ describe("children that mirror their parent's connections", () => {
     expect([...held("parent")]).toEqual(["slack"]);
     expect([...held("child")]).toEqual(["slack"]);
     expect([...held("grandchild")]).toEqual(["slack"]);
+  });
+
+  // TEST_SCENARIO: another writer revokes a Connection from the parent while the parent's set is written, after the set counted it. The mirror takes the set the parent really holds when the change reaches it, so the child does not get the Connection back.
+  it("mirrors the set the parent still holds, not the one the write planned", async () => {
+    let revoke: (() => void) | null = null;
+    const { service, held } = setup({ parent: ["child"] }, async () => {
+      const write = revoke;
+      revoke = null;
+      write?.();
+    });
+    await service.setAgentConnections("parent", ["github"]);
+    expect([...held("child")]).toEqual(["github"]);
+
+    revoke = () => held("parent").delete("slack");
+    await service.setAgentConnections("parent", ["github", "slack"]);
+    expect([...held("parent")]).toEqual(["github"]);
+    expect([...held("child")]).toEqual(["github"]);
   });
 });

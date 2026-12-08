@@ -1,8 +1,7 @@
 import { expect } from "@playwright/test";
-import { createTRPCClient, createWSClient, wsLink } from "@trpc/client";
-import type { AppRouter, LiveEvent } from "api-server-api";
+import type { LiveEvent } from "api-server-api";
+import { createWsApiClient } from "e2e-shared";
 
-import { baseUrl } from "../../config.js";
 import type { World } from "../../world.js";
 import type { LiveDriver } from "../driver.js";
 
@@ -17,20 +16,13 @@ export function apiLive(world: World): LiveDriver {
     async watchAgents(person) {
       const received: LiveEvent[] = [];
       events.set(person.persona, received);
-      const ws = createWSClient({
-        url: `${baseUrl.replace(/^http/, "ws")}/api/trpc-ws`,
-        connectionParams: { token: await person.token() },
-        retryDelayMs: () => 3_600_000,
-      });
-      const api = createTRPCClient<AppRouter>({
-        links: [wsLink({ client: ws })],
-      });
+      const { api, close } = createWsApiClient(await person.token());
       const sub = api.events.owner.subscribe(undefined, {
         onData: (event) => received.push(event),
       });
       world.closers.push(() => {
         sub.unsubscribe();
-        ws.close();
+        close();
       });
       await expect
         .poll(() => received.some((e) => e.topic === "sync"), {

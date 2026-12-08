@@ -1,5 +1,6 @@
 import type { TelemetryExportSignal } from "api-server-api";
 
+import { downloadBlob } from "@/lib/download-blob";
 import { getErrorMessage } from "@/lib/errors";
 
 import { authFetch } from "../../../auth.js";
@@ -42,17 +43,11 @@ export async function downloadTelemetryExport(opts: {
     }
     const truncated = res.headers.get("x-platform-truncated") === "true";
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download =
+    const filename =
       res.headers
         .get("content-disposition")
         ?.match(/filename="([^"]+)"/)?.[1] ?? "timeline.ndjson";
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    downloadBlob(blob, filename, 60_000);
     if (truncated) {
       emitToast({
         kind: "info",

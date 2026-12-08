@@ -11,9 +11,9 @@ import {
 import { createActivityStamper } from "./activity-stamper.js";
 import type { SessionPresence } from "./session-presence.js";
 import type { RedisBus } from "../../../core/redis-bus.js";
-import { sanitizeCloseCode } from "./acp-relay.js";
 import {
   createWakeGatedRelay,
+  sanitizeCloseCode,
   type WakeGatedRelay,
 } from "./wake-gated-relay.js";
 

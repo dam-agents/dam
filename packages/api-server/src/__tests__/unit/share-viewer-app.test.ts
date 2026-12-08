@@ -19,10 +19,12 @@ import type {
   SharedResolution,
 } from "../../modules/artifact-library/services/share-viewer-service.js";
 import type { ArtifactRow } from "../../modules/artifact-library/infrastructure/artifact-library-repository.js";
-import type { RenderTokenService } from "../../modules/artifact-library/services/render-token-service.js";
 import type { ShareBridgeService } from "../../modules/artifact-library/services/share-bridge-service.js";
-import { createRenderTokenService } from "../../modules/artifact-library/services/render-token-service.js";
-import { createRelayTokenService } from "../../modules/artifact-library/services/relay-token-service.js";
+import {
+  createRelayTokenService,
+  createRenderTokenService,
+  type RenderTokenService,
+} from "../../modules/artifact-library/services/grant-token-service.js";
 import {
   shareSessionCookie,
   type ShareSession,
@@ -559,7 +561,10 @@ describe("content app", () => {
           } satisfies SharedResolution),
       }),
     );
-    const token = await renderTokens.mint(artifact.id, 1);
+    const token = await renderTokens.mint({
+      artifactId: artifact.id,
+      version: 1,
+    });
     const html = await (await app.request(`/a/slug-a?v=1&t=${token}`)).text();
     expect(html).toContain(ARTIFACT_PROMPT_TYPE);
     expect(html).toContain(ARTIFACT_REQUEST_TYPE);
@@ -1041,7 +1046,10 @@ describe("restricted artifacts on the content host", () => {
    */
   it("serves with a valid token, threads it into the inner raw URL, and expires it", async () => {
     const app = contentAppWith(viewer);
-    const token = await renderTokens.mint(restricted.id, 1);
+    const token = await renderTokens.mint({
+      artifactId: restricted.id,
+      version: 1,
+    });
     const res = await app.request(`/a/slug-a?v=1&t=${token}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
@@ -1053,9 +1061,12 @@ describe("restricted artifacts on the content host", () => {
     expect(raw.status).toBe(200);
     expect(raw.headers.get("Cache-Control")).toBe("private, no-store");
 
-    const stale = await renderTokens.mint(restricted.id, 2);
+    const stale = await renderTokens.mint({
+      artifactId: restricted.id,
+      version: 2,
+    });
     expect((await app.request(`/a/slug-a?v=1&t=${stale}`)).status).toBe(401);
-    const other = await renderTokens.mint("other", 1);
+    const other = await renderTokens.mint({ artifactId: "other", version: 1 });
     expect((await app.request(`/a/slug-a?v=1&t=${other}`)).status).toBe(401);
 
     clock += 61_000;

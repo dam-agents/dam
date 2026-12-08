@@ -109,7 +109,7 @@ export function createTriggerPlugin(deps: {
     payload: TriggerEventPayload,
     task: string,
     eventId: string,
-  ): Promise<string> => {
+  ): Promise<void> => {
     if (deps.catalogListed)
       await Promise.race([
         deps.catalogListed(),
@@ -135,14 +135,14 @@ export function createTriggerPlugin(deps: {
       const sessionId = payload.invocationSession;
       if (!deps.invocationSessions?.holds(sessionId))
         throw new SessionGoneError(sessionId);
-      const res = await deps.driver.start({
+      await deps.driver.start({
         task,
         mcpServers: payload.mcpServers,
         resumeSessionId: sessionId,
         model,
         invocationRun: eventId,
       });
-      return res.sessionId;
+      return;
     }
     const origin = payload.origin;
     if (origin?.mode === "continue") {
@@ -157,14 +157,14 @@ export function createTriggerPlugin(deps: {
           keepSessionModel: true,
         });
         deps.recordContinuation?.(res.sessionId, payload.scheduleId);
-        return res.sessionId;
+        return;
       }
       deps.log(
         `[trigger] ${payload.scheduleId}: the session that scheduled it is gone; running in a fresh session`,
       );
     }
     if (origin?.mode === "report") {
-      const res = await deps.driver.start({
+      await deps.driver.start({
         task,
         mcpServers: payload.mcpServers,
         platformMeta: {
@@ -174,45 +174,35 @@ export function createTriggerPlugin(deps: {
         },
         model,
       });
-      return res.sessionId;
+      return;
     }
     if (!payload.once && (payload.sessionMode ?? "fresh") === "continuous") {
       const prior = deps.stateStore.getSessionForSchedule(payload.scheduleId);
-      const res = await deps.driver
-        .start({
-          task,
-          mcpServers: payload.mcpServers,
-          ...(prior
-            ? {
-                resumeSessionId: prior,
-                follows: payload.onDefault ? ("scheduled" as const) : null,
-              }
-            : { platformMeta }),
-          model,
-        })
-        .catch((err: unknown) => {
-          if (!prior && err instanceof SessionModelError && err.sessionId)
-            deps.stateStore.setSessionForSchedule(
-              payload.scheduleId,
-              err.sessionId,
-            );
-          throw err;
-        });
+      const res = await deps.driver.start({
+        task,
+        mcpServers: payload.mcpServers,
+        ...(prior
+          ? {
+              resumeSessionId: prior,
+              follows: payload.onDefault ? ("scheduled" as const) : null,
+            }
+          : { platformMeta }),
+        model,
+      });
       if (!prior)
         deps.stateStore.setSessionForSchedule(
           payload.scheduleId,
           res.sessionId,
         );
-      return res.sessionId;
+      return;
     }
-    const res = await deps.driver.start({
+    await deps.driver.start({
       task,
       mcpServers: payload.mcpServers,
       platformMeta,
       model,
       ...(payload.invocation === true && { invocationRun: eventId }),
     });
-    return res.sessionId;
   };
 
   const report = (input: EventReportInput): Promise<boolean> =>

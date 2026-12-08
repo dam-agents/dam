@@ -303,6 +303,7 @@ const podService = existsSync(podServicePath)
     })
   : null;
 
+const SPAWN_WAIT_MS = 10_000;
 const modelCatalog = createModelCatalog({
   envState: () => envStore.state(),
   envReady: envStore.ready,
@@ -314,6 +315,7 @@ const modelCatalog = createModelCatalog({
   ),
   table: VENDORED_PRICE_TABLE,
   cachePath: modelCatalogCachePath(homeDir),
+  spawnWaitMs: SPAWN_WAIT_MS,
   log: (msg) => process.stderr.write(`${msg}\n`),
 });
 
@@ -435,7 +437,6 @@ const layerEnvOf = (layer: {
   layer.template === BEDROCK_TEMPLATE
     ? { ...layer.env, ...bedrockRouterEnv(modelRouter.baseUrl, layer.id) }
     : layer.env;
-const FIRST_LISTING_WAIT_MS = 10_000;
 const DIRECTORY_WAIT_MS = 2_000;
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the env of a provider Connection the router
@@ -674,14 +675,10 @@ const {
     );
   },
   beforeSpawn: async () => {
-    await Promise.race([
-      modelCatalog.settled(),
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, FIRST_LISTING_WAIT_MS).unref();
-      }),
-    ]);
+    await modelCatalog.settled();
     await runtimeChannel.writeModelWindows();
   },
+  spawnWorkTimeoutMs: SPAWN_WAIT_MS,
   providerAliases: grantedAliases,
   catalog: modelCatalog,
   aliasOfConnection,

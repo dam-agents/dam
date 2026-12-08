@@ -114,8 +114,7 @@ func TestAnUnreadUserBudgetLeavesTheRunnerItHasAlone(t *testing.T) {
 	})
 	require.NoError(t, r.applyRunnerPVC(ctx, testOwner))
 	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
-	before, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	before := runnerDep(t, r, testOwner)
 	require.Equal(t, "4Gi", before.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String())
 
 	unread := true
@@ -128,8 +127,7 @@ func TestAnUnreadUserBudgetLeavesTheRunnerItHasAlone(t *testing.T) {
 	r.vmPools.Delete(testOwner)
 
 	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
-	after, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	after := runnerDep(t, r, testOwner)
 	assert.Equal(t, "4Gi", after.Spec.Template.Spec.Containers[0].Resources.Limits.Memory().String(),
 		"the runner's limit fell to the install's default under the machines running on it")
 	assert.Equal(t, before.Annotations[annRunnerTemplate], after.Annotations[annRunnerTemplate],
@@ -401,8 +399,7 @@ func TestAUserBudgetMemoryResizesTheRunnerPodInPlace(t *testing.T) {
 	clusterResizesPods(r, true)
 	runnerPod(t, r, "1Gi", "16Gi")
 	require.NoError(t, r.Reconcile(ctx, agent))
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	dep := runnerDep(t, r, testOwner)
 	template := dep.Annotations[annRunnerTemplate]
 
 	applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{Memory: new(resource.MustParse("24Gi"))})
@@ -410,9 +407,7 @@ func TestAUserBudgetMemoryResizesTheRunnerPodInPlace(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	limit := runnerPodResources(t, r).Limits[corev1.ResourceMemory]
 	assert.Equal(t, "24Gi", limit.String())
-	dep, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, template, dep.Annotations[annRunnerTemplate], "the pool change rolled the runner")
+	assert.Equal(t, template, runnerDep(t, r, testOwner).Annotations[annRunnerTemplate], "the pool change rolled the runner")
 
 	r.noteMachineUse(agent.Name, vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 4, MemoryMiB: 12032, UsedMiB: 10000})
 	applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{Memory: new(resource.MustParse("4Gi"))})
@@ -467,8 +462,7 @@ func TestACPUOnlyUserBudgetChangeResizesWithinOneMemoryPass(t *testing.T) {
 	}
 	_, moved := r.ownerMemoryPass(ctx, testOwner, []*apiv1.Agent{agent}, nil)
 	require.False(t, moved, "a pod already sized for its machines")
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
+	dep := runnerDep(t, r, testOwner)
 	template := dep.Annotations[annRunnerTemplate]
 
 	applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{CPU: new(resource.MustParse("6"))})
@@ -478,9 +472,7 @@ func TestACPUOnlyUserBudgetChangeResizesWithinOneMemoryPass(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	cpu := runnerPodResources(t, r).Limits[corev1.ResourceCPU]
 	assert.Equal(t, "6", cpu.String())
-	dep, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, template, dep.Annotations[annRunnerTemplate], "the CPU pool change rolled the runner")
+	assert.Equal(t, template, runnerDep(t, r, testOwner).Annotations[annRunnerTemplate], "the CPU pool change rolled the runner")
 }
 
 // TEST_SCENARIO: an owner whose pool was read while they had no override, and whose UserBudget then sets `storage` while they have no runner, gets their first claim at the override: the memory pass never reads an owner with nothing running, and a claim built at the install's ceiling would keep that size for good.

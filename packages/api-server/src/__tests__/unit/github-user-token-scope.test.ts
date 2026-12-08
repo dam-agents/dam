@@ -18,10 +18,12 @@ import { gitHubUserTokenApiBase } from "../../modules/connections/domain/github-
 import { refreshOAuthAccessToken } from "../../modules/connections/services/oauth-token.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
-import type { OAuthFlowService } from "../../modules/connections/services/oauth-flow.js";
 import {
   fakeMcpToolLister,
+  memorySecretStore,
   noConnectionsParent,
+  type StoredSecret,
+  unused,
 } from "../helpers/connections-service.js";
 
 /**
@@ -123,37 +125,23 @@ function makeEngine(respond: (call: RecordedCall) => Response) {
 }
 
 function makeSecretStoreFake(initial: Record<string, string>) {
-  const stored = new Map<string, Record<string, string>>([
-    [SECRET_PATH, { ...initial }],
+  const stored = new Map<string, StoredSecret>([
+    [SECRET_PATH, { fields: { ...initial }, annotations: {}, purpose: "test" }],
   ]);
-  const store: SecretStore = {
-    storeId: "test",
-    mintRef: (meta) => ({
-      storeId: "test",
-      path: `secret-${meta.purpose}`,
-      field: "",
+  const baseStore = memorySecretStore(stored);
+  return {
+    store: unused<SecretStore>({
+      ...baseStore,
+      put: async (ref, fields, meta) => baseStore.put(ref, { ...fields }, meta),
     }),
-    put: async (ref, fields) => {
-      stored.set(ref.path, { ...fields });
-    },
-    putFields: async (ref, fields) => {
-      stored.set(ref.path, { ...(stored.get(ref.path) ?? {}), ...fields });
-    },
-    get: async (ref) => stored.get(ref.path) ?? null,
-    getField: async (ref) => stored.get(ref.path)?.[ref.field] ?? null,
-    delete: async (ref) => {
-      stored.delete(ref.path);
-    },
+    secret: () => stored.get(SECRET_PATH)?.fields ?? {},
   };
-  return { store, secret: () => stored.get(SECRET_PATH) ?? {} };
 }
 
 function makeRepoFake(initial: Connection) {
   const rows = new Map<string, Connection>([[initial.id, initial]]);
-  const repo: ConnectionsRepository = {
-    insert: async (input) => {
-      rows.set(input.id, { ...input });
-    },
+  const repo = unused<ConnectionsRepository>({
+    insert: async (input) => void rows.set(input.id, { ...input }),
     listByOwner: async (ownerId) =>
       [...rows.values()].filter((c) => c.ownerId === ownerId),
     listChildren: async (parentId) =>
@@ -165,34 +153,12 @@ function makeRepoFake(initial: Connection) {
       return c && c.ownerId === ownerId ? c : null;
     },
     getById: async (id) => rows.get(id) ?? null,
-    listDue: async () => [],
     updateAuth: async (id, auth) => {
       const c = rows.get(id);
       if (c) rows.set(id, { ...c, auth });
     },
-    updateToolAccess: async () => {},
-    updateContributions: async () => {},
-    mergeInputs: async () => {},
-    adoptDamKey: async () => {},
-    delete: async (id) => {
-      rows.delete(id);
-    },
-    grant: async () => {},
-    revoke: async () => {},
-    setPreferred: async () => {},
-    listAgentGrants: async () => [],
-    listConnectionsForAgent: async () => [],
-    setGrantToolAccess: async () => false,
-    setGrantScope: async () => false,
-    clearGrantToolAccess: async () => {},
-    listGrantedConnections: async () => [],
     listAgentsForConnection: async () => [],
-    listGrantKeys: async () => [],
-    revokeAllForAgent: async () => {},
-    listDistinctGrantAgentIds: async () => [],
-    updateName: async () => {},
-    listOwnersOfTemplate: async () => [],
-  };
+  });
   return { repo, rows };
 }
 
@@ -226,17 +192,6 @@ function makeService(
     [API_HOST_SDS]: "previous-injection",
   });
   const { engine, calls } = makeEngine(respond);
-  const oauthFlow: OAuthFlowService = {
-    startOAuth: async () => {
-      throw new Error("startOAuth must not be called");
-    },
-    completeOAuth: async () => {
-      throw new Error("completeOAuth must not be called");
-    },
-    finishOAuth: async () => {
-      throw new Error("finishOAuth must not be called");
-    },
-  };
   const svc = createConnectionsService({
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
@@ -251,33 +206,21 @@ function makeService(
       publish: async () => {},
       apply: async () => {},
     },
-    oauthFlow,
+    oauthFlow: unused(),
     oauthEngine: createOAuthEngine({
       pendingStore: createMemoryTtlStore(600_000),
       now: () => NOW_MS,
     }),
     githubAppEngine: engine,
-    s3CredentialProbe: {
-      probe: async () => {
-        throw new Error("Unexpected dependency: s3CredentialProbe");
-      },
-    },
-    providerModelCatalog: {
-      read: async () => {
-        throw new Error("Unexpected dependency: providerModelCatalog");
-      },
-    },
-    providerBalance: {
-      lookup: async () => {
-        throw new Error("Unexpected dependency: providerBalance");
-      },
-    },
+    s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
+    providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: { probe: async () => ({ ok: true }) },
     oauthCallbackUrl: "https://cb.example/oauth/callback",
     brandName: "Test",
     connectionLock: <T>(_key: string, fn: () => Promise<T>): Promise<T> => fn(),
-    resolveKbShare: async () => null,
+    resolveKbShare: unused(),
   });
   return { svc, rows, secret, calls };
 }
@@ -413,7 +356,7 @@ describe("GitHub user token scoping — engine", () => {
         permissions: { issues: "read" },
         repositorySelection: "all",
         repositories: [],
-        repositoriesUnavailable: '404 {"message":"Not Found"}',
+        repositoriesUnavailable: "HTTP 404",
       },
     ]);
   });

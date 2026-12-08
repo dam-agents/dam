@@ -31,9 +31,11 @@ import {
 import { AGENT_NAME_ENV } from "../../modules/runtime-delivery/services/builtin-contributions.js";
 import { mcpServerOf } from "../../modules/connections/domain/tool-access.js";
 import { CONNECTION_TOKEN_PLACEHOLDER } from "../../modules/connections/domain/connection-sds.js";
+import type { XactLock } from "../../core/xact-lock.js";
 import {
   newConnectionsStore,
   serviceHarness,
+  type ConnectionsStore,
   type StoredSecret,
 } from "../helpers/connections-service.js";
 
@@ -188,11 +190,14 @@ function harness(
     mirroredChildren?: (agentId: string) => Promise<string[]>;
     connectionChildren?: (agentId: string) => Promise<string[]>;
     parentOf?: (agentId: string) => Promise<string | null>;
+    store?: ConnectionsStore;
+    lock?: XactLock;
   } = {},
 ) {
-  const store = newConnectionsStore();
+  const store = opts.store ?? newConnectionsStore();
   const keys = fakeKeys();
   const { svc, fannedOut } = serviceHarness({
+    ...(opts.lock ? { lock: opts.lock } : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),
@@ -341,6 +346,29 @@ describe("the DAM connection template", () => {
     expect(skill).toContain(
       words(
         "`post` a short summary of what you learned to `<dmChannelId>` now",
+      ),
+    );
+  });
+
+  // TEST_SCENARIO: AC-50 — the skill answers what happens in the browser with a link to the page that does it, names the two pages a secret belongs on, and keeps the rule from asking for the secret instead. It names the pages and never the install's brand, which the served copy may not share.
+  it("sends the person to the page a secret belongs on", () => {
+    const skill = words(
+      SHIPPED_SKILL.find((f) => f.path === "SKILL.md")?.content ?? "",
+    );
+    expect(skill).toContain(
+      words(
+        "When you can't do something where the user is — in Slack, in a channel, in a chat — say so in one line and link the page here where it is done",
+      ),
+    );
+    expect(skill).toContain(words("Slack carries the addresses"));
+    expect(skill).toContain(
+      words("a connection's credential is entered on Settings › Connections"),
+    );
+    expect(skill).toContain(words("an API key is made on Settings › API keys"));
+    expect(skill).toContain(words("never ask for the secret"));
+    expect(skill).toContain(
+      words(
+        "**Settings › API keys**: the keys the user's tools use to act as them.",
       ),
     );
   });
@@ -823,6 +851,34 @@ describe("a new grant of the platform connection", () => {
     expect(keys.agentIssued).toHaveLength(2);
   });
 
+  // TEST_SCENARIO: the Agent holds the platform Connection when the set reads its grants, and that grant is revoked before the set takes its lock, so the set would grant it as a new one without the key it prepared before the lock. The set refuses and writes nothing rather than granting the Connection unscoped.
+  it("refuses a platform grant it did not prepare a key for", async () => {
+    const store = newConnectionsStore();
+    let revokeOnLock: string | null = null;
+    let locked = 0;
+    const lock: XactLock = async (key, fn) => {
+      if (key === "agent:connections:agent-1") locked++;
+      if (revokeOnLock && key === "agent:connections:agent-1") {
+        store.grants.delete(revokeOnLock);
+        store.grantScopes.delete(revokeOnLock);
+        revokeOnLock = null;
+      }
+      return fn();
+    };
+    const { svc } = harness(BASE_URL, { store, lock });
+    const id = (await svc.ensureDamConnection())!;
+    await svc.setAgentConnections("agent-1", [id]);
+
+    revokeOnLock = `${id}|agent-1`;
+    await expect(
+      svc.setAgentConnections("agent-1", [id]),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(locked).toBe(2);
+    expect(store.grants.has(`${id}|agent-1`)).toBe(false);
+    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
+  });
+
   // TEST_SCENARIO: a set that names the Connection again changes nothing for an Agent that holds it: one that acts as its owner stays so, and one that acts as itself keeps its key. Only the signed-in owner changes which it is.
   it("leaves a grant the Agent already holds as it is", async () => {
     const { svc, store, keys } = harness();
@@ -1219,6 +1275,34 @@ describe("an agent's own scope on the platform connection", () => {
 
     expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
     expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
+  });
+
+  // TEST_SCENARIO: a child holds the platform Connection as itself, and a set that asks for its owner's access on it finds that grant revoked at the lock boundary. The mark means nothing on a child, so the replacement needs a key the set did not prepare: the set refuses instead of writing the child a grant with its owner's access.
+  it("refuses a child's platform grant that lost its key before the lock", async () => {
+    const store = newConnectionsStore();
+    let revokeOnLock: string | null = null;
+    const lock: XactLock = async (key, fn) => {
+      if (revokeOnLock && key === "agent:connections:child-1") {
+        store.grants.delete(revokeOnLock);
+        store.grantScopes.delete(revokeOnLock);
+        revokeOnLock = null;
+      }
+      return fn();
+    };
+    const { svc, id } = await optedIn({
+      store,
+      lock,
+      parentOf: async (agentId) => (agentId === "child-1" ? "agent-1" : null),
+    });
+    await svc.setAgentConnections("child-1", [id]);
+
+    revokeOnLock = `${id}|child-1`;
+    await expect(
+      svc.setAgentConnections("child-1", [id], { asOwner: new Set([id]) }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(store.grants.has(`${id}|child-1`)).toBe(false);
+    expect(store.grantScopes.has(`${id}|child-1`)).toBe(false);
   });
 
   // TEST_SCENARIO: the owner set a mirroring child to act as itself while its parent acts as the owner. A later change of the parent's connections reaches the child's set of connections but never takes the child's scope away, so the child does not get the owner's key back without the owner saying so.

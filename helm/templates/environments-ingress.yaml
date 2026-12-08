@@ -33,14 +33,5 @@ spec:
         - {{ printf "*.%s" $.Values.environments.domain | quote }}
   {{- end }}
   rules:
-    - host: {{ printf "*.%s" . | quote }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "platform.apiserver.fullname" $ }}
-                port:
-                  name: http
+    {{- include "platform.ingress.hostRule" (dict "host" (printf "*.%s" .) "service" (include "platform.apiserver.fullname" $)) | nindent 4 }}
 {{- end }}

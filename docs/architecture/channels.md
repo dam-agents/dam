@@ -1,6 +1,6 @@
 # Channels
 
-Last verified: 2026-12-02
+Last verified: 2026-12-07
 
 A **channel** is a messenger, Slack or Telegram, where people drive an Agent from outside the web UI.
 A **channel binding** connects one Agent to one conversation there, and the binding is the authorization: anyone the messenger admits to that conversation can drive the Agent.
@@ -90,7 +90,6 @@ Connecting a workspace is an operator act behind the realm role `platform-slack-
 The operator issues a one-time invitation, and an admin of the workspace consents.
 An install may name the one Slack organization it serves, and then refuses and revokes a workspace outside it.
 A binding learns its workspace from Slack: the workspace whose bot is a member of the conversation wins.
-Every outbound call acts for the workspace of its conversation, and a call that cannot name one is refused.
 
 An **identity link** ties a Slack user to a platform user, made by `/dam login` or an in-chat bind.
 It authorizes the in-chat management commands and reaches a person with platform notices, such as an outage alert or an owner request card.
@@ -136,6 +135,7 @@ A platform notice that reaches nobody in Slack goes to each private chat the own
 - A Slack call always acts for a named workspace, never a guessed one.
 - A UI or CLI connect binds only a conversation the person shares with the bot.
 - A whisper carries no more trust than an open message, and its session is open to the owner.
+- A log line, a security event and a page say fixed text and a recognized code, never the messenger's words.
 
 ## Related
 

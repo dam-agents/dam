@@ -228,4 +228,51 @@ describe("provider key probe account", () => {
       account: "user@example.com[2J",
     });
   });
+
+  // TEST_SCENARIO: a malformed JSON body from a provider account lookup never leaks its raw text into the warning log.
+  it("keeps malformed JSON provider text out of account lookup logs", async () => {
+    const marker = "S3CR3T02";
+    stubFetch({
+      [`https://${BOB_HOST}/admin/v1/profile`]: () =>
+        new Response(`${marker} not json`, { status: 200 }),
+    });
+    await expect(probe("bob")).resolves.toEqual({ ok: true });
+    expect(lookupFailures()).toHaveLength(1);
+    expect(logLines.join("\n")).not.toContain(marker);
+    expect(logLines.join("\n")).not.toContain("Unexpected token");
+  });
+
+  // TEST_SCENARIO: a fetch or header-validation error can quote the malformed API key itself; neither the probe outcome detail nor the account lookup warning log may retain raw fetch error text.
+  it("keeps raw fetch error text out of probe detail and account lookup logs", async () => {
+    const keyMarker = "sk-key-marker-header-994";
+    stubFetch({
+      "https://api.openai.com/v1/models": () => {
+        throw new TypeError(
+          `Invalid header value for "authorization": "Bearer ${keyMarker}\\n"`,
+        );
+      },
+    });
+    const probeOutcome = await createProviderKeyProbe().probe(
+      "openai",
+      `${keyMarker}\n`,
+    );
+    expect(probeOutcome).toEqual({
+      ok: false,
+      reason: "unverified",
+      detail: "the provider could not be reached",
+    });
+    expect(JSON.stringify(probeOutcome)).not.toContain(keyMarker);
+
+    stubFetch({
+      [ANTHROPIC_MODELS]: () => json({ data: [] }),
+      [ANTHROPIC_PROFILE]: () => {
+        throw new TypeError(`fetch rejected with Bearer ${keyMarker}`);
+      },
+    });
+    await expect(
+      createProviderKeyProbe().probe("anthropic-oauth", keyMarker),
+    ).resolves.toEqual({ ok: true });
+    expect(lookupFailures()).toHaveLength(1);
+    expect(logLines.join("\n")).not.toContain(keyMarker);
+  });
 });

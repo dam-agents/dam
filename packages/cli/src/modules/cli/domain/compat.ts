@@ -58,13 +58,17 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 {
   return comparePreRelease(pa.preRelease, pb.preRelease);
 }
 
+const STRICT_NPM_SEMVER =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SEMVER_PARTS =
+  /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
 export function isVersion(v: string): boolean {
-  try {
-    parseSemver(v);
-    return true;
-  } catch {
-    return false;
-  }
+  return SEMVER_PARTS.test(v);
+}
+
+export function isNpmVersion(v: string): boolean {
+  return STRICT_NPM_SEMVER.test(v);
 }
 
 interface ParsedSemver {
@@ -75,28 +79,15 @@ interface ParsedSemver {
 }
 
 function parseSemver(v: string): ParsedSemver {
-  const stripped = v.replace(/^v/, "").split("+")[0]!;
-  const dashIdx = stripped.indexOf("-");
-  const core = dashIdx === -1 ? stripped : stripped.slice(0, dashIdx);
-  const pre = dashIdx === -1 ? "" : stripped.slice(dashIdx + 1);
-
-  const parts = core.split(".");
-  if (parts.length !== 3) {
+  const match = SEMVER_PARTS.exec(v);
+  if (!match) {
     throw new Error(`invalid semver: ${v}`);
   }
-  const nums = parts.map((s) => {
-    const n = Number.parseInt(s, 10);
-    if (!/^\d+$/.test(s) || Number.isNaN(n)) {
-      throw new Error(`invalid semver: ${v}`);
-    }
-    return n;
-  });
-
   return {
-    major: nums[0]!,
-    minor: nums[1]!,
-    patch: nums[2]!,
-    preRelease: pre === "" ? [] : pre.split("."),
+    major: Number.parseInt(match[1]!, 10),
+    minor: Number.parseInt(match[2]!, 10),
+    patch: Number.parseInt(match[3]!, 10),
+    preRelease: match[4] === undefined ? [] : match[4].split("."),
   };
 }
 

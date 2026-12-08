@@ -2,13 +2,16 @@
 import { describe, expect, it } from "vitest";
 
 import { configureLogger } from "../../core/logger.js";
-import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
+import type { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
 import { createChildEgressRelease } from "../../modules/approvals/services/child-egress-release.js";
 import { createChildEgressRequests } from "../../modules/approvals/services/child-egress-requests.js";
 import type { EgressRulesRepository } from "../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEgressRulesService } from "../../modules/egress-rules/services/egress-rules-service.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 configureLogger({ level: "error", write: () => {} });
 
@@ -68,7 +71,28 @@ describe("the child egress toggle", () => {
 });
 
 function approvalsWorld() {
-  const rows: PendingApprovalRow[] = [];
+  const fake = makeFakeApprovalsRepo();
+  const rows = fake.rows;
+  const repo = allowMethods(fake.repo, [
+    "insertPending",
+    "getPending",
+    "listPendingChildEgressRequests",
+    "resolvePending",
+    "listPendingWiderChildEgressRequests",
+    "expirePending",
+  ]);
+  repo.insertPending = async (row) => {
+    rows.push({
+      ...row,
+      createdAt: new Date(),
+      resolvedAt: null,
+      verdict: null,
+      decidedBy: null,
+      status: "pending",
+      deliveredAt: null,
+    });
+    return true;
+  };
   const written: {
     agentId: string;
     host: string;
@@ -77,42 +101,6 @@ function approvalsWorld() {
   }[] = [];
   const blockedHosts = new Set<string>();
   const granted: string[] = [];
-  const repo = {
-    insertPending: async (row) => {
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
-      });
-      return true;
-    },
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    listPendingChildEgressRequests: async (childId) =>
-      rows.filter((r) => r.agentId === childId && r.status === "pending"),
-    resolvePending: async (id, verdict, decidedBy) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      Object.assign(row, { status: "resolved", verdict, decidedBy });
-      return true;
-    },
-    listPendingWiderChildEgressRequests: async () =>
-      rows.filter(
-        (r) =>
-          r.status === "pending" &&
-          r.payload.kind === "egress_proposal" &&
-          r.payload.widerThanDriver === true,
-      ),
-    expirePending: async (id) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      row.status = "expired";
-      return true;
-    },
-  } as Partial<ApprovalsRepository> as ApprovalsRepository;
   const requests = createChildEgressRequests({
     repo,
     ownerOf: async () => "alice",
@@ -142,16 +130,11 @@ function approvalsWorld() {
     writer: egressRuleWriter,
     rootOf,
   });
-  const approvals = createApprovalsService({
+  const approvals = makeTestApprovalsService({
     repo,
     egressRuleWriter,
-    webSearchRuleWriter: { write: async () => {} },
-    wrapperFrameSender: { send: async () => {} },
-    isAgentOwnedBy: async () => true,
     ownerSub: "alice",
     actor: "alice",
-    actorEmail: null,
-    agentBinding: "*",
     childEgressSwitch: {
       turnOnForRootOf: async (driverId, decidedBy) => {
         granted.push(driverId);

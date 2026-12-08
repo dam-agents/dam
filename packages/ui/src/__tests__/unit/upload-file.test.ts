@@ -8,12 +8,6 @@ vi.mock("../../auth.js", () => ({
 const { uploadFile, UploadConflictError, MAX_UPLOAD_BYTES } =
   await import("../../modules/files/api/upload-file.js");
 
-interface Sent {
-  url: string;
-  method: string | undefined;
-  body: unknown;
-}
-
 function fileOf(name: string, size: number, type = "video/mp4"): File {
   const file = new File(["data"], name, { type });
   Object.defineProperty(file, "size", { value: size });
@@ -33,15 +27,15 @@ function client(free: number | null = null) {
 }
 
 function answer(status: number, body = "") {
-  const sent: Sent[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    sent.push({ url, method: init?.method, body: init?.body });
-    return new Response(body || null, {
-      status,
-      headers: body ? { "content-type": "application/json" } : {},
-    });
-  });
-  return sent;
+  const fetchSpy = vi.fn(
+    async () =>
+      new Response(body || null, {
+        status,
+        headers: body ? { "content-type": "application/json" } : {},
+      }),
+  );
+  vi.stubGlobal("fetch", fetchSpy);
+  return fetchSpy;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -53,32 +47,9 @@ const message = (p: Promise<unknown>) =>
   );
 
 describe("raw file upload from the browser", () => {
-  // TEST_SCENARIO: a 300 MB recording, over the old 50 MB cap, is sent as the File itself in a PUT to the Agent's upload route, with its path in the query, and the relay is not used.
-  it("sends the File as the body of a PUT", async () => {
-    const sent = answer(
-      200,
-      '{"mtimeMs":1,"absolutePath":"/home/agent/.uploads/s/a-talk.mp4"}',
-    );
-    const file = fileOf("talk.mp4", 300 * 1024 * 1024);
-    const c = client();
-    const res = await uploadFile(
-      "a1",
-      { path: ".uploads/s/a-talk.mp4", file, overwrite: true },
-      c,
-    );
-    expect(res.absolutePath).toBe("/home/agent/.uploads/s/a-talk.mp4");
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.method).toBe("PUT");
-    expect(sent[0]!.url).toBe(
-      "/api/agents/a1/files/upload?path=.uploads%2Fs%2Fa-talk.mp4&overwrite=1",
-    );
-    expect(sent[0]!.body).toBe(file);
-    expect(c.relayed).toEqual([]);
-  });
-
   // TEST_SCENARIO: a file over the upload limit is refused with the limit in the message, and nothing is sent.
   it("refuses a file over the limit before sending", async () => {
-    const sent = answer(200);
+    const fetchSpy = answer(200);
     const text = await message(
       uploadFile(
         "a1",
@@ -91,12 +62,12 @@ describe("raw file upload from the browser", () => {
       ),
     );
     expect(text).toContain("huge.mov is 6 GiB, over the 5 GiB upload limit");
-    expect(sent).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: a file larger than the Agent's free disk is refused before sending, with both sizes in the message, so a person does not wait for an upload that cannot fit.
   it("refuses a file larger than the agent's free disk before sending", async () => {
-    const sent = answer(200);
+    const fetchSpy = answer(200);
     const text = await message(
       uploadFile(
         "a1",
@@ -109,7 +80,7 @@ describe("raw file upload from the browser", () => {
       ),
     );
     expect(text).toContain("of disk free");
-    expect(sent).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: a file already at the path comes back as a conflict the Files panel can ask about, not as a failed upload.

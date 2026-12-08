@@ -6,10 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
 import type { AgentGrant } from "../modules/connection/domain/default-account.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   captureOutput,
+  type ConnectionStubs,
   deps,
   ok,
   output,
@@ -47,7 +47,7 @@ const grant = (itself: boolean): AgentGrant => ({
 });
 
 const service = (...reads: (readonly AgentGrant[])[]) => {
-  const agentGrants = vi.fn<ConnectionService["agentGrants"]>();
+  const agentGrants = vi.fn<NonNullable<ConnectionStubs["agentGrants"]>>();
   for (const read of reads) agentGrants.mockResolvedValueOnce(ok(read));
   return {
     list: async () => ok([own, slack]),
@@ -57,8 +57,7 @@ const service = (...reads: (readonly AgentGrant[])[]) => {
   };
 };
 
-const scope = (svc: Partial<ConnectionService>) =>
-  buildScopeCommand(deps(svc, agents));
+const scope = (svc: ConnectionStubs) => buildScopeCommand(deps(svc, agents));
 
 describe("dam connection scope --agent on the platform's own connection", () => {
   // TEST_SCENARIO: an owner checks how an Agent calls the platform before changing anything. A grant that stores no access means the Agent acts as its owner, and the command says how to change that.

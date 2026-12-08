@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: the Processes panel shows a container row by what it is: its engine and kind in the caption, its short id as the title in place of the shim command line, and below the user's own detached work in its group. A finished container row has the same title.
-import type { FinishedRow, ProcessRow } from "agent-runtime-api";
+import type { ProcessRow } from "agent-runtime-api";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -8,6 +8,7 @@ import {
   processTitle,
 } from "../../modules/processes/lib/process-copy.js";
 import { groupProcesses } from "../../modules/processes/lib/process-groups.js";
+import { processesBadgeTone } from "../../modules/processes/lib/process-summary.js";
 
 function row(
   key: string,
@@ -65,19 +66,12 @@ describe("container row copy", () => {
 
 describe("finished container row copy", () => {
   test("titles a finished container by its short id", () => {
-    const finished: FinishedRow = {
-      key: "shim",
-      kind: "detached",
-      command: "command of shim",
-      startedAt: "2026-10-13T10:00:00Z",
-      finishedAt: "2026-10-13T11:00:00Z",
-      endedBy: "exit",
-      outputPath: null,
-      keptAwake: false,
-      keepSource: "default",
-      container: { role: "container", engine: "k3s", id: "9e8d7c6b5a4f" },
-    };
-    expect(processTitle(finished)).toBe("9e8d7c6b5a4f");
+    expect(
+      processTitle({
+        command: "command of shim",
+        container: { role: "container", engine: "k3s", id: "9e8d7c6b5a4f" },
+      }),
+    ).toBe("9e8d7c6b5a4f");
   });
 });
 
@@ -85,5 +79,27 @@ describe("container row order", () => {
   test("lists the user's own work first, then runtimes, then containers", () => {
     const [group] = groupProcesses([container, runtime, plain]);
     expect(group?.rows.map((r) => r.key)).toEqual(["sleep", "k3s", "shim"]);
+  });
+});
+
+describe("processesBadgeTone", () => {
+  test("stays neutral while no process keeps the agent awake", () => {
+    expect(
+      processesBadgeTone({
+        running: 3,
+        keepingAwake: 0,
+        restartPending: false,
+      }),
+    ).toBe("neutral");
+  });
+
+  test("takes the accent colour once a process keeps the agent awake", () => {
+    expect(
+      processesBadgeTone({
+        running: 2,
+        keepingAwake: 1,
+        restartPending: false,
+      }),
+    ).toBeUndefined();
   });
 });

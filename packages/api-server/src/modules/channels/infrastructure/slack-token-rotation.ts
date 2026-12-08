@@ -1,5 +1,3 @@
-import { formatError } from "../../../core/format-error.js";
-
 const GRANT_TIMEOUT_MS = 10_000;
 const DEAD_CREDENTIAL = new Set([
   "invalid_refresh_token",
@@ -9,6 +7,14 @@ const DEAD_CREDENTIAL = new Set([
   "token_revoked",
   "token_expired",
 ]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: Slack names a refusal with a short code such as
+ * `token_revoked`, and that code is the only part of its answer a log keeps.
+ * Anything else Slack writes there is its own text, so an unknown value reads
+ * as no code at all. */
+export function recognizedSlackRefusal(value: unknown): string | null {
+  return typeof value === "string" && DEAD_CREDENTIAL.has(value) ? value : null;
+}
 
 export interface SlackRotatingToken {
   accessToken: string;
@@ -78,7 +84,7 @@ export function createSlackTokenRotation(creds: {
     method: string,
     params: Record<string, string>,
   ): Promise<SlackTokenGrantResult> {
-    let body: SlackGrantResponse;
+    let body: SlackGrantResponse | null;
     try {
       const res = await fetch(`https://slack.com/api/${method}`, {
         method: "POST",
@@ -91,16 +97,18 @@ export function createSlackTokenRotation(creds: {
           client_secret: creds.clientSecret,
         }),
       });
-      body = (await res.json()) as SlackGrantResponse;
-    } catch (err) {
-      return { ok: false, credentialDead: false, error: formatError(err) };
+      body = (await res.json()) as SlackGrantResponse | null;
+    } catch {
+      return { ok: false, credentialDead: false, error: "grant-failed" };
     }
+    if (body === null)
+      throw new Error("the Slack grant answer was not an object");
     if (!body.ok) {
-      const refusal = body.error ?? "unknown";
+      const refusal = recognizedSlackRefusal(body.error);
       return {
         ok: false,
-        credentialDead: DEAD_CREDENTIAL.has(refusal),
-        error: refusal,
+        credentialDead: refusal !== null,
+        error: refusal ?? "unknown",
       };
     }
     const token = rotatingTokenFrom(body, now());

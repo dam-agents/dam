@@ -1,6 +1,5 @@
 import { useCallback } from "react";
 
-import { useDockDraftGuard } from "../../../hooks/use-dock-draft-guard.js";
 import { useStore } from "../../../store.js";
 
 /**
@@ -15,7 +14,7 @@ export function useOpenArtifact() {
     s.dock?.kind === "artifact" ? s.dock.id : null,
   );
   const setDock = useStore((s) => s.setDock);
-  const confirmDiscard = useDockDraftGuard();
+  const confirmDiscard = useStore((s) => s.confirmDockDiscard);
 
   return useCallback(
     async (id: string | null, opts?: { edit?: boolean }) => {

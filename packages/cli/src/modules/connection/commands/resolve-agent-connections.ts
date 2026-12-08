@@ -1,20 +1,46 @@
-import type { ConnectionView } from "api-server-api";
+import type { AgentConnections, ConnectionView } from "api-server-api";
+import type { Result } from "../../../result.js";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 
-export type ConnectionCommandDeps = {
-  compatService: CompatService;
-  configService: ConfigService;
+export type ConnectionCommandDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
 };
 
-/** UNIT_BOUNDARY_DESCRIPTION: what grant and revoke need before they read the refs they were given — the host, the Agent, the service and every connection on the instance — resolved and exited on the same way in both, so each differs only in how it reads a ref and what it sends. */
+export function readAgentGrants(
+  trpc: TrpcClient,
+  agentId: string,
+): Promise<
+  Result<AgentConnections["connections"], TransportError | AuthRequiredError>
+> {
+  return trpcCall(
+    async () =>
+      (await trpc.connections.getAgentConnections.query({ agentId }))
+        .connections,
+  );
+}
+
+export function readAgentConnectionIds(
+  trpc: TrpcClient,
+  agentId: string,
+): Promise<Result<readonly string[], TransportError | AuthRequiredError>> {
+  return trpcCall(async () =>
+    (
+      await trpc.connections.getAgentConnections.query({ agentId })
+    ).connections.map((c) => c.connectionId),
+  );
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: what grant and revoke need before they read the refs they were given — the host, the Agent, the tRPC client and every connection on the instance — resolved and exited on the same way in both, so each differs only in how it reads a ref and what it sends. */
 export async function resolveAgentConnections(
   deps: ConnectionCommandDeps,
   ref: string,
@@ -22,7 +48,7 @@ export async function resolveAgentConnections(
 ): Promise<{
   host: string;
   agent: AgentView;
-  svc: ConnectionService;
+  trpc: TrpcClient;
   connections: readonly ConnectionView[];
 }> {
   const host = await resolveActiveHost(deps, server);
@@ -31,8 +57,8 @@ export async function resolveAgentConnections(
     ref,
     host,
   );
-  const svc = deps.createConnectionService(host);
-  const allRes = await svc.list();
+  const trpc = deps.buildTrpc(host);
+  const allRes = await trpcCall(() => trpc.connections.list.query());
   exitOnServiceError(allRes, host);
-  return { host, agent, svc, connections: allRes.value };
+  return { host, agent, trpc, connections: allRes.value };
 }

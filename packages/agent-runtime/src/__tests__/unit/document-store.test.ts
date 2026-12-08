@@ -1,5 +1,4 @@
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -34,13 +33,9 @@ describe("file document store backend", () => {
       initial: () => ({ count: 0 }),
     });
 
-  it("returns initial when the file is missing", () => {
-    expect(open().read()).toEqual({ count: 0 });
-  });
-
   it("serves reads from cache without re-reading disk", () => {
     const s = open();
-    s.read();
+    expect(s.read()).toEqual({ count: 0 });
     writeFileSync(path, JSON.stringify({ count: 99 }));
     expect(s.read()).toEqual({ count: 0 });
   });
@@ -57,7 +52,6 @@ describe("file document store backend", () => {
     s.write({ count: 1 });
     s.write({ count: 2 });
     expect(readdirSync(dirname(path))).toEqual(["doc.json"]);
-    expect(existsSync(`${path}.tmp`)).toBe(false);
     expect(open().read()).toEqual({ count: 2 });
   });
 });

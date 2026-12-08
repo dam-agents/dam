@@ -1,0 +1,23 @@
+{{- /* CA certificates for verifying external PostgreSQL TLS certs.
+       Mounted into the api-server / controller pods (apiserver-db-ca) and
+       Keycloak pod (keycloak-db-ca) when their respective db.caCert is set. */ -}}
+{{- $cas := list -}}
+{{- if .Values.apiServer.db.caCert -}}
+  {{- $cas = append $cas (dict "suffix" "apiserver-db-ca" "cert" .Values.apiServer.db.caCert) -}}
+{{- end -}}
+{{- if and .Values.keycloak.enabled .Values.keycloak.db.caCert -}}
+  {{- $cas = append $cas (dict "suffix" "keycloak-db-ca" "cert" .Values.keycloak.db.caCert) -}}
+{{- end -}}
+{{- range $cas }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "platform.fullname" $ }}-{{ .suffix }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "platform.labels" $ | nindent 4 }}
+data:
+  ca.crt: |
+    {{- .cert | nindent 4 }}
+{{- end }}

@@ -72,6 +72,7 @@ import {
   gitHubAppApiBase,
   normalizePrivateKeyPem,
 } from "../domain/build-connection.js";
+import { parseClusterEndpoint } from "../domain/kubernetes-contributions.js";
 import {
   grantAccessOf,
   isMcpConnection,
@@ -144,10 +145,16 @@ import {
   type ProviderKeyProbe,
   type ProviderKeyProbeOutcome,
 } from "../domain/provider-key-probe.js";
-import { discoverMcpAuth } from "../infrastructure/mcp-discovery.js";
+import {
+  DiscoveryEndpointCredentialsError,
+  discoverMcpAuth,
+} from "../infrastructure/mcp-discovery.js";
 import { oauthClientSource } from "../domain/client-id-metadata.js";
 import { probeClusterCa } from "../infrastructure/cluster-ca-probe.js";
-import type { OAuthEngine } from "../infrastructure/oauth-engine.js";
+import {
+  UNRECOGNIZED_OAUTH_ERROR,
+  type OAuthEngine,
+} from "../infrastructure/oauth-engine.js";
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import { stripControlChars } from "../infrastructure/github-identity.js";
 import type { ContributionFanOut } from "./contribution-fanout.js";
@@ -1630,14 +1637,8 @@ export function createConnectionsService(deps: {
       if (conn && isDamConnection(conn.templateId))
         scopes.set(id, PLATFORM_OWN_SCOPE);
     }
-    const issued = await issueScopedKeys(
-      agentId,
-      desired,
-      before,
-      ownedById,
-      scopes,
-    );
-    const touched = new Set(issued.keys());
+    const issued = new Map<string, string>();
+    const touched = new Set<string>();
     const starting = await initialAccessFor(owned, agentId);
     const restamped = new Set<string>();
     for (const id of desiredFrom([...before])) {
@@ -1647,12 +1648,27 @@ export function createConnectionsService(deps: {
       restamped.add(id);
     }
     let grantedNew: string[] = [];
+    const staleSet = () =>
+      new TRPCError({
+        code: "CONFLICT",
+        message:
+          "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.",
+      });
 
-    let applied: string[] = [];
     try {
+      await issueScopedKeys(
+        agentId,
+        desired,
+        before,
+        ownedById,
+        scopes,
+        issued,
+        touched,
+      );
       await deps.connectionLock(`agent:connections:${agentId}`, async () => {
         const current = await deps.repo.listAgentGrants(agentId);
         const ownerRows = await deps.repo.listByOwner(deps.ownerId);
+        const ownerById = new Map(ownerRows.map((c) => [c.id, c]));
         const scopedGrants = new Set(
           current
             .filter((g) => g.derivedKey !== null)
@@ -1661,9 +1677,8 @@ export function createConnectionsService(deps: {
         const deduped = Array.from(
           new Set(desiredFrom(current.map((c) => c.connectionId))),
         );
-        applied = deduped;
         for (const id of deduped) {
-          if (!ownedById.has(id)) {
+          if (!ownerById.has(id)) {
             securityLog("warn", "authz.owner_mismatch", {
               category: "authz",
               actor: deps.ownerId,
@@ -1683,75 +1698,104 @@ export function createConnectionsService(deps: {
         const currentIds = new Set(current.map((c) => c.connectionId));
         const desiredIds = new Set(deduped);
         const toGrant = deduped.filter((id) => !currentIds.has(id));
-        for (const id of toGrant) assertGrantable(ownedById.get(id)!);
+        for (const id of toGrant) {
+          assertGrantable(ownerById.get(id)!);
+          if (starting.has(id)) continue;
+          starting.set(
+            id,
+            startingAccessFor([ownerById.get(id)!]).get(id) ?? null,
+          );
+        }
+        const needsKey = (id: string): boolean => {
+          const conn = ownerById.get(id);
+          if (conn === undefined) return false;
+          if (isGitHubParent(conn) || scopes.has(id)) return true;
+          return isDamConnection(conn.templateId) && asOwner?.has(id) !== true;
+        };
+        if (toGrant.some((id) => !issued.has(id) && needsKey(id)))
+          throw staleSet();
+        const rescope = current.some((held) => {
+          const scope = opts.scopes?.get(held.connectionId);
+          if (!scope || !desiredIds.has(held.connectionId)) return false;
+          if (sameScope(scope, held.scope)) return false;
+          return !issued.has(held.connectionId);
+        });
+        if (rescope) throw staleSet();
         const toRevoke = current
           .map((c) => c.connectionId)
           .filter((id) => !desiredIds.has(id));
 
         const grantedConnections = deduped
-          .map((id) => ownedById.get(id))
+          .map((id) => ownerById.get(id))
           .filter((c): c is Connection => c !== undefined);
         assertNoUnaddressableRival(
           grantedConnections.filter((c) => !currentIds.has(c.id)),
           grantedConnections,
         );
 
-        for (const id of toGrant) {
-          const scope = scopes.get(id);
-          const derivedKey = issued.get(id);
-          await deps.repo.grant(
-            id,
-            agentId,
-            starting.get(id) ?? null,
-            derivedKey ? { scope: scope ?? null, derivedKey } : undefined,
-          );
-        }
         grantedNew = toGrant;
-        const rescoped: typeof current = [];
-        for (const held of current) {
+        const rescopes = current.flatMap((held) => {
           const scope = opts.scopes?.get(held.connectionId);
           const derivedKey = issued.get(held.connectionId);
           if (!scope || !derivedKey || !desiredIds.has(held.connectionId))
-            continue;
-          if (sameScope(scope, held.scope)) continue;
-          await deps.repo.setGrantScope(
-            held.connectionId,
-            agentId,
-            scope,
-            derivedKey,
-          );
-          rescoped.push(held);
-        }
+            return [];
+          if (sameScope(scope, held.scope)) return [];
+          return [{ held, scope, derivedKey }];
+        });
         const fanOutInput = {
           agentId,
           ownerId: deps.ownerId,
           grantedConnections,
-          allOwnerConnectionIds: new Set(owned.map((c) => c.id)),
+          allOwnerConnectionIds: new Set(ownerRows.map((c) => c.id)),
         };
+        let written = false;
         try {
+          await deps.repo.grantSet(agentId, {
+            grants: toGrant.map((id) => {
+              const scope = scopes.get(id);
+              const derivedKey = issued.get(id);
+              return {
+                connectionId: id,
+                toolAccess: starting.get(id) ?? null,
+                ...(derivedKey
+                  ? { own: { scope: scope ?? null, derivedKey } }
+                  : {}),
+              };
+            }),
+            rescopes: rescopes.map(({ held, scope, derivedKey }) => ({
+              connectionId: held.connectionId,
+              scope,
+              derivedKey,
+            })),
+          });
+          written = true;
           await deps.fanOut.project(fanOutInput);
         } catch (err) {
-          for (const grant of rescoped)
-            await deps.repo
-              .setGrantScope(
-                grant.connectionId,
-                agentId,
-                grant.scope,
-                grant.derivedKey,
-              )
-              .catch(() => {});
-          const restored = await deps.fanOut
-            .project({
-              ...fanOutInput,
-              grantedConnections: current.flatMap((grant) => {
-                const conn = ownerRows.find((c) => c.id === grant.connectionId);
-                return conn ? [conn] : [];
-              }),
-            })
-            .then(() => true)
-            .catch(() => false);
-          if (restored)
-            for (const id of toGrant) await deps.repo.revoke(id, agentId);
+          if (written) {
+            for (const { held } of rescopes)
+              await deps.repo
+                .setGrantScope(
+                  held.connectionId,
+                  agentId,
+                  held.scope,
+                  held.derivedKey,
+                )
+                .catch(() => {});
+            const restored = await deps.fanOut
+              .project({
+                ...fanOutInput,
+                grantedConnections: current.flatMap((grant) => {
+                  const conn = ownerRows.find(
+                    (c) => c.id === grant.connectionId,
+                  );
+                  return conn ? [conn] : [];
+                }),
+              })
+              .then(() => true)
+              .catch(() => false);
+            if (restored)
+              for (const id of toGrant) await deps.repo.revoke(id, agentId);
+          }
           throw err;
         }
 
@@ -1784,7 +1828,7 @@ export function createConnectionsService(deps: {
     }
     await releaseUnnamed(agentId, touched);
     await reissueSharedTokens(agentId, issued, ownedById, opts.scopes);
-    await mirrorToChildren(agentId, applied);
+    await mirrorToChildren(agentId);
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless a grant names it: the Agent's own key unless its grant of that Connection names one, and every token of a GitHub sign-in or installation that no grant names. It reads the grants as they are, so it holds whichever step the set reached. */
@@ -1812,8 +1856,9 @@ export function createConnectionsService(deps: {
     before: ReadonlySet<string>,
     ownedById: ReadonlyMap<string, Connection>,
     scopes: ReadonlyMap<string, GrantScope> | undefined,
-  ): Promise<Map<string, string>> {
-    const issued = new Map<string, string>();
+    issued: Map<string, string>,
+    touched: Set<string>,
+  ): Promise<void> {
     for (const id of desired) {
       const conn = ownedById.get(id);
       if (!conn) continue;
@@ -1823,8 +1868,8 @@ export function createConnectionsService(deps: {
       if (!needed) continue;
       assertScopable(conn, scope);
       issued.set(id, await ensureDerivedFor(conn, agentId, scope));
+      touched.add(id);
     }
-    return issued;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child carries on the grants it takes from its parent: each scope of the parent's, and its own scope on the DAM Connection whichever way the parent holds it. An Agent that acts as its owner on the platform therefore never passes that on: its child acts as itself, with a key of its own. */
@@ -1841,14 +1886,11 @@ export function createConnectionsService(deps: {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection reaches the child with the child's own scope whichever way the parent holds it, so a parent that acts as its owner never passes that on, and a child that held the owner's key from an earlier release is narrowed by its parent's next change. A set never takes a scope away. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
-  async function mirrorToChildren(
-    agentId: string,
-    set: readonly string[],
-  ): Promise<void> {
+  async function mirrorToChildren(agentId: string): Promise<void> {
     if (!deps.mirroredChildren) return;
-    const scopes = await scopesForChild(
-      await deps.repo.listAgentGrants(agentId),
-    );
+    const grants = await deps.repo.listAgentGrants(agentId);
+    const set = grants.map((grant) => grant.connectionId);
+    const scopes = await scopesForChild(grants);
     for (const child of await deps.mirroredChildren(agentId)) {
       try {
         await applyGrants(child, () => [...set], { scopes });
@@ -3725,15 +3767,28 @@ export function createConnectionsService(deps: {
     },
 
     async discoverMcp(input): Promise<{ auth: "oauth" | "none" }> {
+      const url = new URL(input.url);
+      if (url.username !== "" || url.password !== "") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "MCP URL must not contain embedded credentials",
+        });
+      }
       try {
-        const meta = await discoverMcpAuth(new URL(input.url));
+        const meta = await discoverMcpAuth(url);
         return {
           auth:
             meta && oauthClientSource(meta, deps.oauthCallbackUrl)
               ? "oauth"
               : "none",
         };
-      } catch {
+      } catch (err) {
+        if (err instanceof DiscoveryEndpointCredentialsError) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: err.message,
+          });
+        }
         return { auth: "none" };
       }
     },
@@ -4405,10 +4460,11 @@ function githubAppScopeView(
 function reviveFailureReason(err: unknown): string {
   const rejection = tokenRejectionOf(err);
   if (rejection) {
-    return (
-      rejection.oauthError ??
-      `token endpoint status ${rejection.status ?? "unknown"}`
-    );
+    const code =
+      rejection.oauthError && rejection.oauthError !== UNRECOGNIZED_OAUTH_ERROR
+        ? rejection.oauthError
+        : undefined;
+    return code ?? `token endpoint status ${rejection.status ?? "unknown"}`;
   }
   return err instanceof Error ? err.name : "unknown";
 }
@@ -4474,6 +4530,11 @@ function recordedInputsOf(input: {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     if (UNRECORDED_KEYS.includes(k)) continue;
+    if (k === "host" && typeof v === "string" && v.trim() !== "") {
+      const { host, port } = parseClusterEndpoint(v);
+      out[k] = port ? `${host}:${port}` : host;
+      continue;
+    }
     out[k] = v;
   }
   return out;
@@ -4565,6 +4626,9 @@ function s3ProbeFailureMessage(
     case "unreachable":
       return `Could not reach the endpoint (${detail}). Check the URL, and that the platform can reach it.`;
     case "failed":
+      if (detail.startsWith("RequestTimeTooSkewed")) {
+        return `The endpoint rejected the request because the server clock is out of sync (${detail}). Check the cluster node clock.`;
+      }
       return `The endpoint did not accept the check request (${detail}).`;
   }
 }

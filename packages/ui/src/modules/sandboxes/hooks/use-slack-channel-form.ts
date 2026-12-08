@@ -148,6 +148,7 @@ export function useSlackChannelForm(
       if (!channel && values.choice)
         await setChannelChoice
           .mutateAsync({
+            agentId: agent.id,
             type: "slack",
             slackChannelId: channelId,
             ...values.choice.request,

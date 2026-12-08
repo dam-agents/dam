@@ -19,21 +19,13 @@ import { createConnectionsService } from "../../modules/connections/services/con
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  unused,
 } from "../helpers/connections-service.js";
 
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
 
 const OWNER = "owner-1";
 const AGENT = "agent-1";
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
 
 function connection(
   id: string,
@@ -117,6 +109,9 @@ function setup(
       listConnectionsForAgent: async () =>
         [...grants].map((id) => byId.get(id)!),
       grant,
+      grantSet: async (_agentId: string, { grants: wanted }) => {
+        for (const row of wanted) await grant(row.connectionId);
+      },
       revoke: async (connectionId: string) => {
         grants.delete(connectionId);
       },

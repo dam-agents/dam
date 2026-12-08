@@ -79,6 +79,21 @@ export interface ConnectionsRepository {
     toolAccess: GrantToolAccess | null,
     own?: { scope: GrantScope | null; derivedKey: string },
   ): Promise<void>;
+  grantSet(
+    agentId: string,
+    change: {
+      grants: {
+        connectionId: string;
+        toolAccess: GrantToolAccess | null;
+        own?: { scope: GrantScope | null; derivedKey: string };
+      }[];
+      rescopes: {
+        connectionId: string;
+        scope: GrantScope;
+        derivedKey: string;
+      }[];
+    },
+  ): Promise<void>;
   revoke(connectionId: string, agentId: string): Promise<void>;
   listAgentGrants(agentId: string): Promise<
     {
@@ -198,6 +213,7 @@ export async function listConnectionsByTemplate(
   return connectionsOf(rows);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Connections store: the Connections and their grants, read and written as whole rows. The rows of one grant set are written in one transaction, so a row that cannot be written leaves none of them. */
 export function createConnectionsRepository(db: Db): ConnectionsRepository {
   return {
     async insert(input): Promise<void> {
@@ -361,6 +377,38 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
           ...(own ? { scope: own.scope, derivedKey: own.derivedKey } : {}),
         })
         .onConflictDoNothing();
+    },
+
+    async grantSet(agentId, { grants, rescopes }): Promise<void> {
+      await db.transaction(async (tx) => {
+        if (grants.length > 0)
+          await tx.insert(connectionGrantsTable).values(
+            grants.map((row) => ({
+              connectionId: row.connectionId,
+              agentId,
+              toolAccess: row.toolAccess,
+              ...(row.own
+                ? { scope: row.own.scope, derivedKey: row.own.derivedKey }
+                : {}),
+            })),
+          );
+        for (const rescope of rescopes) {
+          const updated = await tx
+            .update(connectionGrantsTable)
+            .set({ scope: rescope.scope, derivedKey: rescope.derivedKey })
+            .where(
+              and(
+                eq(connectionGrantsTable.connectionId, rescope.connectionId),
+                eq(connectionGrantsTable.agentId, agentId),
+              ),
+            )
+            .returning({ connectionId: connectionGrantsTable.connectionId });
+          if (updated.length !== 1)
+            throw new Error(
+              `the grant of ${rescope.connectionId} to ${agentId} is gone`,
+            );
+        }
+      });
     },
 
     async revoke(connectionId, agentId): Promise<void> {

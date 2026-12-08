@@ -69,6 +69,33 @@ chmod a+rx "$dest.new"
 mv "$dest.new" "$dest"
 rm -rf "$dest.old" "$dest.tar"'
 
+# Copies launch_local (and src when it is a local .tar) into a per-invocation
+# remote temp dir under /var/tmp, runs $place, and always removes that dir —
+# preserving a non-zero copy/place exit code, or returning cleanup's exit code
+# on success.
+place_remote() {
+  local dest=$1 src=$2 launch_local=$3 unpacked_as=${4:-} image_id=${5:-}
+  local remote_dir remote_src=$src remote_launch rc=0 rm_rc=0
+  remote_dir="$(node_mktemp_dir platform-stage-vm)" || return $?
+  [ -n "$remote_dir" ] || return 1
+  remote_launch="$remote_dir/$name.launch.json"
+  case "$src" in
+    *.tar)
+      remote_src="$remote_dir/$name.rootfs.tar"
+      node_copy_in "$src" "$remote_src" || rc=$?
+      ;;
+  esac
+  if [ "$rc" = 0 ]; then
+    node_copy_in "$launch_local" "$remote_launch" || rc=$?
+  fi
+  if [ "$rc" = 0 ]; then
+    node_sh sh -c "$place" _ "$dest" "$remote_src" "$remote_launch" "$unpacked_as" "$image_id" || rc=$?
+  fi
+  node_sh rm -rf "$remote_dir" || rm_rc=$?
+  [ "$rc" -ne 0 ] && return "$rc"
+  return "$rm_rc"
+}
+
 # An Environment's node already holds every image the install loaded, pulled
 # from the registry or streamed in, under the reference it runs: the tree is
 # that image's snapshot, and the record its config as the node reads it.
@@ -85,9 +112,8 @@ if [ "$CLUSTER_TARGET" = environment ]; then
     exit 0
   fi
   jq '.info.imageSpec.config | {"entrypoint": (.Entrypoint // []), "cmd": (.Cmd // []), "env": (.Env // []), "workingDir": (.WorkingDir // "")}' \
-    "$work/image.json" | node_sh sh -c 'cat > "$1"' _ "/tmp/$name.launch.json"
-  node_sh sh -c "$place" _ "$IMAGE_DIR/$name" "$ref" "/tmp/$name.launch.json" "" "$id"
-  node_sh rm -f "/tmp/$name.launch.json"
+    "$work/image.json" > "$work/launch.json"
+  place_remote "$IMAGE_DIR/$name" "$ref" "$work/launch.json" "" "$id"
   echo "staged $ref at $IMAGE_DIR/$name, from the node's containerd"
   exit 0
 fi
@@ -123,20 +149,13 @@ case "$IMAGE" in
   */*) ref="docker.io/$IMAGE" ;;
   *) ref="docker.io/library/$IMAGE" ;;
 esac
-if [ -n "${IS_SANDBOX:-}" ]; then
-  on_node() { as_root "$@"; }
-else
-  on_node() { limactl shell "$LIMA_INSTANCE" sudo "$@"; }
-fi
 digest="${config##*/}"; digest="sha256:${digest%.json}"
 if [ -z "${VM_HOST_RUNNER:-}" ] \
-  && [ "$(on_node k3s crictl inspecti -o go-template --template '{{.status.id}}' "$ref" 2>/dev/null)" = "$digest" ]; then
-  if [ -n "${IS_SANDBOX:-}" ]; then
-    as_root sh -c "$place" _ "$IMAGE_DIR/$name" "$ref" "$work/launch.json"
+  && [ "$(node_sh k3s crictl inspecti -o go-template --template '{{.status.id}}' "$ref" 2>/dev/null)" = "$digest" ]; then
+  if [ "$CLUSTER_TARGET" = host ]; then
+    node_sh sh -c "$place" _ "$IMAGE_DIR/$name" "$ref" "$work/launch.json"
   else
-    limactl copy "$work/launch.json" "$LIMA_INSTANCE:/tmp/$name.launch.json"
-    limactl shell "$LIMA_INSTANCE" sudo sh -c "$place" _ "$IMAGE_DIR/$name" "$ref" "/tmp/$name.launch.json"
-    limactl shell "$LIMA_INSTANCE" rm -f "/tmp/$name.launch.json"
+    place_remote "$IMAGE_DIR/$name" "$ref" "$work/launch.json"
   fi
   echo "staged $IMAGE at $IMAGE_DIR/$name, from the node's containerd"
   exit 0
@@ -166,12 +185,9 @@ if [ -n "${VM_HOST_RUNNER:-}" ]; then
   . "$MISE_CONFIG_ROOT/.mise/lib/host-runner.sh"
   IMAGE_DIR="$(host_runner_images)"
   sh -c "$place" _ "$IMAGE_DIR/$name" "$work/rootfs.tar" "$work/launch.json" "$(id -u) $(id -g)"
-elif [ -n "${IS_SANDBOX:-}" ]; then
-  as_root sh -c "$place" _ "$IMAGE_DIR/$name" "$work/rootfs.tar" "$work/launch.json"
+elif [ "$CLUSTER_TARGET" = host ]; then
+  node_sh sh -c "$place" _ "$IMAGE_DIR/$name" "$work/rootfs.tar" "$work/launch.json"
 else
-  limactl copy "$work/rootfs.tar" "$LIMA_INSTANCE:/tmp/$name.rootfs.tar"
-  limactl copy "$work/launch.json" "$LIMA_INSTANCE:/tmp/$name.launch.json"
-  limactl shell "$LIMA_INSTANCE" sudo sh -c "$place" _ "$IMAGE_DIR/$name" "/tmp/$name.rootfs.tar" "/tmp/$name.launch.json"
-  limactl shell "$LIMA_INSTANCE" rm -f "/tmp/$name.rootfs.tar" "/tmp/$name.launch.json"
+  place_remote "$IMAGE_DIR/$name" "$work/rootfs.tar" "$work/launch.json"
 fi
 echo "staged $IMAGE at $IMAGE_DIR/$name"

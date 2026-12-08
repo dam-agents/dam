@@ -138,7 +138,7 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
           keycloakUrl: config.keycloakUrl,
           keycloakRealm: config.keycloakRealm,
           keycloakClientId: config.keycloakClientId,
-          callbackUrl: boot.slackOauthCallbackUrl,
+          callbackUrl: `${config.uiBaseUrl}/api/slack/oauth/callback`,
         },
       }),
     );
@@ -159,7 +159,7 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
         oauth: {
           clientId: config.slackClientId,
           clientSecret: config.slackClientSecret,
-          callbackUrl: boot.slackInstallCallbackUrl,
+          callbackUrl: `${config.uiBaseUrl}/api/slack/install/callback`,
           scopes: SLACK_INSTALL_BOT_SCOPES,
           enterpriseId: config.slackEnterpriseId,
         },

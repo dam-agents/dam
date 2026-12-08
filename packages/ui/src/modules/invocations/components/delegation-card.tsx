@@ -12,7 +12,6 @@ import { DisclosureChevron } from "@/components/ui/disclosure";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import { useDockDraftGuard } from "../../../hooks/use-dock-draft-guard.js";
 import { useStore } from "../../../store.js";
 import { ToolContentBlock } from "../../sessions/components/tool-chip.js";
 import { useTurnSpend } from "../../spend/api/queries.js";
@@ -232,7 +231,7 @@ function OpenConversation({
   driverAgentId: string;
 }) {
   const setDock = useStore((s) => s.setDock);
-  const confirmDiscard = useDockDraftGuard();
+  const confirmDiscard = useStore((s) => s.confirmDockDiscard);
   const blocked =
     node.status === "running"
       ? "The conversation opens once the agent reports"

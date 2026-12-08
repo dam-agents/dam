@@ -6,10 +6,13 @@ import type {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
   resolveConnectionRef,
@@ -22,7 +25,6 @@ import {
   unlistedNames,
 } from "../domain/grant-tool-access.js";
 import { formatToolMode } from "../domain/tool-mode.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import { resolveGrantToolAccessOrExit } from "./grant-tool-access.js";
 
 interface ToolsOpts {
@@ -32,12 +34,11 @@ interface ToolsOpts {
   json?: boolean;
 }
 
-export function buildToolsCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildToolsCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("tools")
     .description(
       "List the tools of an MCP connection's server, grouped into read and write tools, " +
@@ -80,8 +81,8 @@ export function buildToolsCommand(deps: {
     )
     .action(async (ref: string, opts: ToolsOpts) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createConnectionService(host);
-      const listed = await svc.list();
+      const trpc = deps.buildTrpc(host);
+      const listed = await trpcCall(() => trpc.connections.list.query());
       exitOnServiceError(listed, host);
       const match = resolveConnectionRef(listed.value, ref);
       if (!match) {
@@ -99,14 +100,16 @@ export function buildToolsCommand(deps: {
           ? undefined
           : await resolveGrantToolAccessOrExit({
               createAgentService: deps.createAgentService,
-              svc,
+              trpc,
               host,
               connection: { ...match, toolAccess: match.toolAccess },
               agentRef: opts.agent,
             });
       let toolAccess = match.toolAccess;
       if (opts.refresh) {
-        const refreshed = await svc.refreshTools(match.id);
+        const refreshed = await trpcCall(() =>
+          trpc.connections.refreshTools.mutate({ id: match.id }),
+        );
         exitOnServiceError(refreshed, host);
         toolAccess = refreshed.value;
       }

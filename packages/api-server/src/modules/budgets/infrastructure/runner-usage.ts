@@ -1,6 +1,6 @@
 import { request } from "node:https";
 import { z } from "zod";
-import { createMemoryTtlStore } from "../../../core/ttl-store.js";
+import { createTtlMap } from "../../../core/ttl-map.js";
 import type { K8sClient } from "../../agents/infrastructure/k8s.js";
 import { LABEL_OWNER } from "../../agents/infrastructure/labels.js";
 import type { RunnerUsage } from "../domain/vm-usage.js";
@@ -42,17 +42,20 @@ const runnerUsageSchema = z.object({
   ),
 });
 
-const cache = createMemoryTtlStore<{ usage: RunnerUsage | null }>(CACHE_MS);
+const cache = createTtlMap<string, { usage: RunnerUsage | null }>({
+  ttlMs: CACHE_MS,
+  evictLive: true,
+});
 
 // UNIT_BOUNDARY_DESCRIPTION: what the owner's runner says it uses, or null when the owner has no runner, its Secret is not written yet, or the runner cannot be read in time. Every caller treats null as unknown and refuses nothing on it, because the runner refuses a machine it has no room for on its own. One read serves an owner for CACHE_MS, so the home dashboard and a burst of creates cost one runner call; an absent runner is cached too, as an answer rather than a miss.
 export async function readRunnerUsage(
   k8s: K8sClient,
   owner: string,
 ): Promise<RunnerUsage | null> {
-  const hit = await cache.peek(owner);
-  if (hit !== null) return hit.usage;
+  const hit = cache.get(owner);
+  if (hit !== undefined) return hit.usage;
   const usage = await fetchUsage(k8s, owner).catch(() => null);
-  await cache.set(owner, { usage });
+  cache.set(owner, { usage });
   return usage;
 }
 

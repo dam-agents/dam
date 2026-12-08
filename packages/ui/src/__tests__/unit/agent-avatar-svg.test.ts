@@ -8,6 +8,8 @@ import {
 } from "api-server-api/avatar/svg";
 import { describe, expect, it } from "vitest";
 
+import { avatarMood } from "../../modules/agents/components/avatar/agent-avatar.js";
+
 const NAMES = Array.from({ length: 500 }, (_, i) => `agent-${i}`);
 const picked = (name: string) => avatarCharacter(undefined, "owner-1", name);
 
@@ -75,5 +77,25 @@ describe("leastUsedCharacter", () => {
       used.push(leastUsedCharacter(used));
     expect(new Set(used)).toEqual(new Set(AVATAR_CHARACTERS));
     expect(leastUsedCharacter([...used, "stack"])).toBe("shield");
+  });
+});
+
+describe("avatarMood", () => {
+  const agent = (over: { disabled?: boolean } = {}) => ({
+    disabled: false,
+    ...over,
+  });
+
+  // TEST_SCENARIO: a running agent, and one stopped or stopping for idleness, is awake.
+  it("reads awake whatever the machine does", () => {
+    expect(avatarMood("running", agent())).toBe("awake");
+    expect(avatarMood("hibernated", agent())).toBe("awake");
+    expect(avatarMood("hibernating", agent())).toBe("awake");
+  });
+
+  // TEST_SCENARIO: a disabled agent reads disabled in every state.
+  it("reads disabled before anything else", () => {
+    expect(avatarMood("running", agent({ disabled: true }))).toBe("disabled");
+    expect(avatarMood("disabled", null)).toBe("disabled");
   });
 });

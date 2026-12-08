@@ -506,6 +506,47 @@ describe("the files worker", () => {
 
     expect(results[0]).toMatchObject({ ok: false, errno: "EIO" });
   });
+
+  /**
+   * TEST_SCENARIO: Settled claims unsubscribe from the worker's shutdown cutoff
+   * on completion, so repeated claims do not accumulate abort listeners.
+   */
+  it("does not leak shutdown listeners across settled claims", async () => {
+    const add = vi.spyOn(AbortSignal.prototype, "addEventListener");
+    const remove = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+    const live = (): number =>
+      add.mock.calls.filter(([t]) => t === "abort").length -
+      remove.mock.calls.filter(([t]) => t === "abort").length;
+    let claims = 0;
+    let releasePending = (): void => {};
+    const pending = new Promise<WorkItem[]>((resolve) => {
+      releasePending = () => resolve([]);
+    });
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 4,
+      host: "machine",
+      ops: fake(() => ({ ok: true })),
+      transport: {
+        connect: async () => ({ incarnation: INCARNATION }),
+        claim: async () =>
+          ++claims <= 50 ? [item({ id: `op-${claims}` })] : pending,
+        heartbeat: async () => {},
+        drain: async () => releasePending(),
+        fileResult: async () => {},
+      },
+      log: { line: () => {} },
+      retry: FAST,
+    });
+    const running = worker.start();
+    await vi.waitFor(() => expect(claims).toBe(51));
+    expect(live()).toBe(1);
+    await worker.drain();
+    await running;
+    expect(live()).toBe(0);
+  });
 });
 
 describe("the worker's pace", () => {

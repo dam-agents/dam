@@ -47,17 +47,6 @@ export function createWebSearchRuleWriter(db: Db) {
   };
 }
 
-export function createWebSearchCleanupHook(
-  db: Db,
-): (agentId: string) => Promise<void> {
-  const repo = createWebSearchRepository(db);
-  return (agentId) => repo.clearRule(agentId);
-}
-
-export function listWebSearchRuleAgentIds(db: Db): Promise<string[]> {
-  return createWebSearchRepository(db).listAgentIds();
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: the search provider of an install, or null on an install with no search key, where no agent gets the platform's search tool.
 export function composeWebSearchProvider(
   apiKey: string | null,

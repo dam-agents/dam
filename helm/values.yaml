@@ -726,7 +726,9 @@ virtualization:
     # /var and imagefs evicts at 15%). The five points over that cover what
     # else grows while a fetch runs: pod logs, image pulls, and the blocks a
     # tree takes beyond the bytes it streamed. A fetch that would end inside
-    # it is refused as out of capacity.
+    # it is refused as out of capacity, and so is one made while fewer than
+    # this share of the filesystem's inodes are free, so keep it above the
+    # kubelet's `nodefs.inodesFree` too.
     minFreePercent: 20
     preloadInterval: 5m
     # How the service resolves the registries it fetches from. `ClusterFirst`
@@ -2254,7 +2256,6 @@ controller:
   # Requires cert-manager to be installed in the cluster (platform's cluster:install
   # task does this).
   envoyMitm:
-    enabled: true
     # -- Name of the bootstrap cluster issuer. Cluster-scoped, so consider
     # collisions with other charts. The CA issuer is named by `caIssuerName`,
     # which the controller reads as ENVOY_MITM_CA_ISSUER.

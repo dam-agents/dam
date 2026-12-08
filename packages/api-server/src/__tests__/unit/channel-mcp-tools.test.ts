@@ -152,7 +152,7 @@ async function mcpHarness(opts?: {
     uiBaseUrl: "http://ui",
     ...(opts?.sessionRef ? { sessionRef: opts.sessionRef } : {}),
     channelManager,
-    k8s: { namespace: "platform" },
+    namespace: "platform",
     maxArtifactBytes: 10 * 1024 * 1024,
     artifactLibrary: {
       get: async (id: string) => opts?.artifacts?.[id] ?? null,

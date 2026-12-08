@@ -1,6 +1,6 @@
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
 
-import { PanelCard } from "@/components/ui/panel-card";
+import { CARD_SURFACE } from "@/components/ui/card";
 
 import { WritesWithoutAskingMark } from "../../../connections/components/access-summary-label.js";
 import {
@@ -41,23 +41,24 @@ export function QuickConnectionGroup({
 }) {
   const { provider, connections } = group;
   return (
-    <PanelCard
-      testId={`connection-group-${provider.id}`}
-      title={provider.title}
-      icon={
+    <section
+      data-testid={`connection-group-${provider.id}`}
+      className={CARD_SURFACE}
+    >
+      <header className="flex h-[52px] items-center gap-2.5 border-b border-border px-4">
         <ConnectionIcon
           iconSlug={provider.iconSlug}
           alt=""
           size={16}
           className="shrink-0 text-foreground/80"
         />
-      }
-      titleAccessory={
+        <h3 className="min-w-0 truncate text-[15px] font-semibold text-foreground">
+          {provider.title}
+        </h3>
         <span className="shrink-0 text-sm text-muted-foreground">
           {connections.length} connection{connections.length === 1 ? "" : "s"}
         </span>
-      }
-    >
+      </header>
       <div className="divide-y divide-border">
         {connections.map((c) => {
           const subtitle = connectionKindSubtitle(
@@ -103,6 +104,6 @@ export function QuickConnectionGroup({
           );
         })}
       </div>
-    </PanelCard>
+    </section>
   );
 }

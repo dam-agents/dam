@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	envoyOwnerLabel             = "agent-platform.ai/owner"
+	envoyOwnerLabel             = apiv1.LabelOwner
 	envoyManagedByLabel         = "agent-platform.ai/managed-by"
 	envoySecretTypeLabel        = "agent-platform.ai/secret-type"
 	envoyConnectionLabel        = "agent-platform.ai/connection"
