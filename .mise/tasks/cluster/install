@@ -1105,6 +1105,9 @@ fi
 # operator starts: move them with the chart.
 # The 1.16.0 chart runs its own 1.16.0 operator image, so the dated
 # operator.version override this install carried while the chart lagged is gone.
+# Exception to the 7-day floor: agent 108.0.29.9148-1 (2026-12-03) clears 55
+# findings of 108.0.28.9122-1 (CVE-2026-107364, CVE-2026-112315 to
+# CVE-2026-112318, among others). Drop this note on 2026-12-10.
 if [ -n "${CLICKSTACK:-}" ]; then
   echo "Installing ClickStack operators (ClickHouse + MongoDB)..."
   helm upgrade --install clickhouse-operator oci://ghcr.io/clickhouse/clickhouse-operator-helm \
@@ -1119,7 +1122,7 @@ if [ -n "${CLICKSTACK:-}" ]; then
     --version 1.16.0 --namespace clickstack-operators --wait --timeout 5m \
     --take-ownership \
     --set registry.operator=quay.io/dam-agents \
-    --set community.agent.version=108.0.28.9122-1 \
+    --set community.agent.version=108.0.29.9148-1 \
     --set readinessProbe.version=1.0.24 \
     --set versionUpgradeHook.version=1.0.10 \
     --set operator.watchNamespace="$CLUSTER_NAMESPACE" \
