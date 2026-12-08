@@ -97,6 +97,7 @@ A role that lacks the permission, or a key whose scopes do not name it, is answe
 ### The audit trail
 
 Every refusal is a security record naming the principal, the permission, the resource and the reason.
+A **not found** record also names its cause: `missing`, `noRole` or `twoAccounts`, which the caller never reads.
 So is every allowed change made through a role other than `owner`, naming the role and the account's owner ([logging](logging.md)).
 
 ## Guarantees

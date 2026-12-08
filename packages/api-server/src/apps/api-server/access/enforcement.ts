@@ -88,13 +88,16 @@ export function createEnforcement(deps: {
       resource,
       decision: authorize(caller, permission, resource),
     }));
-    const [first] = decided;
-    if (
-      first === undefined ||
-      (target.on === "agent" && !reachesAll(caller.principal, decided))
-    ) {
-      record(caller, call, { notFound: true, permission });
+    const notFound = (cause: NotFoundCause): never => {
+      record(caller, call, { notFound: cause, permission });
       throw new TRPCError({ code: "NOT_FOUND", message: "not found" });
+    };
+    const [first] = decided;
+    if (first === undefined) return notFound("missing");
+    if (target.on === "agent") {
+      if (!holdsRoleOnEach(decided)) return notFound("noRole");
+      if (!inOneAccount(caller.principal, decided))
+        return notFound("twoAccounts");
     }
     return allowedOrThrown(caller, permission, call, first, decided);
   };
@@ -107,18 +110,25 @@ interface Decided {
   decision: Decision;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether the caller reaches every record a call on an Agent names: it holds some role on each, and they are all in one account. */
-function reachesAll(
+/* UNIT_BOUNDARY_DESCRIPTION: why a call was told "not found": nothing it named exists, the caller holds no role on a record it named, or the records it named are in two accounts. The caller reads the same answer for each; only the security record tells them apart. */
+type NotFoundCause = "missing" | "noRole" | "twoAccounts";
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether the caller holds some role on every record a call on an Agent names. */
+function holdsRoleOnEach(decided: readonly Decided[]): boolean {
+  return decided.every(
+    ({ decision }) => decision.allowed || decision.denial.reason !== "noRole",
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether every record a call on an Agent names is in one account, so the request acts in one account only. */
+function inOneAccount(
   principal: Principal,
   decided: readonly Decided[],
 ): boolean {
-  const holdsRole = decided.every(
-    ({ decision }) => decision.allowed || decision.denial.reason !== "noRole",
-  );
   const accounts = new Set(
     decided.map(({ resource }) => accountIdOf(principal, resource)),
   );
-  return holdsRole && accounts.size === 1;
+  return accounts.size === 1;
 }
 
 function allowedOrThrown(
@@ -170,7 +180,7 @@ function record(
   call: Call,
   outcome:
     | { denial: Denial }
-    | { notFound: true; permission: Permission }
+    | { notFound: NotFoundCause; permission: Permission }
     | { allowed: readonly Decided[]; permission: Permission },
 ): void {
   const { principal } = caller;
@@ -204,7 +214,11 @@ function record(
       decision: "deny",
       result: "failure",
       reason: "notFound",
-      detail: { ...procedure, permission: outcome.permission },
+      detail: {
+        ...procedure,
+        permission: outcome.permission,
+        cause: outcome.notFound,
+      },
     });
     return;
   }

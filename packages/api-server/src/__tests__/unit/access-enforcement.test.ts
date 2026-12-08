@@ -40,12 +40,14 @@ const AGENTS = new Map(
     agent("triage", "ada", ["ben@example.test"]),
     agent("scratch", "ada"),
     agent("kims", "kim"),
+    agent("kims-shared", "kim", ["ben@example.test"]),
   ].map((a) => [a.id, a]),
 );
 const SCHEDULES = new Map([
   ["nightly", { agentId: "triage" }],
   ["weekly", { agentId: "scratch" }],
   ["kims-nightly", { agentId: "kims" }],
+  ["kims-shared-nightly", { agentId: "kims-shared" }],
 ]);
 
 const { decide, permissionsOn } = createEnforcement({
@@ -188,23 +190,35 @@ describe("what the enforcement point lets a request reach", () => {
 });
 
 describe("what the enforcement point refuses", () => {
-  // TEST_SCENARIO: a record that does not exist, an Agent of someone else's and records of two accounts are each told "not found", so a refusal never shows what exists.
-  it("answers not found for missing, foreign and split records", async () => {
+  // TEST_SCENARIO: a record that does not exist, an Agent of someone else's and records of two accounts are each told "not found", so a refusal never shows what exists; the security record alone names the cause, so a refusal can be traced later.
+  it("answers not found for missing, foreign and split records, and records why", async () => {
     const ada = signedIn("ada");
+    const ben = signedIn("ben", "ben@example.test");
     const schedules = (scheduleIds: string[]): Target => ({
       on: "agent",
       agent: { kind: "schedules", scheduleIds },
     });
-    for (const target of [
-      onAgent("gone"),
-      onAgent("kims"),
-      schedules(["nightly", "kims-nightly"]),
-      schedules(["nightly", "gone"]),
-      schedules([]),
-    ])
+    for (const [caller, target, cause] of [
+      [ada, onAgent("gone"), "missing"],
+      [ada, schedules(["nightly", "gone"]), "missing"],
+      [ada, schedules([]), "missing"],
+      [ada, onAgent("kims"), "noRole"],
+      [ada, schedules(["nightly", "kims-nightly"]), "noRole"],
+      [ben, schedules(["nightly", "kims-shared-nightly"]), "twoAccounts"],
+    ] as const) {
+      securityLog.mockClear();
       expect(
-        await refusal(decide(ada, "schedules:manage", target, mutation)),
+        await refusal(decide(caller, "schedules:manage", target, mutation)),
       ).toBe("NOT_FOUND");
+      expect(securityLog).toHaveBeenCalledExactlyOnceWith(
+        "warn",
+        "access.deny",
+        expect.objectContaining({
+          reason: "notFound",
+          detail: expect.objectContaining({ cause }),
+        }),
+      );
+    }
   });
 
   // TEST_SCENARIO: an editor asking for what their role does not include, and a key asking for what its scopes do not name, are refused as forbidden, and each refusal is recorded.
