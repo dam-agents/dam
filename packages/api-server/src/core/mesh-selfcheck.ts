@@ -48,7 +48,7 @@ export interface MeshSelfcheck {
 }
 
 export interface MeshSelfcheckDeps {
-  redis: Pick<Redis, "scan" | "mget" | "set" | "del">;
+  redis: Pick<Redis, "scanStream" | "mget" | "set" | "del">;
   releaseName: string;
   name: string | undefined;
   ip: string | undefined;
@@ -175,19 +175,13 @@ export function createMeshSelfcheck(deps: MeshSelfcheckDeps): MeshSelfcheck {
   };
 
   const readSiblings = async (): Promise<Sibling[]> => {
-    let found: string[] = [];
-    let cursor = "0";
-    do {
-      const [next, keys] = await deps.redis.scan(
-        cursor,
-        "MATCH",
-        `${deps.releaseName}:mesh-selfcheck:*`,
-        "COUNT",
-        100,
-      );
-      cursor = next;
-      found = found.concat(keys);
-    } while (cursor !== "0");
+    const found: string[] = [];
+    for await (const keys of deps.redis.scanStream({
+      match: `${deps.releaseName}:mesh-selfcheck:*`,
+      count: 100,
+    })) {
+      found.push(...(keys as string[]));
+    }
     const others = [...new Set(found)].filter((k) => k !== key);
     if (others.length === 0) return [];
     const values = await deps.redis.mget(...others);

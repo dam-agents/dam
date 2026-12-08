@@ -5,8 +5,6 @@ import {
   PROVIDERS,
   providerTypeForTemplateId,
   type BudgetsService,
-  type ChildConnections,
-  type ChildEgress,
   type ChildEgressRule,
   type ConnectionsService,
   type HarnessCatalog,
@@ -35,6 +33,7 @@ import {
   type InvocationOrigin,
   type InvocationsService,
   type ScriptOutputs,
+  type ScriptSpawnInput,
   type SpawnInput,
   type SpawnTarget,
 } from "../../modules/invocations/index.js";
@@ -204,16 +203,12 @@ function driverOps(
 
   const resolveSpawn = async (
     body: SpawnTargetRequest,
+    from: { origin: InvocationOrigin; driverSessionId?: string | null },
   ): Promise<
     | Extract<SpawnOutcome, { ok: false }>
     | {
         ok: true;
-        target: SpawnInput["target"];
-        setup: SpawnInput["setup"];
-        connections: ChildConnections;
-        egress?: ChildEgress;
-        keep?: { keepForMs?: number; idleTimeoutMin?: number };
-        driverGrantIds: string[];
+        input: Omit<ScriptSpawnInput, "script">;
         providers: ReturnType<typeof providersOf>;
       }
   > => {
@@ -238,29 +233,35 @@ function driverOps(
 
     return {
       ok: true,
-      target,
-      setup: {
-        ...(body.seed ? { seed: body.seed } : {}),
-        ...(body.install ? { install: body.install } : {}),
-        ...(body.resources ? { resources: body.resources } : {}),
-        env: body.env,
-        skills: body.skills,
-      },
-      connections,
-      ...(body.egress ? { egress: body.egress } : {}),
-      ...(body.keep
-        ? {
-            keep: {
+      input: {
+        driverAgentId: driverId,
+        driverGrantIds,
+        target,
+        setup: {
+          ...(body.seed ? { seed: body.seed } : {}),
+          ...(body.install ? { install: body.install } : {}),
+          ...(body.resources ? { resources: body.resources } : {}),
+          env: body.env,
+          skills: body.skills,
+        },
+        connections,
+        ...(body.egress ? { egress: body.egress } : {}),
+        ...(body.keep
+          ? {
+              keep: true,
               ...(body.keepForMs !== undefined && {
                 keepForMs: body.keepForMs,
               }),
               ...(body.idleTimeoutMin !== undefined && {
                 idleTimeoutMin: body.idleTimeoutMin,
               }),
-            },
-          }
-        : {}),
-      driverGrantIds,
+            }
+          : {}),
+        ...(body.label !== undefined ? { label: body.label } : {}),
+        ...(body.ttlMs !== undefined ? { ttlMs: body.ttlMs } : {}),
+        origin: from.origin,
+        driverSessionId: from.driverSessionId ?? null,
+      },
       providers: providersOf(owned, grantSet),
     };
   };
@@ -332,30 +333,17 @@ function driverOps(
         origin: "script",
       },
     ): Promise<SpawnOutcome> {
-      const base = await resolveSpawn(body);
+      const base = await resolveSpawn(body, from);
       if (!base.ok) return base;
-      const { target, setup, connections, egress, keep, driverGrantIds } = base;
-      const { driverProviders, attachableProviders } = base.providers;
       const harnessConfig = await withDefaultModel(body, from.origin);
 
       try {
         const { id } = await invocations.spawn({
-          driverAgentId: driverId,
-          driverGrantIds,
-          driverProviders,
-          attachableProviders,
-          target,
-          setup,
-          connections,
-          ...(egress ? { egress } : {}),
-          ...(keep ? { keep: true, ...keep } : {}),
+          ...base.input,
+          ...base.providers,
           prompt: body.prompt,
           schema: body.schema,
-          ...(body.label !== undefined ? { label: body.label } : {}),
-          ...(body.ttlMs !== undefined ? { ttlMs: body.ttlMs } : {}),
           ...(harnessConfig ? { harnessConfig } : {}),
-          origin: from.origin,
-          driverSessionId: from.driverSessionId ?? null,
         });
         return spawned(id);
       } catch (err) {
@@ -369,22 +357,12 @@ function driverOps(
         origin: "script",
       },
     ): Promise<SpawnOutcome> {
-      const base = await resolveSpawn(body);
+      const base = await resolveSpawn(body, from);
       if (!base.ok) return base;
       try {
         const { id } = await invocations.spawnScript({
-          driverAgentId: driverId,
-          driverGrantIds: base.driverGrantIds,
-          target: base.target,
-          setup: base.setup,
-          connections: base.connections,
-          ...(base.egress ? { egress: base.egress } : {}),
-          ...(base.keep ? { keep: true, ...base.keep } : {}),
+          ...base.input,
           script: body.script,
-          ...(body.label !== undefined ? { label: body.label } : {}),
-          ...(body.ttlMs !== undefined ? { ttlMs: body.ttlMs } : {}),
-          origin: from.origin,
-          driverSessionId: from.driverSessionId ?? null,
         });
         return spawned(id);
       } catch (err) {
@@ -399,24 +377,14 @@ function driverOps(
         origin: "script",
       },
     ): Promise<SpawnOutcome> {
-      const base = await resolveSpawn(body);
+      const base = await resolveSpawn(body, from);
       if (!base.ok) return base;
       try {
         const { id } = await invocations.spawnIdle({
-          driverAgentId: driverId,
-          driverGrantIds: base.driverGrantIds,
+          ...base.input,
           driverProviders: base.providers.driverProviders,
-          target: base.target,
-          setup: base.setup,
-          connections: base.connections,
-          ...(base.egress ? { egress: base.egress } : {}),
-          ...(base.keep ? { keep: true, ...base.keep } : {}),
           prompt: "",
           schema: null,
-          ...(body.label !== undefined ? { label: body.label } : {}),
-          ...(body.ttlMs !== undefined ? { ttlMs: body.ttlMs } : {}),
-          origin: from.origin,
-          driverSessionId: from.driverSessionId ?? null,
         });
         return spawned(id);
       } catch (err) {
