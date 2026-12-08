@@ -32,30 +32,30 @@ def test_s_accepts_pydantic_duck_type():
 
 def test_spawn_sends_a_kit_shaped_setup(stub):
     stub.routes[("POST", "/invocations")] = (201, {"id": "inv-1"})
-    stub.routes[("GET", "/invocations/inv-1")] = (200, {"status": "done", "result": 42})
-
-    assert (
-        d.spawn(
-            "run one cell",
-            {"ok": "boolean"},
-            harness="claude-code",
-            connections=["conn-ghe"],
-            seed={"url": "https://github.example/acme/tool", "commit": "a" * 40},
-            install="uv pip install ./tool",
-            env={"MODE": "cell"},
-            resources={"storage": "10Gi"},
-            skills=[{"source": "https://github.example/acme/skills", "name": "grill"}],
-            ttl_ms=3_600_000,
-            label="cell:persona/task",
-            poll_seconds=0,
-        )
-        == 42
+    stub.routes[("GET", "/invocations/inv-1")] = (
+        200,
+        {"status": "done", "result": {"ok": True, "value": 42}},
     )
+
+    assert d.spawn(
+        "run one cell",
+        {"ok": "boolean", "value": "integer"},
+        harness="claude-code",
+        connections=["conn-ghe"],
+        seed={"url": "https://github.example/acme/tool", "commit": "a" * 40},
+        install="uv pip install ./tool",
+        env={"MODE": "cell"},
+        resources={"storage": "10Gi"},
+        skills=[{"source": "https://github.example/acme/skills", "name": "grill"}],
+        ttl_ms=3_600_000,
+        label="cell:persona/task",
+        poll_seconds=0,
+    ) == {"ok": True, "value": 42}
 
     body = stub.requests[0][2]
     assert body == {
         "prompt": "run one cell",
-        "schema": d.s({"ok": "boolean"}),
+        "schema": d.s({"ok": "boolean", "value": "integer"}),
         "harness": "claude-code",
         "connections": ["conn-ghe"],
         "seed": {"url": "https://github.example/acme/tool", "commit": "a" * 40},

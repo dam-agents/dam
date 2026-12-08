@@ -80,19 +80,19 @@ describe("resolveDrivers", () => {
   });
 
   it("treats an explicit full driver set (an older manifest) identically", () => {
-    const legacy = resolveDrivers(
-      mk({
-        env: { impl: "env" },
-        file: { impl: "file" },
-        "mcp-entry": {
-          impl: "mcp-entry",
-          path: "$HOME/.mcp.json",
-          keyPath: "mcpServers",
-        },
-        "skill-ref": { impl: "skill-install", paths: ["$HOME/.agents/skills"] },
-      }),
-    );
-    expect(legacy).toEqual(resolveDrivers(mk({})));
+    const explicit = {
+      env: { impl: "env" },
+      file: { impl: "file" },
+      "mcp-entry": {
+        impl: "mcp-entry",
+        path: "$HOME/.mcp.json",
+        keyPath: "mcpServers",
+      },
+      "skill-ref": { impl: "skill-install", paths: ["$HOME/.agents/skills"] },
+    };
+    const defaults = resolveDrivers(mk({}));
+    expect(resolveDrivers(mk(explicit))).toEqual(defaults);
+    expect(defaults).toMatchObject(explicit);
   });
 });
 
