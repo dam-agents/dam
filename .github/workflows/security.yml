@@ -209,19 +209,22 @@ jobs:
         with:
           name: findings-npm-audit
 
-  mend-sca:
-    name: Mend SCA
+  # Mend SCA scans the dependencies on every run. Mend SAST (`mend code`) reads
+  # every source file and takes far longer, so only the nightly run and a
+  # dispatch run it: the only runs that write the summary issue. Both scans
+  # share the login and the safety net below, and upload one findings-mend.
+  mend:
+    name: Mend
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.scan-images && 90 || 15 }}
     env:
       MEND_URL: https://ibmets.whitesourcesoftware.com
       MEND_EMAIL: eal_apm0047897service_user@ibm.com
       MEND_USER_KEY: ${{ secrets.MEND_USER_KEY }}
       MEND_ORGNAME: Enterprise Applications
       MEND_PRODUCTNAME: EAL_APM0047897
-      MEND_PROJECTNAME: platform-sca
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,17 +240,19 @@ jobs:
 
       - name: Detect vulnerabilities
         id: scan
+        env:
+          SAST: ${{ inputs.scan-images }}
         run: |
           set -euo pipefail
 
+          # Runs `mend "$@"` into $results, or ends the step.
           # --no-deps: the scan reads the sources, not the pnpm workspace.
           # The CLI prints its errors to stdout, so a failure shows the captured
           # output instead of dropping it.
-          rc=0
-          results=$(mise x --no-deps http:mend -- mend dep --dir . \
-            --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//${MEND_PROJECTNAME}" \
-            --update --format json --non-interactive) || rc=$?
-          if [ "$rc" -ne 0 ]; then
+          mend_scan() {
+            local rc=0 message
+            results=$(mise x --no-deps http:mend -- mend "$@" --non-interactive) || rc=$?
+            if [ "$rc" -eq 0 ]; then return; fi
             message=$(printf '%s' "$results" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' ' ')
             # The tenant refuses the scan user's login since 2026-11-14 (#6654),
             # and says so. Tolerated for that message alone, and only while
@@ -260,11 +265,13 @@ jobs:
               echo "login_refused=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "::error::Mend CLI exited $rc, so this is not a scan result: $message"
+            echo "::error::mend $1 exited $rc, so this is not a scan result: $message"
             exit "$rc"
-          fi
+          }
 
-          out=$(echo "$results" | jq '
+          mend_scan dep --dir . --update --format json \
+            --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sca"
+          sca=$(echo "$results" | jq '
             [.. | objects | select(.vulnerabilities) |
               .name as $lib | .vulnerabilities[] |
               { id: .name, url: .url, severity: .severity,
@@ -272,15 +279,39 @@ jobs:
                 fixed: (.topFix.fixResolution // "") }]
             | unique_by(.id + "|" + .pkg)
           ')
-          printf '%s\n' "${out:-[]}" > findings.json
-          echo "::notice::Mend SCA: $(jq length findings.json) finding(s)"
+          echo "::notice::Mend SCA: $(jq length <<<"$sca") finding(s)"
+
+          sast='[]'
+          if [ "$SAST" = true ]; then
+            # --report writes mend-sast.sarif once the tenant has the results.
+            mend_scan code --dir . --report --formats sarif --filename mend-sast \
+              --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
+            sast=$(jq '
+              [ .runs[]
+                | (.tool.driver.rules // []) as $rules
+                | .results[]
+                | .ruleId as $id
+                | ((if .ruleIndex != null then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
+                | .locations[0].physicalLocation as $at
+                | { id: ($rule.name // .ruleId),
+                    url: ($rule.helpUri // ""),
+                    severity: (.properties.severity // $rule.properties.severity // .level // "unknown"),
+                    scope: "Mend SAST",
+                    pkg: "\($at.artifactLocation.uri):\($at.region.startLine)",
+                    fixed: "" } ]
+              | unique_by(.id + "|" + .pkg)
+            ' mend-sast.sarif)
+            echo "::notice::Mend SAST: $(jq length <<<"$sast") finding(s)"
+          fi
+
+          jq -s add <(printf '%s' "$sca") <(printf '%s' "$sast") > findings.json
       # Skipped when the login was refused: there is no findings.json to upload,
       # and the missing artifact is what leaves the summary issue as it is
       # (#6654). The upload fails on a scan step that left no file any other way.
       - if: ${{ !cancelled() && steps.scan.outputs.login_refused != 'true' }}
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
         with:
-          name: findings-mend-sca
+          name: findings-mend
 
   trivy-images:
     name: image:resolve list-components, list-third-party
@@ -477,7 +508,7 @@ jobs:
 
   manage-security-issues:
     name: File security issues
-    needs: [go-vuln, cargo-audit, npm-audit, mend-sca, container-scan]
+    needs: [go-vuln, cargo-audit, npm-audit, mend, container-scan]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions:
@@ -516,7 +547,7 @@ jobs:
           fi
 
           # An artifact is what says a scanner ran: a job reports success while
-          # the scan behind it never happened, as mend-sca does while the login
+          # the scan behind it never happened, as mend does while the login
           # is refused (#6654), so the result alone cannot tell a clean scan from
           # a missing one. The artifact is the job's name, except container-scan's.
           missing=()
