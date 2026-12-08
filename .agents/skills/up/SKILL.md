@@ -107,7 +107,7 @@ jq 'group_by([.id, .pkg]) | map(.[0] + {scope: (map(.scope) | unique | join(", "
 
 One row per finding; `scope` lists every image or scanner it appears in.
 Trivy reports nothing for an HI image, base or runtime: run `mise run image:bump-bases -- --check` too, and treat each stale pin as a finding.
-Artifacts expired → run each ecosystem's "Find vulnerable" command, and the [Trivy command](#trivy-findings-in-images) on each image `.mise/tasks/image/resolve list-components` and `list-third-party` name.
+Artifact expired → dispatch a fresh scan (`gh workflow run cd.yml --ref main`), and read the `security-findings` artifact of that run once it finishes.
 
 In parallel, fetch the open Dependabot alerts:
 
