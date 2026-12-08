@@ -34,8 +34,9 @@ Whatever chain forwards it, the gateway pod's egress NetworkPolicy bounds where 
 
 ### How long a held request waits
 
-On a gateway of the agent's own, a [held request](slack-owner-requests.md#how-long-a-request-waits) that passes through as plain TCP waits for the whole hold.
-That gateway keeps the site's address and the CONNECT tunnel for the hold.
+On a gateway of the agent's own, a [held](slack-owner-requests.md#how-long-a-request-waits) plain-TCP request waits for the whole hold.
+That gateway keeps the CONNECT tunnel for the hold, and the site's address for one hold after its last connection.
+So a late answer fails for a site reached shortly before.
 Other chains keep the gateway's idle limit, so a held plain-HTTP, path-rule or MCP request can end first.
 An `envoyImage` older than Envoy 1.37 makes every gateway refuse its configuration.
 
@@ -130,8 +131,7 @@ A Secret not granted, or another owner's, never enters it.
 The gateway's files and credentials reach the pod as one volume, so a listener and the credential it names arrive together.
 Only a template change, such as a new image, restarts the owner gateway, paced across owners like runner rolls.
 
-An owner gateway keeps Envoy's default address cache, because Envoy fixes that cache at start.
-So a held request that passes through as plain TCP fails there when the owner answers late.
+An owner gateway keeps Envoy's default address cache, fixed at start, so a held plain-TCP request there fails when the owner answers late.
 
 ## Guarantees
 
