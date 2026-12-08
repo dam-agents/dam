@@ -191,10 +191,18 @@ Feature: An agent's sub-agents
       When Ben makes a sub-agent called "checker" under "builder"
       Then "checker" is a sub-agent of "builder"
 
-  # No Example: one would boot more than ten machines. The server's own
-  # tests hold the limit, also when many creates arrive together.
-  @todo
+  # The test install allows two sub-agents per agent (helm/values-e2e.yaml), so
+  # the Example starts three machines. The server's own tests hold the limit
+  # when many creates arrive together.
   Rule: An agent holds at most as many sub-agents as the install allows, ten unless the operator says otherwise
+
+    Example: builder cannot make a third sub-agent where the install allows two
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And "builder" has a sub-agent called "checker"
+      And "builder" makes a sub-agent called "linter" on the platform when it answers
+      When Ada sends "Make linter" to "builder"
+      Then the platform refuses "builder"
+      And Ada has no agent called "linter"
 
   # Waits for the owner's switches on an agent's key (#7425): until then an
   # agent's key holds everything its roles give.
