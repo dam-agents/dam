@@ -23,9 +23,7 @@ inputs:
     description: '"true" for the keycloak-theme mise task artifacts.'
     default: "false"
   rust-release:
-    description: >-
-      "true" for the Cargo registry and git downloads the vm-runner release
-      build reads.
+    description: '"true" for the vm-runner Rust release cache.'
     default: "false"
   vm-runner-deps:
     description: '"true" for the vm-runner native dependency cache.'
@@ -81,13 +79,8 @@ runs:
         if [ "$RUST_RELEASE_ENABLED" = "true" ]; then
           rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
           [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
-          # v2: the entry carries Cargo's registry and git downloads only. The
-          # compiled crates come from the release objects entry that build.yml's
-          # build-images and e2e restore, so the target this carried held 0.55 GB
-          # for a build that no longer reads it. A new key is what makes the
-          # smaller entry replace the old one: a hit would keep the old target.
-          echo "rust-release=rust-release-v2-${CACHE_OS}-${CACHE_ARCH}-${rust}-${RUST_RELEASE_HASH}" >> "$GITHUB_OUTPUT"
-          [ "$FALLBACK" != "true" ] || echo "rust-release-restore-keys=rust-release-v2-${CACHE_OS}-${CACHE_ARCH}-${rust}-" >> "$GITHUB_OUTPUT"
+          echo "rust-release=rust-release-${CACHE_OS}-${CACHE_ARCH}-${rust}-${RUST_RELEASE_HASH}" >> "$GITHUB_OUTPUT"
+          [ "$FALLBACK" != "true" ] || echo "rust-release-restore-keys=rust-release-${CACHE_OS}-${CACHE_ARCH}-${rust}-" >> "$GITHUB_OUTPUT"
         fi
     # Main is the sole writer of every entry below; PR jobs only restore.
     # jactionlint ignore=cache-poisoning
@@ -99,6 +92,7 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
+          packages/vm-runner/target
         key: ${{ steps.keys.outputs.rust-release }}
         restore-keys: ${{ steps.keys.outputs.rust-release-restore-keys }}
     # jactionlint ignore=cache-poisoning
@@ -183,6 +177,7 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
+          packages/vm-runner/target
         key: ${{ steps.keys.outputs.rust-release }}
     - if: inputs.mode == 'save' && inputs.vm-runner-deps == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -76,11 +76,6 @@ jobs:
     # cache of its own from its second push on, and the first push of a branch
     # falls back on main's; that first push is the one this budget has to fit.
     timeout-minutes: 30
-    # The cache-rotate step at the end deletes this family's superseded entry
-    # through the REST API. GitHub has no step-level permissions.
-    permissions:
-      contents: read
-      actions: write
     # The chart's Postgres, for the database suites `test` leaves out because
     # they need a real server. Trust auth, because the controller's login role
     # is created by those suites, with no password of its own.
@@ -266,17 +261,6 @@ jobs:
           pnpm: ${{ steps.build-caches.outputs.pnpm-hit != 'true' }}
           pnpm-verified: ${{ steps.build-caches.outputs.pnpm-verified-hit != 'true' }}
           maven: ${{ steps.build-caches.outputs.maven-hit != 'true' }}
-      # The debug objects family writes one entry per commit. This deletes the
-      # one this run restored, so the save in the action's post step replaces
-      # it: left both, the extra 1.37 GB would make GitHub evict by last
-      # access, and this run has just touched the entry it must keep. If that
-      # save then fails, main compiles once without objects; a job that failed
-      # before this step saves nothing, so its entry stays, and an exact hit (a
-      # re-run of the same commit) keeps it too.
-      - if: ${{ inputs.main-push && success() && steps.mbx.outputs.cache-save-eligible == 'true' && steps.mbx.outputs.cache-hit != 'true' }}
-        uses: ./.github/actions/cache-rotate # zizmor: ignore[self-repository]
-        with:
-          prefix: linux-x64-mbx-v1-
 
   # appversion and the merge-* jobs only tag images, and nothing on a PR reads
   # a tag: e2e pulls by digest, publishing runs on main and tags, and
@@ -354,15 +338,9 @@ jobs:
     if: ${{ needs.changes.outputs.images != '[]' }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
-    # The cache-rotate step at the end deletes the release objects entry it
-    # replaced through the REST API. GitHub has no step-level permissions.
-    permissions:
-      contents: read
-      actions: write
     # This job keeps the release build's own cache, so it wants Cargo's plain
     # `target/` and not mr boxington's managed one in its place (see the
-    # wrapper in `.mise/config.toml`). The amd64 build of a main push, a
-    # nightly run or a dispatch also compiles through mr boxington, below.
+    # wrapper in `.mise/config.toml`).
     env:
       MBX_DISABLE: "1"
     strategy:
@@ -372,9 +350,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Restore the vm-runner release Cargo registry and native dependency
-      # caches (exact keys only, no older fallback) and check-test's
-      # Go/pnpm/Maven caches before setup-mise.
+      # Restore the vm-runner release/native caches (exact keys only, no older
+      # fallback) and check-test's Go/pnpm/Maven caches before setup-mise.
       - id: build-caches
         uses: ./.github/actions/build-cache # zizmor: ignore[self-repository]
         with:
@@ -388,38 +365,10 @@ jobs:
         with:
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-password: ${{ secrets.QUAY_PASSWORD }}
-      # A main push's amd64 build compiles the vm-runner through mr boxington,
-      # which saves the crates it used or produced as objects: a later run then
-      # rebuilds only the crates a change touched. The target cannot do that,
-      # because Cargo fingerprints the workspace's own crates by mtime and a
-      # fresh checkout moves every one. A nightly run and a dispatch restore
-      # this entry without saving it. A tag keeps MBX_DISABLE=1 and, now that
-      # rust-release carries only Cargo's registry, compiles its crates cold:
-      # that costs one release build, and a release reads no cache it did not
-      # build.
-      # cache-generation rather than cache-key-suffix keeps the entry apart from
-      # check-test's debug one: a suffix does not change the generated restore
-      # prefix, so each job would restore the other's newest entry.
-      # A manual dispatch on a v* tag is fresh but not a release, and ci-merge
-      # still publishes its tags: every tag build keeps MBX_DISABLE=1.
-      - id: release-objects
-        if: ${{ (inputs.main-push || (inputs.fresh && !inputs.release)) && github.ref_type == 'branch' && matrix.arch == 'amd64' && contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
-        uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
-        with:
-          github-cache-mode: objects
-          cache-generation: release-v1
-          working-directory: packages/vm-runner
       - name: Build
         env:
           ARCH: ${{ matrix.arch }}
           IMAGES: ${{ join(fromJSON(needs.changes.outputs.images), ' ') }}
-          # The step above decides whether mbx owns this build. Target views
-          # stay off either way, so `target/` stays a directory in the
-          # workspace: the saves below test it for the built runner, and the
-          # oci task installs from it, where a managed target is a link into
-          # the store.
-          MBX_DISABLE: ${{ steps.release-objects.outcome == 'success' && '0' || '1' }}
-          MBX_TARGET_VIEWS: "0"
         run: |
           read -r -a images <<< "$IMAGES"
           .mise/tasks/image/ci-build "$ARCH" "${images[@]}"
@@ -439,18 +388,6 @@ jobs:
           path: ${{ runner.temp }}/digests
           retention-days: 1
           if-no-files-found: error
-      # The release objects family writes one entry per main push. This deletes
-      # the one this run restored, so the save in the action's post step
-      # replaces it: left both, the extra 1.3-1.4 GB would make GitHub evict by
-      # last access, and this run has just touched the entry it must keep. If
-      # that save then fails, the next main push compiles once without
-      # objects; a job that failed before this step saves nothing, so its
-      # entry stays, and an exact hit (a re-run of the same commit) keeps it
-      # too.
-      - if: ${{ inputs.main-push && success() && steps.release-objects.outputs.cache-save-eligible == 'true' && steps.release-objects.outputs.cache-hit != 'true' }}
-        uses: ./.github/actions/cache-rotate # zizmor: ignore[self-repository]
-        with:
-          prefix: linux-x64-mbx-release-v1-
 
   merge-images:
     name: merge multi-arch manifests
