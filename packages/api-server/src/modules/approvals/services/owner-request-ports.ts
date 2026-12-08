@@ -11,6 +11,7 @@ import {
   type OwnerRoute,
   type PromotionRule,
   type RefusedIn,
+  type SensitiveDataKind,
   type SessionCategory,
 } from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
@@ -50,7 +51,11 @@ export interface OwnerRequestViewData {
     path: string;
     query: string | null;
   } | null;
-  search: { query: string | null; followUps: number } | null;
+  search: {
+    query: string | null;
+    followUps: number;
+    flagged: SensitiveDataKind[] | null;
+  } | null;
   from: { kind: "environment"; name: string } | { kind: "sub-agent" } | null;
   refusedIn: RefusedIn | null;
   timesToday: number;
@@ -311,6 +316,7 @@ export function createOwnerRequestPorts(deps: {
                 followUps: row.payload.platform
                   ? 0
                   : WEB_SEARCH_FOLLOW_UP_QUERIES,
+                flagged: row.payload.flagged?.kinds ?? null,
               }
             : null,
         from: fromOf(row),
