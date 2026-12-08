@@ -75,6 +75,8 @@ describe("the Replay Log store shared by every lease", () => {
       onMessage: () => {},
       onClose: () => {},
     };
+    transcript.cacheMetadata("s", { sessionId: "s" });
+    transcript.cacheMetadata("p", { sessionId: "p" });
     transcript.append("s", tool("s", "before"));
     transcript.append("p", tool("p", "pi"));
     await files.flush("s");
@@ -90,6 +92,8 @@ describe("the Replay Log store shared by every lease", () => {
   // TEST_SCENARIO: another session leaves memory, as an evicted one does; the session still held keeps writing its own file.
   it("keeps the file writing when another session leaves memory", async () => {
     const transcript = agentTranscript();
+    transcript.cacheMetadata("s", { sessionId: "s" });
+    transcript.cacheMetadata("p", { sessionId: "p" });
     transcript.append("s", tool("s", "before"));
     transcript.append("p", tool("p", "other"));
     await files.flush("s");
@@ -112,6 +116,7 @@ describe("the Replay Log store shared by every lease", () => {
         transcript.fillSource(sessionId, source, positions, older, epoch);
       },
     });
+    transcript.cacheMetadata("s", { sessionId: "s" });
     transcript.append("s", tool("s", "first"));
     transcript.forget("s");
     await files.flush("s");

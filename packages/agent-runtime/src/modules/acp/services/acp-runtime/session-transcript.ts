@@ -114,6 +114,8 @@ export interface SessionTranscriptDeps {
   idleMs?: number;
   now?: () => number;
   pinned?: (sessionId: string) => boolean;
+  onChange?: (sessionId: string, holds: boolean) => void;
+  log?: (msg: string) => void;
 }
 
 export const DEFAULT_TRANSCRIPT_BUDGET_BYTES = 128 * 1024 * 1024;
@@ -344,7 +346,17 @@ export function createSessionTranscript(
     sessionLogs.delete(sessionId);
     pendingSources.delete(sessionId);
     for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+    if (log?.metadata.cached) deps.onChange?.(sessionId, false);
     return log !== undefined;
+  }
+
+  function loggable(sessionId: string): boolean {
+    if (sessionLogs.has(sessionId) || pendingSources.has(sessionId))
+      return true;
+    deps.log?.(
+      `dropped a line for ${sessionId}: no load brought the session into memory`,
+    );
+    return false;
   }
 
   function forget(sessionId: string): void {
@@ -497,6 +509,7 @@ export function createSessionTranscript(
 
   return {
     append(sessionId, line, turnId) {
+      if (!loggable(sessionId)) return;
       fanOut(
         sessionId,
         withPlatformMeta(line, {
@@ -508,6 +521,7 @@ export function createSessionTranscript(
     },
 
     appendEcho(sessionId, line, originator) {
+      if (!loggable(sessionId)) return;
       fanOut(
         sessionId,
         withPlatformMeta(line, { at: new Date().toISOString() }),
@@ -643,7 +657,9 @@ export function createSessionTranscript(
       const synthetic = opts?.synthetic ?? false;
       const replaceable = !log.metadata.cached || log.metadata.synthetic;
       if (replaceable && !(log.metadata.cached && synthetic)) {
+        const first = !log.metadata.cached;
         log.metadata = { cached: true, value: result, synthetic };
+        if (first) deps.onChange?.(sessionId, true);
       }
     },
 
@@ -691,6 +707,9 @@ export function createSessionTranscript(
 
     clear() {
       const sessions = [...sessionLogs.keys()];
+      for (const sessionId of sessions)
+        if (sessionLogs.get(sessionId)?.metadata.cached)
+          deps.onChange?.(sessionId, false);
       sessionLogs.clear();
       heldBytes = 0;
       pendingSources.clear();

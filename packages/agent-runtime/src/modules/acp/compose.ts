@@ -52,6 +52,7 @@ import {
   type ReportableTurn,
 } from "./services/acp-runtime/acp-runtime.js";
 import { createSessionTranscript } from "./services/acp-runtime/session-transcript.js";
+import { createSessionController } from "./services/session-controller.js";
 import {
   modeSettingOf,
   sessionSettingFrames,
@@ -410,6 +411,14 @@ export function composeAcp(opts: ComposeAcpOptions): {
     engagedChannelsFor: (sessionId) => runtime.engagedChannelsFor(sessionId),
     pinned: (sessionId) => runtime.holdsSession(sessionId),
     files: replayLogs,
+    onChange: (sessionId, holds) =>
+      controller.transcriptChanged(sessionId, holds),
+    log: opts.log,
+  });
+  const controller = createSessionController({
+    holds: (sessionId) => transcript.metadataOf(sessionId).cached,
+    deleted: (sessionId) => sessionMetadata.isTombstoned(sessionId),
+    log: opts.log,
   });
   setInterval(() => transcript.evictIdle(), IDLE_SWEEP_MS).unref();
   const servedSteers = createServedSteers();
@@ -518,6 +527,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
         runResults,
         replayLogs,
         transcript,
+        controller,
         unattended: (sessionId) => {
           const meta = sessionMetadata.get(sessionId)?.meta;
           return (

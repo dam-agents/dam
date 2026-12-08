@@ -89,6 +89,7 @@ describe("Replay Log cursors", () => {
   });
 
   async function tailCursor(): Promise<string> {
+    transcript.cacheMetadata(SID, { sessionId: SID });
     for (const line of LINES) transcript.append(SID, line);
     await files.flush(SID);
     const clip = transcript.catchUp(channel(), SID, { tail: true });

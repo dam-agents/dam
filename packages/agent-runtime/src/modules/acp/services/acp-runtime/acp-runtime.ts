@@ -138,6 +138,10 @@ import {
   createSessionTranscript,
   type SessionTranscript,
 } from "./session-transcript.js";
+import {
+  createSessionController,
+  type SessionController,
+} from "../session-controller.js";
 import { MAX_RESUME_ATTEMPTS } from "../interrupted-turn-recovery.js";
 import { platformOf, withPlatform } from "../../domain/platform-meta.js";
 import { verdictOf, withoutAnsweredBy } from "../../domain/attribution.js";
@@ -231,6 +235,7 @@ export interface AcpRuntimeDeps {
   logBytesCap?: number;
   replayTailEvents?: number;
   transcript?: SessionTranscript;
+  controller?: SessionController;
   unattended?: (sessionId: string) => boolean;
   harnessLoadTimeoutMs?: number;
   historyProvider?: HistoryProvider;
@@ -708,6 +713,17 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
       engagedChannelsFor,
       ...(deps.replayLogs && { files: deps.replayLogs }),
+      onChange: (sessionId, holds) =>
+        controller.transcriptChanged(sessionId, holds),
+      ...(deps.log && { log: deps.log }),
+    });
+  const controller =
+    deps.controller ??
+    createSessionController({
+      holds: (sessionId) => transcript.metadataOf(sessionId).cached,
+      deleted: (sessionId) =>
+        deps.sessionMetadata?.isTombstoned(sessionId) === true,
+      ...(deps.log && { log: deps.log }),
     });
 
   const pendingRequests = createPendingAgentRequests({
@@ -823,6 +839,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     onLoadOrphaned(sessionId, outboundId) {
       orphanLoad(sessionId, outboundId);
     },
+    onFillStarted: (sessionId) => controller.fillStarted(sessionId),
+    onFillEnded: (sessionId, filled) => controller.fillEnded(sessionId, filled),
     mcpServersFor,
   });
 
@@ -977,7 +995,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     runTextBuffers.set(sessionId, buffer);
   }
   const supersededEchoes = new Map<string, Set<string>>();
-  const rewritingSessions = new Set<string>();
   const cuttingSessions = new Set<string>();
 
   function supersedeEcho(sessionId: string, id: string): void {
@@ -1173,7 +1190,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   }
 
   function syncSettings(sessionId: string, first = false): void {
-    if (harnessCold(sessionId)) return;
+    if (harnessCold(sessionId) || !transcript.metadataOf(sessionId).cached)
+      return;
     const applied = appliedSettings.get(sessionId) ?? new Map<string, string>();
     appliedSettings.set(sessionId, applied);
     const block: PromptSubmission[] = [];
@@ -1761,7 +1779,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         code: REWRITE_REFUSED_CODE,
       };
     if (
-      rewritingSessions.has(sessionId) ||
+      controller.isRewriting(sessionId) ||
       promptScheduler.hasWork(sessionId) ||
       pendingRequests.hasFor(sessionId) ||
       bootstrap.has(sessionId)
@@ -1805,14 +1823,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       fail(refusal.message, refusal.code);
       return;
     }
-    rewritingSessions.add(oldId);
+    controller.rewriteStarted(oldId);
     const failRewrite = (message: string, code?: string): void => {
-      rewritingSessions.delete(oldId);
+      controller.rewriteEnded(oldId);
       fail(message, code);
     };
     void rewriteCutFor(oldId, params).then(({ cut, history }) => {
       if (cut.kind === "absent") {
-        rewritingSessions.delete(oldId);
+        controller.rewriteEnded(oldId);
         sendToChannel(
           channel,
           JSON.stringify({ jsonrpc: "2.0", id, result: { sessionId: oldId } }),
@@ -1960,7 +1978,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               fail("the rewritten session could not be loaded");
               return;
             }
-            rewritingSessions.delete(oldId);
+            controller.rewriteEnded(oldId);
             const meta = {
               ...(deps.sessionMetadata?.get(oldId)?.meta ?? {}),
               ref,
@@ -2014,7 +2032,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   ): void {
     const sid = params.sessionId;
     const failRewrite = (message: string, code?: string): void => {
-      rewritingSessions.delete(sid);
+      controller.rewriteEnded(sid);
       fail(message, code);
     };
     const viewers = [...engagedViewersOf(sid)];
@@ -2025,7 +2043,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           failRewrite(error ?? "the rewound session could not be loaded");
           return;
         }
-        rewritingSessions.delete(sid);
+        controller.rewriteEnded(sid);
         if (params.title !== undefined) {
           const meta = deps.sessionMetadata?.get(sid)?.meta ?? {};
           deps.sessionMetadata?.set(sid, {
@@ -2479,11 +2497,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             mapping.attachSessionId,
             (frame as { error?: unknown }).error === undefined,
           );
-          if (mapping.rehydrate) {
-            finishHarnessRehydrate(mapping.attachSessionId, frame);
-          } else if (mapping.method === "session/load") {
-            bootstrap.onLoadResponse(mapping.attachSessionId, frame);
-          }
           if (
             (mapping.method === "session/load" ||
               mapping.method === "session/resume") &&
@@ -2498,6 +2511,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           ) {
             appliedSettings.delete(mapping.attachSessionId);
             syncSettings(mapping.attachSessionId);
+          }
+          if (mapping.rehydrate) {
+            finishHarnessRehydrate(mapping.attachSessionId, frame);
+          } else if (mapping.method === "session/load") {
+            bootstrap.onLoadResponse(mapping.attachSessionId, frame);
           }
         }
 
@@ -2699,6 +2717,40 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }
   }
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a prompt for a Session that is not Ready
+   * waits in the Session Controller and is handled again once the Session is
+   * Ready, so it always follows the history it was sent after. A prompt for a
+   * Session not in memory, closed and evicted or never opened here, starts its
+   * load: it never reaches the harness before the transcript holds the
+   * history, so the Replay Log never starts over with only the new turn. A
+   * load that fails refuses the prompt.
+   */
+  function holdPromptUntilReady(
+    channel: ClientChannel,
+    id: JsonRpcId,
+    sessionId: string,
+    data: string,
+  ): void {
+    engage(channel, sessionId);
+    controller.whenReady(sessionId, () => handleClientMessage(channel, data));
+    if (controller.stateOf(sessionId) !== "unknown") return;
+    bootstrap.fill(sessionId, (loaded) => {
+      if (loaded) return;
+      sendToChannel(
+        channel,
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32000,
+            message: "the session could not be loaded; try again shortly",
+          },
+        }),
+      );
+    });
+  }
+
   function handleClientMessage(channel: ClientChannel, data: string): void {
     const frame = parseFrame(data);
     if (!frame) {
@@ -2763,6 +2815,29 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         }
         answerQueueEdit(channel, frame.id, removed !== null);
         return;
+      }
+
+      if (
+        (method === "session/prompt" || method === STEER_METHOD) &&
+        paramsSid &&
+        !orphanedHarnessLoads.has(paramsSid)
+      ) {
+        const effects = controller.meet(paramsSid, "prompt");
+        if (effects.includes("refuse")) {
+          sendToChannel(
+            channel,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: frame.id,
+              error: { code: -32000, message: "the session was deleted" },
+            }),
+          );
+          return;
+        }
+        if (effects.includes("holdUntilReady")) {
+          holdPromptUntilReady(channel, frame.id, paramsSid, data);
+          return;
+        }
       }
 
       if (method === STEER_METHOD) {

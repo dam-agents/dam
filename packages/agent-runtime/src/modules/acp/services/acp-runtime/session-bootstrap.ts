@@ -113,6 +113,8 @@ export interface SessionBootstrapDeps {
   turnSenderOf(sessionId: string): Sender | undefined;
   continuedFromOf(sessionId: string): PlatformContinuedFrom | null;
   onLoadOrphaned(sessionId: string, outboundId: number): void;
+  onFillStarted?(sessionId: string): void;
+  onFillEnded?(sessionId: string, filled: boolean): void;
   mcpServersFor(sessionId: string): unknown[];
 }
 
@@ -366,6 +368,7 @@ export function createSessionBootstrap(
       source: deps.transcript.servedFromFile(sessionId) ? "file" : "provider",
       readMs: Date.now() - boot.startedAt,
     };
+    deps.onFillEnded?.(sessionId, true);
     for (const done of boot.fills) done(true);
     onceWritten(written, () => {
       for (const waiter of boot.waiters) {
@@ -388,6 +391,7 @@ export function createSessionBootstrap(
     if (bootstrapBySession.get(sessionId) !== state) return;
     bootstrapBySession.delete(sessionId);
     deps.log(`cold fill of ${sessionId} timed out`);
+    deps.onFillEnded?.(sessionId, false);
     for (const done of state.fills) done(false);
     for (const waiter of state.waiters) {
       if (!waiter.channel.isOpen()) continue;
@@ -435,6 +439,7 @@ export function createSessionBootstrap(
       ),
     };
     bootstrapBySession.set(sessionId, state);
+    deps.onFillStarted?.(sessionId);
     const provider = deps.historyProvider;
     if (!provider) {
       startHarnessLoad(sessionId, state);
@@ -666,6 +671,7 @@ export function createSessionBootstrap(
       bootstrapBySession.delete(sessionId);
       const loadFailed = !deps.transcript.metadataOf(sessionId).cached;
       const failure = loadFailed ? withUnstoredData(sessionId, frame) : frame;
+      deps.onFillEnded?.(sessionId, !loadFailed);
       for (const done of boot.fills) done(!loadFailed);
       if (loadFailed) {
         for (const waiter of boot.waiters) {
@@ -716,8 +722,9 @@ export function createSessionBootstrap(
     },
 
     clear() {
-      for (const state of bootstrapBySession.values()) {
+      for (const [sessionId, state] of bootstrapBySession) {
         clearTimeout(state.deadline);
+        deps.onFillEnded?.(sessionId, false);
         for (const done of state.fills) done(false);
       }
       bootstrapBySession.clear();

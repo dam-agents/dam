@@ -38,8 +38,8 @@ function transcriptOf(
     pinned: (sessionId) => pinned.has(sessionId),
   });
   const fill = (sessionId: string) => {
-    transcript.append(sessionId, line(sessionId, 400));
     transcript.cacheMetadata(sessionId, { sessionId });
+    transcript.append(sessionId, line(sessionId, 400));
   };
   const held = (sessionId: string) => transcript.metadataOf(sessionId).cached;
   return { transcript, fill, held };
@@ -71,7 +71,8 @@ describe("the Session Transcript's memory budget", () => {
   it("keeps a held Session and one still loading", () => {
     const { transcript, fill, held } = transcriptOf(2000, new Set(["a"]));
     fill("a");
-    transcript.append("loading", line("loading", 400));
+    transcript.fillSource("loading", "whole");
+    transcript.appendReplay("loading", line("loading", 400));
     fill("c");
     fill("d");
 

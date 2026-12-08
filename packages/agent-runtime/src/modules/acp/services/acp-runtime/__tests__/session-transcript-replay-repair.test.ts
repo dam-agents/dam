@@ -20,7 +20,8 @@ import {
  * the file missed, and write it to the file, without a whole read: it asks
  * the harness's reader only for what is newer than the file's last write. A
  * line that arrives while a session is being reopened is written to the file
- * once, and a line for a session with no log never starts its file over.
+ * once, and a line for a session no load brought into memory is dropped:
+ * it never starts its file over, and the next reopen repairs it.
  */
 
 const SID = "s";
@@ -90,6 +91,7 @@ describe("a Replay Log behind its harness", () => {
       );
 
   async function written(ids: string[]) {
+    transcript.cacheMetadata(SID, { sessionId: SID });
     for (const id of ids) transcript.append(SID, tool(id));
     await files.flush(SID, { sync: true });
     transcript.forget(SID);
@@ -144,7 +146,7 @@ describe("a Replay Log behind its harness", () => {
     expect(onDisk()).toEqual(["a", "b", "live", "later"]);
   });
 
-  // TEST_SCENARIO: a line arrives for a session with no log, and the session is then opened from its file without being closed in between; the open takes the place of that log, so the file is repaired and written again.
+  // TEST_SCENARIO: a line arrives for a session no load brought into memory and is dropped; the session is then opened from its file, the repair brings the line back from the harness's history, and later lines are written after it.
   it("reopens from the file after a line with no log", async () => {
     await written(["a", "b"]);
 
@@ -157,7 +159,7 @@ describe("a Replay Log behind its harness", () => {
     expect(onDisk()).toEqual(["a", "b", "stray", "later"]);
   });
 
-  // TEST_SCENARIO: a session was closed while its harness still sent, so a line arrives for a session with no log; the file keeps its lines, and the next reopen serves them and repairs the rest.
+  // TEST_SCENARIO: a session left memory while its harness still sent, so a line arrives for a session with no log and is dropped; the file keeps its lines, and the next reopen serves them and repairs the rest.
   it("never starts a file over for a line with no log", async () => {
     await written(["a", "b"]);
 

@@ -219,7 +219,7 @@ function createLeaseWorld(opts: {
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         spawnAgent: () => {
           scoped.harnessSpawned();
-          const { harness, process } = createHarness();
+          const { harness, process } = createHarness({ answersLoads: true });
           const spawnedAs = key(scoped.pair());
           const list = harnesses.get(spawnedAs) ?? [];
           list.push(harness);
