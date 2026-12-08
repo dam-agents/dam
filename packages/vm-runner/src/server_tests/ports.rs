@@ -74,32 +74,23 @@ async fn a_port_that_cannot_be_bound_at_adoption_is_published_once_it_can() {
         }
         retrying_listen()(port)
     });
-    let next = Harness {
-        dir: h.dir.clone(),
-        fake: h.fake.clone(),
-        server: Server::start(
-            Config {
-                state_dir: h.dir.join("machines"),
-                image_dir: h.dir.join("images"),
-                images: None,
-                image_budget: 1 << 40,
-                init: None,
-                runc: None,
-                ports: h.base..=h.base + 1,
-                memory_mib: 1 << 20,
-                reserve_mib: 0,
-                headroom_mib: 0,
-                boot_mib: 0,
-                listen: Some(listen),
-                runtime: None,
-                cgroup_dir: None,
-                measure_storage: Arc::new(|| None),
-            },
-            h.fake.clone(),
-        )
-        .unwrap(),
-        base: h.base,
-    };
+    let next = h.starting(Config {
+        state_dir: h.dir.join("machines"),
+        image_dir: h.dir.join("images"),
+        images: None,
+        image_budget: 1 << 40,
+        init: None,
+        runc: None,
+        ports: h.base..=h.base + 1,
+        memory_mib: 1 << 20,
+        reserve_mib: 0,
+        headroom_mib: 0,
+        boot_mib: 0,
+        listen: Some(listen),
+        runtime: None,
+        cgroup_dir: None,
+        measure_storage: Arc::new(|| None),
+    });
     next.until("m1", "ready", |s| s.ready).await;
     assert!(
         !next.server.forwarder.is_published("m1"),
@@ -228,32 +219,23 @@ async fn a_same_image_restart_does_not_stop_a_running_vm_when_its_port_cannot_be
             "the port is still held",
         ))
     });
-    let next = Harness {
-        dir: h.dir.clone(),
-        fake: h.fake.clone(),
-        server: Server::start(
-            Config {
-                state_dir: h.dir.join("machines"),
-                image_dir: h.dir.join("images"),
-                images: Some(node_cache_in(&h.dir, 1 << 40)),
-                image_budget: 1 << 40,
-                init: Some(h.dir.join("platform-init")),
-                runc: None,
-                ports: h.base..=h.base + 1,
-                memory_mib: 1 << 20,
-                reserve_mib: 0,
-                headroom_mib: 0,
-                boot_mib: 0,
-                listen: Some(listen),
-                runtime: None,
-                cgroup_dir: None,
-                measure_storage: Arc::new(|| None),
-            },
-            h.fake.clone(),
-        )
-        .unwrap(),
-        base: h.base,
-    };
+    let next = h.starting(Config {
+        state_dir: h.dir.join("machines"),
+        image_dir: h.dir.join("images"),
+        images: Some(node_cache_in(&h.dir, 1 << 40)),
+        image_budget: 1 << 40,
+        init: Some(h.dir.join("platform-init")),
+        runc: None,
+        ports: h.base..=h.base + 1,
+        memory_mib: 1 << 20,
+        reserve_mib: 0,
+        headroom_mib: 0,
+        boot_mib: 0,
+        listen: Some(listen),
+        runtime: None,
+        cgroup_dir: None,
+        measure_storage: Arc::new(|| None),
+    });
 
     let mut revised = spec(true);
     revised.revision = "r2".into();

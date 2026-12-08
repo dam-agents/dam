@@ -371,12 +371,13 @@ pub(super) fn node_cache_in(dir: &Path, budget: i64) -> Arc<dyn Images> {
 // UNIT_BOUNDARY_DESCRIPTION: how long a test waits for the work it watches before it calls that work stuck: one resolve of the image, the boot, the health dial after it and a second action all fit inside it. That work is real — a resolve runs the fake crane four times, and every run spawns processes and unpacks a tree — and its cost belongs to the host, not the runner: on this suite a create resolves in about 0.4 s with 4 test threads, and in 3 s, with a tail past 10 s, with 64. Only a failing test reaches the deadline.
 pub(super) const ACTION_DEADLINE: Duration = Duration::from_secs(30);
 
-// UNIT_BOUNDARY_DESCRIPTION: one server on a fake runtime, in a directory of its own. The name is short for the same reason as testdir's: the node cache's socket sits in it.
+// UNIT_BOUNDARY_DESCRIPTION: one server on a fake runtime, in a directory of its own, removed when the test ends. The name is short for the same reason as testdir's: the node cache's socket sits in it.
 pub(super) struct Harness {
     pub(super) dir: PathBuf,
     pub(super) fake: Arc<Fake>,
     pub(super) server: Arc<Server>,
     pub(super) base: u16,
+    _dir: Arc<crate::testdir::TempDir>,
 }
 
 impl Harness {
@@ -392,9 +393,8 @@ impl Harness {
     }
 
     pub(super) fn with(name: &str, tune: impl FnOnce(&mut Config)) -> Self {
-        let dir = std::env::temp_dir().join(format!("vmr-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = Arc::new(crate::testdir::TempDir::new(name));
+        let dir = owned.path().to_path_buf();
         crate::testdir::exec_script(&dir.join("crane"), FAKE_CRANE);
         let init = dir.join("platform-init");
         fs::write(&init, "#!/bin/sh\nexec \"$@\"\n").unwrap();
@@ -432,6 +432,18 @@ impl Harness {
             fake,
             server,
             base,
+            _dir: owned,
+        }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: a second runner started on this harness's directories, fake runtime and ports, as the loader starts the next release while the machines stay.
+    pub(super) fn starting(&self, config: Config) -> Harness {
+        Harness {
+            dir: self.dir.clone(),
+            fake: self.fake.clone(),
+            server: Server::start(config, self.fake.clone()).unwrap(),
+            base: self.base,
+            _dir: self._dir.clone(),
         }
     }
 
@@ -457,12 +469,7 @@ impl Harness {
         };
         tune(&mut config);
         in_process_cache(&mut config, &self.dir);
-        Harness {
-            dir: self.dir.clone(),
-            fake: self.fake.clone(),
-            server: Server::start(config, self.fake.clone()).unwrap(),
-            base: self.base,
-        }
+        self.starting(config)
     }
     // UNIT_BOUNDARY_DESCRIPTION: the cache entry a machine boots from, by the digest it recorded.
     pub(super) fn entry(&self, id: &str) -> PathBuf {

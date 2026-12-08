@@ -529,40 +529,6 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
-    // UNIT_BOUNDARY_DESCRIPTION: a runtime that has no machines and accepts every call, for tests about the HTTP surface rather than about machines.
-    struct Idle;
-
-    impl Runtime for Idle {
-        fn state(&self, _: &str) -> anyhow::Result<State> {
-            Ok(State::Absent)
-        }
-        fn create(&self, _: &str, _: &Machine<'_>) -> anyhow::Result<()> {
-            Ok(())
-        }
-        fn update(&self, _: &str, _: &Update<'_>) -> anyhow::Result<()> {
-            Ok(())
-        }
-        fn start(
-            &self,
-            _: &str,
-            _: i32,
-            _: i32,
-            _: Option<&str>,
-            _: Option<&std::path::Path>,
-        ) -> anyhow::Result<()> {
-            Ok(())
-        }
-        fn stop(&self, _: &str) -> anyhow::Result<()> {
-            Ok(())
-        }
-        fn delete(&self, _: &str) -> anyhow::Result<()> {
-            Ok(())
-        }
-        fn image_tree(&self, _: &str) -> anyhow::Result<Option<ImageTree>> {
-            Ok(None)
-        }
-    }
-
     // UNIT_BOUNDARY_DESCRIPTION: a runtime that reports every machine in one state the test sets, for tests about what may be done to a machine in a given state.
     struct Parked(std::sync::Mutex<State>);
 
@@ -627,7 +593,7 @@ mod tests {
     }
 
     fn api(name: &str) -> Api {
-        api_on(name, Arc::new(Idle))
+        api_on(name, Arc::new(Parked(State::Absent.into())))
     }
 
     fn api_on(name: &str, runtime: Arc<dyn Runtime>) -> Api {

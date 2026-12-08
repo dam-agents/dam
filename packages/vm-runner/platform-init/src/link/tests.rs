@@ -8,28 +8,6 @@ use tokio::io::AsyncWriteExt;
 
 use super::*;
 
-struct Home(PathBuf);
-
-impl Home {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("platform-link-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 struct AnyHost;
 
 impl client::Handler for AnyHost {
@@ -138,7 +116,7 @@ fn a_session_gets_the_image_tools_gateway_and_ca_and_nothing_else() {
 // TEST_SCENARIO: the dialer's command runs in the agent's home with the session's environment, and what it writes comes back split as it wrote it, with its exit status after all of its output, which is how `ssh env-x cmd` and a script reading its output tell success from failure.
 #[tokio::test]
 async fn a_command_runs_in_the_home_and_reports_its_output_and_status() {
-    let home = Home::new("command");
+    let home = tempfile::tempdir().unwrap();
     let dialer = key();
     let (handle, admitted) = dial(home.path(), &dialer, &dialer).await;
     assert!(admitted, "the key sent on the first line is accepted");
@@ -158,7 +136,7 @@ async fn a_command_runs_in_the_home_and_reports_its_output_and_status() {
 // TEST_SCENARIO: the data the dialer sends is the command's stdin up to its EOF, which is how `docker save IMAGE | ssh env-x k3s ctr images import -` streams an image in.
 #[tokio::test]
 async fn the_channel_data_is_the_commands_stdin() {
-    let home = Home::new("stdin");
+    let home = tempfile::tempdir().unwrap();
     let dialer = key();
     let (handle, _) = dial(home.path(), &dialer, &dialer).await;
     let mut channel = handle.channel_open_session().await.unwrap();
@@ -181,7 +159,7 @@ async fn the_channel_data_is_the_commands_stdin() {
 // TEST_SCENARIO: a key other than the one on the first line is refused, so the connection the runner admitted is the only way in and no key a guest kept from an earlier connection opens it.
 #[tokio::test]
 async fn only_the_key_on_the_first_line_is_accepted() {
-    let home = Home::new("other-key");
+    let home = tempfile::tempdir().unwrap();
     let (_handle, admitted) = dial(home.path(), &key(), &key()).await;
     assert!(!admitted);
 }
@@ -189,7 +167,7 @@ async fn only_the_key_on_the_first_line_is_accepted() {
 // TEST_SCENARIO: a connection whose first line is not a public key is closed before any SSH is spoken, as the image's accept script closed it.
 #[tokio::test]
 async fn a_first_line_that_is_no_key_ends_the_connection() {
-    let home = Home::new("no-key");
+    let home = tempfile::tempdir().unwrap();
     let (mut ours, theirs) = tokio::io::duplex(1 << 12);
     let served = tokio::spawn(serve(theirs, login(home.path())));
     ours.write_all(b"SSH-2.0-OpenSSH_9.9\r\n").await.unwrap();
@@ -200,7 +178,7 @@ async fn a_first_line_that_is_no_key_ends_the_connection() {
 // TEST_SCENARIO: a command asked for with a terminal gets one as its stdin, so an interactive `ssh -t env-x` behaves like a local shell.
 #[tokio::test]
 async fn a_command_with_a_terminal_runs_on_one() {
-    let home = Home::new("terminal");
+    let home = tempfile::tempdir().unwrap();
     let dialer = key();
     let (handle, _) = dial(home.path(), &dialer, &dialer).await;
     let ran = run(&handle, "test -t 0 && echo terminal", true).await;
@@ -211,7 +189,7 @@ async fn a_command_with_a_terminal_runs_on_one() {
 // TEST_SCENARIO: sftp writes and reads files under the agent's home by a relative path, which is what `scp file env-x:` and `scp env-x:file .` do since OpenSSH 9.0, with no sftp-server in the image.
 #[tokio::test]
 async fn sftp_copies_files_in_and_out_of_the_home() {
-    let home = Home::new("sftp");
+    let home = tempfile::tempdir().unwrap();
     let dialer = key();
     let (handle, _) = dial(home.path(), &dialer, &dialer).await;
     let channel = handle.channel_open_session().await.unwrap();
@@ -241,7 +219,7 @@ async fn sftp_copies_files_in_and_out_of_the_home() {
 // TEST_SCENARIO: an sftp channel that the dialer ends reports exit status 0 before it closes, as sshd does: scp counts a channel that closes with no status as a failed copy, and exits 1 after copying every file.
 #[tokio::test]
 async fn an_ended_sftp_channel_reports_success() {
-    let home = Home::new("sftp-status");
+    let home = tempfile::tempdir().unwrap();
     let dialer = key();
     let (handle, _) = dial(home.path(), &dialer, &dialer).await;
     let mut channel = handle.channel_open_session().await.unwrap();
