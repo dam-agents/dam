@@ -31,6 +31,8 @@ A new chat's empty composer has focus and shows example prompts, one at a time, 
 Tab puts the one showing into the composer.
 The examples are the same for every Agent.
 
+A chat whose channel dropped reconnects at once when its tab comes back to the front, rather than waiting out a backoff that a background tab slows.
+
 The composer's **+ menu** is the other way to change an Agent from its chat.
 Beside attaching a file, it lists the Agent's skills, schedules and Connections, and opens each one's usual create dialog.
 For skills and schedules it also offers to describe one in words.
