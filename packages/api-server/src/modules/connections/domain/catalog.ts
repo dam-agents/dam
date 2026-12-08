@@ -641,6 +641,12 @@ const SLACK_READ_TOOLS = [
   "slack_get_reactions",
 ];
 
+/* UNIT_BOUNDARY_DESCRIPTION: the tools a Slack channel limit covers, each mapped to the argument that names the channel it reads. Those tool names and arguments are unverified until a real `tools/list` capture, so this constant is the only place they live. */
+const SLACK_CHANNEL_READS = {
+  slack_read_channel: "channel_id",
+  slack_read_thread: "channel_id",
+};
+
 function slack(creds?: OAuthClientCredentials): OAuthConnectionTemplate {
   return {
     id: "slack",
@@ -649,7 +655,10 @@ function slack(creds?: OAuthClientCredentials): OAuthConnectionTemplate {
     isCustom: false,
     description:
       "Search and read Slack as you, backed by Slack's MCP server. Read only unless you let it post as you.",
-    toolAccess: { readTools: SLACK_READ_TOOLS },
+    toolAccess: {
+      readTools: SLACK_READ_TOOLS,
+      channelReads: SLACK_CHANNEL_READS,
+    },
     defaultToolMode: "read-only",
     iconSlug: "slack",
     authKind: "oauth",

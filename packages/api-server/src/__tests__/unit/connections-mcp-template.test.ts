@@ -115,8 +115,11 @@ describe("MCP URL credential rejection and redaction", () => {
       const rows = new Map<string, Connection>();
       const secrets = new Map<string, Record<string, string>>();
       const svc = createConnectionsService({
+        signedIn: true,
+        launchParentOf: async () => null,
         parentOf: noConnectionsParent,
         mcpToolLister: fakeMcpToolLister(),
+        slackChannelLister: unused(),
         harnesses: { default: "claude-code", harnesses: [] },
         ownerId: "owner",
         templates: createConnectionTemplateRegistry(buildCatalog()),
@@ -274,8 +277,11 @@ describe("MCP URL credential rejection and redaction", () => {
     const rows = new Map<string, Connection>();
     const secrets = new Map<string, Record<string, string>>();
     const svc = createConnectionsService({
+      signedIn: true,
+      launchParentOf: async () => null,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
+      slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
       templates: createConnectionTemplateRegistry(buildCatalog()),

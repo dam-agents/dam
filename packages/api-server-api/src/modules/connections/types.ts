@@ -372,6 +372,8 @@ export const agentConnections = z.object({
       grantedAt: z.string(),
       preferred: z.boolean(),
       toolAccess: grantToolAccess.optional(),
+      /* UNIT_BOUNDARY_DESCRIPTION: the Slack channel ids the owner let this Agent read through the grant. Absent when the grant has no channel limit, which lets the grant's tool access decide alone. */
+      channels: z.array(z.string()).optional(),
       scope: grantScope.optional(),
       /* UNIT_BOUNDARY_DESCRIPTION: GitHub refused to renew the token this grant names for its scope, so the Agent's access through it has run out or soon will; the owner changes the scope or repairs the account. Absent while the token renews. */
       tokenRefused: z.literal(true).optional(),
@@ -426,6 +428,18 @@ export interface ProviderBalance {
   used: number;
   limit: number | null;
   resetsAt: string | null;
+}
+
+export interface SlackChannelChoice {
+  id: string;
+  name: string;
+  isPrivate: boolean;
+  memberCount?: number;
+}
+
+export interface SlackChannelChoices {
+  channels: SlackChannelChoice[];
+  truncated?: true;
 }
 
 export interface ConnectionsService {
@@ -508,6 +522,21 @@ export interface ConnectionsService {
     connectionId: string;
     scope: GrantScope | null;
   }): Promise<void>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels an Agent may read through its grant of a Slack Account, or clears the limit with null so the grant's tool access decides alone. Only the Connection's owner sets it, signed in, and only on a Connection that accepts a channel limit. The gateway reads it on every tool call, so it holds from the Agent's next call with no restart. */
+  setGrantChannels(input: {
+    agentId: string;
+    connectionId: string;
+    channels: string[] | null;
+  }): Promise<void>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: refuses a caller that is not a person signed in when the Agent holds a grant with a channel limit, since deleting the Agent takes the limit with it and a key could then grant the Slack Account without one. */
+  refuseKeyDeletingLimitHolder(agentId: string): Promise<void>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: the Slack channels the owner of a Slack Account can pick a limit from, read with the Connection's own user token. */
+  listSlackChannels(input: {
+    connectionId: string;
+  }): Promise<SlackChannelChoices>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP Connection's server again, with the Connection's own credential, and returns its tool access. A list that came back replaces the stored tools and `listedAt`; a failure keeps the old tools and says why in `listError`. Only an MCP Connection with a credential has a list to read. */
   refreshTools(input: { id: string }): Promise<ConnectionToolAccess>;
