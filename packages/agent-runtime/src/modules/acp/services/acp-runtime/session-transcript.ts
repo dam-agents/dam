@@ -24,7 +24,7 @@ interface SessionLog {
   truncated: boolean;
   before: string | null;
   metadata: CachedMetadata;
-  persist: "all" | "live";
+  persist: "all" | "live" | "none";
   replayPositions: readonly { position: number; line: string }[];
   replayAt: number;
   spilled: boolean;
@@ -214,11 +214,18 @@ function withPlatformMeta(
  * never given one here. With a files store, every logged line, its inline bytes
  * included, also goes to the session's replay log, which starts over
  * under the log's generation whenever the log is (re)built, since a fill
- * replays the whole history again. Every harness lease has a transcript of its
- * own over the one store the runtime shares, so a transcript closes only the
- * files it opened itself: a lease that forgets a session, tears down, or lets
- * a session go to another lease leaves every file another lease opened
- * writing.
+ * replays the whole history again. A log filled from its file writes every
+ * replayed line the file does not hold yet, such as the messages a repair
+ * found missing or a live line that arrived while the fill was served; the
+ * file's own lines are matched in their order, one after the other, and not
+ * written again. A
+ * line for a session with no log, which arrives when a session was closed
+ * while its harness still sent, never starts the session's file over: that
+ * log keeps its lines in memory, and the next fill from the file repairs what
+ * the file missed. Every harness lease has a transcript of its own over the
+ * one store the runtime shares, and a transcript closes only the files it
+ * opened itself: a lease that forgets a session, tears down, or lets a session
+ * go to another lease leaves every file another lease opened writing.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
@@ -265,12 +272,21 @@ export function createSessionTranscript(
         log.persist = "live";
         log.fileEpoch = pending!.epoch ?? null;
         deps.files?.resume(sessionId, pending!.epoch, owner);
+      } else if (source === undefined && deps.files?.hasFile(sessionId)) {
+        log.persist = "none";
       } else if (deps.files) {
         log.fileEpoch = log.generation;
         deps.files.start(sessionId, log.generation, owner);
       }
     }
     return log;
+  }
+
+  function fileLineOf(log: SessionLog, line: string): number | undefined {
+    const next = log.replayPositions[log.replayAt];
+    if (next?.line !== line) return undefined;
+    log.replayAt += 1;
+    return next.position;
   }
 
   function appendToLog(
@@ -287,11 +303,11 @@ export function createSessionTranscript(
       bytes,
       binary: INLINE_BINARY_RE.test(line),
     };
-    if (replayed && log.persist === "live") {
-      const next = log.replayPositions[log.replayAt++];
-      if (next?.line === line) entry.filePos = next.position;
-      else log.replayPositions = [];
-    } else {
+    const inFile =
+      replayed && log.persist === "live" ? fileLineOf(log, line) : undefined;
+    if (inFile !== undefined) {
+      entry.filePos = inFile;
+    } else if (log.persist !== "none") {
       deps.files?.append(
         sessionId,
         line,

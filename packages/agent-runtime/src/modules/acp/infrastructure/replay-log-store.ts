@@ -1,4 +1,5 @@
-import { mkdir, open, rm, type FileHandle } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, open, rm, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -77,6 +78,8 @@ export interface ReplayLogs {
   close(sessionId: string, owner?: object): Promise<void>;
   closeAll(): Promise<void>;
   isWritable(sessionId: string): boolean;
+  hasFile(sessionId: string): boolean;
+  lastWrittenAt(sessionId: string): Promise<string | null>;
   remove(sessionId: string): Promise<void>;
   readTail(
     sessionId: string,
@@ -98,6 +101,7 @@ interface FileState {
   queuedBytes: number;
   writable: boolean;
   owner?: object;
+  removed?: boolean;
 }
 
 export function createReplayLogStore(opts: {
@@ -317,6 +321,7 @@ export function createReplayLogStore(opts: {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
       state.owner = owner;
+      state.removed = false;
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
@@ -389,6 +394,22 @@ export function createReplayLogStore(opts: {
       return states.get(sessionId)?.writable === true;
     },
 
+    hasFile(sessionId) {
+      const path = pathOf(sessionId);
+      return (
+        path !== null &&
+        states.get(sessionId)?.removed !== true &&
+        existsSync(path)
+      );
+    },
+
+    async lastWrittenAt(sessionId) {
+      const path = pathOf(sessionId);
+      if (!path) return null;
+      const info = await stat(path).catch(() => null);
+      return info ? info.mtime.toISOString() : null;
+    },
+
     async closeAll() {
       await Promise.all([...states.keys()].map((id) => close(id)));
     },
@@ -396,6 +417,7 @@ export function createReplayLogStore(opts: {
     async remove(sessionId) {
       const state = stateOf(sessionId);
       state.writable = false;
+      state.removed = true;
       state.merger = createReplayMerger<OnWritten>();
       const path = pathOf(sessionId);
       await enqueue(sessionId, state, async () => {

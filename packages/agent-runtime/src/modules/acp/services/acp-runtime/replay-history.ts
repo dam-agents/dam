@@ -8,6 +8,50 @@ import type {
 } from "../../infrastructure/replay-log-store.js";
 import { FILE_CURSOR, type FillSource } from "./session-transcript.js";
 
+function idsOf(line: string): {
+  message?: string;
+  tool?: string;
+  kind?: string;
+} {
+  try {
+    const update = (
+      JSON.parse(line) as {
+        params?: {
+          update?: {
+            sessionUpdate?: string;
+            messageId?: string;
+            toolCallId?: string;
+          };
+        };
+      }
+    ).params?.update;
+    return {
+      kind: update?.sessionUpdate,
+      message: update?.messageId,
+      tool: update?.toolCallId,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function notIn(known: readonly string[], lines: readonly string[]): string[] {
+  const messages = new Set<string>();
+  const tools = new Set<string>();
+  for (const line of known) {
+    const ids = idsOf(line);
+    if (ids.message) messages.add(ids.message);
+    if (ids.kind === "tool_call" && ids.tool) tools.add(ids.tool);
+  }
+  return lines.filter((line) => {
+    const ids = idsOf(line);
+    if (ids.message && messages.has(ids.message)) return false;
+    if (ids.kind === "tool_call" && ids.tool && tools.has(ids.tool))
+      return false;
+    return true;
+  });
+}
+
 function windowOf(read: ReplayRead): HistoryWindow {
   return {
     lines: read.lines.map((l) => l.line),
@@ -28,7 +72,15 @@ function windowOf(read: ReplayRead): HistoryWindow {
  * each fill came from: a fill from the file keeps the file and appends to it,
  * and a whole replay starts it over. A Session the harness has not stored yet is
  * never served from the file, so its first turn still reaches the harness and
- * the unstored-Session recovery still runs.
+ * the unstored-Session recovery still runs. A file can be behind the harness's
+ * own history, when a fault kept lines from it. So a fill from the file asks
+ * the harness's reader, when it has one, for the messages newer than the
+ * file's last write, and serves those after the file's own lines, which
+ * writes them to the file too; a message or tool call the file's lines
+ * already hold is not served twice. That reader answers at once when its
+ * history is no newer than the file, so a file in sync costs a stat, and a
+ * reader that fails or is slow leaves the file served as it is. Each repair
+ * is logged.
  */
 export function withReplayLog(opts: {
   files: ReplayLogs;
@@ -43,9 +95,29 @@ export function withReplayLog(opts: {
     older?: boolean,
     epoch?: string,
   ) => void;
+  log?: (msg: string) => void;
 }): HistoryProvider {
   const { files, inner } = opts;
   const fromFile = (sessionId: string) => !opts.unstored(sessionId);
+  const missingFrom = async (
+    sessionId: string,
+    read: ReplayRead,
+  ): Promise<string[]> => {
+    if (!inner?.missingAfter) return [];
+    const after = await files.lastWrittenAt(sessionId).catch(() => null);
+    if (after === null) return [];
+    const found = await inner.missingAfter(sessionId, after).catch(() => null);
+    if (found === null || found.length === 0) return [];
+    const missing = notIn(
+      read.lines.map((l) => l.line),
+      found,
+    );
+    if (missing.length > 0)
+      opts.log?.(
+        `replay log for ${sessionId} was behind its harness history since ${after}: appending ${String(missing.length)} lines`,
+      );
+    return missing;
+  };
   return {
     async fetch(sessionId) {
       if (fromFile(sessionId)) {
@@ -58,6 +130,7 @@ export function withReplayLog(opts: {
               })
         ).catch(() => null);
         if (newest && newest.lines.length > 0) {
+          const missing = await missingFrom(sessionId, newest);
           opts.onSource(
             sessionId,
             "file",
@@ -65,7 +138,7 @@ export function withReplayLog(opts: {
             !newest.atStart,
             newest.epoch,
           );
-          return newest.lines.map((l) => l.line);
+          return [...newest.lines.map((l) => l.line), ...missing];
         }
       }
       const lines = inner ? await inner.fetch(sessionId) : null;
@@ -86,8 +159,10 @@ export function withReplayLog(opts: {
       if (ask.before === undefined && fromFile(sessionId)) {
         const tail = await files.readTail(sessionId, limits).catch(() => null);
         if (tail && tail.lines.length > 0) {
+          const missing = await missingFrom(sessionId, tail);
           opts.onSource(sessionId, "file", tail.lines, false, tail.epoch);
-          return windowOf(tail);
+          const window = windowOf(tail);
+          return { ...window, lines: [...window.lines, ...missing] };
         }
       }
       return null;

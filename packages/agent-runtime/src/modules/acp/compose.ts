@@ -388,6 +388,10 @@ export function composeAcp(opts: ComposeAcpOptions): {
         fetch: (sessionId) =>
           historyProviders.get(harnessOfSession(sessionId))?.fetch(sessionId) ??
           Promise.resolve(null),
+        missingAfter: (sessionId, after) =>
+          historyProviders
+            .get(harnessOfSession(sessionId))
+            ?.missingAfter?.(sessionId, after) ?? Promise.resolve(null),
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);

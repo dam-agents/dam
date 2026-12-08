@@ -16,10 +16,12 @@ export interface HistoryProvider {
     sessionId: string,
     ask: HistoryWindowAsk,
   ): Promise<HistoryWindow | null>;
+  missingAfter?(sessionId: string, after: string): Promise<string[] | null>;
   warm?(): void;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MISSING_TIMEOUT_MS = 5_000;
 
 function validateLines(
   sessionId: string,
@@ -61,6 +63,10 @@ export interface WorkerHistoryProviderDeps {
  * Any failure — spawn, import, per-request error, crash, timeout, invalid
  * frames — resolves that fetch to null so the caller falls back to the
  * harness `session/load`; a dead worker is respawned on the next fetch.
+ * missingAfter asks the same function, with `{ sessionId, after }`, for the
+ * messages newer than `after`, the time a Session's Replay Log was last
+ * written; it waits at most a few seconds, and any failure answers null, so
+ * a cold open serves its log as it is rather than wait.
  */
 export function createWorkerHistoryProvider(
   deps: WorkerHistoryProviderDeps,
@@ -85,6 +91,19 @@ export function createWorkerHistoryProvider(
       const outcome = await worker.call(sessionId, timeoutMs);
       if (!outcome.ok) {
         deps.log(`history provider for ${sessionId}: ${outcome.error}`);
+        return null;
+      }
+      return linesOf(sessionId, outcome.result);
+    },
+    async missingAfter(sessionId, after) {
+      const outcome = await worker.call(
+        { sessionId, after },
+        MISSING_TIMEOUT_MS,
+      );
+      if (!outcome.ok) {
+        deps.log(
+          `history provider for ${sessionId}: no missing lines read: ${outcome.error}`,
+        );
         return null;
       }
       return linesOf(sessionId, outcome.result);

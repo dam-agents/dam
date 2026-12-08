@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+//MISE description="Test (with the real adapter, when CLAUDE_AGENT_ACP names its dist/index.js) that the Claude Code history lib answers only the messages newer than a time, and answers nothing at once when the transcript is no newer"
+//MISE sources=["claude-code/rootfs/usr/local/lib/harness-history-lib.mjs", ".mise/tasks/test/claude-history-after"]
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+// TEST_OVERVIEW: a cold open checks a Session's Replay Log against the harness's own history on every open, so the check must cost almost nothing when the log is in sync, and must answer only the missing part when it is not: a whole read on each open would make opens as slow as before the Replay Log existed.
+
+const adapterEntry = process.env.CLAUDE_AGENT_ACP;
+if (!adapterEntry) {
+  console.log(
+    "claude-history-after: skipped, set CLAUDE_AGENT_ACP=<path to claude-agent-acp dist/index.js> to run against the real SDK",
+  );
+  process.exit(0);
+}
+const dist = dirname(adapterEntry);
+
+const work = mkdtempSync(join(tmpdir(), "claude-history-after-"));
+try {
+  const adapter = join(work, "adapter");
+  mkdirSync(adapter);
+  for (const m of ["sdk-to-acp.js", "message-filters.js"])
+    writeFileSync(
+      join(adapter, m),
+      `export * from ${JSON.stringify(join(dist, m))};\n`,
+    );
+  writeFileSync(
+    join(adapter, "claude-agent-sdk.js"),
+    `import { createRequire } from "node:module";\nconst sdk = await import(createRequire(${JSON.stringify(adapterEntry)}).resolve("@anthropic-ai/claude-agent-sdk"));\nexport const { getSessionInfo, getSessionMessages } = sdk;\n`,
+  );
+  const lib = join(work, "harness-history-lib.mjs");
+  writeFileSync(
+    lib,
+    readFileSync(
+      fileURLToPath(
+        new URL(
+          "../../../claude-code/rootfs/usr/local/lib/harness-history-lib.mjs",
+          import.meta.url,
+        ),
+      ),
+      "utf8",
+    ).replace(
+      '"/usr/local/lib/harness/claude-code/adapter"',
+      JSON.stringify(adapter),
+    ),
+  );
+
+  const config = join(work, "claude");
+  const cwd = join(work, "project");
+  mkdirSync(cwd);
+  const project = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(project, { recursive: true });
+  process.env.CLAUDE_CONFIG_DIR = config;
+
+  // TEST_SCENARIO: a transcript of ten turns with a compaction after the fourth, written as Claude Code writes one.
+  const sessionId = randomUUID();
+  const lines = [];
+  let parent = null;
+  const start = Date.parse("2026-12-07T10:00:00Z");
+  let at = start;
+  const stamp = () => new Date((at += 60_000)).toISOString();
+  const entry = (type, fields, extra = {}) => {
+    const uuid = randomUUID();
+    lines.push(
+      JSON.stringify({
+        parentUuid: parent,
+        isSidechain: false,
+        type,
+        uuid,
+        timestamp: stamp(),
+        sessionId,
+        cwd,
+        ...fields,
+        ...extra,
+      }),
+    );
+    parent = uuid;
+  };
+  const turn = (n) => {
+    entry(
+      "user",
+      { message: { role: "user", content: `question ${n}` } },
+      { promptId: randomUUID() },
+    );
+    entry("assistant", {
+      message: {
+        id: `msg_${n}`,
+        role: "assistant",
+        model: "claude-test",
+        content: [{ type: "text", text: `answer ${n}` }],
+      },
+    });
+  };
+  for (let n = 0; n < 4; n++) turn(n);
+  const last = parent;
+  parent = null;
+  entry("system", {
+    subtype: "compact_boundary",
+    content: "Conversation compacted",
+    level: "info",
+    logicalParentUuid: last,
+    compactMetadata: { trigger: "auto", preTokens: 1000, postTokens: 100 },
+  });
+  entry(
+    "user",
+    {
+      message: {
+        role: "user",
+        content:
+          "This session is being continued from a previous conversation. SUMMARY-TEXT",
+      },
+    },
+    { isCompactSummary: true, isVisibleInTranscriptOnly: true },
+  );
+  for (let n = 4; n < 10; n++) turn(n);
+  const transcript = join(project, `${sessionId}.jsonl`);
+  writeFileSync(transcript, lines.join("\n") + "\n");
+  const end = new Date(at);
+  utimesSync(transcript, end, end);
+
+  const { loadHistory } = await import(lib);
+  const texts = async (after) =>
+    (await loadHistory({ sessionId, after }))
+      .map((line) => JSON.parse(line).params.update)
+      .filter(
+        (u) =>
+          u.sessionUpdate === "user_message_chunk" ||
+          u.sessionUpdate === "agent_message_chunk",
+      )
+      .map((u) => u.content.text);
+
+  // TEST_SCENARIO: the Replay Log was last written after turn 2; the answer is turns 3 to 9, across the compaction, without its summary.
+  const afterTurn2 = new Date(start + 6 * 60_000 + 30_000).toISOString();
+  assert.deepEqual(
+    await texts(afterTurn2),
+    Array.from({ length: 7 }, (_, i) => [
+      `question ${i + 3}`,
+      `answer ${i + 3}`,
+    ]).flat(),
+    "only the turns after the log's last write come back, in order",
+  );
+
+  // TEST_SCENARIO: the Replay Log was written within a minute of the transcript's last change; the answer is empty, from a stat alone.
+  assert.deepEqual(
+    await texts(new Date(at - 30_000).toISOString()),
+    [],
+    "a log in sync gets nothing",
+  );
+
+  console.log("claude-history-after: ok");
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
