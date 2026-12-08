@@ -269,6 +269,40 @@ export function createSpendLedger(db: Db): SpendLedger {
   const sumIn = (t: Source, key: Summed) =>
     sql<string>`coalesce(sum(${t[key]}), 0)`;
   const hasCallsIn = (t: Source) => sql`sum(${t.calls}) > 0`;
+  const tokenSums = (t: Source) => ({
+    costMicros: sumIn(t, "costMicros"),
+    calls: sumIn(t, "calls"),
+    uncachedInputTokens: sumIn(t, "uncachedInputTokens"),
+    outputTokens: sumIn(t, "outputTokens"),
+    cacheReadTokens: sumIn(t, "cacheReadTokens"),
+    cacheWrite5mTokens: sumIn(t, "cacheWrite5mTokens"),
+    cacheWrite1hTokens: sumIn(t, "cacheWrite1hTokens"),
+  });
+  const agentSums = (t: Source) => ({
+    ...tokenSums(t),
+    estimatedCalls: sumIn(t, "estimatedCalls"),
+    webSearches: sumIn(t, "webSearches"),
+    durationMs: sumIn(t, "durationMs"),
+  });
+  const toTokenCounts = (
+    r: Record<keyof ReturnType<typeof tokenSums>, string>,
+  ) => ({
+    costMicros: Number(r.costMicros),
+    calls: Number(r.calls),
+    uncachedInputTokens: Number(r.uncachedInputTokens),
+    outputTokens: Number(r.outputTokens),
+    cacheReadTokens: Number(r.cacheReadTokens),
+    cacheWrite5mTokens: Number(r.cacheWrite5mTokens),
+    cacheWrite1hTokens: Number(r.cacheWrite1hTokens),
+  });
+  const toAgentCounts = (
+    r: Record<keyof ReturnType<typeof agentSums>, string>,
+  ) => ({
+    ...toTokenCounts(r),
+    estimatedCalls: Number(r.estimatedCalls),
+    webSearches: Number(r.webSearches),
+    durationMs: Number(r.durationMs),
+  });
 
   return {
     async add(row, delta, callCostMicros) {
@@ -424,16 +458,10 @@ export function createSpendLedger(db: Db): SpendLedger {
           day: spendDaily.day,
           agentId: spendDaily.payerAgentId,
           unit: spendDaily.unit,
-          costMicros: sumOf("costMicros"),
-          calls: sumOf("calls"),
+          ...tokenSums(spendDaily),
           estimatedCalls: sumOf("estimatedCalls"),
           awaitingCalls: sumOf("awaitingCalls"),
           refusedCalls: sumOf("refusedCalls"),
-          uncachedInputTokens: sumOf("uncachedInputTokens"),
-          outputTokens: sumOf("outputTokens"),
-          cacheReadTokens: sumOf("cacheReadTokens"),
-          cacheWrite5mTokens: sumOf("cacheWrite5mTokens"),
-          cacheWrite1hTokens: sumOf("cacheWrite1hTokens"),
           webSearches: sumOf("webSearches"),
         })
         .from(spendDaily)
@@ -457,16 +485,10 @@ export function createSpendLedger(db: Db): SpendLedger {
         day: r.day,
         agentId: r.agentId,
         unit: r.unit as SpendUnit,
-        costMicros: Number(r.costMicros),
-        calls: Number(r.calls),
+        ...toTokenCounts(r),
         estimatedCalls: Number(r.estimatedCalls),
         awaitingCalls: Number(r.awaitingCalls),
         refusedCalls: Number(r.refusedCalls),
-        uncachedInputTokens: Number(r.uncachedInputTokens),
-        outputTokens: Number(r.outputTokens),
-        cacheReadTokens: Number(r.cacheReadTokens),
-        cacheWrite5mTokens: Number(r.cacheWrite5mTokens),
-        cacheWrite1hTokens: Number(r.cacheWrite1hTokens),
         webSearches: Number(r.webSearches),
       }));
     },
@@ -511,17 +533,8 @@ export function createSpendLedger(db: Db): SpendLedger {
           sessionId: t.sessionId,
           callingAgentId: t.callingAgentId,
           unit: t.unit,
-          costMicros: sumIn(t, "costMicros"),
-          calls: sumIn(t, "calls"),
-          estimatedCalls: sumIn(t, "estimatedCalls"),
+          ...agentSums(t),
           awaitingCalls: sumIn(t, "awaitingCalls"),
-          uncachedInputTokens: sumIn(t, "uncachedInputTokens"),
-          outputTokens: sumIn(t, "outputTokens"),
-          cacheReadTokens: sumIn(t, "cacheReadTokens"),
-          cacheWrite5mTokens: sumIn(t, "cacheWrite5mTokens"),
-          cacheWrite1hTokens: sumIn(t, "cacheWrite1hTokens"),
-          webSearches: sumIn(t, "webSearches"),
-          durationMs: sumIn(t, "durationMs"),
         })
         .from(t)
         .where(
@@ -554,17 +567,8 @@ export function createSpendLedger(db: Db): SpendLedger {
         sessionId: r.sessionId,
         callingAgentId: r.callingAgentId,
         unit: r.unit as SpendUnit,
-        costMicros: Number(r.costMicros),
-        calls: Number(r.calls),
-        estimatedCalls: Number(r.estimatedCalls),
+        ...toAgentCounts(r),
         awaitingCalls: Number(r.awaitingCalls),
-        uncachedInputTokens: Number(r.uncachedInputTokens),
-        outputTokens: Number(r.outputTokens),
-        cacheReadTokens: Number(r.cacheReadTokens),
-        cacheWrite5mTokens: Number(r.cacheWrite5mTokens),
-        cacheWrite1hTokens: Number(r.cacheWrite1hTokens),
-        webSearches: Number(r.webSearches),
-        durationMs: Number(r.durationMs),
       }));
     },
 
@@ -584,14 +588,8 @@ export function createSpendLedger(db: Db): SpendLedger {
           callingAgentId: t.callingAgentId,
           sessionId: t.sessionId,
           unit: t.unit,
-          costMicros: sumIn(t, "costMicros"),
-          calls: sumIn(t, "calls"),
+          ...tokenSums(t),
           durationMs: sumIn(t, "durationMs"),
-          uncachedInputTokens: sumIn(t, "uncachedInputTokens"),
-          outputTokens: sumIn(t, "outputTokens"),
-          cacheReadTokens: sumIn(t, "cacheReadTokens"),
-          cacheWrite5mTokens: sumIn(t, "cacheWrite5mTokens"),
-          cacheWrite1hTokens: sumIn(t, "cacheWrite1hTokens"),
           firstDay: sql<string>`min(${t.day})::text`,
           lastDay: sql<string>`max(${t.day})::text`,
         })
@@ -626,14 +624,8 @@ export function createSpendLedger(db: Db): SpendLedger {
           callingAgentId: r.callingAgentId,
           sessionId: r.sessionId,
           unit: r.unit as SpendUnit,
-          costMicros: Number(r.costMicros),
-          calls: Number(r.calls),
+          ...toTokenCounts(r),
           durationMs: Number(r.durationMs),
-          uncachedInputTokens: Number(r.uncachedInputTokens),
-          outputTokens: Number(r.outputTokens),
-          cacheReadTokens: Number(r.cacheReadTokens),
-          cacheWrite5mTokens: Number(r.cacheWrite5mTokens),
-          cacheWrite1hTokens: Number(r.cacheWrite1hTokens),
           firstDay: r.firstDay,
           lastDay: r.lastDay,
           ...time,
@@ -658,16 +650,7 @@ export function createSpendLedger(db: Db): SpendLedger {
           sessionId: t.sessionId,
           model: t.model,
           unit: t.unit,
-          costMicros: sumIn(t, "costMicros"),
-          calls: sumIn(t, "calls"),
-          estimatedCalls: sumIn(t, "estimatedCalls"),
-          uncachedInputTokens: sumIn(t, "uncachedInputTokens"),
-          outputTokens: sumIn(t, "outputTokens"),
-          cacheReadTokens: sumIn(t, "cacheReadTokens"),
-          cacheWrite5mTokens: sumIn(t, "cacheWrite5mTokens"),
-          cacheWrite1hTokens: sumIn(t, "cacheWrite1hTokens"),
-          webSearches: sumIn(t, "webSearches"),
-          durationMs: sumIn(t, "durationMs"),
+          ...agentSums(t),
           firstDay: sql<string>`min(${t.day})::text`,
           lastDay: sql<string>`max(${t.day})::text`,
         })
@@ -690,16 +673,7 @@ export function createSpendLedger(db: Db): SpendLedger {
         sessionId: r.sessionId,
         model: r.model,
         unit: r.unit as SpendUnit,
-        costMicros: Number(r.costMicros),
-        calls: Number(r.calls),
-        estimatedCalls: Number(r.estimatedCalls),
-        uncachedInputTokens: Number(r.uncachedInputTokens),
-        outputTokens: Number(r.outputTokens),
-        cacheReadTokens: Number(r.cacheReadTokens),
-        cacheWrite5mTokens: Number(r.cacheWrite5mTokens),
-        cacheWrite1hTokens: Number(r.cacheWrite1hTokens),
-        webSearches: Number(r.webSearches),
-        durationMs: Number(r.durationMs),
+        ...toAgentCounts(r),
         firstDay: r.firstDay,
         lastDay: r.lastDay,
       }));

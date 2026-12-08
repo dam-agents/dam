@@ -34,10 +34,7 @@ export const scheduleModelSchema = z.string().trim().min(1).max(200);
 export const scheduleHarnessSchema = z.string().trim().min(1).max(100);
 export const scheduleSettingsSchema = sessionSettingsSchema;
 
-export const scheduleCreateCronInputSchema = z.object({
-  name: z.string().min(1),
-  agentId: z.string().min(1),
-  cron: z.string().min(1),
+const recurringCreateTailShape = {
   task: z.string().min(1),
   sessionMode: scheduleSessionModeSchema.optional(),
   precheck: precheckSchema.optional(),
@@ -47,12 +44,9 @@ export const scheduleCreateCronInputSchema = z.object({
   profile: z.string().min(1).nullable().optional(),
   platformSubagentProfile: z.string().min(1).nullable().optional(),
   sessionTitle: sessionTitleSchema.optional(),
-});
+};
 
-export const scheduleUpdateCronInputSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  cron: z.string().min(1),
+const recurringUpdateTailShape = {
   task: z.string().min(1),
   sessionMode: scheduleSessionModeSchema.optional(),
   precheck: precheckSchema.nullable().optional(),
@@ -62,6 +56,20 @@ export const scheduleUpdateCronInputSchema = z.object({
   profile: z.string().min(1).nullable().optional(),
   platformSubagentProfile: z.string().min(1).nullable().optional(),
   sessionTitle: sessionTitleSchema.nullable().optional(),
+};
+
+export const scheduleCreateCronInputSchema = z.object({
+  name: z.string().min(1),
+  agentId: z.string().min(1),
+  cron: z.string().min(1),
+  ...recurringCreateTailShape,
+});
+
+export const scheduleUpdateCronInputSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  cron: z.string().min(1),
+  ...recurringUpdateTailShape,
 });
 
 export const scheduleCreateRRuleInputSchema = z.object({
@@ -70,15 +78,7 @@ export const scheduleCreateRRuleInputSchema = z.object({
   rrule: z.string().min(1),
   timezone: z.string().min(1),
   quietHours: z.array(quietWindowSchema).optional(),
-  task: z.string().min(1),
-  sessionMode: scheduleSessionModeSchema.optional(),
-  precheck: precheckSchema.optional(),
-  harness: scheduleHarnessSchema.optional(),
-  model: scheduleModelSchema.optional(),
-  settings: scheduleSettingsSchema.optional(),
-  profile: z.string().min(1).nullable().optional(),
-  platformSubagentProfile: z.string().min(1).nullable().optional(),
-  sessionTitle: sessionTitleSchema.optional(),
+  ...recurringCreateTailShape,
 });
 
 export const scheduleUpdateRRuleInputSchema = z.object({
@@ -90,15 +90,7 @@ export const scheduleUpdateRRuleInputSchema = z.object({
    * either null or an empty list clears them, as every other choice of a
    * schedule says it: omitted keeps, null clears. */
   quietHours: z.array(quietWindowSchema).nullable().optional(),
-  task: z.string().min(1),
-  sessionMode: scheduleSessionModeSchema.optional(),
-  precheck: precheckSchema.nullable().optional(),
-  harness: scheduleHarnessSchema.nullable().optional(),
-  model: scheduleModelSchema.nullable().optional(),
-  settings: scheduleSettingsSchema.nullable().optional(),
-  profile: z.string().min(1).nullable().optional(),
-  platformSubagentProfile: z.string().min(1).nullable().optional(),
-  sessionTitle: sessionTitleSchema.nullable().optional(),
+  ...recurringUpdateTailShape,
 });
 
 const localDateTimeSchema = z
@@ -108,19 +100,23 @@ const localDateTimeSchema = z
     "YYYY-MM-DDTHH:mm required",
   );
 
+const onceCommonTailShape = {
+  timezone: z.string().min(1),
+  task: z.string().min(1),
+  harness: scheduleHarnessSchema.optional(),
+  model: z.string().min(1).optional(),
+  settings: scheduleSettingsSchema.optional(),
+  profile: z.string().min(1).nullable().optional(),
+  platformSubagentProfile: z.string().min(1).nullable().optional(),
+  sessionTitle: sessionTitleSchema.optional(),
+};
+
 export const scheduleCreateOnceInputSchema = z
   .object({
     name: z.string().min(1),
     agentId: z.string().min(1),
     at: localDateTimeSchema.optional(),
-    timezone: z.string().min(1),
-    task: z.string().min(1),
-    harness: scheduleHarnessSchema.optional(),
-    model: z.string().min(1).optional(),
-    settings: scheduleSettingsSchema.optional(),
-    profile: z.string().min(1).nullable().optional(),
-    platformSubagentProfile: z.string().min(1).nullable().optional(),
-    sessionTitle: sessionTitleSchema.optional(),
+    ...onceCommonTailShape,
   })
   .strict();
 
@@ -129,14 +125,7 @@ export const scheduleUpdateOnceInputSchema = z
     id: z.string().min(1),
     name: z.string().min(1),
     at: localDateTimeSchema,
-    timezone: z.string().min(1),
-    task: z.string().min(1),
-    harness: scheduleHarnessSchema.optional(),
-    model: z.string().min(1).optional(),
-    settings: scheduleSettingsSchema.optional(),
-    profile: z.string().min(1).nullable().optional(),
-    platformSubagentProfile: z.string().min(1).nullable().optional(),
-    sessionTitle: sessionTitleSchema.optional(),
+    ...onceCommonTailShape,
   })
   .strict();
 
@@ -169,21 +158,25 @@ const quietWindowConfigMapSchema = z.object({
 
 const scheduleCreatorSchema = z.enum(["user", "agent"]);
 
+const recurringSpecTailShape = {
+  task: z.string().optional(),
+  precheck: precheckSchema.optional(),
+  harness: scheduleHarnessSchema.optional(),
+  model: scheduleModelSchema.optional(),
+  settings: scheduleSettingsSchema.optional(),
+  migrationNote: z.string().optional(),
+  sessionTitle: sessionTitleSchema.optional(),
+  enabled: z.boolean(),
+  sessionMode: scheduleSessionModeSchema.optional(),
+  createdBy: scheduleCreatorSchema,
+};
+
 const scheduleSpecCronSchema = z
   .object({
     version: z.string(),
     type: z.literal("cron"),
     cron: z.string(),
-    task: z.string().optional(),
-    precheck: precheckSchema.optional(),
-    harness: scheduleHarnessSchema.optional(),
-    model: scheduleModelSchema.optional(),
-    settings: scheduleSettingsSchema.optional(),
-    migrationNote: z.string().optional(),
-    sessionTitle: sessionTitleSchema.optional(),
-    enabled: z.boolean(),
-    sessionMode: scheduleSessionModeSchema.optional(),
-    createdBy: scheduleCreatorSchema,
+    ...recurringSpecTailShape,
   })
   .passthrough();
 
@@ -194,16 +187,7 @@ const scheduleSpecRRuleSchema = z
     rrule: z.string(),
     timezone: z.string(),
     quietHours: z.array(quietWindowConfigMapSchema).optional(),
-    task: z.string().optional(),
-    precheck: precheckSchema.optional(),
-    harness: scheduleHarnessSchema.optional(),
-    model: scheduleModelSchema.optional(),
-    settings: scheduleSettingsSchema.optional(),
-    migrationNote: z.string().optional(),
-    sessionTitle: sessionTitleSchema.optional(),
-    enabled: z.boolean(),
-    sessionMode: scheduleSessionModeSchema.optional(),
-    createdBy: scheduleCreatorSchema,
+    ...recurringSpecTailShape,
   })
   .passthrough();
 

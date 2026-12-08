@@ -14,11 +14,11 @@ import {
   resolveConnectionRef,
   unresolvedConnectionRef,
 } from "../modules/connection/domain/connection-ref.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   app,
   captureOutput,
+  type ConnectionStubs,
   deps,
   docsChild,
   FULL_SIGN_IN,
@@ -91,7 +91,7 @@ describe("dam connection connect github-app", () => {
     "my-app",
   ];
 
-  const connect = (svc: Partial<ConnectionService>) =>
+  const connect = (svc: ConnectionStubs) =>
     buildConnectCommand(
       deps({
         list: async () => ok([]),
@@ -228,18 +228,30 @@ describe("commands on a sign-in and its connections", () => {
 
   /** TEST_SCENARIO: granting a sign-in gives the agent everything it reaches. The command grants the sign-in itself, prints that as full access, and names the command that limits the agent, so full access is never a silent result. */
   it("gives a sign-in with everything it reaches, and says so", async () => {
-    const grant = vi.fn(async () => ok(["conn-signin"]));
+    const existing = {
+      connectionId: "conn-existing",
+      grantedAt: "2026-11-01T09:00:00Z",
+      preferred: false,
+    };
+    const setAgentConnections = vi.fn(async () => ok(undefined));
+    const agentGrants = vi
+      .fn<NonNullable<ConnectionStubs["agentGrants"]>>()
+      .mockResolvedValueOnce(ok([existing]))
+      .mockResolvedValueOnce(ok([existing, held()]));
     const svc = {
       list: async () => ok([signIn]),
-      grant,
-      agentGrants: async () => ok([held()]),
+      setAgentConnections,
+      agentGrants,
     };
     const out = await run(buildGrantCommand(deps(svc, agents)), [
       "scout",
       "--connection",
       "conn-signin",
     ]);
-    expect(grant).toHaveBeenCalledWith(SCOUT, ["conn-signin"]);
+    expect(setAgentConnections).toHaveBeenCalledWith({
+      agentId: SCOUT,
+      connectionIds: ["conn-existing", "conn-signin"],
+    });
     expect(out).toContain(
       `What scout reaches on GitHub:\n  github (conn-signin): ${FULL_SIGN_IN}\n`,
     );
@@ -264,7 +276,6 @@ describe("commands on a sign-in and its connections", () => {
     };
     const svc = {
       list: async () => ok([signIn]),
-      grant: async () => ok(["conn-signin"]),
       agentGrants: async () => ok([held(scope)]),
     };
     const out = await run(buildGrantCommand(deps(svc, agents)), [
@@ -291,14 +302,20 @@ describe("commands on a sign-in and its connections", () => {
 
   /** TEST_SCENARIO: while a connection an earlier release made from a sign-in is still there, the name the two share means that connection, and the sign-in is reached by its id. */
   it("grants the connection a shared name means", async () => {
-    const grant = vi.fn(async () => ok(["conn-gh"]));
-    const svc = { list: async () => ok([signIn, fullChild, docsChild]), grant };
+    const setAgentConnections = vi.fn(async () => ok(undefined));
+    const svc = {
+      list: async () => ok([signIn, fullChild, docsChild]),
+      setAgentConnections,
+    };
     await run(buildGrantCommand(deps(svc, agents)), [
       "scout",
       "--connection",
       "github",
     ]);
-    expect(grant).toHaveBeenCalledWith(SCOUT, ["conn-gh"]);
+    expect(setAgentConnections).toHaveBeenCalledWith({
+      agentId: SCOUT,
+      connectionIds: ["conn-gh"],
+    });
   });
 
   /** TEST_SCENARIO: a connection's token comes from its sign-in, so re-authenticating the connection signs in again for the sign-in, which renews every connection made from it. */

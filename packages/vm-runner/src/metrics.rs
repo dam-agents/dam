@@ -315,7 +315,7 @@ impl Metrics {
         gauge(
             &mut out,
             "storage_usable_bytes",
-            "Bytes the runner may use on the owner's claim, in use or free; past 90% of it no machine is created or grown, and past 95% none is started.",
+            "Bytes the runner may use on the owner's claim, in use or free; past 90% of it no machine is created or grown, and past 95% one is started only while no other is up.",
             gauges.storage.map_or(f64::NAN, |s| s.usable as f64),
         );
         gauge(

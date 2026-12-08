@@ -4,7 +4,12 @@ import type {
   SpendCounts,
   SubAgentSpendRow,
 } from "api-server-api";
-import { UNIT_RANK } from "./units.js";
+import {
+  addSpendCounts,
+  byUnitThenCost,
+  groupByUnit,
+  zeroSpendCounts,
+} from "./units.js";
 
 export interface AgentLedgerRow extends SpendAmount, SpendCounts {
   readonly callingAgentId: string;
@@ -15,47 +20,13 @@ export interface AgentLedgerRow extends SpendAmount, SpendCounts {
   readonly lastDay: string;
 }
 
-const COUNT_FIELDS = [
-  "calls",
-  "estimatedCalls",
-  "uncachedInputTokens",
-  "outputTokens",
-  "cacheReadTokens",
-  "cacheWrite5mTokens",
-  "cacheWrite1hTokens",
-  "webSearches",
-] as const satisfies readonly (keyof SpendCounts)[];
-
 function counted<T extends SpendAmount & SpendCounts>(
   rows: readonly AgentLedgerRow[],
   keyOf: (row: AgentLedgerRow) => string,
   start: (row: AgentLedgerRow) => T,
 ): T[] {
-  const groups = new Map<string, T>();
-  for (const row of rows) {
-    const key = `${keyOf(row)}\u0000${row.unit}`;
-    const entry = groups.get(key) ?? start(row);
-    groups.set(key, entry);
-    entry.costMicros += row.costMicros;
-    for (const field of COUNT_FIELDS) entry[field] += row[field];
-  }
-  return [...groups.values()].sort(
-    (a, b) =>
-      UNIT_RANK.indexOf(a.unit) - UNIT_RANK.indexOf(b.unit) ||
-      b.costMicros - a.costMicros,
-  );
+  return groupByUnit(rows, keyOf, start, addSpendCounts).sort(byUnitThenCost());
 }
-
-const zeroCounts = (): SpendCounts => ({
-  calls: 0,
-  estimatedCalls: 0,
-  uncachedInputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheWrite5mTokens: 0,
-  cacheWrite1hTokens: 0,
-  webSearches: 0,
-});
 
 export function foldAgentTotals(
   rows: readonly AgentLedgerRow[],
@@ -64,7 +35,7 @@ export function foldAgentTotals(
     totals: counted(
       rows,
       () => "",
-      (row) => ({ unit: row.unit, costMicros: 0, ...zeroCounts() }),
+      (row) => ({ unit: row.unit, costMicros: 0, ...zeroSpendCounts() }),
     ),
     byModel: counted(
       rows,
@@ -73,7 +44,7 @@ export function foldAgentTotals(
         model: row.model,
         unit: row.unit,
         costMicros: 0,
-        ...zeroCounts(),
+        ...zeroSpendCounts(),
       }),
     ),
     modelTimeMs: rows.reduce((sum, row) => sum + row.durationMs, 0),

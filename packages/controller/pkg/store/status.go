@@ -16,21 +16,6 @@ import (
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: statusRow is the observation row that is not part of what the reconciler
-// UNIT_BOUNDARY_DESCRIPTION: mutates: the machine stamps and the OOM bookkeeping ride annotations on the
-// UNIT_BOUNDARY_DESCRIPTION: object and columns here, and a status write must leave them exactly as it
-// UNIT_BOUNDARY_DESCRIPTION: read them.
-type statusRow struct {
-	observedGeneration   int64
-	machineRestarts      int32
-	machineRestartReason *string
-	machineUpAt          *time.Time
-	machineDownAt        *time.Time
-	memoryWaitUntil      *time.Time
-	runnerOOMKillID      *string
-	runnerOOMRecoveredID *string
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: UpdateStatus writes one Agent's observations. It takes the signals row
 // UNIT_BOUNDARY_DESCRIPTION: shared first, so a definition or lifecycle change that must not race the
 // UNIT_BOUNDARY_DESCRIPTION: decision is serialized with it, and the status row exclusively, so two
@@ -56,7 +41,7 @@ func (s *Store) UpdateStatus(ctx context.Context, name string, mutate func(*apiv
 	if err := ensureStatus(ctx, tx, name); err != nil {
 		return err
 	}
-	row, current, err := lockStatus(ctx, tx, name)
+	current, err := lockStatus(ctx, tx, name)
 	if err != nil {
 		return err
 	}
@@ -68,7 +53,7 @@ func (s *Store) UpdateStatus(ctx context.Context, name string, mutate func(*apiv
 	if apiequality.Semantic.DeepEqual(*current, desired) {
 		return nil
 	}
-	if err := writeStatus(ctx, tx, name, signalsVersion, row, desired); err != nil {
+	if err := writeStatus(ctx, tx, name, signalsVersion, desired); err != nil {
 		return err
 	}
 	if err := writeConditions(ctx, tx, name, desired.Conditions); err != nil {
@@ -232,47 +217,41 @@ func lockSignals(ctx context.Context, tx pgx.Tx, name string) (int64, error) {
 	return version, nil
 }
 
-func lockStatus(ctx context.Context, tx pgx.Tx, name string) (statusRow, *apiv1.AgentStatus, error) {
-	var row statusRow
+func lockStatus(ctx context.Context, tx pgx.Tx, name string) (*apiv1.AgentStatus, error) {
+	var observedGeneration int64
+	var machineRestarts int32
+	var machineRestartReason *string
 	err := tx.QueryRow(ctx, `
-		SELECT observed_generation, machine_restarts, machine_restart_reason,
-		       machine_up_at, machine_down_at, memory_wait_until,
-		       runner_oom_kill_id, runner_oom_recovered_id
+		SELECT observed_generation, machine_restarts, machine_restart_reason
 		  FROM control.agent_status WHERE agent_id = $1 FOR UPDATE`, name).
-		Scan(&row.observedGeneration, &row.machineRestarts, &row.machineRestartReason,
-			&row.machineUpAt, &row.machineDownAt, &row.memoryWaitUntil,
-			&row.runnerOOMKillID, &row.runnerOOMRecoveredID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return row, nil, fmt.Errorf("locking the status row of %s: %w", name, err)
+		Scan(&observedGeneration, &machineRestarts, &machineRestartReason)
+	if err != nil {
+		return nil, fmt.Errorf("locking the status row of %s: %w", name, err)
 	}
 	current := &apiv1.AgentStatus{
-		ObservedGeneration:    row.observedGeneration,
-		AgentPodRestarts:      row.machineRestarts,
-		Conditions:            nil,
-		AgentPodRestartReason: "",
+		ObservedGeneration: observedGeneration,
+		AgentPodRestarts:   machineRestarts,
 	}
-	if row.machineRestartReason != nil {
-		current.AgentPodRestartReason = *row.machineRestartReason
+	if machineRestartReason != nil {
+		current.AgentPodRestartReason = *machineRestartReason
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT type, status, reason, message, observed_generation, last_transition_at
 		  FROM control.agent_conditions WHERE agent_id = $1`, name)
 	if err != nil {
-		return row, nil, fmt.Errorf("reading the conditions of %s: %w", name, err)
+		return nil, fmt.Errorf("reading the conditions of %s: %w", name, err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var condition metav1Condition
-		if err := rows.Scan(&condition.Type, &condition.Status, &condition.Reason, &condition.Message,
-			&condition.ObservedGeneration, &condition.LastTransitionAt); err != nil {
-			return row, nil, fmt.Errorf("reading the conditions of %s: %w", name, err)
-		}
-		current.Conditions = append(current.Conditions, condition.Condition())
+	var condition metav1.Condition
+	if _, err := pgx.ForEachRow(rows, []any{
+		&condition.Type, (*string)(&condition.Status), &condition.Reason, &condition.Message,
+		&condition.ObservedGeneration, &condition.LastTransitionTime.Time,
+	}, func() error {
+		current.Conditions = append(current.Conditions, condition)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("reading the conditions of %s: %w", name, err)
 	}
-	if err := rows.Err(); err != nil {
-		return row, nil, fmt.Errorf("reading the conditions of %s: %w", name, err)
-	}
-	return row, current, nil
+	return current, nil
 }
 
 func ensureStatus(ctx context.Context, tx pgx.Tx, name string) error {
@@ -285,31 +264,20 @@ func ensureStatus(ctx context.Context, tx pgx.Tx, name string) error {
 	return nil
 }
 
-func writeStatus(ctx context.Context, tx pgx.Tx, name string, signalsVersion int64, row statusRow, status apiv1.AgentStatus) error {
+func writeStatus(ctx context.Context, tx pgx.Tx, name string, signalsVersion int64, status apiv1.AgentStatus) error {
 	var reason *string
 	if status.AgentPodRestartReason != "" {
 		reason = &status.AgentPodRestartReason
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO control.agent_status
-			(agent_id, observed_generation, observed_signal_version, machine_restarts,
-			 machine_restart_reason, machine_up_at, machine_down_at, memory_wait_until,
-			 runner_oom_kill_id, runner_oom_recovered_id, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
-		ON CONFLICT (agent_id) DO UPDATE SET
-			observed_generation = EXCLUDED.observed_generation,
-			observed_signal_version = EXCLUDED.observed_signal_version,
-			machine_restarts = EXCLUDED.machine_restarts,
-			machine_restart_reason = EXCLUDED.machine_restart_reason,
-			machine_up_at = EXCLUDED.machine_up_at,
-			machine_down_at = EXCLUDED.machine_down_at,
-			memory_wait_until = EXCLUDED.memory_wait_until,
-			runner_oom_kill_id = EXCLUDED.runner_oom_kill_id,
-			runner_oom_recovered_id = EXCLUDED.runner_oom_recovered_id,
-			updated_at = now()`,
-		name, status.ObservedGeneration, signalsVersion, status.AgentPodRestarts,
-		reason, row.machineUpAt, row.machineDownAt, row.memoryWaitUntil,
-		row.runnerOOMKillID, row.runnerOOMRecoveredID)
+		UPDATE control.agent_status
+		   SET observed_generation = $2,
+		       observed_signal_version = $3,
+		       machine_restarts = $4,
+		       machine_restart_reason = $5,
+		       updated_at = now()
+		 WHERE agent_id = $1`,
+		name, status.ObservedGeneration, signalsVersion, status.AgentPodRestarts, reason)
 	if err != nil {
 		return fmt.Errorf("writing the status of %s: %w", name, err)
 	}

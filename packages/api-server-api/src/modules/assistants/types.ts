@@ -44,6 +44,8 @@ export interface AssistantState {
   /* UNIT_BOUNDARY_DESCRIPTION: whether the platform finished making this Agent. A record the platform wrote and has not settled is a create still running behind the request that started it, which the client waits out rather than reading as an assistant it does not have. */
   ready: boolean;
   firstResult: AssistantFirstResult | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the person closed or finished the welcome since their last onboarding reset. While it is false, the first landing takes them to the assistant's chat and opens the welcome there. */
+  welcomed: boolean;
 }
 
 export interface AssistantsService {
@@ -64,11 +66,18 @@ export interface AssistantsService {
    * UNIT_BOUNDARY_DESCRIPTION: the person's one onboarding reset, which Settings ›
    * Internal features offers as a single button. The Get started checklist
    * starts over — every avatar locked again — and when the feature is on for them
-   * the assistant counts as never used again, so the first landing and the
-   * greeting come back, with an assistant they deleted made again when the name is
-   * free. Nothing is deleted — not the assistant, its sessions or its files — and
+   * the assistant counts as never used again, so the first landing, the welcome
+   * and the greeting come back, with an assistant they deleted made again when the
+   * name is free. Nothing is deleted — not the assistant, its sessions or its files — and
    * a person the feature is off for gets the checklist alone. The first result is
    * forgotten with it: onboarding starts over.
    */
   resetOnboarding(): Promise<void>;
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: records that the person closed or finished the
+   * welcome, so a later landing does not open it again. It writes the caller's own
+   * record only. A second call keeps the first time, and a person with no record
+   * gets a no-op. The onboarding reset clears the mark, so the welcome plays again.
+   */
+  markWelcomed(): Promise<void>;
 }

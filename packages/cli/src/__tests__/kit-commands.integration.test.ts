@@ -112,6 +112,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
   let started: string[];
   let scopes: readonly string[];
   let inspected: Record<string, StarterKitView>;
+  let failList: boolean;
   let defaultProvider: Agent["defaultProvider"];
   let owned: ConnectionView[];
 
@@ -123,6 +124,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     started = [];
     scopes = ALL_SCOPES;
     inspected = {};
+    failList = false;
     defaultProvider = undefined;
     owned = CONNECTIONS;
 
@@ -148,7 +150,10 @@ describe("dam kit and dam agent create --kit (integration)", () => {
           }),
         },
         starterKits: {
-          list: async () => [RESEARCH, PLAIN],
+          list: async () => {
+            if (failList) throw new Error("catalog list unavailable");
+            return [RESEARCH, PLAIN];
+          },
           inspect: async (url: string) => {
             const found = inspected[url];
             if (found) return found;
@@ -598,5 +603,17 @@ describe("dam kit and dam agent create --kit (integration)", () => {
       out.steps.filter((s) => s.kind === "connection").map((s) => s.done),
     ).toEqual([null, null]);
     expect(out.steps[0]!.note).toContain("needs credentials:read");
+  });
+
+  /** TEST_SCENARIO: a GitHub repository kit resolves via starterKits.inspect alone without calling starterKits.list. */
+  it("resolves a linked GitHub kit without calling starterKits.list", async () => {
+    inspected = { "https://github.com/acme/desk": LINKED };
+    failList = true;
+    const r = await dam("kit", "show", "github.com/acme/desk.git", "--json");
+    expect(r.exitCode, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({
+      ref: LINKED.link!.url,
+      kit: { id: LINKED.id },
+    });
   });
 });

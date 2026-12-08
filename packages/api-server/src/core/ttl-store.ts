@@ -1,4 +1,5 @@
 import type { Redis } from "ioredis";
+import { createTtlMap } from "./ttl-map.js";
 
 export interface TtlStore<T> {
   set(key: string, value: T): Promise<void>;
@@ -35,27 +36,22 @@ export function createMemoryTtlStore<T>(
   ttlMs: number,
   now: () => number = () => Date.now(),
 ): TtlStore<T> {
-  const entries = new Map<string, { value: T; expiresAt: number }>();
-  const live = (key: string) => {
-    const e = entries.get(key);
-    if (!e) return null;
-    if (now() > e.expiresAt) {
-      entries.delete(key);
-      return null;
-    }
-    return e;
-  };
+  const entries = createTtlMap<string, T>({
+    ttlMs,
+    now,
+    inclusiveExpiry: true,
+  });
   return {
     async set(key, value) {
-      entries.set(key, { value, expiresAt: now() + ttlMs });
+      entries.set(key, value);
     },
     async peek(key) {
-      return live(key)?.value ?? null;
+      return entries.get(key) ?? null;
     },
     async consume(key) {
-      const e = live(key);
+      const value = entries.get(key);
       entries.delete(key);
-      return e?.value ?? null;
+      return value ?? null;
     },
     async delete(key) {
       entries.delete(key);

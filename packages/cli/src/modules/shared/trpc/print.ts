@@ -2,7 +2,10 @@ import { TRPCClientError } from "@trpc/client";
 import type { Result } from "../../../result.js";
 import { EXIT_RUNTIME_FAILURE } from "../exit-codes.js";
 import type { AuthRequiredError, TransportError } from "../errors.js";
-import { formatAuthRejection } from "../auth-message.js";
+import {
+  formatAuthRejection,
+  type AuthRejectionOptions,
+} from "../auth-message.js";
 import { classifyTrpcError, trpcErrorCode } from "./classify.js";
 
 export interface ErrorDescription {
@@ -22,11 +25,13 @@ export function serverDetail(e: unknown): string {
 
 export function serviceErrorDescription(
   error: TransportError | AuthRequiredError,
-  host: string,
+  host?: string,
+  authOptions?: AuthRejectionOptions,
 ): ErrorDescription {
   if (error.kind === "auth-required") {
     return {
       stderr: formatAuthRejection(error.reason, {
+        ...authOptions,
         moved: error.moved === true,
       }),
       exitCode: EXIT_RUNTIME_FAILURE,
@@ -39,7 +44,9 @@ export function serviceErrorDescription(
     };
   }
   return {
-    stderr: `error: ${formatTransportError(error.reason, host)}\n`,
+    stderr: host
+      ? `error: ${formatTransportError(error.reason, host)}\n`
+      : `error: cannot reach server: ${error.reason}\n`,
     exitCode: EXIT_RUNTIME_FAILURE,
   };
 }

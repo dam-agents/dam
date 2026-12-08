@@ -16,10 +16,9 @@ export const SidePanelCloseScope = ClosesSidePanel.Provider;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The X that ends every side panel's top bar. It
- * closes the whole panel and hands focus to the rail's open tab,
- * which stays on screen; with no rail, as in the classic chat, to the top
- * bar's open tab, or to the main region. A section header shows it only where
- * clearing the side-panel tab closes the panel.
+ * closes the panel and hands focus to the top bar's pressed toggle or to the
+ * main region. A section header shows it only where the surrounding scope
+ * closes on its own or the section brings its own close.
  */
 export function SidePanelCloseButton({ onClose }: { onClose?: () => void }) {
   const closes = useContext(ClosesSidePanel);
@@ -30,17 +29,12 @@ export function SidePanelCloseButton({ onClose }: { onClose?: () => void }) {
 export function PanelCloseButton({ onClose }: { onClose?: () => void }) {
   const close = (e: MouseEvent<HTMLButtonElement>) => {
     const page = e.currentTarget.ownerDocument;
-    const bar = e.currentTarget
-      .closest('[data-testid="side-panel"]')
-      ?.querySelector('[data-testid="side-panel-bar"]');
-    (bar
-      ? (bar.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-        bar.querySelector<HTMLElement>("button"))
-      : (page.querySelector<HTMLElement>(
-          '[data-testid^="side-panel-tab-"][aria-pressed="true"]',
-        ) ?? page.getElementById("main"))
+    (
+      page.querySelector<HTMLElement>(
+        '[data-testid^="side-panel-tab-"][aria-pressed="true"]',
+      ) ?? page.getElementById("main")
     )?.focus();
-    (onClose ?? (() => useStore.getState().setSidePanelTab(null)))();
+    (onClose ?? (() => useStore.getState().setApprovalsOpen(false)))();
   };
   return (
     <div className="flex shrink-0 items-center justify-center max-md:hidden">

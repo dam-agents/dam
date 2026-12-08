@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql, type Db } from "db";
+import { and, desc, eq, sql, type Db } from "db";
 import { egressRules } from "db";
 import {
   canonicalEgressHost,
@@ -52,11 +52,6 @@ export interface EgressRulesRepository {
   platformRule(
     agentId: string,
   ): Promise<{ active: EgressRuleRow | null; everHeld: boolean }>;
-  reassignActiveSource(
-    agentId: string,
-    fromSources: string[],
-    toSource: EgressRuleSource,
-  ): Promise<void>;
   restorePresetSource(id: string): Promise<void>;
   revoke(id: string): Promise<void>;
   deleteForAgent(agentId: string): Promise<void>;
@@ -467,20 +462,6 @@ export function createEgressRulesRepository(db: Db): EgressRulesRepository {
         source: r.source,
         ...(r.port != null ? { port: r.port } : {}),
       }));
-    },
-
-    async reassignActiveSource(agentId, fromSources, toSource) {
-      if (fromSources.length === 0) return;
-      await db
-        .update(egressRules)
-        .set({ source: toSource })
-        .where(
-          and(
-            eq(egressRules.agentId, agentId),
-            eq(egressRules.status, "active"),
-            inArray(egressRules.source, fromSources),
-          ),
-        );
     },
 
     async restorePresetSource(id) {

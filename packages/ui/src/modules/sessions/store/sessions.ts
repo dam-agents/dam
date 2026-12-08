@@ -174,20 +174,21 @@ export const createSessionsSlice: StateCreator<
   [],
   SessionsSlice
 > = (set, get) => {
-  const updateDrafts = (
-    recipe: (drafts: Record<string, SessionDraft>) => boolean,
+  const commitDrafts = (
+    changes: ReadonlyArray<readonly [string, SessionDraft | null]>,
   ) => {
     const before = get().drafts;
+    const written = changes.filter(([key, draft]) =>
+      draft === null ? key in before : before[key] !== draft,
+    );
+    if (written.length === 0) return;
     const drafts = { ...before };
-    if (!recipe(drafts)) return;
-    set({ drafts });
-    for (const key of new Set([
-      ...Object.keys(before),
-      ...Object.keys(drafts),
-    ])) {
-      if (before[key] === drafts[key]) continue;
-      draftWriter.write(key, drafts[key] ?? null);
+    for (const [key, draft] of written) {
+      if (draft === null) delete drafts[key];
+      else drafts[key] = draft;
     }
+    set({ drafts });
+    for (const [key, draft] of written) draftWriter.write(key, draft);
   };
 
   const openDraftKey = (): string | null => {
@@ -197,15 +198,11 @@ export const createSessionsSlice: StateCreator<
 
   const dropAgentKeys = (agentId: string, doomed: (key: string) => boolean) => {
     const prefix = `${agentId}:`;
-    updateDrafts((drafts) => {
-      let changed = false;
-      for (const key of Object.keys(drafts)) {
-        if (!key.startsWith(prefix) || !doomed(key)) continue;
-        delete drafts[key];
-        changed = true;
-      }
-      return changed;
-    });
+    const changes: Array<readonly [string, null]> = [];
+    for (const key of Object.keys(get().drafts)) {
+      if (key.startsWith(prefix) && doomed(key)) changes.push([key, null]);
+    }
+    commitDrafts(changes);
   };
 
   const forgetSession = async (agentId: string, sessionId: string) => {
@@ -338,38 +335,40 @@ export const createSessionsSlice: StateCreator<
         s.runStarts.includes(at) ? s : { runStarts: [...s.runStarts, at] },
       ),
     setSessionError: (e) => set({ sessionError: e }),
-    setDraft: (key, patch) =>
-      updateDrafts((drafts) => {
-        const next = { ...(drafts[key] ?? EMPTY_DRAFT), ...patch };
-        const empty =
-          next.text.length === 0 &&
-          next.attachments.length === 0 &&
-          !next.droppedAttachmentNames?.length &&
-          next.continuesInvocation === undefined;
-        if (empty && !(key in drafts)) return false;
-        if (empty) delete drafts[key];
-        else drafts[key] = next;
-        return true;
-      }),
-    appendNewSessionDraft: (agentId, text) =>
-      updateDrafts((drafts) => {
-        const key = draftKey(agentId, null);
-        const current = drafts[key] ?? EMPTY_DRAFT;
-        drafts[key] = {
-          ...current,
-          text: current.text.length > 0 ? `${current.text}\n\n${text}` : text,
-        };
-        return true;
-      }),
-    continueInNewSessionDraft: (agentId, invocationId) =>
-      updateDrafts((drafts) => {
-        const key = draftKey(agentId, null);
-        drafts[key] = {
-          ...(drafts[key] ?? EMPTY_DRAFT),
-          continuesInvocation: invocationId,
-        };
-        return true;
-      }),
+    setDraft: (key, patch) => {
+      const next = { ...(get().drafts[key] ?? EMPTY_DRAFT), ...patch };
+      const empty =
+        next.text.length === 0 &&
+        next.attachments.length === 0 &&
+        !next.droppedAttachmentNames?.length &&
+        next.continuesInvocation === undefined;
+      commitDrafts([[key, empty ? null : next]]);
+    },
+    appendNewSessionDraft: (agentId, text) => {
+      const key = draftKey(agentId, null);
+      const current = get().drafts[key] ?? EMPTY_DRAFT;
+      commitDrafts([
+        [
+          key,
+          {
+            ...current,
+            text: current.text.length > 0 ? `${current.text}\n\n${text}` : text,
+          },
+        ],
+      ]);
+    },
+    continueInNewSessionDraft: (agentId, invocationId) => {
+      const key = draftKey(agentId, null);
+      commitDrafts([
+        [
+          key,
+          {
+            ...(get().drafts[key] ?? EMPTY_DRAFT),
+            continuesInvocation: invocationId,
+          },
+        ],
+      ]);
+    },
     dropDraftContinuation: (agentId) =>
       get().setDraft(draftKey(agentId, null), {
         continuesInvocation: undefined,
@@ -380,31 +379,25 @@ export const createSessionsSlice: StateCreator<
         attachments: [],
         droppedAttachmentNames: undefined,
       }),
-    clearDraft: (key) =>
-      updateDrafts((drafts) => {
-        if (!(key in drafts)) return false;
-        delete drafts[key];
-        return true;
-      }),
-    migrateDraft: (fromKey, toKey) =>
-      updateDrafts((drafts) => {
-        const moving = drafts[fromKey];
-        if (!moving) return false;
-        delete drafts[fromKey];
-        drafts[toKey] = moving;
-        return true;
-      }),
-    consumeDroppedAttachments: (key) =>
-      updateDrafts((drafts) => {
-        const entry = drafts[key];
-        if (!entry?.droppedAttachmentNames) return false;
-        if (entry.text.length === 0 && entry.attachments.length === 0) {
-          delete drafts[key];
-        } else {
-          drafts[key] = { text: entry.text, attachments: entry.attachments };
-        }
-        return true;
-      }),
+    clearDraft: (key) => commitDrafts([[key, null]]),
+    migrateDraft: (fromKey, toKey) => {
+      if (fromKey === toKey) return;
+      const moving = get().drafts[fromKey];
+      if (!moving) return;
+      commitDrafts([
+        [fromKey, null],
+        [toKey, moving],
+      ]);
+    },
+    consumeDroppedAttachments: (key) => {
+      const entry = get().drafts[key];
+      if (!entry?.droppedAttachmentNames) return;
+      const next =
+        entry.text.length === 0 && entry.attachments.length === 0
+          ? null
+          : { text: entry.text, attachments: entry.attachments };
+      commitDrafts([[key, next]]);
+    },
     pruneDrafts: (agentId, liveSessionIds) => {
       const keep = new Set(liveSessionIds.map((id) => draftKey(agentId, id)));
       keep.add(draftKey(agentId, null));

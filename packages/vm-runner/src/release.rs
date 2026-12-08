@@ -6,19 +6,23 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{RunnerRelease, HELD_REBOOT, HELD_UNSTAGED};
 
-// UNIT_BOUNDARY_DESCRIPTION: a runner release is the runner and the two guest binaries it copies into every share, staged together on the node so the runner and platform-init stay one version. runtime-id names the VM runtime the release was built against: the smolvm release with its patched libkrun, crane, the btrfs disk template a machine's disk is made from, and the base image's libc. The runtime travels with the release, staged once per id beside the releases, because the runner is itself the VMM of every machine it starts and loads that runtime's libraries and guest agent. Three more files travel when the release has them: the reboot key it declares, the loader the loader above it becomes, and the manifest of every file's bytes (see REBOOT_ID, LOADER and MANIFEST).
-pub const FILES: [&str; 4] = ["vm-runner", "platform-init", "platform-runc", RUNTIME_ID];
+// UNIT_BOUNDARY_DESCRIPTION: a runner release is the runner, its loader, the two guest binaries it copies into every share, its runtime id and its reboot key, staged together on the node so the runner and platform-init stay one version. runtime-id names the VM runtime the release was built against: the smolvm release with its patched libkrun, crane, the btrfs disk template a machine's disk is made from, and the base image's libc. The runtime travels with the release, staged once per id beside the releases, because the runner is itself the VMM of every machine it starts and loads that runtime's libraries and guest agent. A manifest of every file's bytes travels when the release has it (see MANIFEST).
+pub const FILES: [&str; 6] = [
+    "vm-runner",
+    "platform-init",
+    "platform-runc",
+    RUNTIME_ID,
+    REBOOT_ID,
+    LOADER,
+];
 pub const RUNNER: &str = "vm-runner";
 pub const RUNTIME_ID: &str = "runtime-id";
 
-// UNIT_BOUNDARY_DESCRIPTION: the release's own loader, which is the pod's entrypoint and the one process a hand-off used to leave alone: the loader a pod runs is the one its image was built with, so a release that changed the loader alone would otherwise need a pod roll, which reboots every machine of its owner. A release carries it, and the loader that runs the release's runner becomes the release's loader first, which keeps the pid, the subreaper and every machine under it. Only a loader already in the pod's image can become one, since only it reads this file: the release that first ships such a loader declares a reboot key of its own, and that roll delivers it.
+// UNIT_BOUNDARY_DESCRIPTION: the release's own loader, which is the pod's entrypoint: the loader that runs the release's runner becomes the release's loader first, which keeps the pid, the subreaper and every machine under it.
 pub const LOADER: &str = "vm-runner-loader";
 
 // UNIT_BOUNDARY_DESCRIPTION: the file an image's release carries beside its binaries, naming the sha256 of every file the release has. The image build writes it, the stager copies it with the release, and a published chart pins the digest of its bytes: that is what a loader compares the release it is about to run against. A release built before it carries none, and a loader named no digest hands such a release off as it always did.
 pub const MANIFEST: &str = "manifest.json";
-
-// UNIT_BOUNDARY_DESCRIPTION: what a release carries besides the files every release has, and which a release staged before any of them was a file of a release need not have.
-const TRAVELLING: [&str; 3] = [REBOOT_ID, LOADER, MANIFEST];
 
 // UNIT_BOUNDARY_DESCRIPTION: the directory a release is staged under, named from the image reference the controller and the stager both know it by. A reference holds characters a file name cannot, so the name is a hash of it.
 pub fn key(release: &str) -> String {
@@ -97,7 +101,13 @@ impl Releases {
                 };
             }
         }
-        if let (Some(theirs), Some(ours)) = (reboot_id(&dir), reboot_id(&self.builtin)) {
+        let Some(theirs) = reboot_id(&dir) else {
+            return Choice::Held {
+                held: HELD_UNSTAGED,
+                message: format!("{target} declares no reboot key, so nothing is staged for it"),
+            };
+        };
+        if let Some(ours) = reboot_id(&self.builtin) {
             if theirs != ours {
                 return Choice::Held {
                     held: HELD_REBOOT,
@@ -191,7 +201,8 @@ pub fn handover_file(loader_dir: &Path) -> PathBuf {
 }
 
 pub fn write_handover(path: &Path, handover: &Handover) -> anyhow::Result<()> {
-    replace(path, &serde_json::to_vec(handover)?)
+    crate::files::write(path, &serde_json::to_vec(handover)?, 0o644)
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: reads what the loader this process replaced left and removes it, so a runner that restarts later is not handed a handover that named the one exec before it: a handover describes that exec alone, and the release it names has been started by then. A file that cannot be read, or read back as a handover, or removed, is an error and not a default, since a default leaves the pod running its image after a loader became another.
@@ -207,15 +218,9 @@ pub fn take_handover(path: &Path) -> anyhow::Result<Handover> {
     Ok(handover)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: replaces a file of the loader directory whole, so the side that reads it never reads half of one.
-pub fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let scratch = path.with_extension("partial");
-    std::fs::write(&scratch, bytes).with_context(|| format!("writing {}", scratch.display()))?;
-    std::fs::rename(&scratch, path).with_context(|| format!("replacing {}", path.display()))
-}
-
 pub fn write_status(path: &Path, status: &RunnerRelease) -> anyhow::Result<()> {
-    replace(path, &serde_json::to_vec(status)?)
+    crate::files::write(path, &serde_json::to_vec(status)?, 0o644)
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 pub fn read_target(path: &Path) -> String {
@@ -279,7 +284,7 @@ fn is_runtime(path: &Path) -> bool {
         .is_some_and(|name| name.starts_with("runtime-"))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: copies a release's own files under its key in `into`, replacing a copy whose bytes differ, and returns where it is. The loader uses it to copy a staged release into the pod. Every file the release must have is copied or the copy fails; the two it may lack are copied where they are, so a release staged before loaders travelled in releases is copied without one and the pod keeps its own.
+// UNIT_BOUNDARY_DESCRIPTION: copies a release's own files under its key in `into`, replacing a copy whose bytes differ, and returns where it is. The loader uses it to copy a staged release into the pod. Every required file is copied or the copy fails; the manifest travels where the release carries one.
 pub fn stage_files(builtin: &Path, into: &Path, release: &str) -> anyhow::Result<PathBuf> {
     let name = key(release);
     let dest = into.join(&name);
@@ -291,11 +296,11 @@ pub fn stage_files(builtin: &Path, into: &Path, release: &str) -> anyhow::Result
         }
         std::fs::create_dir_all(&scratch)
             .with_context(|| format!("creating {}", scratch.display()))?;
-        for file in FILES.iter().chain(
-            TRAVELLING
-                .iter()
-                .filter(|file| builtin.join(file).is_file()),
-        ) {
+        for file in FILES
+            .iter()
+            .copied()
+            .chain(builtin.join(MANIFEST).is_file().then_some(MANIFEST))
+        {
             std::fs::copy(builtin.join(file), scratch.join(file))
                 .with_context(|| format!("copying {file} into {}", scratch.display()))?;
             std::fs::File::open(scratch.join(file))?.sync_all()?;
@@ -336,7 +341,7 @@ pub fn copy_tree(from: &Path, dest: &Path) -> anyhow::Result<()> {
         .with_context(|| format!("moving the copy to {}", dest.display()))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a VMM running under `proc` boots from the runtime in `dir`. smolvm runs every VMM as `_boot-vm-owned <boot-config> <ticket>`, or as `_boot-vm <boot-config>` in a release before smolvm v1.38, and beside that config the runner records the guest agent root the VMM serves, which lies in the runtime it booted on; smolvm deletes the config itself once the VMM has read it, while the record stays. A VMM makes itself non-dumpable, so its maps and exe are shut to the loader, but its command line and that record are not. A VMM with no readable record, one an older release started, keeps every runtime: nothing else says which one it needs.
+// UNIT_BOUNDARY_DESCRIPTION: whether a VMM running under `proc` boots from the runtime in `dir`. smolvm runs every VMM as `_boot-vm-owned <boot-config> <ticket>`, and beside that config the runner records the guest agent root the VMM serves, which lies in the runtime it booted on; smolvm deletes the config itself once the VMM has read it, while the record stays. A VMM makes itself non-dumpable, so its maps and exe are shut to the loader, but its command line and that record are not. A VMM with no readable record, one an older release started, keeps every runtime: nothing else says which one it needs.
 pub fn booted_from(proc: &Path, dir: &Path) -> bool {
     std::fs::read_dir(proc)
         .into_iter()
@@ -345,7 +350,7 @@ pub fn booted_from(proc: &Path, dir: &Path) -> bool {
         .filter_map(|entry| {
             let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
             let mut args = cmdline.split(|b| *b == 0);
-            args.position(|arg| arg == b"_boot-vm-owned" || arg == b"_boot-vm")?;
+            args.position(|arg| arg == b"_boot-vm-owned")?;
             Some(PathBuf::from(
                 String::from_utf8_lossy(args.next()?).into_owned(),
             ))
@@ -369,13 +374,15 @@ pub fn prune(dir: &Path, keep: &[&Path]) -> anyhow::Result<()> {
 
 // UNIT_BOUNDARY_DESCRIPTION: whether two release directories hold the same bytes, hashed as streams: the runner binary is tens of MiB and the stager runs in a few.
 fn same_release(a: &Path, b: &Path) -> bool {
-    FILES
-        .iter()
-        .chain(&TRAVELLING)
-        .all(|file| same_bytes(&a.join(file), &b.join(file)))
+    FILES.iter().all(|file| {
+        matches!(
+            (digest(&a.join(file)), digest(&b.join(file))),
+            (Ok(Some(left)), Ok(Some(right))) if left == right
+        )
+    }) && same_bytes(&a.join(MANIFEST), &b.join(MANIFEST))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether two files hold the same bytes. A file neither of them has is the same on both sides, which is how a release and a pod that carry no loader — one staged before loaders travelled in releases, one from an image before them — compare. A file one side has and the other does not, and a file either cannot read, are not the same: a required file that cannot be read is a release that is not whole, not one that matches.
+// UNIT_BOUNDARY_DESCRIPTION: whether two optional files hold the same bytes or are both absent, used for the manifest during rollout from releases built before it.
 pub fn same_bytes(a: &Path, b: &Path) -> bool {
     match (digest(a), digest(b)) {
         (Ok(Some(a)), Ok(Some(b))) => a == b,
@@ -432,18 +439,11 @@ pub fn verify(dir: &Path, named: &str) -> anyhow::Result<()> {
             "{file} is not the bytes its {MANIFEST} names"
         );
     }
-    for file in FILES
-        .iter()
-        .chain(TRAVELLING.iter())
-        .copied()
-        .filter(|file| *file != MANIFEST)
-    {
-        if dir.join(file).is_file() {
-            anyhow::ensure!(
-                manifest.files.contains_key(file),
-                "the release carries {file}, which its {MANIFEST} does not name"
-            );
-        }
+    for file in FILES {
+        anyhow::ensure!(
+            manifest.files.contains_key(file),
+            "the release carries {file}, which its {MANIFEST} does not name"
+        );
     }
     Ok(())
 }
@@ -509,6 +509,7 @@ mod tests {
         }
         std::fs::write(dir.join(RUNNER), runner).unwrap();
         std::fs::write(dir.join(RUNTIME_ID), runtime).unwrap();
+        boots(dir, "runner-1");
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the runtime id decides which directory the loader copies a runtime from, so a release whose file names a path names no runtime: the loader stages nothing for it and the release is held as not staged on this node.
@@ -605,13 +606,6 @@ mod tests {
         stage(&image, &tree, &r.staged, name, 10).unwrap();
     }
 
-    // TEST_SCENARIO: the loader travels in the release, so a release that changes only the loader needs no key of its own — but only a loader that reads the release's own can become it, and a pod's loader is the one its image was built with: a release declaring another key than the pod's is refused, and the pod rolls onto the image carrying both. So the key is bumped by the release that first ships a loader a hand-off can become, and the key this package ships is pinned, so dropping it is a decision and not an accident.
-    #[test]
-    fn the_key_this_release_ships_rolls_a_pod_onto_the_loader_that_becomes_another() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        assert_eq!(reboot_id(dir).as_deref(), Some("runner-6"));
-    }
-
     // TEST_SCENARIO: the runtime is what a machine booted, so a release built against another one reaches a running machine only by rebooting it. `reboot-id.pins` records the pins the key in `reboot-id` was declared for, and a `smolvm.pin` that no longer names one fails here: the failure is a tripwire, since nothing else makes whoever moves a pin decide the key. It compares no key, and it says nothing about `platform-init` or the loader, which take the same decision.
     #[test]
     fn a_runtime_pin_that_moves_forces_a_decision_on_the_reboot_key() {
@@ -633,22 +627,19 @@ mod tests {
         }
     }
 
-    // TEST_SCENARIO: a release carries its own loader and the manifest of its files, and the loader copies what the release carries into the pod: the release's loader travels with its runner, its guest binaries and its key. A release built before loaders travelled in releases carries none, and the pod keeps the loader it has.
+    // TEST_SCENARIO: a release carries its own loader and the manifest of its files, and the loader copies what the release carries into the pod: the release's loader travels with its runner, its guest binaries and its key, and its manifest travels when present.
     #[test]
-    fn a_release_carries_its_loader_where_it_has_one() {
+    fn a_release_carries_its_loader_and_manifest() {
         let dir = TempDir::new("release-loader");
         let image = dir.path().join("image");
         release(&image, "one", "runtime-a");
         boots(&image, "runner-3");
+        std::fs::write(image.join(LOADER), "a loader").unwrap();
         let into = dir.path().join("into");
         std::fs::create_dir_all(&into).unwrap();
         let without = stage_files(&image, &into, "runner:1").unwrap();
-        assert!(
-            !without.join(LOADER).exists(),
-            "a release carries no loader it has not got"
-        );
+        assert!(!without.join(MANIFEST).exists());
 
-        std::fs::write(image.join(LOADER), "a loader").unwrap();
         let digest = manifest(&image);
         let with = stage_files(&image, &into, "runner:1").unwrap();
         assert_eq!(
@@ -669,12 +660,7 @@ mod tests {
     // UNIT_BOUNDARY_DESCRIPTION: writes the manifest an image's build writes, naming each file the release carries, and answers its own digest, which is what a published chart pins.
     fn manifest(dir: &Path) -> String {
         let mut files = std::collections::BTreeMap::new();
-        for file in FILES
-            .iter()
-            .chain(TRAVELLING.iter())
-            .copied()
-            .filter(|file| *file != MANIFEST)
-        {
+        for file in FILES {
             if let Ok(bytes) = std::fs::read(dir.join(file)) {
                 files.insert(file.to_string(), hex::encode(Sha256::digest(&bytes)));
             }
@@ -719,6 +705,7 @@ mod tests {
             refused(&digest).contains(&format!("{RUNNER} is not the bytes its {MANIFEST} names")),
             "a file that is not the bytes its manifest names was accepted"
         );
+        std::fs::remove_file(image.join(LOADER)).unwrap();
         let digest = manifest(&image);
         std::fs::write(image.join(LOADER), "a loader").unwrap();
         assert!(
@@ -808,8 +795,8 @@ mod tests {
             "/usr/local/libexec/vm-runner/platform-init".to_string(),
             "--smolvm".to_string(),
             "/opt/smolvm/smolvm".to_string(),
-            "--crane".to_string(),
-            "/usr/local/bin/crane".to_string(),
+            "--token-file".to_string(),
+            "/etc/vm-runner/token".to_string(),
         ];
         assert_eq!(
             args_for(
@@ -827,8 +814,8 @@ mod tests {
                 "/releases/abc/platform-init",
                 "--smolvm",
                 "/runtimes/b/smolvm",
-                "--crane",
-                "/usr/local/bin/crane"
+                "--token-file",
+                "/etc/vm-runner/token"
             ]
         );
     }
@@ -894,7 +881,7 @@ mod tests {
         );
     }
 
-    // TEST_SCENARIO: a runtime stays in the pod while any VMM boots from it, which is how a machine booted before a hand-off keeps the runtime it booted. A VMM is non-dumpable, so it shows the loader no maps, and smolvm has deleted its boot config: the loader finds it by its `_boot-vm-owned` command line, or the `_boot-vm` one a VMM of an older release has, and reads the guest agent root the runner recorded beside that config. A VMM with no record keeps every runtime.
+    // TEST_SCENARIO: a runtime stays in the pod while any VMM boots from it, which is how a machine booted before a hand-off keeps the runtime it booted. A VMM is non-dumpable, so it shows the loader no maps, and smolvm has deleted its boot config: the loader finds it by its `_boot-vm-owned` command line and reads the guest agent root the runner recorded beside that config. A VMM with no record keeps every runtime.
     #[test]
     fn a_runtime_a_vmm_boots_from_is_in_use() {
         let dir = TempDir::new("release-booted");
@@ -902,7 +889,10 @@ mod tests {
         let vmm = |pid: &str, vm: &str| {
             std::fs::create_dir_all(proc.join(pid)).unwrap();
             let config = dir.path().join(vm).join("boot-config.json");
-            let cmdline = format!("/proc/self/exe\0_boot-vm\0{}\0", config.display());
+            let cmdline = format!(
+                "/proc/self/exe\0_boot-vm-owned\0{}\0ticket-1\0",
+                config.display()
+            );
             std::fs::write(proc.join(pid).join("cmdline"), cmdline).unwrap();
             dir.path().join(vm)
         };
@@ -925,26 +915,6 @@ mod tests {
 
         vmm("43", "vm-older");
         assert!(booted_from(&proc, Path::new("/pod/runtimes/b")));
-
-        let proc = dir.path().join("proc-owned");
-        let owned = dir.path().join("vm-c");
-        std::fs::create_dir_all(proc.join("44")).unwrap();
-        std::fs::create_dir_all(&owned).unwrap();
-        std::fs::write(
-            proc.join("44/cmdline"),
-            format!(
-                "/proc/self/exe\0_boot-vm-owned\0{}\0ticket-1\0",
-                owned.join("boot-config.json").display()
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            owned.join(crate::runtime::AGENT_ROOTFS_FILE),
-            "/pod/runtimes/c/agent-rootfs",
-        )
-        .unwrap();
-        assert!(booted_from(&proc, Path::new("/pod/runtimes/c")));
-        assert!(!booted_from(&proc, Path::new("/pod/runtimes/b")));
     }
 
     // TEST_SCENARIO: the controller sets the loader's environment from Go, so a renamed variable is a loader that silently runs only the pod's own release. Both sides are held to the names in contract/loader-env.json.

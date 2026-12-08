@@ -232,7 +232,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		stripManagedFields,
 	).Apps().V1().StatefulSets().Informer()
 
-	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, cfg).WithSecretMeta(metaClient).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
+	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, metaClient, cfg).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
 	if postgres != nil {
 		agentReconciler.WithAgentBackend(postgres).
 			WithAgentCache(postgres.Lister()).
@@ -409,7 +409,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	requeueOwner := func(obj interface{}, isInInitialList bool) {
 		if m, err := meta.Accessor(obj); err == nil {
 			// UNIT_BOUNDARY_DESCRIPTION: a runner that becomes ready is what a waking agent waits for, so the agents whose machine should run go in the urgent lane and their start reaches the new pod before the hibernated agents' stop calls, which hold the same owner lock one after another.
-			for _, name := range agentReconciler.OwnerVMAgents(reconciler.AgentOwner(m.GetLabels())) {
+			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
 				agentQueue.add(isInInitialList || !agentReconciler.MachineWanted(name), name)
 			}
 		}
@@ -480,8 +480,8 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			if oldSecret.ResourceVersion == newSecret.ResourceVersion {
 				return
 			}
-			for _, a := range agentReconciler.OwnerAgents(reconciler.AgentOwner(newSecret.Labels)) {
-				agentQueue.add(false, a.GetName())
+			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(newSecret.Labels)) {
+				agentQueue.add(false, name)
 			}
 		},
 		DeleteFunc: func(deleted coreinformers.DeletedSecret) {
@@ -519,7 +519,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		if postgres != nil {
 			n = spreadNames(postgres.Names(), agentQueue, driftInterval)
 		} else {
-			n = spreadStoreObjects(agentInformer.Informer().GetStore(), agentQueue, driftInterval)
+			n = spreadNames(storeNames(agentInformer.Informer().GetStore()), agentQueue, driftInterval)
 		}
 		slog.DebugContext(ctx, "drift sweep enqueued agents", "count", n, "over", driftInterval)
 	})
@@ -872,17 +872,15 @@ func resourceVersionChanged(oldObj, newObj interface{}) bool {
 	return oldMeta.GetResourceVersion() != newMeta.GetResourceVersion()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the sweep re-checks every agent there is, and handing them to the workers at once is what makes an agent someone is waiting for queue behind the whole fleet — measured at forty seconds of a saturated worker on an eighty-agent install, and it grows with the fleet. Spread across the interval instead, each agent is re-checked exactly as often as before and the queue is never more than a reconcile or two deep, so a create arriving mid-sweep is answered rather than parked. The cost is that an agent's first check after startup can land up to one interval later than it used to; nothing waits on a drift check, and a real change arrives through the informer rather than through this.
-func spreadStoreObjects(store cache.Store, queue interface{ AddAfter(string, time.Duration) }, over time.Duration) int {
+func storeNames(store cache.Store) []string {
 	items := store.List()
-	for i, obj := range items {
-		u := unstructuredFrom(obj)
-		if u == nil {
-			continue
+	names := make([]string, 0, len(items))
+	for _, obj := range items {
+		if u := unstructuredFrom(obj); u != nil {
+			names = append(names, u.GetName())
 		}
-		queue.AddAfter(u.GetName(), time.Duration(i)*over/time.Duration(len(items)))
 	}
-	return len(items)
+	return names
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: openStore rides out a database that is restarting with the controller and refuses to lead without one. Six attempts span about half a minute; past that the pod exits and comes back, which is visible where a zombie leader was not.

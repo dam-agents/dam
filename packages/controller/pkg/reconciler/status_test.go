@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -28,13 +27,10 @@ func TestUpdateAgentStatus_PublishesCondition(t *testing.T) {
 		s.ObservedGeneration = 2
 	}))
 
-	got, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-	require.Len(t, conds, 1)
-	ready := conds[0].(map[string]interface{})
-	assert.Equal(t, apiv1.ConditionReady, ready["type"])
-	assert.Equal(t, string(metav1.ConditionTrue), ready["status"])
+	got := getAgentFrom(t, dyn, "my-agent")
+	require.Len(t, got.Status.Conditions, 1)
+	assert.Equal(t, apiv1.ConditionReady, got.Status.Conditions[0].Type)
+	assert.Equal(t, metav1.ConditionTrue, got.Status.Conditions[0].Status)
 }
 
 func TestUpdateAgentStatus_ReconcileError(t *testing.T) {
@@ -48,13 +44,10 @@ func TestUpdateAgentStatus_ReconcileError(t *testing.T) {
 		setStatusCondition(s, apiv1.ConditionReconciled, false, "Reconciled", "ReconcileError", "boom", 0)
 	}))
 
-	got, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-	require.Len(t, conds, 1)
-	reconciled := conds[0].(map[string]interface{})
-	assert.Equal(t, string(metav1.ConditionFalse), reconciled["status"])
-	assert.Equal(t, "boom", reconciled["message"])
+	got := getAgentFrom(t, dyn, "my-agent")
+	require.Len(t, got.Status.Conditions, 1)
+	assert.Equal(t, metav1.ConditionFalse, got.Status.Conditions[0].Status)
+	assert.Equal(t, "boom", got.Status.Conditions[0].Message)
 }
 
 func TestUpdateAgentStatus_NoOpWhenUnchanged(t *testing.T) {
@@ -69,14 +62,10 @@ func TestUpdateAgentStatus_NoOpWhenUnchanged(t *testing.T) {
 		s.ObservedGeneration = 1
 	}
 	require.NoError(t, updateAgentStatus(context.Background(), dyn, "test-agents", "my-agent", mutate))
-	after1, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	rv1 := after1.GetResourceVersion()
+	rv1 := getAgentFrom(t, dyn, "my-agent").ResourceVersion
 
 	require.NoError(t, updateAgentStatus(context.Background(), dyn, "test-agents", "my-agent", mutate))
-	after2, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, rv1, after2.GetResourceVersion(), "redundant status update must not write")
+	assert.Equal(t, rv1, getAgentFrom(t, dyn, "my-agent").ResourceVersion, "redundant status update must not write")
 }
 
 func TestSetBackoffExceeded_StampsTerminalCondition(t *testing.T) {
@@ -85,28 +74,24 @@ func TestSetBackoffExceeded_StampsTerminalCondition(t *testing.T) {
 	})
 	require.NoError(t, err)
 	dyn := newFakeDynamic(u)
-	r := NewAgentReconciler(nil, dyn, &config.Config{Namespace: "test-agents"})
+	r := NewAgentReconciler(nil, dyn, newFakeMetadata(nil, dyn), &config.Config{Namespace: "test-agents"})
 
 	r.SetBackoffExceeded(context.Background(), "my-agent",
 		fmt.Errorf("gateway Service ClusterIP not yet assigned"))
 
-	got, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-	require.Len(t, conds, 1)
-	c := conds[0].(map[string]interface{})
-	assert.Equal(t, apiv1.ConditionReconciled, c["type"])
-	assert.Equal(t, string(metav1.ConditionFalse), c["status"])
-	assert.Equal(t, "BackoffLimitExceeded", c["reason"])
-	assert.Contains(t, c["message"], "gateway Service ClusterIP not yet assigned")
+	got := getAgentFrom(t, dyn, "my-agent")
+	require.Len(t, got.Status.Conditions, 1)
+	c := got.Status.Conditions[0]
+	assert.Equal(t, apiv1.ConditionReconciled, c.Type)
+	assert.Equal(t, metav1.ConditionFalse, c.Status)
+	assert.Equal(t, "BackoffLimitExceeded", c.Reason)
+	assert.Contains(t, c.Message, "gateway Service ClusterIP not yet assigned")
 
 	r.SetBackoffExceeded(context.Background(), "my-agent",
 		fmt.Errorf("gateway Service ClusterIP not yet assigned"))
-	again, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ = unstructured.NestedSlice(again.Object, "status", "conditions")
-	require.Len(t, conds, 1)
-	assert.Equal(t, c["message"], conds[0].(map[string]interface{})["message"], "a retry that fails the same way must not change the status, or its watch event requeues the Agent around the backoff")
+	again := getAgentFrom(t, dyn, "my-agent")
+	require.Len(t, again.Status.Conditions, 1)
+	assert.Equal(t, c.Message, again.Status.Conditions[0].Message, "a retry that fails the same way must not change the status, or its watch event requeues the Agent around the backoff")
 }
 
 func TestSetError_DoesNotDowngradeBackoffExceeded(t *testing.T) {
@@ -115,17 +100,14 @@ func TestSetError_DoesNotDowngradeBackoffExceeded(t *testing.T) {
 	})
 	require.NoError(t, err)
 	dyn := newFakeDynamic(u)
-	r := NewAgentReconciler(nil, dyn, &config.Config{Namespace: "test-agents"})
+	r := NewAgentReconciler(nil, dyn, newFakeMetadata(nil, dyn), &config.Config{Namespace: "test-agents"})
 
 	r.SetBackoffExceeded(context.Background(), "my-agent", fmt.Errorf("boom"))
 	_ = r.setError(context.Background(), "my-agent", "still failing")
 
-	got, err := dyn.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
-	require.Len(t, conds, 1)
-	c := conds[0].(map[string]interface{})
-	assert.Equal(t, "BackoffLimitExceeded", c["reason"], "setError must not downgrade BackoffLimitExceeded")
+	got := getAgentFrom(t, dyn, "my-agent")
+	require.Len(t, got.Status.Conditions, 1)
+	assert.Equal(t, "BackoffLimitExceeded", got.Status.Conditions[0].Reason, "setError must not downgrade BackoffLimitExceeded")
 }
 
 func TestUpdateAgentStatus_NotFound(t *testing.T) {

@@ -3,11 +3,13 @@ import type { ConnectionView, GrantScope } from "api-server-api";
 const OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import type { ConnectionService } from "../services/connection-service.js";
 import { readBackWarning } from "./connect-account.js";
+import { readAgentGrants } from "./resolve-agent-connections.js";
 
 export type PlatformAccessChange = "as-itself" | "as-owner";
 
@@ -20,21 +22,21 @@ function describe(agent: string, scope: GrantScope | null): string {
 /** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own that the platform admits to nothing, or as its owner, with the Connection's own key. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
 export async function scopeGrantPlatformAccess(deps: {
   createAgentService: (host: string) => AgentService;
-  svc: ConnectionService;
+  trpc: TrpcClient;
   host: string;
   connection: ConnectionView;
   agentRef: string;
   change: PlatformAccessChange | null;
   json: boolean;
 }): Promise<never> {
-  const { svc, host, connection, change, json } = deps;
+  const { trpc, host, connection, change, json } = deps;
   const agent = await resolveAgentOrExit(
     deps.createAgentService(host),
     deps.agentRef,
     host,
   );
   const stored = async (): Promise<GrantScope | null | undefined> => {
-    const grants = await svc.agentGrants(agent.id);
+    const grants = await readAgentGrants(trpc, agent.id);
     exitOnServiceError(grants, host);
     const grant = grants.value.find((g) => g.connectionId === connection.id);
     return grant === undefined ? undefined : (grant.scope ?? null);
@@ -51,10 +53,12 @@ export async function scopeGrantPlatformAccess(deps: {
   let access = current;
   if (change) {
     const sent = change === "as-itself" ? OWN_SCOPE : null;
-    const res = await svc.setGrantScope({
-      agentId: agent.id,
-      connectionId: connection.id,
-      scope: sent,
+    const res = await trpcCall(async () => {
+      await trpc.connections.setGrantScope.mutate({
+        agentId: agent.id,
+        connectionId: connection.id,
+        scope: sent,
+      });
     });
     exitOnServiceError(res, host);
     const read = await stored();

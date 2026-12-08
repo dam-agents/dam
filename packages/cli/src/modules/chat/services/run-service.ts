@@ -23,7 +23,7 @@ import {
   type RunConnection,
 } from "../infrastructure/acp-run-connection.js";
 import { acpUrl } from "../infrastructure/acp-session-client.js";
-import type { BootstrapContext, BootstrapError } from "./bootstrap.js";
+import type { BootstrapContext, BootstrapError } from "./chat-service.js";
 
 export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
 

@@ -19,6 +19,7 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -83,30 +84,18 @@ func setupReconciler(t *testing.T, agent *apiv1.Agent, objects ...runtime.Object
 		}
 		return false, svc, nil
 	})
-	cfg := &config.Config{
-		Namespace:          "test-agents",
-		ReleaseNamespace:   "default",
-		ReleaseName:        "platform",
-		HarnessServerPort:  4001,
-		EnvoyImage:         "mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2",
-		EnvoyPort:          10000,
-		IstioTrustDomain:   "cluster.local",
-		IstioWaypointName:  "apiserver-waypoint",
-		IstioHostProbeSNAT: []string{"169.254.7.127/32", "fd16:9254:7127:1337:ffff:ffff:ffff:ffff/128"},
-		AgentBase: config.AgentBase{
-			VMIdleTimeout: config.Duration(time.Hour),
-		},
-		HarnessTemplateDefaults: config.HarnessTemplateDefaults{
-			StorageSize: "10Gi",
-		},
-	}
+	cfg := cloneTestConfig(func(c *config.Config) {
+		c.ExtAuthzPort = 0
+		c.AgentBase.VMIdleTimeout = config.Duration(time.Hour)
+	})
 	var dynObjs []runtime.Object
 	if agent != nil {
 		u, err := agentToUnstructured(agent)
 		require.NoError(t, err)
 		dynObjs = append(dynObjs, u)
 	}
-	r := NewAgentReconciler(client, newFakeDynamic(dynObjs...), cfg).WithSecretMeta(secretMetadataClient(objects...))
+	dyn := newFakeDynamic(dynObjs...)
+	r := NewAgentReconciler(client, dyn, newFakeMetadata(client, dyn), cfg)
 	return r, client
 }
 
@@ -117,21 +106,6 @@ func readyPod(name string) *corev1.Pod {
 			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
 		},
 	}
-}
-
-func agentCondition(t *testing.T, r *AgentReconciler, name, condType string) (string, bool) {
-	t.Helper()
-	u, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(context.Background(), name, metav1.GetOptions{})
-	require.NoError(t, err)
-	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	for _, c := range conds {
-		m, ok := c.(map[string]interface{})
-		if ok && m["type"] == condType {
-			st, _ := m["status"].(string)
-			return st, true
-		}
-	}
-	return "", false
 }
 
 func rolloutSS(name string, generation, observedGen int64, updateRev string) *appsv1.StatefulSet {
@@ -507,16 +481,6 @@ func TestReconcileOrphanLeafSecrets(t *testing.T) {
 	assert.Equal(t, "7", *preconditions.ResourceVersion)
 }
 
-func secretListCount(client *fake.Clientset) int {
-	count := 0
-	for _, action := range client.Actions() {
-		if action.GetVerb() == "list" && action.GetResource().Resource == "secrets" {
-			count++
-		}
-	}
-	return count
-}
-
 // TEST_SCENARIO: a Secret that changed after the sweep listed it is left to the next pass: the delete names the resource version the list carried, the API server answers a conflict, and the pass neither retries nor treats it as a failure.
 func TestReconcileOrphanLeafSecretsLeavesAChangedSecretToTheNextSweep(t *testing.T) {
 	orphan := &corev1.Secret{
@@ -565,34 +529,36 @@ func TestReconcileOrphanLeafSecretsReadsTheFleetOnce(t *testing.T) {
 	lists, gets := emptyBackend.readCounts()
 	assert.Equal(t, 0, lists, "the pass listed the fleet with no leaf Secret to check")
 	assert.Equal(t, 0, gets, "the pass read an Agent with no leaf Secret to check")
-	assert.Zero(t, secretListCount(emptyClient), "a pass with no leaf must not list Secrets")
+	assert.Zero(t, countActions(emptyClient.Actions(), "list", "secrets"), "a pass with no leaf must not list Secrets")
 
 	r, client := setupReconciler(t, nil, leaves...)
 	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
 	r.WithAgentBackend(backend)
 	createAgents(t, r, agents...)
-	var listed []metav1.ListOptions
-	inner := r.listSecretMeta
-	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
-		listed = append(listed, opts)
-		return inner(ctx, opts)
-	}
+	metaClient := r.meta.(*metadatafake.FakeMetadataClient)
+	metaClient.ClearActions()
 	lists, gets = backend.readCounts()
 	r.ReconcileOrphanLeafSecrets(ctx)
 	afterLists, afterGets := backend.readCounts()
 	assert.Equal(t, 1, afterLists-lists, "the pass read the fleet more than once")
 	assert.Equal(t, 0, afterGets-gets, "the pass read a healthy Agent live")
-	assert.Equal(t, []metav1.ListOptions{
-		{LabelSelector: labelEnvoyLeaf, FieldSelector: "type=kubernetes.io/tls"},
-	}, listed, "the pass asked the API server for its own leaves by label")
-	assert.Zero(t, secretListCount(client), "the pass listed Secrets through the client that carries their payloads")
+	var listed []k8stesting.ListRestrictions
+	for _, a := range metaClient.Actions() {
+		if la, ok := a.(k8stesting.ListAction); ok && la.GetResource() == secretsGVR {
+			listed = append(listed, la.GetListRestrictions())
+		}
+	}
+	require.Len(t, listed, 1, "the pass asked the API server for its own leaves once")
+	assert.Equal(t, labelEnvoyLeaf, listed[0].Labels.String(), "the pass asked the API server for its own leaves by label")
+	assert.Equal(t, "type=kubernetes.io/tls", listed[0].Fields.String(), "the pass asked the API server for TLS Secrets only")
+	assert.Zero(t, countActions(client.Actions(), "list", "secrets"), "the pass listed Secrets through the client that carries their payloads")
 	for _, agent := range agents {
 		_, err := client.CoreV1().Secrets("test-agents").Get(ctx, EnvoyLeafSecretName(agent.Name), metav1.GetOptions{})
 		require.NoError(t, err, "a live Agent's leaf Secret was removed")
 	}
 
 	orphan := agents[2]
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(ctx, orphan.Name, metav1.DeleteOptions{}))
+	deleteAgent(t, r, orphan.Name)
 	lists, gets = backend.readCounts()
 	r.ReconcileOrphanLeafSecrets(ctx)
 	afterLists, afterGets = backend.readCounts()

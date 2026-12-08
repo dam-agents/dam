@@ -71,7 +71,7 @@ func renderOwnerGateway(agents []ownerGatewayAgent, cfg *config.Config, repair *
 			"name":         "envoy.bootstrap.internal_listener",
 			"typed_config": ev{"@type": "type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener"},
 		}},
-		"static_resources": ev{"clusters": ownerSharedClusters(shared), "listeners": []any{ownerHealthListener(cfg.EnvoyPort)}},
+		"static_resources": ev{"clusters": gatewayClusters(shared, false), "listeners": []any{ownerHealthListener(cfg.EnvoyPort)}},
 		"dynamic_resources": ev{
 			"lds_config": watchedConfigSource(ownerGatewayLDSKey),
 			"cds_config": watchedConfigSource(ownerGatewayCDSKey),
@@ -179,24 +179,6 @@ func ownerHealthListener(port int) ev {
 			},
 		}}}},
 	}
-}
-func ownerSharedClusters(p bootstrapParams) []any {
-	clusters := []any{
-		dynamicForwardProxyCluster("dynamic_forward_proxy_https", true, p.UpstreamTrustedCA),
-		dynamicForwardProxyCluster("dynamic_forward_proxy_tcp", false, ""),
-		dynamicForwardProxyCluster("dynamic_forward_proxy_http", false, ""),
-		pinnedTCPCluster("harness_passthrough", p.HarnessHost, p.HarnessPort),
-	}
-	if p.ObjectStoreAuthority != "" {
-		clusters = append(clusters, pinnedTCPCluster("objectstore_passthrough", p.ObjectStoreHost, p.ObjectStorePort))
-	}
-	if p.Telemetry {
-		clusters = append(clusters, pinnedTCPCluster("otel_collector", p.TelemetryCollectorHost, p.TelemetryCollectorPort))
-	}
-	if p.OTel.Collector {
-		clusters = append(clusters, buildOTelExportCluster(p))
-	}
-	return clusters
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the harness guard of one agent. A CONNECT to the harness authority, and a plain request for it, both end here as HTTP, so the guard reads the path. Only the agent's own `/api/agents/<id>/` prefix reaches the harness, WebSocket upgrades included for the runtime's tRPC, and the request leaves stamped with the agent; anything else is refused here. Paths are normalized and merged, and escaped slashes refused, before the match, so `..` or `%2F` cannot step into a sibling's prefix.

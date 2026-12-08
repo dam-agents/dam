@@ -100,10 +100,11 @@ describe("shared trpc-client adapter", () => {
     });
 
     await Promise.all([
-      trpc.satellites.claim.mutate({
+      trpc.satellites.claimFenced.mutate({
         satellite: "box",
         capacity: 0,
         waitMs: 0,
+        incarnation: "11111111-1111-4111-8111-111111111111",
       }),
       trpc.satellites.claimFenced.mutate({
         satellite: "box",
@@ -111,17 +112,17 @@ describe("shared trpc-client adapter", () => {
         waitMs: 0,
         incarnation: "22222222-2222-4222-8222-222222222222",
       }),
-      trpc.satellites.heartbeat.mutate({ satellite: "box", running: [] }),
+      trpc.satellites.heartbeatFenced.mutate({
+        satellite: "box",
+        running: [],
+        incarnation: "22222222-2222-4222-8222-222222222222",
+      }),
     ]);
 
-    expect(paths.filter((p) => p === "satellites.claim")).toHaveLength(1);
-    expect(paths.filter((p) => p === "satellites.claimFenced")).toHaveLength(1);
+    expect(paths.filter((p) => p === "satellites.claimFenced")).toHaveLength(2);
     expect(
       paths.some(
-        (p) =>
-          p.includes(",") &&
-          (p.includes("satellites.claim") ||
-            p.includes("satellites.claimFenced")),
+        (p) => p.includes(",") && p.includes("satellites.claimFenced"),
       ),
     ).toBe(false);
   });
@@ -233,7 +234,11 @@ describe("shared trpc-client adapter", () => {
     const { asked, trpc, reason } = await movedPair(307);
 
     await expect(
-      trpc.satellites.heartbeat.mutate({ satellite: "box", running: [] }),
+      trpc.satellites.heartbeatFenced.mutate({
+        satellite: "box",
+        running: [],
+        incarnation: "22222222-2222-4222-8222-222222222222",
+      }),
     ).rejects.toThrow(reason);
     expect(asked).toEqual([]);
   });

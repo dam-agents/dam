@@ -17,7 +17,6 @@ function toView(tmpl: Template) {
     tags: tmpl.spec.tags,
     docsUrl: tmpl.spec.docsUrl,
     releaseNotesUrl: tmpl.spec.releaseNotesUrl,
-    setupNote: tmpl.spec.setupNote,
     experimental: tmpl.spec.experimental ?? false,
   };
 }

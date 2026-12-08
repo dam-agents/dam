@@ -1,88 +1,28 @@
 import { describe, expect, test } from "vitest";
 
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
+import {
+  makeFakeApprovalsRepo,
+  makePendingApprovalRow,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 function extAuthzRow(
   overrides: Partial<PendingApprovalRow> = {},
 ): PendingApprovalRow {
-  return {
-    id: "appr-1",
-    type: "ext_authz",
-    agentId: "agent-1",
-    ownerSub: "owner-1",
-    sessionId: null,
-    payload: {
-      kind: "ext_authz",
-      host: "api.example.com",
-      method: "GET",
-      path: "/v1/data",
-    },
-    createdAt: new Date(),
+  return makePendingApprovalRow({
     expiresAt: new Date(Date.now() - 60_000),
-    resolvedAt: null,
-    verdict: null,
-    decidedBy: null,
     status: "expired",
-    deliveredAt: null,
     ...overrides,
-  };
+  });
 }
 
 function makeService(seed: PendingApprovalRow) {
-  const rows = [seed];
+  const fake = makeFakeApprovalsRepo();
+  fake.setInitial(seed);
   const inserts: { verdict: string; agentId: string }[] = [];
-  const repo: ApprovalsRepository = {
-    insertPending: async () => true,
-    insertIfAbsent: async () => true,
-    insertSettled: async () => true,
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    findActivePendingExtAuthz: async () => null,
-    findActivePendingWebSearch: async () => null,
-    findActivePendingMcpToolCall: async () => null,
-    findActivePendingSlackPost: async () => null,
-    consumeAllowOnce: async () => null,
-    consumeDenyOnce: async () => null,
-    listPendingForOwner: async () => rows,
-    listPendingForInstance: async () => rows,
-    resolvePending: async (id, verdict, decidedBy) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      row.status = "resolved";
-      if (verdict !== "deny_once") row.verdict = verdict;
-      row.decidedBy = decidedBy;
-      row.resolvedAt = new Date();
-      return true;
-    },
-    resolveExpired: async (id, verdict, decidedBy) => {
-      const row = rows.find((r) => r.id === id && r.status === "expired");
-      if (!row) return false;
-      row.status = "resolved";
-      row.verdict = verdict;
-      row.decidedBy = decidedBy;
-      row.resolvedAt = new Date();
-      row.deliveredAt = new Date();
-      return true;
-    },
-    markDelivered: async () => {},
-    correctResolvedVerdict: async () => false,
-    listResolvedUndelivered: async () => [],
-    listPendingRouted: async () => [],
-    countSince: async () => 0,
-    raiseRoute: async () => false,
-    clearRefusal: async () => false,
-    expirePending: async () => false,
-    expireOverdue: async () => [],
-    deleteForAgent: async () => {},
-    listDistinctAgentIds: async () => [],
-    listPendingChildEgressRequests: async () => [],
-    listPendingWiderChildEgressRequests: async () => [],
-    listAgentsWithPendingChildEgressRequests: async () => [],
-  };
-  const service = createApprovalsService({
-    repo,
-    webSearchRuleWriter: { write: async () => {} },
+  const service = makeTestApprovalsService({
+    repo: fake.repo,
     egressRuleWriter: {
       insert: async (input) => {
         inserts.push({ verdict: input.verdict, agentId: input.agentId });
@@ -92,14 +32,8 @@ function makeService(seed: PendingApprovalRow) {
         };
       },
     },
-    wrapperFrameSender: { send: async () => {} },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
-  return { rows, service, inserts };
+  return { rows: fake.rows, service, inserts };
 }
 
 describe("approvals verdicts on expired requests (#2125)", () => {

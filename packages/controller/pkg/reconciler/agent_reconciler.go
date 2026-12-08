@@ -43,14 +43,14 @@ import (
 type AgentReconciler struct {
 	client  kubernetes.Interface
 	dynamic dynamic.Interface
+	meta    metadata.Interface
 	config  *config.Config
 
 	budgetMu              sync.Mutex
-	ownerLocks            map[string]*sync.Mutex
+	ownerLocks            ownerLocker
 	parkedRetry           map[string]struct{}
 	memoryGraces          map[string]memoryGrace
 	memoryWaitWrites      sync.Map
-	busyProbe             func(ctx context.Context, agentName string) bool
 	podStatus             func(ctx context.Context, agentName string) (idle, answered bool)
 	runnerMu              sync.Mutex
 	runners               map[string]runnerConn
@@ -65,12 +65,10 @@ type AgentReconciler struct {
 	lifetime              context.Context
 	podResize             atomic.Int32
 	backend               AgentBackend
-	listSecretMeta        func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error)
 	anchors               bool
 	absorbed              func(context.Context) error
-	anchorOrphanSince     sync.Map
+	orphans               graceTracker
 	anchorLocks           sync.Map
-	releaseNsOrphanSince  sync.Map
 	agentCache            cache.GenericLister
 	agentCacheSynced      cache.InformerSynced
 	budgetCache           cache.GenericLister
@@ -105,8 +103,6 @@ type AgentReconciler struct {
 	poolLevels            sync.Map
 	notReadyPolls         sync.Map
 	vmStartClocks         sync.Map
-	ownerless             sync.Map
-	orphanMachines        sync.Map
 	machineWatchMu        sync.Mutex
 	machineWatches        map[string]*machineWatch
 	pressureWatches       map[string]*machineWatch
@@ -133,26 +129,11 @@ type AgentReconciler struct {
 	ownerGatewayGone sync.Map
 }
 
-func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, cfg *config.Config) *AgentReconciler {
-	r := &AgentReconciler{client: client, dynamic: dyn, config: cfg, rollViewTTL: runnerRollViewTTL,
+func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, meta metadata.Interface, cfg *config.Config) *AgentReconciler {
+	r := &AgentReconciler{client: client, dynamic: dyn, meta: meta, config: cfg, rollViewTTL: runnerRollViewTTL,
 		backend: crAgentBackend{dynamic: dyn, namespace: cfg.Namespace}}
-	r.busyProbe = func(ctx context.Context, name string) bool {
-		idle, answered := agentIdleStatus(ctx, r.config.Namespace, name)
-		return answered && !idle
-	}
 	r.podStatus = func(ctx context.Context, name string) (bool, bool) {
 		return agentIdleStatus(ctx, r.config.Namespace, name)
-	}
-	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
-		list, err := client.CoreV1().Secrets(cfg.Namespace).List(ctx, opts)
-		if err != nil {
-			return nil, err
-		}
-		objects := make([]metav1.Object, 0, len(list.Items))
-		for i := range list.Items {
-			objects = append(objects, &list.Items[i])
-		}
-		return objects, nil
 	}
 	return r
 }
@@ -446,11 +427,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return applyNetworkPolicy(ctx, r.client, BuildGatewayEgressNetworkPolicy(name, r.config, ownerRef))
 		}),
 		func() (err error) {
-			desired, err := r.ownerGatewayServiceFor(ctx, BuildGatewayService(name, r.config, ownerRef), owner)
-			if err != nil {
-				return fmt.Errorf("reading gateway service: %v", err)
-			}
-			if liveGatewaySvc, err = ensureGatewayService(ctx, r.client, desired, r.anchors); err != nil {
+			if liveGatewaySvc, err = r.reconcileGatewayService(ctx, BuildGatewayService(name, r.config, ownerRef), owner); err != nil {
 				return fmt.Errorf("ensuring gateway service: %v", err)
 			}
 			return nil
@@ -963,6 +940,7 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 
 	r.clearParkedRetry(name)
 	r.memoryWaitWrites.Delete(name)
+	r.orphans.clear(orphanAnchorPrefix + name)
 	unresolvedGrants.forget(name)
 	return nil
 }
@@ -1021,7 +999,7 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 		slog.Warn("orphan leaf Secret GC: skipped, the Agent store is not the absorbed one", "error", err)
 		return
 	}
-	leaves, err := r.listSecretMeta(ctx, metav1.ListOptions{
+	leaves, err := r.meta.Resource(secretsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labelEnvoyLeaf,
 		FieldSelector: "type=" + string(corev1.SecretTypeTLS),
 	})
@@ -1030,13 +1008,14 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 		return
 	}
 	type leafSecret struct {
-		object metav1.Object
+		object *metav1.PartialObjectMetadata
 		agent  string
 	}
 	var candidates []leafSecret
-	for _, object := range leaves {
-		agent := object.GetLabels()[labelEnvoyLeaf]
-		if agent == "" || object.GetName() != EnvoyLeafSecretName(agent) {
+	for i := range leaves.Items {
+		object := &leaves.Items[i]
+		agent := object.Labels[labelEnvoyLeaf]
+		if agent == "" || object.Name != EnvoyLeafSecretName(agent) {
 			continue
 		}
 		candidates = append(candidates, leafSecret{object: object, agent: agent})
@@ -1064,40 +1043,23 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 			slog.Warn("orphan leaf Secret GC: API lookup failed", "agent", one.agent, "error", err)
 			continue
 		}
-		uid, version := one.object.GetUID(), one.object.GetResourceVersion()
-		err = r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.object.GetName(), metav1.DeleteOptions{
+		uid, version := one.object.UID, one.object.ResourceVersion
+		err = r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.object.Name, metav1.DeleteOptions{
 			Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version},
 		})
 		if errors.IsConflict(err) {
 			continue
 		}
 		if err != nil {
-			slog.Warn("orphan leaf Secret GC: delete failed", "secret", one.object.GetName(), "agent", one.agent, "error", err)
+			slog.Warn("orphan leaf Secret GC: delete failed", "secret", one.object.Name, "agent", one.agent, "error", err)
 			continue
 		}
-		slog.Info("orphan leaf Secret GC: deleted Secret for missing agent", "secret", one.object.GetName(), "agent", one.agent)
+		slog.Info("orphan leaf Secret GC: deleted Secret for missing agent", "secret", one.object.Name, "agent", one.agent)
 		deleted++
 	}
 	if deleted > 0 {
 		slog.Info("orphan leaf Secret GC: sweep complete", "deleted", deleted, "scanned", len(candidates))
 	}
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the sweep's view of the namespace's Secret metadata. A reconciler with no metadata client answers through the typed client, whose List carries every Secret's payload through the controller, so production always sets one. The delete names the UID and the resource version the sweep listed, so a Secret that changed in between waits for the next pass.
-func (r *AgentReconciler) WithSecretMeta(meta metadata.Interface) *AgentReconciler {
-	namespace := r.config.Namespace
-	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
-		list, err := meta.Resource(secretsGVR).Namespace(namespace).List(ctx, opts)
-		if err != nil {
-			return nil, err
-		}
-		objects := make([]metav1.Object, 0, len(list.Items))
-		for i := range list.Items {
-			objects = append(objects, &list.Items[i])
-		}
-		return objects, nil
-	}
-	return r
 }
 
 func (r *AgentReconciler) setError(ctx context.Context, name, msg string) error {

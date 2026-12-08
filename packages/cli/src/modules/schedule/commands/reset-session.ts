@@ -1,16 +1,15 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { describeScheduleError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ScheduleService } from "../services/schedule-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { getSchedule } from "./get.js";
 
-export function buildResetSessionCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createScheduleService: (host: string) => ScheduleService;
-}): Command {
+export function buildResetSessionCommand(deps: TrpcCommandDeps): Command {
   return new Command("reset-session")
     .description(
       "Clear a continuous schedule's accumulated session so the next tick starts fresh",
@@ -27,9 +26,9 @@ export function buildResetSessionCommand(deps: {
     )
     .action(async (id: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createScheduleService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const current = await svc.get(id);
+      const current = await getSchedule(trpc, id);
       exitOnServiceError(current, host, describeScheduleError);
 
       const sessionMode = current.value.sessionMode ?? "fresh";
@@ -46,7 +45,9 @@ export function buildResetSessionCommand(deps: {
         process.exit(EXIT_SUCCESS);
       }
 
-      const result = await svc.resetSession(id);
+      const result = await trpcCall(async () => {
+        await trpc.schedules.resetSession.mutate({ id });
+      });
       exitOnServiceError(result, host);
 
       if (opts.json) {

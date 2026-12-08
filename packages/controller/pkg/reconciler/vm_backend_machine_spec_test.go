@@ -150,8 +150,8 @@ func TestVMBackendRunsAMachineOnTheSandboxNode(t *testing.T) {
 	_, err = r.client.AppsV1().StatefulSets("test-agents").Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err, "the paired gateway is unchanged")
 
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, "my-agent")
+	assert.Equal(t, "agent", svc.Labels["agent-platform.ai/role"])
 	assert.Equal(t, vmRunnerSelector(testOwner), svc.Spec.Selector, "the agent Service selects the owner's runner")
 	assert.NotEqual(t, corev1.ClusterIPNone, svc.Spec.ClusterIP, "a headless Service would hand back the pod address without remapping the port")
 	assert.Equal(t, intstr.FromInt(31000), svc.Spec.Ports[0].TargetPort, "the agent port maps onto the one this machine publishes on the runner")

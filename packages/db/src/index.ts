@@ -22,7 +22,6 @@ export {
   agentEnv,
   agentInheritance,
   environments,
-  environmentAccessLists,
   agentEnvironmentMembers,
   environmentMembers,
   agentEnvironmentAgentMembers,

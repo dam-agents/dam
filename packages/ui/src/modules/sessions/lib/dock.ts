@@ -1,5 +1,3 @@
-import type { SidePanelTab } from "./side-panel.js";
-
 export type Dock =
   | { kind: "file"; path: string }
   | { kind: "artifact"; id: string }
@@ -31,13 +29,11 @@ export function dockKey(dock: Dock | null): string | null {
   }
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: the side panel shows at most one docked item, so the item the person opens names the tab that shows it. */
-export const dockTab: Record<Dock["kind"], SidePanelTab> = {
-  file: "files",
-  artifact: "artifacts",
-  browser: "browser",
-  changes: "changes",
-  processes: "processes",
-  "process-output": "processes",
-  delegation: "delegation",
-};
+/** UNIT_BOUNDARY_DESCRIPTION: only the browser, an open file, and an open artifact maximize, and each file or artifact carries its own maximize key. */
+export function maximizableView(dock: Dock | null): string | null {
+  if (dock === null) return null;
+  if (dock.kind === "browser") return "browser";
+  if (dock.kind === "file") return `file:${dock.path}`;
+  if (dock.kind === "artifact") return `artifact:${dock.id}`;
+  return null;
+}

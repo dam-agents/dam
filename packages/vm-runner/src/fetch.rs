@@ -395,21 +395,89 @@ pub fn unpacked_size(
     Some((bytes, estimate))
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the bytes free to this process on the filesystem holding `dir`, and the filesystem's size, as the kubelet reads both for its free-space eviction thresholds; or nothing when it cannot be asked.
-pub fn disk_space(dir: &Path) -> Option<(u64, u64)> {
+// UNIT_BOUNDARY_DESCRIPTION: the room a filesystem reports: the bytes free to this process and the filesystem's size, as the kubelet reads both for its free-space eviction thresholds, and its inodes, where it counts them. `None` from `disk_space` is a filesystem that could not be asked, and `inodes` is `None` where it keeps no inode count at all, as btrfs reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub free: u64,
+    pub size: u64,
+    pub inodes: Option<(u64, u64)>,
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the snapshots a test has the filesystem report for one directory, in place of the kernel's answers: each read takes the next one and repeats the last, so a test can change what a later read sees, and `reads` is how many were asked for. A directory nothing is seeded for is read from the kernel, so tests that seed share nothing. Nothing seeds one in production.
+#[cfg(test)]
+static SEEDED: std::sync::Mutex<Option<Vec<Seeded>>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+struct Seeded {
+    dir: PathBuf,
+    snapshots: Vec<libc::statvfs>,
+    reads: usize,
+}
+
+pub fn disk_space(dir: &Path) -> Option<Space> {
+    Some(Space::from_statvfs(&raw_statvfs(dir)?))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot of the filesystem holding `dir`, from the kernel, or from what a test seeded for it.
+fn raw_statvfs(dir: &Path) -> Option<libc::statvfs> {
+    #[cfg(test)]
+    if let Some(stat) = seeded(dir) {
+        return Some(stat);
+    }
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
     // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
     let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    #[allow(clippy::unnecessary_cast)]
-    (rc == 0).then(|| {
-        (
-            (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),
-            (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64),
-        )
-    })
+    (rc == 0).then_some(stat)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the snapshot `dir` had seeded for it, and how often it has now been read, or nothing when the read is the kernel's.
+#[cfg(test)]
+fn seeded(dir: &Path) -> Option<libc::statvfs> {
+    let mut seeded = crate::locked(&SEEDED);
+    let seeded = seeded
+        .as_mut()?
+        .iter_mut()
+        .find(|seeded| seeded.dir == dir)?;
+    let stat = seeded.snapshots[seeded.reads.min(seeded.snapshots.len() - 1)];
+    seeded.reads += 1;
+    Some(stat)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: has the filesystem answer `dir` with these snapshots in turn, the last one for every read past them.
+#[cfg(test)]
+pub(crate) fn seed_statvfs(dir: &Path, snapshots: Vec<libc::statvfs>) {
+    let mut seeded = crate::locked(&SEEDED);
+    let seeded = seeded.get_or_insert_with(Vec::new);
+    seeded.retain(|seeded| seeded.dir != dir);
+    seeded.push(Seeded {
+        dir: dir.to_path_buf(),
+        snapshots,
+        reads: 0,
+    });
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how many times `dir` was read.
+#[cfg(test)]
+pub(crate) fn statvfs_reads(dir: &Path) -> usize {
+    crate::locked(&SEEDED)
+        .as_ref()
+        .and_then(|seeded| seeded.iter().find(|seeded| seeded.dir == dir))
+        .map_or(0, |seeded| seeded.reads)
+}
+
+impl Space {
+    // UNIT_BOUNDARY_DESCRIPTION: the room one statvfs snapshot reports, in bytes and in inodes. A filesystem that keeps no inode count reports 0 of both, as btrfs does, and is asked about neither: a fetch reads nothing about inodes there rather than reading it as full.
+    pub(crate) fn from_statvfs(stat: &libc::statvfs) -> Space {
+        #[allow(clippy::unnecessary_cast)]
+        Space {
+            free: (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),
+            size: (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64),
+            inodes: (stat.f_files != 0).then_some((stat.f_favail as u64, stat.f_files as u64)),
+        }
+    }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what is still free when an unpack that failed is taken to have filled its filesystem. The failed tree is still on disk when this is asked, so a disk it filled reads as nearly empty.
@@ -419,7 +487,7 @@ pub const FULL_SLACK: u64 = 64 << 20;
 pub fn ran_out_of_room(detail: &str, dir: &Path) -> bool {
     detail.contains("No space left on device")
         || detail.contains("Disk quota exceeded")
-        || disk_space(dir).is_some_and(|(free, _)| free < FULL_SLACK)
+        || disk_space(dir).is_some_and(|space| space.free < FULL_SLACK)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an unpack must be GNU tar's, because the flags that harden it are GNU tar's own: another tar would refuse them, or read them as something else. It is asked once per process.
@@ -804,8 +872,27 @@ mod tests {
         ));
         assert_eq!(
             ran_out_of_room("write |1: broken pipe", dir.path()),
-            disk_space(dir.path()).is_some_and(|(free, _)| free < FULL_SLACK)
+            disk_space(dir.path()).is_some_and(|space| space.free < FULL_SLACK)
         );
+    }
+
+    // TEST_SCENARIO: the room a fetch reads comes out of one statvfs snapshot: its bytes, and its inodes where the filesystem counts them. A filesystem that keeps no inode count reports 0 of both, as btrfs does, and a fetch must read that as nothing to ask about rather than as a filesystem with no inode free, which would refuse every fetch there.
+    #[test]
+    fn a_filesystem_that_keeps_no_inodes_reports_none() {
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        stat.f_frsize = 4096;
+        stat.f_blocks = 1_000;
+        stat.f_bavail = 500;
+        stat.f_favail = 900;
+        stat.f_files = 0;
+
+        let uncounted = Space::from_statvfs(&stat);
+        assert_eq!(uncounted.free, 500 * 4096);
+        assert_eq!(uncounted.size, 1_000 * 4096);
+        assert_eq!(uncounted.inodes, None);
+
+        stat.f_files = 1_000;
+        assert_eq!(Space::from_statvfs(&stat).inodes, Some((900, 1_000)));
     }
 
     // TEST_SCENARIO: every file a runner writes for a machine is on its owner's claim, so a write the filesystem refused for want of room is that owner's storage filling, under any context the error gathered on the way up, and not a boot to retry. The node image cache's disk is the node's, so a cache that ran out of it keeps its own reason.

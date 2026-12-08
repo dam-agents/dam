@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
 import {
+  agentPermission,
+  agentTarget,
   checkAgentBinding,
   manageAgentsProcedure,
   operateAgentsProcedure,
@@ -8,6 +10,7 @@ import {
   readOwnerProcedure,
 } from "../../auth-procedures.js";
 import { editorEmailOf } from "../agents/editor-email.js";
+import type { AgentTarget } from "../agents/permissions.js";
 import {
   artifactAgentInputSchema,
   artifactCallAgentApiInputSchema,
@@ -24,13 +27,19 @@ import {
   folderUpdateInputSchema,
 } from "./schemas.js";
 
+function artifactTarget(artifactId: string): AgentTarget {
+  return { kind: "artifact", artifactId };
+}
+
 export const artifactLibraryRouter = t.router({
   list: readBoundAgentProcedure
     .input(artifactListInputSchema.optional())
+    .use(agentPermission("view", (input) => agentTarget(input?.agentId)))
     .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
 
   get: readBoundAgentProcedure
     .input(artifactIdInputSchema)
+    .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(async ({ ctx, input }) => {
       const artifact = await ctx.artifactLibrary.get(input.id);
       if (!artifact) throw new TRPCError({ code: "NOT_FOUND" });
@@ -39,6 +48,7 @@ export const artifactLibraryRouter = t.router({
 
   getContent: readBoundAgentProcedure
     .input(artifactContentInputSchema)
+    .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(async ({ ctx, input }) => {
       const content = await ctx.artifactLibrary.getContent(
         input.id,
@@ -50,12 +60,14 @@ export const artifactLibraryRouter = t.router({
 
   preview: readBoundAgentProcedure
     .input(artifactContentInputSchema)
+    .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
     ),
 
   listVersions: readBoundAgentProcedure
     .input(artifactIdInputSchema)
+    .use(agentPermission("view", (input) => artifactTarget(input.id)))
     .query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
 
   create: manageAgentsProcedure

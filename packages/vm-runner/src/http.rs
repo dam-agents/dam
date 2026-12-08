@@ -296,12 +296,17 @@ async fn name_release(body: Bytes) -> Response {
     }
     blocking(move || {
         let dir = std::path::Path::new(&dir);
-        let outcome = crate::release::replace(
+        let outcome = crate::files::write(
             &crate::release::target_digest_file(dir),
             named.digests.join("\n").as_bytes(),
+            0o644,
         )
         .and_then(|()| {
-            crate::release::replace(&crate::release::target_file(dir), named.release.as_bytes())
+            crate::files::write(
+                &crate::release::target_file(dir),
+                named.release.as_bytes(),
+                0o644,
+            )
         });
         match outcome {
             Ok(()) => StatusCode::NO_CONTENT.into_response(),

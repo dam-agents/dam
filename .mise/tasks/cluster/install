@@ -444,7 +444,7 @@ else
   fi
   # A VM made without nested virtualization cannot gain it (create-time only),
   # and its runner pods would have no /dev/kvm to boot a machine on.
-  if [ -z "$HOST_RUNNER" ] && ! limactl shell "$LIMA_INSTANCE" test -e /dev/kvm; then
+  if [ -z "$HOST_RUNNER" ] && ! node_sh test -e /dev/kvm; then
     echo "FATAL: VM '$LIMA_INSTANCE' has no /dev/kvm, and every agent runs as a microVM on a VM runner that needs it" >&2
     echo "(nested virtualization is create-time only: cluster:delete, then reinstall; it needs Apple silicon M3+ on macOS 15+)." >&2
     exit 1
@@ -507,14 +507,11 @@ fi
 # mode, opens for nobody in the pod. Open it to all, as systemd's own rule
 # does; the udev rule keeps the mode across a reboot of the lima VM.
 if [ -z "$HOST_RUNNER" ]; then
-  KVM_RULE='KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'
-  if [ "$CLUSTER_TARGET" = environment ]; then
-    node_sh chmod 0666 /dev/kvm
-  elif [ -n "${IS_SANDBOX:-}" ]; then
-    as_root chmod 0666 /dev/kvm
-  else
-    limactl shell "$LIMA_INSTANCE" sudo sh -c "echo '$KVM_RULE' > /etc/udev/rules.d/99-kvm-all.rules && chmod 0666 /dev/kvm"
+  if [ "$CLUSTER_TARGET" = lima ]; then
+    KVM_RULE='KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'
+    printf '%s\n' "$KVM_RULE" | node_sh tee /etc/udev/rules.d/99-kvm-all.rules >/dev/null
   fi
+  node_sh chmod 0666 /dev/kvm
 fi
 
 # 1c. Pull every third-party image the rest of the install runs, side by side,
@@ -964,7 +961,7 @@ if [ "$NO_MESH" = true ]; then
   kubectl delete validatingwebhookconfiguration istiod-default-validator --ignore-not-found
   # istiod's synthesised waypoints outlive istiod itself; the label is the one
   # the watchdog and cluster:fix-certs find them by.
-  kubectl delete deployment,service -A -l gateway.istio.io/managed=istio.io-mesh-controller --ignore-not-found
+  kubectl delete deployment,service -A -l "$MESH_WAYPOINT_LABEL" --ignore-not-found
 else
   # Pin workload SVID TTL to 30d (issue #283). The default 24h races
   # against lima VM suspend/resume on a sleeping host laptop — when the
@@ -986,14 +983,9 @@ else
   # sandboxes) fails ztunnel's dual-stack bind with EAFNOSUPPORT, so it
   # crash-loops; install the dataplane IPv4-only there. Probed on the node,
   # never on a lima host (macOS has no /proc at all).
-  if [ -n "${IS_SANDBOX:-}" ]; then
-    NODE_IPV6_PROBE=(test -e /proc/net/if_inet6)
-  else
-    NODE_IPV6_PROBE=(limactl shell "$LIMA_INSTANCE" test -e /proc/net/if_inet6)
-  fi
   ISTIO_CNI_IPV4_ONLY=()
   ZTUNNEL_IPV4_ONLY=()
-  if ! "${NODE_IPV6_PROBE[@]}"; then
+  if ! node_sh test -e /proc/net/if_inet6; then
     echo "  node kernel has no IPv6 — installing the mesh dataplane IPv4-only"
     ISTIO_CNI_IPV4_ONLY=(--set ambient.ipv6=false)
     ZTUNNEL_IPV4_ONLY=(--set env.IPV6_ENABLED=false)
@@ -1029,132 +1021,10 @@ else
 fi
 wait "$CERT_MANAGER_PID" || { echo "FATAL: cert-manager install failed" >&2; exit 1; }
 
-# Watchdog: every 10 min, scan ztunnel pod logs for the expired-SVID
-# markers (issue #283) and, if any are present, roll ds/ztunnel plus all
-# istiod-synthesised waypoint deployments — waypoints hold their own
-# SVIDs, and ztunnel logs the failed HBONE dial when a waypoint's cert
-# is the expired one (issue #705). Belt-and-suspenders against any
-# rotation failure that slips past the 30d DEFAULT_WORKLOAD_CERT_TTL
-# pinned on istiod above (e.g. a cluster left running past TTL, an
-# upstream istio bug). Apply is idempotent on re-runs of cluster:install.
-# Its markers are MESH_CERT_EXPIRED's in .mise/lib/cluster.sh; keep them in sync.
+# Watchdog: every 10 min, scan ztunnel pod logs for MESH_CERT_EXPIRED and roll
+# ds/ztunnel plus all istiod-synthesised waypoint deployments (issues #283, #705).
 if [ "$NO_MESH" != true ]; then
-kubectl apply -f - <<'YAML'
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
-rules:
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
-  - apiGroups: ["apps"]
-    resources: ["daemonsets"]
-    # list+watch needed by `rollout status` (it watches the ds);
-    # patch is what `rollout restart` does (pod-template annotation).
-    verbs: ["get", "list", "watch", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: ztunnel-cert-watchdog
-subjects:
-  - kind: ServiceAccount
-    name: ztunnel-cert-watchdog
-    namespace: istio-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: ztunnel-cert-watchdog-waypoints
-rules:
-  # Cluster-scoped: waypoint deployments are synthesised wherever an
-  # istio-waypoint Gateway lives; discovery is label-based across namespaces.
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["get", "list", "watch", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: ztunnel-cert-watchdog-waypoints
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: ztunnel-cert-watchdog-waypoints
-subjects:
-  - kind: ServiceAccount
-    name: ztunnel-cert-watchdog
-    namespace: istio-system
----
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: ztunnel-cert-watchdog
-  namespace: istio-system
-spec:
-  schedule: "*/10 * * * *"
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 1
-  jobTemplate:
-    spec:
-      backoffLimit: 0
-      ttlSecondsAfterFinished: 600
-      template:
-        spec:
-          serviceAccountName: ztunnel-cert-watchdog
-          restartPolicy: Never
-          containers:
-            - name: watchdog
-              image: mirror.gcr.io/alpine/k8s:1.37.2
-              command:
-                - sh
-                - -c
-                - |
-                  set -eu
-                  TRIGGERED=0
-                  for pod in $(kubectl -n istio-system get pods -l app=ztunnel -o name); do
-                    if kubectl -n istio-system logs --since=15m "$pod" 2>/dev/null \
-                        | grep -qiE 'certificate expired|AlertReceived\(CertificateExpired\)'; then
-                      echo "watchdog: $pod reported expired SVID — rolling ztunnel + waypoints"
-                      TRIGGERED=1
-                      break
-                    fi
-                  done
-                  if [ "$TRIGGERED" = 1 ]; then
-                    # The expired cert may be a waypoint's own SVID (ztunnel logs the
-                    # failed HBONE dial); istiod labels the deployments it synthesises.
-                    WAYPOINTS=$(kubectl get deploy -A -l gateway.istio.io/managed=istio.io-mesh-controller \
-                      -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}')
-                    kubectl -n istio-system rollout restart ds/ztunnel
-                    for wp in $WAYPOINTS; do
-                      echo "watchdog: rolling waypoint deploy/${wp##*/} (ns ${wp%%/*})"
-                      kubectl -n "${wp%%/*}" rollout restart "deploy/${wp##*/}"
-                    done
-                    kubectl -n istio-system rollout status ds/ztunnel --timeout=120s
-                    for wp in $WAYPOINTS; do
-                      kubectl -n "${wp%%/*}" rollout status "deploy/${wp##*/}" --timeout=120s
-                    done
-                  else
-                    echo "watchdog: mesh SVIDs healthy"
-                  fi
-YAML
+  apply_ztunnel_cert_watchdog
 fi
 
 if [ "$NO_MESH" = true ]; then

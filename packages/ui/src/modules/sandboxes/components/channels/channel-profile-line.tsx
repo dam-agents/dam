@@ -120,7 +120,7 @@ export function ChannelProfileLine({
       onChoose={(next, request) => {
         if (!request.profileId && !request.pair.model) return setDraft(next);
         setDraft(null);
-        setChoice.mutate({ ...channel, ...request });
+        setChoice.mutate({ agentId, ...channel, ...request });
       }}
     />
   );

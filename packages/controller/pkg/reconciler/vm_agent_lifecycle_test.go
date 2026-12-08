@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -55,11 +55,7 @@ func TestAnAgentWaitingForItsRunnerBacksOff(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	r, _, requeued := setupVMReconciler(t, agent)
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Status.ReadyReplicas = 0
-	_, err = r.client.AppsV1().Deployments("test-agents").UpdateStatus(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDepStatus(t, r, testOwner, func(dep *appsv1.Deployment) { dep.Status.ReadyReplicas = 0 })
 
 	var polls []string
 	for range 7 {
@@ -68,11 +64,7 @@ func TestAnAgentWaitingForItsRunnerBacksOff(t *testing.T) {
 	}
 	assert.Equal(t, []string{"3s", "6s", "12s", "24s", "48s", "1m0s", "1m0s"}, polls)
 
-	dep, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	dep.Status.ReadyReplicas = 1
-	_, err = r.client.AppsV1().Deployments("test-agents").UpdateStatus(ctx, dep, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	editRunnerDepStatus(t, r, testOwner, func(dep *appsv1.Deployment) { dep.Status.ReadyReplicas = 1 })
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, vmHealthPoll, requeued.last())
 	_, backingOff := r.notReadyPolls.Load("my-agent")
@@ -97,8 +89,8 @@ func TestARunnerChangeWakesOnlyItsOwnersVMAgents(t *testing.T) {
 	add("vm-other", "someone-else")
 	r.WithAgentCache(cache.NewGenericLister(indexer, schema.GroupResource{Group: AgentsGVR.Group, Resource: AgentsGVR.Resource}))
 
-	assert.ElementsMatch(t, []string{"vm-one", "vm-two"}, r.OwnerVMAgents(testOwner))
-	assert.Empty(t, r.OwnerVMAgents(""))
+	assert.ElementsMatch(t, []string{"vm-one", "vm-two"}, r.OwnerAgentNames(testOwner))
+	assert.Empty(t, r.OwnerAgentNames(""))
 }
 
 // TEST_SCENARIO: an idle vm agent is hibernated while its owner's runner cannot be reached. The machine cannot be stopped yet, but that is no reason to keep its gateway up or the agent reported ready: the gateway is scaled down and readiness goes down. The agent must not read hibernated while its machine may still run, because the api-server trusts a health check answer on a wake from hibernation, and an old guest still running would answer it.
@@ -119,7 +111,8 @@ func TestHibernatingWhileTheRunnerIsUnreachableScalesDownButDoesNotPublishHibern
 	ready := readyCondition(t, r, "my-agent")
 	assert.Equal(t, metav1.ConditionFalse, ready.Status)
 	assert.NotEqual(t, apiv1.ReasonHibernated, ready.Reason)
-	reason, msg := agentPodReadyMessage(t, r, "my-agent")
+	cond := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
+	reason, msg := cond.Reason, cond.Message
 	assert.NotEqual(t, apiv1.ReasonHibernated, reason)
 	assert.Contains(t, msg, "the machine has not stopped yet")
 }
@@ -131,11 +124,7 @@ func TestTheIdleCheckerRetriesAHibernationWhoseMachineDidNotStop(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.True(t, node.spec("my-agent").Running)
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	stored.SetAnnotations(map[string]string{annLastActivity: time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)})
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
 
 	reachable := false
 	checker := NewIdleChecker(r.client, r.dynamic, r.config).WithMachineHalt(func(ctx context.Context, owner, name string) error {
@@ -162,12 +151,8 @@ func TestAnAgentReadsHibernatedOnlyOnceItsMachineHasStopped(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	stored.SetAnnotations(agent.Annotations)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	agent.Annotations[annLastActivity] = rfc3339Ago(2 * time.Hour)
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
 	node.mu.Lock()
 	node.stopsSlowly = true
 	node.mu.Unlock()
@@ -178,11 +163,7 @@ func TestAnAgentReadsHibernatedOnlyOnceItsMachineHasStopped(t *testing.T) {
 	require.False(t, node.spec("my-agent").Running)
 	assert.Equal(t, int32(0), agentSSReplicas(t, r, GatewayName("my-agent")))
 	assert.NotEqual(t, apiv1.ReasonHibernated, readyCondition(t, r, "my-agent").Reason)
-	stored, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	stopping, err := FromCacheObject[apiv1.Agent](stored)
-	require.NoError(t, err)
-	assert.Equal(t, apiv1.ReasonMachineStopping, apimeta.FindStatusCondition(stopping.Status.Conditions, apiv1.ConditionAgentPodReady).Reason, "the agent reads as stopping, not as starting")
+	assert.Equal(t, apiv1.ReasonMachineStopping, getCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason, "the agent reads as stopping, not as starting")
 	assert.True(t, r.watchingMachine("my-agent"), "the stopping machine is watched")
 
 	require.NoError(t, r.Reconcile(ctx, agent))
@@ -201,15 +182,10 @@ func TestAMachineKeptUpPastItsIdleTimeoutPublishesItsReadiness(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
-	agentSide, _ := agentCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady)
-	require.Equal(t, "False", agentSide, "the machine is starting")
+	require.Equal(t, metav1.ConditionFalse, getCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Status, "the machine is starting")
 
-	agent.Annotations[annLastActivity] = time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	stored, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	stored.SetAnnotations(agent.Annotations)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, stored, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	agent.Annotations[annLastActivity] = rfc3339Ago(2 * time.Hour)
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Port: 31000, Ready: true})
 	markGatewayReady(t, r)
 
@@ -261,7 +237,7 @@ func TestAWaitForTheRunnerCertificateSaysWhatCertManagerSays(t *testing.T) {
 
 	require.Error(t, r.Reconcile(ctx, agent), "the reconcile still asks to be retried")
 
-	_, msg := agentPodReadyMessage(t, r, "my-agent")
+	msg := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Message
 	assert.Contains(t, msg, "waiting for cert-manager to issue the owner's VM runner's TLS certificate")
 	assert.Contains(t, msg, `Issuer "platform-vm-runner-ca" not found`)
 }
@@ -281,10 +257,10 @@ func TestAFailedEnsureTakesReadinessDown(t *testing.T) {
 
 	require.Error(t, r.Reconcile(ctx, agent))
 
-	st, ok := agentCondition(t, r, "my-agent", apiv1.ConditionReady)
-	require.True(t, ok)
-	assert.Equal(t, "False", st)
-	_, msg := agentPodReadyMessage(t, r, "my-agent")
+	cond := readyCondition(t, r, "my-agent")
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	msg := getCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Message
 	assert.Contains(t, msg, "could not be reached")
 	assert.NotContains(t, msg, strings.TrimPrefix(gone.URL, "http://"))
 }
@@ -302,9 +278,9 @@ func TestARunnerWhoseAddressDoesNotResolveYetIsStillStarting(t *testing.T) {
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	reconciled, _ := agentCondition(t, r, "my-agent", apiv1.ConditionReconciled)
-	assert.NotEqual(t, "False", reconciled)
-	_, msg := agentPodReadyMessage(t, r, "my-agent")
+	reconciled := getCondition(t, r, "my-agent", apiv1.ConditionReconciled)
+	assert.True(t, reconciled == nil || reconciled.Status != metav1.ConditionFalse)
+	msg := getCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Message
 	assert.Equal(t, "the owner's VM runner is still starting: its address does not resolve yet", msg)
 	assert.Equal(t, "3s", requeued.last().String())
 }
@@ -317,7 +293,7 @@ func TestARestartingMachineSaysSoUntilItRunsAgain(t *testing.T) {
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRestarting})
 
 	require.NoError(t, r.Reconcile(ctx, agent))
-	reason, _ := agentPodReadyMessage(t, r, "my-agent")
+	reason := requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason
 	assert.Equal(t, apiv1.ReasonMachineRestarting, reason)
 
 	reachable := r.runnerEndpoint
@@ -327,8 +303,8 @@ func TestARestartingMachineSaysSoUntilItRunsAgain(t *testing.T) {
 	r.runnerMu.Lock()
 	r.runners = nil
 	r.runnerMu.Unlock()
-	_ = r.Reconcile(ctx, cachedAgent(t, r, "my-agent"))
-	reason, _ = agentPodReadyMessage(t, r, "my-agent")
+	_ = r.Reconcile(ctx, getAgent(t, r, "my-agent"))
+	reason = requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason
 	assert.Equal(t, apiv1.ReasonMachineRestarting, reason, "a runner out of reach turned the restart into a plain wait")
 
 	r.runnerEndpoint = reachable
@@ -336,7 +312,7 @@ func TestARestartingMachineSaysSoUntilItRunsAgain(t *testing.T) {
 	r.runners = nil
 	r.runnerMu.Unlock()
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting})
-	require.NoError(t, r.Reconcile(ctx, cachedAgent(t, r, "my-agent")))
-	reason, _ = agentPodReadyMessage(t, r, "my-agent")
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	reason = requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason
 	assert.Equal(t, vmrunner.ReasonNotReady, reason)
 }

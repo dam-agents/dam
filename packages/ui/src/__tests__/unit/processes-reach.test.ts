@@ -21,7 +21,7 @@ vi.mock("../../modules/processes/components/process-list.js", () => ({
 vi.mock("../../store.js", () => ({
   useStore: (select: (s: Record<string, unknown>) => unknown) =>
     select({
-      setSidePanelTab: vi.fn(),
+      setApprovalsOpen: vi.fn(),
       setAgentSection: vi.fn(),
       setMobileScreen: vi.fn(),
     }),

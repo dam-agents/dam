@@ -10,14 +10,11 @@
  * writes to that file or to its settings.json.bak backup, each group whose
  * value is still the one this preload laid over gets the file's own entries
  * back, so neither file ever carries the posture, and every other change Bob
- * saves is kept. A file it
- * cannot parse passes through unchanged, said once on stderr. Bob 2.1.0
- * reads and writes the file through node:fs by that path;
- * check:bob-outside-workspace ties BOB_VERSION to the image pin. */
-import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+ * saves is kept. A file it cannot parse passes through unchanged, said once on
+ * stderr. Bob 2.1.0 reads and writes the file through node:fs by that path;
+ * check:harness-patch-pins ties BOB_VERSION to the image pin. */
 import { join } from "node:path";
-import { dropOwnImport, pathOf, wrapMoves } from "./bob-preload-lib.mjs";
+import { dropOwnImport, interceptFile, pathOf } from "./bob-preload-lib.mjs";
 
 const BOB_VERSION = "2.1.0";
 const GROUPS = [
@@ -40,15 +37,6 @@ const isTarget = (p) => pathOf(p) === target;
 const isWritten = (p) => isTarget(p) || pathOf(p) === backup;
 const opened = process.argv.includes("--auto-approve") ? GROUPS : OPEN_ON_ASK;
 
-const original = {
-  readFileSync: fs.readFileSync,
-  readFile: fs.readFile,
-  readFileP: fs.promises.readFile,
-  writeFileSync: fs.writeFileSync,
-  writeFile: fs.writeFile,
-  writeFileP: fs.promises.writeFile,
-};
-
 let said = false;
 const sayOnce = (error) => {
   if (said) return;
@@ -58,10 +46,6 @@ const sayOnce = (error) => {
   );
 };
 
-const asText = (data) =>
-  typeof data === "string" ? data : Buffer.from(data).toString("utf8");
-const likeInput = (text, data) =>
-  typeof data === "string" ? text : Buffer.from(text, "utf8");
 const isObject = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -91,33 +75,32 @@ const laidOver = (options) => {
   return result;
 };
 
-const withPosture = (data) => {
+const withPosture = (text) => {
   dropOwnImport("bob-outside-workspace.mjs");
   try {
-    const doc = JSON.parse(asText(data));
-    if (!isObject(doc)) return data;
+    const doc = JSON.parse(text);
+    if (!isObject(doc)) return;
     doc.approval = {
       ...(isObject(doc.approval) ? doc.approval : {}),
       permissionOptions: laidOver(optionsOf(doc)),
     };
-    return likeInput(JSON.stringify(doc, null, 2), data);
+    return JSON.stringify(doc, null, 2);
   } catch (error) {
     sayOnce(error);
-    return data;
   }
 };
 
-const withoutPosture = (data) => {
+const withoutPosture = (text, original) => {
   try {
-    const doc = JSON.parse(asText(data));
-    if (!isObject(doc) || !isObject(doc.approval)) return data;
+    const doc = JSON.parse(text);
+    if (!isObject(doc) || !isObject(doc.approval)) return;
     let onDisk = [];
     try {
       onDisk = optionsOf(JSON.parse(original.readFileSync(target, "utf8")));
     } catch {}
     if (!("permissionOptions" in doc.approval)) {
       if (onDisk.length > 0) doc.approval.permissionOptions = onDisk;
-      return likeInput(JSON.stringify(doc, null, 2), data);
+      return JSON.stringify(doc, null, 2);
     }
     const written = optionsOf(doc);
     const options = written.flatMap((entry) => {
@@ -130,65 +113,15 @@ const withoutPosture = (data) => {
     });
     if (options.length > 0) doc.approval.permissionOptions = options;
     else delete doc.approval.permissionOptions;
-    return likeInput(JSON.stringify(doc, null, 2), data);
-  } catch {
-    return data;
-  }
-};
-
-fs.readFileSync = function (p, ...rest) {
-  const data = original.readFileSync.call(this, p, ...rest);
-  return isTarget(p) ? withPosture(data) : data;
-};
-fs.readFile = function (p, ...rest) {
-  if (!isTarget(p) || typeof rest[rest.length - 1] !== "function")
-    return original.readFile.call(this, p, ...rest);
-  const callback = rest.pop();
-  return original.readFile.call(this, p, ...rest, (err, data) =>
-    callback(err, err ? data : withPosture(data)),
-  );
-};
-fs.promises.readFile = async function (p, ...rest) {
-  const data = await original.readFileP.call(this, p, ...rest);
-  return isTarget(p) ? withPosture(data) : data;
-};
-
-fs.writeFileSync = function (p, data, ...rest) {
-  return original.writeFileSync.call(
-    this,
-    p,
-    isWritten(p) ? withoutPosture(data) : data,
-    ...rest,
-  );
-};
-fs.writeFile = function (p, data, ...rest) {
-  return original.writeFile.call(
-    this,
-    p,
-    isWritten(p) ? withoutPosture(data) : data,
-    ...rest,
-  );
-};
-fs.promises.writeFile = function (p, data, ...rest) {
-  return original.writeFileP.call(
-    this,
-    p,
-    isWritten(p) ? withoutPosture(data) : data,
-    ...rest,
-  );
-};
-
-const restoreInSource = (from) => {
-  try {
-    const data = original.readFileSync(from, "utf8");
-    const own = withoutPosture(data);
-    if (own !== data) original.writeFileSync(from, own);
+    return JSON.stringify(doc, null, 2);
   } catch {}
 };
-wrapMoves((from, to) => {
-  if (isWritten(to) && !isTarget(from)) restoreInSource(from);
-  return [from, to];
+
+interceptFile({
+  isRead: isTarget,
+  isWrite: isWritten,
+  onRead: withPosture,
+  onWrite: withoutPosture,
 });
-syncBuiltinESMExports();
 
 export { BOB_VERSION };

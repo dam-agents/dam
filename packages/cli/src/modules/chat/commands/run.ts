@@ -17,7 +17,7 @@ import {
   type RunService,
   type SessionChoices,
 } from "../services/run-service.js";
-import { exitCodeFor, printError } from "./chat.js";
+import { describeChatError } from "./chat.js";
 import { errorMessage } from "../../shared/error-message.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
 
@@ -86,8 +86,9 @@ function fail(e: RunError, serverOverride: boolean): void {
     process.exitCode = EXIT_AGENT_NOT_REACHABLE;
     return;
   }
-  printError(e, { serverOverride });
-  process.exitCode = exitCodeFor(e);
+  const { stderr, exitCode } = describeChatError(e, { serverOverride });
+  if (stderr) process.stderr.write(stderr);
+  process.exitCode = exitCode;
 }
 
 export function runJson(outcome: RunOutcome): Record<string, unknown> {

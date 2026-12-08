@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { agentCreateInputSchema, PROVIDER_TEMPLATE_IDS } from "api-server-api";
-import { CONNECTION_ID_PREFIX } from "../../connection/index.js";
+import { CONNECTION_ID_PREFIX } from "../../connection/domain/connection-ref.js";
 import {
   defaultProviderLine,
   startsOnLines,
@@ -32,7 +32,7 @@ import {
 } from "./create-helpers.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
-import { KIT_REF_HELP, type KitService } from "../../kit/index.js";
+import { KIT_REF_HELP } from "../../kit/commands/show.js";
 import {
   addAvatarOptions,
   avatarFromFlagsOrExit,
@@ -68,7 +68,6 @@ interface CreateOpts extends AvatarOpts {
 export function buildCreateCommand(
   deps: TrpcCommandDeps & {
     createAgentService: (host: string) => AgentService;
-    createKitService: (host: string) => KitService;
   },
 ): Command {
   const collect = (val: string, prev: string[]) => [...prev, val];
@@ -311,7 +310,7 @@ async function runCreate(
     if (matches.length !== 1) {
       process.stderr.write(
         matches.length === 0
-          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam agent create-interactive\` to add one\n`
+          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam connection connect\` to add one\n`
           : `error: multiple model-provider connections are named '${opts.provider}'; pass a connection id from \`dam connection list\`\n`,
       );
       process.exit(EXIT_INVALID_INPUT);

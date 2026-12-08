@@ -8,7 +8,6 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/labels"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -237,18 +236,10 @@ func (r *AgentReconciler) MemoryPass(ctx context.Context) []string {
 	if !r.agentCacheReady() || r.backendHealthy() != nil {
 		return nil
 	}
-	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.Everything())
+	byOwner, err := r.agentsByOwner()
 	if err != nil {
 		slog.WarnContext(ctx, "vm memory: listing agents", "error", err)
 		return nil
-	}
-	byOwner := map[string][]*apiv1.Agent{}
-	for _, obj := range items {
-		a, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil || a.Labels[envoyOwnerLabel] == "" {
-			continue
-		}
-		byOwner[a.Labels[envoyOwnerLabel]] = append(byOwner[a.Labels[envoyOwnerLabel]], a)
 	}
 	var moved []string
 	for owner, agents := range byOwner {

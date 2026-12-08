@@ -30,7 +30,7 @@ usr/local/share/pi-platform/
   extensions/pi-dynamic-providers/
     index.ts             ← loaded with -e on every start; registers any of {openai-proxy, amazon-bedrock} whose env vars are set
   extensions/pi-platform-telemetry/
-    index.ts             ← loaded with -e on every start; exports per-call cost as OTLP log records (see "Session cost")
+    index.ts             ← loaded with -e on every start; exports per-call cost, stop reasons and how each Turn ended as OTLP log records (see "Session cost")
 app/
   runtime-manifest.yaml  ← runtime driver config; the platform writes ~/.pi/agent/mcp.json at runtime (not seeded)
   working-dir/           ← seeds /home/agent/ on first boot
@@ -285,6 +285,9 @@ A model behind an OpenAI-compatible proxy (`openai-proxy`) comes with no rates, 
 Only vendors count (Anthropic, OpenAI, Google, Mistral, DeepSeek, xAI), not resellers such as Bedrock that list the same model at a markup; a model no vendor lists stays free.
 
 Pi has no OpenTelemetry exporter, so the `pi-platform-telemetry` extension posts one OTLP/HTTP JSON log record per model call (`pi.api_request`, with the token counters, `cost_usd_micros`, `session.id` and `prompt.id`) and one per prompt (`pi.user_prompt`) to `$OTEL_EXPORTER_OTLP_ENDPOINT/v1/logs`.
+Each `pi.api_request` also carries the model's `stop_reason` (`stop`, `toolUse`, `length`, `error`, `aborted`), the provider's own `raw_stop_reason`, and the `error` Pi got for a failed call; a failed call is exported even when it used no tokens.
+When a prompt's run settles, one `pi.turn_end` record says how the Turn ended: `calls`, the last call's `stop_reason`, the role of the `last_message`, whether that call `answered` with text, and whether it was `aborted`.
+A Turn that stops after a tool call with no answer shows as `answered=false`, so telemetry tells a model that ended its turn without text from one that failed or was cut off.
 It stays off unless `OTEL_LOGS_EXPORTER=otlp`, which the harness catalog's `pi` telemetry rail sets when the telemetry backend is on.
 On the router their `cost_usd_micros` is 0, and the platform takes the cost of each call from its own ledger instead (see [observability](../../../docs/architecture/observability.md#agent-export)).
 No prompt text or reply leaves the agent.

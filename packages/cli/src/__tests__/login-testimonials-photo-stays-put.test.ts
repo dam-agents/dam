@@ -2,8 +2,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { createLoginTestimonialsService } from "../modules/login-testimonials/services/login-testimonials-service.js";
-import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
+import { uploadPhoto } from "../modules/login-testimonials/commands/login-testimonials.js";
 import { ok } from "../result.js";
 
 const closers: (() => Promise<void>)[] = [];
@@ -30,13 +29,7 @@ async function listen(
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-function service(host: string) {
-  return createLoginTestimonialsService({
-    host,
-    trpc: {} as TrpcClient,
-    tokenProvider: { getValidAccessToken: async () => ok("AT-1") },
-  });
-}
+const tokenProvider = { getValidAccessToken: async () => ok("AT-1") };
 
 const PHOTO = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], {
   type: "image/png",
@@ -58,7 +51,7 @@ describe("dam login-testimonials photo upload", () => {
         res.end();
       });
 
-      await expect(service(moved).uploadPhoto(PHOTO)).rejects.toThrow();
+      await expect(uploadPhoto(moved, tokenProvider, PHOTO)).rejects.toThrow();
       expect(asked).toEqual([]);
     },
   );
@@ -72,7 +65,7 @@ describe("dam login-testimonials photo upload", () => {
       res.end(JSON.stringify({ id: "photo-1" }));
     });
 
-    const id = await service(host).uploadPhoto(PHOTO);
+    const id = await uploadPhoto(host, tokenProvider, PHOTO);
 
     expect(asked).toEqual(["/api/avatars"]);
     expect(id).toBe("photo-1");

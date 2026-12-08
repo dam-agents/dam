@@ -1,7 +1,11 @@
 // TEST_OVERVIEW: what a schedule row says about when it runs. A repeating schedule's time belongs to the schedule's own time zone, so the row names that zone whenever it is not the one the reader's clock runs on, and says a cron in the words the cron form does rather than as its raw expression.
 import { describe, expect, it } from "vitest";
 
-import { scheduleCadenceText } from "../../modules/schedules/lib/schedule-format.js";
+import {
+  runNowConfirmText,
+  runNowStartedText,
+  scheduleCadenceText,
+} from "../../modules/schedules/lib/schedule-format.js";
 import type { Schedule } from "../../types.js";
 
 const base: Schedule = {
@@ -58,5 +62,36 @@ describe("scheduleCadenceText", () => {
     expect(scheduleCadenceText(cron, "Europe/Prague")).toBe(
       "At 01:00 PM, only on Monday (UTC)",
     );
+  });
+});
+
+describe("runNowConfirmText", () => {
+  const prechecked: Schedule = { ...base, precheck: "test -f /tmp/ready" };
+
+  // TEST_SCENARIO: going through the Precheck is what makes it testable, so the owner must know before confirming that the check can decline the run they asked for.
+  it("says the precheck decides first when the schedule has one", () => {
+    expect(runNowConfirmText(prechecked)).toContain(
+      "precheck decides it first",
+    );
+    expect(runNowConfirmText(base)).toContain("task runs once");
+  });
+
+  // TEST_SCENARIO: not moving the next occurrence is the whole point of the action, so the confirm says so — and on a paused schedule it says the pause survives instead, since that schedule has no next run to move.
+  it("promises the cadence is untouched, and says paused stays paused", () => {
+    expect(runNowConfirmText(base)).toContain("next run is not moved");
+    expect(runNowConfirmText({ ...base, enabled: false })).toContain(
+      "stays paused",
+    );
+  });
+});
+
+describe("runNowStartedText", () => {
+  const prechecked: Schedule = { ...base, precheck: "test -f /tmp/ready" };
+
+  // TEST_SCENARIO: the mutation resolves once the fire is delivered, before the Precheck has decided. A declined check opens no session, and the results list holds sessions only — so promising the run appears there would leave the owner reading an empty list after a success message.
+  it("promises a readable run only when no precheck can withhold it", () => {
+    expect(runNowStartedText(base)).toContain("appears under View results");
+    expect(runNowStartedText(prechecked)).toContain("precheck decides next");
+    expect(runNowStartedText(prechecked)).toContain("only if it allows");
   });
 });
