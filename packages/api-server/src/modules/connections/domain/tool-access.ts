@@ -325,15 +325,18 @@ function templateMcpHost(
   return null;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the Host a grant limits a request on, or null when nothing places it so it limits every request: the MCP server the stored Connection reads, else, for a grant that carries a channel limit, the MCP server its Template names. A grant with no readable server and no channel limit limits nothing. */
-function placedHost(
+/* UNIT_BOUNDARY_DESCRIPTION: the Hosts a grant limits a request on, or null when nothing places it so it limits every request. Those are the MCP server the stored Connection reads and, for a grant that carries a channel limit, the MCP server its Template names, since the Template is what says where the limit applies and a stored row that disagrees must not move it off. A grant with no readable server and no channel limit limits nothing. */
+function placedHosts(
   grant: GrantedConnection,
   template: ToolAccessTemplate | null | undefined,
-): string | null | false {
+): readonly string[] | null {
   const server = mcpServerOf(grant.connection)?.host;
-  if (server !== undefined) return server;
-  if (grant.channels === null) return false;
-  return templateMcpHost(template);
+  if (grant.channels === null) return server === undefined ? [] : [server];
+  const templateHost = templateMcpHost(template);
+  if (server === undefined)
+    return templateHost === null ? null : [templateHost];
+  if (templateHost === null || templateHost === server) return [server];
+  return [server, templateHost];
 }
 
 function limitingConnectionOf(connection: Connection): LimitingConnection {
@@ -351,8 +354,8 @@ function grantsOnHost(
 ): (GrantOnHost & { readonly id: string })[] {
   return granted.flatMap((grant) => {
     const template = templateOf(grant.connection.templateId);
-    const placed = placedHost(grant, template);
-    if (placed !== null && placed !== host) return [];
+    const placed = placedHosts(grant, template);
+    if (placed !== null && !placed.includes(host)) return [];
     return [
       {
         id: grant.connection.id,
@@ -460,11 +463,13 @@ export function heldToolAccess(
   );
   const limiting = granted.flatMap((grant) => {
     const template = templateOf(grant.connection.templateId);
-    const placed = placedHost(grant, template);
-    if (placed === false) return [];
+    const placed = placedHosts(grant, template);
+    if (placed !== null && placed.length === 0) return [];
     if (
       grant.inherited &&
-      (placed === null ? ownHosts.size === 0 : !ownHosts.has(placed))
+      (placed === null
+        ? ownHosts.size === 0
+        : !placed.some((host) => ownHosts.has(host)))
     )
       return [];
     const onHost: GrantOnHost = {

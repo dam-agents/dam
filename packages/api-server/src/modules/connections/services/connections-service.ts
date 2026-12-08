@@ -302,6 +302,20 @@ export interface ChildConversionResult {
   unconvertible: number;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's grant to any Agent carries a Slack channel limit, so deleting the Connection would take that limit away. */
+async function connectionLimitsChannels(
+  connectionId: string,
+  repo: ConnectionsRepository,
+): Promise<boolean> {
+  for (const agentId of await repo.listAgentsForConnection(connectionId)) {
+    const grant = (await repo.listAgentGrants(agentId)).find(
+      (held) => held.connectionId === connectionId,
+    );
+    if (grant && grant.channels !== null) return true;
+  }
+  return false;
+}
+
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already is left as it is, with one exception: a child that took it from its parent with its owner's access, among these Agents and the Environments named, is narrowed to its own scope, because owner access never passes to a child. Each half runs once for the owner, marked apart: the grants, then the narrowing, so an owner whose Agents were given the Connection by an earlier release still has its children narrowed. Null when the install has no platform Connection or both halves ran before. Server-side only. */
@@ -2103,7 +2117,7 @@ export function createConnectionsService(deps: {
     await deps.repo.updateAuth(conn.id, next);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. `deleteRow` is the statement that removes its row, so a caller that must not remove it under a condition answers false there, before any Secret or gateway cleanup; the default deletes it as the owner. */
+  /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. `deleteRow` is the statement that removes its row, run after the Secrets as the owner's delete always was; a caller that must not remove it under a condition answers false there and gets no gateway cleanup, though its Secrets are already gone. */
   async function removeConnection(
     conn: Connection,
     opts: { deleteRow?: () => Promise<boolean> } = {},
@@ -2137,14 +2151,14 @@ export function createConnectionsService(deps: {
       await retireSharedToken(conn);
       secretPaths.clear();
     }
+    for (const path of secretPaths) {
+      await deps.secretStore.delete({ path });
+    }
+
     const deleted = opts.deleteRow
       ? await opts.deleteRow()
       : await deps.repo.delete(conn.id, deps.ownerId).then(() => true);
     if (!deleted) return false;
-
-    for (const path of secretPaths) {
-      await deps.secretStore.delete({ path });
-    }
 
     if (affectedAgents.length > 0) {
       const ownerConnsAfter = await deps.repo.listByOwner(deps.ownerId);
@@ -3291,19 +3305,21 @@ export function createConnectionsService(deps: {
         await removeConnection(conn);
         return;
       }
-      /*
-       * UNIT_BOUNDARY_DESCRIPTION: a key may not take a channel limit away by deleting the Connection, and the check is the delete itself: one statement removes the row only when no grant of it carries a limit, so no grant can gain one in between. A refusal changes nothing, and the Secret and gateway cleanups run only once that delete has happened.
-       */
-      const removed = await removeConnection(conn, {
-        deleteRow: () =>
-          deps.repo.deleteUnlessChannelLimited(conn.id, deps.ownerId),
-      });
-      if (!removed)
-        throw new TRPCError({
+      const limited = () =>
+        new TRPCError({
           code: "FORBIDDEN",
           message:
             "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
         });
+      /*
+       * UNIT_BOUNDARY_DESCRIPTION: a key may not take a channel limit away by deleting the Connection. The read below refuses before anything changes. If a limit is written after it, the delete's own statement refuses last: the Connection's credential is already gone, so that limited grant reads nothing, which is safe.
+       */
+      if (await connectionLimitsChannels(conn.id, deps.repo)) throw limited();
+      const removed = await removeConnection(conn, {
+        deleteRow: () =>
+          deps.repo.deleteUnlessChannelLimited(conn.id, deps.ownerId),
+      });
+      if (!removed) throw limited();
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
@@ -4158,6 +4174,18 @@ export function createConnectionsService(deps: {
     },
 
     async setGrantChannels(input) {
+      if (!(await deps.isOwnedAgent(input.agentId))) {
+        securityLog("warn", "authz.owner_mismatch", {
+          category: "authz",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          decision: "deny",
+          reason: "agent-not-owned",
+          detail: { surface: "connection.grant_channels_set" },
+        });
+        throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
+      }
       const conn = await deps.repo.get(input.connectionId, deps.ownerId);
       if (!conn) {
         throw new TRPCError({

@@ -37,11 +37,13 @@ function harness(
     truncated?: boolean;
     templates?: ReturnType<typeof createConnectionTemplateRegistry>;
     setGrantChannelsFails?: (connectionId: string, agentId: string) => boolean;
+    isOwnedAgent?: (agentId: string) => Promise<boolean>;
   } = {},
 ) {
   return serviceHarness({
     parentOf: async () => null,
     signedIn: opts.signedIn,
+    ...(opts.isOwnedAgent ? { isOwnedAgent: opts.isOwnedAgent } : {}),
     templates: opts.templates ?? templates,
     brandName: "Platform",
     ...(opts.setGrantChannelsFails
@@ -324,6 +326,24 @@ describe("setting the channels of one grant", () => {
       }),
     ).rejects.toThrow(/not granted/);
     expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+  });
+
+  // TEST_SCENARIO: the Agent belongs to another owner, so a grant of this owner's Connection to it is not the owner's to write. The service refuses as it does for any grant set, before it reads or writes any grant, and nothing is stored.
+  it("refuses an Agent the owner does not own", async () => {
+    const h = harness({
+      isOwnedAgent: async (agentId) => agentId === "agent-1",
+    });
+    const slack = await connectSlack(h);
+    giveToken(h, slack);
+    await expect(
+      h.svc.setGrantChannels({
+        agentId: "agent-other",
+        connectionId: slack.id,
+        channels: [GENERAL],
+      }),
+    ).rejects.toThrow(/agent not found/);
+    expect(h.grants.has(`${slack.id}|agent-other`)).toBe(false);
+    expect(h.grantChannels.get(`${slack.id}|agent-other`)).toBeUndefined();
   });
 
   // TEST_SCENARIO: an Agent that does not hold the Connection has no limit to clear, so clearing one is refused rather than silently granting the Connection without a limit.

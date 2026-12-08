@@ -47,11 +47,12 @@ function grantOf(
   channels: readonly string[] | null,
   access: GrantToolAccess | null = null,
   host = HOST,
+  templateId = "slack",
 ): GrantedConnection {
   const connection = {
     id,
     ownerId: "user-1",
-    templateId: "slack",
+    templateId,
     name: `${id}-name`,
     inputs: {},
     auth: {
@@ -544,7 +545,11 @@ describe("an ancestor's channel limit at the gate", () => {
     const { send } = await parentLimited(
       [grantOf("child-slack", null, ALLOW_ALL)],
       { child: "parent" },
-      { parent: [grantOf("parent-slack", [GENERAL], null, OTHER_HOST)] },
+      {
+        parent: [
+          grantOf("parent-slack", [GENERAL], null, OTHER_HOST, "custom-mcp"),
+        ],
+      },
     );
     expect(
       (
@@ -556,6 +561,19 @@ describe("an ancestor's channel limit at the gate", () => {
     ).toBe("pass");
     expect((await send(bodyOf(toolCall("slack_search_public", 2)))).kind).toBe(
       "pass",
+    );
+  });
+
+  // TEST_SCENARIO: the stored Connection names another host than its Slack Template does, such as a row rewritten by hand. The Template is what says where a channel limit applies, so the limit holds on both hosts and a search on the Template's host is refused.
+  it("limits the Template's host as well as the stored one", async () => {
+    const { send } = gateFor([
+      grantOf("conn-slack", [GENERAL], null, OTHER_HOST),
+    ]);
+    const response = refused(
+      await send(bodyOf(toolCall("slack_search_public", 1))),
+    );
+    expect(JSON.parse(response.body).error.message).toContain(
+      "conn-slack-name",
     );
   });
 

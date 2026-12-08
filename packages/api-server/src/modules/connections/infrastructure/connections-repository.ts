@@ -407,17 +407,38 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
     },
 
     async deleteUnlessChannelLimited(id, ownerId): Promise<boolean> {
-      const deleted = await db
-        .delete(connectionsTable)
-        .where(
-          and(
-            eq(connectionsTable.id, id),
-            eq(connectionsTable.owner, ownerId),
-            sql`NOT EXISTS (SELECT 1 FROM ${connectionGrantsTable} WHERE ${connectionGrantsTable.connectionId} = ${connectionsTable.id} AND ${connectionGrantsTable.channelLimit} IS NOT NULL)`,
-          ),
-        )
-        .returning({ id: connectionsTable.id });
-      return deleted.length > 0;
+      return db.transaction(async (tx) => {
+        /*
+         * UNIT_BOUNDARY_DESCRIPTION: the row is taken FOR UPDATE first, so a write of a channel limit waits for this transaction and reads what it settled. The grants are then read in a statement of their own: a statement-level NOT EXISTS in the DELETE reads its snapshot from before the row lock, so it could miss a limit that a transaction holding the grant wrote in between.
+         */
+        const [connection] = await tx
+          .select({ id: connectionsTable.id })
+          .from(connectionsTable)
+          .where(
+            and(
+              eq(connectionsTable.id, id),
+              eq(connectionsTable.owner, ownerId),
+            ),
+          )
+          .for("update");
+        if (connection === undefined) return false;
+        const limited = await tx
+          .select({ connectionId: connectionGrantsTable.connectionId })
+          .from(connectionGrantsTable)
+          .where(
+            and(
+              eq(connectionGrantsTable.connectionId, id),
+              isNotNull(connectionGrantsTable.channelLimit),
+            ),
+          )
+          .limit(1);
+        if (limited.length > 0) return false;
+        const deleted = await tx
+          .delete(connectionsTable)
+          .where(eq(connectionsTable.id, id))
+          .returning({ id: connectionsTable.id });
+        return deleted.length > 0;
+      });
     },
 
     async grant(connectionId, agentId, toolAccess, own): Promise<void> {
@@ -534,17 +555,28 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
     },
 
     async setGrantChannels(connectionId, agentId, channels): Promise<boolean> {
-      const updated = await db
-        .update(connectionGrantsTable)
-        .set({ channelLimit: channelLimitValue(channels) })
-        .where(
-          and(
-            eq(connectionGrantsTable.connectionId, connectionId),
-            eq(connectionGrantsTable.agentId, agentId),
-          ),
-        )
-        .returning({ agentId: connectionGrantsTable.agentId });
-      return updated.length > 0;
+      return db.transaction(async (tx) => {
+        /*
+         * UNIT_BOUNDARY_DESCRIPTION: the Connection row is shared FOR SHARE first, which conflicts with the FOR UPDATE a delete takes on it. So a delete either waits for this write and then reads the limit, or wins and leaves no row for this write, which answers false instead of writing a limit onto a Connection that is gone.
+         */
+        const [connection] = await tx
+          .select({ id: connectionsTable.id })
+          .from(connectionsTable)
+          .where(eq(connectionsTable.id, connectionId))
+          .for("share");
+        if (connection === undefined) return false;
+        const updated = await tx
+          .update(connectionGrantsTable)
+          .set({ channelLimit: channelLimitValue(channels) })
+          .where(
+            and(
+              eq(connectionGrantsTable.connectionId, connectionId),
+              eq(connectionGrantsTable.agentId, agentId),
+            ),
+          )
+          .returning({ agentId: connectionGrantsTable.agentId });
+        return updated.length > 0;
+      });
     },
 
     async clearGrantToolAccess(connectionId): Promise<void> {

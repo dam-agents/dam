@@ -147,6 +147,7 @@ export function serviceHarness(opts: {
   templates: ConnectionTemplateRegistry;
   ownerId?: string;
   signedIn?: boolean;
+  isOwnedAgent?: (agentId: string) => Promise<boolean>;
   mirroredChildren?: (agentId: string) => Promise<string[]>;
   connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
@@ -203,7 +204,7 @@ export function serviceHarness(opts: {
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
     harnesses: { default: "claude-code", harnesses: [] },
-    isOwnedAgent: async () => true,
+    isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
     ownerId: opts.ownerId ?? "owner",
     templates: opts.templates,
     repo: unused<ConnectionsRepository>({
@@ -293,7 +294,7 @@ export function serviceHarness(opts: {
       },
       setGrantChannels: async (c, a, channels) => {
         if (opts.setGrantChannelsFails?.(c, a)) return false;
-        if (!grants.has(grantKey(c, a))) return false;
+        if (!rows.has(c) || !grants.has(grantKey(c, a))) return false;
         grantChannels.set(grantKey(c, a), channels);
         return true;
       },
