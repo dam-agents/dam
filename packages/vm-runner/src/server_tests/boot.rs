@@ -541,6 +541,52 @@ async fn a_pinned_wake_fails_clearly_when_its_entry_lost_its_record() {
     );
 }
 
+// TEST_SCENARIO: a pin whose `rootfs` survives under the configured cache root without its launch record is refused before fetching even when an interrupted update left another digest in `image-digest`: the stale digest is never accepted as proof, and the cache never replaces the surviving tree under a live machine.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_wake_with_a_stale_digest_refuses_an_incomplete_pinned_entry() {
+    use std::os::unix::fs::MetadataExt;
+    let h = Harness::new("pin-stale-incomplete");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut asked = spec(true);
+    asked.image = format!("quay.io/x/vm@{digest}");
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    let entry = digest_path(&h.dir.join("images"), &digest);
+    let ino_before = fs::metadata(entry.join(ROOTFS_DIR)).unwrap().ino();
+    fs::remove_file(entry.join(LAUNCH_FILE)).unwrap();
+    let stale = format!("sha256:{}", "b".repeat(64));
+    fs::write(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE), &stale).unwrap();
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+
+    h.server.put("m1", asked).unwrap();
+    let woken = h.settle("m1").await;
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains("launch record"),
+        "the wake did not refuse the incomplete pinned entry: {woken:?}"
+    );
+    assert_eq!(
+        h.crane_log("digest") + h.crane_log("export"),
+        0,
+        "the wake asked the cache to replace a surviving pinned rootfs"
+    );
+    assert_eq!(
+        fs::metadata(entry.join(ROOTFS_DIR)).unwrap().ino(),
+        ino_before,
+        "the surviving pinned rootfs was replaced"
+    );
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        stale,
+        "the stale digest was overwritten"
+    );
+}
+
 // TEST_SCENARIO: a reference that names a digest this runner cannot key an entry by is never reused from the tree it happened to boot: the machine's record may boot another image after an interrupted update, and the name alone says nothing. With the cache unreachable and a conflicting digest recorded, it is refused as unreachable and never started.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wake_never_reuses_a_tree_for_a_digest_it_cannot_key_by() {
@@ -737,7 +783,7 @@ async fn a_wake_does_not_read_an_entry_without_a_digest_as_staged() {
     );
 }
 
-// TEST_SCENARIO: a digest record that cannot be read, or holds no digest, is refused rather than taken for a machine of a staged image: a record that is not there is no evidence of staging either way, and the absence of one is answered as none while the tree decides. The wake stops on the damaged record, names the file and the format it expects rather than what it read, and leaves the entry it booted as it was.
+// TEST_SCENARIO: a digest record that cannot be read, or holds no digest, is refused rather than taken for a machine of a staged image: a record that is not there is no evidence of staging either way, and the absence of one is answered as none while the tree decides. The wake stops on the damaged record — whether malformed text or an unreadable directory — names the file, never echoes what it read, and refuses before starting the machine.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wake_stops_on_a_digest_record_it_cannot_read() {
     let h = Harness::new("digest-unreadable");
@@ -745,11 +791,8 @@ async fn a_wake_stops_on_a_digest_record_it_cannot_read() {
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     h.server.put("m1", spec(false)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
-    fs::write(
-        h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE),
-        b"not a digest",
-    )
-    .unwrap();
+    let digest_file = h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE);
+    fs::write(&digest_file, b"not a digest").unwrap();
 
     h.server.put("m1", spec(true)).unwrap();
     let woken = h.settle("m1").await;
@@ -761,6 +804,23 @@ async fn a_wake_stops_on_a_digest_record_it_cannot_read() {
     assert!(
         !woken.message.contains("not a digest"),
         "the wake echoed what the record held: {woken:?}"
+    );
+
+    fs::remove_file(&digest_file).unwrap();
+    fs::create_dir(&digest_file).unwrap();
+    let calls_before = h.fake.calls().len();
+    h.server.put("m1", spec(true)).unwrap();
+    let woken = h.settle("m1").await;
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains(IMAGE_DIGEST_FILE),
+        "an I/O error reading the digest record did not name the file: {woken:?}"
+    );
+    assert_eq!(
+        h.fake.calls().len(),
+        calls_before,
+        "the wake started the machine past an unreadable digest record: {:?}",
+        h.fake.calls()
     );
 }
 
@@ -986,7 +1046,7 @@ async fn a_restart_that_keeps_its_image_stops_the_old_vm_first() {
     );
 }
 
-// TEST_SCENARIO: a bare `rootfs` link in a staged directory is no staged tree: it carries no launch record, so creation skips it and fetches the cache entry, and a wake keeps booting and holding that entry — a staged directory whose `rootfs` links at that entry, with no launch record beside it, changes nothing. A digest cleared by such a link would let eviction take the tree the machine boots once its lease lapsed.
+// TEST_SCENARIO: a bare `rootfs` link in a staged directory is no staged tree: it carries no launch record, so even with `image-digest` cleared to force the staged lookup, the wake refuses the bare link as proof, restores the cache entry's digest, and refreshes its hold after the previous lease has lapsed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bare_staged_link_does_not_clear_the_entry_the_machine_recorded() {
     let h = Harness::with("staged-bare-link", on_node_cache);
@@ -1006,14 +1066,21 @@ async fn a_bare_staged_link_does_not_clear_the_entry_the_machine_recorded() {
     down.running = false;
     h.server.put("m1", down).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_file(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
 
     h.server.put("m1", asked).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     assert_eq!(
+        locked(&h.fake.started_digest).last().cloned().flatten(),
+        Some(digest.clone()),
+        "the start was not given the restored entry's digest"
+    );
+    assert_eq!(
         fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
         digest,
-        "a bare staged link cleared the digest of the entry the machine boots"
+        "a bare staged link stopped the wake from restoring the entry's digest"
     );
+    service.age_holds(HOLD_LEASE);
     let server = h.server.clone();
     tokio::task::spawn_blocking(move || server.hold_images())
         .await
@@ -1021,7 +1088,7 @@ async fn a_bare_staged_link_does_not_clear_the_entry_the_machine_recorded() {
     service.evict(None);
     assert!(
         entry.exists(),
-        "the entry the machine boots was not held after a bare staged link"
+        "the entry the machine boots was not held after the old lease lapsed"
     );
 }
 
@@ -1152,7 +1219,7 @@ async fn a_broken_staged_alias_does_not_block_a_cached_wake() {
     );
 }
 
-// TEST_SCENARIO: a staged directory is opened only when its `rootfs` resolves to the tree the machine's record names: one that points elsewhere is never read, so a launch record there that cannot be read at all (a fifo with no writer) holds a healthy cached machine's wake back not at all, and a read the wake should never make is let through so that a wake which did make it ends rather than waits. A record beside a tree that does match reports why it cannot be read.
+// TEST_SCENARIO: a staged directory is opened only when its `rootfs` resolves to the tree the machine's record names: with `image-digest` cleared to force the staged lookup, one that points elsewhere is never read, so a fifo launch record there holds the wake back not at all and the wake restores the cache entry's digest.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_staged_directory_for_another_tree_is_never_opened() {
     let h = Harness::new("staged-elsewhere");
@@ -1161,10 +1228,12 @@ async fn a_staged_directory_for_another_tree_is_never_opened() {
     asked.image = reference.to_string();
     h.server.put("m1", asked.clone()).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
     let mut down = asked.clone();
     down.running = false;
     h.server.put("m1", down).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_file(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
 
     let staged = staged_path(&h.dir.join("images"), reference);
     let elsewhere = h.dir.join("elsewhere").join(ROOTFS_DIR);
@@ -1200,6 +1269,57 @@ async fn a_staged_directory_for_another_tree_is_never_opened() {
         "the wake read a staged launch record of a tree it does not boot"
     );
     assert_eq!(settled.unwrap().state, STATE_RUNNING);
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "the wake did not restore the cache entry's digest"
+    );
+}
+
+// TEST_SCENARIO: a matching staged launch record that is a fifo with no writer is rejected without blocking: the wake opens it non-blocking, sees it is not a regular file, and fails promptly naming the launch record.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_matching_staged_fifo_record_fails_without_blocking() {
+    let h = Harness::new("staged-fifo");
+    let reference = "quay.io/x/default:1";
+    let staged = staged_path(&h.dir.join("images"), reference);
+    fs::create_dir_all(staged.join(ROOTFS_DIR)).unwrap();
+    fs::write(
+        staged.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/staged"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    let mut asked = spec(true);
+    asked.image = reference.to_string();
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+    fs::remove_file(staged.join(LAUNCH_FILE)).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(staged.join(LAUNCH_FILE))
+            .status()
+            .unwrap()
+            .success(),
+        "the tests need mkfifo"
+    );
+
+    h.server.put("m1", asked).unwrap();
+    let settled = tokio::time::timeout(Duration::from_secs(5), h.settle("m1")).await;
+    if settled.is_err() {
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(staged.join(LAUNCH_FILE));
+    }
+    let woken = settled.expect("a fifo launch record blocked the wake");
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains("not a regular file"),
+        "the wake did not reject the non-regular launch record: {woken:?}"
+    );
 }
 
 // TEST_SCENARIO: a staged launch record beside the tree the machine boots that cannot be parsed is that tree's failure: the wake reports the record it could not read, rather than counting the tree as not staged and refusing it for its provenance.
