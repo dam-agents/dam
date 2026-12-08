@@ -663,7 +663,12 @@ export function createSlackOwnerRequests(deps: {
     if (!clicker) return false;
     return withOwnerLock(clicker.sub, async () => {
       const card = await findCard(clicker.sub);
-      if (!card?.messageTs || card.teamId !== workspace) return false;
+      if (!card?.messageTs) return false;
+      /* UNIT_BOUNDARY_DESCRIPTION: a note from an email pairing stays in the DM
+       * the card was posted to, because that link answers there alone; a sign-in
+       * link's note goes to the card as it did before email pairings counted. */
+      if (clicker.link.source === "email" && card.teamId !== workspace)
+        return false;
       const link = (await workspaceLinks(clicker.sub)).find(
         (l) => l.teamId === card.teamId,
       );
