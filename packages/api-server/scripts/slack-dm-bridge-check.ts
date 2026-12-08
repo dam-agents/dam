@@ -168,6 +168,7 @@ async function productionBindChecks(): Promise<
       unused({
         owner,
         actor: owner,
+        viewer: null,
         repo: unused({
           get: async () => infra,
           isOwnedBy: async () => true,
