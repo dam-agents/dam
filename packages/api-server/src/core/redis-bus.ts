@@ -41,43 +41,49 @@ export function createRedisBus(
     maxRetriesPerRequest: 0,
   });
 
-  const listeners = new Map<string, Set<BusListener>>();
-  const attachCallbacks = new Map<string, Set<() => void>>();
-  const attached = new Set<string>();
-  const attemptByChannel = new Map<string, number>();
-  let attemptSeq = 0;
-  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  interface ChannelState {
+    listeners: Set<BusListener>;
+    attachCallbacks: Set<() => void>;
+    attached: boolean;
+    attempt?: object;
+    retryTimer?: ReturnType<typeof setTimeout>;
+  }
+
+  const channels = new Map<string, ChannelState>();
   const SUBSCRIBE_RETRY_MS = 3_000;
 
   let everReady = false;
-  subscriber.on("close", () => attached.clear());
+  subscriber.on("close", () => {
+    for (const entry of channels.values()) entry.attached = false;
+  });
   subscriber.on("ready", () => {
     if (!everReady) {
       everReady = true;
       return;
     }
-    for (const channel of listeners.keys()) ensureSubscribed(channel);
+    for (const [channel, entry] of channels) ensureSubscribed(channel, entry);
   });
 
   subscriber.on("message", (channel, payload) => {
-    const set = listeners.get(channel);
-    if (!set) return;
-    for (const fn of set) {
+    const entry = channels.get(channel);
+    if (!entry) return;
+    for (const fn of entry.listeners) {
       try {
         fn(payload);
       } catch {}
     }
   });
 
-  function ensureSubscribed(channel: string): void {
-    const attempt = ++attemptSeq;
-    attemptByChannel.set(channel, attempt);
-    const latest = () => attemptByChannel.get(channel) === attempt;
+  function ensureSubscribed(channel: string, entry: ChannelState): void {
+    const attempt = {};
+    entry.attempt = attempt;
+    const latest = () =>
+      channels.get(channel) === entry && entry.attempt === attempt;
     void subscriber.subscribe(channel).then(
       () => {
         if (!latest()) return;
-        attached.add(channel);
-        for (const fn of attachCallbacks.get(channel) ?? []) {
+        entry.attached = true;
+        for (const fn of entry.attachCallbacks) {
           try {
             fn();
           } catch {}
@@ -90,13 +96,13 @@ export function createRedisBus(
           "[redis-bus] subscribe-failed",
           JSON.stringify({ channel, error: msg }),
         );
-        if (retryTimers.has(channel)) return;
+        if (entry.retryTimer) return;
         const timer = setTimeout(() => {
-          retryTimers.delete(channel);
-          if (listeners.has(channel)) ensureSubscribed(channel);
+          entry.retryTimer = undefined;
+          if (channels.get(channel) === entry) ensureSubscribed(channel, entry);
         }, SUBSCRIBE_RETRY_MS);
         if (typeof timer.unref === "function") timer.unref();
-        retryTimers.set(channel, timer);
+        entry.retryTimer = timer;
       },
     );
   }
@@ -132,47 +138,38 @@ export function createRedisBus(
     },
 
     subscribe(channel, listener, onAttached) {
-      let set = listeners.get(channel);
-      const firstListener = set === undefined;
-      if (!set) {
-        set = new Set();
-        listeners.set(channel, set);
+      let entry = channels.get(channel);
+      const firstListener = entry === undefined;
+      if (!entry) {
+        entry = {
+          listeners: new Set(),
+          attachCallbacks: new Set(),
+          attached: false,
+        };
+        channels.set(channel, entry);
       }
-      set.add(listener);
+      entry.listeners.add(listener);
       if (onAttached) {
-        const callbacks = attachCallbacks.get(channel) ?? new Set();
-        callbacks.add(onAttached);
-        attachCallbacks.set(channel, callbacks);
-        if (attached.has(channel)) onAttached();
+        entry.attachCallbacks.add(onAttached);
+        if (entry.attached) onAttached();
       }
-      if (firstListener) ensureSubscribed(channel);
+      if (firstListener) ensureSubscribed(channel, entry);
 
       return () => {
-        const s = listeners.get(channel);
-        if (!s) return;
-        s.delete(listener);
-        if (onAttached) {
-          const callbacks = attachCallbacks.get(channel);
-          callbacks?.delete(onAttached);
-          if (callbacks?.size === 0) attachCallbacks.delete(channel);
-        }
-        if (s.size === 0) {
-          listeners.delete(channel);
-          attached.delete(channel);
-          attemptByChannel.delete(channel);
-          const timer = retryTimers.get(channel);
-          if (timer) {
-            clearTimeout(timer);
-            retryTimers.delete(channel);
-          }
+        if (channels.get(channel) !== entry) return;
+        entry.listeners.delete(listener);
+        if (onAttached) entry.attachCallbacks.delete(onAttached);
+        if (entry.listeners.size === 0) {
+          channels.delete(channel);
+          clearTimeout(entry.retryTimer);
           void subscriber.unsubscribe(channel).catch(() => {});
         }
       };
     },
 
     async close() {
-      for (const timer of retryTimers.values()) clearTimeout(timer);
-      retryTimers.clear();
+      for (const entry of channels.values()) clearTimeout(entry.retryTimer);
+      channels.clear();
       await Promise.all([
         publisher.quit(),
         subscriber.quit(),

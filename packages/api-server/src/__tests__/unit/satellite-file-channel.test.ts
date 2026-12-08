@@ -1238,12 +1238,18 @@ describe("what a session is told about its mounts", () => {
       environments: async () => null,
       keptSubAgents: async () => false,
       agentTelemetry: {},
+      spendStatusFor: async () => ({}),
+      satelliteOps: { granted: async () => [] },
       satelliteMounts: {
         filesFor: async () => [
           { name: SATELLITE, writable: false, online: true },
         ],
         isPresent: async () => present,
       },
+      satelliteWaitDeadlineMs: 240_000,
+      sessionMessages: {},
+      agentSecretRequestsFor: () => ({}),
+      egressProposalsFor: () => ({}),
     } as unknown as MountMcpDeps);
 
     const instructions = async () => {
