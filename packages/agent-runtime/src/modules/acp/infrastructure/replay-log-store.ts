@@ -9,7 +9,8 @@ import {
 
 type OnWritten = (position: number) => void;
 
-const FORMAT_VERSION = 1;
+/* UNIT_BOUNDARY_DESCRIPTION: the Replay Log's format version. Version 1 files could have missed lines a harness lease closed the file under, without saying so, so version 2 reads them as absent: each such session's next open rebuilds its log whole from the harness's own history, once. */
+const FORMAT_VERSION = 2;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEADER_MAX_BYTES = 4 * 1024;
 const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;

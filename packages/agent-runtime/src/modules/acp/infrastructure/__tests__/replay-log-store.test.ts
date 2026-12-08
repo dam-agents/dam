@@ -112,6 +112,16 @@ describe("replay log store", () => {
     expect(await store.readTail("odd", PAGE)).toBeNull();
   });
 
+  // TEST_SCENARIO: a file the first version of the store wrote may have missed lines without saying so; it reads as absent, so its session's next open rebuilds the history whole.
+  it("reads a file of the first format as absent", async () => {
+    const store = createReplayLogStore({ dir });
+    appendFileSync(
+      join(dir, "v1.jsonl"),
+      `{"v":1,"epoch":"e1","sessionId":"v1"}\n${updateLine(0, "kept")}\n`,
+    );
+    expect(await store.readTail("v1", PAGE)).toBeNull();
+  });
+
   // TEST_SCENARIO: a session read from its file under one epoch resumes appending only to that file; one started over meanwhile is dropped, so live lines never extend a file that lacks the history before them.
   it("drops a file that started over since the session was read from it", async () => {
     const store = createReplayLogStore({ dir });
