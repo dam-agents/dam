@@ -42,6 +42,8 @@ function service(
       ownerSub: "owner-1",
       ownsApproval: async () => false,
       ownsAgent: async () => true,
+      ownedAgentIds: async () => [],
+      pinnedKeys: async () => new Set(),
       defaultModelNotices: notices,
       outageAlerts: async () => [],
       costReviews: async () => [],

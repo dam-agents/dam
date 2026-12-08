@@ -31,6 +31,8 @@ const row = (
   activityAt: new Date("2026-10-02T10:00:00Z"),
   seenAt: null,
   working: true,
+  failed: false,
+  promptedAt: null,
 });
 
 const rows = [
@@ -54,6 +56,8 @@ function service(ownerSub: string, owned: readonly string[]) {
       ownerSub,
       ownsApproval: async () => false,
       ownsAgent: async (agentId) => owned.includes(agentId),
+      ownedAgentIds: async () => [],
+      pinnedKeys: async () => new Set(),
       defaultModelNotices: async () => [],
       outageAlerts: async () => [],
       costReviews: async () => [],
@@ -80,6 +84,8 @@ describe("attention.sessionsForAgent service", () => {
         activityAt: "2026-10-02T10:00:00.000Z",
         seenAt: null,
         working: true,
+        failed: false,
+        promptedAt: null,
       },
     ]);
     expect(listForOwnerAgent.mock.calls[0]?.slice(0, 2)).toEqual([

@@ -12,6 +12,10 @@ export const attentionRouter = t.router({
     ctx.attention.listForOwner(),
   ),
 
+  treeForOwner: onAccount({ permission: "feed:read" }).query(({ ctx }) =>
+    ctx.attention.treeForOwner(),
+  ),
+
   listForOwnerPage: onAccount({ permission: "feed:read" })
     .input(attentionListForOwnerPageInputSchema)
     .query(({ ctx, input }) => ctx.attention.listForOwnerPage(input)),

@@ -108,18 +108,23 @@ const LIST_STATUS_OF: Record<StateFilter, SessionListNarrowing["status"]> = {
   unread: "unread",
 };
 
-// UNIT_BOUNDARY_DESCRIPTION: the part of an Agent's session filter that its runtime can apply to the session list itself, so each page it sends holds matching Sessions only.
+export type SessionListFilter = Partial<ActivityFilters> & { title?: string };
+
+// UNIT_BOUNDARY_DESCRIPTION: the part of an Agent's session filter that its runtime can apply to the session list itself, so each page it sends holds matching Sessions only. A title keeps the Sessions whose title contains it, with no regard to case.
 export function sessionListNarrowing(
-  filter: ActivityFilters | undefined,
+  filter: SessionListFilter | undefined,
 ): SessionListNarrowing {
   if (!filter) return {};
-  const status = LIST_STATUS_OF[filter.state];
+  const { channelTypes, state = "any", title } = filter;
+  const status = LIST_STATUS_OF[state];
   return {
-    ...(filter.channelTypes.size < CHANNEL_TYPES.length && {
-      channelTypes: sessionChannelTypesFor(
-        CHANNEL_TYPES.filter((type) => filter.channelTypes.has(type)),
-      ),
-    }),
+    ...(channelTypes &&
+      channelTypes.size < CHANNEL_TYPES.length && {
+        channelTypes: sessionChannelTypesFor(
+          CHANNEL_TYPES.filter((type) => channelTypes.has(type)),
+        ),
+      }),
     ...(status && { status }),
+    ...(title && { title }),
   };
 }

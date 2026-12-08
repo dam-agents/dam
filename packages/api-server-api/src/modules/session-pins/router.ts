@@ -1,6 +1,6 @@
 import { t } from "../../trpc.js";
 import { onAccount } from "../../access-procedures.js";
-import { sessionPinKeySchema } from "./schemas.js";
+import { sessionPinKeySchema, sessionPinOrderInputSchema } from "./schemas.js";
 
 export const sessionPinsRouter = t.router({
   list: onAccount({ permission: "preferences:read" }).query(({ ctx }) =>
@@ -14,4 +14,8 @@ export const sessionPinsRouter = t.router({
   unpin: onAccount({ permission: "preferences:manage" })
     .input(sessionPinKeySchema)
     .mutation(({ ctx, input }) => ctx.sessionPins.unpin(input)),
+
+  setOrder: onAccount({ permission: "preferences:manage" })
+    .input(sessionPinOrderInputSchema)
+    .mutation(({ ctx, input }) => ctx.sessionPins.setOrder(input)),
 });

@@ -1,5 +1,5 @@
 {
-  "id": "b45248dc-d822-4656-ad34-72b23d890a0a",
+  "id": "b564bb3b-8db4-403c-88e7-97e883fdc126",
   "prevId": "5ce4c3e2-6875-45bb-a33f-a98f99773a9a",
   "version": "7",
   "dialect": "postgresql",
@@ -6404,6 +6404,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -6802,46 +6808,6 @@
             "agent_id",
             "team_id",
             "dm_channel_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.slack_dm_opt_outs": {
-      "name": "slack_dm_opt_outs",
-      "schema": "",
-      "columns": {
-        "team_id": {
-          "name": "team_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slack_user_id": {
-          "name": "slack_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "slack_dm_opt_outs_team_id_slack_user_id_pk": {
-          "name": "slack_dm_opt_outs_team_id_slack_user_id_pk",
-          "columns": [
-            "team_id",
-            "slack_user_id"
           ]
         }
       },

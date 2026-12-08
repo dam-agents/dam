@@ -37,6 +37,8 @@ const session = (
   activityAt: null,
   seenAt: null,
   working: false,
+  failed: false,
+  promptedAt: null,
 });
 
 const dismissal = (itemId: string): DismissalRow => ({
@@ -66,6 +68,8 @@ function service(opts: {
       ownerSub: "owner-1",
       ownsApproval: async () => false,
       ownsAgent: async () => true,
+      ownedAgentIds: async () => [],
+      pinnedKeys: async () => new Set(),
       defaultModelNotices: async () => [],
       outageAlerts: async () => [],
       costReviews: async () => [],
