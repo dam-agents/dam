@@ -58,6 +58,7 @@ function harness(flowTeamId: string) {
         teamId: flowTeamId,
         slackUserId: "U-7",
         keycloakSub: OWNER,
+        createdAt: 1,
       }),
       consumeFlow: async () => {},
       postMessage: async () => ({ ok: true as const }),

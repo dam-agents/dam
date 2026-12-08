@@ -166,6 +166,19 @@ export interface SlackHomeOpenedEvent {
   channel?: string;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A click on a control of the Home tab. Slack sends
+ * it without a conversation, because the Home tab is the app's own page and not
+ * a message in a channel: it is the one interaction no conversation-scoped
+ * handler sees. Which Slack person pressed it and in which workspace is the
+ * whole of what it says — nothing a control carries is read from it.
+ */
+export interface SlackHomeAction {
+  actionId: string;
+  userId: string;
+  teamId: SlackWorkspace;
+}
+
 export interface SlackGatewayHandlers {
   onMention: (event: SlackMentionEvent) => Promise<void>;
   onCommand: (
@@ -184,6 +197,7 @@ export interface SlackGatewayHandlers {
     reply: SlackPrivateReply,
   ) => Promise<void>;
   onHomeOpened: (event: SlackHomeOpenedEvent) => Promise<void>;
+  onHomeAction: (event: SlackHomeAction) => Promise<void>;
   onSessionStopped: (event: SlackSessionStoppedEvent) => Promise<void>;
 }
 

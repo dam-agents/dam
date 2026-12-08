@@ -6,6 +6,7 @@ import {
   gte,
   identityLinks,
   inArray,
+  isNotNull,
   isNull,
   or,
   ownerRequestCardItems,
@@ -16,6 +17,7 @@ import {
   sql,
   userFeatures,
   type Db,
+  type DbTx,
 } from "db";
 import type {
   OwnerCardKind,
@@ -36,6 +38,32 @@ export interface OwnerCard {
   lastChange: Date;
   createdAt: Date;
   sealedAt: Date | null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a drawing whose destination the platform has
+ * forgotten — enough to redact the message where it stands and nothing else. */
+export interface DetachedDrawing {
+  cardId: string;
+  ownerSub: string;
+  teamId: string;
+  agentId: string;
+  kind: OwnerCardKind;
+  dmChannel: string;
+  messageTs: string;
+}
+
+function toDetachedDrawing(
+  row: typeof ownerRequestCards.$inferSelect,
+): DetachedDrawing {
+  return {
+    cardId: row.id,
+    ownerSub: row.ownerSub,
+    teamId: row.teamId,
+    agentId: row.agentId,
+    kind: row.kind as OwnerCardKind,
+    dmChannel: row.dmChannel ?? "",
+    messageTs: row.messageTs ?? "",
+  };
 }
 
 export interface OwnerCardItem {
@@ -71,10 +99,15 @@ export interface OwnerRequestCardsRepository {
   }): Promise<OwnerCard>;
   cardsOfRequest(requestId: string): Promise<OwnerCard[]>;
   items(cardId: string): Promise<OwnerCardItem[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: records where a card just drew itself, but only
+   * while the drawing it replaced is still the one on the row: a press that
+   * detached the card in between leaves the row without a destination, and the
+   * post it could not be told about is not written back. */
   setPosted(
     cardId: string,
     posted: { dmChannel: string; messageTs: string; postedAt: Date },
-  ): Promise<void>;
+    replaced: { dmChannel: string | null; messageTs: string | null },
+  ): Promise<boolean>;
   setThreads(cardId: string, threads: OwnerCardThread[]): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the card before it goes to Slack: the request ids of each answer button by its key, which replace those of the drawing before, and the agent's name as drawn. */
   setDrawn(
@@ -112,6 +145,19 @@ export interface OwnerRequestCardsRepository {
   close(cardId: string): Promise<void>;
   openCards(limit: number): Promise<OwnerCard[]>;
   openCardsInTeam(ownerSub: string, teamId: string): Promise<OwnerCard[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forget where every open drawing in one workspace's
+   * DM last drew itself, inside the caller's transaction, and answer the
+   * coordinates it had: the card is sealed, so no request joins it afterwards and
+   * its requests still count as placed, and no later update can be written back
+   * into that conversation. */
+  detachDrawingsInDm(
+    tx: DbTx,
+    input: { teamId: string; dmChannelId: string },
+  ): Promise<DetachedDrawing[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this request was already delivered in a
+   * drawing a press withdrew — the only fact that keeps a replacement nobody can
+   * receive from deciding a request the person has already seen. */
+  deliveredOnSealed(requestId: string): Promise<boolean>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
@@ -280,11 +326,19 @@ export function createOwnerRequestCardsRepository(
       }));
     },
 
-    async setPosted(cardId, posted) {
-      await db
+    async setPosted(cardId, posted, replaced) {
+      const written = await db
         .update(ownerRequestCards)
         .set(posted)
-        .where(eq(ownerRequestCards.id, cardId));
+        .where(
+          and(
+            eq(ownerRequestCards.id, cardId),
+            sql`${ownerRequestCards.dmChannel} is not distinct from ${replaced.dmChannel}`,
+            sql`${ownerRequestCards.messageTs} is not distinct from ${replaced.messageTs}`,
+          ),
+        )
+        .returning({ cardId: ownerRequestCards.id });
+      return written.length > 0;
     },
 
     async setThreads(cardId, threads) {
@@ -452,6 +506,52 @@ export function createOwnerRequestCardsRepository(
           ),
         );
       return rows.map(toCard);
+    },
+
+    async detachDrawingsInDm(tx, input) {
+      /* UNIT_BOUNDARY_DESCRIPTION: the rows are read and locked before they are
+       * cleared, because what the Slack redaction needs is where they were, and an
+       * update answers only what it wrote. */
+      const rows = await tx
+        .select()
+        .from(ownerRequestCards)
+        .where(
+          and(
+            eq(ownerRequestCards.teamId, input.teamId),
+            eq(ownerRequestCards.dmChannel, input.dmChannelId),
+            isNull(ownerRequestCards.closedAt),
+          ),
+        )
+        .for("update");
+      if (rows.length === 0) return [];
+      await tx
+        .update(ownerRequestCards)
+        .set({ dmChannel: null, messageTs: null, sealedAt: new Date() })
+        .where(
+          inArray(
+            ownerRequestCards.id,
+            rows.map((row) => row.id),
+          ),
+        );
+      return rows.map(toDetachedDrawing);
+    },
+
+    async deliveredOnSealed(requestId) {
+      const rows = await db
+        .select({ cardId: ownerRequestCardItems.cardId })
+        .from(ownerRequestCardItems)
+        .innerJoin(
+          ownerRequestCards,
+          eq(ownerRequestCardItems.cardId, ownerRequestCards.id),
+        )
+        .where(
+          and(
+            eq(ownerRequestCardItems.requestId, requestId),
+            isNotNull(ownerRequestCards.sealedAt),
+          ),
+        )
+        .limit(1);
+      return rows.length > 0;
     },
 
     async openCardsOf(ownerSub) {
