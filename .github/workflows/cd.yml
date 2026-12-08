@@ -37,6 +37,10 @@ jobs:
       contents: read
       # security.yml's summary issues.
       issues: write
+      # build.yml's check-test and build-images rotate their objects cache
+      # entry through the REST API before their save replaces it; a called
+      # workflow cannot hold more than this job grants.
+      actions: write
     uses: $/.github/workflows/build.yml
     with:
       verify: ${{ github.event_name == 'pull_request' }}
