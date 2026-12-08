@@ -32,16 +32,16 @@ It flows the same way as the catalogs: Helm value → api-server env → api-ser
 The design is the section **Starter kits by source** in the DAM-JAM file: https://www.figma.com/design/93lUWAALRL6P1oqt79jciK/DAM-JAM?node-id=5001-1055.
 Take sizes, spacing and type from the Figma nodes with the Figma tools (`get_design_context`), never from a screenshot.
 
-| Node                                       | What it shows                                                                             | Slice      |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------- | ---------- |
-| `5001:1056`                                | The team tab: search row, banner, tabs, category headings, cards                          | 02, 03, 04 |
-| `5046:1231`                                | The Community tab with 5 kits                                                             | 02, 03     |
-| `5002:1267`, `5002:1362`, `5002:1440`      | Search: counts per tab, no banner, "No DAM team kits match …" with **See 1 in Community** | 02, 04     |
-| `5005:1912`                                | Search finds nothing on either tab                                                        | 02         |
-| `5005:1846`                                | No community kits yet                                                                     | 02         |
-| `5477:1723`, `5259:1244`, `5259:1502`      | The author on a community card, and the link to their page                                | 03         |
-| `5480:1318` (banner), `5482:1318` (shapes) | The featured banner                                                                       | 04         |
-| `5006:1942`                                | Why the structure changes (the Generalist leaves)                                         | 01         |
+\| Node \| What it shows \| Slice \|
+\| ------------------------------------------ \| ----------------------------------------------------------------------------------------- \| ---------- \| ---- \|
+\| `5001:1056` \| The team tab: search row, banner, tabs, category headings, cards \| 02, 03, 04 \|
+\| `5046:1231` \| The Community tab with 5 kits \| 02, 03 \|
+\| `5002:1267`, `5002:1362`, `5002:1440` \| Search: counts per tab, no banner, "No DAM team kits match …" with **See 1 in Community** \| 02, 04 \|
+\| `5005:1912` \| Search finds nothing on either tab \| 02 \|
+\| `5005:1846` \| No community kits yet \| 02 \|
+\| `5477:1723`, `5259:1244`, `5259:1502` \| The author on a community card, and the link to their page \| 03 \|
+\| `5480:1318` (banner), `5482:1318` (shapes) \| The featured banner \| 04 \|
+\| `5006:1942` \| Why the structure changes (the Generalist leaves) \| 01 \|
 
 The frames for the import flow (`5003:1444`–`5003:1896`) match the current code; nothing there changes.
 The kit page (`5003:1309`) and "Agent settings shows the kit it came from" (`5262:1250`) are out of scope.
@@ -96,12 +96,12 @@ These parts have no frame, so we build them from the page's parts and show them 
 
 ## Sub-issues
 
-| #   | Title                                                                | Scope                                                                      | Depends on |
-| --- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------- |
-| 01  | [Remove the Generalist from the kit list](./01-remove-generalist.md) | UI card, e2e step and drivers, QA profile                                  | —          |
-| 02  | [Source tabs and category headings](./02-source-tabs.md)             | Tabs with counts, headings, search per tab, empty states, tab in the store | 01         |
-| 03  | [Simple kit cards](./03-simple-cards.md)                             | Required connection tags, author on community cards, profiles, glossary    | 02         |
-| 04  | [Featured kits banner](./04-featured-banner.md)                      | Helm value to tRPC query, banner on both tabs and in the dialog, docs      | 02         |
+| #   | Title                                                                | Scope                                                                      | Depends on | Done |
+| --- | -------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------- | ---- |
+| 01  | [Remove the Generalist from the kit list](./01-remove-generalist.md) | UI card, e2e step and drivers, QA profile                                  | —          | ✅   |
+| 02  | [Source tabs and category headings](./02-source-tabs.md)             | Tabs with counts, headings, search per tab, empty states, tab in the store | 01         |      |
+| 03  | [Simple kit cards](./03-simple-cards.md)                             | Required connection tags, author on community cards, profiles, glossary    | 02         |      |
+| 04  | [Featured kits banner](./04-featured-banner.md)                      | Helm value to tRPC query, banner on both tabs and in the dialog, docs      | 02         |      |
 
 ```mermaid
 graph LR

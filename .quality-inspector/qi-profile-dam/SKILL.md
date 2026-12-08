@@ -235,7 +235,7 @@ A flow that needs real Slack, real GitHub, a real model or real time passing is 
 
 - Signing in through the sign-in page and accepting the terms; a link opened before signing in still opens after it.
 - Creating a connection with a custom header; recreating a disconnected connection grants it to its agents again.
-- Creating an agent in one click from the Generalist card, and a Mock agent with a connection and the default provider.
+- Creating a general agent from the sidebar **+** → **General agent**, and a Mock agent with a connection and the default provider.
 - Exchanging messages with an agent; a message sent while the agent is still answering keeps each reply under its own message.
 - Deleting an inactive and an active session, landing on the right page.
 - The sidebar: dragging agents into a new order, sessions newest first, pinning a session above every agent, filtering and deleting a pinned session.

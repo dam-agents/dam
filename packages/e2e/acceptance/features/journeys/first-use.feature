@@ -2,7 +2,7 @@
 Feature: First use
   A new owner meets a first agent, gets an answer, and tidies up.
 
-  # @skip: the Generalist card makes an agent on the default image, with a
+  # @skip: a general agent runs on the default image, with a
   # real harness, and the suite's accounts hold only a dummy model provider
   # key, so the agent cannot answer here: the journey would boot a whole
   # machine to fail (#7070).
@@ -10,7 +10,7 @@ Feature: First use
   Scenario: Jo meets a first agent
     Given Jo has a model provider connected
     When Jo signs in
-    And Jo makes an agent from the Generalist starter kit, known here as "first"
+    And Jo makes a general agent, known here as "first"
     Then Jo sees an agent called "first"
     When Jo sends "hello" to "first"
     Then Jo sees "first" answer

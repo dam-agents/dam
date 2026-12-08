@@ -27,9 +27,6 @@ vi.mock("../../modules/starter-kits/api/queries.js", () => ({
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useConnectionTemplates: () => ({ data: [] }),
 }));
-vi.mock("../../modules/agents/hooks/use-create-default-agent.js", () => ({
-  useCreateDefaultAgent: () => ({ create: vi.fn(), ready: true }),
-}));
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot> | undefined;

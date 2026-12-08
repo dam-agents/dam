@@ -53,8 +53,8 @@ export function apiAgents(world: World): AgentsDriver {
         person.api.agents.restart.mutate({ id: world.agent(name).id }),
       );
     },
-    async makeFromGeneralist() {
-      test.skip(true, "the Generalist starter kit is a card of the web UI");
+    async makeGeneralAgent() {
+      test.skip(true, "a general agent is made from the web UI's sidebar");
     },
     async make(person, name) {
       const made = await person.api.agents.create.mutate({
