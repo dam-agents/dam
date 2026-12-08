@@ -59,15 +59,19 @@ impl Answer {
             #[serde(default)]
             result: Option<serde_json::Value>,
             #[serde(default)]
-            data: Option<String>,
+            data: Option<serde_json::Value>,
         }
         let envelope: Envelope = serde_json::from_str(text).map_err(|_| Errno::EIO)?;
         if !envelope.ok {
             return Err(named_errno(envelope.errno.as_deref()));
         }
+        let data = match envelope.data {
+            Some(value) => serde_json::from_value(value).map_err(|_| Errno::EIO)?,
+            None => None,
+        };
         Ok(Self {
             result: envelope.result,
-            data: envelope.data,
+            data,
         })
     }
 

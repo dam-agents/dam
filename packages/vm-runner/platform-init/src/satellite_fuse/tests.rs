@@ -88,8 +88,12 @@ fn an_operation_carries_what_the_platforms_limits_allow() {
 #[test]
 fn an_answer_is_read_as_the_platform_writes_it() {
     assert_eq!(
-        Answer::decode(r#"{"ok":false,"errno":"EROFS"}"#).unwrap_err(),
+        Answer::decode(r#"{"ok":false,"errno":"EROFS","data":42}"#).unwrap_err(),
         Errno::EROFS
+    );
+    assert_eq!(
+        Answer::decode(r#"{"ok":true,"data":42}"#).unwrap_err(),
+        Errno::EIO
     );
 
     let listing = Answer::decode(
