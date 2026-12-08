@@ -189,7 +189,7 @@ export function createSlackOwnerRequests(deps: {
   ownerSentBy: (slackUserId: string, ownerSub: string) => Promise<boolean>;
   clickerOf: (
     slackUserId: string,
-  ) => Promise<{ sub: string; signedIn: boolean } | null>;
+  ) => Promise<{ sub: string; answers: boolean } | null>;
   ephemeral: (
     channel: string,
     user: string,
@@ -458,7 +458,7 @@ export function createSlackOwnerRequests(deps: {
     return { text: list.text, blocks: keyed.blocks };
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: whether a click may answer for an owner: only through a Slack identity link that a sign-in made, because an email pairing proves nothing from the Slack side. Null when it may; else the private note the clicker gets, which tells the owner whose link here came from an email pairing to sign in once.
+  // UNIT_BOUNDARY_DESCRIPTION: whether a click may answer for an owner: only through a Slack identity link that answers approvals, which the caller decides. Null when it may; else the private note the clicker gets, which tells an owner whose link here came from an email pairing that does not count to sign in once.
   async function clickRefusal(input: {
     slackUserId: string;
     ownerSub: string;
@@ -466,9 +466,9 @@ export function createSlackOwnerRequests(deps: {
     teamId: SlackWorkspace;
   }): Promise<string | null> {
     const clicker = await deps.clickerOf(input.slackUserId).catch(() => null);
-    if (clicker?.sub === input.ownerSub && clicker.signedIn) return null;
+    if (clicker?.sub === input.ownerSub && clicker.answers) return null;
     if (clicker?.sub === input.ownerSub)
-      return `Run /${deps.commandName} login once, so your answers in Slack count.`;
+      return `Run /${deps.commandName} login once: your Slack account here was linked by email, so your answers here do not count until you do.`;
     const owner = await deps.ownerName(input.agentId, input.teamId);
     return `Only ${owner ?? "the agent's owner"} can answer this.`;
   }

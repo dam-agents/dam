@@ -62,6 +62,7 @@ function harness(
     } as never,
     unbindSlackChannel: async () => {},
     slackOwnerIn: async () => null,
+    slackEmailPairingWorkspaces: [],
     ownedAgentNames: async () => [],
     setSlackChannelAmbient: async () => {},
     setSlackChannelHistory: async () => {},

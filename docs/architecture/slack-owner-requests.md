@@ -1,6 +1,6 @@
 # Owner requests in Slack
 
-Last verified: 2026-12-03
+Last verified: 2026-12-08
 
 When an agent asks for something nobody has allowed yet, its owner can answer in Slack, where the request was made.
 A held request reaches the owner as a row of a **card** in their direct message with the app.
@@ -37,8 +37,9 @@ It gives each request a verdict, hold or refuse, and a **route**, which says how
 A refused request still files its approval for the owner, and later retries join it.
 The gate cannot tell which session sent a network request, so while an addressed turn runs, the agent's scheduled requests get the `turn` route too.
 
-**The owner can get cards** when they have the feature on and a Slack identity link made by signing in, in a workspace with an active install.
-A link that the DM Bridge's email pairing made does not count, because nothing on Slack's side proved it ([slack](slack.md#the-dm-bridge)).
+**The owner can get cards** when they have the feature on and a Slack identity link that answers approvals, in a workspace with an active install.
+A sign-in link always answers; an email link only in a workspace the operator trusts, because Slack proved nothing about it ([slack](slack.md#the-dm-bridge)).
+A link that names no workspace answers nothing.
 The route on the approval only ever rises, from `background` to `turn`, and a rise restarts its hold window.
 
 ### How long a request waits
@@ -89,7 +90,8 @@ Network and MCP requests carry no session, so a press also ends the waits of the
 
 ### Answering in Slack
 
-Only the owner answers in Slack: a click counts only when the clicking Slack user's link resolves to the owner and was made by signing in.
+Only the owner answers in Slack: a click counts only when the clicking Slack user's link resolves to the owner and answers approvals.
+An email link that does not count refuses the click and says why.
 Editors answer in the web, and their answer shows on the card.
 A click goes through the same approvals service as the web, so the first answer counts wherever it comes from.
 A button answers exactly the requests the card showed when it was drawn.
@@ -101,10 +103,7 @@ When a request is allowed after the agent went on without it, the app replies in
 The reply mentions the people who asked there, except the owner, and asks them to mention the agent again; with nobody to mention, there is none.
 After an allow once it says by when, because the allow lasts for the hold window.
 It shows nothing of the request and promises nothing, because a new try that differs waits again.
-The app does not retry by itself, because it cannot tell which conversation sent the request.
-A request that Stop ended in a thread gets no reply there until it comes again.
 A request of a sub-agent or an Environment gets none, because a new try in the thread does not send it.
-One click posts at most one reply in a thread.
 A sweep on the channels leader repairs what a lost event missed, and closes cards that nothing waits on.
 Deleting an agent closes its cards; `/dam logout` closes the owner's cards in that workspace.
 
@@ -112,13 +111,14 @@ Deleting an agent closes its cards; `/dam logout` closes the owner's cards in th
 
 Cards are a push, and not every request gets one, so `/dam approvals` is the pull.
 It answers the caller alone, in any conversation, with every request that waits for them as an owner, the same set as the web's approvals list.
-It works for every owner whose link was made by signing in, with or without the feature, and an entry carries its card's buttons.
+It works for every owner whose link answers approvals: a sign-in link with or without the feature, an email link only with it.
+An entry carries its buttons.
 
 ## Guarantees
 
 - A request is held only where someone can answer it; otherwise it is refused and filed for the owner.
 - A lost attendance read degrades to a hold, never to a silent denial.
-- Only the owner answers in Slack, and only from a link made by signing in.
+- Only the owner answers in Slack, and only from a link that answers approvals.
 - A Slack answer and a web answer go through one approvals service; the first counts.
 - A turn card goes only to the workspace of the turn that asked.
 - The thread line and the reply after a late allow never show a host, path or command.

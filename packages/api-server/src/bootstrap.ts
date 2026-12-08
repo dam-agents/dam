@@ -170,7 +170,10 @@ import {
   channelRpcRequestSchema,
   type ChannelRpcRequest,
 } from "./modules/channels/services/channel-manager.js";
-import { createIdentityLinkService } from "./modules/channels/services/identity-link-service.js";
+import {
+  createIdentityLinkService,
+  linkAnswersApprovals,
+} from "./modules/channels/services/identity-link-service.js";
 import {
   createSlackDmBridgeService,
   createSlackDmRevoker,
@@ -1781,9 +1784,10 @@ export async function bootstrap() {
   );
   const ownerCardReach = createOwnerCardReach({
     enabledFor: ownerRequestsOnFor,
-    signedInSlackLinksOf: async (ownerSub) =>
+    approvalLinksOf: async (ownerSub) =>
       (await identityLinkService.externalLinksOf("slack", ownerSub)).filter(
-        (link) => link.source === "oauth",
+        (link) =>
+          linkAnswersApprovals(link, config.slackEmailPairingWorkspaces),
       ),
     installs: listSlackInstalls(db),
   });
@@ -2329,6 +2333,7 @@ export async function bootstrap() {
         ),
         dmPairing: (input) => slackDm.pairOnInbound(input),
         slackOwnerIn,
+        slackEmailPairingWorkspaces: config.slackEmailPairingWorkspaces,
         ownedAgentNames: async (ownerSub) =>
           (await agentsRepo.list(ownerSub))
             .filter((agent) => !agent.spec.environmentOf)

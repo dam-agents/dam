@@ -155,9 +155,10 @@ import {
   type DomainEvent,
   type TurnOutcome,
 } from "../../../events.js";
-import type {
-  ExternalLink,
-  IdentityLinkService,
+import {
+  linkAnswersApprovals,
+  type ExternalLink,
+  type IdentityLinkService,
 } from "./../services/identity-link-service.js";
 import type { ChannelOwner } from "./owner-copy.js";
 import {
@@ -1812,6 +1813,7 @@ export type SlackWorkerDeps = {
     teamId?: SlackWorkspace,
   ) => Promise<OwnerRequestReach>;
   ownerRequestsOptIn?: OwnerRequestsOptIn;
+  slackEmailPairingWorkspaces: readonly string[];
   holdOwnerPrompt?: OwnerPromptHold;
   ownerRequests?: OwnerRequestPortsForSlack;
   ownerRequestHoldMs?: number;
@@ -5906,12 +5908,44 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return commandMenuResult(
         `Link your account first: run \`/${brandShort} login\`.`,
       );
-    if (link.source !== "oauth") return commandMenuResult(signInForList());
+    const answer = await linkAnswer(link);
+    if (answer !== "answers")
+      return commandMenuResult(
+        answer === "off" ? signInForList() : emailLinkRefusal(),
+      );
     return ownerRequestCards.list(link.keycloakSub);
+  }
+
+  async function ownerRequestsOn(ownerSub: string): Promise<boolean> {
+    return (deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF)
+      .isOn(ownerSub)
+      .catch(() => false);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: what a Slack link of the caller does for
+   * approvals in Slack: a sign-in answers, and an email pairing answers only
+   * while its owner has the feature on and its workspace is one the operator
+   * trusts. A person or an install that turns the feature off answers as
+   * before email pairings counted, `off` here, and every other email link is
+   * `untrusted`, so the reply can say why it does not answer. */
+  async function linkAnswer(link: {
+    keycloakSub: string;
+    source: ExternalLink["source"];
+    teamId: string | null;
+  }): Promise<"answers" | "off" | "untrusted"> {
+    if (link.source === "oauth") return "answers";
+    if (!(await ownerRequestsOn(link.keycloakSub))) return "off";
+    return linkAnswersApprovals(link, deps.slackEmailPairingWorkspaces)
+      ? "answers"
+      : "untrusted";
   }
 
   function signInForList(): string {
     return `Run \`/${brandShort} login\` once. Then run \`/${brandShort} approvals\` again.`;
+  }
+
+  function emailLinkRefusal(): string {
+    return `Run \`/${brandShort} login\` once. Your Slack account here was linked by email, and that link names no workspace the operator vouches for, so no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
   }
 
   /**
@@ -5923,9 +5957,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
    * request cards, unless the install turns the feature on for everyone,
    * which the reply then says; with the feature's mode `off` the command is
    * not there, as before the feature. A caller whose link here came from an
-   * email pairing is told to sign in once: the list then shows nothing, since
-   * it carries what the requests send, and only a signed-in link gets cards
-   * and answers. A caller with no linked account is told how to link one.
+   * email pairing is told to sign in once, unless that link answers approvals
+   * here already (see `linkAnswer`): a link that does not count says why.
+   * A caller with no linked account is told how to link one.
    */
   async function handleApprovalsCommand(
     rest: string,
@@ -5946,18 +5980,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       });
       return;
     }
-    if (action === "" && link.source !== "oauth") {
-      await reply.ack({ text: signInForList() });
-      return;
-    }
     const ownerSub = link.keycloakSub;
     const optIn = deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF;
-    const signIn =
-      link.source === "oauth"
-        ? ""
-        : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
-    const afterSignIn =
-      link.source === "oauth" ? "" : ` once you run \`/${brandShort} login\``;
+    const answer = await linkAnswer(link);
+    if (action === "" && answer !== "answers") {
+      await reply.ack({
+        text: answer === "off" ? signInForList() : emailLinkRefusal(),
+      });
+      return;
+    }
+    const answers = answer === "answers";
+    const signIn = answers
+      ? ""
+      : ` Run \`/${brandShort} login\` once first. Your Slack account here was linked by email, so until you sign in, no card comes to you here, \`/${brandShort} approvals\` shows nothing here, and your answers here do not count.`;
+    const afterSignIn = answers ? "" : ` once you run \`/${brandShort} login\``;
     await reply.ack();
     try {
       if (action === "") {
@@ -10001,7 +10037,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         gateway: ensureGateway,
         slackLinksOf: async (ownerSub) =>
           (await identityLinks.externalLinksOf("slack", ownerSub)).filter(
-            (link) => link.source === "oauth",
+            (link) =>
+              linkAnswersApprovals(link, deps.slackEmailPairingWorkspaces),
           ),
         workspaces: listWorkspaces,
         hasScope,
@@ -10020,7 +10057,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         clickerOf: async (slackUserId) => {
           const link = await identityLinks.resolveLink("slack", slackUserId);
           return link
-            ? { sub: link.keycloakSub, signedIn: link.source === "oauth" }
+            ? {
+                sub: link.keycloakSub,
+                answers: (await linkAnswer(link)) === "answers",
+              }
             : null;
         },
         ephemeral: (channel, user, threadTs, text, teamId) =>

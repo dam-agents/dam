@@ -10,6 +10,17 @@ export interface ExternalLink {
   source: IdentityLinkSource;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a Slack identity link lets its person answer an agent's requests in Slack. One that a sign-in made does. One that the DM Bridge's email pairing made does only in a workspace the operator trusts, because the pairing proves nothing from Slack's side, and never when the link names no workspace. The trust list is read on every call, so an operator who drops a workspace stops its email links answering at once. */
+export function linkAnswersApprovals(
+  link: Pick<ExternalLink, "source" | "teamId">,
+  trustedWorkspaces: readonly string[],
+): boolean {
+  return (
+    link.source === "oauth" ||
+    (link.teamId !== null && trustedWorkspaces.includes(link.teamId))
+  );
+}
+
 export interface IdentityLinkService {
   resolve(provider: string, externalUserId: string): Promise<string | null>;
   resolveLink(

@@ -1,6 +1,6 @@
 # Slack
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 This page says how an Agent behaves in Slack beyond a single turn.
 Its Guarantees say what the platform guarantees, what is the agent's judgement, and what depends on setup.
@@ -71,7 +71,7 @@ Guests, Slack Connect people, bots, deleted accounts and people of another organ
 An unknown answer from Slack never pairs.
 
 A connect proves that the DM is a 1:1 with that person before it writes anything.
-An email link only inserts: it never moves an existing link, and it carries no approval power.
+An email link only inserts: it never moves an existing link, and it answers requests only in a trusted workspace, with [owner requests in Slack](slack-owner-requests.md) on.
 The greeting says that questions about results are welcome there, and that changes to the Agent belong in the app.
 The Bridge also pairs a person who writes first to an unbound DM, with the same proof, to their [assistant](assistant.md).
 A revoke works from the Bridge's own record and runs as one transaction.
@@ -93,7 +93,6 @@ A companion post may do no more than any app's post: the ignore command, the rat
 Where the Slack app has token rotation on, each token lives for hours and comes with a single-use refresh token.
 The platform renews a token well before it expires, under a lock, re-reading the Secret inside it, so two replicas never spend one refresh token.
 A rotating App-Level Token is a one-time import of a refresh token from Helm values into an install-wide Secret.
-A failed renewal keeps the current token while it is valid.
 A dead App-Level refresh token stops Slack until an operator sets a new one; a dead bot token marks its workspace's credential.
 
 ## Guarantees

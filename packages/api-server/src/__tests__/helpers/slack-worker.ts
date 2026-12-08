@@ -41,6 +41,8 @@ export function slackWorkerHarness(
     otherBound?: string[];
     linkedSub?: string;
     linkedSlackUsers?: string[];
+    linkSource?: "oauth" | "email";
+    linkTeamId?: string | null;
     sessions?: AcpSessionInfo[];
     settleMs?: number;
     makeAcp?: (base: AcpClient, agentId: string) => AcpClient;
@@ -133,12 +135,20 @@ export function slackWorkerHarness(
     agents: () => agents,
     identityLinks: {
       resolve: async () => opts.linkedSub ?? null,
+      resolveLink: async () =>
+        opts.linkedSub
+          ? {
+              keycloakSub: opts.linkedSub,
+              source: opts.linkSource ?? "oauth",
+              teamId: opts.linkTeamId ?? null,
+            }
+          : null,
       externalUsersOf: async () => opts.linkedSlackUsers ?? [],
       externalLinksOf: async () =>
         (opts.linkedSlackUsers ?? []).map((externalUserId) => ({
           externalUserId,
-          teamId: null,
-          source: "oauth" as const,
+          teamId: opts.linkTeamId ?? null,
+          source: opts.linkSource ?? "oauth",
         })),
     } as never,
     oauthConfig: {
@@ -196,6 +206,7 @@ export function slackWorkerHarness(
     isTermsAccepted: async () => true,
     uiBaseUrl: "http://ui",
     linkArtifacts: noArtifacts,
+    slackEmailPairingWorkspaces: [],
     attendance: stubTurnAttendance(),
     workspaceFiles: opts.workspaceFiles ?? stubWorkspaceFiles(),
     listWorkspaces: async () => [],
