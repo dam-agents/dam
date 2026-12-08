@@ -316,7 +316,12 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 		}
 		for _, a := range up {
 			m := held[a.Name]
-			r.noteMachineUse(a.Name, a.UID, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
+			// UNIT_BOUNDARY_DESCRIPTION: the pass read its Agents before it took the lock, so an Agent created since under the same name may own this machine: whose it is stays what a reconcile, which reads the Agent under the lock, last recorded.
+			uid := a.UID
+			if kept, ok := r.vmLive.Load(a.Name); ok {
+				uid = kept.(machineUse).uid
+			}
+			r.noteMachineUse(a.Name, uid, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
 		}
 	}
 	lock.Unlock()

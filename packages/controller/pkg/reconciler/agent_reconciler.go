@@ -630,7 +630,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		return fmt.Errorf("agent %s: clearing the memory wait: %w", name, err)
 	} else {
 		// UNIT_BOUNDARY_DESCRIPTION: a start that got in or stopped ends the memory refusal of this Agent, and the grace spent on one of its starts with it.
-		r.clearMemoryGrace(name)
+		r.clearMemoryGrace(name, agent.UID)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a start the runner's own limit had room for and the node had not yet granted is not the owner's memory being full: the controller asks the node for that memory with an in-place resize in this same reconcile, so the Agent is retried at the machine watch's cadence rather than at the parked tick, and the owner's idle agents are not hibernated for room the node is already being asked for. It is published under its own reason, so a wake waits for the start instead of failing on it.
 	startWaitSpent := r.allocationWaitSpent(name, running && machine.Reason == vmrunner.ReasonAwaitingAllocation && !holdsMemory(machine.State))
@@ -909,6 +909,7 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	live, err := r.backend.Get(ctx, name)
 	switch {
 	case err == nil && live.GetUID() != uid:
+		r.forgetIncarnation(name, uid)
 		slog.Info("deleted agent cleanup: the name belongs to an agent created since, nothing is removed", "agent", name, "uid", uid, "live", live.GetUID())
 		return nil
 	case err == nil:
@@ -916,6 +917,7 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	case !errors.IsNotFound(err):
 		return fmt.Errorf("reading the deleted agent: %w", err)
 	}
+	r.forgetIncarnation(name, uid)
 
 	if err := r.deleteReleaseNsAgentResources(ctx, name); err != nil {
 		slog.Warn("deleted agent cleanup: release-namespace resources remain", "agent", name, "error", err)
@@ -926,7 +928,7 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	if err := r.deleteMachine(ctx, name, owner); err != nil {
 		return err
 	}
-	r.forgetAgent(name, uid)
+	r.forgetAgent(name)
 	r.ownerGatewayGone.Delete(owner)
 	return nil
 }

@@ -238,6 +238,22 @@ func TestTheMemoryPassReconcilesOnlyWhenThePodRequestWouldMove(t *testing.T) {
 	assert.Equal(t, 0, resizeCalls(r), "the pass leaves the resize to the reconcile")
 }
 
+// TEST_SCENARIO: a memory pass reads the owner's Agents before it takes the owner's lock, so by the time it records the runner's reading an Agent created since under the same name can own the machine. The reading is recorded for the Agent a reconcile last recorded it for, so the later cleanup of the deleted Agent cannot forget the new one's machine.
+func TestAMemoryPassKeepsWhoseMachineItIs(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	r.vmRunning.Store(agent.Name, true)
+	node.set(agent.Name, measured(700))
+	r.noteMachineUse(agent.Name, "agent-uid-2", measured(600))
+
+	r.ownerMemoryPass(ctx, testOwner, []*apiv1.Agent{agent}, nil)
+
+	kept, ok := r.vmLive.Load(agent.Name)
+	require.True(t, ok)
+	assert.Equal(t, machineUse{uid: "agent-uid-2", machine: measured(700)}, kept)
+}
+
 // TEST_SCENARIO: a pass over an owner costs their runner one read, however many agents the owner runs: the usage read lists every machine with the memory figures a status carries for a running machine, where asking about each machine in turn was a round trip per running agent every half minute.
 func TestAMemoryPassReadsTheOwnersRunnerOnce(t *testing.T) {
 	agent := vmAgentCR()

@@ -156,6 +156,23 @@ func TestADeleteForgetsNothingAnAgentCreatedSinceKept(t *testing.T) {
 	assert.ElementsMatch(t, []string{"running machine", "grant hold", "memory grace"}, keptAgentState(r, "my-agent"))
 }
 
+// TEST_SCENARIO: the cleanup of a deleted Agent finds the name already taken by an Agent created since, so it removes nothing outside the controller. What the controller kept for the deleted incarnation goes all the same: nothing else would ever forget it.
+func TestACleanupThatFindsTheNameTakenForgetsItsOwnIncarnation(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	keepAgentState(r, "my-agent", agent.UID)
+	uid := deleteAgentCR(t, r, "my-agent")
+	recreated := vmAgentCR()
+	recreated.UID = "agent-uid-2"
+	createAgents(t, r, recreated)
+
+	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid))
+	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
+	assert.Empty(t, keptAgentState(r, "my-agent"))
+}
+
 // TEST_SCENARIO: the deleted Agent's owner label names the runner its machine is on, so only that runner is asked. Another owner's runner is not called at all, and an owner with no runner gets no Secret minted for a runner that does not exist.
 func TestADeleteReachesOnlyTheOwnersRunner(t *testing.T) {
 	ctx := context.Background()

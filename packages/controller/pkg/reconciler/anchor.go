@@ -148,6 +148,7 @@ func (r *AgentReconciler) deleteByAnchor(ctx context.Context, name string) error
 	case err != nil && !apierrors.IsNotFound(err):
 		return fmt.Errorf("reading the deleted agent %s: %w", name, err)
 	}
+	r.forgetIncarnation(name, types.UID(incarnation))
 
 	if err := r.deleteReleaseNsAgentResources(ctx, name); err != nil {
 		return err
@@ -170,20 +171,26 @@ func (r *AgentReconciler) deleteByAnchor(ctx context.Context, name string) error
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting the anchor of %s: %w", name, err)
 	}
-	r.forgetAgent(name, types.UID(incarnation))
+	r.forgetAgent(name)
 	r.ownerGatewayGone.Delete(owner)
 	slog.Info("deleted agent cleanup: anchor removed", "agent", name, "owner", owner, "incarnation", incarnation)
 	return nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the state kept per incarnation is forgotten only when it is this incarnation's: the cleanup of a deleted Agent can run long after the delete, while an Agent created since under the same name already holds a machine or a grace of its own. Ceiling: a runner answer for the deleted incarnation noted after its cleanup stays, one entry per such race, until the name is used again; a sweep against the Agent cache is the upgrade if that ever adds up.
-func (r *AgentReconciler) forgetAgent(name string, uid types.UID) {
-	for _, kept := range []*sync.Map{&r.vmLive, &r.grantHolds} {
-		if v, ok := kept.Load(name); ok && v.(interface{ incarnation() types.UID }).incarnation() == uid {
-			kept.CompareAndDelete(name, v)
-		}
+// UNIT_BOUNDARY_DESCRIPTION: the state kept per incarnation is forgotten as soon as this incarnation is known gone, and only when it is this incarnation's: the cleanup of a deleted Agent can run long after the delete, while an Agent created since under the same name already holds a machine or a grace of its own. Ceiling: a runner answer for the deleted incarnation noted after its cleanup stays, one entry per such race, until the name is used again; a sweep against the Agent cache is the upgrade if that ever adds up.
+func (r *AgentReconciler) forgetIncarnation(name string, uid types.UID) {
+	forgetKept(&r.vmLive, name, uid)
+	forgetKept(&r.grantHolds, name, uid)
+	r.clearMemoryGrace(name, uid)
+}
+
+func forgetKept(kept *sync.Map, name string, uid types.UID) {
+	if v, ok := kept.Load(name); ok && v.(interface{ incarnation() types.UID }).incarnation() == uid {
+		kept.CompareAndDelete(name, v)
 	}
-	r.forgetMemoryGrace(name, uid)
+}
+
+func (r *AgentReconciler) forgetAgent(name string) {
 	r.vmRunning.Delete(name)
 	r.vmAnswers.Delete(name)
 	r.allocationWaits.Delete(name)

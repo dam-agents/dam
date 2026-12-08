@@ -238,7 +238,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the state of %s to admit it against a node that has not reported its grant: %w", name, statusErr)
 		case holdsMemory(live.State):
 			admitMiB = r.holdInFlight()
-			r.grantHolds.Delete(name)
+			forgetKept(&r.grantHolds, name, agent.UID)
 		case live.State == vmrunner.StateUnknown:
 			// UNIT_BOUNDARY_DESCRIPTION: the runner says it cannot read the machine's own record, which is a machine that may still hold its memory: absence of an active state is not proof of a stop, so this is retried rather than held, parked or admitted.
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("the runner cannot read the record of %s, so whether it holds memory is unknown and it may not be admitted against a node that has not reported its grant", name)
@@ -246,7 +246,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 			return r.holdUnreadableGrant(ctx, owner, name, agent.UID, demand, live.State), false, secretRefused, nil
 		}
 	}
-	r.grantHolds.Delete(name)
+	forgetKept(&r.grantHolds, name, agent.UID)
 
 	var leafCA []byte
 	if leaf != nil {

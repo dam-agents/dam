@@ -125,13 +125,7 @@ func (r *AgentReconciler) markMemoryGraced(name string, uid types.UID, lastActiv
 	r.memoryGraces[name] = memoryGrace{uid: uid, lastActivity: lastActivity}
 }
 
-func (r *AgentReconciler) clearMemoryGrace(name string) {
-	r.budgetMu.Lock()
-	defer r.budgetMu.Unlock()
-	delete(r.memoryGraces, name)
-}
-
-func (r *AgentReconciler) forgetMemoryGrace(name string, uid types.UID) {
+func (r *AgentReconciler) clearMemoryGrace(name string, uid types.UID) {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
 	if grace, ok := r.memoryGraces[name]; ok && grace.uid == uid {
