@@ -12,6 +12,10 @@ minimumReleaseAgeExclude:
   # GHSA-ghv9-86vm-4v8m, which the override below enforces. Drop this once
   # the release ages past the floor (2026-12-05 18:48 UTC).
   - "cross-spawn@7.1.0"
+  # tar 8.1.5 (2026-12-07 17:57 UTC) fixes GHSA-qxp6-2fh7-hvwj and the other
+  # 8.0.x/8.1.x advisories of the releases before it. Drop this once the
+  # release ages past the floor (2026-12-14 17:57 UTC).
+  - "tar@8.1.5"
 trustPolicy: no-downgrade
 trustPolicyExclude:
   # rollup@2.80.0 is pinned by transitive deps still on the v2 line while
