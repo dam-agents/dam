@@ -17,7 +17,7 @@ const NAMES_PER_REPLY: usize = 128;
 
 enum Open {
     File(Arc<fs::File>),
-    Dir(Option<Vec<File>>),
+    Dir(std::vec::IntoIter<File>),
 }
 
 pub struct Files {
@@ -287,21 +287,22 @@ impl russh_sftp::server::Handler for Files {
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
         let path = self.path(&path);
         let files = blocking(move || listing(&path)).await?;
-        let handle = self.keep(Open::Dir(Some(files)));
+        let handle = self.keep(Open::Dir(files.into_iter()));
         Ok(Handle { id, handle })
     }
 
     async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
-        let Some(Open::Dir(listing)) = self.open.get_mut(&handle) else {
+        let Some(Open::Dir(iter)) = self.open.get_mut(&handle) else {
             return Err(StatusCode::Failure);
         };
-        let Some(files) = listing.as_mut().filter(|files| !files.is_empty()) else {
-            *listing = None;
-            return Err(StatusCode::Eof);
-        };
-        let rest = files.split_off(files.len().min(NAMES_PER_REPLY));
-        let batch = std::mem::replace(files, rest);
-        Ok(Name { id, files: batch })
+        let files: Vec<File> = iter.by_ref().take(NAMES_PER_REPLY).collect();
+        if iter.len() == 0 {
+            *iter = Vec::new().into_iter();
+            if files.is_empty() {
+                return Err(StatusCode::Eof);
+            }
+        }
+        Ok(Name { id, files })
     }
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, Self::Error> {
