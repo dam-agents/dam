@@ -260,7 +260,7 @@ describe("the Tool access dialog", () => {
     ]);
   });
 
-  // TEST_SCENARIO: GitHub's issue_write does several things through its arguments, so its row expands into close, reopen, assign, label, edit and create, each with the same control as a tool, Default (its tool's rule) selected. An operation follows its tool until it gets its own rule, which makes it an exception that the closed group counts as a tool with its own rule; Save sends the rule of that operation alone, and the dialog opened on it shows the operations at once.
+  // TEST_SCENARIO: GitHub's issue_write does several things through its arguments, so its row expands into close, reopen, assign, label, edit and create, each with the same control as a tool, Default (its tool's rule) selected. An operation follows its tool until it gets its own rule, which it keeps also when its tool comes to equal it, and which the closed group counts as a tool with its own rule; Save sends the rule of that operation alone, and the dialog opened on it shows the operations at once.
   it("expands a tool into its operations, each with its own mode", async () => {
     const github = {
       ...SLACK,
@@ -312,7 +312,7 @@ describe("the Tool access dialog", () => {
     expect(
       byTestId("tool-operation-issue_write-label")!.dataset.exception,
     ).toBe("true");
-    act(() => byTestId("tool-rule-issue_write-reset")!.click());
+    pick("tool-rule-issue_write-rule", "default");
     pick("tool-operation-issue_write-edit-rule", "block");
     pick("tool-operation-issue_write-edit-rule", "default");
     expect(byTestId("tool-operation-issue_write-edit")!.dataset.exception).toBe(
@@ -369,5 +369,32 @@ describe("the Tool access dialog", () => {
       ).toBe(`Default for ${title}`);
     }
     expect(document.body.textContent).not.toContain("Set by");
+  });
+
+  // TEST_SCENARIO: the tools that post or change are blocked by default, and the owner clicks Block on slack_send_message too: the row now has Block as its own rule, so Save is offered and stores it; choosing Default takes it away again.
+  it("keeps a chosen mode equal to the Default as the row's own rule", async () => {
+    open(READ_ONLY);
+    pick("tool-rule-slack_send_message-rule", "block");
+    expect(
+      byTestId("tool-rule-slack_send_message-rule-block")!.getAttribute(
+        "aria-checked",
+      ),
+    ).toBe("true");
+    expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
+      false,
+    );
+    pick("tool-rule-slack_send_message-rule", "default");
+    expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
+      true,
+    );
+    pick("tool-rule-slack_send_message-rule", "block");
+    await save();
+    expect(server.saved).toEqual([
+      {
+        agentId: "agent-standup",
+        connectionId: "conn-slack",
+        access: { ...READ_ONLY, overrides: { slack_send_message: "block" } },
+      },
+    ]);
   });
 });

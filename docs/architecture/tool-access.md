@@ -49,7 +49,7 @@ An operation with its own rule takes it; one without follows its tool's rule.
 The unknown operation has no rule of its own.
 It takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
 A call doing several operations takes the strictest of their rules, so each must be allowed: block beats ask, ask beats allow.
-A rule written for a tool or an operation is stored as its own rule, also one equal to what it would follow (its group's rule, or its tool's).
+A mode the owner chooses on a tool or an operation is stored as its own rule, also one equal to what it would follow (its group's Default, or its tool's rule), since the owner chose it; only the Default choice removes a rule.
 A rule of an operation nothing reads from a call is refused, and a grant holds at most 500 rules of tools and operations.
 The tool access screen expands such a tool into its operations, each with a tool's control; `dam connection scope --agent` sets one with `--operation issue_write.close=block`.
 
@@ -83,7 +83,7 @@ So on an Agent with Sentry on, a read tool the description does not name is allo
 A group rule a person set still equal to the grant's starting access is always written again as the description's, even where its mode is the same, so it carries the description's reason and no "Changed by" mark.
 A group rule a person set, or one copied from the release before, wins and is never overwritten, unless it still equals the grant's starting access, the rules stored when the grant was made from the Connection's tool mode: that one the description replaces, also when its owner chose the same value on purpose.
 An unchanged group rule keeps its row and its remembered answer when the description is written again, like any other unchanged rule.
-A person's save of the tool access keeps the rules from the description it leaves as they were, also one the save drops because it equals its group's or its tool's rule; a rule the save changes becomes that person's.
+A person's save of the tool access keeps the rules from the description it leaves as they were, also one the save leaves out because it chose Default for it while the description's rule still decides the same; a rule the save changes becomes that person's.
 A person's rule of a tool or an operation keeps the rule the description gives the same scope, its mode and its words, beside it: the save that replaces a rule from the description keeps it, and a write from the description that skips the person's rule notes it there, or forgets it where the description no longer names one.
 Such a rule has "Reset to the description", which puts the description's mode back in the draft at once; a save that gives the scope the description's mode again, also by leaving it to follow a rule equal to it, restores the rule from the description, with its words.
 No other rule has a Reset: a rule from the description, a copied one, and a person's rule where the description names none go back to the default with the Default choice.

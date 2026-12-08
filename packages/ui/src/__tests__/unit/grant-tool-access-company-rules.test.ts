@@ -218,15 +218,10 @@ describe("company rules in the Tool access dialog", () => {
       ["ask", "In effect: a tester, asked every time by your setting"],
       ["ask_once", "In effect: a tester, asked the first time by your setting"],
       ["block", null],
-      [
-        "allow",
-        "In effect: a tester, allowed by the default for tools that post or change",
-      ],
+      ["allow", "In effect: a tester, allowed by your setting"],
     ] as const) {
       act(() => byTestId(`${base}-rule-${rule}`)!.click());
-      expect(checkedOf(`${base}-rule`)).toBe(
-        rule === "allow" ? `${base}-rule-default` : `${base}-rule-${rule}`,
-      );
+      expect(checkedOf(`${base}-rule`)).toBe(`${base}-rule-${rule}`);
       if (want === null) {
         expect(byTestId(`${base}-company`)).toBeNull();
         expect(radiogroupNamed("issue_write close")!.dataset.testid).toBe(
