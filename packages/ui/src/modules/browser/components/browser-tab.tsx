@@ -34,10 +34,10 @@ export function BrowserTab({
       data-tab-id={tab.id}
       data-active={active || undefined}
       className={cn(
-        "group relative flex h-7 flex-1 basis-0 items-center rounded-md border text-xs transition-[background-color,color] duration-200 ease-out motion-reduce:transition-none",
+        "group relative flex h-8 max-w-44 min-w-16 flex-none items-center rounded-md text-sm transition-[background-color,color] duration-200 ease-out motion-reduce:transition-none",
         active
-          ? "min-w-[min(176px,100%)] border-border bg-background font-medium text-foreground shadow-xs"
-          : "min-w-[64px] border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+          ? "bg-muted text-foreground"
+          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
       )}
     >
       <Tooltip
@@ -59,7 +59,7 @@ export function BrowserTab({
           onClick={onSelect}
           onAuxClick={(e) => e.button === 1 && onClose()}
           onKeyDown={onKeyDown}
-          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 self-stretch rounded-md px-2 group-focus-within:px-6 group-hover:px-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 self-stretch rounded-md px-3 group-focus-within:pl-6 group-hover:pl-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {tab.loading && <Spinner size={12} label="Loading" />}
           <span className="truncate">{label}</span>

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the browser panel's tab bar shows the agent's browser's tabs sized via CSS flex, reveals the active tab when resized, and applies local select/close transitions without waiting on the runtime.
+// TEST_OVERVIEW: the browser panel's tab bar shows the agent's browser's tabs, each as wide as its title up to a readable width, reveals the active tab when resized, and applies local select/close transitions without waiting on the runtime.
 import type { BrowserSnapshot, TabState } from "agent-runtime-api";
 import { act, createElement, Fragment, type PropsWithChildren } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,7 +9,6 @@ import { BrowserTabBar } from "../../modules/browser/components/browser-tab-bar.
 import {
   closeTabLocally,
   selectTabLocally,
-  showsTabBar,
   tabLabel,
 } from "../../modules/browser/lib/tabs.js";
 
@@ -43,16 +42,8 @@ const snapshot = (activeTab: string, ids: string[]): BrowserSnapshot => ({
   activeTab,
 });
 
-// TEST_SCENARIO: as in Safari, a browser with one tab shows no tab bar; the bar shows once there are two tabs, typically one the agent opened, and hides again when one is left.
-test("shows the tab bar from two tabs on", () => {
-  expect(showsTabBar(undefined)).toBe(false);
-  expect(showsTabBar([])).toBe(false);
-  expect(showsTabBar([tab("a")])).toBe(false);
-  expect(showsTabBar([tab("a"), tab("b")])).toBe(true);
-});
-
-// TEST_SCENARIO: tabs use pure CSS flex sizing (176px clamped floor on active, 64px floor on inactive, no inline width style) and a ResizeObserver re-reveals the active tab when the tablist resizes.
-test("sizes tabs with CSS flex and re-reveals the active tab on resize", () => {
+// TEST_SCENARIO: tabs are sized by CSS alone (as wide as the title, between 64px and 176px, no inline width style), the active one on a muted fill, and a ResizeObserver re-reveals the active tab when the tablist resizes.
+test("sizes tabs with CSS and re-reveals the active tab on resize", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const scrollIntoView = vi.fn();
   Element.prototype.scrollIntoView = scrollIntoView;
@@ -81,13 +72,16 @@ test("sizes tabs with CSS flex and re-reveals the active tab on resize", () => {
           activeTab: "b",
           onSelect: vi.fn(),
           onClose: vi.fn(),
+          onNewTab: vi.fn(),
         }),
       ),
     );
     const items = [...container.querySelectorAll<HTMLElement>("[data-tab-id]")];
     expect(items.every((el) => el.getAttribute("style") === null)).toBe(true);
-    expect(items[0]!.className).toContain("min-w-[64px]");
-    expect(items[1]!.className).toContain("min-w-[min(176px,100%)]");
+    expect(items.every((el) => el.className.includes("min-w-16"))).toBe(true);
+    expect(items.every((el) => el.className.includes("max-w-44"))).toBe(true);
+    expect(items[0]!.className).not.toContain("bg-muted ");
+    expect(items[1]!.className).toContain("bg-muted");
 
     scrollIntoView.mockClear();
     onResize?.([], {} as ResizeObserver);

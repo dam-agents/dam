@@ -95,6 +95,7 @@ const tabBar = (activeTab: string) =>
       activeTab,
       onSelect: () => {},
       onClose: () => {},
+      onNewTab: () => {},
     }),
   );
 

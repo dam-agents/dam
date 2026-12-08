@@ -45,7 +45,8 @@ The price is that the browser gets no security data updates, so Safe Browsing's 
 
 ### Tabs
 
-The one browser has tabs, and the panel shows them in a tab bar once there are two or more.
+The one browser has tabs, and the panel shows them in a tab bar across its top, from the first tab on, with the new-tab button after the last one.
+The address row under it holds back, forward and the address, with reload inside the address box.
 The user selects, opens and closes tabs there.
 A tab the Agent or a page opens, selects or closes shows in the bar as Chromium reports it.
 
@@ -98,16 +99,17 @@ The link carries only an address, and the click is the user's.
 ### When the chat offers it
 
 The agent menu lists Browser while the browser has a page open, a tab whose address is not blank, in every chat of the Agent ([chat-view](chat-view.md#the-agent-menu)).
-The runtime answers from the running Chromium's own tab list, found through the pid and DevTools port the launcher keeps beside the profile.
-Asking launches nothing and holds no viewer, so a closed browser simply has no page open.
+The runtime reads the running Chromium's tab list through the pid and DevTools port its launcher keeps.
+Asking launches nothing and holds no viewer, so a closed browser has no page open.
 A server in the machine that no tab shows does not count.
-The command palette's *toggle browser* opens the panel whatever is open, so a user can sign in to a site before the Agent opens it.
+The command palette's *toggle browser* opens the panel whatever is open, so a user can sign in before the Agent opens a site.
 A runtime too old to answer keeps Browser listed.
 
 ### Sign-ins and lifetime
 
 The browser's profile lives in the Agent's home, so sign-ins survive sleep and a closed panel.
-The Agent can use them, and the panel says so once.
+The Agent can use them, and the panel says so once, with a link to the Agent's settings, where they are cleared.
+While the browser starts again or the panel reconnects, the panel shows a spinner, not an error.
 "Clear browser data" stops the browser and deletes the profile, and "Restart browser" starts a fresh one on the same profile.
 
 The browser keeps running when the last panel closes, since the Agent may be using it.
