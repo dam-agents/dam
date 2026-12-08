@@ -576,11 +576,10 @@ mod tests {
     // TEST_SCENARIO: a runner started on state another runner process still holds waits for that one to let go, and takes the state the moment it does, so two runners never drive the same machines at once.
     #[test]
     fn a_runner_waits_for_the_one_still_holding_its_state() {
-        let dir = std::env::temp_dir().join(format!("vm-runner-claim-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let held = claim_state(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let held = claim_state(dir.path()).unwrap();
         let (claimed, waiting) = std::sync::mpsc::channel();
-        let second = dir.clone();
+        let second = dir.path().to_path_buf();
         std::thread::spawn(move || claimed.send(claim_state(&second).map(|_| ())).unwrap());
         assert!(waiting.recv_timeout(Duration::from_millis(300)).is_err());
         drop(held);
@@ -588,19 +587,16 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .unwrap()
             .unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // TEST_SCENARIO: the OOM killer picks the process with the highest score in the cgroup, and the runner and the loader hold every machine of the owner between them. A VMM asks for the kernel's maximum, and a VMM that cannot write its score — a host runner with no /proc — still boots.
     #[test]
     fn a_vmm_outranks_the_runner_in_the_kernels_choice_of_victim() {
-        let dir = std::env::temp_dir().join(format!("vm-runner-oom-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let score = dir.join("oom_score_adj");
+        let dir = tempfile::tempdir().unwrap();
+        let score = dir.path().join("oom_score_adj");
         raise_oom_score_adj(&score);
         assert_eq!(std::fs::read_to_string(&score).unwrap(), "1000");
-        raise_oom_score_adj(&dir.join("absent").join("oom_score_adj"));
-        let _ = std::fs::remove_dir_all(&dir);
+        raise_oom_score_adj(&dir.path().join("absent").join("oom_score_adj"));
     }
 
     // TEST_SCENARIO: `:4600` is the flag's spelling of every interface on a port. It must bind, and a port that is not a number must be refused rather than read as some default.
@@ -620,8 +616,8 @@ mod tests {
     // TEST_SCENARIO: the image's entrypoint names the smolvm release's launcher, and everything the VMM loads is found beside it — its libraries ahead of any already on the library path, and its guest agent's root filesystem — as the release's own launcher script finds them. Its mounts are DAX-mapped by default.
     #[test]
     fn the_smolvm_release_is_found_beside_its_launcher() {
-        let install =
-            std::env::temp_dir().join(format!("vm-runner-install-{}", std::process::id()));
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path();
         std::fs::create_dir_all(install.join("agent-rootfs")).unwrap();
         std::env::set_var("LD_LIBRARY_PATH", "/usr/lib/other");
         std::env::remove_var("SMOLVM_AGENT_ROOTFS");
@@ -640,7 +636,6 @@ mod tests {
             Some(install.join("agent-rootfs").into_os_string())
         );
         assert_eq!(std::env::var("SMOLVM_MOUNT_DAX").as_deref(), Ok("1"));
-        let _ = std::fs::remove_dir_all(&install);
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the arguments the image's entrypoint has its loader pass the runner ahead of the controller's, read from the image.toml this binary's image is built from, which sits beside this crate.

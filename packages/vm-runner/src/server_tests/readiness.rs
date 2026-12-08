@@ -24,6 +24,7 @@ async fn a_guest_that_answers_is_ready_before_its_start_returns() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    h.server.close().await;
 }
 
 // TEST_SCENARIO: a guest answers only after platform-init has put the agent's home on the disk, so its first answer is when the runner records in the share that this disk holds a home. The stand-in guest answers from the moment it listens, so it listens only once the start that boots it is under way, as a real guest's would. platform-init reads that record to refuse a later boot that finds the home gone, which is what a disk smolvm reformatted looks like.

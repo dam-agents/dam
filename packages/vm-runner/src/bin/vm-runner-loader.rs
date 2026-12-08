@@ -917,9 +917,8 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_machine_that_dies_while_no_runner_is_its_parent_leaves_a_record() {
-        let dir = std::env::temp_dir().join(format!("vmr-exits-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let exits = dir.join(vm_runner::state::EXIT_RECORDS);
+        let dir = tempfile::tempdir().unwrap();
+        let exits = dir.path().join(vm_runner::state::EXIT_RECORDS);
         let mut vmm = std::process::Command::new("sleep")
             .arg("60")
             .spawn()
@@ -963,15 +962,13 @@ mod tests {
             "a child that exited on its own left a kill record"
         );
         let _ = quiet.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // TEST_SCENARIO: the runner reads a record the moment it appears, so a record is never written in place: a reader that caught it empty would read a VMM that exited on its own, drop the kill, and let the file be pruned. It is written aside and renamed, and a write that stops before the rename leaves nothing the runner reads as a death.
     #[test]
     fn a_record_is_never_visible_half_written() {
-        let dir = std::env::temp_dir().join(format!("vmr-exits-part-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let exits = dir.join(vm_runner::state::EXIT_RECORDS);
+        let dir = tempfile::tempdir().unwrap();
+        let exits = dir.path().join(vm_runner::state::EXIT_RECORDS);
         record_exit(&exits, 4242, Some(77), libc::SIGSYS).unwrap();
         assert_eq!(
             std::fs::read_to_string(exits.join("4242")).unwrap(),
@@ -989,7 +986,7 @@ mod tests {
         std::fs::write(exits.join(".4243.part"), "").unwrap();
         assert!(!exits.join("4243").exists());
         // TEST_SCENARIO: a record published by rename replaces the name a reader polls, and never writes through it: a writer that opened the final path would truncate a record another death left there, and a reader of that name would catch it empty, which is the failure the rename exists to rule out. The name points at a file here, so a write through it lands in that file and the rename leaves it alone.
-        let pointed_at = dir.join("pointed-at");
+        let pointed_at = dir.path().join("pointed-at");
         std::fs::write(&pointed_at, "").unwrap();
         std::os::unix::fs::symlink(&pointed_at, exits.join("4244"))
             .expect("a name to publish over");
@@ -1003,7 +1000,6 @@ mod tests {
             std::fs::read_to_string(exits.join("4244")).unwrap(),
             format!("\n{}", libc::SIGTERM)
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // TEST_SCENARIO: the loader reads the runner's state directory out of the arguments it passes on, since that is where the runner it starts looks for a handed-over machine's exit; an argument list with none leaves the runner's own default.
@@ -1096,25 +1092,24 @@ mod tests {
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("vmr-handover-retract-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let loader_dir = dir.join("loader");
-        let next_dir = dir.join("next");
+        let dir = tempfile::tempdir().unwrap();
+        let loader_dir = dir.path().join("loader");
+        let next_dir = dir.path().join("next");
         std::fs::create_dir_all(&loader_dir).unwrap();
         std::fs::create_dir_all(&next_dir).unwrap();
         let next_loader = next_dir.join(LOADER);
         std::fs::write(&next_loader, "next-loader").unwrap();
 
-        let loader = test_loader(&dir, None);
+        let loader = test_loader(dir.path(), None);
         let next = release::Snapshot {
             name: "runner:2".into(),
             dir: next_dir,
-            runtime: dir.join("rt"),
+            runtime: dir.path().join("rt"),
         };
         let prev = release::Snapshot {
             name: "runner:1".into(),
-            dir: dir.join("prev"),
-            runtime: dir.join("rt"),
+            dir: dir.path().join("prev"),
+            runtime: dir.path().join("rt"),
         };
 
         std::fs::set_permissions(&loader_dir, std::fs::Permissions::from_mode(0o300)).unwrap();
@@ -1129,25 +1124,23 @@ mod tests {
             !loader.handover_file.exists(),
             "a handover published before directory sync failed must be retracted"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // TEST_SCENARIO: skipping a loader switch is safe only when the release's loader digest is read and matches this loader's identity; a missing or unreadable loader must hold the hand-off instead of running the release under the wrong loader.
     #[tokio::test]
     async fn a_missing_or_unreadable_release_loader_holds_the_hand_off() {
-        let dir = std::env::temp_dir().join(format!("vmr-loader-digest-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let release_dir = dir.join("release");
+        let dir = tempfile::tempdir().unwrap();
+        let release_dir = dir.path().join("release");
         std::fs::create_dir_all(&release_dir).unwrap();
         let loader_path = release_dir.join(LOADER);
         std::fs::write(&loader_path, "same-loader").unwrap();
         let identity = release::digest(&loader_path).unwrap();
 
-        let mut loader = test_loader(&dir, identity);
+        let mut loader = test_loader(dir.path(), identity);
         let snapshot = release::Snapshot {
             name: "runner:2".into(),
             dir: release_dir,
-            runtime: dir.join("rt"),
+            runtime: dir.path().join("rt"),
         };
 
         assert!(

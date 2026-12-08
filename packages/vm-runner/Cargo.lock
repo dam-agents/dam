@@ -2796,6 +2796,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smolvm-protocol",
+ "tempfile",
  "tokio",
 ]
 
@@ -4938,6 +4939,7 @@ dependencies = [
  "smolvm",
  "smolvm-network",
  "tar",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tower",
