@@ -385,7 +385,7 @@ func TestTheAnchorSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
 	assert.Empty(t, enqueued, "a live Agent's anchor was enqueued")
 
 	orphan := agents[3]
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(ctx, orphan.Name, metav1.DeleteOptions{}))
+	deleteAgent(t, r, orphan.Name)
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	lists, gets = backend.readCounts()
@@ -512,7 +512,7 @@ func TestTheAnchorSweepEnqueuesTheAnchorOfAPreviousIncarnationAfterTheGrace(t *t
 		Data: map[string]string{anchorIncarnation: string(previous.UID)},
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace(r.config.Namespace).Delete(ctx, previous.Name, metav1.DeleteOptions{}))
+	deleteAgent(t, r, previous.Name)
 	next := agentCR()
 	next.Name = previous.Name
 	next.UID = "uid-of-the-next-incarnation"

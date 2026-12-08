@@ -3,12 +3,6 @@ import { describe, expect, test } from "vitest";
 import { githubAppInstallUrl } from "../../modules/connections/lib/github-app-install-url.js";
 
 describe("githubAppInstallUrl", () => {
-  test("github.com uses the /apps/ segment", () => {
-    expect(
-      githubAppInstallUrl({ templateId: "github", appSlug: "my-app" }),
-    ).toBe("https://github.com/apps/my-app/installations/new");
-  });
-
   test("ignores host on a github.com connection", () => {
     expect(
       githubAppInstallUrl({

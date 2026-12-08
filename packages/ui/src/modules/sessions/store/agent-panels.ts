@@ -12,7 +12,6 @@ import {
   withoutAgent,
   writeAgentPanels,
 } from "../lib/agent-panels.js";
-import { dockTab } from "../lib/dock.js";
 
 export interface AgentPanelsSlice {
   agentPanels: AgentPanelsMap;
@@ -58,7 +57,7 @@ export const createAgentPanelsSlice: StateCreator<
       if (view !== "chat" || selectedAgent === null || dock !== null) return;
       const restored = restoredDock(readAgentPanels(), selectedAgent);
       if (restored)
-        set({ dock: restored, sidePanelTab: dockTab[restored.kind] });
+        set({ dock: restored, approvalsOpen: false, artifactPanelOpen: false });
     },
   };
 };

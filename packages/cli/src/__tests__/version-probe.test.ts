@@ -38,39 +38,15 @@ describe("HttpVersionProbe", () => {
     expect(receivedUrl).toBe("http://api.example/api/version");
   });
 
-  it("returns Ok with the parsed body on 200", async () => {
-    stubFetch(
-      async () =>
-        new Response(
-          JSON.stringify({ serverVersion: "1.2.3", minClientVersion: "0.5.0" }),
-          { status: 200 },
-        ),
-    );
+  it.each([
+    { serverVersion: "1.2.3", minClientVersion: "0.5.0" },
+    { serverVersion: "1.2.3", recommendedClientVersion: "1.3.0" },
+    { serverVersion: "1.2.3" },
+  ])("returns Ok with the parsed body on 200 (%j)", async (body) => {
+    stubFetch(async () => new Response(JSON.stringify(body), { status: 200 }));
 
     const r = await createHttpVersionProbe().probe("http://api.example");
-    expect(r).toEqual({
-      ok: true,
-      value: { serverVersion: "1.2.3", minClientVersion: "0.5.0" },
-    });
-  });
-
-  it("returns the recommended CLI version when the server advertises one", async () => {
-    stubFetch(
-      async () =>
-        new Response(
-          JSON.stringify({
-            serverVersion: "1.2.3",
-            recommendedClientVersion: "1.2.3",
-          }),
-          { status: 200 },
-        ),
-    );
-
-    const r = await createHttpVersionProbe().probe("http://api.example");
-    expect(r).toEqual({
-      ok: true,
-      value: { serverVersion: "1.2.3", recommendedClientVersion: "1.2.3" },
-    });
+    expect(r).toEqual({ ok: true, value: body });
   });
 
   it("non-2xx → Err(probe-error, non-ok-status)", async () => {
@@ -157,24 +133,8 @@ describe("HttpVersionProbe", () => {
     expect(r).toEqual({ ok: true, value: body });
   });
 
-  it("absent minClientVersion → Ok with undefined floor", async () => {
-    stubFetch(
-      async () =>
-        new Response(JSON.stringify({ serverVersion: "1.2.3" }), {
-          status: 200,
-        }),
-    );
-
-    const r = await createHttpVersionProbe().probe("http://api.example");
-    expect(r).toEqual({
-      ok: true,
-      value: { serverVersion: "1.2.3" },
-    });
-  });
-
   it("aborts with timeout error when fetch never resolves", async () => {
     vi.useRealTimers();
-    stubFetch((_url) => new Promise<Response>(() => {}) as Promise<Response>);
 
     globalThis.fetch = vi.fn(
       async (_input, init?: RequestInit) =>

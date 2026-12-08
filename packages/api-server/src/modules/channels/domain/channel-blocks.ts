@@ -2,6 +2,19 @@ import { match } from "ts-pattern";
 
 export type ChannelBlock = { type: string } & Record<string, unknown>;
 
+/* UNIT_BOUNDARY_DESCRIPTION: a name that becomes a link label — an Agent's name
+ * in a post or on a page: `|` ends the label and a line break ends the line, so
+ * both go, and the rest is escaped the way Slack mrkdwn reads it. */
+export function escapeLinkLabel(name: string): string {
+  return name
+    .replace(/[|\r\n]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export interface ChannelLinkButton {
   label: string;
   url: string;

@@ -330,28 +330,33 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
     return targets.map((t) => toRow(t, runs.get(t.id) ?? null));
   }
 
-  async function withTargets(runs: RunRecord[]): Promise<InvocationRow[]> {
-    if (runs.length === 0) return [];
-    const ids = [...new Set(runs.map((r) => r.invocationId))];
-    const targets = await db
-      .select()
-      .from(invocationsTable)
-      .where(inArray(invocationsTable.id, ids));
-    const byId = new Map(targets.map((t) => [t.id, t]));
-    return runs.flatMap((r) => {
-      const target = byId.get(r.invocationId);
-      return target ? [toRow(target, r)] : [];
-    });
+  function selectJoinedRuns() {
+    return db
+      .select({ target: invocationsTable, run: runsTable })
+      .from(runsTable)
+      .innerJoin(
+        invocationsTable,
+        eq(invocationsTable.id, runsTable.invocationId),
+      );
   }
 
   async function runRows(
     where: ReturnType<typeof and>,
     limit?: number,
   ): Promise<InvocationRow[]> {
-    const query = db.select().from(runsTable).where(where);
-    return withTargets(
-      await (limit === undefined ? query : query.limit(limit)),
-    );
+    const predicate =
+      limit === undefined
+        ? where
+        : inArray(
+            runsTable.id,
+            db
+              .select({ id: runsTable.id })
+              .from(runsTable)
+              .where(where)
+              .limit(limit),
+          );
+    const rows = await selectJoinedRuns().where(predicate);
+    return rows.map((r) => toRow(r.target, r.run));
   }
 
   async function failWith(
@@ -434,8 +439,10 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
     },
 
     async getRun(runId) {
-      const rows = await runRows(and(eq(runsTable.id, runId)), 1);
-      return rows[0] ?? null;
+      const rows = await selectJoinedRuns()
+        .where(eq(runsTable.id, runId))
+        .limit(1);
+      return rows[0] ? toRow(rows[0].target, rows[0].run) : null;
     },
 
     async find(id) {
@@ -470,13 +477,11 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
     },
 
     async listRuns(invocationId, limit) {
-      const runs = await db
-        .select()
-        .from(runsTable)
+      const rows = await selectJoinedRuns()
         .where(eq(runsTable.invocationId, invocationId))
         .orderBy(desc(runsTable.createdAt), desc(runsTable.id))
         .limit(limit);
-      return withTargets(runs);
+      return rows.map((r) => toRow(r.target, r.run));
     },
 
     async markStarted(invocationId, eventId, at) {
@@ -641,18 +646,8 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
       return runRows(
         and(
           eq(runsTable.status, "asking"),
-          inArray(
-            runsTable.invocationId,
-            db
-              .select({ id: invocationsTable.id })
-              .from(invocationsTable)
-              .where(
-                and(
-                  eq(invocationsTable.rootDriverId, rootDriverId),
-                  isNull(invocationsTable.reapedAt),
-                ),
-              ),
-          ),
+          eq(invocationsTable.rootDriverId, rootDriverId),
+          isNull(invocationsTable.reapedAt),
         ),
       );
     },
@@ -661,18 +656,8 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
       return runRows(
         and(
           eq(runsTable.status, "asking"),
-          inArray(
-            runsTable.invocationId,
-            db
-              .select({ id: invocationsTable.id })
-              .from(invocationsTable)
-              .where(
-                and(
-                  eq(invocationsTable.owner, owner),
-                  isNull(invocationsTable.reapedAt),
-                ),
-              ),
-          ),
+          eq(invocationsTable.owner, owner),
+          isNull(invocationsTable.reapedAt),
         ),
       );
     },
@@ -740,13 +725,7 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
       return runRows(
         and(
           isNotNull(runsTable.script),
-          inArray(
-            runsTable.invocationId,
-            db
-              .select({ id: invocationsTable.id })
-              .from(invocationsTable)
-              .where(eq(invocationsTable.rootDriverId, rootDriverId)),
-          ),
+          eq(invocationsTable.rootDriverId, rootDriverId),
         ),
       );
     },
@@ -766,13 +745,7 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
       return runRows(
         and(
           eq(runsTable.status, "running"),
-          inArray(
-            runsTable.invocationId,
-            db
-              .select({ id: invocationsTable.id })
-              .from(invocationsTable)
-              .where(eq(invocationsTable.driverAgentId, driverAgentId)),
-          ),
+          eq(invocationsTable.driverAgentId, driverAgentId),
         ),
       );
     },
@@ -931,20 +904,16 @@ export function createInvocationsRepository(db: Db): InvocationsRepository {
       );
     },
 
-    listCancelPending(limit) {
-      return runRows(
-        and(
-          eq(runsTable.cancelPending, true),
-          inArray(
-            runsTable.invocationId,
-            db
-              .select({ id: invocationsTable.id })
-              .from(invocationsTable)
-              .where(isNull(invocationsTable.reapedAt)),
+    async listCancelPending(limit) {
+      const rows = await selectJoinedRuns()
+        .where(
+          and(
+            eq(runsTable.cancelPending, true),
+            isNull(invocationsTable.reapedAt),
           ),
-        ),
-        limit,
-      );
+        )
+        .limit(limit);
+      return rows.map((r) => toRow(r.target, r.run));
     },
 
     async clearCancel(runId) {

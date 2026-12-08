@@ -104,6 +104,7 @@ describe("the first result", () => {
       state: "ready",
       used: true,
       resetAt: null,
+      welcomed: false,
       firstResult: null,
       epoch: 0,
     });
@@ -113,6 +114,7 @@ describe("the first result", () => {
       state: "ready",
       used: true,
       resetAt: null,
+      welcomed: false,
       firstResult: {
         kind: "artifact",
         ref: null,

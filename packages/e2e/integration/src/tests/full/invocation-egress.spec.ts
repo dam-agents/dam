@@ -34,6 +34,7 @@ async function waitRunning(api: ApiClient, agentId: string): Promise<void> {
     .toBe("running");
 }
 
+// TEST_SCENARIO: a new Agent is granted the suite's model provider at create, and a sub-agent on a routed provider needs a model, which the mock harness cannot name. The driver gives that provider up, so its target inherits none and runs on the mock's script alone, and egress is the one thing the test changes.
 test("invocation egress follows the driver (#2930)", async () => {
   test.setTimeout(600_000);
 
@@ -49,6 +50,20 @@ test("invocation egress follows the driver (#2930)", async () => {
       egressPreset: "none",
     });
     driverId = created.id;
+    const providerIds = (await api.connections.list.query())
+      .filter((c) => c.templateId === "openai")
+      .map((c) => c.id);
+    await api.connections.updateAgentConnections.mutate({
+      agentId: driverId,
+      grant: [],
+      revoke: providerIds,
+    });
+    const { connections } = await api.connections.getAgentConnections.query({
+      agentId: driverId,
+    });
+    expect(
+      connections.filter((c) => providerIds.includes(c.connectionId)),
+    ).toEqual([]);
     await waitRunning(api, driverId);
   });
 

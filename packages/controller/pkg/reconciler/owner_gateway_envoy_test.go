@@ -62,10 +62,8 @@ func TestRenderOwnerGateway_NamesNeverCollide(t *testing.T) {
 	for _, c := range resourcesOf(t, got.CDS) {
 		clusterNames[c["name"].(string)]++
 	}
-	var boot map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(got.Bootstrap), &boot))
-	for _, c := range boot["static_resources"].(map[string]any)["clusters"].([]any) {
-		clusterNames[c.(map[string]any)["name"].(string)]++
+	for _, c := range bootstrapClusters(t, mustParseBootstrap(t, got.Bootstrap)) {
+		clusterNames[c["name"].(string)]++
 	}
 	for _, m := range []map[string]int{listenerNames, clusterNames, statPrefixes} {
 		for name, n := range m {
@@ -249,8 +247,8 @@ func TestRenderOwnerGateway_AGenerationReplacesOnlyTheInternalListener(t *testin
 	plain, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{version: ownerGatewayTemplateRev + "-repair-1"})
 	require.NoError(t, err)
 	regenerated, err := renderOwnerGateway(agents, bootstrapTestCfg, &ownerGatewayRepairPlan{
-		version:     ownerGatewayTemplateRev + "-repair-1",
-		generations: map[string]int{"agent-a": 1},
+		version: ownerGatewayTemplateRev + "-repair-1",
+		agents:  map[string]*ownerGatewayRepair{"agent-a": {Repaired: 1}},
 	})
 	require.NoError(t, err)
 	require.NotEqual(t, plain.LDS, regenerated.LDS)

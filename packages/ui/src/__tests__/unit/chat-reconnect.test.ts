@@ -128,8 +128,8 @@ for (const [path, names] of [
     ["SessionPullRequests"],
   ],
   [
-    "../../modules/sessions/components/side-panel-bar.js",
-    ["SidePanelTabButtons", "appSidePanelTabs"],
+    "../../modules/sessions/components/approvals-bell-button.js",
+    ["ApprovalsBellButton"],
   ],
   [
     "../../modules/sessions/components/session-pair-picker.js",
@@ -147,10 +147,6 @@ for (const [path, names] of [
   [
     "../../modules/sessions/components/continued-from-prelude.js",
     ["ContinuedFromPrelude", "ContinuedFromUnavailable"],
-  ],
-  [
-    "../../modules/sessions/components/curve-bender-alert.js",
-    ["CurveBenderAlert"],
   ],
   [
     "../../modules/sessions/components/setup-instructions-card.js",
@@ -253,17 +249,11 @@ mockModule("../../modules/sessions/hooks/use-chat-artifact-prompt.js", {
 mockModule("../../modules/sessions/hooks/use-chat-form-prompt.js", {
   useChatFormPrompt: () => vi.fn(),
 });
-mockModule("../../modules/sessions/hooks/use-curve-bender.js", {
-  useCurveBender: () => ({ tryIt: vi.fn() }),
-});
 mockModule("../../modules/sessions/hooks/use-delete-undelivered.js", {
   useDeleteUndelivered: () => vi.fn(),
 });
 mockModule("../../modules/sessions/hooks/use-session-template-id.js", {
   useSessionTemplateId: () => undefined,
-});
-mockModule("../../modules/sessions/hooks/use-app-side-panel-tabs.js", {
-  useAppSidePanelTabs: () => ({ tabs: [], active: null, onSelect: vi.fn() }),
 });
 mockModule("../../modules/sessions/hooks/use-acp-session.js", {
   useAcpSession: () => ({

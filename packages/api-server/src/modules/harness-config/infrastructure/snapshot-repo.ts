@@ -16,11 +16,7 @@ export interface HarnessConfigSnapshotRepo {
     patch: HarnessConfigSnapshotPatch,
     opts: { confirmed: boolean; harness?: string; tx?: Db | DbTx },
   ): Promise<void>;
-  locked<T>(
-    agentId: string,
-    work: (tx: DbTx) => Promise<T>,
-    opts?: { lockTimeoutMs?: number },
-  ): Promise<T>;
+  locked<T>(agentId: string, work: (tx: DbTx) => Promise<T>): Promise<T>;
 }
 
 const EMPTY: Omit<HarnessConfigSnapshot, "capturedAt" | "confirmed"> = {
@@ -117,12 +113,8 @@ export function createHarnessConfigSnapshotRepo(
         ? write(opts.tx, agentId, patch, opts)
         : db.transaction((tx) => write(tx, agentId, patch, opts)),
 
-    locked: (agentId, work, opts) =>
+    locked: (agentId, work) =>
       db.transaction(async (tx) => {
-        if (opts?.lockTimeoutMs !== undefined)
-          await tx.execute(
-            sql`SELECT set_config('lock_timeout', ${`${opts.lockTimeoutMs}ms`}, true)`,
-          );
         await lock(tx, agentId);
         /* UNIT_BOUNDARY_DESCRIPTION: lock order — the Agent's row before any
          * outbox row the work queues, because hello takes those two in that

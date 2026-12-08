@@ -1,44 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  classicAppTab,
   classicColumns,
   classicDockToggle,
-  classicPanel,
   headerFlanks,
 } from "../../modules/sessions/lib/classic-chat-layout.js";
-import { hiddenSidePanelTabs } from "../../modules/sessions/lib/side-panel.js";
 
 /**
- * TEST_OVERVIEW: An Agent's chat keeps the
- * layout from before the side panel: Files, Artifacts and Processes are
- * sections in a column beside the conversation, and the docked item (a file,
- * an artifact, the browser, the changes, a process output or a delegation)
- * opens on the right. Approvals is the one tab of the top bar that rides the
- * side panel, and it opens as a drawer over the chat, so it leaves the slot as
- * it is. The side panel's own
- * tabs, Files and the rest, show nothing there: their lists are the sections.
+ * TEST_OVERVIEW: Pure layout math for an Agent's chat: how columns share the
+ * width with the docked slot, how top-bar dock toggles map to open/close/reveal,
+ * and whether the chat header flanks the messages well.
  */
-
-const SHOWN = hiddenSidePanelTabs({
-  agent: true,
-  artifacts: true,
-  canOpenBrowser: true,
-  changes: true,
-  processesEnabled: true,
-});
-
-describe("what the right-hand slot shows", () => {
-  it("TEST_SCENARIO: a docked item shows in the slot, whatever list tab the side panel last had, and nothing docked leaves it closed, because a list tab's list is a section beside the conversation", () => {
-    expect(classicPanel(true)).toBe("dock");
-    expect(classicPanel(false)).toBe(null);
-  });
-
-  it("TEST_SCENARIO: Approvals is the one app tab of the top bar, and it opens as a drawer over the chat, so it never takes the slot and the docked item stays in view", () => {
-    expect(classicAppTab("approvals", SHOWN)).toBe("approvals");
-    expect(classicAppTab("files", SHOWN)).toBe(null);
-  });
-});
 
 describe("how the columns share the width", () => {
   it("TEST_SCENARIO: an open slot fills the view when the sections, the conversation and the slot do not fit side by side", () => {
@@ -93,6 +65,15 @@ describe("how the columns share the width", () => {
         panelMaximized: false,
       }).panelW,
     ).toBe(320);
+    expect(
+      classicColumns({
+        columnsW: 1200,
+        leftW: 0,
+        savedPanelW: 280,
+        panelOpen: true,
+        panelMaximized: false,
+      }).panelW,
+    ).toBe(280);
   });
 });
 

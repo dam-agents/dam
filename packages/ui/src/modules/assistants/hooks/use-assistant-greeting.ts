@@ -7,6 +7,7 @@ import {
   greetingShown,
   isAssistantChat,
 } from "../lib/greeting.js";
+import { useAssistantWelcomeOpen } from "./use-assistant-welcome.js";
 
 export type AssistantGreetingState =
   | { kind: "loading" }
@@ -45,7 +46,10 @@ export function useAssistantGreeting(
   agentId: string | null,
 ): AssistantGreetingState {
   const state = useAssistantState();
+  const welcomeOpen = useAssistantWelcomeOpen(agentId);
   const listed = state.data;
+  /* UNIT_BOUNDARY_DESCRIPTION: the greeting and its ideas come after the welcome, so while it covers the chat the greeting is not decided yet. */
+  if (welcomeOpen) return LOADING;
   const shown = greetingShown({
     assistantId: listed?.agentId ?? null,
     selectedAgent: agentId,

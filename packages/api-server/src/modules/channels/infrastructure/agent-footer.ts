@@ -1,5 +1,6 @@
 import { OUTBOUND_TOOL_PREFIX } from "../../../core/platform-mcp.js";
 import { promptSafeName } from "../inbound-file.js";
+import { escapeLinkLabel } from "../domain/channel-blocks.js";
 
 import type {
   SlackBlock,
@@ -24,16 +25,6 @@ export interface AgentFooter {
 }
 
 const AMBIENT_ROUND_PARAM = "via=ambient";
-
-function escapeLinkLabel(name: string): string {
-  return name
-    .replace(/[|\r\n]+/g, " ")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 export function agentFooterLabel(agentName?: string): string {
   return `Sent by ${agentName?.trim() || "an agent"}`;

@@ -156,8 +156,6 @@ export interface ModelRefusal {
 export interface ModelRouter {
   readonly port: number;
   readonly baseUrl: string;
-  setSessionModel(sessionId: string, choice: SessionModelChoice): void;
-  clearSessionModel(sessionId: string): void;
   listen(): Promise<void>;
   close(): Promise<void>;
 }
@@ -264,11 +262,10 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
   const doFetch = deps.fetchImpl ?? globalThis.fetch;
   const wantPort = deps.port ?? MODEL_ROUTER_DEFAULT_PORT;
   let port = wantPort;
-  const sessionModels = new Map<string, SessionModelChoice>();
   const textOnlyModels = new Set<string>();
   const foreignThinking = new Map<string, number>();
   const choiceOf = (sessionId: string): SessionModelChoice | null =>
-    sessionModels.get(sessionId) ?? deps.sessionModelOf?.(sessionId) ?? null;
+    deps.sessionModelOf?.(sessionId) ?? null;
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: a subagent's call runs on the session's
@@ -913,12 +910,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     },
     get baseUrl() {
       return `http://127.0.0.1:${port}`;
-    },
-    setSessionModel: (sessionId, choice) => {
-      sessionModels.set(sessionId, choice);
-    },
-    clearSessionModel: (sessionId) => {
-      sessionModels.delete(sessionId);
     },
     async listen() {
       server.listen(wantPort, "127.0.0.1");

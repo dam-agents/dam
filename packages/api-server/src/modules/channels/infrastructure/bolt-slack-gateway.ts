@@ -42,6 +42,7 @@ type ViewsOpenArgs = Parameters<BoltApp["client"]["views"]["open"]>[0];
 type ChatStopStreamArgs = Parameters<
   BoltApp["client"]["chat"]["stopStream"]
 >[0];
+type ViewsPublishArgs = Parameters<BoltApp["client"]["views"]["publish"]>[0];
 
 export interface BoltSlackGatewayDeps {
   resolveBotToken: SlackTokenResolver;
@@ -513,6 +514,23 @@ export function createBoltSlackGateway(
         });
       });
 
+      bolt.event("app_home_opened", async ({ event, context }) => {
+        const opened = event as {
+          tab?: string;
+          user: string;
+          team?: string;
+          channel?: string;
+        };
+        /* UNIT_BOUNDARY_DESCRIPTION: Slack sends this for the Messages tab as
+         * well, and only the Home tab is the page this app draws. */
+        if (opened.tab !== "home") return;
+        await handlers.onHomeOpened({
+          teamId: opened.team ?? context.teamId ?? NO_WORKSPACE,
+          userId: opened.user,
+          ...(opened.channel ? { channel: opened.channel } : {}),
+        });
+      });
+
       bolt.command(deps.commandName, async ({ command, ack, respond }) => {
         await handlers.onCommand(
           {
@@ -712,6 +730,17 @@ export function createBoltSlackGateway(
           : {}),
       } as ChatPostMessageArgs);
       return res.ts ? { ts: res.ts } : null;
+    },
+
+    async publishHome(args) {
+      if (!app) throw new Error("slack app not started");
+      const token = await tokenFor(args.teamId);
+      if (!token) throw new Error(INSTALL_TOKEN_MISSING);
+      await app.client.views.publish({
+        token,
+        user_id: args.userId,
+        view: args.view as unknown as ViewsPublishArgs["view"],
+      });
     },
 
     async updateMessage(args) {

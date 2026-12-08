@@ -7,13 +7,10 @@ import { CodeEditor } from "./code-editor.js";
 
 interface Props {
   file: FileContent;
-  editMode: boolean;
-  draft: string;
+  draft: string | null;
   onDraftChange: (value: string) => void;
   onSave: () => void;
-  renderSvg: boolean;
-  renderMd: boolean;
-  renderHtml: boolean;
+  rendered: boolean;
   pdfBlobUrl: string | null;
   onOpenFile: (path: string) => void;
 }
@@ -48,13 +45,10 @@ function isImageMime(mime: string | undefined): boolean {
 
 export function FilePreviewBody({
   file,
-  editMode,
   draft,
   onDraftChange,
   onSave,
-  renderSvg,
-  renderMd,
-  renderHtml,
+  rendered,
   pdfBlobUrl,
   onOpenFile,
 }: Props) {
@@ -66,7 +60,7 @@ export function FilePreviewBody({
   const isPdf = mime === "application/pdf";
   const isBinaryImage = binary && content && isImageMime(mime) && !isSvg;
 
-  if (editMode) {
+  if (draft !== null) {
     return (
       <CodeEditor
         value={draft}
@@ -124,7 +118,7 @@ export function FilePreviewBody({
       </div>
     );
   }
-  if (isSvg && renderSvg) {
+  if (rendered && isSvg) {
     return (
       <div className="flex items-center justify-center">
         <img
@@ -135,10 +129,10 @@ export function FilePreviewBody({
       </div>
     );
   }
-  if (isMarkdown && renderMd) {
+  if (rendered && isMarkdown) {
     return <Markdown onFileClick={onOpenFile}>{content}</Markdown>;
   }
-  if (isHtml && renderHtml) {
+  if (rendered && isHtml) {
     return (
       <iframe
         srcDoc={content}

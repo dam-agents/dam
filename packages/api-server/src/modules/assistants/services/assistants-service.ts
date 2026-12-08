@@ -186,6 +186,7 @@ export function createAssistantsService(deps: {
           state: "creating",
           used: false,
           resetAt: null,
+          welcomed: false,
           firstResult: null,
           epoch: 0,
         }),
@@ -333,6 +334,7 @@ export function createAssistantsService(deps: {
               used: row.used,
               resetAt: row.resetAt?.toISOString() ?? null,
               ready: row.state === "ready",
+              welcomed: row.welcomed,
               firstResult:
                 row.firstResult === null
                   ? null
@@ -356,6 +358,10 @@ export function createAssistantsService(deps: {
         const { agent, made } = await settle(waitMs);
         await deps.repo.resetUsed(deps.owner);
         if (!made && agent !== null) await deps.provisioned(created(agent));
+      },
+
+      async markWelcomed() {
+        await deps.repo.markWelcomed(deps.owner);
       },
     },
 

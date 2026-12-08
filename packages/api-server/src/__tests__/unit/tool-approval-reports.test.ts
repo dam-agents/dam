@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Subscription } from "rxjs";
 import { acpNativeRowId } from "api-server-api";
 
-import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsRelayService } from "../../modules/approvals/services/approvals-relay-service.js";
 import { createToolApprovalReports } from "../../modules/approvals/services/tool-approval-reports.js";
 import type { RedisBus } from "../../core/redis-bus.js";
 import { EventType, events$, type DomainEvent } from "../../events.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+} from "../helpers/approvals-fakes.js";
 
 // TEST_OVERVIEW: the agent-runtime reports a tool approval nobody watches, so the platform records it when the agent asks rather than when someone opens the session. The row is the one the ACP relay writes, so a client that engages later joins it and the row keeps the time the agent asked; the reported end resolves it with the chosen verdict, or expires it when the agent stopped waiting.
 
@@ -21,102 +23,56 @@ const OPTIONS = [
 ];
 
 function makeRepo() {
-  const rows: PendingApprovalRow[] = [];
+  const fake = makeFakeApprovalsRepo();
+  const rows = fake.rows;
+  const repo = allowMethods(fake.repo, [
+    "insertPending",
+    "insertIfAbsent",
+    "insertSettled",
+    "getPending",
+    "listPendingForInstance",
+    "resolvePending",
+    "correctResolvedVerdict",
+    "expirePending",
+    "markDelivered",
+  ]);
   const hooks: {
     beforeInsertSettled?: () => Promise<void> | void;
     beforeResolvePending?: () => Promise<void> | void;
   } = {};
-  const repo = {
-    insertPending: async (row) => {
-      const existing = rows.find((r) => r.id === row.id);
-      if (existing) {
-        if (
-          existing.status !== "expired" &&
-          !(existing.status === "resolved" && existing.deliveredAt !== null)
-        )
-          return false;
-        Object.assign(existing, {
-          payload: row.payload,
-          createdAt: new Date(),
-          status: "pending",
-          verdict: null,
-          decidedBy: null,
-          resolvedAt: null,
-          deliveredAt: null,
-        });
-        return true;
-      }
-      rows.push({
-        ...row,
+  const baseInsertPending = repo.insertPending;
+  repo.insertPending = async (row) => {
+    const existing = rows.find((r) => r.id === row.id);
+    if (existing) {
+      if (
+        existing.status !== "expired" &&
+        !(existing.status === "resolved" && existing.deliveredAt !== null)
+      )
+        return false;
+      Object.assign(existing, {
+        payload: row.payload,
         createdAt: new Date(),
-        resolvedAt: null,
+        status: "pending",
         verdict: null,
         decidedBy: null,
-        status: "pending",
+        resolvedAt: null,
         deliveredAt: null,
       });
       return true;
-    },
-    insertIfAbsent: async (row) => {
-      if (rows.some((r) => r.id === row.id)) return false;
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
-      });
-      return true;
-    },
-    insertSettled: async (row, settlement) => {
-      await hooks.beforeInsertSettled?.();
-      if (rows.some((r) => r.id === row.id)) return false;
-      rows.push({
-        ...row,
-        createdAt: new Date(),
-        resolvedAt: new Date(),
-        decidedBy: "in-session",
-        status: settlement.status,
-        verdict: settlement.status === "resolved" ? settlement.verdict : null,
-        deliveredAt: new Date(),
-      });
-      return true;
-    },
-    getPending: async (id) => rows.find((r) => r.id === id) ?? null,
-    listPendingForInstance: async () => [],
-    resolvePending: async (id, verdict, decidedBy, opts) => {
-      await hooks.beforeResolvePending?.();
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      Object.assign(row, {
-        status: "resolved",
-        verdict,
-        decidedBy,
-        ...(opts?.markDelivered && { deliveredAt: new Date() }),
-      });
-      return true;
-    },
-    correctResolvedVerdict: async (id, verdict) => {
-      const row = rows.find((r) => r.id === id && r.status === "resolved");
-      if (!row || row.verdict === verdict) return false;
-      row.verdict = verdict;
-      return true;
-    },
-    expirePending: async (id) => {
-      const row = rows.find((r) => r.id === id && r.status === "pending");
-      if (!row) return false;
-      row.status = "expired";
-      return true;
-    },
-    markDelivered: async (id) => {
-      const row = rows.find(
-        (r) => r.id === id && r.status === "resolved" && !r.deliveredAt,
-      );
-      if (row) row.deliveredAt = new Date();
-    },
-  } as Partial<ApprovalsRepository> as ApprovalsRepository;
+    }
+    return baseInsertPending(row);
+  };
+  repo.listPendingForInstance = async () => [];
+  const baseInsertSettled = repo.insertSettled;
+  repo.insertSettled = async (row, settlement) => {
+    await hooks.beforeInsertSettled?.();
+    return baseInsertSettled(row, settlement);
+  };
+  const baseResolvePending = repo.resolvePending;
+  repo.resolvePending = async (id, verdict, decidedBy, opts) => {
+    await hooks.beforeResolvePending?.();
+    return baseResolvePending(id, verdict, decidedBy, opts);
+  };
   return { rows, repo, hooks };
 }
 

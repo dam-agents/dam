@@ -86,6 +86,7 @@ describe("the request that gives a person one", () => {
       epoch: 0,
       used: false,
       resetAt: null,
+      welcomed: false,
     });
     const w = assistantService({ rows, agents });
 

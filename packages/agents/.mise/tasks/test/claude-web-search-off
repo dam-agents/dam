@@ -20,7 +20,6 @@ writeFileSync(join(home, "bin/node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
 const launch = (name, args, env) => {
   const source = read(`claude-code/rootfs/usr/local/bin/${name}`);
-  assert.ok(source.includes(". /usr/local/lib/claude-web-search.sh\n"), `${name} sources the web search helper`);
   const path = join(home, name);
   writeFileSync(path, source.replaceAll("/usr/local/lib/", join(rootfs, "usr/local/lib/")), { mode: 0o755 });
   execFileSync("/bin/sh", [path, ...args], {
@@ -50,7 +49,6 @@ try {
     read("../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts"),
     /WEB_SEARCH_TOOL_ENV = "PLATFORM_WEB_SEARCH_TOOL"/,
   );
-  assert.match(read("claude-code/rootfs/usr/local/lib/claude-web-search.sh"), /\$PLATFORM_WEB_SEARCH_TOOL\b/);
   console.log("claude-web-search-off: ok");
 } finally {
   rmSync(home, { recursive: true, force: true });

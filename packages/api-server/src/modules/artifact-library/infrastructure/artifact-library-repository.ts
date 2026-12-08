@@ -112,6 +112,7 @@ export interface ArtifactLibraryRepository {
   ): Promise<ArtifactRow>;
   getArtifact(id: string, owner: string): Promise<ArtifactRow | null>;
   getArtifactBySlug(slug: string): Promise<ArtifactRow | null>;
+  getAgentOf(id: string): Promise<{ agentId: string | null } | null>;
   listArtifacts(query: ArtifactListQuery): Promise<ArtifactRow[]>;
   listSharedInFolder(folderId: string): Promise<ArtifactRow[]>;
   countSharedInFolder(folderId: string): Promise<number>;
@@ -271,6 +272,15 @@ export function createArtifactLibraryRepository(
         .select(artifactColumns)
         .from(artifactsTable)
         .where(and(eq(artifactsTable.id, id), eq(artifactsTable.owner, owner)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getAgentOf(id) {
+      const [row] = await db
+        .select({ agentId: artifactsTable.agentId })
+        .from(artifactsTable)
+        .where(eq(artifactsTable.id, id))
         .limit(1);
       return row ?? null;
     },

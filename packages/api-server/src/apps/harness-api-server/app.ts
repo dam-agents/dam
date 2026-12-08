@@ -57,7 +57,10 @@ import type { SecretStore } from "../../modules/secret-store/index.js";
 import { composeSkillsModule } from "../../modules/skills/compose.js";
 import type { TemplatesRepository } from "../../modules/templates/infrastructure/templates-repository.js";
 import type { SkillSourceSeed } from "../../modules/skills/index.js";
-import { mountMcpRoutes } from "./mcp-endpoint.js";
+import {
+  createEnvironmentCapabilitiesLoader,
+  mountMcpRoutes,
+} from "./mcp-endpoint.js";
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
@@ -355,15 +358,14 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     readsChannelHistory,
     chatFormPreferences: readChatFormPreferences,
     agentImage: createAgentImageReader((id) => deps.agentStateCache.get(id)),
-    environments: async (owner, agentId) => {
-      const manage = Boolean((await featureFlagsFor(owner)).environments);
-      if (!manage && !deps.servesEnvironments) return null;
-      const agent = await agentsRepo.get(agentId, owner);
-      if (!agent || agent.spec.environmentOf) return null;
-      return deps.environmentsFor(owner).forOwningAgent(agentId, { manage });
-    },
-    keptSubAgents: async (owner) =>
-      Boolean((await featureFlagsFor(owner)).environments),
+    environmentCapabilities: createEnvironmentCapabilitiesLoader({
+      environmentsFlagFor: async (owner) =>
+        Boolean((await featureFlagsFor(owner)).environments),
+      servesEnvironments: deps.servesEnvironments,
+      readAgent: (agentId, owner) => agentsRepo.get(agentId, owner),
+      forOwningAgent: (owner, agentId, opts) =>
+        deps.environmentsFor(owner).forOwningAgent(agentId, opts),
+    }),
     agentTelemetry,
     spendStatusFor,
     satelliteOps: deps.satellitesBoot.agentOps,
