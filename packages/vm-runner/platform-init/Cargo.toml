@@ -68,5 +68,10 @@ fuser = "0.19"
 reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
 base64 = "0.23"
 
+[dev-dependencies]
+# Each test's directory, removed when the test ends. Already in the lock by way
+# of the runner, so this adds a dependency edge and no crate.
+tempfile = "3"
+
 [lints.clippy]
 all = "deny"

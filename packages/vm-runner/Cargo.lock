@@ -2799,6 +2799,7 @@ dependencies = [
  "sha2 0.11.1",
  "smolvm-protocol",
  "tar",
+ "tempfile",
  "tokio",
 ]
 
@@ -4943,6 +4944,7 @@ dependencies = [
  "smolvm",
  "smolvm-network",
  "tar",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tower",

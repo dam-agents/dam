@@ -109,6 +109,7 @@ fn alive(pid: &str) -> bool {
 struct Pod {
     dir: PathBuf,
     loader: Child,
+    _dir: tempfile::TempDir,
 }
 
 impl Pod {
@@ -124,9 +125,11 @@ impl Pod {
         target: Option<(&str, &str)>,
         env: &[(&str, &str)],
     ) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("vm-runner-loader-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let owned = tempfile::Builder::new()
+            .prefix(&format!("vmr-{name}-"))
+            .tempdir()
+            .unwrap();
+        let dir = owned.path().to_path_buf();
         let builtin = dir.join("builtin");
         let builtin_runtime = dir.join("builtin-runtime");
         release_dir(&builtin, script, "runtime-a");
@@ -163,7 +166,11 @@ impl Pod {
             .envs(env.iter().copied())
             .spawn()
             .unwrap();
-        Self { dir, loader }
+        Self {
+            dir,
+            loader,
+            _dir: owned,
+        }
     }
 
     fn terminate(&mut self) -> std::process::ExitStatus {
@@ -274,7 +281,6 @@ impl Drop for Pod {
                 let _ = Command::new("kill").arg("-9").arg(&pid).status();
             }
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

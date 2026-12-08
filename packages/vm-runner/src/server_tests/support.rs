@@ -371,12 +371,13 @@ pub(super) fn node_cache_in(dir: &Path, budget: i64) -> Arc<dyn Images> {
 // UNIT_BOUNDARY_DESCRIPTION: how long a test waits for the work it watches before it calls that work stuck: one resolve of the image, the boot, the health dial after it and a second action all fit inside it. That work is real — a resolve runs the fake crane four times, and every run spawns processes and unpacks a tree — and its cost belongs to the host, not the runner: on this suite a create resolves in about 0.4 s with 4 test threads, and in 3 s, with a tail past 10 s, with 64. Only a failing test reaches the deadline.
 pub(super) const ACTION_DEADLINE: Duration = Duration::from_secs(30);
 
-// UNIT_BOUNDARY_DESCRIPTION: one server on a fake runtime, in a directory of its own. The name is short for the same reason as testdir's: the node cache's socket sits in it.
+// UNIT_BOUNDARY_DESCRIPTION: one server on a fake runtime, in a directory of its own, removed when the test ends. The name is short for the same reason as testdir's: the node cache's socket sits in it.
 pub(super) struct Harness {
     pub(super) dir: PathBuf,
     pub(super) fake: Arc<Fake>,
     pub(super) server: Arc<Server>,
     pub(super) base: u16,
+    _dir: Arc<crate::testdir::TempDir>,
 }
 
 impl Harness {
@@ -392,9 +393,8 @@ impl Harness {
     }
 
     pub(super) fn with(name: &str, tune: impl FnOnce(&mut Config)) -> Self {
-        let dir = std::env::temp_dir().join(format!("vmr-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = Arc::new(crate::testdir::TempDir::new(name));
+        let dir = owned.path().to_path_buf();
         crate::testdir::exec_script(&dir.join("crane"), FAKE_CRANE);
         let init = dir.join("platform-init");
         fs::write(&init, "#!/bin/sh\nexec \"$@\"\n").unwrap();
@@ -432,6 +432,18 @@ impl Harness {
             fake,
             server,
             base,
+            _dir: owned,
+        }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: a second runner started on this harness's directories, fake runtime and ports, as the loader starts the next release while the machines stay.
+    pub(super) fn starting(&self, config: Config) -> Harness {
+        Harness {
+            dir: self.dir.clone(),
+            fake: self.fake.clone(),
+            server: Server::start(config, self.fake.clone()).unwrap(),
+            base: self.base,
+            _dir: self._dir.clone(),
         }
     }
 
@@ -457,12 +469,7 @@ impl Harness {
         };
         tune(&mut config);
         in_process_cache(&mut config, &self.dir);
-        Harness {
-            dir: self.dir.clone(),
-            fake: self.fake.clone(),
-            server: Server::start(config, self.fake.clone()).unwrap(),
-            base: self.base,
-        }
+        self.starting(config)
     }
     // UNIT_BOUNDARY_DESCRIPTION: the cache entry a machine boots from, by the digest it recorded.
     pub(super) fn entry(&self, id: &str) -> PathBuf {
@@ -586,7 +593,6 @@ impl Harness {
 impl Drop for Harness {
     fn drop(&mut self) {
         self.server.forwarder.unpublish_all();
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -826,6 +832,15 @@ pub(super) fn stand_in_vmm() -> std::process::Child {
         .expect("a process to stand in for a VMM")
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the kernel kills a machine's stand-in VMM, and its signal goes where the runtime keeps one it reaped itself, which is the death a boot or a grow reads: the kill is of this test's own child.
+pub(super) fn killed_by_the_kernel(h: &Harness, vmm: &mut std::process::Child) {
+    let pid = i32::try_from(vmm.id()).unwrap();
+    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let ended = vmm.wait().expect("the VMM is waited on");
+    h.fake.keep_signal(pid, ended.signal().unwrap());
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: waits, within `ACTION_DEADLINE`, for the child to end without taking its status, so the reaper's own read is the one that collects it. The wait blocks until the child ends, so it runs off this thread and the deadline bounds it here.
 pub(super) fn wait_ended_without_reaping(pid: i32) {
     let (ended, was_ended) = std::sync::mpsc::channel();
@@ -901,4 +916,11 @@ pub(super) fn counted(cgroup: &Path, kills: u64) {
         format!("low 0\nhigh 0\nmax 4\noom {kills}\noom_kill {kills}\noom_group_kill 0\n"),
     )
     .unwrap();
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a cgroup of a test's own carrying that count, which a real one holds and only root may make: the runner reads it as the cgroup its machines run in.
+pub(super) fn cgroup(name: &str, kills: u64) -> crate::testdir::TempDir {
+    let cgroup = crate::testdir::TempDir::new(name);
+    counted(&cgroup, kills);
+    cgroup
 }
