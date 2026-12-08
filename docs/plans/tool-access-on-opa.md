@@ -178,3 +178,4 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 - This replaces the decision of the tool access built in `mcp-tool-approval`, not its screens, its approvals or its egress rules.
 - The separate MCP policy enforcement point of the earlier `sentry-dam` branch is not carried over: the gate is the one place a call is decided.
 - The full design, with its decisions, is in the user's handoff notes of 2026-12-06.
+- [Agent policy, and policies that grant](agent-policy.md) extends this plan: a policy per Agent, policy rules that grant as well as restrict, and their precedence over the description.
