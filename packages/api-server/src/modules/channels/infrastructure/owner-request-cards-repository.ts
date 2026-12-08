@@ -38,6 +38,7 @@ export interface OwnerCard {
   lastChange: Date;
   createdAt: Date;
   sealedAt: Date | null;
+  closedAt: Date | null;
 }
 
 export interface OwnerCardItem {
@@ -121,12 +122,12 @@ export interface OwnerRequestCardsRepository {
   cardById(cardId: string): Promise<OwnerCard | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: forgets where a card's post is, once Slack confirmed it redacted or removed it, so the card still holds its requests and counts as placed while nothing edits that post again; the coordinates go only while the post is still the one retired. */
   detachPost(cardId: string, messageTs: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the posted open cards that belong to an email pairing in a workspace the operator no longer trusts, one row per card and email link, read in pages ordered by the card's last change so a pass sees every candidate however many cards the install holds. */
-  emailCardsInUntrustedTeams(input: {
+  /* UNIT_BOUNDARY_DESCRIPTION: the posted open cards of an owner who has an email pairing in a workspace the operator no longer trusts, read in pages by the card's immutable id so a pass sees every candidate exactly once however many cards the install holds; a sealed card is still open for its rule buttons, so it is included, and whose DM holds the post is decided by the caller. */
+  emailPairingCardsInUntrustedTeams(input: {
     trustedWorkspaces: readonly string[];
-    after: { lastChange: Date; id: string } | null;
+    afterId: string | null;
     limit: number;
-  }): Promise<{ card: OwnerCard; userId: string }[]>;
+  }): Promise<OwnerCard[]>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
     ownerSub: string;
@@ -216,6 +217,7 @@ function toCard(row: CardRow): OwnerCard {
     lastChange: row.lastChange,
     createdAt: row.createdAt,
     sealedAt: row.sealedAt,
+    closedAt: row.closedAt,
   };
 }
 
@@ -540,39 +542,35 @@ export function createOwnerRequestCardsRepository(
         );
     },
 
-    async emailCardsInUntrustedTeams(input) {
-      const rows = await db
-        .select({
-          card: ownerRequestCards,
-          userId: identityLinks.externalUserId,
-        })
-        .from(ownerRequestCards)
-        .innerJoin(
-          identityLinks,
+    async emailPairingCardsInUntrustedTeams(input) {
+      const hasPairing = db
+        .select({ one: sql`1` })
+        .from(identityLinks)
+        .where(
           and(
             eq(identityLinks.provider, "slack"),
             eq(identityLinks.source, "email"),
             eq(identityLinks.keycloakSub, ownerRequestCards.ownerSub),
             eq(identityLinks.teamId, ownerRequestCards.teamId),
           ),
-        )
+        );
+      const rows = await db
+        .select()
+        .from(ownerRequestCards)
         .where(
           and(
             isNull(ownerRequestCards.closedAt),
-            isNull(ownerRequestCards.sealedAt),
             isNotNull(ownerRequestCards.messageTs),
             notInArray(ownerRequestCards.teamId, [...input.trustedWorkspaces]),
-            input.after === null
+            sql`exists ${hasPairing}`,
+            input.afterId === null
               ? undefined
-              : sql`(${ownerRequestCards.lastChange}, ${ownerRequestCards.id}) > (${input.after.lastChange.toISOString()}::timestamptz, ${input.after.id})`,
+              : sql`${ownerRequestCards.id} > ${input.afterId}`,
           ),
         )
-        .orderBy(ownerRequestCards.lastChange, ownerRequestCards.id)
+        .orderBy(ownerRequestCards.id)
         .limit(input.limit);
-      return rows.map((row) => ({
-        card: toCard(row.card),
-        userId: row.userId,
-      }));
+      return rows.map(toCard);
     },
 
     async openCardsOf(ownerSub) {

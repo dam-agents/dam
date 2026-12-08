@@ -64,6 +64,7 @@ function cardMemory(
   const rows = new Map<string, OwnerCard>();
   const items = new Map<string, OwnerCardItem[]>();
   const closedCards = new Set<string>();
+  const listButtons = new Map<string, string[]>();
   let seq = 0;
   const snapshot = (card: OwnerCard): OwnerCard => ({
     ...card,
@@ -98,6 +99,7 @@ function cardMemory(
       lastChange: new Date(),
       createdAt: new Date(),
       sealedAt: null,
+      closedAt: null,
     };
     rows.set(card.id, card);
     items.set(card.id, []);
@@ -179,44 +181,38 @@ function cardMemory(
         postedAt: null,
       });
     },
-    async emailCardsInUntrustedTeams(input) {
+    async emailPairingCardsInUntrustedTeams(input) {
       const links = ownerLinks();
       return [...rows.values()]
-        .sort(
-          (a, b) =>
-            a.lastChange.getTime() - b.lastChange.getTime() ||
-            (a.id < b.id ? -1 : 1),
-        )
-        .filter((card) => open(card) && card.messageTs !== null)
-        .flatMap((card) =>
-          links
-            .filter(
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .filter(
+          (card) =>
+            open(card) &&
+            card.messageTs !== null &&
+            !input.trustedWorkspaces.includes(card.teamId) &&
+            links.some(
               (link) =>
                 link.source === "email" &&
                 link.keycloakSub === card.ownerSub &&
-                link.teamId === card.teamId &&
-                !input.trustedWorkspaces.includes(card.teamId) &&
-                (input.after === null ||
-                  card.lastChange > input.after.lastChange ||
-                  (card.lastChange.getTime() ===
-                    input.after.lastChange.getTime() &&
-                    card.id > input.after.id)),
-            )
-            .map((link) => ({
-              card: snapshot(card),
-              userId: link.externalUserId,
-            })),
+                link.teamId === card.teamId,
+            ) &&
+            (input.afterId === null || card.id > input.afterId),
         )
-        .slice(0, input.limit);
+        .slice(0, input.limit)
+        .map(snapshot);
     },
+
     async openCardsOfAgent(agentId) {
       return [...rows.values()]
         .filter((card) => card.agentId === agentId && open(card))
         .map(snapshot);
     },
-    async saveListButtons() {},
-    async listButtonRequests() {
-      return null;
+    async saveListButtons(ownerSub, buttons) {
+      for (const [key, ids] of Object.entries(buttons))
+        listButtons.set(`${ownerSub}:${key}`, ids);
+    },
+    async listButtonRequests(ownerSub, key) {
+      return listButtons.get(`${ownerSub}:${key}`) ?? null;
     },
     async touch(cardId) {
       rows.get(cardId)!.lastChange = new Date();
@@ -364,7 +360,10 @@ function harness(opts: {
   const updateFailure = { code: null as string | null };
   const update = gateway.updateMessage.bind(gateway);
   gateway.updateMessage = async (args) => {
-    if (updateFailure.code) throw new Error(updateFailure.code);
+    if (updateFailure.code)
+      throw Object.assign(new Error(updateFailure.code), {
+        data: { error: updateFailure.code },
+      });
     return update(args);
   };
   const gwWith = gateway as typeof gateway & {
@@ -395,6 +394,10 @@ function harness(opts: {
     serving: true,
     failClickerAfter: null as number | null,
     clickerReads: 0,
+    gateFails: false,
+    servingAfter: null as number | null,
+    servingChecks: 0,
+    turns: [] as { teamId: string; channelId: string; threadTs: string }[],
   };
   const cards = cardMemory(opts.audience, () => state.links);
   const decided: {
@@ -439,6 +442,7 @@ function harness(opts: {
     link: SlackLink,
     workspace: string,
   ): Promise<LinkAnswer> => {
+    if (state.gateFails) return "unknown";
     if (link.source === "oauth") return "answers";
     if (!state.on) return "off";
     return linkAnswersApprovals(link, workspace, state.trusted)
@@ -451,7 +455,14 @@ function harness(opts: {
     slackLinksOf: async () => state.links,
     linkAnswer: gate,
     trustedWorkspaces: state.trusted,
-    serving: async () => state.serving,
+    serving: async () => {
+      state.servingChecks++;
+      return (
+        state.serving &&
+        (state.servingAfter === null ||
+          state.servingChecks <= state.servingAfter)
+      );
+    },
     workspaces: async () => state.workspaces,
     hasScope: async () => true,
     reachOf: async () => "ok",
@@ -464,7 +475,15 @@ function harness(opts: {
     },
     agentName: async () => "Helper",
     ownerName: async () => "Ada",
-    addressedTurns: () => [],
+    addressedTurns: () =>
+      state.turns.map((turn, index) => ({
+        turnKey: `turn-${index}`,
+        channelId: turn.channelId,
+        threadTs: turn.threadTs,
+        teamId: turn.teamId,
+        startedBy: null,
+        askers: [],
+      })),
     ownerSentBy: async () => true,
     clickerOf: async (slackUserId) => {
       state.clickerReads++;
@@ -786,6 +805,154 @@ describe("a card and the click that answers it", () => {
   });
 
   /**
+   * TEST_SCENARIO: The off-path gate. An owner has a sign-in link and a different
+   * email-paired account in the same trusted workspace, and the card is in the
+   * sign-in DM. After they turn cards off, a web decision still updates that
+   * sign-in card as it does on main, because the pairing's DM is not the one
+   * holding it.
+   */
+  it("keeps updating a sign-in card while a same-workspace pairing is off", async () => {
+    const h = harness({ links: [SIGNED, EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    expect(h.gw.readDirectMessageOpens()).toEqual([SIGNED.externalUserId]);
+    const [card] = h.cards.all();
+    expect(card?.dmChannel).toBe(`D-${SIGNED.externalUserId}`);
+    h.state.on = false;
+    h.view.status = "resolved";
+    h.view.verdict = "allow";
+    await h.requests.settle(APPROVAL);
+    const updates = h.gw.readUpdates();
+    expect(updates.length).toBeGreaterThan(0);
+    expect(
+      updates.every((u) => u.channel === `D-${SIGNED.externalUserId}`),
+    ).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: A card posted in the email pairing's own DM is not maintained
+   * once that pairing cannot answer, even while a sign-in link of the same
+   * workspace answers: the email DM stays as it was.
+   */
+  it("leaves a pairing's own DM unmaintained while the pairing is off", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    const [card] = h.cards.all();
+    expect(card?.dmChannel).toBe(`D-${EMAIL.externalUserId}`);
+    h.state.on = false;
+    h.state.links.push(SIGNED);
+    h.view.status = "resolved";
+    h.view.verdict = "deny";
+    await h.requests.settle(APPROVAL);
+    expect(h.gw.readUpdates()).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: A trusted email owner's own approvals list offers buttons that
+   * answer, so a list click decides the request without a card drawing.
+   */
+  it("answers a click on a nonempty approvals list", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    const list = await h.requests.list(OWNER);
+    const approve = buttonsOf([list]).find((button) =>
+      button.actionId.includes("approve"),
+    );
+    if (!approve) throw new Error("no approve button");
+    const answer = answerOfAction(approve.actionId);
+    const target = buttonTargetOfValue(approve.value);
+    if (!answer || !target) throw new Error("not an answer button");
+    expect(target.kind).toBe("list");
+    await h.requests.answer({
+      target,
+      answer,
+      slackUserId: EMAIL.externalUserId,
+      teamId: TEAM,
+      reply: async (text) => {
+        h.notes.push(text);
+      },
+    });
+    expect(h.decided).toHaveLength(1);
+    expect(h.notes).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: The owner's switch cannot be read while a turn's card is being
+   * placed, so nothing is sent and nothing is denied: a read failure is retried,
+   * never taken for a lost route.
+   */
+  it("retries a placement whose switch read failed, without denying", async () => {
+    const h = harness({
+      links: [EMAIL],
+      trusted: [TEAM],
+      view: { route: "turn" },
+    });
+    h.state.turns = [{ teamId: TEAM, channelId: "C1", threadTs: "1.1" }];
+    h.state.gateFails = true;
+    expect(await h.requests.place(APPROVAL)).toEqual({ placed: 0 });
+    expect(h.refused).toEqual([]);
+    expect(h.gw.readDirectMessageOpens()).toEqual([]);
+    h.state.gateFails = false;
+    expect(await h.requests.place(APPROVAL)).toEqual({ placed: 1 });
+  });
+
+  /**
+   * TEST_SCENARIO: The email route is gone for the turn's own workspace, so the
+   * held request is refused at once as main does when no link is left; while a
+   * workspace of the turn can still take it, nothing is denied.
+   */
+  it("denies a turn only when no workspace of the turn can take it", async () => {
+    const second = harness({
+      links: [EMAIL],
+      trusted: [TEAM],
+      view: { route: "turn" },
+    });
+    second.state.turns = [{ teamId: TEAM, channelId: "C1", threadTs: "1.1" }];
+    second.state.trusted.length = 0;
+    expect(await second.requests.place(APPROVAL)).toEqual({ placed: 0 });
+    expect(second.refused).toEqual([APPROVAL]);
+    const elsewhere = harness({
+      links: [{ ...SIGNED, teamId: OTHER }],
+      trusted: [],
+      workspaces: [TEAM, OTHER],
+      view: { route: "turn" },
+    });
+    elsewhere.state.turns = [
+      { teamId: TEAM, channelId: "C1", threadTs: "1.1" },
+      { teamId: OTHER, channelId: "C2", threadTs: "2.2" },
+    ];
+    expect(await elsewhere.requests.place(APPROVAL)).toEqual({ placed: 1 });
+    expect(elsewhere.refused).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: A card whose drawing was detached at boot is no longer a live
+   * drawing, so an email question submission bound to it is refused rather than
+   * decided from a post nobody sees.
+   */
+  it("refuses an email question whose drawing is gone", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM], questions: true });
+    expect(await h.requests.placeQuestion(QUESTION)).toEqual({ placed: 1 });
+    const [card] = h.cards.all();
+    await h.cards.detachPost(card?.id ?? "", card?.messageTs ?? "");
+    const fields = {
+      [OWNER_QUESTION_TEXT_BLOCK]: {
+        [OWNER_QUESTION_TEXT_ACTION]: { value: "Yes" },
+      },
+    };
+    await h.requests.answerQuestion({
+      runId: QUESTION,
+      fields,
+      slackUserId: EMAIL.externalUserId,
+      teamId: TEAM,
+      inList: false,
+      reply: async (text) => {
+        h.notes.push(text);
+      },
+    });
+    expect(h.answered).toEqual([]);
+    expect(h.notes).toHaveLength(1);
+  });
+
+  /**
    * TEST_SCENARIO: The sweep is what gives an owner their first background card,
    * so an owner the sweep's audience names gets one, and an owner it leaves out
    * waits in the app.
@@ -935,6 +1102,28 @@ describe("the boot-time close of cards in a workspace an operator stopped trusti
   });
 
   /**
+   * TEST_SCENARIO: A rule button keeps a sealed card open, so a sealed card in an
+   * untrusted email DM is redacted too; a handoff during the owner lock stops the
+   * pass before it writes.
+   */
+  it("includes a sealed card and stops when leadership ends inside the lock", async () => {
+    const sealed = harness({ links: [EMAIL], trusted: [TEAM] });
+    await sealed.requests.place(APPROVAL);
+    const [card] = sealed.cards.all();
+    await sealed.cards.seal(card?.id ?? "");
+    sealed.state.trusted.length = 0;
+    expect(await sealed.requests.closeUntrustedCards()).toBe(1);
+    const stopped = harness({ links: [EMAIL], trusted: [TEAM] });
+    await stopped.requests.place(APPROVAL);
+    stopped.state.trusted.length = 0;
+    stopped.state.servingAfter = 2;
+    expect(await stopped.requests.closeUntrustedCards()).toBe(0);
+    expect(stopped.state.servingChecks).toBeGreaterThan(2);
+    const [kept] = stopped.cards.all();
+    expect(kept?.messageTs).not.toBeNull();
+  });
+
+  /**
    * TEST_SCENARIO: While every workspace stays trusted, and for an owner whose
    * DM a sign-in link reached, the boot-time close touches nothing.
    */
@@ -1010,6 +1199,60 @@ describe("a card's button dispatched through the worker", () => {
     await dispatch(OTHER);
     expect(decided).toEqual([]);
     await dispatch(TEAM);
+    expect(decided).toHaveLength(1);
+    expect(decided[0]).toMatchObject({ requestId: APPROVAL, teamId: TEAM });
+  });
+
+  /**
+   * TEST_SCENARIO: The owner's own approvals list, drawn for a trusted email
+   * pairing, offers a button that answers: the click reaches the decision without
+   * a card drawing, because the list is the caller's own.
+   */
+  it("answers a list button of the owner's approvals", async () => {
+    const cards = cardMemory();
+    const decided: {
+      requestId: string;
+      answer: string;
+      ownerSub: string;
+      slackUserId: string;
+      teamId: string;
+    }[] = [];
+    const h = slackWorkerHarness({
+      linkedSub: OWNER,
+      linkSource: "email",
+      linkTeamId: TEAM,
+      linkedSlackUsers: [EMAIL.externalUserId],
+      deps: {
+        slackEmailPairingWorkspaces: [TEAM],
+        ownerRequestsOptIn: {
+          mode: "user",
+          isOn: async () => true,
+          set: async () => {},
+        },
+        ownerRequests: fakePorts(cards, baseView(), decided),
+      },
+    });
+    h.gw.setGrantedScopes(["im:write"]);
+    await h.worker.connect();
+    await h.gw.fireCommand({
+      text: "approvals",
+      userId: EMAIL.externalUserId,
+      channelId: "C1",
+      teamId: TEAM,
+    });
+    const list = h.gw.readCommandMessage();
+    const approve = buttonsOf([{ blocks: list?.blocks }]).find((button) =>
+      button.actionId.includes("approve"),
+    );
+    if (!approve) throw new Error("no approve button in the list");
+    await h.gw.fireMessageAction({
+      actionId: approve.actionId,
+      value: approve.value,
+      userId: EMAIL.externalUserId,
+      teamId: TEAM,
+      channelId: "C1",
+      ephemeral: true,
+    });
     expect(decided).toHaveLength(1);
     expect(decided[0]).toMatchObject({ requestId: APPROVAL, teamId: TEAM });
   });

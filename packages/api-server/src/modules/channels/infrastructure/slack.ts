@@ -5918,18 +5918,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return ownerRequestCards.list(link.keycloakSub);
   }
 
-  async function ownerRequestsOn(ownerSub: string): Promise<boolean> {
-    return (deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF)
-      .isOn(ownerSub)
-      .catch(() => false);
-  }
-
   /* UNIT_BOUNDARY_DESCRIPTION: what a Slack link of the caller does for
    * approvals in one workspace: a sign-in answers everywhere, and an email
    * pairing answers only in the trusted workspace it names, while its owner has
    * the feature on. A person or an install that turns the feature off answers
-   * as before email pairings counted, `off` here, and every other email link is
-   * `untrusted`, so the reply can say why it does not answer. */
+   * as before email pairings counted, `off` here, every other email link is
+   * `untrusted`, and a switch this process could not read is `unknown`. */
   async function linkAnswer(
     link: {
       keycloakSub: string;
@@ -5939,7 +5933,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     workspace: string,
   ): Promise<LinkAnswer> {
     if (link.source === "oauth") return "answers";
-    if (!(await ownerRequestsOn(link.keycloakSub))) return "off";
+    let on: boolean;
+    try {
+      on = await (deps.ownerRequestsOptIn ?? OWNER_REQUESTS_OFF).isOn(
+        link.keycloakSub,
+      );
+    } catch {
+      /* UNIT_BOUNDARY_DESCRIPTION: a switch this process could not read is not
+       * the owner turning cards off, so it reads as unknown: nothing is sent on
+       * it now, and nothing is treated as a lost route for good. */
+      return "unknown";
+    }
+    if (!on) return "off";
     return linkAnswersApprovals(
       link,
       workspace,
