@@ -76,7 +76,6 @@ import {
 import { startPersistPublicAgentProfileSaga } from "./sagas/persist-public-agent-profile.js";
 import type { KeycloakUserDirectory } from "./infrastructure/keycloak-user-directory.js";
 import { createSlackOwnedThreadsRepository } from "../channels/infrastructure/slack-owned-threads-repository.js";
-import { createSlackDmBridgesRepository } from "../channels/infrastructure/slack-dm-bridges-repository.js";
 import { harnessFits, type ReadTemplateSpec } from "../templates/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 
@@ -108,6 +107,11 @@ export function composeAgentsModule(deps: {
   onboardingChecklists: OnboardingChecklistReader;
   telegramBinding?: TelegramBindingPort;
   slackBinding?: SlackBindingPort;
+  /* UNIT_BOUNDARY_DESCRIPTION: the DM writes the bind transaction needs, brought
+   * in by the composition root: the mark a completed Get started bind clears,
+   * and the conversation lock that queues a DM write behind Disconnect. */
+  reconnectDm: AgentsServiceDeps["reconnectDm"];
+  lockDmConversation: AgentsServiceDeps["lockDmConversation"];
   resolveSlackConversationLabels?: AgentsServiceDeps["resolveSlackConversationLabels"];
   readSlackLoopGuardDrops: NonNullable<
     AgentsServiceDeps["readSlackLoopGuardDrops"]
@@ -171,11 +175,12 @@ export function composeAgentsModule(deps: {
       forgetSlackThreads: createSlackOwnedThreadsRepository(deps.db).forgetChat,
       forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
         .forgetAgent,
-      reconnectDm: createSlackDmBridgesRepository(deps.db).reconnectDm,
+      reconnectDm: deps.reconnectDm,
+      lockDmConversation: deps.lockDmConversation,
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
-        upsertChannel: (tx, agentId, channel) =>
-          upsertChannelTx(tx, owner, agentId, channel),
+        upsertChannel: (tx, agentId, channel, options) =>
+          upsertChannelTx(tx, owner, agentId, channel, options?.create ?? true),
         listByAgent: (tx, agentId) => listChannelsByAgentTx(tx, owner, agentId),
         claimDefaultIfVacant: (tx, agentId, slackChannelId) =>
           claimSlackDefaultIfVacantTx(tx, owner, agentId, slackChannelId),

@@ -172,15 +172,16 @@ export function slackHomeView(args: SlackHomeArgs): ChannelBlock {
                   action_id: HOME_DISCONNECT_ACTION,
                   text: { type: "plain_text", text: "Disconnect" },
                   style: "danger",
+                  /* UNIT_BOUNDARY_DESCRIPTION: Slack allows 300 characters here
+                   * and refuses the whole page over it, so the text is fixed and
+                   * short: no brand, no agent name, nothing that grows. */
                   confirm: {
                     title: { type: "plain_text", text: "Disconnect this DM?" },
                     text: {
                       type: "mrkdwn",
                       text:
-                        "Your agents stop reading and answering your direct message with the app, " +
-                        `and your Slack account is unlinked from ${escapeLinkLabel(boundedBrand(brandName))} here. ` +
-                        "Agents connected to channels keep working. " +
-                        "Press Get started in the DM to connect again.",
+                        "Your agents stop answering your direct message and your Slack account is unlinked here. " +
+                        "Agents in channels keep working. Press Get started in the DM to connect again.",
                     },
                     confirm: { type: "plain_text", text: "Disconnect" },
                     deny: { type: "plain_text", text: "Keep it" },

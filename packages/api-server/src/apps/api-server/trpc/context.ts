@@ -112,6 +112,10 @@ import {
   bindConversation,
   unbindConversation,
 } from "../../../modules/channels/infrastructure/telegram-conversations-repository.js";
+import {
+  createSlackDmBridgesRepository,
+  lockSlackDmConversation,
+} from "../../../modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import type { ApiServerDeps } from "../deps.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: How a Bridge refusal reaches a caller: a code the
@@ -320,7 +324,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           return defaultSettingsProblem(catalog.harnesses, catalog, pair);
         },
       });
+    const slackDmBridges = createSlackDmBridgesRepository(db);
     const { agents, isOwnedAgent } = composeAgentsModule({
+      reconnectDm: slackDmBridges.reconnectDm,
+      lockDmConversation: (tx, input) =>
+        lockSlackDmConversation(tx, input.teamId, input.dmChannelId),
       api,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>

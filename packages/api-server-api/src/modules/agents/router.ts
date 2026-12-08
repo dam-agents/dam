@@ -283,6 +283,12 @@ export const agentsRouter = t.router({
             code: "CONFLICT",
             message: "This agent is already connected to that Slack channel",
           });
+        case "BindingGone":
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "That connection was disconnected, so it was not connected again — connect the channel again if you want it back",
+          });
         case "WorkspaceUnresolved":
           throw new TRPCError({
             code: "BAD_REQUEST",

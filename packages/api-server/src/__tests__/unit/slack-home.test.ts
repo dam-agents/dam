@@ -515,62 +515,194 @@ describe("what a Slack answer is told about the web app", () => {
 });
 
 /* UNIT_BOUNDARY_DESCRIPTION: What Disconnect closes, as the page and the click
- * both read it: the bindings of one workspace's conversations, the person's link
- * to this workspace and the mark that keeps anything from pairing them back. The
- * store below models the transaction the database owns, which the real-Postgres
- * check exercises. */
+ * both read it: one workspace's version of the person's link, the bindings of
+ * one DM, the Bridge records and threads that DM put there, and the mark that
+ * keeps anything from pairing the person back. The world below applies the
+ * transaction's own rules — a link is proven per workspace, a record blocks only
+ * its own conversation, a mark is undone only by the bind that saw it and could
+ * still prove the person — and the real-Postgres check exercises the SQL. */
+interface DisconnectWorldBinding {
+  agentId: string;
+  owner: string;
+  teamId: string;
+  slackChannelId: string;
+}
+
 function disconnectWorld(
   bindings: { agentId: string; owner: string; slackChannelId: string }[] = [],
+  records: {
+    agentId: string;
+    slackChannelId: string;
+    state: "active" | "revoked";
+  }[] = [],
 ) {
-  return {
-    links: new Map([[VIEWER_A, OWNER_A]]),
-    bindings: bindings.map((binding) => ({ teamId: TEAM, ...binding })),
-    optOuts: new Set<string>(),
+  const world = {
+    links: new Map([
+      [VIEWER_A, { keycloakSub: OWNER_A, teamId: TEAM as string | null }],
+    ]),
+    bindings: bindings.map((binding): DisconnectWorldBinding => ({
+      teamId: TEAM,
+      ...binding,
+    })),
+    records: records.map((record) => ({ teamId: TEAM, ...record })),
+    threads: [] as { agentId: string; teamId: string; channelId: string }[],
+    marks: new Set<string>(),
     calls: [] as {
       teamId: string;
       slackUserId: string;
       dmChannelId: string;
       ownerSub: string;
     }[],
+    /* UNIT_BOUNDARY_DESCRIPTION: whether the write the click or the bind asks
+     * for may run at all: the locked row has to name that person in that
+     * workspace, as the database's transaction checks it. */
+    proven(teamId: string, slackUserId: string, ownerSub: string): boolean {
+      const link = world.links.get(slackUserId);
+      return (
+        link !== undefined &&
+        link.keycloakSub === ownerSub &&
+        link.teamId === teamId
+      );
+    },
+    recordKey: (agentId: string, teamId: string, channelId: string) =>
+      `${agentId}|${teamId}|${channelId}`,
+    stateOf(agentId: string, teamId: string, channelId: string) {
+      return world.records.find(
+        (record) =>
+          record.agentId === agentId &&
+          record.teamId === teamId &&
+          record.slackChannelId === channelId,
+      )?.state;
+    },
+    disconnect(input: {
+      teamId: string;
+      dmChannelId: string;
+      slackUserId: string;
+      ownerSub: string;
+    }) {
+      if (!world.proven(input.teamId, input.slackUserId, input.ownerSub))
+        throw new Error("the link this write was resolved for is gone");
+      world.records = world.records.filter(
+        (record) =>
+          record.teamId !== input.teamId ||
+          record.slackChannelId !== input.dmChannelId,
+      );
+      world.bindings = world.bindings.filter(
+        (binding) =>
+          binding.teamId !== input.teamId ||
+          binding.slackChannelId !== input.dmChannelId,
+      );
+      world.threads = world.threads.filter(
+        (thread) =>
+          thread.teamId !== input.teamId ||
+          thread.channelId !== input.dmChannelId,
+      );
+      world.links.delete(input.slackUserId);
+      world.marks.add(`${input.teamId}|${input.slackUserId}`);
+    },
+    /* UNIT_BOUNDARY_DESCRIPTION: the bind's own write: the mark it saw and could
+     * prove is cleared and only the assistant's own released record reopened; a
+     * mark it cannot prove, or no mark at all, leaves everything as it is. */
+    reconnect(input: {
+      agentId: string;
+      teamId: string;
+      dmChannelId: string;
+      slackUserId: string;
+      ownerSub: string;
+    }): "reopened" | "none" | "stale" {
+      const mark = `${input.teamId}|${input.slackUserId}`;
+      if (!world.marks.has(mark)) return "none";
+      if (!world.proven(input.teamId, input.slackUserId, input.ownerSub))
+        return "stale";
+      world.marks.delete(mark);
+      const record = world.records.find(
+        (candidate) =>
+          candidate.agentId === input.agentId &&
+          candidate.teamId === input.teamId &&
+          candidate.slackChannelId === input.dmChannelId &&
+          candidate.state !== "active",
+      );
+      if (record) record.state = "active";
+      return "reopened";
+    },
   };
+  return world;
 }
 
 const DM = `D-${VIEWER_A}`;
 
-function disconnectHarness(world: ReturnType<typeof disconnectWorld>) {
+function disconnectHarness(
+  world: ReturnType<typeof disconnectWorld>,
+  opts: { eligibilityFails?: () => boolean } = {},
+) {
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner-request cards the press has to retire,
+   * as the owner-requests module reads them: a card drawn into a DM carries that
+   * DM as its destination, and closing it is what stops the next update landing
+   * there. */
+  const cards = [
+    { id: "card-dm", dmChannel: DM, messageTs: "9.1" },
+    { id: "card-other", dmChannel: "D-SOMEONEELSE", messageTs: "9.2" },
+  ].map((card) => ({
+    ownerSub: OWNER_A,
+    agentId: "agent-1",
+    teamId: TEAM,
+    kind: "turn" as const,
+    postedAt: new Date(),
+    threads: [],
+    agentName: "Dammy",
+    lastChange: new Date(),
+    createdAt: new Date(),
+    sealedAt: null,
+    ...card,
+  }));
+  const closedCards: string[] = [];
   const h = slackWorkerHarness({
     agentNames: { "agent-1": "Dammy", "agent-2": "Helper" },
-    slackOwnerIn: async (_teamId, slackUserId) =>
-      world.links.get(slackUserId) ?? null,
+    slackOwnerIn: async (teamId, slackUserId) =>
+      world.proven(
+        teamId,
+        slackUserId,
+        world.links.get(slackUserId)?.keycloakSub ?? "",
+      )
+        ? world.links.get(slackUserId)!.keycloakSub
+        : null,
     ownedAgentNames: async () => [
       { id: "agent-1", name: "Dammy" },
       { id: "agent-2", name: "Helper" },
     ],
     dmBridges: {
-      blocks: async () => false,
+      /* UNIT_BOUNDARY_DESCRIPTION: a record closes its own conversation only, so
+       * a whisper into a DM no record names any more still reaches the channel
+       * binding its Session started from. */
+      blocks: async (agentId, teamId, channelId) =>
+        (world.stateOf(agentId, teamId, channelId) ?? "active") !== "active",
       releaseInChat: async () => "none" as const,
       pendingInChat: async () => [],
       closedFor: async () => [],
       homeDisconnect: {
-        connected: async (teamId, dmChannelId) =>
-          world.bindings.some(
+        connected: async (teamId, dmChannelId) => {
+          if (opts.eligibilityFails?.()) throw new Error("directory down");
+          return world.bindings.some(
             (binding) =>
               binding.teamId === teamId &&
               binding.slackChannelId === dmChannelId,
-          ),
+          );
+        },
         disconnect: async (input) => {
           world.calls.push(input);
-          world.bindings = world.bindings.filter(
-            (binding) =>
-              binding.teamId !== input.teamId ||
-              binding.slackChannelId !== input.dmChannelId,
-          );
-          world.links.delete(input.slackUserId);
-          world.optOuts.add(`${input.teamId}|${input.slackUserId}`);
+          world.disconnect(input);
         },
       },
     },
     deps: {
+      ownerRequests: {
+        cards: {
+          openCardsInTeam: async () => cards,
+          close: async (cardId: string) => {
+            closedCards.push(cardId);
+          },
+        },
+      } as never,
       channelRegistry: {
         resolveSlackBindings: async (slackChannelId: string) =>
           world.bindings
@@ -598,7 +730,14 @@ function disconnectHarness(world: ReturnType<typeof disconnectWorld>) {
     h.gw
       .readOutbound()
       .flatMap((record) => (record.kind === "ephemeral" ? [record.text] : []));
-  return { ...h, page, ephemerals };
+  const posted: { channel: string; ts: string }[] = [];
+  const post = h.gw.postMessage.bind(h.gw);
+  h.gw.postMessage = async (args) => {
+    const result = await post(args);
+    if (result) posted.push({ channel: args.channel, ts: result.ts });
+    return result;
+  };
+  return { ...h, world, page, ephemerals, closedCards, posted };
 }
 
 describe("Disconnect on the Home tab", () => {
@@ -653,6 +792,7 @@ describe("Disconnect on the Home tab", () => {
       { agentId: "agent-2", owner: OWNER_B, slackChannelId: DM },
     ]);
     const h = disconnectHarness(world);
+    h.gw.setMessage(DM, { ts: "9.1", text: "an old card" });
     await h.worker.connect();
     await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
 
@@ -672,7 +812,15 @@ describe("Disconnect on the Home tab", () => {
     ]);
     expect(world.bindings).toEqual([]);
     expect(world.links.has(VIEWER_A)).toBe(false);
-    expect(world.optOuts.has(`${TEAM}|${VIEWER_A}`)).toBe(true);
+    expect(world.marks.has(`${TEAM}|${VIEWER_A}`)).toBe(true);
+    expect(h.closedCards).toEqual(["card-dm"]);
+    expect(h.gw.readUpdates()).toEqual([
+      expect.objectContaining({
+        channel: DM,
+        ts: "9.1",
+        text: expect.stringContaining("This DM was disconnected"),
+      }),
+    ]);
     expect(h.page()).toContain("Welcome to DAM");
     expect(h.page()).not.toContain(HOME_DISCONNECT_ACTION);
 
@@ -704,7 +852,7 @@ describe("Disconnect on the Home tab", () => {
     });
     expect(unlinked.calls).toEqual([]);
     expect(unlinked.bindings).toHaveLength(1);
-    expect(unlinked.optOuts.size).toBe(0);
+    expect(unlinked.marks.size).toBe(0);
 
     const elsewhere = disconnectWorld([
       { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
@@ -763,6 +911,106 @@ describe("Disconnect on the Home tab", () => {
       text: "<@U-BOT> what is new?",
     });
     expect(h.prompts).toHaveLength(1);
+
+    /* UNIT_BOUNDARY_DESCRIPTION: the Agent answers through its own reply, and
+     * that answer lands in the thread the mention opened — in the channel, not in
+     * the DM the person just closed. */
+    const reply = await h.worker.reply("agent-1", {
+      text: "here is the answer",
+      conversationId: "C0TEAM",
+      threadTs: "2.1",
+    });
+    expect(reply).toMatchObject({ ok: true });
+    expect(
+      h.gw
+        .readOutbound()
+        .flatMap((record) =>
+          record.kind === "message" &&
+          record.channel === "C0TEAM" &&
+          record.threadTs === "2.1"
+            ? [record.text]
+            : [],
+        ),
+    ).toEqual([expect.stringContaining("here is the answer")]);
+  });
+
+  /* TEST_SCENARIO: AC-47/whispers — the record of a DM is not a veto over an
+   * Agent's other conversations: an Agent bound to a channel and to the DM keeps
+   * answering a whisper thread in that channel after the DM is closed. */
+  it("keeps a dual-bound agent's channel whisper working", async () => {
+    const world = disconnectWorld(
+      [
+        { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+        { agentId: "agent-1", owner: OWNER_A, slackChannelId: "C0TEAM" },
+      ],
+      [{ agentId: "agent-1", slackChannelId: DM, state: "active" }],
+    );
+    const h = disconnectHarness(world);
+    h.gw.setChannels([{ id: "C0TEAM", name: "team", botIsMember: true }], TEAM);
+    await h.worker.connect();
+
+    /* UNIT_BOUNDARY_DESCRIPTION: the whisper opens from the channel and lives in
+     * the person's DM, so the DM's record is what would refuse it. */
+    await h.gw.fireCommand({
+      text: "whisper Dammy",
+      userId: VIEWER_A,
+      channelId: "C0TEAM",
+      teamId: TEAM,
+    });
+    const rootTs = h.posted.find((entry) => entry.channel === DM)?.ts;
+    expect(rootTs).toBeDefined();
+
+    await h.gw.fireDirectMessage({
+      user: VIEWER_A,
+      channel: DM,
+      ts: "4.1",
+      threadTs: rootTs,
+      text: "quietly: is it done?",
+      channelType: "im",
+    });
+    expect(await h.settled(() => h.prompts.length === 1)).toBe(true);
+
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(world.stateOf("agent-1", TEAM, DM)).toBeUndefined();
+    h.gw.resetOutbound();
+
+    await h.gw.fireDirectMessage({
+      user: VIEWER_A,
+      channel: DM,
+      ts: "4.2",
+      threadTs: rootTs,
+      text: "and this one?",
+      channelType: "im",
+    });
+    expect(await h.settled(() => h.prompts.length === 2)).toBe(true);
+    expect(h.ephemerals()).not.toContain(
+      expect.stringContaining("released this conversation"),
+    );
+  });
+
+  /* TEST_SCENARIO: yellow 1 — a lookup the page cannot make hides the control and
+   * nothing else: a person whose agents loaded keeps their list. */
+  it("hides only the control when the eligibility read fails", async () => {
+    let broken = true;
+    const h = disconnectHarness(
+      disconnectWorld([
+        { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+      ]),
+      { eligibilityFails: () => broken },
+    );
+    await h.worker.connect();
+    await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
+    expect(h.page()).toContain("http://ui/sandboxes/agent-1/setup|Dammy");
+    expect(h.page()).not.toContain(HOME_DISCONNECT_ACTION);
+    expect(h.page()).not.toContain("couldn't load");
+
+    broken = false;
+    await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
+    expect(h.page()).toContain(HOME_DISCONNECT_ACTION);
   });
 });
 

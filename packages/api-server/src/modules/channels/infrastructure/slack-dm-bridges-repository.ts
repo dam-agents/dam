@@ -6,6 +6,7 @@ import {
   identityLinks,
   slackDmBridges,
   slackDmOptOuts,
+  slackInstalls,
   slackOwnedThreads,
   sql,
 } from "db";
@@ -131,12 +132,13 @@ function toBridge(row: typeof slackDmBridges.$inferSelect): SlackDmBridge {
  * the same identity row.
  *
  * Every write to that person's link, Bridge state or opt-out mark takes it
- * first, and then its rows in one fixed order: `identity_links`,
- * `slack_dm_bridges`, `channels`, `slack_owned_threads`. The order is what keeps
- * two writers from deadlocking on rows; the lock existing before any row does is
- * what serializes a connect that inserts the first link against a sign-in that
- * proves a different owner. The opt-out mark is written by Disconnect alone, at
- * the end of that order, and cleared by the bind that reopens the DM.
+ * first, then the conversation's lock when it writes a DM's binding or records,
+ * and then its rows in one fixed order: `identity_links`, `slack_dm_bridges`,
+ * `channels`, `slack_owned_threads`. The locks exist before any row does, which
+ * is what serializes a connect that inserts the first link against a sign-in
+ * that proves a different owner, and a Disconnect against the bind that brings
+ * the person back. The opt-out mark is written by Disconnect alone, at the end
+ * of that order, and cleared by the bind that reopens the DM.
  */
 export async function lockSlackDm(
   tx: DbTx,
@@ -144,6 +146,23 @@ export async function lockSlackDm(
 ): Promise<void> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`slack-dm:${slackUserId}`}, 0))`,
+  );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the second lock of a DM's writers, taken after the
+ * person's and never instead of it: a writer that knows which conversation it
+ * writes but not which Slack person the DM reaches — a connect from the web app
+ * — still queues behind the Disconnect that closes that same conversation. A
+ * conversation belongs to one workspace, so the workspace is part of the key.
+ */
+export async function lockSlackDmConversation(
+  tx: DbTx,
+  teamId: string,
+  dmChannelId: string,
+): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`slack-dm-conv:${teamId}:${dmChannelId}`}, 0))`,
   );
 }
 
@@ -170,8 +189,9 @@ export function createSlackDmBridgesRepository(db: Db) {
     try {
       const settled = await tx(async (t) => {
         await lockSlackDm(t, input.slackUserId);
+        await lockSlackDmConversation(t, input.teamId, input.dmChannelId);
         /* UNIT_BOUNDARY_DESCRIPTION: Disconnect's mark is read under the same
-         * lock the Get started bind clears it under, so a pairing that starts
+         * locks the Get started bind clears it under, so a pairing that starts
          * as the person closes the DM either sees the mark or runs before it,
          * and never slips between the two. */
         if (await findDmOptOut(t)(input.teamId, input.slackUserId))
@@ -472,15 +492,57 @@ export function createSlackDmBridgesRepository(db: Db) {
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the workspace the one link of a Slack person
+   * names, read under the transaction that is about to act on it: the workspace
+   * it recorded, or — only while this install set serves exactly one workspace —
+   * the link that recorded none. A link proven elsewhere names nobody here, so a
+   * sign-in that moved the same person to another workspace between the Home
+   * page and the write is refused rather than acted on. */
+  async function linkNamesWorkspace(
+    t: DbTx,
+    input: {
+      slackUserId: string;
+      ownerSub: string;
+      teamId: string;
+    },
+  ): Promise<boolean> {
+    const link = (
+      await t
+        .select({
+          keycloakSub: identityLinks.keycloakSub,
+          teamId: identityLinks.teamId,
+        })
+        .from(identityLinks)
+        .where(
+          and(
+            eq(identityLinks.provider, "slack"),
+            eq(identityLinks.externalUserId, input.slackUserId),
+          ),
+        )
+        .limit(1)
+        .for("update")
+    )[0];
+    if (link === undefined || link.keycloakSub !== input.ownerSub) return false;
+    if (link.teamId === input.teamId) return true;
+    if (link.teamId !== null) return false;
+    const served = await t
+      .select({ teamId: slackInstalls.teamId })
+      .from(slackInstalls)
+      .where(eq(slackInstalls.credentialState, "active"));
+    return served.length === 1 && served[0]!.teamId === input.teamId;
+  }
+
   /**
    * UNIT_BOUNDARY_DESCRIPTION: Disconnect, pressed on the Home tab: one
-   * transaction, under the user's lock, in the row order every writer takes.
-   * The person's link in this workspace goes by its own key and only while it
-   * still names them, so a colleague's link in the same workspace is never in
-   * reach; every binding of that DM goes, whatever owner's Agent made it, and
-   * every Bridge record of it is released with the threads it opened there.
-   * Channel bindings are untouched. A clicker whose link no longer names them
-   * changes nothing at all, because the whole transaction is refused.
+   * transaction, under the person's lock and then the conversation's. The
+   * person's link in this workspace goes by its own key and only while the
+   * locked row still names them there, so a colleague's link in the same
+   * workspace is never in reach; every binding of that DM goes, whatever owner's
+   * Agent made it, together with the Bridge records and threads it opened there.
+   * A released record would stop that Agent's other DMs and its whispers, which
+   * this press must not do, so the record is deleted and only the mark remembers
+   * the press. Channel bindings are untouched, and a clicker whose link no
+   * longer names them here changes nothing at all.
    */
   async function disconnectDm(input: {
     teamId: string;
@@ -490,23 +552,10 @@ export function createSlackDmBridgesRepository(db: Db) {
   }): Promise<void> {
     await tx(async (t) => {
       await lockSlackDm(t, input.slackUserId);
-      const link = (
-        await t
-          .select({ keycloakSub: identityLinks.keycloakSub })
-          .from(identityLinks)
-          .where(
-            and(
-              eq(identityLinks.provider, "slack"),
-              eq(identityLinks.externalUserId, input.slackUserId),
-            ),
-          )
-          .limit(1)
-          .for("update")
-      )[0];
-      if (link?.keycloakSub !== input.ownerSub) throw new LinkGone();
+      await lockSlackDmConversation(t, input.teamId, input.dmChannelId);
+      if (!(await linkNamesWorkspace(t, input))) throw new LinkGone();
       await t
-        .update(slackDmBridges)
-        .set({ state: "revoked", updatedAt: sql`now()` })
+        .delete(slackDmBridges)
         .where(
           and(
             eq(slackDmBridges.teamId, input.teamId),
@@ -545,11 +594,15 @@ export function createSlackDmBridgesRepository(db: Db) {
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: how a person comes back after Disconnect: the
-   * Get started bind that completes into their own DM clears the mark and
-   * reopens the assistant's own released record there, in the bind's own
-   * transaction and under the same lock the mark was written under. Only the
-   * record settled by this Agent, owner and Slack person is reopened; every
-   * other record of that DM stays released.
+   * Get started bind that completes into their own DM, in the bind's own
+   * transaction, under the person's lock and then the conversation's. The mark
+   * is read under both locks and only then removed, so this clears exactly the
+   * press it saw and nothing else: a bind with no mark behind it answers `none`
+   * and changes nothing, so a Bridge the in-chat command released stays
+   * released. A mark is undone only while the locked link still names this
+   * person in this workspace — anything else answers `stale` before a row is
+   * touched, so an expired flow cannot bring back a DM the person closed — and
+   * then only the assistant's own released record of that DM is reopened.
    */
   async function reconnectDm(
     t: DbTx,
@@ -560,8 +613,12 @@ export function createSlackDmBridgesRepository(db: Db) {
       slackUserId: string;
       ownerSub: string;
     },
-  ): Promise<void> {
+  ): Promise<"reopened" | "none" | "stale"> {
     await lockSlackDm(t, input.slackUserId);
+    await lockSlackDmConversation(t, input.teamId, input.dmChannelId);
+    if (!(await findDmOptOut(t)(input.teamId, input.slackUserId)))
+      return "none";
+    if (!(await linkNamesWorkspace(t, input))) return "stale";
     await t
       .delete(slackDmOptOuts)
       .where(
@@ -587,9 +644,10 @@ export function createSlackDmBridgesRepository(db: Db) {
           eq(slackDmBridges.dmChannelId, input.dmChannelId),
           eq(slackDmBridges.ownerSub, input.ownerSub),
           eq(slackDmBridges.slackUserId, input.slackUserId),
-          eq(slackDmBridges.state, "revoked"),
+          sql`${slackDmBridges.state} <> 'active'`,
         ),
       );
+    return "reopened";
   }
 
   return {
@@ -821,12 +879,13 @@ class LinkedElsewhere extends Error {
   }
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: the person this workspace read a link for no longer
- *  holds it, so Disconnect has nothing of theirs to close and refuses the whole
- *  transaction rather than deleting what a concurrent sign-in settled. */
+/** UNIT_BOUNDARY_DESCRIPTION: the locked link no longer names the person Disconnect
+ *  or the bind was resolved for, in the workspace it was resolved in, so the
+ *  transaction is refused rather than acting on what a concurrent sign-in
+ *  settled. */
 class LinkGone extends Error {
   constructor() {
-    super("the link Disconnect was resolved for is gone");
+    super("the link this write was resolved for is gone");
   }
 }
 

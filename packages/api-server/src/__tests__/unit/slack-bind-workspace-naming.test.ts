@@ -47,6 +47,7 @@ function harness(flowTeamId: string) {
         channel: ChannelConfig,
       ) => {
         written.push(channel);
+        return true;
       },
       listByAgent: async () => [],
       claimDefaultIfVacant: async () => false,

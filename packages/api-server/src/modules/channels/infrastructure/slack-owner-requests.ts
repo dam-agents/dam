@@ -343,7 +343,7 @@ export function createSlackOwnerRequests(deps: {
 
   async function closeCard(
     card: OwnerCard,
-    why: "unlinked" | "cards-off",
+    why: "unlinked" | "cards-off" | "disconnected",
   ): Promise<void> {
     const gw = await deps.gateway();
     if (gw && card.dmChannel && card.messageTs)
@@ -1598,6 +1598,22 @@ export function createSlackOwnerRequests(deps: {
           input.teamId,
         ))
           await closeCard(card, "unlinked");
+      });
+    },
+
+    // UNIT_BOUNDARY_DESCRIPTION: the person closed their DM with the app, so every open card that was drawn into that very IM is redacted where it stands and closed: the line never gains new approval details in a conversation its person closed. Cards in another DM of that workspace stay, and every request behind them keeps waiting in the app.
+    async disconnected(input: {
+      ownerSub: string;
+      teamId: string;
+      dmChannelId: string;
+    }): Promise<void> {
+      await withOwnerLock(input.ownerSub, async () => {
+        for (const card of await cards.openCardsInTeam(
+          input.ownerSub,
+          input.teamId,
+        ))
+          if (card.dmChannel === input.dmChannelId)
+            await closeCard(card, "disconnected");
       });
     },
 

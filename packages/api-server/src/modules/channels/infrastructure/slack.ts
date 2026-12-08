@@ -6291,9 +6291,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
   /* UNIT_BOUNDARY_DESCRIPTION: one person's Home renders are drawn one at a
    * time, in the order they were asked for, and a newer ask replaces one still
-   * waiting: a slow read can otherwise land after a newer open and put the old
-   * page back on the person's screen. */
-  const homeRenders = new Map<string, { wanted: number; running: boolean }>();
+   * waiting — the conversation it names included, so a page always judges the
+   * DM of the open it drew for and not the DM of an earlier one. A slow read can
+   * otherwise land after a newer open and put the old page back on the person's
+   * screen. */
+  const homeRenders = new Map<
+    string,
+    { wanted: number; running: boolean; channel: string | undefined }
+  >();
 
   function paintHome(
     teamId: SlackWorkspace,
@@ -6301,16 +6306,21 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     channel?: string,
   ): Promise<void> {
     const key = `${teamId}|${slackUserId}`;
-    const state = homeRenders.get(key) ?? { wanted: 0, running: false };
+    const state = homeRenders.get(key) ?? {
+      wanted: 0,
+      running: false,
+      channel: undefined,
+    };
     homeRenders.set(key, state);
     state.wanted += 1;
+    state.channel = channel;
     if (state.running) return Promise.resolve();
     state.running = true;
     return (async () => {
       try {
         while (state.wanted > 0) {
           state.wanted = 0;
-          await drawHome(teamId, slackUserId, channel);
+          await drawHome(teamId, slackUserId, state.channel);
         }
       } finally {
         state.running = false;
@@ -6362,6 +6372,23 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
      */
     const dmChannelId =
       channel !== undefined && isDirectMessageId(channel) ? channel : undefined;
+    /* UNIT_BOUNDARY_DESCRIPTION: whether Disconnect may be offered is the one
+     * optional read of the page, so an answer it cannot get hides that button
+     * alone: the agent list the identity read already authorized still stands.
+     */
+    const canDisconnect = async (): Promise<boolean> => {
+      if (dmChannelId === undefined || dmBridges?.homeDisconnect === undefined)
+        return false;
+      try {
+        return await dmBridges.homeDisconnect.connected(teamId, dmChannelId);
+      } catch (err) {
+        getLogger().warn(
+          { teamId, userId: slackUserId, code: slackErrorCode(err) },
+          "slack.home.disconnect_unavailable: drawn without the control",
+        );
+        return false;
+      }
+    };
     let view: ChannelBlock;
     try {
       const ownerSub = await slackOwnerIn(teamId, slackUserId);
@@ -6373,10 +6400,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 name: agent.name,
                 url: agentPageUrl(webBase, agent.id, "setup"),
               })),
-              canDisconnect:
-                dmChannelId !== undefined &&
-                dmBridges?.homeDisconnect !== undefined &&
-                (await dmBridges.homeDisconnect.connected(teamId, dmChannelId)),
+              canDisconnect: await canDisconnect(),
             },
           })
         : slackHomeView({
@@ -6427,17 +6451,24 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const disconnect = dmBridges?.homeDisconnect;
     const gw = disconnect ? await ensureGateway() : null;
     if (!disconnect || !gw) return;
-    let dmChannelId: string | undefined;
+    /* UNIT_BOUNDARY_DESCRIPTION: the conversation the page is drawn against
+     * afterwards, set only once the 1:1 check accepted it: a DM this click could
+     * not verify is never reused to decide what that person's page offers. */
+    let verified: string | undefined;
     try {
       const ownerSub = await slackOwnerIn(event.teamId, event.userId);
       if (ownerSub === null) throw new Error("no link in this workspace");
-      dmChannelId = await gw.openDirectMessage(event.userId, event.teamId);
+      const dmChannelId = await gw.openDirectMessage(
+        event.userId,
+        event.teamId,
+      );
       const info = await gw.getConversationInfo(dmChannelId, event.teamId);
       if (
         info.kind !== "found" ||
         acceptDirectMessage(info, event.userId) !== null
       )
         throw new Error("not the 1:1 DM with that person");
+      verified = dmChannelId;
       await disconnect.disconnect({
         teamId: event.teamId,
         slackUserId: event.userId,
@@ -6448,6 +6479,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         { teamId: event.teamId, dmChannelId },
         "slack.home.disconnected",
       );
+      /* UNIT_BOUNDARY_DESCRIPTION: a card that was drawn into the DM this press
+       * closed is retired where it stands, because its line would otherwise be
+       * updated with new approval details in a conversation its person closed.
+       * The request behind it still waits in the app. */
+      if (ownerRequestCards)
+        await ownerRequestCards
+          .disconnected({ ownerSub, teamId: event.teamId, dmChannelId })
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { teamId: event.teamId, code: slackErrorCode(err) },
+              "slack.home.cards_closed_failed",
+            ),
+          );
     } catch (err) {
       securityLog("warn", "slack.home.disconnect_refused", {
         category: "channel",
@@ -6459,7 +6503,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         detail: { teamId: event.teamId, code: slackErrorCode(err) },
       });
     }
-    await paintHome(event.teamId, event.userId, dmChannelId);
+    await paintHome(event.teamId, event.userId, verified);
   }
 
   async function handleMessageAction(

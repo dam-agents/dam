@@ -601,7 +601,14 @@ export function createBoltSlackGateway(
           teamId: context.teamId ?? body.team?.id ?? NO_WORKSPACE,
         };
         const homeAction = homeActionOf(body, action);
-        if (homeAction !== null) {
+        /* UNIT_BOUNDARY_DESCRIPTION: a Home click must name the workspace and the
+         * person it was made in; one Slack gave no team for is not a click this
+         * page acts on, since the write it starts is keyed by both. */
+        if (
+          homeAction !== null &&
+          clicker.teamId !== NO_WORKSPACE &&
+          clicker.userId !== ""
+        ) {
           await handlers.onHomeAction({ ...homeAction, ...clicker });
           return;
         }

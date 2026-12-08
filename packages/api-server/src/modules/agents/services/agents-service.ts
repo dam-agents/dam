@@ -593,18 +593,22 @@ export function executeSlackBind(deps: {
     if (existing.some((b) => b.agentId === agentId))
       return err({ type: "ChannelAlreadyBound" as const });
 
+    /* UNIT_BOUNDARY_DESCRIPTION: the one bind that brings a person back after
+     * Disconnect — the Get started sign-in completed into their own DM, for the
+     * assistant that answers there and in a mode that lets it. It is the only
+     * bind that names the Slack person, so it is the only one whose transaction
+     * may clear a mark. */
+    const ownDm =
+      flow.onboard === true && isSlackDirectMessageId(flow.slackChannelId);
+    const assistantOwnDm =
+      ownDm && !postOnly && (await deps.binding.isAssistant(agentId));
+
     const connected = await deps.connectShared(
       agentId,
       flow.slackChannelId,
       flow.teamId,
       postOnly,
-      /* UNIT_BOUNDARY_DESCRIPTION: the one bind that brings a person back after
-       * Disconnect — the Get started sign-in completed into their own DM — names
-       * them, so the bind's transaction clears the mark. Any other bind leaves it
-       * alone. */
-      flow.onboard === true && isSlackDirectMessageId(flow.slackChannelId)
-        ? flow.slackUserId
-        : undefined,
+      assistantOwnDm ? flow.slackUserId : undefined,
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -618,6 +622,11 @@ export function executeSlackBind(deps: {
           return err({ type: "AgentNotFound" as const });
         case "ChannelAlreadyBound":
           return err({ type: "ChannelAlreadyBound" as const });
+        case "BindingGone":
+          /* UNIT_BOUNDARY_DESCRIPTION: the flow named a DM its person closed, and
+           * could not prove them any more, so nothing was written and the person
+           * starts again; this is the same answer as a flow that expired. */
+          return err({ type: "FlowInvalid" as const });
         default:
           return connected.error satisfies never;
       }
@@ -643,11 +652,7 @@ export function executeSlackBind(deps: {
      * person's assistant ends in its greeting rather than the connect notice;
      * another Agent picked on the same link gets the ordinary notice. The
      * greeting is best effort: the binding stands either way. */
-    if (
-      flow.onboard &&
-      isSlackDirectMessageId(flow.slackChannelId) &&
-      (await deps.binding.isAssistant(agentId))
-    )
+    if (ownDm && assistantOwnDm)
       await deps.binding
         .welcome(agentId, flow.teamId, flow.slackChannelId)
         .catch((e: unknown) =>
@@ -872,13 +877,22 @@ export function createAgentsService(deps: {
       slackUserId: string;
       ownerSub: string;
     },
+  ) => Promise<"reopened" | "none" | "stale">;
+  /* UNIT_BOUNDARY_DESCRIPTION: the lock every writer of a DM's bindings and
+   * records takes after the person's, so a connect from the web app — which
+   * knows the conversation but not the person — still queues behind the
+   * Disconnect that closes it. */
+  lockDmConversation: (
+    tx: DbTx,
+    input: { teamId: string; dmChannelId: string },
   ) => Promise<void>;
   channelsTxRepo: {
     upsertChannel: (
       tx: DbTx,
       agentId: string,
       channel: ChannelConfig,
-    ) => Promise<void>;
+      options?: { create?: boolean },
+    ) => Promise<boolean>;
     listByAgent: (tx: DbTx, agentId: string) => Promise<ChannelConfig[]>;
     claimDefaultIfVacant: (
       tx: DbTx,
@@ -1340,27 +1354,55 @@ export function createAgentsService(deps: {
          * anything else in its transaction and takes the user lock first, so a
          * concurrent Disconnect, revoke or pairing queues behind it in the one
          * order every DM writer uses. */
-        if (
+        const teamId = workspace.teamId;
+        const dmConversation = isSlackDirectMessageId(slackChannelId);
+        const rejoin =
           dmSlackUserId !== undefined &&
-          workspace.teamId !== undefined &&
+          teamId !== undefined &&
           deps.owner !== undefined
-        )
-          await deps.reconnectDm(tx, {
-            agentId: id,
-            teamId: workspace.teamId,
+            ? { teamId, slackUserId: dmSlackUserId, ownerSub: deps.owner }
+            : null;
+        /* UNIT_BOUNDARY_DESCRIPTION: the locks are taken in one order — the
+         * person, then their conversation — so a writer that knows only the
+         * conversation takes its lock here, while the bind that also knows the
+         * person leaves both to the write that clears the mark. */
+        if (dmConversation && teamId !== undefined && rejoin === null)
+          await deps.lockDmConversation(tx, {
+            teamId,
             dmChannelId: slackChannelId,
-            slackUserId: dmSlackUserId,
-            ownerSub: deps.owner,
           });
-        await deps.channelsTxRepo.upsertChannel(tx, id, {
-          type: ChannelType.Slack,
-          slackChannelId,
-          ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
-          ...(requestedAmbient ? { ambient: true } : {}),
-          ...(requestedHistory ? { history: true } : {}),
-          ...(requestedPostOnly ? { postOnly: true } : {}),
-          ...(customEmoji !== undefined ? { customEmoji } : {}),
-        });
+        if (rejoin !== null) {
+          const rejoined = await deps.reconnectDm(tx, {
+            agentId: id,
+            dmChannelId: slackChannelId,
+            ...rejoin,
+          });
+          /* UNIT_BOUNDARY_DESCRIPTION: the flow named a mark it could not undo,
+           * so its authorization is spent: refusing here writes no binding and
+           * leaves the mark exactly as the person left it. */
+          if (rejoined === "stale")
+            return err({ type: "BindingGone" as const });
+        }
+        /* UNIT_BOUNDARY_DESCRIPTION: a mode edit of a DM binding is an update of
+         * the row the caller was shown, never a fresh connect: a Disconnect that
+         * removed it in between is not undone by a change of settings. Every
+         * other write keeps creating, as it always did. */
+        const keepsRow = dmConversation && existing !== undefined;
+        const written = await deps.channelsTxRepo.upsertChannel(
+          tx,
+          id,
+          {
+            type: ChannelType.Slack,
+            slackChannelId,
+            ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
+            ...(requestedAmbient ? { ambient: true } : {}),
+            ...(requestedHistory ? { history: true } : {}),
+            ...(requestedPostOnly ? { postOnly: true } : {}),
+            ...(customEmoji !== undefined ? { customEmoji } : {}),
+          },
+          { create: !keepsRow },
+        );
+        if (keepsRow && !written) return err({ type: "BindingGone" as const });
       } catch (e) {
         if (isSlackChannelUniqueViolation(e)) {
           return err({ type: "ChannelAlreadyBound" as const });

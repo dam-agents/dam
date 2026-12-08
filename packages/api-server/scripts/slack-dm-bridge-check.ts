@@ -462,12 +462,14 @@ async function main(): Promise<void> {
   );
   await reassign.sql.end({ timeout: 5 });
 
-  /* TEST_SCENARIO: AC-47/AC-48 — Disconnect on the Home tab, as one
+  /* TEST_SCENARIO: AC-47/AC-48/whispers — Disconnect on the Home tab, as one
    * transaction: two owners' Agents bound to one DM both lose it, the clicker's
    * link in this workspace goes and the mark is written, while a colleague's
    * link in the same workspace, a legacy link that recorded none, another
    * workspace's binding of the same conversation id and every channel binding
-   * stay exactly as they are. */
+   * stay exactly as they are. The DM's own Bridge record is deleted rather than
+   * released, because a released record would refuse that Agent's whispers and
+   * its other DMs. */
   await identity.insert("slack", OPT_OUT_USER, OWNER, TEAM);
   await identity.insert("slack", COLLEAGUE_USER, COLLEAGUE_OWNER, TEAM);
   await identity.insert("slack", LEGACY_USER, OTHER_OWNER, undefined);
@@ -485,9 +487,17 @@ async function main(): Promise<void> {
   await db.execute(
     sql`insert into channels (agent_id, owner, type, config) values (${AGENT}, ${OWNER}, 'slack', ${sql`jsonb_build_object('teamId', cast(${TEAM} as text), 'slackChannelId', cast(${OPT_OUT_CHANNEL} as text))`})`,
   );
-  await db.execute(
-    sql`insert into channels (agent_id, owner, type, config) values (${RACE_AGENT}, ${OTHER_OWNER}, 'slack', ${sql`jsonb_build_object('teamId', cast(${OTHER_TEAM} as text), 'slackChannelId', cast(${OPT_OUT_DM} as text))`})`,
-  );
+  /* UNIT_BOUNDARY_DESCRIPTION: a second Agent's own Bridge in another workspace,
+   * so "never other records" is checked against a record that exists. */
+  await identity.insert("slack", OTHER_USER, OTHER_OWNER, OTHER_TEAM);
+  await bridges.settleConnect({
+    ownerSub: OTHER_OWNER,
+    agentId: OTHER_AGENT,
+    teamId: OTHER_TEAM,
+    dmChannelId: OPT_OUT_DM,
+    slackUserId: OTHER_USER,
+    insertEmailLink: false,
+  });
   await db.execute(
     sql`insert into slack_owned_threads (channel_id, thread_ts, team_id, agent_id, session_id, first_line, delivered_up_to) values (${OPT_OUT_DM}, '1.1', ${TEAM}, ${AGENT}, 's-1', 'hi', '1.1')`,
   );
@@ -525,8 +535,14 @@ async function main(): Promise<void> {
     await bridges.optedOut(TEAM, OPT_OUT_USER),
   );
   check(
-    "the DM's Bridge record is released",
-    (await bridges.find(AGENT, TEAM, OPT_OUT_DM))?.state === "revoked",
+    "the DM's Bridge record is gone rather than left refusing the Agent everywhere",
+    (await bridges.find(AGENT, TEAM, OPT_OUT_DM)) === null &&
+      (await bridges.blocked(AGENT, TEAM, OPT_OUT_DM)) === false,
+  );
+  check(
+    "another workspace's Bridge of the same conversation id is untouched",
+    (await bridges.find(OTHER_AGENT, OTHER_TEAM, OPT_OUT_DM))?.state ===
+      "active",
   );
   const threadsLeft = await db.execute(
     sql`select 1 from slack_owned_threads where channel_id = ${OPT_OUT_DM} and team_id = ${TEAM}`,
@@ -546,28 +562,30 @@ async function main(): Promise<void> {
     ).length === 1,
   );
 
-  /* TEST_SCENARIO: a second press, or any call the resolved link no longer
-   * names, changes nothing at all: the transaction is refused rather than
-   * deleting what a concurrent sign-in settled. */
-  const refusedAgain = await bridges
+  /* TEST_SCENARIO: the write proves the workspace inside its own transaction —
+   * a sign-in that moved the same Slack person and the same subject to another
+   * workspace between the page and the write changes nothing here. */
+  await identity.upsert("slack", LEGACY_USER, OTHER_OWNER, OTHER_TEAM);
+  const movedAway = await bridges
     .disconnectDm({
       teamId: TEAM,
       dmChannelId: OPT_OUT_CHANNEL,
-      slackUserId: OPT_OUT_USER,
-      ownerSub: OWNER,
+      slackUserId: LEGACY_USER,
+      ownerSub: OTHER_OWNER,
     })
     .then(() => "ran")
     .catch(() => "refused");
   check(
-    "a clicker whose link is gone closes nothing",
-    refusedAgain === "refused" &&
+    "a link that names another workspace closes nothing",
+    movedAway === "refused" &&
+      (await identity.find("slack", LEGACY_USER))?.teamId === OTHER_TEAM &&
       (await findSlackBindingsByChannelId(db)(OPT_OUT_CHANNEL)).length === 1,
   );
 
   /* TEST_SCENARIO: AC-49 — the mark refuses a pairing while it stands, and the
    * Get started bind the person completes into that DM is what clears it: it
-   * reopens only the assistant's own released record, so a colleague's record
-   * of the same DM stays released. */
+   * proves the person again, clears only the mark it saw, and reopens only the
+   * assistant's own record of that DM. */
   const refusedSettle = await bridges.settleConnect({
     ownerSub: OWNER,
     agentId: AGENT,
@@ -583,8 +601,102 @@ async function main(): Promise<void> {
       (await bridges.bindingsInConversation(TEAM, OPT_OUT_DM)).length === 0,
   );
 
-  const generationBefore = (await bridges.find(AGENT, TEAM, OPT_OUT_DM))!
-    .generation;
+  /* UNIT_BOUNDARY_DESCRIPTION: a bind whose flow can no longer prove the person
+   * clears nothing: the mark is still there afterwards. */
+  const stale = await db.transaction((tx) =>
+    bridges.reconnectDm(tx, {
+      agentId: AGENT,
+      teamId: TEAM,
+      dmChannelId: OPT_OUT_DM,
+      slackUserId: OPT_OUT_USER,
+      ownerSub: OWNER,
+    }),
+  );
+  check(
+    "a bind that cannot prove the person clears no mark",
+    stale === "stale" && (await bridges.optedOut(TEAM, OPT_OUT_USER)) === true,
+  );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an independent revoke is not undone by a bind
+   * that saw no mark: with the opt-out table empty, the record the in-chat
+   * command released stays released. */
+  await identity.insert("slack", COLLEAGUE_USER, COLLEAGUE_OWNER, TEAM);
+  await bridges.settleConnect({
+    ownerSub: COLLEAGUE_OWNER,
+    agentId: COLLEAGUE_AGENT,
+    teamId: TEAM,
+    dmChannelId: OPT_OUT_CHANNEL,
+    slackUserId: COLLEAGUE_USER,
+    insertEmailLink: false,
+  });
+  await bridges.revokeBridge({
+    agentId: COLLEAGUE_AGENT,
+    teamId: TEAM,
+    dmChannelId: OPT_OUT_CHANNEL,
+    slackUserId: COLLEAGUE_USER,
+    ownerSub: COLLEAGUE_OWNER,
+    generation: (await bridges.find(COLLEAGUE_AGENT, TEAM, OPT_OUT_CHANNEL))!
+      .generation,
+  });
+  const unmarked = await db.transaction((tx) =>
+    bridges.reconnectDm(tx, {
+      agentId: COLLEAGUE_AGENT,
+      teamId: TEAM,
+      dmChannelId: OPT_OUT_CHANNEL,
+      slackUserId: COLLEAGUE_USER,
+      ownerSub: COLLEAGUE_OWNER,
+    }),
+  );
+  check(
+    "a bind with no mark behind it leaves an independently revoked record released",
+    unmarked === "none" &&
+      (await bridges.find(COLLEAGUE_AGENT, TEAM, OPT_OUT_CHANNEL))?.state ===
+        "revoked",
+  );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: and when the person does have a mark, the same
+   * bind is the one that clears it and reopens the assistant's own record — its
+   * greeting state reset, no other record of that DM touched. */
+  await db.execute(
+    sql`insert into slack_dm_opt_outs (team_id, slack_user_id) values (${TEAM}, ${COLLEAGUE_USER})`,
+  );
+  const rejoined = await db.transaction((tx) =>
+    bridges.reconnectDm(tx, {
+      agentId: COLLEAGUE_AGENT,
+      teamId: TEAM,
+      dmChannelId: OPT_OUT_CHANNEL,
+      slackUserId: COLLEAGUE_USER,
+      ownerSub: COLLEAGUE_OWNER,
+    }),
+  );
+  check(
+    "a bind that saw a mark clears it and reopens that Agent's record",
+    rejoined === "reopened" &&
+      (await bridges.optedOut(TEAM, COLLEAGUE_USER)) === false &&
+      (await bridges.find(COLLEAGUE_AGENT, TEAM, OPT_OUT_CHANNEL))?.state ===
+        "active",
+  );
+  check(
+    "so the reopened DM can greet again",
+    (await bridges.claimHello(
+      COLLEAGUE_AGENT,
+      TEAM,
+      OPT_OUT_CHANNEL,
+      COLLEAGUE_USER,
+    )) !== null,
+  );
+  await db.execute(
+    sql`delete from slack_dm_opt_outs where slack_user_id = ${COLLEAGUE_USER}`,
+  );
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the Get started sign-in writes the link and
+   * nothing else, so a sign-in on its own leaves the mark standing; the bind that
+   * completes it is what clears the mark. */
+  await identity.upsert("slack", OPT_OUT_USER, OWNER, TEAM);
+  check(
+    "a Get started sign-in alone clears no mark",
+    (await bridges.optedOut(TEAM, OPT_OUT_USER)) === true,
+  );
   await db.transaction((tx) =>
     bridges.reconnectDm(tx, {
       agentId: AGENT,
@@ -595,38 +707,20 @@ async function main(): Promise<void> {
     }),
   );
   check(
-    "a completed bind clears the mark",
+    "a Get started bind with a current link clears the mark",
     (await bridges.optedOut(TEAM, OPT_OUT_USER)) === false,
   );
-  const rejoined = await bridges.find(AGENT, TEAM, OPT_OUT_DM);
-  check(
-    "and reopens the assistant's own released record under a new generation",
-    rejoined?.state === "active" && rejoined.generation > generationBefore,
-    JSON.stringify(rejoined),
-  );
-  check(
-    "while another workspace's binding of the same conversation id stays",
-    (await findSlackBindingsByChannelId(db)(OPT_OUT_DM)).filter(
-      (binding) => binding.teamId === OTHER_TEAM,
-    ).length === 1,
-  );
-  check(
-    "so the reopened DM can greet again",
-    (await bridges.claimHello(AGENT, TEAM, OPT_OUT_DM, OPT_OUT_USER)) !== null,
-  );
-  /* UNIT_BOUNDARY_DESCRIPTION: the person's link went with the Disconnect, so
-   * the next pairing is the mailbox one that inserts it again. */
   const afterReconnect = await bridges.settleConnect({
     ownerSub: OWNER,
     agentId: AGENT,
     teamId: TEAM,
     dmChannelId: OPT_OUT_DM,
     slackUserId: OPT_OUT_USER,
-    insertEmailLink: true,
+    insertEmailLink: false,
   });
   check(
     "and the next connect settles as it did before the mark",
-    afterReconnect.ok && afterReconnect.bridge.generation > rejoined!.generation,
+    afterReconnect.ok && afterReconnect.bridge.created,
   );
 }
 

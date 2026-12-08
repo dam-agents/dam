@@ -3,7 +3,7 @@
 Last verified: 2026-12-08
 
 The app's **Home tab** is the platform's own page inside Slack, drawn for one person at a time.
-It is never a conversation: no Agent writes it, and nothing there starts a turn.
+It is never a conversation: no Agent writes it, and opening it starts no turn.
 It shows who the person is in this workspace and where in the web app the rest is done.
 The same page holds the web addresses a Slack answer links.
 
@@ -23,6 +23,7 @@ A linked person whose DM in this workspace has at least one Agent bound to it al
 Which account the page shows is decided per workspace: the link that names this workspace, or a legacy link that recorded none only while the install serves exactly one workspace.
 A link proven in another workspace is no evidence here, so it shows nobody's agents.
 A read that cannot answer draws a page that claims nothing, because Slack keeps showing the last page it was given.
+The one optional read is whether Disconnect may be offered: if that answer fails, the page loses the control and keeps the agent list.
 
 Every name is escaped and every long row is cut, so an Agent's name can never become markup and a page never exceeds Slack's limits.
 An install whose app has no Home tab answers the publish with `not_enabled`: the platform logs that once per workspace and draws nothing there.
@@ -37,16 +38,20 @@ The account is the one this workspace's link names, and the DM is opened for tha
 It must be the 1:1 with them before anything is deleted.
 Slack asks for confirmation first, in its own dialog.
 
-One transaction then closes it, under the lock every writer of that person's Slack identity takes.
-Every Agent's binding to that DM in this workspace goes, whatever owner made it.
-So do the Bridge records and threads it opened there, and the person's link in this workspace.
-A small mark records that they closed it, and no channel binding is touched.
+One transaction then closes it, under the locks every writer of that person's identity and that conversation takes.
+Every Agent's binding to that DM in this workspace is deleted, whatever owner made it.
+So are the Bridge records and threads that DM opened, and the person's link in this workspace.
+The record is deleted rather than released, so the press closes only this DM: it does not refuse that Agent's whispers or its other conversations.
+A small mark records that the person closed it, and no channel binding is touched.
 
 The page is drawn again, as the welcome, and the next message in the DM gets the **Get started** reply a conversation nothing answers always gets.
+A card this DM held is redacted where it stands and closed, so it never gains new approval details afterwards.
+The request behind it still waits in the app.
 An approval card or a `/dam` action from before lands nowhere, because the link it needs is gone.
 Three paths could pair the person back by their mailbox: the silent pairing, the one-click proof and an explicit connect.
 Each reads the mark, and each refuses while it stands.
-Only a completed **Get started** bind into that DM removes the mark, in the bind's own transaction, and reopens the assistant's own released record there.
+Only a completed **Get started** bind into that DM removes the mark, in the bind's own transaction.
+That bind has to prove the person again, and it reopens only the assistant's own record of that DM.
 
 ### Links into the web app
 
@@ -66,14 +71,15 @@ The DM's hello links the same way: the Agent's own chat page, where its owner ch
 - The agents a linked person sees are the ones their own link in that workspace names.
 - An app without a Home tab is refused, that refusal is logged once per workspace, and nothing is drawn there, so the Slack app's setting decides whether this page exists.
 - A Slack answer is supplied the web app's own addresses, built by the server, so it never has to invent one.
-- Disconnect closes every Agent's reach into that person's DM in that workspace, and their link there, and leaves every channel binding alone.
+- Disconnect deletes every Agent's binding to that person's DM in that workspace, that DM's records and threads, and their link there.
+  Every channel binding and every other DM stays, and a whisper thread keeps working.
 
 ## Limits
 
 - A turn already running when Disconnect is pressed may still post its answer once.
-- An Agent bound to a channel the person is in may still message them there, as a member of that channel.
-  That is not their DM, and Disconnect does not change it.
-- A whisper belongs to the channel binding, so a whisper thread keeps working.
+- An Agent bound to a channel the person is in may still send them a direct message, as a member of that channel.
+  That does not reconnect their DM, and no message there reaches the DM's agents any more.
+- A whisper belongs to the channel binding, so a whisper thread an Agent already opened keeps working.
 
 ## Related
 

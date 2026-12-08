@@ -47,6 +47,7 @@ function harness(opts: {
         channel: ChannelConfig,
       ) => {
         written.push(channel);
+        return true;
       },
       listByAgent: async () => [],
       claimDefaultIfVacant: async () => false,

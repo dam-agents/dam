@@ -176,7 +176,10 @@ import {
   createSlackDmRevoker,
   greetingOutcome,
 } from "./modules/channels/services/slack-dm-bridge-service.js";
-import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
+import {
+  createSlackDmBridgesRepository,
+  lockSlackDmConversation,
+} from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import { ownerLinkedIn } from "./modules/channels/domain/slack-dm-bridge.js";
 import { webAppBase } from "./modules/channels/infrastructure/slack-turn-copy.js";
 import {
@@ -1742,7 +1745,19 @@ export async function bootstrap() {
   };
 
   const loopGuardDrops = createSlackLoopGuardDropsRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: The DM Bridge's own record, and the worker's view
+   * of it: a revoked pairing closes turns and delivery into that DM for that
+   * Agent whatever a binding or a link still says, and an in-chat unbind
+   * releases what the record settled — the threads its Sessions owned there and,
+   * when nothing else is bound, that person's email pairing. A proven link and
+   * every unrelated binding stay, which is why nothing here deletes by
+   * conversation alone. It is also what the bind transaction needs, so it comes
+   * before the Agents module is composed. */
+  const slackDmBridges = createSlackDmBridgesRepository(db);
   const { agents: systemAgents } = composeAgentsModule({
+    reconnectDm: slackDmBridges.reconnectDm,
+    lockDmConversation: (tx, input) =>
+      lockSlackDmConversation(tx, input.teamId, input.dmChannelId),
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
     install: agentsInstallSettings(config),
@@ -2163,14 +2178,6 @@ export async function bootstrap() {
 
   const slackOwnedThreads = createSlackOwnedThreadsRepository(db);
 
-  /* UNIT_BOUNDARY_DESCRIPTION: The DM Bridge's own record, and the worker's view
-   * of it: a revoked pairing closes turns and delivery into that DM for that
-   * Agent whatever a binding or a link still says, and an in-chat unbind
-   * releases what the record settled — the threads its Sessions owned there and,
-   * when nothing else is bound, that person's email pairing. A proven link and
-   * every unrelated binding stay, which is why nothing here deletes by
-   * conversation alone. */
-  const slackDmBridges = createSlackDmBridgesRepository(db);
   /* UNIT_BOUNDARY_DESCRIPTION: the decision about who a Slack person is in one
    * workspace that the Home tab reads, and only it: the link that names this
    * workspace, or a legacy link that recorded none only while this install
@@ -3105,6 +3112,9 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
+      reconnectDm: slackDmBridges.reconnectDm,
+      lockDmConversation: (tx, input) =>
+        lockSlackDmConversation(tx, input.teamId, input.dmChannelId),
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
       storageGate: composeStorageGate({ k8s: k8sClient, owner }),

@@ -68,12 +68,17 @@ export function hasAnyBinding(db: Db) {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: writes one binding and answers whether a row stands
+ * for it afterwards. `create: false` is a caller that was shown an existing
+ * binding and only changed it: the row it edited having vanished — a Disconnect
+ * removed it — is an answer, never a fresh connect. */
 export async function upsertChannelTx(
   tx: DbTx,
   owner: string,
   agentId: string,
   channel: ChannelConfig,
-): Promise<void> {
+  create = true,
+): Promise<boolean> {
   const { type, ...config } = channel;
   const updated = await tx
     .update(channels)
@@ -92,8 +97,10 @@ export async function upsertChannelTx(
       ),
     )
     .returning({ agentId: channels.agentId });
-  if (updated.length > 0) return;
+  if (updated.length > 0) return true;
+  if (!create) return false;
   await tx.insert(channels).values({ agentId, owner, type, config });
+  return true;
 }
 
 export async function listChannelsByAgentTx(
