@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: A Shared Agent's page tells an Agent Editor up front which sections only the owner changes. A section carries a lock when the viewer holds none of the permissions it needs; a section where they hold some is not locked. The editor role manages the Agent's schedules alone, so every other section is locked for an editor. The owner holds every permission, so their page has no lock. Notices name the owner by email, or a former user when the account is gone.
+// TEST_OVERVIEW: A Shared Agent's page tells an Agent Editor up front which sections only the owner changes. A section carries a lock when the viewer holds none of the permissions it needs; a section where they hold some is not locked. An editor works with the Agent but never changes what it holds or who reaches it, so the sections that change those are locked for an editor. The owner holds every permission, so their page has no lock. Notices name the owner by email, or a former user when the account is gone.
 import { type AgentAccess, ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -31,10 +31,19 @@ const lockedFor = (access: AgentAccess) =>
   SECTIONS.map((e) => e.section).filter((s) => isLockedSection(access, s));
 
 describe("locked sections", () => {
-  // TEST_SCENARIO: AC-5. An editor sees a lock on every section but Schedules, the one thing the editor role changes on a Shared Agent.
-  it("locks every section but schedules for an editor", () => {
+  // TEST_SCENARIO: AC-5. An editor sees a lock on each section that changes what the Shared Agent holds or who reaches it: its people, providers, connections, network, environment variables, channels and spend; the sections of its work stay open.
+  it("locks what an editor may not change", () => {
+    const ownersAlone = new Set([
+      "people",
+      "providers",
+      "connections",
+      "network",
+      "environment",
+      "channels",
+      "usage",
+    ]);
     expect(lockedFor(EDITOR)).toEqual(
-      SECTIONS.map((e) => e.section).filter((s) => s !== "schedules"),
+      SECTIONS.map((e) => e.section).filter((s) => ownersAlone.has(s)),
     );
   });
 
@@ -58,7 +67,7 @@ describe("locked sections", () => {
       ),
     );
     expect(html.match(/data-testid="section-lock"/g)).toHaveLength(
-      SECTIONS.length - 1,
+      lockedFor(EDITOR).length,
     );
     expect(html).toContain("Only the owner changes this");
   });

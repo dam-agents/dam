@@ -154,12 +154,12 @@ describe("the Agent actions menu", () => {
     expect(management.disable).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: an Agent Editor, who reads the Agent and manages its schedules, sees Agent settings and Leave: no Rename, no messengers, no Add editors, no Delete.
+  // TEST_SCENARIO: an Agent Editor, who works with the Agent as its owner does, sees Agent settings, Disable and Leave: no Rename, no messengers, no Add editors, no Delete, which are the owner's.
   it("shows an Agent Editor only what they may do, and Leave", async () => {
     channels.value = { slack: true };
     render(agentWith("editor", ROLES.editor));
     await openMenu();
-    expect(labels()).toEqual(["Agent settings", "Leave"]);
+    expect(labels()).toEqual(["Agent settings", "Disable", "Leave"]);
   });
 
   // TEST_SCENARIO: choosing Agent settings leaves the focus off the menu's button, so a key pressed in the settings that open does not open the menu again.

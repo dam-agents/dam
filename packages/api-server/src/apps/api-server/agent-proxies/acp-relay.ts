@@ -64,8 +64,8 @@ function sessionLoad(frame: unknown): string | null {
  * UNIT_BOUNDARY_DESCRIPTION: the chat relay, between the socket a client opens
  * and the runtime's own. It runs on `wake-gated-relay` for socket lifecycle,
  * wake-gating, pending buffering, and send-queue backpressure, and layers ACP
- * frame handling on top: sender stamping, saved-default filling and
- * permission mirroring.
+ * frame handling on top: sender stamping, saved-default filling, keeping
+ * read state the owner's, and permission mirroring.
  */
 export function createAcpRelay(
   namespace: string,
@@ -82,9 +82,10 @@ export function createAcpRelay(
     repo,
     upstreamBase: (agentId) =>
       `ws://${agentServiceAddress(agentId, namespace)}`,
-    upstreamPath: (_agentId, req) => {
+    upstreamPath: (_agentId, req, actor) => {
       const query = new URLSearchParams();
       if (isPassive(req)) query.set("passive", "1");
+      if (!actor.marksSeen) query.set("seen", "0");
       return `/api/acp${query.size > 0 ? `?${query.toString()}` : ""}`;
     },
     ensureReady: (agentId, req) =>
@@ -167,6 +168,20 @@ export function createAcpRelay(
         });
       }
 
+      /* UNIT_BOUNDARY_DESCRIPTION: answers a mark-seen itself when the socket's views leave read state the owner's, so it never reaches the runtime. */
+      function answeredWithoutMarking(parsed: unknown): boolean {
+        if (
+          actor.marksSeen ||
+          !isRequest(parsed) ||
+          parsed.method !== "platform/markSeen"
+        )
+          return false;
+        client.send(
+          JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result: {} }),
+        );
+        return true;
+      }
+
       function mirrorPermissionResponse(msg: JsonRpcResponse): void {
         if (typeof msg.id !== "string" && typeof msg.id !== "number") return;
         const key = String(msg.id);
@@ -196,6 +211,7 @@ export function createAcpRelay(
         },
         onClientMessage: (data, isBinary, live, send) => {
           const parsed = tryParse(data);
+          if (answeredWithoutMarking(parsed)) return;
           if (parsed !== null) trackIfPrompt(parsed);
           if (live && !passive) stamper.bump(agentId);
 

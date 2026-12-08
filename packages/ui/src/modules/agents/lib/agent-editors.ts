@@ -5,7 +5,7 @@ import { type ConnectionList, connectionList } from "./owner-connections.js";
 export const EDITORS_TOOLTIP_MAX = 5;
 
 const EDITORS_CAN =
-  "Editors can use and delete every session with this agent, yours included. They can read and change its files and environment variables, change its set-up, including its spend limits, and approve actions it takes with your connections";
+  "Editors can use and delete every session with this agent, yours included. They can read and change its files, start and stop it, manage its schedules, skills and artifacts, and approve actions it takes with your connections";
 
 const EDITORS_SPEND = "Their use counts toward your own spend limits.";
 

@@ -67,6 +67,7 @@ async function harness() {
       attached: () => {},
       email: null,
       mayCall: () => true,
+      marksSeen: true,
     }),
   );
   await new Promise<void>((r) => server.listen(0, r));

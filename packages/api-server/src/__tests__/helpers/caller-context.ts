@@ -9,6 +9,7 @@ import type { MiddlewareHandler } from "hono";
 import { callerOfKey } from "../../apps/api-server/access/authenticated.js";
 import { httpEnforcement } from "../../apps/api-server/access/http-enforce.js";
 import type { VerifiedPrincipal } from "../../apps/api-server/admission/auth.js";
+import type { AccessChanges } from "../../apps/api-server/agent-proxies/access-changes.js";
 import {
   createEnforcement,
   type Enforcement,
@@ -60,6 +61,12 @@ export interface AccessWorld {
   editors?: Record<string, readonly string[]>;
   records?: Partial<Omit<RecordOwners, "agent">>;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: an access change watch that never reports a change, for a socket test that does not change who may reach the Agent. */
+export const noAccessChanges: AccessChanges = {
+  watch: () => () => {},
+  close: () => {},
+};
 
 /* UNIT_BOUNDARY_DESCRIPTION: the real enforcement point over the stored relationships of `world`, as the server builds it, for tests of a router, a relay or an HTTP route. `answering` is whose account every Agent is in unless `world.ownerOf` says otherwise. */
 export function worldEnforcement(

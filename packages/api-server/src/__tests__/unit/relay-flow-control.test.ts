@@ -38,6 +38,7 @@ const actor: RelayActor = {
   email: null,
   surface: "web",
   mayCall: () => true,
+  marksSeen: true,
   attached: () => attached.push(1),
 };
 

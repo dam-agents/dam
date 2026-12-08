@@ -121,14 +121,15 @@ describe("who works on an agent", () => {
 });
 
 describe("the owner's warning in People", () => {
-  // TEST_SCENARIO: editors now work in sessions, so the warning says they can use and delete every session, the owner's too, read and change files and environment variables, approve actions with the owner's connections, and that their use counts toward the owner's own spend limits.
+  // TEST_SCENARIO: editors work in sessions, so the warning says they can use and delete every session, the owner's too, read and change files, start and stop the agent, approve actions with the owner's connections, and that their use counts toward the owner's own spend limits. It no longer says they change environment variables, set-up or spend limits, which stay with the owner.
   it("says what an editor can do", () => {
     expect(EDITORS_WARNING).toMatch(
       /use and delete every session with this agent, yours included/,
     );
     expect(EDITORS_WARNING).toMatch(
-      /read and change its files and environment variables/,
+      /read and change its files, start and stop it/,
     );
+    expect(EDITORS_WARNING).not.toMatch(/environment variables|set-up/);
     expect(EDITORS_WARNING).toMatch(
       /approve actions it takes with your connections/,
     );

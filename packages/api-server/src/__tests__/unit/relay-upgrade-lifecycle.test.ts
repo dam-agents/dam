@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An admitted relay socket lasts as long as the person's access to the Agent, not as long as one session token. The relay asks again, while the socket lives, whether the owner may still act and whether the one decision still allows the caller the relay's permission on that Agent, and closes the socket on a no. A session token that expires renews nothing in the socket, and a client that cannot renew one inside it keeps its shell. A request that cannot be parsed into a URL closes its socket quietly, without a rejection nothing awaits.
+// TEST_OVERVIEW: An admitted relay socket lasts as long as the person's access to the Agent, not as long as one session token. The relay asks again, while the socket lives, whether the owner may still act and whether the one decision still allows the caller the relay's permission on that Agent, through the same role, and closes the socket on a no. It asks every minute, and at once when who may reach the Agent changes. Only the owner's socket marks sessions seen. A session token that expires renews nothing in the socket, and a client that cannot renew one inside it keeps its shell. A request that cannot be parsed into a URL closes its socket quietly, without a rejection nothing awaits.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
 import { PassThrough } from "node:stream";
@@ -10,9 +10,11 @@ import {
   type RelayActor,
   type RelayAdmissionDeps,
 } from "../../apps/api-server/agent-proxies/upgrade.js";
+import type { AccessChanges } from "../../apps/api-server/agent-proxies/access-changes.js";
 import {
   signedIn,
   verified,
+  noAccessChanges,
   worldEnforcement,
   type AccessWorld,
 } from "../helpers/caller-context.js";
@@ -31,6 +33,7 @@ function realAdmission(
     world?: AccessWorld;
     ownerMayAct?: () => Promise<boolean>;
     expiresAt?: Date;
+    accessChanges?: AccessChanges;
   } = {},
 ): RelayAdmission {
   const deps: RelayAdmissionDeps = {
@@ -42,6 +45,7 @@ function realAdmission(
       },
     }),
     ...worldEnforcement("alice", opts.world),
+    accessChanges: opts.accessChanges ?? noAccessChanges,
     isTermsAccepted: async () => true,
     surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
     ...(opts.ownerMayAct === undefined
@@ -68,6 +72,26 @@ function relayTarget() {
 }
 
 const RECHECK_MS = 60_000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: an access change watch the test drives: `change` reports a change to one Agent, as the bus would, and `watching` counts the sockets that watch it. */
+function watchedChanges() {
+  const watchers = new Map<string, Set<() => void>>();
+  return {
+    watch(agentId: string, onChange: () => void) {
+      const forAgent = watchers.get(agentId) ?? new Set<() => void>();
+      forAgent.add(onChange);
+      watchers.set(agentId, forAgent);
+      return () => {
+        forAgent.delete(onChange);
+      };
+    },
+    close() {},
+    change(agentId: string) {
+      for (const onChange of watchers.get(agentId) ?? []) onChange();
+    },
+    watching: (agentId: string) => watchers.get(agentId)?.size ?? 0,
+  };
+}
 
 async function open(
   admissionOf: RelayAdmission,
@@ -118,7 +142,7 @@ describe("the lifetime of a relay socket", () => {
     expect(socket.destroyed).toBe(true);
   });
 
-  // TEST_SCENARIO: the owner gives the Agent to someone else and stays on its Editor List. An editor may not use the Agent's sessions, so the recheck's decision refuses the caller and the socket closes rather than carrying the owner's calls for an editor.
+  // TEST_SCENARIO: the owner gives the Agent to someone else and stays on its Editor List. The recheck now decides through the editor role, so the socket closes rather than carry on with what it was admitted as the owner, such as marking the new owner's sessions seen; the client opens it again as an editor.
   it("closes a socket admitted as the owner when the caller is only an editor now", async () => {
     vi.useFakeTimers();
     let owner = "alice";
@@ -137,6 +161,67 @@ describe("the lifetime of a relay socket", () => {
     vi.advanceTimersByTime(RECHECK_MS);
     await vi.advanceTimersByTimeAsync(0);
     expect(socket.destroyed).toBe(true);
+  });
+
+  // TEST_SCENARIO: the owner takes an editor off the Editor List while the editor's chat is open. The change re-decides the socket at once, without waiting for the minute's recheck, and the socket closes.
+  it("closes an editor's socket as soon as the owner takes them off", async () => {
+    vi.useFakeTimers();
+    const changes = watchedChanges();
+    const editors = { bot: ["alice@example.com"] };
+    const socket = new PassThrough();
+    await open(
+      realAdmission({
+        world: { ownerOf: () => "owner", editors },
+        accessChanges: changes,
+      }),
+      socket,
+    );
+    expect(socket.destroyed).toBe(false);
+    editors.bot = [];
+    changes.change("bot");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.destroyed).toBe(true);
+  });
+
+  // TEST_SCENARIO: a change to another Agent's Editor List, or one that leaves the editor on the list, keeps the editor's socket open, and closing the socket stops watching.
+  it("keeps a socket open through a change that still allows it", async () => {
+    vi.useFakeTimers();
+    const changes = watchedChanges();
+    const socket = new PassThrough();
+    await open(
+      realAdmission({
+        world: {
+          ownerOf: () => "owner",
+          editors: { bot: ["alice@example.com"] },
+        },
+        accessChanges: changes,
+      }),
+      socket,
+    );
+    changes.change("other");
+    changes.change("bot");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.destroyed).toBe(false);
+    expect(changes.watching("bot")).toBe(1);
+    socket.destroy();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(changes.watching("bot")).toBe(0);
+  });
+
+  // TEST_SCENARIO: read state is the owner's: the owner's socket marks sessions seen, and an editor's does not, so the owner still finds what the editor read unread.
+  it("marks sessions seen only for the owner", async () => {
+    const asOwner = await open(realAdmission(), new PassThrough());
+    const asEditor = await open(
+      realAdmission({
+        world: {
+          ownerOf: () => "owner",
+          editors: { bot: ["alice@example.com"] },
+        },
+      }),
+      new PassThrough(),
+    );
+    expect(asOwner.actors.map((a) => a.marksSeen)).toEqual([true]);
+    expect(asEditor.actors.map((a) => a.marksSeen)).toEqual([false]);
   });
 
   // TEST_SCENARIO: the Agent is deleted while the socket is open. The recheck finds no Agent to decide on and closes the socket.
@@ -197,8 +282,10 @@ describe("the lifetime of a relay socket", () => {
           caller: ALICE,
           surface: "ui",
           mayCall: () => true,
+          marksSeen: true,
           attached: () => {},
           watchKey: () => () => {},
+          watchAccess: () => () => {},
           stillAllowed: async () => {
             reads += 1;
             return true;

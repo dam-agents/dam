@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: A raw file upload from the Files panel or a chat attachment reaches the Agent's runtime as the request body itself, with only its path and overwrite flag in the query. The owner may send one; an Agent Editor gets 403, anyone else 404, and the runtime is not called. A file over the cap is refused before the runtime is called, and the runtime's own answer comes back as it is.
+// TEST_OVERVIEW: A raw file upload from the Files panel or a chat attachment reaches the Agent's runtime as the request body itself, with only its path and overwrite flag in the query. The owner and an Agent Editor may send one; anyone else gets 404, and the runtime is not called. A file over the cap is refused before the runtime is called, and the runtime's own answer comes back as it is.
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -182,8 +182,8 @@ describe("raw file upload proxy", () => {
     expect(rt.received).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Agent Editor finds the Agent but may not use its sessions, which a file upload needs as the tRPC upload does, so they get 403 and the runtime is not called.
-  it("refuses an Agent Editor", async () => {
+  // TEST_SCENARIO: an Agent Editor works in the Agent's sessions, which a file upload needs as the tRPC upload does, so their upload reaches the runtime.
+  it("lets an Agent Editor upload", async () => {
     const rt = await runtime();
     const res = await put(
       proxyApp(rt.port, signedIn("someone", { email: "someone@example.com" }), {
@@ -193,8 +193,8 @@ describe("raw file upload proxy", () => {
       "path=a.txt",
       new Uint8Array(1),
     );
-    expect(res.status).toBe(403);
-    expect(rt.received).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(rt.received).toHaveLength(1);
   });
 
   // TEST_SCENARIO: the runtime's refusal — here a file already at the path — reaches the browser with its status and message, so the Files panel can ask to overwrite.

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the ACP relay names the person signed in on the chat socket as the Sender of every prompt, queue edit and rewrite, and as the answerer of every permission answer, replacing whatever the client claimed. Only the relay knows who is signed in, so the runtime trusts these stamps alone. Other frames reach the runtime as the client sent them. The runtime reads a binary frame as text, so the relay reads it the same way: a binary frame is stamped like a text frame.
+// TEST_OVERVIEW: the ACP relay names the person signed in on the chat socket as the Sender of every prompt, queue edit and rewrite, and as the answerer of every permission answer, replacing whatever the client claimed. Only the relay knows who is signed in, so the runtime trusts these stamps alone. Other frames reach the runtime as the client sent them. The runtime reads a binary frame as text, so the relay reads it the same way: a binary frame is stamped like a text frame. Read state is the owner's: a socket that does not mark seen never passes a mark-seen on, in either kind of frame.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
@@ -48,11 +48,16 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function world(person: Pick<RelayActor, "sub" | "email">) {
+async function world(
+  person: Pick<RelayActor, "sub" | "email">,
+  marksSeen = true,
+) {
   const upstream = createServer();
   const received: Record<string, unknown>[] = [];
+  const opened: string[] = [];
   const upstreamWss = new WebSocketServer({ server: upstream });
-  upstreamWss.on("connection", (ws) => {
+  upstreamWss.on("connection", (ws, req) => {
+    opened.push(req.url ?? "");
     ws.on("message", (data) => {
       received.push(JSON.parse(String(data)) as Record<string, unknown>);
     });
@@ -73,6 +78,7 @@ async function world(person: Pick<RelayActor, "sub" | "email">) {
       ...person,
       surface: "ui",
       mayCall: () => true,
+      marksSeen,
       attached: () => {},
     });
   });
@@ -99,6 +105,7 @@ async function world(person: Pick<RelayActor, "sub" | "email">) {
       await vi.waitFor(() => expect(received).toHaveLength(count));
       return received;
     },
+    opened,
   };
 }
 
@@ -209,5 +216,41 @@ describe("ACP relay: binary frames", () => {
         },
       },
     });
+  });
+
+  // TEST_SCENARIO: read state is the owner's. A socket that does not mark seen opens the runtime's chat with seen off, and its mark-seen in a binary frame gets the relay's own answer and never reaches the runtime, the same as in a text frame.
+  it("answers a mark-seen itself on a socket that does not mark seen", async () => {
+    const relay = await world(signedIn, false);
+    relay.sendBinary({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "platform/markSeen",
+      params: { sessionId: "s1" },
+    });
+    relay.send({
+      jsonrpc: "2.0",
+      method: "session/cancel",
+      params: { sessionId: "s1" },
+    });
+    expect(await relay.replies(1)).toEqual([
+      { jsonrpc: "2.0", id: 9, result: {} },
+    ]);
+    const received = await relay.received(1);
+    expect(received.map((frame) => frame.method)).toEqual(["session/cancel"]);
+    expect(relay.opened).toEqual(["/api/acp?seen=0"]);
+  });
+
+  // TEST_SCENARIO: the owner's socket marks seen: its mark-seen reaches the runtime, and the runtime's chat is opened as usual.
+  it("passes the owner's mark-seen on to the runtime", async () => {
+    const relay = await world(signedIn);
+    const markSeen = {
+      jsonrpc: "2.0",
+      id: 9,
+      method: "platform/markSeen",
+      params: { sessionId: "s1" },
+    };
+    relay.send(markSeen);
+    expect(await relay.received(1)).toEqual([markSeen]);
+    expect(relay.opened).toEqual(["/api/acp"]);
   });
 });

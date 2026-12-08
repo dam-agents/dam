@@ -95,6 +95,7 @@ async function world(
       attached: () => {},
       email: null,
       mayCall: () => true,
+      marksSeen: true,
     });
   });
   const port = await listen(front);

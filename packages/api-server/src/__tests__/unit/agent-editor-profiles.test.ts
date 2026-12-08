@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The profile set an Agent can reference is its owner's, and only the owner reaches it. An Agent Editor holds no permission on a Shared Agent's profiles or model catalog, so reading them through it is refused before any profile set is asked, and a profile write is decided in the editor's own account, never the owner's; a key bound to one Agent proves that Agent, which reads its own profiles but never another Agent's, never the owner's default for new agents, and never the providers it is not connected to.
+// TEST_OVERVIEW: The profile set an Agent can reference is its owner's, and only the owner changes it. An Agent Editor reads a Shared Agent's profiles and model catalog, as the Agent itself does, and a profile write is decided in the editor's own account, never the owner's; a key bound to one Agent proves that Agent, which reads its own profiles but never another Agent's, never the owner's default for new agents, and never the providers it is not connected to.
 import { describe, expect, it, vi } from "vitest";
 import type { Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
@@ -76,22 +76,23 @@ const create = (c: ReturnType<typeof world>["caller"]) =>
   });
 
 describe("an Agent Editor and the profile set", () => {
-  // TEST_SCENARIO: The picker asks for one Shared Agent's profiles. The editor finds the Agent but holds no profile permission on it, so the call is refused and no profile set is read.
-  it("refuses the owner's profiles to an editor of the agent", async () => {
+  // TEST_SCENARIO: The picker asks for one Shared Agent's profiles. The editor reads them through the Agent, as the Agent itself does, and the set asked is the one of that Agent.
+  it("lets an editor read the profiles of the agent", async () => {
     const w = world(BOB);
     await expect(
       w.caller.profiles.list({ agentId: AGENT }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(w.profiles.list).not.toHaveBeenCalled();
+    ).resolves.toMatchObject([{ id: PROFILE.id, name: PROFILE.name }]);
+    expect(w.profiles.list).toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: an editor's model catalog for a Shared Agent is refused like its profiles: the editor holds no permission on the Agent's Connections.
-  it("refuses the agent's model catalog to an editor", async () => {
+  // TEST_SCENARIO: an editor reads a Shared Agent's model catalog, as the Agent itself does: the catalog of that one Agent's Connections, and no other.
+  it("lets an editor read the agent's model catalog", async () => {
     const w = world(BOB);
-    await expect(
-      w.caller.connections.agentCatalog({ agentId: AGENT, unattached: true }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(w.catalogFor).toEqual([]);
+    await w.caller.connections.agentCatalog({
+      agentId: AGENT,
+      unattached: true,
+    });
+    expect(w.catalogFor).toEqual([AGENT]);
   });
 });
 

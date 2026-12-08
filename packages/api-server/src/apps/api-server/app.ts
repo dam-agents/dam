@@ -31,6 +31,7 @@ import {
   relayRoute,
   selfAuthenticated,
 } from "./agent-proxies/upgrade.js";
+import { createAccessChanges } from "./agent-proxies/access-changes.js";
 import type { ApiServerDeps, ApiVariables } from "./deps.js";
 import { getLogger } from "../../core/logger.js";
 import { mountRoutes } from "./routes/index.js";
@@ -154,10 +155,12 @@ export function startApiServerApp(deps: ApiServerDeps) {
     surfaceAttribution: deps.surfaceAttribution,
     composeApiContext,
   });
+  const accessChanges = createAccessChanges({ bus: deps.redisBus });
   const relayAdmission = createRelayAdmission({
     authenticate,
     decide: enforcement.decide,
     permissionsOn: enforcement.permissionsOn,
+    accessChanges,
     isTermsAccepted: deps.isTermsAccepted,
     surfaceAttribution: deps.surfaceAttribution,
     ownerMayAct: async (sub) =>
@@ -242,6 +245,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
     server,
     trpcWs,
     closeRelays() {
+      accessChanges.close();
       acpRelay.close();
       terminalRelay.close();
       sshRelay.close();

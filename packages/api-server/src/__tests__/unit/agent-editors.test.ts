@@ -1,6 +1,11 @@
 // TEST_OVERVIEW: An Agent's owner names Agent Editors by email on its Editor List. An editor finds the Agent through their verified email, listed apart from their own agents and marked with who owns it; anyone else does not find it at all. Only the owner changes the list, the owner's own email cannot go on it, and an editor can take themselves off. Each change tells the people it adds or removes.
 import { afterEach, describe, expect, it } from "vitest";
-import { ALL_PERMISSIONS, type Authenticated } from "api-server-api";
+import {
+  ALL_PERMISSIONS,
+  grants,
+  ROLES,
+  type Authenticated,
+} from "api-server-api";
 import type { Subscription } from "rxjs";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 import type { AgentEditorsRepository } from "../../modules/agents/infrastructure/agent-editors-repository.js";
@@ -26,12 +31,8 @@ const AGENTS = [
 
 const OWNS = ALL_PERMISSIONS.filter((p) => p !== "install:manage");
 
-const EDITS = [
-  "agents:read",
-  "editorship:manage",
-  "schedules:manage",
-  "schedules:read",
-];
+/* UNIT_BOUNDARY_DESCRIPTION: what an editor is told they may do on a Shared Agent: every permission the editor role includes, a read included in a manage it lists. */
+const EDITS = ALL_PERMISSIONS.filter((p) => grants(ROLES.editor, p));
 
 const EMAILS: Record<string, string> = {
   alice: "alice@example.com",

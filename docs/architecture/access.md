@@ -41,13 +41,13 @@ A few permissions are used only by a person signed in, such as making keys, nami
 
 A role is a fixed set of permissions a principal has on a resource, from a relationship the platform stores:
 
-| Role          | Who                                       | On                             | Gives                                                 |
-| ------------- | ----------------------------------------- | ------------------------------ | ----------------------------------------------------- |
-| `owner`       | the account's user                        | the account and all it holds   | every permission but managing the install             |
-| `editor`      | a person on an Agent's Editor List        | that Agent                     | reading it, managing its schedules, leaving the list  |
-| `agent`       | an Agent                                  | itself                         | reading itself, and managing its own work             |
-| `parentAgent` | an Agent                                  | its sub-agents                 | reading them, and managing their schedules            |
-| `admin`       | a Platform Operator, signed in            | the install                    | managing the install                                  |
+| Role          | Who                                | On                           | Gives                                               |
+| ------------- | ---------------------------------- | ---------------------------- | --------------------------------------------------- |
+| `owner`       | the account's user                 | the account and all it holds | every permission but managing the install           |
+| `editor`      | a person on an Agent's Editor List | that Agent                   | working with it as its owner does, leaving the list |
+| `agent`       | an Agent                           | itself                       | reading itself, and managing its own work           |
+| `parentAgent` | an Agent                           | its sub-agents               | reading them, and managing their schedules          |
+| `admin`       | a Platform Operator, signed in     | the install                  | managing the install                                |
 
 Only `owner` reaches down the tree.
 An Agent has a role only on Agents of its own account.

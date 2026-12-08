@@ -298,7 +298,7 @@ describe("what the enforcement point records", () => {
 describe("which permissions a caller holds on one Agent", () => {
   // TEST_SCENARIO: the permissions a socket screens its calls with are the ones the decision allows on that Agent, and none on an Agent that does not exist.
   it("answers by the same decision", async () => {
-    const among: Permission[] = ["sessions:manage", "agents:read"];
+    const among: Permission[] = ["terminal:manage", "agents:read"];
     expect([
       ...(await permissionsOn(
         signedIn("ben", "ben@example.test"),

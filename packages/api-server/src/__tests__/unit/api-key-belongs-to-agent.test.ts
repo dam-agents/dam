@@ -21,6 +21,7 @@ import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-v
 import {
   signedIn,
   verified,
+  noAccessChanges,
   worldEnforcement,
 } from "../helpers/caller-context.js";
 
@@ -109,6 +110,7 @@ describe("a call made with a key that belongs to an Agent", () => {
         ),
       }),
       ...worldEnforcement(OWNER),
+      accessChanges: noAccessChanges,
       isTermsAccepted: async () => true,
       surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
     });

@@ -8,6 +8,7 @@ import {
 import {
   keyCaller,
   verified,
+  noAccessChanges,
   worldEnforcement,
 } from "../helpers/caller-context.js";
 
@@ -29,6 +30,7 @@ function admission() {
           }
         : { ok: false, kind: "unauthorized" },
     ...worldEnforcement("alice"),
+    accessChanges: noAccessChanges,
     isTermsAccepted: async () => true,
     surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
   });

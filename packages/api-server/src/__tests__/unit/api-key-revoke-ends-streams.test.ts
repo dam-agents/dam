@@ -21,6 +21,7 @@ import {
   callerContext,
   keyCaller,
   verified,
+  noAccessChanges,
   worldEnforcement,
 } from "../helpers/caller-context.js";
 
@@ -182,6 +183,7 @@ describe("API key revocation and open streams", () => {
       createRelayAdmission({
         authenticate,
         ...worldEnforcement("owner-1"),
+        accessChanges: noAccessChanges,
         isTermsAccepted: async () => true,
         surfaceAttribution: attribution,
       }),

@@ -43,6 +43,7 @@ async function attach(presence: SessionPresence, autoPong = true) {
       attached: () => {},
       email: null,
       mayCall: () => true,
+      marksSeen: true,
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

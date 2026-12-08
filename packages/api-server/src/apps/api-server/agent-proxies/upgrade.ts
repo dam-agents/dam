@@ -7,6 +7,7 @@ import {
   signedInEmailOf,
   type Authenticated,
   type Permission,
+  type RequestAccess,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { getLogger } from "../../../core/logger.js";
@@ -25,6 +26,7 @@ import {
 import { watchApiKey } from "../admission/api-key-watch.js";
 import { emit, EventType } from "../../../events.js";
 import type { Decide, PermissionsOn } from "../access/enforcement.js";
+import type { AccessChanges } from "./access-changes.js";
 import {
   RUNTIME_PERMISSIONS,
   runtimePermissionOf,
@@ -50,9 +52,11 @@ export type RelayAdmissionResult =
       caller: Authenticated;
       surface: string;
       mayCall: (path: string) => boolean;
+      marksSeen: boolean;
       stillAllowed: () => Promise<boolean>;
       attached: () => void;
       watchKey: (onDead: () => void) => () => void;
+      watchAccess: (onChange: () => void) => () => void;
     }
   | { ok: false; kind: RelayAdmissionDenialKind };
 
@@ -60,6 +64,7 @@ export interface RelayAdmissionDeps {
   authenticate: Authenticate;
   decide: Decide;
   permissionsOn: PermissionsOn;
+  accessChanges: AccessChanges;
   isTermsAccepted: IsAcceptedPort;
   surfaceAttribution: SurfaceAttribution;
   ownerMayAct?: (sub: string) => Promise<boolean>;
@@ -93,8 +98,10 @@ export function upgradeToken(req: IncomingMessage, url: URL): string | null {
  * relay's permission must be allowed there, then the user who answers for
  * the caller must have accepted the current terms. The socket keeps what its
  * caller holds of the runtime's own procedures, so each call it carries is
- * screened. It is decided again every minute while it stays open, what it
- * holds taken afresh, and a decision that fails closes it like a refusal.
+ * screened. It is decided again every minute while it stays open, and at
+ * once when who may reach the Agent changes, what it holds taken afresh. A
+ * decision that fails closes it like a refusal, and so does one through
+ * another role, which the client opens again under that role.
  */
 export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
   return async (req, url, agentId, { kind: relayKind, permission }) => {
@@ -115,17 +122,18 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       agent: { kind: "agent" as const, agentId },
     };
     const call = { path: `relay.${relayKind}`, type: "subscription" as const };
-    const decided = async (): Promise<RelayAdmissionDenialKind | null> => {
+    const decided = async (): Promise<
+      RequestAccess | RelayAdmissionDenialKind
+    > => {
       try {
-        await deps.decide(caller, permission, target, call);
-        return null;
+        return await deps.decide(caller, permission, target, call);
       } catch (err) {
         if (!(err instanceof TRPCError)) throw err;
         return err.code === "NOT_FOUND" ? "not-owner" : "not-permitted";
       }
     };
-    const refused = await decided();
-    if (refused !== null) return { ok: false, kind: refused };
+    const access = await decided();
+    if (typeof access === "string") return { ok: false, kind: access };
 
     const answering = accountableUser(caller.principal);
     if (!(await deps.isTermsAccepted(answering))) {
@@ -161,11 +169,14 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
         const needs = runtimePermissionOf(path);
         return needs !== null && held.has(needs);
       },
+      marksSeen: viewsAsOwner(access),
       stillAllowed: async () => {
         try {
           if (deps.ownerMayAct && !(await deps.ownerMayAct(answering)))
             return false;
-          if ((await decided()) !== null) return false;
+          const now = await decided();
+          if (typeof now === "string") return false;
+          if (viewsAsOwner(now) !== viewsAsOwner(access)) return false;
           held = await deps.permissionsOn(caller, agentId, RUNTIME_PERMISSIONS);
           return true;
         } catch (err) {
@@ -179,19 +190,26 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
         caller.credential.kind === "session"
           ? () => {}
           : watchApiKey(deps.authenticate, token, site, onDead),
+      watchAccess: (onChange) => deps.accessChanges.watch(agentId, onChange),
     };
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether what a socket shows marks the owner's sessions seen. Read state is the owner's, so only a socket that acts through the owner's role, the one role that reaches the whole account, marks it; an editor's or an Agent's view leaves a session unread for the owner. */
+function viewsAsOwner(access: RequestAccess): boolean {
+  return access.agents === "*";
 }
 
 interface UpgradeTarget {
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void;
 }
-/* UNIT_BOUNDARY_DESCRIPTION: who a relay carries a socket for: the principal's id, a person's verified email when one signed in, the client surface, and which of the runtime's own procedures the caller may call. */
+/* UNIT_BOUNDARY_DESCRIPTION: who a relay carries a socket for: the principal's id, a person's verified email when one signed in, the client surface, which of the runtime's own procedures the caller may call, and whether what it shows marks the owner's sessions seen. */
 export interface RelayActor {
   sub: string;
   email: string | null;
   surface: string;
   mayCall: (path: string) => boolean;
+  marksSeen: boolean;
   attached: () => void;
 }
 
@@ -287,13 +305,15 @@ export function relayRoute(
     if (agentAllows && !(await agentAllows(agentId)))
       return deny("not-permitted");
     if (socket.destroyed) return;
-    const standing = setInterval(() => {
+    const decideAgain = () => {
       if (socket.destroyed) return;
       void admitted.stillAllowed().then((allowed) => {
         if (!allowed) socket.destroy();
       });
-    }, STANDING_RECHECK_MS);
+    };
+    const standing = setInterval(decideAgain, STANDING_RECHECK_MS);
     socket.once("close", () => clearInterval(standing));
+    socket.once("close", admitted.watchAccess(decideAgain));
     socket.once(
       "close",
       admitted.watchKey(() => socket.destroy()),
@@ -303,6 +323,7 @@ export function relayRoute(
       email: signedInEmailOf(admitted.caller),
       surface: admitted.surface,
       mayCall: admitted.mayCall,
+      marksSeen: admitted.marksSeen,
       attached: admitted.attached,
     });
   };

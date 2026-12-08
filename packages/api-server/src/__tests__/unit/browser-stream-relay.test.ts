@@ -18,6 +18,7 @@ import {
   keyCaller,
   signedIn,
   verified,
+  noAccessChanges,
   worldEnforcement,
 } from "../helpers/caller-context.js";
 
@@ -136,6 +137,7 @@ function aliceAdmission() {
     ...worldEnforcement("alice", {
       ownerOf: (agentId) => (agentId === owned ? "alice" : "bob"),
     }),
+    accessChanges: noAccessChanges,
     isTermsAccepted: async () => true,
     surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
   });
@@ -204,9 +206,11 @@ describe("browser stream relay", () => {
       caller: signedIn("u"),
       surface: "web",
       mayCall: () => true,
+      marksSeen: true,
       stillAllowed: async () => true,
       attached: () => {},
       watchKey: () => () => {},
+      watchAccess: () => () => {},
     });
     let relayed = false;
     const route = relayRoute(
@@ -268,6 +272,7 @@ describe("browser stream relay", () => {
         attached: () => {},
         email: null,
         mayCall: () => true,
+        marksSeen: true,
       }),
     );
     const port = await listen(server);
@@ -326,6 +331,7 @@ describe("browser stream relay", () => {
         attached: () => {},
         email: null,
         mayCall: () => true,
+        marksSeen: true,
       }),
     );
     const port = await listen(server);
@@ -423,6 +429,7 @@ describe("browser stream relay", () => {
         attached: () => {},
         email: null,
         mayCall: () => true,
+        marksSeen: true,
       }),
     );
     const port = await listen(server);
