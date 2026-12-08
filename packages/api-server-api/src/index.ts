@@ -207,6 +207,7 @@ export type {
 export {
   AGENT_ID_RE,
   agentCreateInputSchema,
+  subAgentCreateInputSchema,
   avatarSchema,
   agentKindSchema,
   agentUpdateInputSchema,

@@ -1,4 +1,4 @@
-import { displayState } from "../domain/agent-view.js";
+import { displayState, type AgentView } from "../domain/agent-view.js";
 import { Command } from "commander";
 import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { AgentService } from "../services/agent-service.js";
@@ -7,6 +7,25 @@ import { resolveActiveHost } from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the table of Agents, by name. A PARENT column is added only when some listed Agent is a sub-agent: it names the parent, or shows its id when the caller does not see the parent, as a sub-agent listing itself does not. */
+export function agentRows(agents: readonly AgentView[]): string[][] {
+  const sorted = [...agents].sort((a, b) => a.name.localeCompare(b.name));
+  const names = new Map(agents.map((a) => [a.id, a.name]));
+  const withParents = agents.some((a) => a.parentId != null);
+  const parentOf = (a: AgentView) =>
+    a.parentId == null ? "-" : (names.get(a.parentId) ?? a.parentId);
+  return [
+    ["NAME", "ID", "TEMPLATE", "STATE", ...(withParents ? ["PARENT"] : [])],
+    ...sorted.map((a) => [
+      a.name,
+      a.id,
+      a.templateId ?? "<custom>",
+      displayState(a),
+      ...(withParents ? [parentOf(a)] : []),
+    ]),
+  ];
+}
 
 export function buildListCommand(deps: {
   compatService: CompatService;
@@ -78,19 +97,8 @@ export function buildListCommand(deps: {
           process.exit(EXIT_SUCCESS);
         }
 
-        const sorted = [...result.value].sort((a, b) =>
-          a.name.localeCompare(b.name),
-        );
         return writeStdoutAndExit(
-          renderTable([
-            ["NAME", "ID", "TEMPLATE", "STATE"],
-            ...sorted.map((a) => [
-              a.name,
-              a.id,
-              a.templateId ?? "<custom>",
-              displayState(a),
-            ]),
-          ]),
+          renderTable(agentRows(result.value)),
           EXIT_SUCCESS,
         );
       },

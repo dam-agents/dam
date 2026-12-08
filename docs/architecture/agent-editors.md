@@ -15,6 +15,7 @@ An editor has the `editor` role on the Agent ([access](access.md)), and works wi
 They chat, start and continue its sessions, and answer the tool calls it asks to approve in the chat.
 They change the files in its home, start, stop, restart and update it, and answer and stop its sub-agents.
 They manage its schedules, skills, artifacts, chat forms and Environments, read the rest of it, and may take themselves off the Editor List.
+They make, rename and delete its [sub-agents](sub-agents.md), and are editors of each.
 
 What changes what the Agent holds, or who can reach it, stays with the owner.
 That covers its name and deletion, its connections and credential injection, its network rules and network approvals, and its Channel Bindings.

@@ -2,6 +2,8 @@
   "agents:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],

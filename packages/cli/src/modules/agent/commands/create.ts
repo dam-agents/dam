@@ -32,6 +32,10 @@ import {
 } from "./create-helpers.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
+import {
+  flagsRefusedWithParent,
+  runCreateSubAgent,
+} from "./create-sub-agent.js";
 import { KIT_REF_HELP } from "../../kit/commands/show.js";
 import {
   addAvatarOptions,
@@ -48,6 +52,7 @@ const DEFAULT_TIMEOUT_SECONDS = 120;
 
 interface CreateOpts extends AvatarOpts {
   server?: string;
+  parent?: string;
   kit?: string;
   commit?: string;
   connection: string[];
@@ -73,7 +78,7 @@ export function buildCreateCommand(
   const collect = (val: string, prev: string[]) => [...prev, val];
   const cmd = new Command("create")
     .description(
-      "Create a new Agent on the active host, from a template or from a starter kit",
+      "Create a new Agent on the active host, from a template or from a starter kit, or a sub-agent of an Agent",
     )
     .argument(
       "<name>",
@@ -82,6 +87,10 @@ export function buildCreateCommand(
     .option(
       "--server <url>",
       "override the configured server URL for this call",
+    )
+    .option(
+      "--parent <ref>",
+      "make a sub-agent of this Agent, by name or 'agent-…' ID: it runs on its parent's template and starts with one model provider its parent holds; goes with --description, the avatar flags, --harness, --model, --wait, --timeout and --json only",
     )
     .option(
       "--template <id>",
@@ -162,6 +171,7 @@ export function buildCreateCommand(
         '  dam agent create my-agent --template default --provider conn-123 --description "Coding helper"',
         "  dam agent create my-agent --avatar spark",
         "  dam agent create researcher --kit spotlights --connection github --json",
+        '  dam agent create tester --parent builder --description "Runs the tests" --wait',
         "",
       ].join("\n"),
     )
@@ -195,6 +205,17 @@ async function runCreate(
       process.stderr.write("error: agent name cannot be empty\n");
     }
     process.exit(EXIT_INVALID_INPUT);
+  }
+
+  if (opts.parent !== undefined) {
+    const refused = flagsRefusedWithParent(opts);
+    if (refused.length > 0) {
+      process.stderr.write(
+        `error: ${refused.join(", ")} cannot go with --parent: a sub-agent runs on its parent's template and starts with a model provider its parent holds, and nothing else
+`,
+      );
+      process.exit(EXIT_INVALID_INPUT);
+    }
   }
 
   const template = opts.template;
@@ -268,6 +289,14 @@ async function runCreate(
   }
 
   const host = await resolveActiveHost(deps, opts.server);
+
+  if (opts.parent !== undefined)
+    return runCreateSubAgent(
+      name,
+      { ...opts, parent: opts.parent },
+      { host, timeoutSeconds },
+      deps,
+    );
 
   if (opts.kit !== undefined)
     return runCreateFromKit(

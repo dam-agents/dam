@@ -21,6 +21,7 @@ export interface AgentsDriver {
   makeFromGeneralist(person: Person, alias: string): Promise<void>;
   remove(person: Person, name: string): Promise<void>;
   make(person: Person, name: string): Promise<void>;
+  makeSubAgent(person: Person, name: string, parent: string): Promise<void>;
   expectProvider(
     person: Person,
     agentName: string,

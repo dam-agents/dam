@@ -15,6 +15,7 @@ import {
   connectionsParentOf,
   launchParentOf,
   composeAgentResources,
+  composeSubAgentsOf,
   composeAgentsModule,
   connectionGrantProvisioner,
   inheritanceOf,
@@ -229,6 +230,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const artifactOwners = createArtifactOwnerLookup(db);
   const enforcement = createEnforcement({
     agentResource,
+    subAgentsOf: composeSubAgentsOf(db),
     resourcesOf: createResourceResolver({
       agent: agentResource,
       schedule: (id) => schedulesBoot.repo.getById(id),

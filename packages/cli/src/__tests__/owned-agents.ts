@@ -12,7 +12,7 @@ const OWNER: AgentWithAccess["access"] = {
 };
 
 function owned(agent: Agent): AgentWithAccess {
-  return { agent, access: OWNER };
+  return { agent, access: OWNER, parentId: null };
 }
 
 export function ownedAgents(

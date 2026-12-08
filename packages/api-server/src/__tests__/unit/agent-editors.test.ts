@@ -11,6 +11,7 @@ import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappe
 import type { AgentEditorsRepository } from "../../modules/agents/infrastructure/agent-editors-repository.js";
 import { events$, EventType, type DomainEvent } from "../../events.js";
 import {
+  memoryParents,
   stubAgentsService,
   unused,
   type AgentsDeps,
@@ -31,8 +32,11 @@ const AGENTS = [
 
 const OWNS = ALL_PERMISSIONS.filter((p) => p !== "install:manage");
 
-/* UNIT_BOUNDARY_DESCRIPTION: what an editor is told they may do on a Shared Agent: every permission the editor role includes, a read included in a manage it lists. */
-const EDITS = ALL_PERMISSIONS.filter((p) => grants(ROLES.editor, p));
+/* UNIT_BOUNDARY_DESCRIPTION: what an editor is told they may do on a sub-agent of a Shared Agent: every permission the editor role includes, a read included in a manage it lists. */
+const EDITS_BELOW = ALL_PERMISSIONS.filter((p) => grants(ROLES.editor, p));
+
+/* UNIT_BOUNDARY_DESCRIPTION: what an editor is told they may do on a Shared Agent itself: the same, without renaming and deleting it. Those are decided on what holds the Agent, its account, where only the owner has a role. */
+const EDITS = EDITS_BELOW.filter((p) => p !== "agents:manage");
 
 const EMAILS: Record<string, string> = {
   alice: "alice@example.com",
@@ -71,13 +75,18 @@ function inMemoryEditors(
   };
 }
 
-function serviceFor(caller: Authenticated, editors: AgentEditorsRepository) {
+function serviceFor(
+  caller: Authenticated,
+  editors: AgentEditorsRepository,
+  parents: Record<string, string> = {},
+) {
   const sub = caller.principal.id;
   return stubAgentsService(undefined, {
     owner: sub,
     actor: sub,
     viewer: caller,
     editors,
+    parents: memoryParents(parents),
     resolveUserEmail: async (sub) => EMAILS[sub] ?? null,
     repo: unused<AgentsDeps["repo"]>({
       list: async (owner) => AGENTS.filter((a) => a.owner === owner),
@@ -151,6 +160,59 @@ describe("listing agents with their access", () => {
         { role: "owner", editors: ["bob@example.com"], permissions: OWNS },
       ],
       ["alice-other", { role: "owner", editors: [], permissions: OWNS }],
+    ]);
+  });
+
+  // TEST_SCENARIO: alice-other is a sub-agent of alice-bot, which Bob edits. Bob finds both: the Shared Agent without the right to rename or delete it, and its sub-agent, marked with its parent, with that right, since an editor of an Agent manages its sub-agents. Carol, who edits neither, finds none.
+  it("adds the sub-agents of a shared agent, which its editor may rename and delete", async () => {
+    const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
+    const parents = { "alice-other": "alice-bot" };
+
+    const all = await serviceFor(BOB, editors, parents).listWithAccess("all");
+    expect(all.map((l) => [l.agent.id, l.parentId, l.access])).toEqual([
+      ["bob-bot", null, { role: "owner", editors: [], permissions: OWNS }],
+      [
+        "alice-bot",
+        null,
+        {
+          role: "editor",
+          ownerEmail: "alice@example.com",
+          editors: ["bob@example.com"],
+          permissions: EDITS,
+        },
+      ],
+      [
+        "alice-other",
+        "alice-bot",
+        {
+          role: "editor",
+          ownerEmail: "alice@example.com",
+          editors: [],
+          permissions: EDITS_BELOW,
+        },
+      ],
+    ]);
+    expect(EDITS_BELOW).toContain("agents:manage");
+    expect(EDITS).not.toContain("agents:manage");
+
+    const carols = await serviceFor(CAROL, editors, parents).listWithAccess(
+      "all",
+    );
+    expect(carols).toEqual([]);
+  });
+
+  // TEST_SCENARIO: The owner sees which of their agents is a sub-agent of which, and may do everything on each.
+  it("marks the owner's sub-agents with their parent", async () => {
+    const all = await serviceFor(ALICE, inMemoryEditors({}), {
+      "alice-other": "alice-bot",
+    }).listWithAccess("all");
+    expect(all.map((l) => [l.agent.id, l.parentId, l.access])).toEqual([
+      ["alice-bot", null, { role: "owner", editors: [], permissions: OWNS }],
+      [
+        "alice-other",
+        "alice-bot",
+        { role: "owner", editors: [], permissions: OWNS },
+      ],
     ]);
   });
 

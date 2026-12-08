@@ -569,6 +569,8 @@ spec:
               value: {{ include "platform.url.environments" . | quote }}
             - name: ENVIRONMENTS_MAX_PER_AGENT
               value: {{ .Values.environments.maxPerAgent | quote }}
+            - name: SUB_AGENTS_MAX_PER_AGENT
+              value: {{ .Values.apiServer.subAgents.maxPerAgent | quote }}
             - name: ENVIRONMENT_EXPIRY_MAX_DAYS
               value: {{ .Values.environments.expiryMaxDays | quote }}
             - name: ENVIRONMENT_IDLE_TIMEOUT

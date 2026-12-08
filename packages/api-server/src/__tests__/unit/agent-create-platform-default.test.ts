@@ -34,6 +34,7 @@ function service(
         opts.platform === undefined ? PLATFORM : opts.platform,
       accounts: async () => [],
       providerHarnesses: async () => new Map(),
+      heldBy: async () => ({ connectionIds: [], providers: [] }),
     },
   });
   const firstSpec = () =>

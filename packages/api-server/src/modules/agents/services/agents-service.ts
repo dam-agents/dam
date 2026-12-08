@@ -4,6 +4,7 @@ import {
   RETIRED_TEMPLATE_HARNESS,
 } from "../../templates/index.js";
 import {
+  harnessFamilySchema,
   isProtectedAgentEnvName,
   type Agent,
   type AgentDefaultProvider,
@@ -51,8 +52,18 @@ import type { AgentsRepository } from "../infrastructure/agents-repository.js";
 import type { AgentEnvRepository } from "../infrastructure/agent-env-repository.js";
 import type { AgentServiceStatusClient } from "../infrastructure/agent-service-status-client.js";
 import type { AgentEditorsRepository } from "../infrastructure/agent-editors-repository.js";
+import type { AgentParentsRepository } from "../infrastructure/agent-parents-repository.js";
 import { namesOwner } from "../domain/agent-access.js";
-import { agentResource } from "../domain/agent-resource.js";
+import {
+  agentResource,
+  holderOf,
+  type ParentFacts,
+} from "../domain/agent-resource.js";
+import { parentFactsReader } from "./parent-facts.js";
+import {
+  providerForSubAgent,
+  type HeldProvider,
+} from "../domain/sub-agent-provider.js";
 import { minutesToDuration } from "../../../duration.js";
 import { getLogger } from "../../../core/logger.js";
 import {
@@ -836,6 +847,11 @@ export function createAgentsService(deps: {
     providerHarnesses(
       connectionIds: readonly string[],
     ): Promise<Map<string, string[]>>;
+    /* UNIT_BOUNDARY_DESCRIPTION: what an Agent holds: every Connection granted to it, and the model providers among them. A new sub-agent starts with one of these providers and nothing its parent does not hold. */
+    heldBy(agentId: string): Promise<{
+      connectionIds: string[];
+      providers: HeldProvider[];
+    }>;
   };
   /* UNIT_BOUNDARY_DESCRIPTION: the chat default a create sets before the new Agent's first hello: the model it picks on a provider for a harness (null while that provider has not listed one), the check of a pair the create names against the Connections it grants, and the save. */
   startPair?: {
@@ -927,6 +943,9 @@ export function createAgentsService(deps: {
     slackChannelIds: string[],
   ) => Promise<Map<string, SlackLoopGuardDrops>>;
   editors: AgentEditorsRepository;
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of every sub-agent, and the most sub-agents one Agent may hold on this install. */
+  parents: AgentParentsRepository;
+  subAgentsMax: number;
   /* UNIT_BOUNDARY_DESCRIPTION: who the access of each Agent is shown for: the request's caller, or null for the platform's own work, which shows nobody's. */
   viewer: Authenticated | null;
   resolveUserEmail: (sub: string) => Promise<string | null>;
@@ -1540,17 +1559,21 @@ export function createAgentsService(deps: {
     });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: what the viewer is shown of their access to one Agent: the role they hold on it and every permission the one access decision allows them there. Only a viewer allowed to read the Agent is shown it; an editor also reads who owns it and who else edits it, and an Agent reading itself reads no one's email, since whoever makes it act can use its key. */
+  /* UNIT_BOUNDARY_DESCRIPTION: what the viewer is shown of their access to one Agent: the role they hold on it and every permission the one access decision allows them for a call that names it. Only a viewer allowed to read the Agent is shown it; an editor also reads who owns it and who else edits it, and an Agent reading itself reads no one's email, since whoever makes it act can use its key. */
   async function accessOf(
     infra: { id: string; owner?: string | undefined },
     editors: string[],
+    parent: ParentFacts | null,
   ): Promise<AgentAccess | null> {
-    const resource = agentResource(infra, editors);
+    const resource = agentResource(infra, editors, parent);
     if (deps.viewer === null || resource === null) return null;
     const viewer = deps.viewer;
     if (!authorize(viewer, "agents:read", resource).allowed) return null;
+    /* UNIT_BOUNDARY_DESCRIPTION: `agents:manage` about an Agent is decided on what holds it, so that is where the viewer's answer for it is read; every other permission is read on the Agent. The list then says what the server answers for a call that names this Agent. */
+    const holder = holderOf(resource, parent);
     const permissions = ALL_PERMISSIONS.filter(
-      (p) => authorize(viewer, p, resource).allowed,
+      (p) =>
+        authorize(viewer, p, p === "agents:manage" ? holder : resource).allowed,
     );
     const roles = rolesOn(viewer.principal, resource);
     if (roles.includes("owner")) return { role: "owner", editors, permissions };
@@ -1569,19 +1592,40 @@ export function createAgentsService(deps: {
     };
   }
 
+  const parentFactsOf = parentFactsReader(deps);
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent a viewer is shown for an Agent: the one that counts for the access decision, in the Agent's own account, else none. */
+  function shownParent(
+    infra: { id: string; owner?: string | undefined },
+    parent: ParentFacts | null,
+  ): string | null {
+    return agentResource(infra, [], parent)?.parent ?? null;
+  }
+
   async function withAccess(
     infra: InfraAgent,
     editors: string[],
   ): Promise<AgentWithAccess | null> {
-    const access = await accessOf(infra, editors);
-    return access === null ? null : { agent: await project(infra), access };
+    const parent = await parentFactsOf(infra.id);
+    const access = await accessOf(infra, editors, parent);
+    return access === null
+      ? null
+      : {
+          agent: await project(infra),
+          access,
+          parentId: shownParent(infra, parent),
+        };
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agents of other accounts whose Editor List holds the viewer's verified email, each shown only when the access decision lets the viewer read it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents of other accounts whose Editor List holds the viewer's verified email, and their sub-agents, each shown only when the access decision lets the viewer read it. */
   async function listShared(): Promise<AgentWithAccess[]> {
     if (editorEmail === null) return [];
+    const edited = await deps.editors.agentIdsFor(editorEmail);
+    const below = (
+      await Promise.all(edited.map(deps.parents.subAgentsOf))
+    ).flat();
     const shared = await Promise.all(
-      (await deps.editors.agentIdsFor(editorEmail)).map(async (id) => {
+      [...new Set([...edited, ...below])].map(async (id) => {
         const infra = await deps.repo.get(id);
         if (!infra || infra.owner === deps.owner) return [];
         const listed = await withAccess(infra, await deps.editors.list(id));
@@ -1591,20 +1635,50 @@ export function createAgentsService(deps: {
     return shared.flat();
   }
 
-  return {
+  /* UNIT_BOUNDARY_DESCRIPTION: deleting an Agent deletes its sub-agents first, each through this same delete, so everything of theirs goes too. Only a sub-agent in the parent's own account is deleted: a row that names a parent in another account deletes nothing. A sub-agent that fails to go keeps its parent, so the delete can be asked again. */
+  async function deleteSubAgentsOf(id: string): Promise<void> {
+    const subAgents = await deps.parents.subAgentsOf(id);
+    if (subAgents.length === 0) return;
+    const parent = await deps.repo.get(id, deps.owner);
+    if (!parent?.owner) return;
+    for (const subAgentId of subAgents)
+      if (await deps.repo.get(subAgentId, parent.owner))
+        await service.delete(subAgentId);
+  }
+
+  const service: AgentsService = {
     list: listOwned,
 
     async listWithAccess(scope) {
       const owned = await listOwned();
-      const editors = await deps.editors.listMany(owned.map((a) => a.id));
+      const ids = owned.map((a) => a.id);
+      const [editors, parents] = await Promise.all([
+        deps.editors.listMany(ids),
+        deps.parents.parentsOf(ids),
+      ]);
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent and its parent are in one account, so the parent of a listed Agent is in this same list, or it does not count. */
+      const listed = new Set(ids);
       const mine = (
         await Promise.all(
           owned.map(async (agent) => {
+            const infra = { id: agent.id, owner: deps.owner };
+            const parentId = parents.get(agent.id);
+            const parent =
+              parentId !== undefined && listed.has(parentId)
+                ? {
+                    id: parentId,
+                    owner: deps.owner,
+                    editors: editors.get(parentId) ?? [],
+                  }
+                : null;
             const access = await accessOf(
-              { id: agent.id, owner: deps.owner },
+              infra,
               editors.get(agent.id) ?? [],
+              parent,
             );
-            return access === null ? [] : [{ agent, access }];
+            return access === null
+              ? []
+              : [{ agent, access, parentId: shownParent(infra, parent) }];
           }),
         )
       ).flat();
@@ -1621,7 +1695,7 @@ export function createAgentsService(deps: {
     },
 
     async accessToNewAgent(id) {
-      const access = await accessOf({ id, owner: deps.owner }, []);
+      const access = await accessOf({ id, owner: deps.owner }, [], null);
       if (access === null)
         throw new Error(`the maker of agent ${id} may not read it`);
       return access;
@@ -1835,8 +1909,19 @@ export function createAgentsService(deps: {
       if (input.linkFrom !== undefined) spec.linkFrom = input.linkFrom;
       if (input.requireConnectionAddress !== false)
         spec.requireConnectionAddress = true;
-      /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. */
-      const launcher = input.inheritance?.parentAgentId;
+      /* UNIT_BOUNDARY_DESCRIPTION: sub-agents are one level deep, so nothing a sub-agent launches gets a machine: the older sub-agent and Environment tools are refused here, the one place every launch passes, as the table of parents refuses a second level of its own. */
+      const launchedBy = input.inheritance?.parentAgentId ?? input.linkFrom;
+      if (
+        launchedBy !== undefined &&
+        (await deps.parents.parentOf(launchedBy)) !== null
+      )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A sub-agent has no sub-agents and makes no Environment: sub-agents are one level deep.",
+        });
+      /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. The parent of a sub-agent counts as its launcher for this and for the scopes of its grants below, so what the owner restricted on the parent holds on the sub-agent. */
+      const launcher = input.inheritance?.parentAgentId ?? input.parentAgentId;
       if (
         launcher !== undefined &&
         (await deps.repo.get(launcher))?.spec.webSearchControl === true
@@ -1913,7 +1998,7 @@ export function createAgentsService(deps: {
           for (const [id, scope] of inherited) scopes.set(id, scope);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections holds it only when its parent does, and an Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections, and a sub-agent, hold it only when the parent does: a sub-agent's create names it then, and gets none by default. An Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()
@@ -1926,7 +2011,10 @@ export function createAgentsService(deps: {
       ) {
         if (grantSel.connectionIds.includes(platform)) {
           scopes.set(platform, { kind: "platform", reach: "own" });
-        } else if (input.inheritance?.connectionsFrom !== "parent") {
+        } else if (
+          input.inheritance?.connectionsFrom !== "parent" &&
+          input.parentAgentId === undefined
+        ) {
           grantSel.connectionIds.push(platform);
           scopes.set(platform, { kind: "platform", reach: "own" });
           platformDefaulted = true;
@@ -2186,6 +2274,113 @@ export function createAgentsService(deps: {
       return agent;
     },
 
+    async createSubAgent(input) {
+      const owner = deps.owner;
+      const provisioner = deps.grantProvisioner;
+      if (owner === undefined || provisioner === undefined)
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "making a sub-agent requires an owner and its connections",
+        });
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent is read as an Agent of this request's account and no other, so a sub-agent and its parent are always in one account. */
+      const parent = await deps.repo.get(input.parentId, owner);
+      if (!parent) return err({ type: "ParentNotFound" });
+      if (parent.spec.environmentOf !== undefined)
+        return err({ type: "ParentHoldsNone", why: "environment" });
+      /* UNIT_BOUNDARY_DESCRIPTION: one level: a sub-agent, and a child the older tools launched, holds none. The table refuses a second level by itself; this check only answers sooner and in plain words. */
+      if (
+        parent.spec.linkFrom !== undefined ||
+        (await deps.parents.parentOf(parent.id)) !== null
+      )
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      await assertNameFree(input.name, owner);
+
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent runs on its parent's template, and on the harness its maker names, else its parent's. */
+      const harness =
+        input.harness ??
+        harnessFamilySchema.safeParse(parent.spec.harness).data;
+      /* UNIT_BOUNDARY_DESCRIPTION: its one model provider is one its parent holds. A parent that holds none makes sub-agents that hold none; a harness or a model that none of the parent's providers runs is refused, never met from the owner's other providers. */
+      const held = await provisioner.heldBy(parent.id);
+      const provider = providerForSubAgent(
+        held.providers,
+        harness,
+        input.model,
+      );
+      if (provider === null && held.providers.length > 0)
+        return err({ type: "NoProvider", harness });
+      const platform = await provisioner.platformConnection();
+
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent is recorded before the sub-agent exists, with the limit counted in the same write, so no sub-agent is ever an Agent without its parent, not for a moment. */
+      const id = generateK8sName("agent");
+      const recorded = await deps.parents.record(
+        id,
+        parent.id,
+        deps.subAgentsMax,
+      );
+      if (recorded === "nested")
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      if (recorded === "tooMany")
+        return err({ type: "TooMany", limit: deps.subAgentsMax });
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent may have been deleted since it was read, and its rows forgotten before this one was written. A row that names a parent that is gone is forgotten again, and nothing is made. */
+      if (!(await deps.repo.get(parent.id, owner))) {
+        await deps.parents.forget(id);
+        return err({ type: "ParentNotFound" });
+      }
+
+      /* UNIT_BOUNDARY_DESCRIPTION: everything a new sub-agent starts with is written here and nowhere else: what its maker chose (name, description, avatar, harness, model), its parent's template, one provider and the platform's Connection, each only because its parent holds it, no default provider of the owner's, and no network rule. Nothing of the owner's create input reaches this. */
+      let agent: Agent;
+      try {
+        agent = await service.create({
+          id,
+          name: input.name,
+          ...(input.description !== undefined && {
+            description: input.description,
+          }),
+          ...(input.avatar !== undefined && { avatar: input.avatar }),
+          ...(parent.templateId !== undefined && {
+            templateId: parent.templateId,
+          }),
+          ...(harness !== undefined && { harness }),
+          ...(input.model !== undefined && { model: input.model }),
+          ...(provider !== null && { providerConnectionId: provider }),
+          connectionIds: [
+            ...(provider !== null ? [provider] : []),
+            ...(platform !== null && held.connectionIds.includes(platform)
+              ? [platform]
+              : []),
+          ],
+          noDefaultProvider: true,
+          egressPreset: "none",
+          parentAgentId: parent.id,
+        });
+      } catch (e) {
+        /* UNIT_BOUNDARY_DESCRIPTION: a create that left no Agent leaves no parent record either. One that failed after the Agent was written keeps its record: the Agent stays a sub-agent its parent or its owner deletes, never an Agent of the account. */
+        const left = await deps.repo.getLive(id, owner).catch(() => undefined);
+        if (left === null) await deps.parents.forget(id);
+        throw e;
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: the record must still name the parent, and the parent must still be there, now that the Agent exists. A parent deleted from here on deletes this sub-agent with it. If either went meanwhile, the new Agent would be an Agent of the account that an Agent made, so it is deleted and the create fails. */
+      if (
+        (await deps.parents.parentOf(id)) !== parent.id ||
+        !(await deps.repo.get(parent.id, owner))
+      ) {
+        await service.delete(id);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "the sub-agent lost its parent while it was made",
+        });
+      }
+      securityLog("info", "agent.sub_agent.create", {
+        category: "resource",
+        actor: deps.actor ?? null,
+        actorKind: deps.actorKind ?? "user",
+        agentId: id,
+        result: "success",
+        detail: { parentAgentId: parent.id },
+      });
+      return ok(agent);
+    },
+
     async update(input: AgentUpdateInput) {
       let renamed = false;
       let keptAvatar: string | undefined;
@@ -2288,6 +2483,7 @@ export function createAgentsService(deps: {
     },
 
     async delete(id) {
+      await deleteSubAgentsOf(id);
       const deleted = await deps.repo.delete(id, deps.owner);
       if (!deleted) return;
       for (const hook of deps.cleanupHooks) {
@@ -2727,4 +2923,5 @@ export function createAgentsService(deps: {
       })(agentId, flowId, modes);
     },
   };
+  return service;
 }

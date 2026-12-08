@@ -63,7 +63,7 @@ An owner's Agent names are unique, so a name matches one Agent or none.
 
 The commands cover what the web UI does, in groups that each belong to a subsystem's page:
 
-- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
+- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar, their [sub-agents](sub-agents.md) ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
 - [Starter kits](starter-kits.md): apply a kit and take or skip its updates.
 - Sessions, telemetry and [metrics](metrics.md): an Agent's Sessions, their turns and their spend.
 - Files: upload folders into an Agent's workspace, and get, put and list single files.
@@ -124,8 +124,7 @@ A task the CLI cannot do is a gap in its parity with the web UI, closed in the C
 ## Trust boundary
 
 The CLI runs on the user's machine.
-It keeps its state only in its own config and state directories, and calls only the configured server.
-The version and update commands also ask the npm registry for the latest CLI.
+It keeps its state only in its own config and state directories, and calls only the configured server and npm.
 There is no telemetry: the CLI sends nothing about the user anywhere else.
 
 ## Guarantees

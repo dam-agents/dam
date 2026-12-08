@@ -5,15 +5,9 @@ import { mockTemplateId } from "../config.js";
 import { test } from "../fixtures.js";
 import type { Persona } from "../people.js";
 import { nightly } from "../schedules.js";
-import type { World } from "../world.js";
+import { exited, idOf, onThePlatform } from "../scripted.js";
 
 const { Given, When, Then } = createBdd(test);
-
-const exited = "dam exited";
-
-/** UNIT_BOUNDARY_DESCRIPTION: a command the mock runs in its machine on every turn with the platform's CLI, as a harness's shell tool does, so the call leaves through the agent's gateway with the agent's own key. Its answer ends with the status the CLI exited with: 0 when the platform did what was asked, anything else when it refused, 5 when the refusal reads as not found. */
-const onThePlatform = (command: string) =>
-  `dam ${command} 2>&1; echo "${exited} $?"`;
 
 Given(
   "{word} has a running agent called {string} that answers with the agents it sees on the platform",
@@ -22,10 +16,6 @@ Given(
       shell: onThePlatform("agent list --json"),
     }),
 );
-
-/** UNIT_BOUNDARY_DESCRIPTION: the id of the agent a scripted command names: the scripted agent's own when it names itself, else that of an agent an earlier step made. */
-const idOf = (world: World, named: string, scripted: string, self: string) =>
-  named === scripted ? self : world.agent(named).id;
 
 Given(
   "{word} has a running agent called {string} that deletes {string} on the platform when it answers",
@@ -79,6 +69,12 @@ Given(
       agent,
       "schedules:manage",
     ),
+);
+
+Given(
+  "{word} has taken the platform's connection from {string}",
+  async ({ given, person }, persona: Persona, agent: string) =>
+    given.connections.takePlatform(await person(persona), agent),
 );
 
 When(

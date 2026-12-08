@@ -212,13 +212,14 @@ describe("agentsInstallSettings — what every agents module is built with", () 
     }
   });
 
-  // TEST_SCENARIO: the chart sets the disk default on the api-server. Every composition root takes the agents module's install facts from this one reading, so an Agent is stamped with the install's disk default rather than none.
-  it("carries the chart's disk default", () => {
+  // TEST_SCENARIO: the chart sets the disk default on the api-server. Every composition root takes the agents module's install facts from this one reading, so an Agent is stamped with the install's disk default rather than none, and holds at most ten sub-agents unless the operator says otherwise.
+  it("carries the chart's disk default and the limit of sub-agents", () => {
     process.env.AGENT_DEFAULT_STORAGE_SIZE = "20Gi";
     expect(agentsInstallSettings(loadConfig())).toEqual({
       defaultHarness: "claude-code",
       telemetry: false,
       agentDefaultStorageSize: "20Gi",
+      subAgentsMax: 10,
     });
   });
 

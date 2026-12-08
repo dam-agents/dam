@@ -1626,6 +1626,12 @@ apiServer:
     # -- Most one-time schedules an agent may create in a sliding hour.
     agentMaxPerHour: 30
 
+  # -- Sub-agents: agents an agent makes to hand work to, one level deep.
+  subAgents:
+    # -- Most sub-agents one agent may hold at once. One more is refused
+    # until one is deleted. The agent's owner is bound by it too.
+    maxPerAgent: 10
+
   # -- Prices of the model calls that the gateway meters, and the default
   # Spend Ceiling.
   spend:

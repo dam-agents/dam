@@ -1,18 +1,39 @@
-import { accountOfUser, type AgentResource } from "api-server-api";
+import {
+  accountOfUser,
+  type AgentResource,
+  type Resource,
+} from "api-server-api";
+
+/* UNIT_BOUNDARY_DESCRIPTION: what the stored parent relationship names as an Agent's parent, as read for one decision: its id, the user its account belongs to, and its Editor List. */
+export interface ParentFacts {
+  id: string;
+  owner?: string | undefined;
+  editors: readonly string[];
+}
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: An Agent as the access decision reads it: the
  * account it is in, the user that account belongs to, its parent and its
- * Editor List. No stored relationship makes an Agent a sub-agent yet, so
- * every Agent's parent is none: the launch records of the older sub-agent
- * tools give no Agent a role on another. An Agent with no owner on record
- * is no resource at all, and is read as not found.
+ * editors. This is the one place a stored parent becomes the `parent` the
+ * decision gives `parentAgent` on, so it is also where the parent is
+ * checked: it counts only when it exists and is in the same account as the
+ * Agent. A row that names an Agent of another account, or one that is gone,
+ * makes nobody a parent. An editor of the parent is an editor of its
+ * sub-agents, so a sub-agent's editors are its own and its parent's. An
+ * Agent with no owner on record is no resource at all, and is read as not
+ * found. The launch records of the older sub-agent tools are not read here
+ * and give no Agent a role on another.
  */
 export function agentResource(
   agent: { id: string; owner?: string | undefined },
   editors: readonly string[],
+  parent: ParentFacts | null,
 ): AgentResource | null {
   if (!agent.owner) return null;
+  const counts =
+    parent !== null && parent.owner === agent.owner && parent.id !== agent.id
+      ? parent
+      : null;
   return {
     kind: "agent",
     id: agent.id,
@@ -21,7 +42,30 @@ export function agentResource(
       id: accountOfUser(agent.owner),
       owner: agent.owner,
     },
+    parent: counts?.id ?? null,
+    editors:
+      counts === null ? editors : [...new Set([...editors, ...counts.editors])],
+  };
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What holds an Agent, as the access decision
+ * reads it: its parent, when it has one that counts, else its account.
+ * Renaming and deleting an Agent are decided there, never on the Agent, so a
+ * viewer is shown those controls by this answer. A parent holds no parent of
+ * its own, since sub-agents are one level deep.
+ */
+export function holderOf(
+  agent: AgentResource,
+  parent: ParentFacts | null,
+): Resource {
+  if (agent.parent === null || parent?.id !== agent.parent)
+    return agent.account;
+  return {
+    kind: "agent",
+    id: parent.id,
+    account: agent.account,
     parent: null,
-    editors,
+    editors: parent.editors,
   };
 }

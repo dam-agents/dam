@@ -70,6 +70,8 @@ export function agentKeyCaller(
 export interface AccessWorld {
   ownerOf?: (agentId: string) => string | null;
   editors?: Record<string, readonly string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of each sub-agent, by the sub-agent's id. */
+  parents?: Record<string, string>;
   records?: Partial<Omit<RecordOwners, "agent">>;
 }
 
@@ -87,14 +89,29 @@ export function worldEnforcement(
   const agent = async (agentId: string) => {
     const owner = world.ownerOf ? world.ownerOf(agentId) : answering;
     if (owner === null) return null;
+    const parentId = world.parents?.[agentId];
     return agentResource(
       { id: agentId, owner },
       world.editors?.[agentId] ?? [],
+      parentId === undefined
+        ? null
+        : {
+            id: parentId,
+            owner:
+              (world.ownerOf ? world.ownerOf(parentId) : answering) ??
+              undefined,
+            editors: world.editors?.[parentId] ?? [],
+          },
     );
   };
+  const subAgentsOf = async (agentId: string) =>
+    Object.entries(world.parents ?? {})
+      .filter(([, parent]) => parent === agentId)
+      .map(([child]) => child);
   const none = async () => null;
   return createEnforcement({
     agentResource: agent,
+    subAgentsOf,
     resourcesOf: createResourceResolver({
       agent,
       schedule: world.records?.schedule ?? none,

@@ -26,15 +26,33 @@ const RECORD = fileURLToPath(
 );
 
 describe("the access every procedure declares", () => {
-  // TEST_SCENARIO: no procedure is reachable without a declaration: each names a permission of the table and one of the four resource kinds.
+  // TEST_SCENARIO: no procedure is reachable without a declaration: each names a permission of the table and one of the five resource kinds.
   it("names a permission and a resource for every procedure", () => {
     const undeclared = procedures.filter(
       ([, { access }]) =>
         access?.permission === undefined ||
         !isPermission(access.permission) ||
-        !["agent", "agents", "account", "install"].includes(access.on ?? ""),
+        !["agent", "holder", "agents", "account", "install"].includes(
+          access.on ?? "",
+        ),
     );
     expect(undeclared.map(([path]) => path)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an Agent holds `agents:manage` on itself, so every procedure that asks for it is listed here with where it is decided: making an Agent on the account, making a sub-agent on the parent the call names, renaming and deleting an Agent on what holds it. A new procedure that asks for it fails here until a person has read what it lets an Agent do to itself.
+  it("asks for agents:manage in four procedures only, none decided on the Agent it changes", () => {
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(([, { access }]) => access?.permission === "agents:manage")
+          .map(([path, { access }]) => [path, access?.on]),
+      ),
+    ).toEqual({
+      "agents.create": "account",
+      "agents.createSubAgent": "agent",
+      "agents.update": "holder",
+      "agents.delete": "holder",
+    });
   });
 
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.
