@@ -1315,8 +1315,10 @@ describe("what counts as a click on the Home tab", () => {
 function ownerRequestsHarness(
   worldCards: Map<string, OwnerCard>,
   items: { cardId: string; requestId: string }[],
+  options: { messageScope?: boolean } = {},
 ) {
   const refused: string[] = [];
+  const posts: string[] = [];
   const ownerRequests = createSlackOwnerRequests({
     ports: {
       view: async (id: string) =>
@@ -1410,17 +1412,28 @@ function ownerRequestsHarness(
         setDrawn: async () => {},
         setPosted: async () => true,
         cardsOfRequest: async () => [...worldCards.values()],
+        deleteEndedDismissals: async () => {},
+        openCards: async () => [...worldCards.values()],
+        ownersWhoGetCards: async () => [],
+        placedSince: async () => [],
+        close: async () => {},
+        setItemState: async () => {},
       } as never,
     } as never,
     gateway: async () =>
       ({
         updateMessage: async () => {},
-        postMessage: async () => ({ ts: "1.1" }),
+        openDirectMessage: async () => "D0NEW",
+        deleteMessage: async () => true,
+        postMessage: async (input: { channel: string }) => {
+          posts.push(input.channel);
+          return { ts: "1.1" };
+        },
         getPermalink: async () => "https://fake/permalink",
       }) as never,
     slackLinksOf: async () => [{ externalUserId: "U0OTHER", teamId: "T0TEAM" }],
     workspaces: async () => ["T0TEAM"],
-    hasScope: async () => false,
+    hasScope: async () => options.messageScope ?? false,
     reachOf: async () => "ok" as const,
     optIn: {
       mode: "all",
@@ -1452,7 +1465,7 @@ function ownerRequestsHarness(
     appUrl: "http://ui/",
     commandName: "dam",
   });
-  return { ownerRequests, refused };
+  return { ownerRequests, refused, posts };
 }
 
 describe("a drawing a Disconnect withdrew", () => {
@@ -1517,5 +1530,20 @@ describe("a drawing a Disconnect withdrew", () => {
     );
     await twoCards.ownerRequests.place("req-1");
     expect(twoCards.refused).toEqual([]);
+  });
+
+  /* TEST_SCENARIO: the sweep finds a withdrawn drawing with no message while the
+   * owner has a link in its workspace and Slack would accept a post; it posts
+   * nothing, so the card never reappears in a DM after the Disconnect. */
+  it("is never posted again by the sweep", async () => {
+    const harness = ownerRequestsHarness(
+      new Map([
+        ["card-dm", drawing({ createdAt: new Date(Date.now() - 10 * 60_000) })],
+      ]),
+      [{ cardId: "card-dm", requestId: "req-1" }],
+      { messageScope: true },
+    );
+    await harness.ownerRequests.sweep();
+    expect(harness.posts).toEqual([]);
   });
 });

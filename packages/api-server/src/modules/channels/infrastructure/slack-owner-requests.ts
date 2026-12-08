@@ -552,6 +552,11 @@ export function createSlackOwnerRequests(deps: {
     repost: boolean,
     note: string | null = null,
   ): Promise<Shown> {
+    /* UNIT_BOUNDARY_DESCRIPTION: a drawing a Disconnect withdrew (posted, then
+     * its destination cleared) is never drawn again, wherever a link appears:
+     * its requests stay pending in the app. Main never leaves a card in that
+     * state, so no other card is affected. */
+    if (card.postedAt && !card.dmChannel) return "failed";
     const gw = await deps.gateway();
     if (!gw) return "failed";
     const drawn =
