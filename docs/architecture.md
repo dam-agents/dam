@@ -1,6 +1,6 @@
 # Architecture
 
-Last verified: 2026-12-02
+Last verified: 2026-12-08
 
 DAM runs AI agents on your own Kubernetes cluster.
 Each agent works in a virtual machine of its own and talks to people in the browser, Slack or Telegram.

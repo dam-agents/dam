@@ -1,5 +1,5 @@
 ---
-id: 144
+id: 145
 title: A search query that looks sensitive waits for the owner, whatever the rule says
 status: accepted
 subsystem: web-search-query-check
@@ -7,7 +7,7 @@ tags: [web-search, approvals, data-protection]
 summary: The api-server checks each web search query it can see for text shaped like personal data or a secret; a flagged query is never answered by an allow rule and waits for the owner's one-time answer.
 ---
 
-# ADR-144: A search query that looks sensitive waits for the owner, whatever the rule says
+# ADR-145: A search query that looks sensitive waits for the owner, whatever the rule says
 
 **Date:** 2026-12-08 **Status:** Accepted **Owner:** @Tomas2D
 
