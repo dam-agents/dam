@@ -340,7 +340,9 @@ jobs:
     timeout-minutes: 30
     # This job keeps the release build's own cache, so it wants Cargo's plain
     # `target/` and not mr boxington's managed one in its place (see the
-    # wrapper in `.mise/config.toml`).
+    # wrapper in `.mise/config.toml`). The amd64 build of a main push also
+    # compiles through mr boxington, below, and writes the objects entry
+    # e2e.yml's lanes restore.
     env:
       MBX_DISABLE: "1"
     strategy:
@@ -365,10 +367,33 @@ jobs:
         with:
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-password: ${{ secrets.QUAY_PASSWORD }}
+      # A main push's amd64 build compiles the vm-runner through mr boxington,
+      # which saves the crates it used or produced as objects: a later run then
+      # rebuilds only the crates a change touched. The target below cannot do
+      # that, because Cargo fingerprints the workspace's own crates by mtime
+      # and a fresh checkout moves every one. Main is the only writer, and the
+      # tag and nightly builds keep MBX_DISABLE=1 and the rust-release target:
+      # a release reads no cache it did not build.
+      # cache-generation rather than cache-key-suffix keeps the entry apart from
+      # check-test's debug one: a suffix does not change the generated restore
+      # prefix, so each job would restore the other's newest entry.
+      - id: release-objects
+        if: ${{ inputs.main-push && matrix.arch == 'amd64' && contains(fromJSON(needs.changes.outputs.images), 'vm-runner') }}
+        uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
+        with:
+          github-cache-mode: objects
+          cache-generation: release-v1
+          working-directory: packages/vm-runner
       - name: Build
         env:
           ARCH: ${{ matrix.arch }}
           IMAGES: ${{ join(fromJSON(needs.changes.outputs.images), ' ') }}
+          # The step above decides whether mbx owns this build. Target views
+          # stay off either way, so `target/` remains the directory the
+          # rust-release save below archives; a managed target would save only
+          # its link.
+          MBX_DISABLE: ${{ steps.release-objects.outcome == 'success' && '0' || '1' }}
+          MBX_TARGET_VIEWS: "0"
         run: |
           read -r -a images <<< "$IMAGES"
           .mise/tasks/image/ci-build "$ARCH" "${images[@]}"

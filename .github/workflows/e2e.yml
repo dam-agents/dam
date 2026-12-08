@@ -101,10 +101,6 @@ jobs:
       E2E_SUITES: integration
       E2E_TIMINGS: &e2e-timings /tmp/e2e-timings
       E2E_REPORT_JSON: &e2e-report-json /tmp/playwright-report.json
-      # This job restores the release build's `packages/vm-runner/target`, so
-      # it wants Cargo's plain target and not mr boxington's managed one in its
-      # place, as build.yml's build-images says.
-      MBX_DISABLE: "1"
     steps:
       - &e2e-timing-start
         name: Record the job start
@@ -263,6 +259,10 @@ jobs:
       # it restores go with the runner. The oci task checks each dependency
       # against its pin: the smolvm clone by its stamp, downloads by digest,
       # the patched libkrunfw by the commit and patch hash in its file name.
+      # The target the first restore brings no longer decides what recompiles:
+      # the objects entry below serves the workspace's crates, and the first
+      # restore still carries Cargo's registry and the dependencies' own
+      # artifacts, which that payload leaves out.
       - &e2e-vm-runner-build
         id: vm-runner-build
         if: steps.scope.outputs.skip != 'true' && inputs.verify
@@ -276,6 +276,20 @@ jobs:
           rust-release: "true"
           vm-runner-deps: "true"
           fallback: "true"
+      # Main's newest release objects (see build.yml's build-images), read-only:
+      # a lane that builds the vm-runner then recompiles only the crates its
+      # change touched. A restored target cannot do that, because Cargo
+      # fingerprints the workspace's own crates by mtime and a fresh checkout
+      # moves every one, which made the build take about 10 min with both
+      # caches above restored. Only a main push saves this generation; every
+      # other run only restores it.
+      - &e2e-release-objects
+        if: steps.scope.outputs.skip != 'true' && steps.vm-runner-build.outputs.build == 'true'
+        uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
+        with:
+          github-cache-mode: objects
+          cache-generation: release-v1
+          working-directory: packages/vm-runner
       # The keycloak image bakes in the theme JAR. Built here, before the
       # background build starts, so it does not race e2e:install's own run of
       # the same task, which is then a cache hit.
@@ -556,7 +570,6 @@ jobs:
       E2E_TIMINGS: *e2e-timings
       E2E_REPORT_JSON: *e2e-report-json
       E2E_SCOPE: ${{ inputs.pr-scope && 'pr' || '' }}
-      MBX_DISABLE: "1"
     steps:
       - *e2e-timing-start
       - *e2e-checkout
@@ -569,6 +582,7 @@ jobs:
       - *e2e-setup-mise
       - *e2e-vm-runner-build
       - *e2e-rust-caches
+      - *e2e-release-objects
       - *e2e-keycloak-theme
       - *e2e-pnpm-install
       - *e2e-ci-images-platform
@@ -616,7 +630,6 @@ jobs:
       E2E_ACCEPTANCE_SHARD: ${{ matrix.shard }}/3
       E2E_TIMINGS: *e2e-timings
       E2E_REPORT_JSON: *e2e-report-json
-      MBX_DISABLE: "1"
     steps:
       - *e2e-timing-start
       - *e2e-checkout
@@ -629,6 +642,7 @@ jobs:
       - *e2e-setup-mise
       - *e2e-vm-runner-build
       - *e2e-rust-caches
+      - *e2e-release-objects
       - *e2e-keycloak-theme
       - *e2e-pnpm-install
       - *e2e-ci-images-platform
