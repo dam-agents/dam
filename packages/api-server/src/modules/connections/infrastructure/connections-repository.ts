@@ -605,6 +605,8 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
           and(
             inArray(connectionGrantsTable.connectionId, [...connectionIds]),
             isNotNull(connectionGrantsTable.channelLimit),
+            /* UNIT_BOUNDARY_DESCRIPTION: a JSON null reads as no limit at the gate, so it names no holder here either. */
+            sql`${connectionGrantsTable.channelLimit} <> 'null'::jsonb`,
           ),
         );
       for (const row of rows) {

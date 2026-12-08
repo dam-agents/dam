@@ -464,8 +464,8 @@ describe("granting a limited Slack Account with a key", () => {
     expect(h.grants.has(`${slack.id}|grandchild-1`)).toBe(true);
   });
 
-  // TEST_SCENARIO: the limited grant belongs to an Agent that is no ancestor of the child. Its parent holds the Account without a limit, which says nothing about the channels another Agent limited, so the key's grant is refused.
-  it("refuses a child whose own chain holds it without a limit", async () => {
+  // TEST_SCENARIO: the limited grant belongs to an Agent that is no ancestor of the child. Its parent holds the Account without a limit, so the child gets no more than its parent has and the key may spawn it; an Agent outside any chain that holds the Account is still refused.
+  it("lets a child take what its parent holds, and refuses an Agent whose chain holds nothing", async () => {
     const h = harness({
       signedIn: false,
       launchParents: { "child-1": "parent-1" },
@@ -481,10 +481,12 @@ describe("granting a limited Slack Account with a key", () => {
     });
     await owner.svc.setAgentConnections("parent-1", [slack.id]);
 
+    await h.svc.setAgentConnections("child-1", [slack.id]);
+    expect(h.grants.has(`${slack.id}|child-1`)).toBe(true);
     await expect(
-      h.svc.setAgentConnections("child-1", [slack.id]),
+      h.svc.setAgentConnections("stranger-1", [slack.id]),
     ).rejects.toThrow(/Only a person signed in can grant a Slack Account/);
-    expect(h.grants.has(`${slack.id}|child-1`)).toBe(false);
+    expect(h.grants.has(`${slack.id}|stranger-1`)).toBe(false);
   });
 
   // TEST_SCENARIO: a person signed in grants the limited Account to any Agent, as the owner decides, and a key still grants a Slack Account nobody limited.

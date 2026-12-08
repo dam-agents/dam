@@ -1755,18 +1755,18 @@ export function createConnectionsService(deps: {
     const toGrant = deduped.filter((id) => !currentIds.has(id));
     if (!deps.signedIn && toGrant.length > 0) {
       /*
-       * UNIT_BOUNDARY_DESCRIPTION: while any grant of a Slack Account carries a channel limit, giving that Connection to an Agent needs a person signed in, since a key could otherwise hand a limited Account to an Agent nobody limited. A sub-agent is the exception: a launch ancestor of it holds the Connection with a limit, and the gate already holds the child to that ancestor's limit on every request, so a key may pass it down the launch chain. Only the Connections being granted are asked about, so nothing else costs a read.
+       * UNIT_BOUNDARY_DESCRIPTION: while any grant of a Slack Account carries a channel limit, giving that Connection to an Agent needs a person signed in, since a key could otherwise hand a limited Account to an Agent nobody limited. A sub-agent is the exception: when a launch ancestor of it holds the Connection, the child gets no more than that ancestor has, since the gate holds the child to every ancestor's limit on every request; so a key may pass it down the launch chain, and spawning keeps working. Only the Connections being granted are asked about, so nothing else costs a read.
        */
       const limited = await deps.repo.limitedGrantHolders(toGrant);
       if (limited.size > 0) {
-        const ancestors = await launchAncestors(input.agentId);
-        const refused = toGrant.filter((connectionId) => {
-          const holders = limited.get(connectionId);
-          return (
-            holders !== undefined &&
-            ![...holders].some((holder) => ancestors.has(holder))
-          );
-        });
+        const heldAbove = new Set<string>();
+        for (const ancestor of await launchAncestors(input.agentId))
+          for (const grant of await deps.repo.listAgentGrants(ancestor))
+            heldAbove.add(grant.connectionId);
+        const refused = toGrant.filter(
+          (connectionId) =>
+            limited.has(connectionId) && !heldAbove.has(connectionId),
+        );
         if (refused.length > 0) {
           securityLog("warn", "connection.grant_channels_refused", {
             category: "authz-list",
