@@ -289,7 +289,7 @@ jobs:
                     severity: ((.properties.severity // $rule.properties.severity // .level // "unknown") | tostring),
                     scope: "Mend SAST",
                     pkg: ("\($file.uri // (if ($file.index // -1) >= 0 then $files[$file.index].location.uri else null end) // .locations[0].logicalLocations[0].fullyQualifiedName // "?"):\($at.region.startLine // "?")"
-                      + ((.fingerprints // {}) + (.partialFingerprints // {}) | to_entries | if length > 0 then " #\(.[0].value)" else "" end)),
+                      + ((.fingerprints // {}) + (.partialFingerprints // {}) | to_entries | sort_by(.key) | map(.value | tostring) | if length > 0 then " #" + join(",") else "" end)),
                     fixed: "" } ]
             | unique_by(.id + "|" + .pkg)
           ' mend-sast.sarif); then
