@@ -26,6 +26,20 @@ export interface Person {
   acceptedTerms: boolean;
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: the email in a person's access token, by which an owner names them an Agent Editor. An Editor List matches only a verified email, so a token whose email is missing or not verified fails here and says so, instead of later as an agent that was never shared. */
+export async function emailOf(person: Person): Promise<string> {
+  const claims = JSON.parse(
+    Buffer.from((await person.token()).split(".")[1], "base64url").toString(
+      "utf8",
+    ),
+  ) as { email?: unknown; email_verified?: unknown };
+  if (typeof claims.email !== "string" || claims.email_verified !== true)
+    throw new Error(
+      `${person.account.username} signs in with no verified email (email ${String(claims.email)}, email_verified ${String(claims.email_verified)}): an Agent Editor matches only a verified one`,
+    );
+  return claims.email.trim().toLowerCase();
+}
+
 function accountOf(persona: Persona, slot: number): Account {
   if (slot >= accountSlots)
     throw new Error(

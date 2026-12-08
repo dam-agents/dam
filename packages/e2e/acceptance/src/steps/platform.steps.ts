@@ -4,6 +4,8 @@ import { createBdd } from "playwright-bdd";
 import { mockTemplateId } from "../config.js";
 import { test } from "../fixtures.js";
 import type { Persona } from "../people.js";
+import { nightly } from "../schedules.js";
+import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -21,11 +23,41 @@ Given(
     }),
 );
 
+/** UNIT_BOUNDARY_DESCRIPTION: the id of the agent a scripted command names: the scripted agent's own when it names itself, else that of an agent an earlier step made. */
+const idOf = (world: World, named: string, scripted: string, self: string) =>
+  named === scripted ? self : world.agent(named).id;
+
 Given(
   "{word} has a running agent called {string} that deletes {string} on the platform when it answers",
   async ({ setup, world }, persona: Persona, name: string, other: string) =>
     setup.runningAgent(persona, name, {
-      shell: onThePlatform(`agent delete ${world.agent(other).id} --yes`),
+      shell: (self) =>
+        onThePlatform(`agent delete ${idOf(world, other, name, self)} --yes`),
+    }),
+);
+
+Given(
+  "{word} has a running agent called {string} that makes a schedule called {string} for itself on the platform when it answers",
+  async ({ setup, world }, persona: Persona, name: string, schedule: string) =>
+    setup.runningAgent(persona, name, {
+      shell: (self) => onThePlatform(nightly.command(world, self, schedule)),
+    }),
+);
+
+Given(
+  "{word} has a running agent called {string} that makes a schedule called {string} for {string} on the platform when it answers",
+  async (
+    { setup, world },
+    persona: Persona,
+    name: string,
+    schedule: string,
+    other: string,
+  ) =>
+    setup.runningAgent(persona, name, {
+      shell: (self) =>
+        onThePlatform(
+          nightly.command(world, idOf(world, other, name, self), schedule),
+        ),
     }),
 );
 
@@ -37,6 +69,16 @@ Given(
         `agent create ${world.unique(made)} --template ${mockTemplateId}`,
       ),
     }),
+);
+
+Given(
+  "{word} has switched off managing schedules for {string} on itself",
+  async ({ given, person }, persona: Persona, agent: string) =>
+    given.connections.switchOffAsItself(
+      await person(persona),
+      agent,
+      "schedules:manage",
+    ),
 );
 
 When(
