@@ -1,0 +1,40 @@
+name: cache rotate
+description: >-
+  Delete one cache family's entries on the ref a job just restored them from,
+  so the save that ends the job replaces them here rather than leaving the
+  choice to GitHub's least-recently-used eviction. The entry has been read
+  already: actions/cache downloads it before its save, and a post-step save
+  runs after this. Needs actions: write on the calling job.
+
+inputs:
+  prefix:
+    description: Key prefix of the family to rotate.
+    required: true
+  ref:
+    description: The ref whose entries of that family are replaced by this job's save.
+    default: refs/heads/main
+
+runs:
+  using: composite
+  steps:
+    # By numeric id alone: a key need not be unique across refs, and an id
+    # names one entry of this repository.
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PREFIX: ${{ inputs.prefix }}
+        CACHE_REF: ${{ inputs.ref }}
+      run: |
+        set -euo pipefail
+        gh api --paginate --slurp "repos/$REPO/actions/caches?per_page=100" |
+          jq -r --arg prefix "$PREFIX" --arg ref "$CACHE_REF" '
+            [.[].actions_caches[]]
+            | map(select(.ref == $ref and (.key | startswith($prefix))))
+            | .[].id
+          ' |
+          while read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/$REPO/actions/caches/$id"
+            echo "rotated cache entry $id"
+          done

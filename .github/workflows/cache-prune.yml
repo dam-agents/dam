@@ -9,11 +9,12 @@ name: Cache prune
 # which stopped the two writers that grew this budget).
 # A main push that compiles Rust writes a new mr boxington objects entry for
 # the debug and for the release build, 1.3-1.4 GB each and keyed by the
-# commit, so the daily run alone would keep several and let a save evict
-# rust-release or vm-runner-deps instead. This runs after each CI/CD run on
-# main too, and leaves the newest entry of each of those families: the one a
-# lane restoring main's newest reads. The daily run still prunes the families
-# a key change rewrites a few times a week.
+# commit. Each writer deletes its family's entry before its save replaces it
+# (see build.yml's check-test and build-images), so a family holds one entry
+# and the repository's other caches are not evicted to make room. This keeps
+# the newest entry of each as the backstop for what a failed run or an older
+# workflow left, and prunes the families a key change rewrites a few times a
+# week.
 # A workflow of its own, not a job of cd.yml: there it would hold main's
 # concurrency group through the whole CI/CD run while it waited for a runner
 # slot, which is how a queued scan kept main waiting on 2026-12-04. Nothing in
@@ -32,8 +33,8 @@ on:
   # Suppressed because the job checks nothing out and runs nothing the
   # triggering run produced: it lists the cache and deletes entries by id.
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    # A main push's run writes an objects entry per compilation; prune the
-    # one it replaced as soon as the run finishes.
+    # The writers rotate their own family before saving; this removes what a
+    # run that failed or an older workflow left, once the run finishes.
     workflows: [CI/CD]
     types: [completed]
     branches: [main]
