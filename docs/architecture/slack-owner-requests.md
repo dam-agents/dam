@@ -40,8 +40,8 @@ The gate cannot tell which session sent a network request, so while an addressed
 **The owner can get cards** when they have the feature on and a Slack identity link that answers approvals, in a workspace with an active install.
 A sign-in link always answers; an email link only in the trusted workspace it names, because Slack proved nothing about it ([slack](slack.md#the-dm-bridge)).
 An email link that names no workspace answers nothing.
-An operator who drops a workspace restarts the api-server: new cards and clicks stop once it has the new config.
-At boot the leader redacts that workspace's posted cards to one line and closes them; their approvals stay pending.
+An operator who drops a workspace restarts the api-server.
+With the new configuration its email links cannot answer, and at boot the leader redacts the open cards in those email-paired DMs to one line; their approvals stay pending.
 The route on the approval only ever rises, from `background` to `turn`, and a rise restarts its hold window.
 
 ### How long a request waits

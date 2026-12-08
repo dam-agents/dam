@@ -10061,6 +10061,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             workspace,
           ),
         trustedWorkspaces: deps.slackEmailPairingWorkspaces,
+        serving: async () => serving,
         workspaces: listWorkspaces,
         hasScope,
         reachOf: (agentId) =>

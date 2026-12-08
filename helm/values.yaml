@@ -1505,12 +1505,12 @@ apiServer:
   # plan lets a workspace admin set a member's email without verification, so
   # list only a workspace whose addresses you trust as identities. An email
   # link in a listed workspace lets its owner answer their agents' requests in
-  # Slack there, while that owner has owner requests in Slack on. Removing a
-  # workspace takes effect when the api-server restarts, since the list comes
-  # from this value at boot rather than from a live watch; clicks in cards
-  # already posted in that workspace's email DMs are refused until then, and at
-  # boot the api-server redacts those cards to one line and closes them, while
-  # their approvals stay pending in the app.
+  # Slack there, while that owner has owner requests in Slack on. Restart the
+  # api-server after removing a workspace: this list is read at boot, not from a
+  # live watch, so only then do its email links stop answering and its clicks get
+  # refused. At that boot the channels leader also redacts the open cards in
+  # those email-paired DMs to one line, leaving their approvals pending in the
+  # app; cards in a sign-in DM are not touched.
   slackEmailPairingWorkspaces: []
   # -- Slack app ids (A...) of other installs of the platform that share a
   # workspace with this one, for example a staging install next to production.

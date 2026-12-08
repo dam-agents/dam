@@ -52,9 +52,13 @@ interface Link extends SlackLink {
 /* UNIT_BOUNDARY_DESCRIPTION: the cards the module writes, held the way the real
  * repository serves them: every call hands back a detached copy, so a stale copy
  * cannot pass for the row another task wrote in the meantime. */
-function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
+function cardMemory(
+  audience: string[] = [],
+  ownerLinks: () => Link[] = () => [],
+): OwnerRequestCardsRepository & {
   all(): OwnerCard[];
   closed(): string[];
+  seed(cards: OwnerCard[]): void;
   itemsOf(cardId: string): OwnerCardItem[];
 } {
   const rows = new Map<string, OwnerCard>();
@@ -122,8 +126,10 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
     },
     async cardsOfRequest(requestId) {
       return [...rows.values()]
-        .filter((card) =>
-          (items.get(card.id) ?? []).some((it) => it.requestId === requestId),
+        .filter(
+          (card) =>
+            open(card) &&
+            (items.get(card.id) ?? []).some((it) => it.requestId === requestId),
         )
         .map(snapshot);
     },
@@ -154,12 +160,54 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
     },
     async buttonRequests(input) {
       const card = rows.get(input.cardId);
-      if (!card || (input.teamId !== undefined && card.teamId !== input.teamId))
-        return null;
       const buttons = (
-        card as OwnerCard & { buttons?: Record<string, string[]> }
-      ).buttons;
-      return buttons?.[input.key] ?? null;
+        card as (OwnerCard & { buttons?: Record<string, string[]> }) | undefined
+      )?.buttons;
+      const ids = buttons?.[input.key];
+      return card && ids ? { ids, teamId: card.teamId } : null;
+    },
+    async cardById(cardId) {
+      const card = rows.get(cardId);
+      return card ? snapshot(card) : null;
+    },
+    async detachPost(cardId, messageTs) {
+      const card = rows.get(cardId)!;
+      if (card.messageTs !== messageTs) return;
+      Object.assign(card, {
+        dmChannel: null,
+        messageTs: null,
+        postedAt: null,
+      });
+    },
+    async emailCardsInUntrustedTeams(input) {
+      const links = ownerLinks();
+      return [...rows.values()]
+        .sort(
+          (a, b) =>
+            a.lastChange.getTime() - b.lastChange.getTime() ||
+            (a.id < b.id ? -1 : 1),
+        )
+        .filter((card) => open(card) && card.messageTs !== null)
+        .flatMap((card) =>
+          links
+            .filter(
+              (link) =>
+                link.source === "email" &&
+                link.keycloakSub === card.ownerSub &&
+                link.teamId === card.teamId &&
+                !input.trustedWorkspaces.includes(card.teamId) &&
+                (input.after === null ||
+                  card.lastChange > input.after.lastChange ||
+                  (card.lastChange.getTime() ===
+                    input.after.lastChange.getTime() &&
+                    card.id > input.after.id)),
+            )
+            .map((link) => ({
+              card: snapshot(card),
+              userId: link.externalUserId,
+            })),
+        )
+        .slice(0, input.limit);
     },
     async openCardsOfAgent(agentId) {
       return [...rows.values()]
@@ -225,6 +273,9 @@ function cardMemory(audience: string[] = []): OwnerRequestCardsRepository & {
   return Object.assign(api, {
     all: () => [...rows.values()].map(snapshot),
     closed: () => [...closedCards],
+    seed: (cards: OwnerCard[]) => {
+      for (const card of cards) rows.set(card.id, card);
+    },
     itemsOf: (cardId: string) =>
       (items.get(cardId) ?? []).map((item) => ({ ...item })),
   });
@@ -277,11 +328,15 @@ function fakePorts(
     slackUserId: string;
     teamId: string;
   }[],
+  refused: string[] = [],
 ): OwnerRequestPortsForSlack {
   return {
     cards,
     view: async (id) => (id === view.id ? view : null),
-    refuseUnreachable: async () => false,
+    refuseUnreachable: async (id) => {
+      refused.push(id);
+      return true;
+    },
     anyoneWaits: async () => true,
     waiting: async (input) =>
       input.ownerSubs.includes(view.ownerSub) ? [view.id] : [],
@@ -301,10 +356,27 @@ function harness(opts: {
   workspaces?: string[];
   audience?: string[];
   questions?: boolean;
+  question?: { status: "asking" | "answered" };
   view?: Partial<CardView>;
 }) {
   const gateway = createFakeSlackGateway();
   const posted: { channel: string; text: string; blocks?: unknown[] }[] = [];
+  const updateFailure = { code: null as string | null };
+  const update = gateway.updateMessage.bind(gateway);
+  gateway.updateMessage = async (args) => {
+    if (updateFailure.code) throw new Error(updateFailure.code);
+    return update(args);
+  };
+  const gwWith = gateway as typeof gateway & {
+    failUpdates(code: string): void;
+    allowUpdates(): void;
+  };
+  gwWith.failUpdates = (code: string) => {
+    updateFailure.code = code;
+  };
+  gwWith.allowUpdates = () => {
+    updateFailure.code = null;
+  };
   const post = gateway.postMessage.bind(gateway);
   gateway.postMessage = async (args) => {
     posted.push({
@@ -314,8 +386,17 @@ function harness(opts: {
     });
     return post(args);
   };
-  const gw = gateway;
-  const cards = cardMemory(opts.audience);
+  const gw = gwWith;
+  const state = {
+    links: opts.links,
+    trusted: [...opts.trusted],
+    workspaces: opts.workspaces ?? [TEAM],
+    on: opts.on ?? true,
+    serving: true,
+    failClickerAfter: null as number | null,
+    clickerReads: 0,
+  };
+  const cards = cardMemory(opts.audience, () => state.links);
   const decided: {
     requestId: string;
     answer: string;
@@ -325,14 +406,9 @@ function harness(opts: {
   }[] = [];
   const notes: string[] = [];
   const answered: string[] = [];
-  const state = {
-    links: opts.links,
-    trusted: [...opts.trusted],
-    workspaces: opts.workspaces ?? [TEAM],
-    on: opts.on ?? true,
-  };
   const view = baseView(opts.view);
-  const ports = fakePorts(cards, view, decided);
+  const refused: string[] = [];
+  const ports = fakePorts(cards, view, decided, refused);
   const questions = {
     view: async (runId: string) =>
       runId === QUESTION
@@ -347,7 +423,7 @@ function harness(opts: {
             defaultOption: "No",
             askedAt: new Date(Date.now() - 300_000).toISOString(),
             answerBy: new Date(Date.now() + 600_000).toISOString(),
-            status: "asking" as const,
+            status: opts.question?.status ?? ("asking" as const),
             answer: null,
           }
         : null,
@@ -375,6 +451,7 @@ function harness(opts: {
     slackLinksOf: async () => state.links,
     linkAnswer: gate,
     trustedWorkspaces: state.trusted,
+    serving: async () => state.serving,
     workspaces: async () => state.workspaces,
     hasScope: async () => true,
     reachOf: async () => "ok",
@@ -390,6 +467,12 @@ function harness(opts: {
     addressedTurns: () => [],
     ownerSentBy: async () => true,
     clickerOf: async (slackUserId) => {
+      state.clickerReads++;
+      if (
+        state.failClickerAfter !== null &&
+        state.clickerReads > state.failClickerAfter
+      )
+        throw new Error("identity store unavailable");
       const link = state.links.find((l) => l.externalUserId === slackUserId);
       return link ? { sub: link.keycloakSub, link } : null;
     },
@@ -414,6 +497,7 @@ function harness(opts: {
     state,
     view,
     posted,
+    refused,
   };
 }
 
@@ -515,7 +599,7 @@ describe("a card and the click that answers it", () => {
     ]);
     expect(h.gw.readUpdates()).toHaveLength(before);
     expect(h.notes).toEqual([
-      "This card changed after it was drawn, so this button no longer knows its requests. Use the card as it is now, or answer in the app.",
+      `Run /${BRAND} login once: your Slack account here was linked by email, and that link does not verify this account in this workspace, so your answers here do not count until you do.`,
     ]);
   });
 
@@ -643,6 +727,65 @@ describe("a card and the click that answers it", () => {
   });
 
   /**
+   * TEST_SCENARIO: The identity read that authorizes an email click fails inside
+   * the owner lock, so the click decides nothing: an inconclusive read must not
+   * grant a decision.
+   */
+  it("refuses an email click whose identity read fails", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    const approve = approveButton(h);
+    h.state.failClickerAfter = h.state.clickerReads + 1;
+    await click(h, approve);
+    expect(h.decided).toEqual([]);
+    expect(h.notes).toEqual([
+      `Run /${BRAND} login once: your Slack account here was linked by email, and that link does not verify this account in this workspace, so your answers here do not count until you do.`,
+    ]);
+    const early = harness({ links: [EMAIL], trusted: [TEAM] });
+    await early.requests.place(APPROVAL);
+    const earlyApprove = approveButton(early);
+    early.state.failClickerAfter = 0;
+    await click(early, earlyApprove);
+    expect(early.decided).toEqual([]);
+    expect(early.notes).toEqual(["Only Ada can answer this."]);
+  });
+
+  /**
+   * TEST_SCENARIO: A sign-in link's question was answered elsewhere and the card
+   * cannot be redrawn, so the clicker still gets main's acknowledgement rather
+   * than silence.
+   */
+  it("acknowledges a settled sign-in question even when the redraw fails", async () => {
+    const h = harness({
+      links: [SIGNED],
+      trusted: [],
+      questions: true,
+      question: { status: "answered" },
+    });
+    await h.requests.placeQuestion(QUESTION);
+    const fields = {
+      [OWNER_QUESTION_TEXT_BLOCK]: {
+        [OWNER_QUESTION_TEXT_ACTION]: { value: "Yes" },
+      },
+    };
+    h.cards.setItemState = async () => {
+      throw new Error("db down");
+    };
+    await h.requests.answerQuestion({
+      runId: QUESTION,
+      fields,
+      slackUserId: SIGNED.externalUserId,
+      teamId: TEAM,
+      inList: false,
+      reply: async (text) => {
+        h.notes.push(text);
+      },
+    });
+    expect(h.answered).toEqual([]);
+    expect(h.notes).toEqual(["Already answered."]);
+  });
+
+  /**
    * TEST_SCENARIO: The sweep is what gives an owner their first background card,
    * so an owner the sweep's audience names gets one, and an owner it leaves out
    * waits in the app.
@@ -671,20 +814,23 @@ describe("the boot-time close of cards in a workspace an operator stopped trusti
   /**
    * TEST_SCENARIO: One process restarts after the operator removed a workspace
    * from the trust list. The card in that workspace's email DM is redacted in
-   * place and closed, its approval stays pending with its row waiting, and the
-   * cards of a still-trusted workspace and of a sign-in link are left alone.
+   * place and its drawing detached, so the card keeps its waiting request, its
+   * approval stays pending, and the card of a still-trusted workspace is left
+   * alone; the sweep that follows places nothing and denies nothing.
    */
-  it("redacts only the cards of a removed workspace's email DM", async () => {
+  it("redacts the removed workspace's email DM and leaves the approval pending", async () => {
     const other: Link = { ...EMAIL, externalUserId: "U-OTHER", teamId: OTHER };
     const h = harness({
       links: [EMAIL, other],
       trusted: [TEAM, OTHER],
       workspaces: [TEAM, OTHER],
+      audience: [OWNER],
     });
     await h.requests.place(APPROVAL);
     expect(h.gw.readDirectMessageOpens().sort()).toEqual(
       [EMAIL.externalUserId, other.externalUserId].sort(),
     );
+    const [before] = h.cards.all();
     h.state.trusted.splice(h.state.trusted.indexOf(TEAM), 1);
     expect(await h.requests.closeUntrustedCards()).toBe(1);
     const redacted = h.gw
@@ -694,13 +840,98 @@ describe("the boot-time close of cards in a workspace an operator stopped trusti
     expect(h.gw.readUpdates().filter((u) => u.text === RETIRED)).toHaveLength(
       1,
     );
-    const [card] = h.cards.all();
-    expect(h.cards.closed()).toContain(card?.id);
+    const [after] = h.cards.all();
+    expect(after?.id).toBe(before?.id);
+    expect(after?.messageTs).toBeNull();
+    expect(after?.dmChannel).toBeNull();
+    expect(h.cards.closed()).toEqual([]);
+    const opens = h.gw.readDirectMessageOpens().length;
+    await h.requests.sweep();
+    expect(h.gw.readDirectMessageOpens()).toHaveLength(opens);
+    expect(h.refused).toEqual([]);
     expect(h.decided).toEqual([]);
     expect(h.view.status).toBe("pending");
-    expect(h.cards.itemsOf(card?.id ?? "").map((item) => item.state)).toEqual([
-      "waiting",
+    expect(h.cards.itemsOf(before?.id ?? "").map((item) => item.state)).toEqual(
+      ["waiting"],
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: An owner has a sign-in link and a different email-paired user
+   * in one workspace, and that workspace leaves the trust list: the card in the
+   * sign-in DM is the one posted, so it is not touched, and no email DM is opened
+   * to look for it.
+   */
+  it("never touches a card whose DM is a sign-in link's", async () => {
+    const h = harness({ links: [SIGNED, EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    expect(h.gw.readDirectMessageOpens()).toEqual([SIGNED.externalUserId]);
+    h.state.trusted.length = 0;
+    h.gw.resetOutbound();
+    const before = h.gw.readUpdates().length;
+    expect(await h.requests.closeUntrustedCards()).toBe(0);
+    expect(h.gw.readUpdates()).toHaveLength(before);
+    const [card] = h.cards.all();
+    expect(card?.messageTs).not.toBeNull();
+  });
+
+  /**
+   * TEST_SCENARIO: A card that sorts past the first page of candidates is still
+   * found, so a restart's pass is not limited by how many cards the install
+   * holds.
+   */
+  it("reads every page of candidates", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    const [target] = h.cards.all();
+    const earlier = Array.from({ length: 205 }, (_, index) => ({
+      ...(target as OwnerCard),
+      id: `card-earlier-${String(index).padStart(3, "0")}`,
+      messageTs: `1${index}`,
+      dmChannel: "D-SOMEONE-ELSE",
+      lastChange: new Date(Date.now() - 60_000 - index * 1000),
+    }));
+    h.cards.seed(earlier);
+    h.state.trusted.length = 0;
+    expect(await h.requests.closeUntrustedCards()).toBe(1);
+    const redacted = h.gw
+      .readUpdates()
+      .filter((update) => update.text === RETIRED);
+    expect(redacted.map((update) => update.channel)).toEqual([
+      `D-${EMAIL.externalUserId}`,
     ]);
+  });
+
+  /**
+   * TEST_SCENARIO: A redaction Slack refuses keeps the post's coordinates, so the
+   * next boot finds the exposed post and retries, and then detaches it.
+   */
+  it("retries a redaction a boot could not confirm", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    h.state.trusted.length = 0;
+    h.gw.failUpdates("ratelimited");
+    expect(await h.requests.closeUntrustedCards()).toBe(0);
+    const [kept] = h.cards.all();
+    expect(kept?.messageTs).not.toBeNull();
+    h.gw.allowUpdates();
+    expect(await h.requests.closeUntrustedCards()).toBe(1);
+    const [after] = h.cards.all();
+    expect(after?.messageTs).toBeNull();
+  });
+
+  /**
+   * TEST_SCENARIO: The pass stops when this process is no longer the channels
+   * leader, so a former leader writes nothing into the gateway it lost.
+   */
+  it("stops on a leadership handoff", async () => {
+    const h = harness({ links: [EMAIL], trusted: [TEAM] });
+    await h.requests.place(APPROVAL);
+    h.state.trusted.length = 0;
+    h.state.serving = false;
+    expect(await h.requests.closeUntrustedCards()).toBe(0);
+    const [card] = h.cards.all();
+    expect(card?.messageTs).not.toBeNull();
   });
 
   /**
@@ -713,11 +944,11 @@ describe("the boot-time close of cards in a workspace an operator stopped trusti
     const before = trusted.gw.readUpdates().length;
     expect(await trusted.requests.closeUntrustedCards()).toBe(0);
     expect(trusted.gw.readUpdates()).toHaveLength(before);
-    expect(trusted.cards.closed()).toEqual([]);
     const signed = harness({ links: [SIGNED], trusted: [] });
     await signed.requests.place(APPROVAL);
     expect(await signed.requests.closeUntrustedCards()).toBe(0);
-    expect(signed.cards.closed()).toEqual([]);
+    const [card] = signed.cards.all();
+    expect(card?.messageTs).not.toBeNull();
   });
 });
 

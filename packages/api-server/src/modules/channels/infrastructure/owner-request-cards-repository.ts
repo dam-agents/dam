@@ -6,7 +6,9 @@ import {
   gte,
   identityLinks,
   inArray,
+  isNotNull,
   isNull,
+  notInArray,
   or,
   ownerRequestCardItems,
   ownerRequestCards,
@@ -81,13 +83,11 @@ export interface OwnerRequestCardsRepository {
     cardId: string,
     drawn: { buttons: Record<string, string[]>; agentName: string },
   ): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the request ids that a button of the card's last drawing names by its key, also on a closed card; null when the card or the key is gone, such as after the card was drawn again without that button. */
-  /* UNIT_BOUNDARY_DESCRIPTION: the request ids of a keyed button by its key, read only in the card's own workspace when an email click asks, because such a link answers only where its card was posted. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the request ids that a button of the card's last drawing names by its key, with the workspace the drawing was posted to, also on a closed card; null when the card or the key is gone, such as after the card was drawn again without that button. */
   buttonRequests(input: {
     cardId: string;
     key: string;
-    teamId?: string;
-  }): Promise<string[] | null>;
+  }): Promise<{ ids: string[]; teamId: string } | null>;
   openCardsOfAgent(agentId: string): Promise<OwnerCard[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: records a drawing of the owner's approvals list: the request ids of each answer button by its key, kept for a day from the last drawing that showed them, so an older list on the owner's screen still answers what it showed. Keys of an earlier day go. */
   saveListButtons(
@@ -118,6 +118,15 @@ export interface OwnerRequestCardsRepository {
   openCards(limit: number): Promise<OwnerCard[]>;
   openCardsInTeam(ownerSub: string, teamId: string): Promise<OwnerCard[]>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
+  cardById(cardId: string): Promise<OwnerCard | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forgets where a card's post is, once Slack confirmed it redacted or removed it, so the card still holds its requests and counts as placed while nothing edits that post again; the coordinates go only while the post is still the one retired. */
+  detachPost(cardId: string, messageTs: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the posted open cards that belong to an email pairing in a workspace the operator no longer trusts, one row per card and email link, read in pages ordered by the card's last change so a pass sees every candidate however many cards the install holds. */
+  emailCardsInUntrustedTeams(input: {
+    trustedWorkspaces: readonly string[];
+    after: { lastChange: Date; id: string } | null;
+    limit: number;
+  }): Promise<{ card: OwnerCard; userId: string }[]>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
     ownerSub: string;
@@ -354,22 +363,20 @@ export function createOwnerRequestCardsRepository(
 
     async buttonRequests(input) {
       const rows = await db
-        .select({ buttons: ownerRequestCards.buttons })
+        .select({
+          buttons: ownerRequestCards.buttons,
+          teamId: ownerRequestCards.teamId,
+        })
         .from(ownerRequestCards)
-        .where(
-          and(
-            eq(ownerRequestCards.id, input.cardId),
-            input.teamId === undefined
-              ? undefined
-              : eq(ownerRequestCards.teamId, input.teamId),
-          ),
-        )
+        .where(eq(ownerRequestCards.id, input.cardId))
         .limit(1);
       const ids = (rows[0]?.buttons as Record<string, unknown> | undefined)?.[
         input.key
       ];
-      return Array.isArray(ids) && ids.every((id) => typeof id === "string")
-        ? (ids as string[])
+      return rows[0] &&
+        Array.isArray(ids) &&
+        ids.every((id) => typeof id === "string")
+        ? { ids: ids as string[], teamId: rows[0].teamId }
         : null;
     },
 
@@ -510,6 +517,62 @@ export function createOwnerRequestCardsRepository(
           ),
         );
       return rows.map(toCard);
+    },
+
+    async cardById(cardId) {
+      const rows = await db
+        .select()
+        .from(ownerRequestCards)
+        .where(eq(ownerRequestCards.id, cardId))
+        .limit(1);
+      return rows[0] ? toCard(rows[0]) : null;
+    },
+
+    async detachPost(cardId, messageTs) {
+      await db
+        .update(ownerRequestCards)
+        .set({ dmChannel: null, messageTs: null, postedAt: null })
+        .where(
+          and(
+            eq(ownerRequestCards.id, cardId),
+            eq(ownerRequestCards.messageTs, messageTs),
+          ),
+        );
+    },
+
+    async emailCardsInUntrustedTeams(input) {
+      const rows = await db
+        .select({
+          card: ownerRequestCards,
+          userId: identityLinks.externalUserId,
+        })
+        .from(ownerRequestCards)
+        .innerJoin(
+          identityLinks,
+          and(
+            eq(identityLinks.provider, "slack"),
+            eq(identityLinks.source, "email"),
+            eq(identityLinks.keycloakSub, ownerRequestCards.ownerSub),
+            eq(identityLinks.teamId, ownerRequestCards.teamId),
+          ),
+        )
+        .where(
+          and(
+            isNull(ownerRequestCards.closedAt),
+            isNull(ownerRequestCards.sealedAt),
+            isNotNull(ownerRequestCards.messageTs),
+            notInArray(ownerRequestCards.teamId, [...input.trustedWorkspaces]),
+            input.after === null
+              ? undefined
+              : sql`(${ownerRequestCards.lastChange}, ${ownerRequestCards.id}) > (${input.after.lastChange.toISOString()}::timestamptz, ${input.after.id})`,
+          ),
+        )
+        .orderBy(ownerRequestCards.lastChange, ownerRequestCards.id)
+        .limit(input.limit);
+      return rows.map((row) => ({
+        card: toCard(row.card),
+        userId: row.userId,
+      }));
     },
 
     async openCardsOf(ownerSub) {

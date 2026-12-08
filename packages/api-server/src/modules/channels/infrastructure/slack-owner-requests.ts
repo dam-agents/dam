@@ -140,6 +140,8 @@ function startOfUtcDay(): Date {
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
   );
 }
+const UNTRUSTED_CARDS_PAGE = 200;
+
 const LASTING_POST_ERRORS = [
   "missing_scope",
   "not_allowed_token_type",
@@ -194,6 +196,11 @@ export function createSlackOwnerRequests(deps: {
     workspace: string,
   ) => Promise<LinkAnswer>;
   trustedWorkspaces: readonly string[];
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this process still serves Slack as the
+   * channels leader, read before each page and each card of the boot-time close so
+   * a pass that loses leadership stops instead of writing into a gateway it no
+   * longer holds. */
+  serving: () => Promise<boolean>;
   workspaces: () => Promise<SlackWorkspace[]>;
   hasScope: (
     gw: SlackGateway,
@@ -305,25 +312,57 @@ export function createSlackOwnerRequests(deps: {
    * answers approvals in its workspace, read again inside the owner's lock right
    * before the Slack write, because an unlink, a turned-off feature or a
    * workspace an operator stopped trusting may have happened while the placement
-   * waited. A sign-in link is placed as before email pairings counted. */
+   * waited. A lost link reads as `lost`, a read that failed as `failed`, so a
+   * retry never passes for a loss. A sign-in link is placed as before email
+   * pairings counted. */
   async function pairsHere(
     ownerSub: string,
     link: OwnerDestination,
-  ): Promise<boolean> {
-    const [slackLink] = await deps
-      .slackLinksOf(ownerSub)
-      .then((links) =>
-        links.filter(
-          (candidate) =>
-            candidate.externalUserId === link.userId &&
-            candidate.teamId === link.teamId,
-        ),
-      )
-      .catch(() => [] as SlackLink[]);
-    if (!slackLink) return false;
-    return (
-      (await deps.linkAnswer(ownerSub, slackLink, link.teamId)) === "answers"
+  ): Promise<"answers" | "lost" | "failed"> {
+    let links: readonly SlackLink[];
+    try {
+      links = await deps.slackLinksOf(ownerSub);
+    } catch {
+      return "failed";
+    }
+    const slackLink = links.find(
+      (candidate) =>
+        candidate.externalUserId === link.userId &&
+        candidate.teamId === link.teamId,
     );
+    if (!slackLink) return "lost";
+    try {
+      return (await deps.linkAnswer(ownerSub, slackLink, link.teamId)) ===
+        "answers"
+        ? "answers"
+        : "lost";
+    } catch {
+      return "failed";
+    }
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the link a card's drawing is maintained through,
+   * read inside the owner lock: a card in a workspace where the owner's email
+   * pairing cannot answer is left alone, because nothing says which of that
+   * workspace's DMs holds the post and a sign-in link must not write into a DM the
+   * pairing made; a sign-in owner's card goes to their link in that workspace, as
+   * before email pairings counted. */
+  async function drawingLinkFor(
+    card: OwnerCard,
+    links: readonly OwnerDestination[],
+  ): Promise<OwnerDestination | undefined> {
+    const picked = links.find((link) => link.teamId === card.teamId);
+    if (picked?.source !== "oauth") return picked;
+    const paired = (
+      await deps.slackLinksOf(card.ownerSub).catch(() => [] as SlackLink[])
+    ).filter((link) => link.source === "email" && link.teamId === card.teamId);
+    if (paired.length === 0) return picked;
+    for (const link of paired)
+      if (
+        (await deps.linkAnswer(card.ownerSub, link, card.teamId)) === "answers"
+      )
+        return picked;
+    return undefined;
   }
 
   async function renderCard(card: OwnerCard, note: string | null) {
@@ -514,20 +553,24 @@ export function createSlackOwnerRequests(deps: {
 
   /* UNIT_BOUNDARY_DESCRIPTION: whether a click in this workspace may answer for
    * the owner: only through a link of theirs that answers approvals there. Null
-   * when it may; else the private note the clicker gets. A link that does not
-   * answer because the owner turned cards off gets the note from before email
-   * pairings counted, and an email pairing that may not answer here is told to
-   * sign in once and why. */
+   * when it may; else the private note the clicker gets, and whether that note is
+   * one main gives too. A stranger and a link that answers nothing because the
+   * owner turned cards off get main's words and are refused before any email
+   * guard runs; an email pairing that may not answer here is the one case the
+   * pairing adds, and it is decided inside the owner lock. */
   async function clickRefusal(input: {
     clicker: { sub: string; link: SlackLink } | null;
     ownerSub: string;
     agentId: string;
     teamId: SlackWorkspace;
-  }): Promise<string | null> {
+  }): Promise<{ note: string; main: boolean } | null> {
     const { clicker } = input;
     if (clicker?.sub !== input.ownerSub) {
       const owner = await deps.ownerName(input.agentId, input.teamId);
-      return `Only ${owner ?? "the agent's owner"} can answer this.`;
+      return {
+        note: `Only ${owner ?? "the agent's owner"} can answer this.`,
+        main: true,
+      };
     }
     const answer = await deps.linkAnswer(
       clicker.sub,
@@ -536,32 +579,61 @@ export function createSlackOwnerRequests(deps: {
     );
     if (answer === "answers") return null;
     if (answer === "off")
-      return `Run /${deps.commandName} login once, so your answers in Slack count.`;
+      return {
+        note: `Run /${deps.commandName} login once, so your answers in Slack count.`,
+        main: true,
+      };
+    return { note: emailOnlyRefusal(), main: false };
+  }
+
+  function emailOnlyRefusal(): string {
     return `Run /${deps.commandName} login once: your Slack account here was linked by email, and that link does not verify this account in this workspace, so your answers here do not count until you do.`;
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: the request ids a keyed button names: a card's button by the card's last drawing, which counts only in the workspace the card was posted to, and an approvals list's button by the clicker's own list drawings of the last day. Null, with the note the clicker gets, when the drawing that holds the key is gone.
+  /* UNIT_BOUNDARY_DESCRIPTION: the note an email pairing's click gets when the
+   * drawing it names, the workspace the click came from and the link that answers
+   * now are not one workspace; null when they are. A clicker read that failed
+   * refuses, because an inconclusive read must not grant a decision. */
+  async function pairedClickNote(input: {
+    clicker: { sub: string; link: SlackLink } | null | undefined;
+    ownerSub: string;
+    agentId: string;
+    teamId: SlackWorkspace;
+    drawnIn: string | undefined;
+  }): Promise<string | null> {
+    if (input.clicker === undefined) return emailOnlyRefusal();
+    const refused = await clickRefusal({
+      clicker: input.clicker,
+      ownerSub: input.ownerSub,
+      agentId: input.agentId,
+      teamId: input.teamId,
+    });
+    if (refused) return refused.note;
+    const link = input.clicker?.link;
+    return link?.source === "email" &&
+      link.teamId === input.teamId &&
+      input.drawnIn === input.teamId
+      ? null
+      : emailOnlyRefusal();
+  }
+
+  // UNIT_BOUNDARY_DESCRIPTION: the request ids a keyed button names, with the workspace its card was drawn in so an email click can check it, and an approvals list's button by the clicker's own list drawings of the last day. Null, with the note the clicker gets, when the drawing that holds the key is gone.
   async function requestsOfTarget(
     target: ButtonTarget,
     slackUserId: string,
-    workspace: SlackWorkspace,
-  ): Promise<{ ids: string[] } | { note: string }> {
+  ): Promise<{ ids: string[]; drawnIn?: string } | { note: string }> {
     if (target.kind === "requests") return { ids: target.ids };
-    const clicker = await deps.clickerOf(slackUserId).catch(() => null);
     if (target.kind === "card") {
-      const ids = await cards
-        .buttonRequests({
-          cardId: target.cardId,
-          key: target.key,
-          ...(clicker?.link.source === "email" ? { teamId: workspace } : {}),
-        })
+      const drawn = await cards
+        .buttonRequests({ cardId: target.cardId, key: target.key })
         .catch(() => null);
-      return ids
-        ? { ids }
+      return drawn
+        ? { ids: drawn.ids, drawnIn: drawn.teamId }
         : {
             note: "This card changed after it was drawn, so this button no longer knows its requests. Use the card as it is now, or answer in the app.",
           };
     }
+    const clicker = await deps.clickerOf(slackUserId).catch(() => null);
     const ids = clicker
       ? await cards
           .listButtonRequests(clicker.sub, target.key)
@@ -1092,7 +1164,7 @@ export function createSlackOwnerRequests(deps: {
       const lateThreads =
         allowed && item.state === "waiting" ? lateAllowThreads(card, view) : [];
       await cards.setItemState(card.id, view.id, next);
-      const link = links.find((l) => l.teamId === card.teamId);
+      const link = await drawingLinkFor(card, links);
       if (link && card.messageTs) {
         const shown = await show(card, link, false);
         if (shown === "failed" || shown === "unreachable") {
@@ -1138,7 +1210,7 @@ export function createSlackOwnerRequests(deps: {
       return;
     }
     const links = await workspaceLinks(card.ownerSub);
-    const link = links.find((l) => l.teamId === card.teamId);
+    const link = await drawingLinkFor(card, links);
     if (
       !card.messageTs &&
       link &&
@@ -1183,7 +1255,7 @@ export function createSlackOwnerRequests(deps: {
       );
       if (!item || FINAL_STATES.has(item.state)) continue;
       await cards.setItemState(card.id, q.runId, outcome);
-      const link = links.find((l) => l.teamId === card.teamId);
+      const link = await drawingLinkFor(card, links);
       if (link && card.messageTs) {
         const text = note?.teamId === card.teamId ? note.text : null;
         const shown = await show(card, link, false, text);
@@ -1220,7 +1292,10 @@ export function createSlackOwnerRequests(deps: {
     q: QuestionData,
     link: OwnerDestination,
   ): Promise<boolean> {
-    if (link.source === "email" && !(await pairsHere(q.ownerSub, link)))
+    if (
+      link.source === "email" &&
+      (await pairsHere(q.ownerSub, link)) !== "answers"
+    )
       return false;
     const card =
       (await cards.cardsOfRequest(q.runId)).find(
@@ -1269,8 +1344,11 @@ export function createSlackOwnerRequests(deps: {
     const view = await deps.ports.view(id);
     if (!view || view.status !== "pending")
       return { card: null, shown: "skipped" };
-    if (link.source === "email" && !(await pairsHere(view.ownerSub, link)))
-      return { card: null, shown: "skipped" };
+    if (link.source === "email") {
+      const answer = await pairsHere(view.ownerSub, link);
+      if (answer === "lost") return { card: null, shown: "skipped" };
+      if (answer === "failed") return { card: null, shown: "failed" };
+    }
     if (
       kind !== "turn" &&
       (view.route === "turn" ||
@@ -1356,11 +1434,14 @@ export function createSlackOwnerRequests(deps: {
     const links = turnTeams
       ? linked.filter((link) => turnTeams.has(link.teamId))
       : linked;
-    if (kind === "turn" && links.length === 0) {
+    const refuseUnreached = async () => {
       await withOwnerLock(view.ownerSub, async () => {
         if ((await cards.cardsOfRequest(view.id)).length === 0)
           await deps.ports.refuseUnreachable(view.id);
       }).catch(() => false);
+    };
+    if (kind === "turn" && links.length === 0) {
+      await refuseUnreached();
       return 0;
     }
     const outcomes: { card: OwnerCard | null; shown: Shown | "skipped" }[] = [];
@@ -1392,9 +1473,20 @@ export function createSlackOwnerRequests(deps: {
               .catch(() => false);
           }
       });
-    return outcomes.filter(
+    const placed = outcomes.filter(
       ({ shown }) => shown === "posted" || shown === "edited",
     ).length;
+    /* UNIT_BOUNDARY_DESCRIPTION: a last route that was lost while the placement
+     * waited ends like main's no-route case, so no thread waits for a card that
+     * cannot come; a read that failed is retried by the sweep instead. */
+    if (
+      kind === "turn" &&
+      placed === 0 &&
+      outcomes.every((outcome) => outcome.shown === "skipped") &&
+      (await workspaceLinks(view.ownerSub)).length === 0
+    )
+      await refuseUnreached();
+    return placed;
   }
 
   const api = {
@@ -1445,7 +1537,7 @@ export function createSlackOwnerRequests(deps: {
             kind,
           })) {
             const links = await workspaceLinks(view.ownerSub);
-            const link = links.find((l) => l.teamId === card.teamId);
+            const link = await drawingLinkFor(card, links);
             if (link && card.messageTs) await show(card, link, false);
             if (kind === "turn") await refreshLines(card);
           }
@@ -1489,11 +1581,7 @@ export function createSlackOwnerRequests(deps: {
             ),
           );
       };
-      const resolved = await requestsOfTarget(
-        target,
-        input.slackUserId,
-        input.teamId,
-      );
+      const resolved = await requestsOfTarget(target, input.slackUserId);
       if ("note" in resolved) {
         await note(resolved.note);
         return;
@@ -1514,24 +1602,31 @@ export function createSlackOwnerRequests(deps: {
         agentId: first.agentId,
         teamId: input.teamId,
       });
-      /* UNIT_BOUNDARY_DESCRIPTION: an email pairing is authorized inside the
-       * owner's lock, right before it decides, because the workspace it answers in
-       * can leave the trust list while the click waits; a sign-in link is
-       * authorized as before email pairings counted, once, when the click
-       * arrives. */
+      /* UNIT_BOUNDARY_DESCRIPTION: a refusal main gives is given here, in main's
+       * words, before any email guard runs. An email pairing is otherwise
+       * authorized inside the owner's lock, right before it decides, because the
+       * workspace it answers in can leave the trust list, and even the card's own
+       * workspace can change, while the click waits; a sign-in link is authorized
+       * as before email pairings counted, once, when the click arrives. */
       const paired = clicker?.link.source === "email";
-      if (refusal && !paired) {
-        await note(refusal);
+      if (refusal && (!paired || refusal.main)) {
+        await note(refusal.note);
         return;
       }
       let refusedInLock: string | null = null;
       const results = await withOwnerLock(ownerSub, async () => {
         if (paired) {
-          refusedInLock = await clickRefusal({
-            clicker: await deps.clickerOf(input.slackUserId).catch(() => null),
+          let readFailed = false;
+          const current = await deps.clickerOf(input.slackUserId).catch(() => {
+            readFailed = true;
+            return null;
+          });
+          refusedInLock = await pairedClickNote({
+            clicker: readFailed ? undefined : current,
             ownerSub,
             agentId: first.agentId,
             teamId: input.teamId,
+            drawnIn: resolved.drawnIn,
           });
           if (refusedInLock) return [];
         }
@@ -1592,7 +1687,7 @@ export function createSlackOwnerRequests(deps: {
             const item = (await cards.items(card.id)).find(
               (it) => it.requestId === view.id,
             );
-            const link = links.find((l) => l.teamId === card.teamId);
+            const link = await drawingLinkFor(card, links);
             if (item && !FINAL_STATES.has(item.state) && link && card.messageTs)
               await show(card, link, false);
           }
@@ -1600,7 +1695,9 @@ export function createSlackOwnerRequests(deps: {
         return decided.map((d) => d.result);
       });
       if (refusedInLock) {
-        await note(refusedInLock);
+        await (paired
+          ? input.reply(refusedInLock).catch(() => {})
+          : note(refusedInLock));
         return;
       }
       if (results.includes("conflict"))
@@ -1871,35 +1968,72 @@ export function createSlackOwnerRequests(deps: {
         agentId: q.driverAgentId,
         teamId: input.teamId,
       });
-      /* UNIT_BOUNDARY_DESCRIPTION: an email pairing is authorized inside the
-       * owner's lock, right before it decides, because the workspace it answers in
-       * can leave the trust list while the click waits; a sign-in link is
-       * authorized as before email pairings counted, once, when the click
-       * arrives. */
+      /* UNIT_BOUNDARY_DESCRIPTION: a refusal main gives is given here, in main's
+       * words, before any email guard runs. An email pairing is otherwise
+       * authorized inside the owner's lock, right before it decides, because the
+       * workspace it answers in, and even the card's own workspace, can change
+       * while the click waits; a sign-in link is authorized as before email
+       * pairings counted, once, when the click arrives. */
       const paired = clicker?.link.source === "email";
-      const early = paired ? null : refusal;
-      if (early) {
-        await note(early);
+      if (refusal && (!paired || refusal.main)) {
+        await (paired
+          ? input.reply(refusal.note).catch(() => {})
+          : note(refusal.note));
+        return;
+      }
+      if (!paired && q.status !== "asking") {
+        let noted = false;
+        try {
+          noted = await withOwnerLock(q.ownerSub, () =>
+            settleQuestionItems(q, "settled", answered),
+          );
+        } finally {
+          if (!noted) await note("Already answered.");
+        }
+        return;
+      }
+      const parsed = answerFromFields(input.fields, q.options, input.runId);
+      if ("hint" in parsed) {
+        await note(parsed.hint);
         return;
       }
       const outcome = await withOwnerLock(q.ownerSub, async () => {
         if (paired) {
-          const again = await clickRefusal({
-            clicker: await deps.clickerOf(input.slackUserId).catch(() => null),
+          let readFailed = false;
+          const current = await deps.clickerOf(input.slackUserId).catch(() => {
+            readFailed = true;
+            return null;
+          });
+          const cardsOfRun = await cards
+            .cardsOfRequest(input.runId)
+            .catch(() => []);
+          /* UNIT_BOUNDARY_DESCRIPTION: an email decision counts only when a
+           * question card of this run was drawn in the click's workspace, the
+           * workspace the click came from and the link that answers now agree, and
+           * the list is owner-wide; a read that fails refuses, because an
+           * inconclusive read must not grant a decision. */
+          const refused = await pairedClickNote({
+            clicker: readFailed ? undefined : current,
             ownerSub: q.ownerSub,
             agentId: q.driverAgentId,
             teamId: input.teamId,
+            drawnIn:
+              readFailed || input.inList
+                ? input.inList
+                  ? input.teamId
+                  : undefined
+                : (cardsOfRun.find(
+                    (card) =>
+                      card.kind === "question" && card.teamId === input.teamId,
+                  )?.teamId ?? undefined),
           });
-          if (again) return { kind: "refused" as const, note: again };
+          if (refused) return { kind: "refused" as const, note: refused };
         }
         if (q.status !== "asking")
           return {
             kind: "settled" as const,
             settled: await settleQuestionItems(q, "settled", answered),
           };
-        const parsed = answerFromFields(input.fields, q.options, input.runId);
-        if ("hint" in parsed)
-          return { kind: "hint" as const, hint: parsed.hint };
         const result = await ports.answer({
           runId: input.runId,
           text: parsed.text,
@@ -1917,15 +2051,13 @@ export function createSlackOwnerRequests(deps: {
         return { kind: "answered" as const, result, noted };
       });
       if (outcome.kind === "refused") {
-        await note(outcome.note);
+        await (paired
+          ? input.reply(outcome.note).catch(() => {})
+          : note(outcome.note));
         return;
       }
       if (outcome.kind === "settled") {
         if (!outcome.settled) await note("Already answered.");
-        return;
-      }
-      if (outcome.kind === "hint") {
-        await note(outcome.hint);
         return;
       }
       const { result, noted } = outcome;
@@ -2017,34 +2149,79 @@ export function createSlackOwnerRequests(deps: {
     async closeUntrustedCards(): Promise<number> {
       const gw = await deps.gateway();
       let closed = 0;
-      for (const card of await cards.openCards(500)) {
-        await withOwnerLock(card.ownerSub, async () => {
-          const links = await deps.slackLinksOf(card.ownerSub);
-          const paired = links.some(
-            (link) => link.source === "email" && link.teamId === card.teamId,
-          );
-          if (!paired || deps.trustedWorkspaces.includes(card.teamId)) return;
-          if (gw && card.dmChannel && card.messageTs)
-            await gw
-              .updateMessage({
-                channel: card.dmChannel,
-                ts: card.messageTs,
-                ...retiredCard(),
-                metadata: cardMetadata(card.id),
-                teamId: card.teamId,
-              })
-              .catch((err: unknown) =>
-                getLogger().warn(
-                  { card: card.id, code: slackErrorCode(err) },
-                  "owner_request.untrusted_card_close_failed",
-                ),
-              );
-          await cards.close(card.id);
-          closed++;
+      let failed = 0;
+      let after: { lastChange: Date; id: string } | null = null;
+      /* UNIT_BOUNDARY_DESCRIPTION: every candidate of this pass is read in pages
+       * ordered by the card's last change, so no unrelated card hides one, and a
+       * leadership handoff stops the pass before it writes. */
+      while (await deps.serving()) {
+        const page = await cards.emailCardsInUntrustedTeams({
+          trustedWorkspaces: deps.trustedWorkspaces,
+          after,
+          limit: UNTRUSTED_CARDS_PAGE,
         });
+        if (page.length === 0) break;
+        for (const { card, userId } of page) {
+          after = { lastChange: card.lastChange, id: card.id };
+          if (!(await deps.serving())) break;
+          const dm = gw
+            ? await gw.openDirectMessage(userId, card.teamId).catch(() => null)
+            : null;
+          if (dm === null) {
+            failed++;
+            continue;
+          }
+          /* UNIT_BOUNDARY_DESCRIPTION: only a card whose post sits in an email
+           * pairing's own DM is in scope, so an owner's sign-in DM is never
+           * touched; the post is read again under the owner lock, before it is
+           * redacted. */
+          if (dm !== card.dmChannel) continue;
+          const retired = await withOwnerLock(card.ownerSub, async () => {
+            const fresh = await cards.cardById(card.id).catch(() => null);
+            if (
+              !fresh ||
+              fresh.messageTs === null ||
+              fresh.dmChannel === null ||
+              fresh.dmChannel !== card.dmChannel
+            )
+              return null;
+            const shown = await gw
+              ?.updateMessage({
+                channel: fresh.dmChannel,
+                ts: fresh.messageTs,
+                ...retiredCard(),
+                metadata: cardMetadata(fresh.id),
+                teamId: fresh.teamId,
+              })
+              .then(
+                () => true,
+                (err: unknown) => {
+                  const gone = ["message_not_found", "not_found"].some((code) =>
+                    formatError(err).includes(code),
+                  );
+                  getLogger().warn(
+                    { card: fresh.id, gone, code: slackErrorCode(err) },
+                    "owner_request.untrusted_card_close_failed",
+                  );
+                  return gone;
+                },
+              );
+            if (!shown) return null;
+            /* UNIT_BOUNDARY_DESCRIPTION: the drawing is detached once Slack
+             * confirms the redaction, so the card still holds its requests and
+             * counts as placed, while no later check trusts those coordinates. */
+            await cards.detachPost(fresh.id, fresh.messageTs);
+            return fresh.messageTs;
+          }).catch(() => null);
+          if (retired === null) failed++;
+          else closed++;
+        }
+        if (page.length < UNTRUSTED_CARDS_PAGE) break;
       }
-      if (closed > 0)
-        getLogger().info({ closed }, "owner_request.untrusted_cards_closed");
+      getLogger().info(
+        { closed, failed },
+        "owner_request.untrusted_cards_closed",
+      );
       return closed;
     },
 
