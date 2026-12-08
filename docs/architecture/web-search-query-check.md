@@ -16,12 +16,14 @@ The api-server checks every search whose query it sees.
 That is every platform search, and a held Messages search when the call shows its query.
 The check runs inside the api-server, so no query leaves the cluster to be checked.
 A query that could not be checked is refused, never run unchecked.
+So is a query longer than 4,000 characters, which the check does not read.
 
 ### What it finds
 
 The check knows shapes, not meaning.
 It finds an email address, a phone number, and a payment card or bank account number that passes its checksum.
-It finds a provider key with a known prefix, a token, a private key, and a value assigned to a name such as `password`.
+It finds a provider key with a known prefix, a token and a private key.
+It finds a value with a letter and a digit that is assigned to a name such as `password` or `API_TOKEN`.
 It does not flag text only because it looks random, so a commit id or a hash passes.
 
 The check is one inspector behind a port.
@@ -34,7 +36,7 @@ An allow rule does not answer a flagged query: the search waits as a web search 
 An approve once given earlier for the same query still lets it through once.
 
 The approval names the kinds found, and the web UI marks the found text in the query.
-A Slack card names the kinds only.
+Slack is outside the cluster, so a Slack card names the kinds and shows the query with each found text replaced by its kind.
 The approval takes **Allow once** and **Deny**, and the server refuses the two rule answers for it.
 So one answer never decides a later search.
 
@@ -48,14 +50,15 @@ It never holds the query or the found text.
 
 ## Guarantees
 
-- A flagged query leaves the cluster only after its owner allowed that one search.
+- A flagged query reaches the search provider only after its owner allowed that one search.
+- The found text of a flagged query is not sent to Slack.
 - No answer to a flagged search writes the agent's web search rule.
 - A query is checked inside the api-server, and an unchecked query does not leave.
 - Nothing turns the check off for an agent with web search control on.
 
 ## Limits
 
-- The check misses what has no known shape: a name, a customer, a project, a secret with no prefix.
+- The check misses what has no known shape: a name, a customer, a project, a secret with no prefix, a password of letters only.
 - It can flag text that only looks like data, which costs the owner an approval and an unattended run its search.
 - A Messages search whose query the model writes at the provider is not checked.
   The further queries an allowed Messages search may run are not checked either.

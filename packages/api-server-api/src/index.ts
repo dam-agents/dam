@@ -917,6 +917,7 @@ export type {
   SpendLimitPayload,
   McpToolCallPayload,
   SlackPostPayload,
+  WebSearchPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
   HeldPromptEnd,

@@ -15,7 +15,7 @@ export interface WebSearchRefusal {
 const MESSAGE_ID = "msg_platform_web_search_refused";
 const TOOL_USE_ID = "srvtoolu_platform_web_search_refused";
 
-// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from or from a sub-agent that cannot ask, whose text names the kinds found and never the data, and `unchecked` a query the platform could not check.
+// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from or from a sub-agent that cannot ask, whose text names the kinds found and never the data, `unchecked` a query the platform could not check, and `too-long` a query longer than the check reads.
 export type WebSearchRefusalReason =
   | "denied"
   | "rule"
@@ -26,7 +26,8 @@ export type WebSearchRefusalReason =
   | "used-up"
   | "unheld"
   | "sensitive"
-  | "unchecked";
+  | "unchecked"
+  | "too-long";
 
 const STILL_ON =
   "Web search is not turned off for this agent: a later search is asked about again.";
@@ -52,6 +53,8 @@ function whyRefused(
     sensitive: `The query of this search looks like it holds ${sensitiveKindsPhrase(flagged)}. Such a search needs the owner's approval each time, whatever the agent's web search rule says, and nobody can give one in this run. If the search does not need that data, search again without it.`,
     unchecked:
       "The platform could not check the query of this search for personal data and secrets, so it did not run. Retry in a moment.",
+    "too-long":
+      "The query of this search is too long for the platform to check for personal data and secrets, so it did not run. Search again with a query of a few words.",
   }[reason];
 }
 

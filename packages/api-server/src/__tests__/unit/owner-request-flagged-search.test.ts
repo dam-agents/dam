@@ -119,4 +119,18 @@ describe("the Slack row of a flagged web search", () => {
     expect(valueOf("Allow once")).toContain("search-1");
     expect(JSON.stringify(blocks)).toContain("looks like it holds");
   });
+
+  // TEST_SCENARIO: a scheduled run's refused search lands on a background card, which draws it as a group row. That row also says what was found, since it is the only place the owner learns why the search was refused although the rule allows search.
+  it("says what was found on a refused search of a background card", () => {
+    const blocks = hostRow(
+      [rowOf(searchView({ refusedIn: "schedule" }))],
+      APP_URL,
+    );
+    const text = JSON.stringify(blocks);
+    expect(text).toContain("Refused at once in a scheduled run");
+    expect(text).toContain(
+      "This query looks like it holds an email address and an API key.",
+    );
+    expect(buttonLabels(blocks).join("|")).not.toContain("Always");
+  });
 });

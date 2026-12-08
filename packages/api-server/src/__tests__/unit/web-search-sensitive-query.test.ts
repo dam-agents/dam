@@ -175,8 +175,9 @@ describe("a web search whose query looks sensitive", () => {
     }
   });
 
-  // TEST_SCENARIO: a sub-agent in open mode cannot ask the owner. With an "always allow" rule its clean search runs, and its flagged search is refused with the text about sensitive data and files no approval.
+  // TEST_SCENARIO: a sub-agent in open mode cannot ask the owner. With an "always allow" rule its clean search runs, and its flagged search is refused with the text about sensitive data and files no approval. The log gives the flag as the reason, not a missing rule.
   it("refuses a flagged search of an open child", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
     const w = world({ rule: "allow", openChild: true });
     expect(await w.search(CLEAN)).toEqual({ kind: "allow", released: false });
     expect(await w.search(FLAGGED)).toMatchObject({
@@ -185,6 +186,10 @@ describe("a web search whose query looks sensitive", () => {
       flagged: ["email"],
     });
     expect(w.repo.inserts).toBe(0);
+    expect(log.mock.calls.at(-1)![2]).toMatchObject({
+      decision: "deny",
+      reason: "flagged-open-child",
+    });
   });
 
   // TEST_SCENARIO: an approve once given for a flagged query while no call waited is used by the agent's next call with the same query, as for any search. A third call asks again.
@@ -213,6 +218,17 @@ describe("a web search whose query looks sensitive", () => {
     const outcome = await w.search(CLEAN);
     expect(outcome).toMatchObject({ kind: "refuse", reason: "unchecked" });
     expect((outcome as { text: string }).text).toContain("could not check");
+    expect(w.repo.inserts).toBe(0);
+  });
+
+  // TEST_SCENARIO: a Messages search can carry a query of any length, and the check must not read one so long that it would hold up the api-server. Such a search is refused with a text that asks for a short query, and the inspector never sees it.
+  it("refuses a query too long to check", async () => {
+    const inspect = vi.fn(createPatternQueryInspector().inspect);
+    const w = world({ rule: "allow", inspector: { inspect } });
+    const outcome = await w.search("a".repeat(4001));
+    expect(outcome).toMatchObject({ kind: "refuse", reason: "too-long" });
+    expect((outcome as { text: string }).text).toContain("too long");
+    expect(inspect).not.toHaveBeenCalled();
     expect(w.repo.inserts).toBe(0);
   });
 

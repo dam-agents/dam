@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   findSensitiveSpans,
   flaggedQueryOf,
+  MAX_CHECKED_QUERY_LENGTH,
+  maskedQuery,
 } from "../../modules/approvals/domain/sensitive-query.js";
 
 function found(query: string): string[] {
@@ -20,6 +22,35 @@ describe("sensitive data in a search query", () => {
     ["owner of (415) 555-2671", ["phone:(415) 555-2671"]],
     ["owner of 415-555-2671", ["phone:415-555-2671"]],
     ["charge 4111 1111 1111 1111 failed", ["payment_card:4111 1111 1111 1111"]],
+    ["card 4111 1111 1111 1111 123", ["payment_card:4111 1111 1111 1111"]],
+    ["pay 4111111111111111 123 12/26", ["payment_card:4111111111111111"]],
+    ["order 12 4111-1111-1111-1111", ["payment_card:4111-1111-1111-1111"]],
+    ["amex 3782 822463 10005 declined", ["payment_card:3782 822463 10005"]],
+    ["DB_PASSWORD=hunter2abc refused", ["password:DB_PASSWORD=hunter2abc"]],
+    [
+      "export GITHUB_TOKEN=abcdef123456 fails",
+      ["password:GITHUB_TOKEN=abcdef123456"],
+    ],
+    [
+      "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI7K rejected",
+      ["password:AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI7K"],
+    ],
+    [
+      'config {"password": "hunter2abc9"} invalid',
+      ['password:password": "hunter2abc9'],
+    ],
+    [
+      "my_password = 'hunter2abc' wrong",
+      ["password:my_password = 'hunter2abc"],
+    ],
+    [
+      "401 with sk-proj-Ab3dEfGh1jKlMn0pQrStUv",
+      ["api_key:sk-proj-Ab3dEfGh1jKlMn0pQrStUv"],
+    ],
+    [
+      "login jana@mail.example.com:Passw0rd! fails",
+      ["email:jana@mail.example.com"],
+    ],
     [
       "transfer to DE89 3704 0044 0532 0130 00 bounced",
       ["iban:DE89 3704 0044 0532 0130 00"],
@@ -73,6 +104,15 @@ describe("sensitive data in a search query", () => {
     "git revert 9fceb02d0ae598e95dc970b74767f19372d61af8",
     "git clone git@github.com:dam-agents/dam.git permission denied",
     "pip install requests@2.32 breaks",
+    "git clone git@gitlab.example.com:team/repo.git fails",
+    "scp deploy@build.internal.corp.net:/var/log/x . hangs",
+    "2023 2024 2025 2026 revenue",
+    "tracking number 1234567890123452 status",
+    "python 3.12 pwd=os.getcwd() returns None",
+    "how to reset password = forgot in django",
+    "sk-learn-random-forest-classifier-example",
+    "max_tokens=4096 too small",
+    "what is a refresh token: explained",
     "sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "what happened on 2026-12-01",
     "unix time 1733011200000 to date",
@@ -89,6 +129,37 @@ describe("sensitive data in a search query", () => {
     "tel 555-0100 fictional numbers",
   ])("leaves %j alone", (query) => {
     expect(found(query)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a card number rarely stands alone. With a security code after it or an order number before it, the digits around it must not hide it: the find is the card number alone.
+  it("finds a card number among other digits", () => {
+    expect(found("order 12 4111 1111 1111 1111 123")).toEqual([
+      "payment_card:4111 1111 1111 1111",
+    ]);
+  });
+
+  // TEST_SCENARIO: some shapes cost time that grows fast with the length of the text, and the check runs on the api-server's one thread. A text at the length limit is checked in well under a second even when it is built to be slow, and a longer one is not checked at all.
+  it("checks a text of the longest length quickly and no longer one", () => {
+    for (const slow of ["a", "eyJ", "1 ", "a.", "+1"]) {
+      const text = slow
+        .repeat(MAX_CHECKED_QUERY_LENGTH)
+        .slice(0, MAX_CHECKED_QUERY_LENGTH);
+      const started = performance.now();
+      findSensitiveSpans(text);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+    expect(() =>
+      findSensitiveSpans("a".repeat(MAX_CHECKED_QUERY_LENGTH + 1)),
+    ).toThrow(RangeError);
+  });
+
+  // TEST_SCENARIO: a Slack card shows a flagged query before the owner answered, and Slack is outside the cluster. The card's query has each found text replaced by its kind, and keeps the words around it.
+  it("replaces each found text by its kind for a card", () => {
+    const query = "who is jana@example.com key AKIAIOSFODNN7EXAMPLE now";
+    expect(maskedQuery(query, findSensitiveSpans(query))).toBe(
+      "who is [an email address] key [an API key] now",
+    );
+    expect(maskedQuery("dam release notes", [])).toBe("dam release notes");
   });
 
   // TEST_SCENARIO: a key pasted after `api_key=` matches two shapes. The find that starts first stays and the other is dropped, so the approval marks each character once.

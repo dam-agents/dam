@@ -809,7 +809,14 @@ export function hostRow(
           : []),
         ...(from ? [from] : []),
         ...(waiting.length === 0
-          ? [refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!)]
+          ? [
+              refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!),
+              ...open
+                .map((row) => row.view.search?.flagged)
+                .filter((flagged) => flagged != null)
+                .slice(0, 1)
+                .map(flaggedQueryLine),
+            ]
           : []),
         ...cutNote(title, shownCut ?? null),
       ],

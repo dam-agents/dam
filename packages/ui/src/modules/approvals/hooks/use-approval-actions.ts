@@ -253,7 +253,7 @@ export function useApprovalActions(
       danger: false,
       disabled: inflight,
       tooltip:
-        "Every later web search of this agent goes ahead without asking, whatever the query. Change it under Web search in Network settings.",
+        "Every later web search of this agent goes ahead without asking, except a query that looks like it holds personal data or a secret. Change it under Web search in Network settings.",
       resolvedLabel: "Always allowed",
       run: () => direct(() => each(approvePermanent.mutateAsync)),
     },

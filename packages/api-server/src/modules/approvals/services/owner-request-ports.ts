@@ -13,7 +13,9 @@ import {
   type RefusedIn,
   type SensitiveDataKind,
   type SessionCategory,
+  type WebSearchPayload,
 } from "api-server-api";
+import { maskedQuery } from "../domain/sensitive-query.js";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
 import { emit, EventType } from "../../../events.js";
@@ -92,8 +94,16 @@ const PROMPT_OPTION_KINDS: readonly AcpPermissionOptionKind[] = [
   "reject_always",
 ];
 
+function cardQueryOf(payload: WebSearchPayload): string | null {
+  return payload.query !== null && payload.flagged
+    ? maskedQuery(payload.query, payload.flagged.spans)
+    : payload.query;
+}
+
 function summaryOf(row: PendingApprovalRow): string {
   const { payload } = row;
+  if (payload.kind === "web_search" && payload.flagged)
+    return `Web search: ${cardQueryOf(payload) ?? "The model chooses the query"}`;
   if (payload.kind === "ext_authz") {
     const host = `${payload.host}${payload.port ? `:${payload.port}` : ""}`;
     return payload.method === "*"
@@ -312,7 +322,7 @@ export function createOwnerRequestPorts(deps: {
         search:
           row.payload.kind === "web_search"
             ? {
-                query: row.payload.query,
+                query: cardQueryOf(row.payload),
                 followUps: row.payload.platform
                   ? 0
                   : WEB_SEARCH_FOLLOW_UP_QUERIES,

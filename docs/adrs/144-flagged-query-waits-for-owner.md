@@ -26,11 +26,12 @@ The api-server checks every web search query it can see for text that looks like
 - A deny rule still refuses first.
 - A flagged search takes "allow once" and "deny" only; no answer to it writes a rule.
 - A run nobody attends, and a sub-agent that cannot ask, get a flagged search refused at once.
-- The approval names the kinds found and marks the found text; Slack names the kinds.
+- The approval names the kinds found and marks the found text.
+  A Slack card names the kinds and shows the query with the found text replaced, since Slack is a third party too.
 - The first check knows fixed shapes: email addresses, phone numbers, payment card and bank account numbers, provider keys, tokens, private keys, and passwords assigned by name.
   It does not flag text only because it looks random, and it knows no confidential terms.
 - The check sits behind one port inside the api-server, so a classifier can replace or join the shapes.
-- A query that could not be checked is refused.
+- A query that could not be checked, or is too long to check, is refused.
 - Nothing turns the check off.
 - The security log records the kinds found, never the query.
 
@@ -53,6 +54,6 @@ The api-server checks every web search query it can see for text that looks like
 - **Harder:** the check misses what has no known shape, such as a name, a customer or a project.
   It is a net for accidents, not a guarantee.
 - **Harder:** a false find costs the owner an approval and an unattended run a search.
-  The shapes are tested against 19 everyday queries that must pass, and that list has to grow with reports.
+  The shapes are tested against 28 everyday queries that must pass, and that list has to grow with reports.
 - **Committed-to:** a query is checked inside the api-server, before anything leaves the cluster, and an unchecked query does not leave.
 - **Committed-to:** a flagged search is never remembered by a rule.
