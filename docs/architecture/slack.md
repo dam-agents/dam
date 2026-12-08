@@ -77,7 +77,7 @@ The Bridge also pairs a person who writes first to an unbound DM, with the same 
 A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.
 
-A person can close their DM themselves with **Disconnect** on the **Home tab** ([slack-home](slack-home.md)), which only their own **Get started** bind brings back.
+A person can close their DM themselves with **Disconnect** on the **Home tab** ([slack-home](slack-home.md)), and their own later **Get started** stops the mailbox from pairing them back.
 
 ### Companion apps
 

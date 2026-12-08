@@ -34,6 +34,10 @@ export type SlackHomeArgs = {
   | {
       linked: null;
       getStartedUrl: string;
+      /* UNIT_BOUNDARY_DESCRIPTION: a person who closed this DM and never signed in
+       * again still gets the control when a binding came back: their own press is
+       * what lets them repeat it, and the welcome keeps the way back beside it. */
+      canDisconnect?: boolean;
     }
   | {
       linked: {
@@ -142,6 +146,7 @@ export function slackHomeView(args: SlackHomeArgs): ChannelBlock {
             },
           ],
         },
+        ...(args.canDisconnect === true ? [disconnectBlock(brandName)] : []),
       ],
     };
   }
@@ -162,35 +167,35 @@ export function slackHomeView(args: SlackHomeArgs): ChannelBlock {
       section(
         `*Web app* <${settingsUrl}|Settings> · <${connectionsUrl}|Connections>`,
       ),
-      ...(linked.canDisconnect === true
-        ? [
-            {
-              type: "actions",
-              elements: [
-                {
-                  type: "button",
-                  action_id: HOME_DISCONNECT_ACTION,
-                  text: { type: "plain_text", text: "Disconnect" },
-                  style: "danger",
-                  /* UNIT_BOUNDARY_DESCRIPTION: Slack allows 300 characters here
-                   * and refuses the whole page over it, so the text is fixed and
-                   * short: no brand, no agent name, nothing that grows. */
-                  confirm: {
-                    title: { type: "plain_text", text: "Disconnect this DM?" },
-                    text: {
-                      type: "mrkdwn",
-                      text:
-                        "Your agents stop answering your direct message and your Slack account is unlinked here. " +
-                        "Agents in channels keep working. Press Get started in the DM to connect again.",
-                    },
-                    confirm: { type: "plain_text", text: "Disconnect" },
-                    deny: { type: "plain_text", text: "Keep it" },
-                  },
-                },
-              ],
-            },
-          ]
-        : []),
+      ...(linked.canDisconnect === true ? [disconnectBlock(brandName)] : []),
+    ],
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the one control that changes anything here. Slack
+ * allows 300 characters for its confirmation and refuses the whole page over it,
+ * so the text is fixed and short: no brand, no agent name, nothing that grows. */
+function disconnectBlock(_brandName: string): ChannelBlock {
+  return {
+    type: "actions",
+    elements: [
+      {
+        type: "button",
+        action_id: HOME_DISCONNECT_ACTION,
+        text: { type: "plain_text", text: "Disconnect" },
+        style: "danger",
+        confirm: {
+          title: { type: "plain_text", text: "Disconnect this DM?" },
+          text: {
+            type: "mrkdwn",
+            text:
+              "Your agents stop answering your direct message and your Slack account is unlinked here. " +
+              "Agents in channels keep working. Press Get started in the DM to connect again.",
+          },
+          confirm: { type: "plain_text", text: "Disconnect" },
+          deny: { type: "plain_text", text: "Keep it" },
+        },
+      },
     ],
   };
 }

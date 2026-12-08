@@ -16,6 +16,7 @@ import {
   sql,
   userFeatures,
   type Db,
+  type DbTx,
 } from "db";
 import type {
   OwnerCardKind,
@@ -36,6 +37,32 @@ export interface OwnerCard {
   lastChange: Date;
   createdAt: Date;
   sealedAt: Date | null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a drawing whose destination the platform has
+ * forgotten — enough to redact the message where it stands and nothing else. */
+export interface DetachedDrawing {
+  cardId: string;
+  ownerSub: string;
+  teamId: string;
+  agentId: string;
+  kind: OwnerCardKind;
+  dmChannel: string;
+  messageTs: string;
+}
+
+function toDetachedDrawing(
+  row: typeof ownerRequestCards.$inferSelect,
+): DetachedDrawing {
+  return {
+    cardId: row.id,
+    ownerSub: row.ownerSub,
+    teamId: row.teamId,
+    agentId: row.agentId,
+    kind: row.kind as OwnerCardKind,
+    dmChannel: row.dmChannel ?? "",
+    messageTs: row.messageTs ?? "",
+  };
 }
 
 export interface OwnerCardItem {
@@ -117,11 +144,15 @@ export interface OwnerRequestCardsRepository {
    * conversation, so a press that closes it has to retire what any owner's card
    * left there. */
   openCardsInDm(teamId: string, dmChannelId: string): Promise<OwnerCard[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: forget where a card last drew itself while keeping
-   * the card open, so its request still counts as placed — the owner was
-   * reachable when it was drawn — and no later update can be written back into
-   * that conversation. */
-  retireDrawing(cardId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forget where every open drawing in one workspace's
+   * DM last drew itself, inside the caller's transaction, and answer what it was:
+   * the card stays open, so its request still counts as placed, and no later
+   * update can be written back into that conversation. The coordinates are what a
+   * best-effort Slack redaction needs afterwards. */
+  detachDrawingsInDm(
+    tx: DbTx,
+    input: { teamId: string; dmChannelId: string },
+  ): Promise<DetachedDrawing[]>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
@@ -478,11 +509,19 @@ export function createOwnerRequestCardsRepository(
       return rows.map(toCard);
     },
 
-    async retireDrawing(cardId) {
-      await db
+    async detachDrawingsInDm(tx, input) {
+      const rows = await tx
         .update(ownerRequestCards)
         .set({ dmChannel: null, messageTs: null })
-        .where(eq(ownerRequestCards.id, cardId));
+        .where(
+          and(
+            eq(ownerRequestCards.teamId, input.teamId),
+            eq(ownerRequestCards.dmChannel, input.dmChannelId),
+            isNull(ownerRequestCards.closedAt),
+          ),
+        )
+        .returning();
+      return rows.map(toDetachedDrawing);
     },
 
     async openCardsOf(ownerSub) {

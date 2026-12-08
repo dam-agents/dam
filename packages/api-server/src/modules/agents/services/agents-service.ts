@@ -382,6 +382,9 @@ export interface SlackBindingPort {
     keycloakSub: string;
     channelTitle?: string;
     onboard?: boolean;
+    /* UNIT_BOUNDARY_DESCRIPTION: when this authorization was minted, so a bind can
+     * tell the press it undoes from a newer one. */
+    createdAt: number;
   } | null>;
   consumeFlow(flowId: string): Promise<void>;
   isAssistant(agentId: string): Promise<boolean>;
@@ -561,16 +564,17 @@ export function executeSlackBind(deps: {
     slackChannelId: string,
     teamId: string,
     postOnly: boolean,
+    dm?: { slackUserId: string; mintedAt: number },
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
   /* UNIT_BOUNDARY_DESCRIPTION: the one write a completed Get started makes on the
-   * Disconnect state: it deletes the mark a press left, so the person's own DM
-   * pairs again. With no mark it deletes nothing, which is what every ordinary
-   * bind does. */
-  clearDmOptOut: (input: {
-    teamId: string;
-    slackUserId: string;
-  }) => Promise<void>;
+   * Disconnect state, inside that bind's own transaction: it deletes the mark a
+   * press left before the flow was minted, so the person's own DM pairs again and
+   * a newer press survives. With no mark it deletes nothing. */
+  clearDmOptOut: (
+    tx: DbTx,
+    input: { teamId: string; slackUserId: string; mintedAt: number },
+  ) => Promise<void>;
 }) {
   return async (
     agentId: string,
@@ -605,6 +609,13 @@ export function executeSlackBind(deps: {
       flow.slackChannelId,
       flow.teamId,
       postOnly,
+      /* UNIT_BOUNDARY_DESCRIPTION: the only bind that can undo a press — a "Get
+       * started" completed into the person's own DM — names them and the moment
+       * that flow was minted, so the bind's own transaction clears the mark the
+       * press left without touching a newer one. */
+      flow.onboard === true && isSlackDirectMessageId(flow.slackChannelId)
+        ? { slackUserId: flow.slackUserId, mintedAt: flow.createdAt }
+        : undefined,
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -647,14 +658,7 @@ export function executeSlackBind(deps: {
       flow.onboard &&
       isSlackDirectMessageId(flow.slackChannelId) &&
       (await deps.binding.isAssistant(agentId))
-    ) {
-      /* UNIT_BOUNDARY_DESCRIPTION: the person's own way back — the press this
-       * bind undoes left a mark, and it goes here; with no mark this deletes
-       * nothing. It is best effort like the greeting below, because the binding
-       * already stands and another Get started can finish it. */
-      await deps
-        .clearDmOptOut({ teamId: flow.teamId, slackUserId: flow.slackUserId })
-        .catch(() => {});
+    )
       await deps.binding
         .welcome(agentId, flow.teamId, flow.slackChannelId)
         .catch((e: unknown) =>
@@ -669,7 +673,7 @@ export function executeSlackBind(deps: {
             detail: { slackChannelId: flow.slackChannelId },
           }),
         );
-    } else
+    else
       await announceSlackConnect(
         deps.binding,
         deps.owner ?? null,
@@ -866,12 +870,13 @@ export function createAgentsService(deps: {
   forgetAllSlackThreads: (agentId: string) => Promise<void>;
   unitOfWork: UnitOfWork;
   /* UNIT_BOUNDARY_DESCRIPTION: the write a completed Get started bind makes on
-   * the Disconnect state: it deletes the mark a press left. It is a no-op with no
-   * mark, so it changes nothing for a person who never pressed the button. */
-  clearDmOptOut: (input: {
-    teamId: string;
-    slackUserId: string;
-  }) => Promise<void>;
+   * the Disconnect state, inside its own transaction: it deletes the mark a press
+   * left before the flow was minted. It is a no-op with no mark, so it changes
+   * nothing for a person who never pressed the button. */
+  clearDmOptOut: (
+    tx: DbTx,
+    input: { teamId: string; slackUserId: string; mintedAt: number },
+  ) => Promise<void>;
   channelsTxRepo: {
     upsertChannel: (
       tx: DbTx,
@@ -1305,6 +1310,10 @@ export function createAgentsService(deps: {
     modes: SlackBindingModes,
     knownWorkspace?: string,
     customEmoji?: string[] | null,
+    /* UNIT_BOUNDARY_DESCRIPTION: the press a completed Get started undoes, given
+     * only by that bind: the mark it names is deleted in this same transaction,
+     * once the binding stands, so the two can never disagree. */
+    dmOptOut?: { slackUserId: string; mintedAt: number },
   ): Promise<SlackConnectResult> => {
     const infra = await deps.repo.get(id, deps.owner);
     if (!infra) return err({ type: "AgentNotFound" });
@@ -1340,6 +1349,11 @@ export function createAgentsService(deps: {
           ...(requestedPostOnly ? { postOnly: true } : {}),
           ...(customEmoji !== undefined ? { customEmoji } : {}),
         });
+        if (dmOptOut !== undefined && workspace.teamId !== undefined)
+          await deps.clearDmOptOut(tx, {
+            teamId: workspace.teamId,
+            ...dmOptOut,
+          });
       } catch (e) {
         if (isSlackChannelUniqueViolation(e)) {
           return err({ type: "ChannelAlreadyBound" as const });
@@ -2672,12 +2686,17 @@ export function createAgentsService(deps: {
         getAgent: namedAgent,
         findChannelBindings: deps.findSlackBindings,
         readDefault: readConversationDefault,
-        connectShared: (id, slackChannelId, teamId, postOnly) =>
+        connectShared: (id, slackChannelId, teamId, postOnly, dm) =>
           connectSlackImpl(
             id,
             slackChannelId,
             postOnly ? { postOnly: true } : {},
             teamId,
+            /* UNIT_BOUNDARY_DESCRIPTION: the press the bind undoes, if any: the
+             * transaction that writes the binding deletes the mark it names, so a
+             * failure there fails the bind rather than reporting a success. */
+            undefined,
+            dm,
           ),
         binding,
         clearDmOptOut: deps.clearDmOptOut,

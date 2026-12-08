@@ -68,7 +68,10 @@ async function harness(opts?: {
   });
 
   const clearDmOptOut = vi.fn(
-    async (_input: { teamId: string; slackUserId: string }) => {},
+    async (
+      _tx: unknown,
+      _input: { teamId: string; slackUserId: string; mintedAt: number },
+    ) => {},
   );
   const run = executeSlackBind({
     owner: opts?.owner === undefined ? OWNER : opts.owner,
@@ -108,6 +111,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
+      undefined,
     );
     expect(await h.store.peek(h.flowId)).toBe(null);
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
@@ -125,6 +129,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       true,
+      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("can now post here");
@@ -173,6 +178,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
+      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("Send `@DAM my-agent` to talk to it.");
@@ -265,6 +271,7 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
@@ -297,6 +304,7 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
     );
   });
 
@@ -311,34 +319,38 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       true,
+      { slackUserId: "U-7", mintedAt: 1_000 },
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
   });
 
-  /* TEST_SCENARIO: AC-49 — a completed Get started bind of the assistant deletes
-   * the mark the press left, in the same call that greets; a bind that is not
-   * that one deletes nothing. */
-  it("clears the mark for the assistant's own DM bind only", async () => {
+  /* TEST_SCENARIO: AC-49 — the bind's own transaction is what deletes the mark
+   * the press left, named by the moment that flow was minted so a newer press
+   * survives; a bind that is not a "Get started" into a DM deletes nothing. */
+  it("clears only the press its own transaction undoes", async () => {
     const h = await harness({ onboardDm: true });
     expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
-    expect(h.clearDmOptOut).toHaveBeenCalledWith({
-      teamId: "T-HERE",
-      slackUserId: "U-7",
-    });
-
-    const picked = await harness({ onboardDm: true });
-    picked.binding.isAssistant = async () => false;
-    expect(await picked.run("agent-1", picked.flowId)).toMatchObject({
-      ok: true,
-    });
-    expect(picked.clearDmOptOut).not.toHaveBeenCalled();
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "D-7",
+      "T-HERE",
+      false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
+    );
+    expect(h.binding.welcome).toHaveBeenCalled();
 
     const channel = await harness();
     expect(await channel.run("agent-1", channel.flowId)).toMatchObject({
       ok: true,
     });
-    expect(channel.clearDmOptOut).not.toHaveBeenCalled();
+    expect(channel.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "C-1",
+      "T-HERE",
+      false,
+      undefined,
+    );
   });
 
   // TEST_SCENARIO: an onboarding flow is still bound to the Slack person's own sign-in: another signed-in account cannot use it.

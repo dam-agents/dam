@@ -38,6 +38,7 @@ import {
   type ApprovalsListEntry,
 } from "../domain/owner-approvals-list.js";
 import type {
+  DetachedDrawing,
   OwnerCard,
   OwnerCardItem,
   OwnerRequestCardsRepository,
@@ -1312,7 +1313,13 @@ export function createSlackOwnerRequests(deps: {
     )
       await withOwnerLock(view.ownerSub, async () => {
         const refused = new Set<string>();
-        for (const { card } of outcomes)
+        for (const { card } of outcomes) {
+          /* UNIT_BOUNDARY_DESCRIPTION: a card whose drawing was withdrawn by a
+           * Disconnect has already delivered its requests once, so a replacement
+           * nobody can receive says nothing about whether the owner is reachable:
+           * failing to draw it again never decides the approvals it holds. */
+          if (card && card.dmChannel === null && card.postedAt !== null)
+            continue;
           for (const item of card ? await cards.items(card.id) : []) {
             if (refused.has(item.requestId)) continue;
             refused.add(item.requestId);
@@ -1320,6 +1327,7 @@ export function createSlackOwnerRequests(deps: {
               .refuseUnreachable(item.requestId)
               .catch(() => false);
           }
+        }
       });
     return outcomes.filter(
       ({ shown }) => shown === "posted" || shown === "edited",
@@ -1612,27 +1620,36 @@ export function createSlackOwnerRequests(deps: {
       });
     },
 
-    /* UNIT_BOUNDARY_DESCRIPTION: the person closed their DM with the app, so every
-     * open drawing in that very IM is redacted where it stands and forgotten as a
-     * destination, under the owner of each drawing: no later update can be written
-     * into a conversation its person closed. The card itself stays open, so its
-     * request still counts as placed and no sweep reads the withdrawal as an
-     * unreachable owner; the request keeps waiting in the app. */
-    async disconnected(input: {
-      teamId: string;
-      dmChannelId: string;
-    }): Promise<void> {
-      for (const card of await cards.openCardsInDm(
-        input.teamId,
-        input.dmChannelId,
-      ))
-        await withOwnerLock(card.ownerSub, async () => {
-          await redactCard(card, "disconnected");
-          await cards.retireDrawing(card.id);
-        }).catch((err: unknown) =>
+    /* UNIT_BOUNDARY_DESCRIPTION: the drawings a closed DM held are redacted where
+     * they stand — a line naming no request detail and one button into the app —
+     * from the coordinates the closing transaction read, under the owner of each.
+     * The destination is already forgotten there, so this is Slack's copy only and
+     * a failed edit leaves nothing a later refresh could write to. */
+    async redactDrawings(drawings: readonly DetachedDrawing[]): Promise<void> {
+      for (const drawing of drawings)
+        await withOwnerLock(drawing.ownerSub, () =>
+          redactCard(
+            {
+              id: drawing.cardId,
+              ownerSub: drawing.ownerSub,
+              teamId: drawing.teamId,
+              agentId: drawing.agentId,
+              kind: drawing.kind,
+              dmChannel: drawing.dmChannel,
+              messageTs: drawing.messageTs,
+              postedAt: null,
+              threads: [],
+              agentName: null,
+              lastChange: new Date(),
+              createdAt: new Date(),
+              sealedAt: null,
+            },
+            "disconnected",
+          ),
+        ).catch((err: unknown) =>
           getLogger().warn(
-            { card: card.id, code: slackErrorCode(err) },
-            "owner_request.disconnect_retire_failed",
+            { card: drawing.cardId, code: slackErrorCode(err) },
+            "owner_request.disconnect_redact_failed",
           ),
         );
     },

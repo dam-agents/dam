@@ -2202,7 +2202,19 @@ export async function bootstrap() {
       connected: async (teamId, dmChannelId) =>
         (await slackDmBridges.bindingsInConversation(teamId, dmChannelId))
           .length > 0,
-      disconnect: (input) => slackDmBridges.disconnectDm(input),
+      closed: (teamId, slackUserId) =>
+        slackDmBridges.optOut(teamId, slackUserId),
+      /* UNIT_BOUNDARY_DESCRIPTION: the press and the detaching of the drawings it
+       * closes happen in one transaction, so a DM this press shut keeps no stored
+       * destination even if the process stops before Slack is told. */
+      disconnect: (input) =>
+        db.transaction(async (tx) => {
+          await slackDmBridges.disconnectDm(tx, input);
+          return ownerRequestCards.detachDrawingsInDm(tx, {
+            teamId: input.teamId,
+            dmChannelId: input.dmChannelId,
+          });
+        }),
     },
   };
 

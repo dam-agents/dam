@@ -516,36 +516,47 @@ export function createSlackDmBridgesRepository(db: Db) {
    * Channel bindings and every other DM stay. A press always does all of it, so a
    * second press after a rebind closes that binding again.
    */
-  async function disconnectDm(input: {
-    teamId: string;
-    dmChannelId: string;
-    slackUserId: string;
-    ownerSub: string;
-  }): Promise<void> {
-    await tx(async (t) => {
-      await lockSlackDm(t, input.slackUserId);
-      if (!(await linkNamesWorkspace(t, input)))
-        throw new Error("the link this press was read from is gone");
-      await t
-        .delete(channels)
-        .where(slackBindingInConversation(input.teamId, input.dmChannelId));
-      await t
-        .delete(slackOwnedThreads)
-        .where(
-          and(
-            eq(slackOwnedThreads.teamId, input.teamId),
-            eq(slackOwnedThreads.channelId, input.dmChannelId),
-          ),
-        );
-      await t
-        .delete(slackDmBridges)
-        .where(
-          and(
-            eq(slackDmBridges.teamId, input.teamId),
-            eq(slackDmBridges.dmChannelId, input.dmChannelId),
-            eq(slackDmBridges.state, "active"),
-          ),
-        );
+  async function disconnectDm(
+    t: DbTx,
+    input: {
+      teamId: string;
+      dmChannelId: string;
+      slackUserId: string;
+      /* UNIT_BOUNDARY_DESCRIPTION: the account this press is made for, or null for
+       * the repeat a person needs when only a binding came back: their own mark is
+       * the authorization then, and there is no link left to delete. */
+      ownerSub: string | null;
+    },
+  ): Promise<void> {
+    await lockSlackDm(t, input.slackUserId);
+    if (input.ownerSub === null) {
+      if (!(await findDmOptOut(t)(input.teamId, input.slackUserId)))
+        throw new Error("no press of this person's to repeat");
+    } else if (
+      !(await linkNamesWorkspace(t, { ...input, ownerSub: input.ownerSub }))
+    )
+      throw new Error("the link this press was read from is gone");
+    await t
+      .delete(channels)
+      .where(slackBindingInConversation(input.teamId, input.dmChannelId));
+    await t
+      .delete(slackOwnedThreads)
+      .where(
+        and(
+          eq(slackOwnedThreads.teamId, input.teamId),
+          eq(slackOwnedThreads.channelId, input.dmChannelId),
+        ),
+      );
+    await t
+      .delete(slackDmBridges)
+      .where(
+        and(
+          eq(slackDmBridges.teamId, input.teamId),
+          eq(slackDmBridges.dmChannelId, input.dmChannelId),
+          eq(slackDmBridges.state, "active"),
+        ),
+      );
+    if (input.ownerSub !== null)
       await t
         .delete(identityLinks)
         .where(
@@ -555,14 +566,13 @@ export function createSlackDmBridgesRepository(db: Db) {
             eq(identityLinks.keycloakSub, input.ownerSub),
           ),
         );
-      await t
-        .insert(slackDmOptOuts)
-        .values({
-          teamId: input.teamId,
-          slackUserId: input.slackUserId,
-        })
-        .onConflictDoNothing();
-    });
+    await t
+      .insert(slackDmOptOuts)
+      .values({
+        teamId: input.teamId,
+        slackUserId: input.slackUserId,
+      })
+      .onConflictDoNothing();
   }
 
   return {
@@ -570,13 +580,21 @@ export function createSlackDmBridgesRepository(db: Db) {
     revokeBridge,
     disconnectDm,
     optOut: findDmOptOut(db),
-    clearOptOut: async (input: { teamId: string; slackUserId: string }) => {
-      await db
+    /* UNIT_BOUNDARY_DESCRIPTION: the one write a completed Get started makes on
+     * the press it undoes, inside that bind's transaction: a mark written before
+     * the flow was minted goes, and a newer press — one the person made after this
+     * flow existed — survives it. With no mark it deletes nothing. */
+    clearOptOut: async (
+      t: DbTx,
+      input: { teamId: string; slackUserId: string; mintedAt: number },
+    ): Promise<void> => {
+      await t
         .delete(slackDmOptOuts)
         .where(
           and(
             eq(slackDmOptOuts.teamId, input.teamId),
             eq(slackDmOptOuts.slackUserId, input.slackUserId),
+            sql`${slackDmOptOuts.createdAt} <= to_timestamp(${input.mintedAt / 1000})`,
           ),
         );
     },

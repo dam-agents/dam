@@ -1285,12 +1285,27 @@ export interface SlackDmBridgePort {
    * than one that would close nothing. */
   homeDisconnect?: {
     connected(teamId: SlackWorkspace, dmChannelId: string): Promise<boolean>;
+    /* UNIT_BOUNDARY_DESCRIPTION: whether this person closed this DM here before,
+     * which is what lets them repeat the press when only a binding came back. */
+    closed(teamId: SlackWorkspace, slackUserId: string): Promise<boolean>;
     disconnect(input: {
       teamId: SlackWorkspace;
       slackUserId: string;
       dmChannelId: string;
-      ownerSub: string;
-    }): Promise<void>;
+      /* UNIT_BOUNDARY_DESCRIPTION: the account the press is made for, or null for
+       * the repeat a press of their own authorizes, which deletes no link. */
+      ownerSub: string | null;
+    }): Promise<
+      {
+        cardId: string;
+        ownerSub: string;
+        teamId: string;
+        agentId: string;
+        kind: "turn" | "background" | "call" | "question";
+        dmChannel: string;
+        messageTs: string;
+      }[]
+    >;
   };
 }
 
@@ -6412,6 +6427,15 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               await getStartedChannel(gw, teamId, slackUserId, channel),
               teamId,
             ),
+            /* UNIT_BOUNDARY_DESCRIPTION: a DM this person closed still holding a
+             * binding gets the control back, so the repeat is a press and not a
+             * support request: the mark is their own and deletes no link. */
+            canDisconnect:
+              (await canDisconnect()) &&
+              dmBridges?.homeDisconnect !== undefined &&
+              (await dmBridges.homeDisconnect
+                .closed(teamId, slackUserId)
+                .catch(() => false)),
           });
     } catch (err) {
       getLogger().warn(
@@ -6470,8 +6494,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       )
         throw new Error("not the 1:1 DM with that person");
       verified = dmChannelId;
-      if (ownerSub === null) throw new Error("no link in this workspace");
-      await disconnect.disconnect({
+      /* UNIT_BOUNDARY_DESCRIPTION: a person with no link is still the one whose own
+       * earlier press closed this DM, so their click repeats that cleanup — the
+       * bindings a racing connect wrote — without touching any link. Anyone else
+       * changes nothing. */
+      if (
+        ownerSub === null &&
+        !(await disconnect.closed(event.teamId, event.userId))
+      )
+        throw new Error("no link in this workspace");
+      const drawings = await disconnect.disconnect({
         teamId: event.teamId,
         slackUserId: event.userId,
         dmChannelId,
@@ -6481,17 +6513,17 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         { teamId: event.teamId, dmChannelId },
         "slack.home.disconnected",
       );
-      /* UNIT_BOUNDARY_DESCRIPTION: every drawing that was left in the DM this
-       * press closed is retired where it stands, because its line would otherwise
-       * be updated with new approval details in a conversation its person closed.
+      /* UNIT_BOUNDARY_DESCRIPTION: the drawings this DM held were detached in that
+       * same transaction, so this is Slack's copy alone: it is redacted where it
+       * stands, and a failed edit leaves no destination a later refresh could use.
        * The requests behind them still wait in the app. */
       if (ownerRequestCards)
         await ownerRequestCards
-          .disconnected({ teamId: event.teamId, dmChannelId })
+          .redactDrawings(drawings)
           .catch((err: unknown) =>
             getLogger().warn(
               { teamId: event.teamId, code: slackErrorCode(err) },
-              "slack.home.cards_closed_failed",
+              "slack.home.cards_redact_failed",
             ),
           );
     } catch (err) {
