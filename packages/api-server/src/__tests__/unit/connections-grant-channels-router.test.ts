@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: who may limit an Agent's grant of a Slack Account to some channels. Only a person signed in as the account's owner: an API key, and so an Agent that holds the platform connection's key, is refused before the service runs, so no Agent can move its own limit, and none can read the channel list to pick from.
+import { TRPCError } from "@trpc/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   PLATFORM_AGENT_KEY_SCOPES,
@@ -26,8 +27,14 @@ function setup(user: Authenticated) {
   const connections = {
     setGrantChannels: vi.fn(async () => {}),
     listSlackChannels: vi.fn(async () => ({ channels: [] })),
+    refuseKeyDeletingLimitHolder: vi.fn(async (id: string) => {
+      if (id === "agent-limited")
+        throw new TRPCError({ code: "FORBIDDEN", message: "limited" });
+    }),
   };
   const agents = {
+    delete: vi.fn(async () => true),
+    isOwned: async () => true,
     get: async (id: string) =>
       ({
         id,
@@ -36,7 +43,7 @@ function setup(user: Authenticated) {
   };
   const ctx = callerContext({ connections, agents }, user);
   markTermsProven(ctx);
-  return { caller: appRouter.createCaller(ctx), connections };
+  return { caller: appRouter.createCaller(ctx), connections, agents };
 }
 
 describe("setting the channels of a grant", () => {
@@ -92,5 +99,23 @@ describe("setting the channels of a grant", () => {
       } as never),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(connections.setGrantChannels).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleting an Agent that holds a limit", () => {
+  // TEST_SCENARIO: the delete asks the connections service first, so a key that may delete Agents is stopped before an Agent with a limited grant is gone, and an Agent with none is deleted as before.
+  it("asks before the delete and stops on a refusal", async () => {
+    const { caller, connections, agents } = setup(
+      userKeyCaller(KEY_PERMISSIONS),
+    );
+    await expect(
+      caller.agents.delete({ id: "agent-limited" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(agents.delete).not.toHaveBeenCalled();
+    await caller.agents.delete({ id: "agent-plain" });
+    expect(connections.refuseKeyDeletingLimitHolder).toHaveBeenCalledWith(
+      "agent-plain",
+    );
+    expect(agents.delete).toHaveBeenCalledWith("agent-plain");
   });
 });

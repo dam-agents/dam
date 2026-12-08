@@ -4225,6 +4225,17 @@ export function createConnectionsService(deps: {
       await mirrorAccessToChildren(input.agentId, conn.id, access);
     },
 
+    async refuseKeyDeletingLimitHolder(agentId) {
+      if (deps.signedIn) return;
+      const grants = await deps.repo.listAgentGrants(agentId);
+      if (grants.some((grant) => grant.channels !== null))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only a person signed in can delete an agent whose grant limits the Slack channels it reads.",
+        });
+    },
+
     async setGrantChannels(input) {
       if (!(await deps.isOwnedAgent(input.agentId))) {
         securityLog("warn", "authz.owner_mismatch", {

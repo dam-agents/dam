@@ -396,6 +396,23 @@ describe("taking a limit away", () => {
     expect(h.secrets.has(slackSecretPath(slack))).toBe(true);
   });
 
+  // TEST_SCENARIO: deleting the Agent would take its limited grant with it, after which a key could grant the Slack Account to anyone. A key is refused that delete; a person signed in, or a key deleting an Agent with no limited grant, goes through.
+  it("refuses a key that deletes the Agent holding the limit", async () => {
+    const h = harness({ signedIn: false });
+    const slack = await connectSlack(h);
+    await limitTo(h, "agent-1", slack, [GENERAL]);
+    await expect(h.svc.refuseKeyDeletingLimitHolder("agent-1")).rejects.toThrow(
+      /Only a person signed in can delete an agent/,
+    );
+    await expect(
+      h.svc.refuseKeyDeletingLimitHolder("agent-2"),
+    ).resolves.toBeUndefined();
+    const owner = harness({ signedIn: true, store: h.store });
+    await expect(
+      owner.svc.refuseKeyDeletingLimitHolder("agent-1"),
+    ).resolves.toBeUndefined();
+  });
+
   // TEST_SCENARIO: a person signed in revokes the grant and deletes the Connection. Both go through, and a grant with no channel limit is no obstacle to either.
   it("lets a person signed in do both", async () => {
     const h = harness();
