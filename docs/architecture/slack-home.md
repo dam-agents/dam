@@ -39,19 +39,21 @@ It must be the 1:1 with them before anything is deleted.
 Slack asks for confirmation first, in its own dialog.
 
 One transaction then closes it, under the locks every writer of that person's identity and that conversation takes.
-Every Agent's binding to that DM in this workspace is deleted, whatever owner made it.
-So are the Bridge records and threads that DM opened, and the person's link in this workspace.
-The record is deleted rather than released, so the press closes only this DM: it does not refuse that Agent's whispers or its other conversations.
+The app's DM with a person is one conversation, so every Agent's binding to it is deleted, whatever workspace or owner recorded it.
+So are the threads those Agents opened there.
+Only the clicker's link in the clicked workspace goes.
+The DM's active records go with it, while a record another command released stays: that is an Agent's own veto, not the person's to undo here.
+So the press closes this DM without refusing that Agent's whispers or its other conversations.
 A small mark records that the person closed it, and no channel binding is touched.
 
 The page is drawn again, as the welcome, and the next message in the DM gets the **Get started** reply a conversation nothing answers always gets.
-A card this DM held is redacted where it stands and closed, so it never gains new approval details afterwards.
-The request behind it still waits in the app.
+Every drawing that sits in that DM is redacted where it stands and forgotten as a destination, whoever its card belonged to, so it never gains new approval details afterwards.
+The card stays open, so the request behind it still waits in the app and no later sweep reads the withdrawal as an unreachable owner.
 An approval card or a `/dam` action from before lands nowhere, because the link it needs is gone.
 Three paths could pair the person back by their mailbox: the silent pairing, the one-click proof and an explicit connect.
 Each reads the mark, and each refuses while it stands.
-Only a completed **Get started** bind into that DM removes the mark, in the bind's own transaction.
-That bind has to prove the person again, and it reopens only the assistant's own record of that DM.
+Only a **Get started** bind minted after the press removes the mark, once its own binding stands and while the link still proves the person in that workspace.
+The mark is the one thing the press leaves behind: an explicit, authorized connect of an Agent to that DM afterwards is a new decision, and it is allowed.
 
 ### Links into the web app
 
@@ -67,12 +69,13 @@ The DM's hello links the same way: the Agent's own chat page, where its owner ch
 
 ## Guarantees
 
-- The Home tab is drawn per person and never by an Agent; nothing in it starts a turn or changes anything.
+- The Home tab is drawn per person and never by an Agent, and opening it starts no turn; its one control makes the change below.
 - The agents a linked person sees are the ones their own link in that workspace names.
 - An app without a Home tab is refused, that refusal is logged once per workspace, and nothing is drawn there, so the Slack app's setting decides whether this page exists.
 - A Slack answer is supplied the web app's own addresses, built by the server, so it never has to invent one.
-- Disconnect deletes every Agent's binding to that person's DM in that workspace, that DM's records and threads, and their link there.
-  Every channel binding and every other DM stays, and a whisper thread keeps working.
+- Disconnect deletes every Agent's binding to that person's DM, that DM's active records and the threads opened there, and the clicker's link in the clicked workspace.
+  Every channel binding, every other DM and every record another command released stays, and a whisper thread keeps working.
+- A drawing it redacts is best effort in Slack; the platform's own answer is the card row, which it keeps open and without a destination.
 
 ## Limits
 
@@ -80,6 +83,7 @@ The DM's hello links the same way: the Agent's own chat page, where its owner ch
 - An Agent bound to a channel the person is in may still send them a direct message, as a member of that channel.
   That does not reconnect their DM, and no message there reaches the DM's agents any more.
 - A whisper belongs to the channel binding, so a whisper thread an Agent already opened keeps working.
+- Disconnect stops automatic pairing by the mailbox; it does not forbid an explicit, authorized connect of an Agent to that DM afterwards.
 
 ## Related
 

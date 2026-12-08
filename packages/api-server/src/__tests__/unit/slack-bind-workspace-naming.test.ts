@@ -47,7 +47,6 @@ function harness(flowTeamId: string) {
         channel: ChannelConfig,
       ) => {
         written.push(channel);
-        return true;
       },
       listByAgent: async () => [],
       claimDefaultIfVacant: async () => false,
@@ -59,6 +58,7 @@ function harness(flowTeamId: string) {
         teamId: flowTeamId,
         slackUserId: "U-7",
         keycloakSub: OWNER,
+        createdAt: 1,
       }),
       consumeFlow: async () => {},
       postMessage: async () => ({ ok: true as const }),

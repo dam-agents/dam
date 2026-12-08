@@ -107,11 +107,10 @@ export function composeAgentsModule(deps: {
   onboardingChecklists: OnboardingChecklistReader;
   telegramBinding?: TelegramBindingPort;
   slackBinding?: SlackBindingPort;
-  /* UNIT_BOUNDARY_DESCRIPTION: the DM writes the bind transaction needs, brought
-   * in by the composition root: the mark a completed Get started bind clears,
-   * and the conversation lock that queues a DM write behind Disconnect. */
-  reconnectDm: AgentsServiceDeps["reconnectDm"];
-  lockDmConversation: AgentsServiceDeps["lockDmConversation"];
+  /* UNIT_BOUNDARY_DESCRIPTION: what a DM's own records give the bind
+   * transaction, brought in by the composition root: the conversation lock, the
+   * press a completed Get started bind consumes, and the owner's link. */
+  dmBound: AgentsServiceDeps["dmBound"];
   resolveSlackConversationLabels?: AgentsServiceDeps["resolveSlackConversationLabels"];
   readSlackLoopGuardDrops: NonNullable<
     AgentsServiceDeps["readSlackLoopGuardDrops"]
@@ -175,12 +174,11 @@ export function composeAgentsModule(deps: {
       forgetSlackThreads: createSlackOwnedThreadsRepository(deps.db).forgetChat,
       forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
         .forgetAgent,
-      reconnectDm: deps.reconnectDm,
-      lockDmConversation: deps.lockDmConversation,
+      dmBound: deps.dmBound,
       unitOfWork: createUnitOfWork(deps.db),
       channelsTxRepo: {
-        upsertChannel: (tx, agentId, channel, options) =>
-          upsertChannelTx(tx, owner, agentId, channel, options?.create ?? true),
+        upsertChannel: (tx, agentId, channel) =>
+          upsertChannelTx(tx, owner, agentId, channel),
         listByAgent: (tx, agentId) => listChannelsByAgentTx(tx, owner, agentId),
         claimDefaultIfVacant: (tx, agentId, slackChannelId) =>
           claimSlackDefaultIfVacantTx(tx, owner, agentId, slackChannelId),

@@ -256,7 +256,7 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
-      "U-7",
+      { slackUserId: "U-7", authorizedAt: 1_000, reachable: true },
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
@@ -280,18 +280,23 @@ describe("slack bind flow", () => {
     expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
     expect(h.binding.welcome).not.toHaveBeenCalled();
     expect(h.binding.postMessage).toHaveBeenCalled();
+    /* UNIT_BOUNDARY_DESCRIPTION: the bind still names the person and the flow,
+     * because whether the press is that person's own is decided inside the
+     * transaction and not by which agent the page picked; the ordinary notice is
+     * main's answer here, and the transaction leaves an unmarked bind alone. */
     expect(h.connectShared).toHaveBeenCalledWith(
       "agent-1",
       "D-7",
       "T-HERE",
       false,
-      undefined,
+      { slackUserId: "U-7", authorizedAt: 1_000, reachable: true },
     );
   });
 
-  /* TEST_SCENARIO: AC-49 — a post-only bind cannot answer the DM, so it is not
-   * the way back either: the flow is spent as before and names nobody. */
-  it("names nobody for a post-only bind of the assistant's own DM", async () => {
+  /* TEST_SCENARIO: AC-49/off-path — a post-only bind of the assistant's own DM is
+   * not a way back, because it cannot answer the DM; it still greets and still
+   * posts exactly as it did before this feature. */
+  it("marks a post-only bind as no way back and keeps main's welcome", async () => {
     const h = await harness({ onboardDm: true });
     expect(await h.run("agent-1", h.flowId, { postOnly: true })).toMatchObject({
       ok: true,
@@ -301,8 +306,10 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       true,
-      undefined,
+      { slackUserId: "U-7", authorizedAt: 1_000, reachable: false },
     );
+    expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
+    expect(h.binding.postMessage).not.toHaveBeenCalled();
   });
 
   /* TEST_SCENARIO: AC-49 — the mark is cleared by the bind's own transaction, so

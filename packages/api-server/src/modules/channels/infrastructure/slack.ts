@@ -1285,12 +1285,15 @@ export interface SlackDmBridgePort {
    * than one that would close nothing. */
   homeDisconnect?: {
     connected(teamId: SlackWorkspace, dmChannelId: string): Promise<boolean>;
+    /* UNIT_BOUNDARY_DESCRIPTION: how the press ended — `closed` when this call
+     * closed the DM, `was-closed` when the person had already closed it, which a
+     * retried press answers so it can finish what an earlier one could not. */
     disconnect(input: {
       teamId: SlackWorkspace;
       slackUserId: string;
       dmChannelId: string;
       ownerSub: string;
-    }): Promise<void>;
+    }): Promise<"closed" | "was-closed">;
   };
 }
 
@@ -6455,9 +6458,15 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
      * afterwards, set only once the 1:1 check accepted it: a DM this click could
      * not verify is never reused to decide what that person's page offers. */
     let verified: string | undefined;
+    let opened = false;
     try {
+      /* UNIT_BOUNDARY_DESCRIPTION: no link is not decided here: the click is the
+       * person's by the DM Slack opens for them, and the transaction below is what
+       * says whether that person still holds this workspace — or had already
+       * closed this DM, which a retried press answers to finish what an earlier
+       * one could not. */
       const ownerSub = await slackOwnerIn(event.teamId, event.userId);
-      if (ownerSub === null) throw new Error("no link in this workspace");
+      opened = true;
       const dmChannelId = await gw.openDirectMessage(
         event.userId,
         event.teamId,
@@ -6469,23 +6478,25 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       )
         throw new Error("not the 1:1 DM with that person");
       verified = dmChannelId;
-      await disconnect.disconnect({
+      const closed = await disconnect.disconnect({
         teamId: event.teamId,
         slackUserId: event.userId,
         dmChannelId,
-        ownerSub,
+        ownerSub: ownerSub ?? "",
       });
       getLogger().info(
-        { teamId: event.teamId, dmChannelId },
+        { teamId: event.teamId, dmChannelId, closed },
         "slack.home.disconnected",
       );
-      /* UNIT_BOUNDARY_DESCRIPTION: a card that was drawn into the DM this press
-       * closed is retired where it stands, because its line would otherwise be
-       * updated with new approval details in a conversation its person closed.
-       * The request behind it still waits in the app. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every drawing that was left in the DM this
+       * press closed is retired where it stands, because its line would otherwise
+       * be updated with new approval details in a conversation its person closed.
+       * The requests behind them still wait in the app. A press of a DM that was
+       * already closed does this too, so a retried press finishes what an earlier
+       * one could not. */
       if (ownerRequestCards)
         await ownerRequestCards
-          .disconnected({ ownerSub, teamId: event.teamId, dmChannelId })
+          .disconnected({ teamId: event.teamId, dmChannelId })
           .catch((err: unknown) =>
             getLogger().warn(
               { teamId: event.teamId, code: slackErrorCode(err) },
@@ -6503,7 +6514,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         detail: { teamId: event.teamId, code: slackErrorCode(err) },
       });
     }
-    await paintHome(event.teamId, event.userId, verified);
+    /* UNIT_BOUNDARY_DESCRIPTION: the page is drawn again only for a DM this click
+     * verified, or when it named none; a conversation the check rejected is never
+     * handed back as the page's own. */
+    if (verified !== undefined || !opened)
+      await paintHome(event.teamId, event.userId, verified);
   }
 
   async function handleMessageAction(

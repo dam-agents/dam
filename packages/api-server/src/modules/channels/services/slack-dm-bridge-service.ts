@@ -154,6 +154,9 @@ export interface SlackDmBridgeStore {
     slackUserId: string;
     ownerSub: string;
     generation: number;
+    /* UNIT_BOUNDARY_DESCRIPTION: the record's own birthday, so a row recreated
+     * after this revoke read its predecessor is not mistaken for it. */
+    createdAt: Date;
   }): Promise<
     | { outcome: "revoked"; threadsReleased: number; linksRemoved: number }
     | { outcome: "superseded" | "absent" }
@@ -354,6 +357,7 @@ export function createSlackDmRevoker(deps: SlackDmRevokeDeps): SlackDmRevoker {
         slackUserId: record.slackUserId,
         ownerSub: record.ownerSub,
         generation: record.generation,
+        createdAt: record.createdAt,
       })
       .catch(() => ({ outcome: "failed" as const }));
     if (released.outcome === "revoked")

@@ -564,8 +564,6 @@ function disconnectWorld(
         link.teamId === teamId
       );
     },
-    recordKey: (agentId: string, teamId: string, channelId: string) =>
-      `${agentId}|${teamId}|${channelId}`,
     stateOf(agentId: string, teamId: string, channelId: string) {
       return world.records.find(
         (record) =>
@@ -579,51 +577,28 @@ function disconnectWorld(
       dmChannelId: string;
       slackUserId: string;
       ownerSub: string;
-    }) {
+    }): "closed" | "was-closed" {
+      const mark = `${input.teamId}|${input.slackUserId}`;
+      if (world.marks.has(mark)) return "was-closed";
       if (!world.proven(input.teamId, input.slackUserId, input.ownerSub))
         throw new Error("the link this write was resolved for is gone");
+      /* UNIT_BOUNDARY_DESCRIPTION: the app's DM with a person is one conversation,
+       * so a press closes every row of it, while only the clicker's link in the
+       * clicked workspace goes and only that DM's active records are lifted. */
       world.records = world.records.filter(
         (record) =>
-          record.teamId !== input.teamId ||
-          record.slackChannelId !== input.dmChannelId,
+          record.slackChannelId !== input.dmChannelId ||
+          record.state !== "active",
       );
       world.bindings = world.bindings.filter(
-        (binding) =>
-          binding.teamId !== input.teamId ||
-          binding.slackChannelId !== input.dmChannelId,
+        (binding) => binding.slackChannelId !== input.dmChannelId,
       );
       world.threads = world.threads.filter(
-        (thread) =>
-          thread.teamId !== input.teamId ||
-          thread.channelId !== input.dmChannelId,
+        (thread) => thread.channelId !== input.dmChannelId,
       );
       world.links.delete(input.slackUserId);
-      world.marks.add(`${input.teamId}|${input.slackUserId}`);
-    },
-    /* UNIT_BOUNDARY_DESCRIPTION: the bind's own write: the mark it saw and could
-     * prove is cleared and only the assistant's own released record reopened; a
-     * mark it cannot prove, or no mark at all, leaves everything as it is. */
-    reconnect(input: {
-      agentId: string;
-      teamId: string;
-      dmChannelId: string;
-      slackUserId: string;
-      ownerSub: string;
-    }): "reopened" | "none" | "stale" {
-      const mark = `${input.teamId}|${input.slackUserId}`;
-      if (!world.marks.has(mark)) return "none";
-      if (!world.proven(input.teamId, input.slackUserId, input.ownerSub))
-        return "stale";
-      world.marks.delete(mark);
-      const record = world.records.find(
-        (candidate) =>
-          candidate.agentId === input.agentId &&
-          candidate.teamId === input.teamId &&
-          candidate.slackChannelId === input.dmChannelId &&
-          candidate.state !== "active",
-      );
-      if (record) record.state = "active";
-      return "reopened";
+      world.marks.add(mark);
+      return "closed";
     },
   };
   return world;
@@ -637,9 +612,23 @@ function disconnectHarness(
 ) {
   /* UNIT_BOUNDARY_DESCRIPTION: the owner-request cards the press has to retire,
    * as the owner-requests module reads them: a card drawn into a DM carries that
-   * DM as its destination, and closing it is what stops the next update landing
-   * there. */
-  const cards = [
+   * DM as its destination, and forgetting it is what stops the next update
+   * landing there. */
+  const cards: {
+    id: string;
+    dmChannel: string | null;
+    messageTs: string | null;
+    ownerSub: string;
+    agentId: string;
+    teamId: string;
+    kind: "turn";
+    postedAt: Date;
+    threads: never[];
+    agentName: string;
+    lastChange: Date;
+    createdAt: Date;
+    sealedAt: null;
+  }[] = [
     { id: "card-dm", dmChannel: DM, messageTs: "9.1" },
     { id: "card-other", dmChannel: "D-SOMEONEELSE", messageTs: "9.2" },
   ].map((card) => ({
@@ -655,7 +644,7 @@ function disconnectHarness(
     sealedAt: null,
     ...card,
   }));
-  const closedCards: string[] = [];
+  const retiredCards: string[] = [];
   const h = slackWorkerHarness({
     agentNames: { "agent-1": "Dammy", "agent-2": "Helper" },
     slackOwnerIn: async (teamId, slackUserId) =>
@@ -690,16 +679,22 @@ function disconnectHarness(
         },
         disconnect: async (input) => {
           world.calls.push(input);
-          world.disconnect(input);
+          return world.disconnect(input);
         },
       },
     },
     deps: {
       ownerRequests: {
         cards: {
-          openCardsInTeam: async () => cards,
-          close: async (cardId: string) => {
-            closedCards.push(cardId);
+          openCardsInDm: async (teamId: string, dmChannelId: string) =>
+            cards.filter(
+              (card) =>
+                card.teamId === teamId && card.dmChannel === dmChannelId,
+            ),
+          retireDrawing: async (cardId: string) => {
+            retiredCards.push(cardId);
+            const card = cards.find((candidate) => candidate.id === cardId);
+            if (card) card.dmChannel = null;
           },
         },
       } as never,
@@ -737,7 +732,7 @@ function disconnectHarness(
     if (result) posted.push({ channel: args.channel, ts: result.ts });
     return result;
   };
-  return { ...h, world, page, ephemerals, closedCards, posted };
+  return { ...h, world, cards, page, ephemerals, retiredCards, posted };
 }
 
 describe("Disconnect on the Home tab", () => {
@@ -813,7 +808,7 @@ describe("Disconnect on the Home tab", () => {
     expect(world.bindings).toEqual([]);
     expect(world.links.has(VIEWER_A)).toBe(false);
     expect(world.marks.has(`${TEAM}|${VIEWER_A}`)).toBe(true);
-    expect(h.closedCards).toEqual(["card-dm"]);
+    expect(h.retiredCards).toEqual(["card-dm"]);
     expect(h.gw.readUpdates()).toEqual([
       expect.objectContaining({
         channel: DM,
@@ -850,8 +845,10 @@ describe("Disconnect on the Home tab", () => {
       userId: VIEWER_B,
       teamId: TEAM,
     });
-    expect(unlinked.calls).toEqual([]);
+    /* UNIT_BOUNDARY_DESCRIPTION: the click reaches the transaction, which is where
+     * the link is read; a person this workspace has no link for changes nothing. */
     expect(unlinked.bindings).toHaveLength(1);
+    expect(unlinked.links.has(VIEWER_A)).toBe(true);
     expect(unlinked.marks.size).toBe(0);
 
     const elsewhere = disconnectWorld([
@@ -1011,6 +1008,141 @@ describe("Disconnect on the Home tab", () => {
     broken = false;
     await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
     expect(h.page()).toContain(HOME_DISCONNECT_ACTION);
+  });
+
+  /* TEST_SCENARIO: AC-47/shared IM — the app's DM with a person is one
+   * conversation, so a press closes the bindings of that IM in every workspace
+   * that recorded one: the next message there is an unbound DM in A rather than a
+   * turn for B's agent. */
+  it("closes the IM in every workspace that bound it", async () => {
+    const world = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+      { agentId: "agent-2", owner: OWNER_B, slackChannelId: DM },
+    ]);
+    world.bindings.push({
+      teamId: OTHER_TEAM,
+      agentId: "agent-2",
+      owner: OWNER_B,
+      slackChannelId: DM,
+    });
+    const h = disconnectHarness(world);
+    await h.worker.connect();
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(world.bindings).toEqual([]);
+
+    h.gw.resetOutbound();
+    await h.gw.fireDirectMessage({
+      user: VIEWER_A,
+      channel: DM,
+      teamId: TEAM,
+      ts: "5.1",
+      text: "anyone?",
+    });
+    expect(h.ephemerals()).toEqual([expect.stringContaining("Get started")]);
+    expect(h.prompts).toEqual([]);
+  });
+
+  /* TEST_SCENARIO: AC-47/records — the press lifts this DM's active pairings and
+   * leaves a record another command released where it is: that Agent's own veto
+   * is not the person's to undo from here. */
+  it("leaves an independently released record blocking", async () => {
+    const world = disconnectWorld(
+      [
+        { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+        { agentId: "agent-2", owner: OWNER_B, slackChannelId: DM },
+      ],
+      [
+        { agentId: "agent-1", slackChannelId: DM, state: "active" },
+        { agentId: "agent-2", slackChannelId: DM, state: "revoked" },
+      ],
+    );
+    const h = disconnectHarness(world);
+    await h.worker.connect();
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(world.stateOf("agent-1", TEAM, DM)).toBeUndefined();
+    expect(world.stateOf("agent-2", TEAM, DM)).toBe("revoked");
+
+    const again = await h.world.disconnect({
+      teamId: TEAM,
+      dmChannelId: DM,
+      slackUserId: VIEWER_A,
+      ownerSub: OWNER_A,
+    });
+    expect(again).toBe("was-closed");
+  });
+
+  /* TEST_SCENARIO: AC-47/cards — every drawing left in that IM is retired, whose
+   * owner it was, and a second press of the same button retires again so a missed
+   * close is finished rather than lost. */
+  it("retires every drawing in the IM, on every press", async () => {
+    const world = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+    ]);
+    const h = disconnectHarness(world);
+    h.gw.setMessage(DM, { ts: "9.1", text: "an old card" });
+    h.gw.setMessage(DM, { ts: "9.3", text: "another owner's card" });
+    h.cards.push({
+      ...h.cards[0]!,
+      id: "card-other-owner",
+      ownerSub: OWNER_B,
+      dmChannel: DM,
+      messageTs: "9.3",
+    });
+    await h.worker.connect();
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(h.retiredCards).toEqual(["card-dm", "card-other-owner"]);
+    expect(
+      h.gw.readUpdates().map((update) => [update.channel, update.ts]),
+    ).toEqual([
+      [DM, "9.1"],
+      [DM, "9.3"],
+    ]);
+
+    /* UNIT_BOUNDARY_DESCRIPTION: a press Slack could not draw for leaves the
+     * drawing where it was, and the next press of that button retires it, which is
+     * why a press of an already closed DM still answers. */
+    const second = await h.world.disconnect({
+      teamId: TEAM,
+      dmChannelId: DM,
+      slackUserId: VIEWER_A,
+      ownerSub: "",
+    });
+    expect(second).toBe("was-closed");
+    expect(h.retiredCards).toEqual(["card-dm", "card-other-owner"]);
+  });
+
+  /* TEST_SCENARIO: yellow — a conversation the click could not verify is never
+   * handed back as the page's own, so no sign-in is minted for an IM the
+   * counterpart check rejected. */
+  it("draws nothing from a rejected conversation", async () => {
+    const world = disconnectWorld([
+      { agentId: "agent-1", owner: OWNER_A, slackChannelId: DM },
+    ]);
+    const h = disconnectHarness(world);
+    await h.worker.connect();
+    await h.gw.fireHomeOpened({ teamId: TEAM, userId: VIEWER_A });
+    const drawn = h.gw.readHomeViews().length;
+    h.gw.openDirectMessage = async () => `D-${VIEWER_B}`;
+
+    await h.gw.fireHomeAction({
+      actionId: HOME_DISCONNECT_ACTION,
+      userId: VIEWER_A,
+      teamId: TEAM,
+    });
+    expect(h.gw.readHomeViews()).toHaveLength(drawn);
+    expect(world.bindings).toHaveLength(1);
   });
 });
 

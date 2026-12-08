@@ -343,6 +343,18 @@ export function createSlackOwnerRequests(deps: {
 
   async function closeCard(
     card: OwnerCard,
+    why: "unlinked" | "cards-off",
+  ): Promise<void> {
+    await redactCard(card, why);
+    await cards.close(card.id);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: what a drawing in Slack becomes where it stands —
+   * a line naming no request detail and one button into the app. An edit that
+   * fails is logged and the drawing is still forgotten, because Slack's copy is
+   * best effort and the platform's own answer is the card row. */
+  async function redactCard(
+    card: OwnerCard,
     why: "unlinked" | "cards-off" | "disconnected",
   ): Promise<void> {
     const gw = await deps.gateway();
@@ -366,7 +378,6 @@ export function createSlackOwnerRequests(deps: {
             "owner_request.close_edit_failed",
           ),
         );
-    await cards.close(card.id);
   }
 
   // UNIT_BOUNDARY_DESCRIPTION: the owner's private list of every request that waits for them, newest first and grouped by agent, the way the web's approvals list has them: a network host or the web searches of one agent as one entry, as on the background card.
@@ -1601,20 +1612,29 @@ export function createSlackOwnerRequests(deps: {
       });
     },
 
-    // UNIT_BOUNDARY_DESCRIPTION: the person closed their DM with the app, so every open card that was drawn into that very IM is redacted where it stands and closed: the line never gains new approval details in a conversation its person closed. Cards in another DM of that workspace stay, and every request behind them keeps waiting in the app.
+    /* UNIT_BOUNDARY_DESCRIPTION: the person closed their DM with the app, so every
+     * open drawing in that very IM is redacted where it stands and forgotten as a
+     * destination, under the owner of each drawing: no later update can be written
+     * into a conversation its person closed. The card itself stays open, so its
+     * request still counts as placed and no sweep reads the withdrawal as an
+     * unreachable owner; the request keeps waiting in the app. */
     async disconnected(input: {
-      ownerSub: string;
       teamId: string;
       dmChannelId: string;
     }): Promise<void> {
-      await withOwnerLock(input.ownerSub, async () => {
-        for (const card of await cards.openCardsInTeam(
-          input.ownerSub,
-          input.teamId,
-        ))
-          if (card.dmChannel === input.dmChannelId)
-            await closeCard(card, "disconnected");
-      });
+      for (const card of await cards.openCardsInDm(
+        input.teamId,
+        input.dmChannelId,
+      ))
+        await withOwnerLock(card.ownerSub, async () => {
+          await redactCard(card, "disconnected");
+          await cards.retireDrawing(card.id);
+        }).catch((err: unknown) =>
+          getLogger().warn(
+            { card: card.id, code: slackErrorCode(err) },
+            "owner_request.disconnect_retire_failed",
+          ),
+        );
     },
 
     list(ownerSub: string) {

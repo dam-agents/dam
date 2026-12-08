@@ -112,6 +112,16 @@ export interface OwnerRequestCardsRepository {
   close(cardId: string): Promise<void>;
   openCards(limit: number): Promise<OwnerCard[]>;
   openCardsInTeam(ownerSub: string, teamId: string): Promise<OwnerCard[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every open drawing that sits in one DM of one
+   * workspace, whoever it was drawn for: the app's DM with a person is one
+   * conversation, so a press that closes it has to retire what any owner's card
+   * left there. */
+  openCardsInDm(teamId: string, dmChannelId: string): Promise<OwnerCard[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: forget where a card last drew itself while keeping
+   * the card open, so its request still counts as placed — the owner was
+   * reachable when it was drawn — and no later update can be written back into
+   * that conversation. */
+  retireDrawing(cardId: string): Promise<void>;
   openCardsOf(ownerSub: string): Promise<OwnerCard[]>;
   deleteEndedDismissals(): Promise<number>;
   hostsBlockedSince(input: {
@@ -452,6 +462,27 @@ export function createOwnerRequestCardsRepository(
           ),
         );
       return rows.map(toCard);
+    },
+
+    async openCardsInDm(teamId, dmChannelId) {
+      const rows = await db
+        .select()
+        .from(ownerRequestCards)
+        .where(
+          and(
+            eq(ownerRequestCards.teamId, teamId),
+            eq(ownerRequestCards.dmChannel, dmChannelId),
+            isNull(ownerRequestCards.closedAt),
+          ),
+        );
+      return rows.map(toCard);
+    },
+
+    async retireDrawing(cardId) {
+      await db
+        .update(ownerRequestCards)
+        .set({ dmChannel: null, messageTs: null })
+        .where(eq(ownerRequestCards.id, cardId));
     },
 
     async openCardsOf(ownerSub) {

@@ -176,10 +176,7 @@ import {
   createSlackDmRevoker,
   greetingOutcome,
 } from "./modules/channels/services/slack-dm-bridge-service.js";
-import {
-  createSlackDmBridgesRepository,
-  lockSlackDmConversation,
-} from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
+import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import { ownerLinkedIn } from "./modules/channels/domain/slack-dm-bridge.js";
 import { webAppBase } from "./modules/channels/infrastructure/slack-turn-copy.js";
 import {
@@ -1755,9 +1752,7 @@ export async function bootstrap() {
    * before the Agents module is composed. */
   const slackDmBridges = createSlackDmBridgesRepository(db);
   const { agents: systemAgents } = composeAgentsModule({
-    reconnectDm: slackDmBridges.reconnectDm,
-    lockDmConversation: (tx, input) =>
-      lockSlackDmConversation(tx, input.teamId, input.dmChannelId),
+    dmBound: slackDmBridges.dmBound,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
     install: agentsInstallSettings(config),
@@ -3112,9 +3107,7 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
-      reconnectDm: slackDmBridges.reconnectDm,
-      lockDmConversation: (tx, input) =>
-        lockSlackDmConversation(tx, input.teamId, input.dmChannelId),
+      dmBound: slackDmBridges.dmBound,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
       storageGate: composeStorageGate({ k8s: k8sClient, owner }),

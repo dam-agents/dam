@@ -160,6 +160,7 @@ function createMemoryStore() {
         slackUserId: input.slackUserId,
         state: "active",
         generation: (previous?.generation ?? 0) + 1,
+        createdAt: previous?.createdAt ?? new Date(),
         helloClaimedAt: reopened ? null : (previous?.helloClaimedAt ?? null),
         helloClaimToken: reopened ? null : (previous?.helloClaimToken ?? null),
         helloPostedAt: reopened ? null : (previous?.helloPostedAt ?? null),
@@ -192,7 +193,11 @@ function createMemoryStore() {
         key(input.agentId, input.teamId, input.dmChannelId),
       );
       if (!record) return { outcome: "absent" as const };
-      if (record.generation !== input.generation || record.state === "revoked")
+      if (
+        record.generation !== input.generation ||
+        record.createdAt.getTime() !== input.createdAt.getTime() ||
+        record.state === "revoked"
+      )
         return { outcome: "superseded" as const };
       if (failAt === "revokeBridge") throw new Error("revoke failed");
       const before = {
@@ -927,6 +932,7 @@ describe("slack dm bridge disconnect", () => {
       ownerSub: OTHER_OWNER,
       slackUserId: "U0SOMEONEELSE",
       state: "active",
+      createdAt: new Date(),
       generation: 1,
       helloClaimedAt: null,
       helloClaimToken: null,
