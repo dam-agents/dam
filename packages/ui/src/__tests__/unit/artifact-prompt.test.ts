@@ -57,9 +57,9 @@ describe("artifact callback eligibility", () => {
     { agentId: null },
     { agentId: "another-agent" },
   ])("refuses an ineligible artifact: %j", (patch) => {
-    expect(canSendArtifactChatPrompt({ ...artifact, ...patch }, "agent", 2)).toBe(
-      false,
-    );
+    expect(
+      canSendArtifactChatPrompt({ ...artifact, ...patch }, "agent", 2),
+    ).toBe(false);
   });
 
   it("does not send from historical versions or missing contexts", () => {

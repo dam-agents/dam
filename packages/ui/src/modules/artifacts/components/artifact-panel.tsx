@@ -113,7 +113,11 @@ export function ArtifactPanel({
   const startSession = useStartArtifactSession(artifact);
   const confirmDelete = useConfirmDeleteArtifact();
 
-  const chatPromptOpen = canSendArtifactChatPrompt(artifact, agentId, shownVersion);
+  const chatPromptOpen = canSendArtifactChatPrompt(
+    artifact,
+    agentId,
+    shownVersion,
+  );
   const agentApiOpen = canUseArtifactAgentApi(artifact, shownVersion);
   const sessionPrompt = useArtifactSessionPrompt(
     canStartArtifactSession(artifact, shownVersion) ? artifact?.id : undefined,
