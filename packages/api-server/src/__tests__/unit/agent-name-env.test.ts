@@ -1,10 +1,7 @@
 // TEST_OVERVIEW: an agent reads its own display name from the PLATFORM_AGENT_NAME env var. The runtime state builder contributes it as a built-in env var, and a rename bumps the agent's runtime state, so the next harness spawn sees the new name without a pod roll. A save that keeps the name pushes nothing.
 import { describe, expect, it } from "vitest";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
-import {
-  AGENT_NAME_ENV,
-  createBuiltinContributions,
-} from "../../modules/runtime-delivery/services/builtin-contributions.js";
+import { createBuiltinContributions } from "../../modules/runtime-delivery/services/builtin-contributions.js";
 import {
   stubAgentsService,
   unused,
@@ -63,9 +60,8 @@ describe("agent name env", () => {
   // TEST_SCENARIO: every harness of the agent reads the same base env layer, so the name goes there, untagged by harness, with the agent's display name as its value.
   it("contributes the display name as a base env var", () => {
     expect(envOf("Bartholomew")).toEqual([
-      { kind: "env", name: AGENT_NAME_ENV, placeholder: "Bartholomew" },
+      { kind: "env", name: "PLATFORM_AGENT_NAME", placeholder: "Bartholomew" },
     ]);
-    expect(AGENT_NAME_ENV).toBe("PLATFORM_AGENT_NAME");
   });
 
   // TEST_SCENARIO: an agent the state builder cannot find, such as one just deleted, gets no name rather than an empty one.

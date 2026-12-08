@@ -128,25 +128,13 @@ describe("runtime cron-sweep", () => {
     expect(enqueued).toEqual(["agent-live"]);
   });
 
-  /** TEST_SCENARIO: an all-hibernated batch enqueues nothing, which is what
-   *  breaks the fixed-cadence re-sync loop. */
-  it("skips every row when no agent is running", async () => {
-    const { sweep, enqueued } = harness({
-      retryable: [row("agent-a"), row("agent-b")],
-      isRunning: async () => false,
-    });
-
-    await sweep.tick();
-
-    expect(enqueued).toEqual([]);
-  });
-
-  /** TEST_SCENARIO: skipping defers delivery, it does not drop it — the row is
-   *  re-enqueued on the first tick after the agent reports Ready. */
+  /** TEST_SCENARIO: an all-hibernated batch enqueues nothing, and skipping
+   *  defers delivery rather than dropping it — a skipped row is re-enqueued on
+   *  the first tick after its agent reports Ready. */
   it("delivers a skipped row on the tick after its agent becomes Ready", async () => {
     const running = new Set<string>();
     const { sweep, enqueued } = harness({
-      retryable: [row("agent-waking")],
+      retryable: [row("agent-waking"), row("agent-still-stopped")],
       isRunning: async (id) => running.has(id),
     });
 
@@ -160,21 +148,26 @@ describe("runtime cron-sweep", () => {
   });
 
   /** TEST_SCENARIO: a rejecting check is "unknown", not "stopped" — the row is
-   *  re-enqueued and the worker re-applies the same gate one step later. */
-  it("re-enqueues when the running-state check rejects", async () => {
-    const { sweep, enqueued, logs } = harness({
-      retryable: [row("agent-x")],
-      isRunning: async () => {
-        throw new Error("k8s unreachable");
-      },
-    });
+   *  re-enqueued, the failure is logged without reporting the agent as skipped,
+   *  and the worker re-applies the same gate one step later. */
+  it.each(["k8s unreachable", "403 forbidden"])(
+    "re-enqueues when the running-state check rejects (%s)",
+    async (message) => {
+      const { sweep, enqueued, logs } = harness({
+        retryable: [row("agent-x")],
+        isRunning: async () => {
+          throw new Error(message);
+        },
+      });
 
-    await sweep.tick();
+      await sweep.tick();
 
-    expect(enqueued).toEqual(["agent-x"]);
-    expect(logs.join("\n")).toContain("running-state check failed for 1");
-    expect(logs.join("\n")).toContain("k8s unreachable");
-  });
+      expect(enqueued).toEqual(["agent-x"]);
+      expect(logs.join("\n")).toContain("running-state check failed for 1");
+      expect(logs.join("\n")).toContain(message);
+      expect(logs.join("\n")).not.toContain("skipped");
+    },
+  );
 
   /** TEST_SCENARIO: a synchronous throw is caught on the same path as a
    *  rejected promise. */
@@ -284,21 +277,6 @@ describe("runtime cron-sweep", () => {
 
     expect(asked).toHaveLength(8);
     expect(enqueued).toHaveLength(8);
-  });
-
-  /** TEST_SCENARIO: the skip line reports only agents the check answered for,
-   *  so a failed check is never reported as a stopped agent. */
-  it("does not report a failed check as a stopped agent", async () => {
-    const { sweep, logs } = harness({
-      retryable: [row("agent-x")],
-      isRunning: async () => {
-        throw new Error("403 forbidden");
-      },
-    });
-
-    await sweep.tick();
-
-    expect(logs.join("\n")).not.toContain("skipped");
   });
 
   /** TEST_SCENARIO: an expired trigger's listener writes the fire's miss to its
