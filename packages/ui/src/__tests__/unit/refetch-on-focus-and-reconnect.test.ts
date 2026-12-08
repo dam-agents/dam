@@ -94,16 +94,6 @@ async function reconnectTheApi() {
   onFetchSuccess();
 }
 
-async function expectRefetchedOnReturnAndReconnect(
-  families: Record<string, QueryKey>,
-) {
-  const watched = await watchAll(families);
-  await returnToTheTab();
-  await watched.expectCalls(2);
-  await reconnectTheApi();
-  await watched.expectCalls(3);
-}
-
 // TEST_SCENARIO: a tab comes back into view and the API reconnects a moment later, while a query the owner stream carries and an unrelated key sit on screen both stale and therefore eligible for the ordinary focus refetch. The carried family heals through its own hint and the unrelated key keeps its data, which proves the two events are scoped rather than global.
 it("leaves a stale family the stream carries and a stale unrelated key alone", async () => {
   const watched = await watchAll(
@@ -140,9 +130,9 @@ it("refetches a fresh ACP Session list on reconnect, not on return", async () =>
   await vi.waitFor(() => expect(sessions.calls()).toBe(2));
 });
 
-// TEST_SCENARIO: provider grants and channel links change in another client. The connection list, the per-agent grants, where a sign-in's app is installed (the user installs it in another tab), the Telegram chats, the Telegram bot and the Slack install availability must all re-read when this tab returns, and again when the API reconnects.
-it("refreshes the connection, grant and channel families", async () => {
-  await expectRefetchedOnReturnAndReconnect({
+// TEST_SCENARIO: another client, an API rollout, or a runtime without live updates changes any of the mutable families that no stream or active poll carries — connections, grants, channels, preferences, keys, access, skills, schedule runs, satellites, stopped usage polls, non-live-runtime screens, and deployment-dependent install or catalog families. Every one of them must re-read when this tab returns and again when the API reconnects.
+it("refreshes the named families on tab return and API reconnect", async () => {
+  const watched = await watchAll({
     connections: trpc.connections.list.queryKey(),
     grants: trpc.connections.getAgentConnections.queryKey({ agentId: "a" }),
     "app installations": trpc.connections.githubAppInstallations.queryKey({
@@ -151,12 +141,6 @@ it("refreshes the connection, grant and channel families", async () => {
     "telegram chats": trpc.agents.listTelegramChats.queryKey({ agentId: "a" }),
     "telegram bot": trpc.channels.telegramBot.queryKey(),
     "slack availability": ["slack", "install", "availability"],
-  });
-});
-
-// TEST_SCENARIO: another tab enables a feature, revokes an API key, changes the chat-form preference or reorders the sidebar, and an access check is restored after being denied. Every one of those families must re-read on return and on reconnect, because the server projects no live hint for them.
-it("refreshes the account preference, key and access families", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     "feature flags": trpc.features.flags.queryKey(),
     "api keys": trpc.apiKeys.list.queryKey(),
     "chat form preferences": trpc.chatForms.preferences.queryKey({
@@ -164,38 +148,14 @@ it("refreshes the account preference, key and access families", async () => {
     }),
     "sidebar order": trpc.sidebarOrder.get.queryKey(),
     "agent access": trpc.agents.get.queryKey({ id: "a" }),
-  });
-});
-
-// TEST_SCENARIO: a skill source, set or rendered SKILL.md changes in another client or under the agent itself. Every skill family must re-read on return and on reconnect, including the state query that only polls while the editor asks it to.
-it("refreshes the skill families", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     sources: trpc.skills.sources.list.queryKey(),
     scan: trpc.skills.listWithScan.queryKey({ agentId: "a" } as never),
     sets: trpc.skills.sets.list.queryKey(),
     "local skill": trpc.skills.readLocal.queryKey({} as never),
     "skill content": trpc.skills.getSkillContent.queryKey({} as never),
     "skill state": trpc.skills.state.queryKey({ agentId: "a" } as never),
-  });
-});
-
-// TEST_SCENARIO: a scheduled run completes while its results view stays open. That view reads the Session list under its own key, and it must re-read on return and on reconnect like the Session list it belongs to.
-it("refreshes a schedule's recorded runs", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     "schedule sessions": scheduleSessionsKey("a", "schedule-1"),
-  });
-});
-
-// TEST_SCENARIO: a satellite is disconnected or revoked from another client while the agent settings screen holds the non-polling satellite list. That list must re-read on return and on reconnect.
-it("refreshes the satellite list of a screen that does not poll", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     satellites: trpc.satellites.list.queryKey(),
-  });
-});
-
-// TEST_SCENARIO: provider quota is spent elsewhere, a telemetry read failed while it was polled, or a spend page settled long ago. Each of those families must re-read on return and on reconnect, because its poll has stopped or never existed.
-it("refreshes the usage families whose polls stop", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     balance: trpc.connections.getProviderBalance.queryKey({ id: "conn-1" }),
     turns: trpc.telemetry.turns.queryKey({} as never),
     turn: trpc.telemetry.turn.queryKey({} as never),
@@ -204,24 +164,12 @@ it("refreshes the usage families whose polls stop", async () => {
     transcript: trpc.invocations.transcript.queryKey({} as never),
     "spend sessions": trpc.spend.sessions.queryKey({} as never),
     "spend turns": trpc.spend.turns.queryKey({} as never),
-  });
-});
-
-// TEST_SCENARIO: the agent runs a runtime without live updates, so its pod watches are absent: harness settings edited through its terminal, a worktree changed under an open Changes panel, a process list with no poll, and a filtered Session query next to it. All of them must re-read on return and on reconnect.
-it("refreshes the families a runtime without live updates cannot watch", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     "harness config": harnessConfigCurrentKey("a", "harness-1"),
     "catalog models": trpc.connections.agentCatalog.queryKey({ agentId: "a" }),
     changes: changesKeys.list("a", "session-1"),
     processes: processKeys.list("a"),
     "session query": acpSessionsKeys.query("a", {}),
     "single session": acpSessionsKeys.session("a", "session-1"),
-  });
-});
-
-// TEST_SCENARIO: an API rollout lands under an open tab, with new install capabilities, metering, templates, catalog entries, OAuth credential families, links or usage-inspection availability. Every deployment-dependent family must re-read on return and on reconnect.
-it("refreshes the install and catalog families", async () => {
-  await expectRefetchedOnReturnAndReconnect({
     capabilities: trpc.features.install.queryKey(),
     "connection templates": trpc.connections.listTemplates.queryKey(),
     templates: trpc.templates.list.queryKey(),
@@ -235,4 +183,8 @@ it("refreshes the install and catalog families", async () => {
     "terms document": termsKeys.document(),
     "terms acceptance": trpc.terms.latestAcceptance.queryKey(),
   });
+  await returnToTheTab();
+  await watched.expectCalls(2);
+  await reconnectTheApi();
+  await watched.expectCalls(3);
 });

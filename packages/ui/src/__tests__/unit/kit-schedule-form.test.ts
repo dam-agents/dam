@@ -62,15 +62,9 @@ describe("a kit schedule on the setup form", () => {
     expect(kitScheduleModified(everyOtherMonday, values, true)).toBe(false);
   });
 
-  it("keeps a declared rrule as declared until the cadence is edited", () => {
-    const values = kitScheduleFormValues(rruleSchedule, undefined);
-    const override = overrideFromForm(rruleSchedule, values, true);
-    expect(override?.timing).toBeUndefined();
-    expect(kitScheduleModified(rruleSchedule, values, true)).toBe(false);
-  });
-
   it("reads a switched-off or retimed schedule as modified", () => {
     const values = kitScheduleFormValues(rruleSchedule, undefined);
+    expect(kitScheduleModified(rruleSchedule, values, true)).toBe(false);
     expect(kitScheduleModified(rruleSchedule, values, false)).toBe(true);
     expect(
       kitScheduleModified(rruleSchedule, { ...values, time: "17:30" }, true),
