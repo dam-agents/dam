@@ -13,7 +13,7 @@ export const assistantsRouter = t.router({
   resetOnboarding: onAccount({ permission: "assistant:manage" }).mutation(
     ({ ctx }) => ctx.assistants.resetOnboarding(),
   ),
-  markWelcomed: signedInProcedure.mutation(({ ctx }) =>
-    ctx.assistants.markWelcomed(),
+  markWelcomed: onAccount({ permission: "assistant:manage" }).mutation(
+    ({ ctx }) => ctx.assistants.markWelcomed(),
   ),
 });

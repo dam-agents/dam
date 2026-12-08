@@ -18,7 +18,7 @@ import { TerminalHarnessMenu } from "./terminal-harness-menu.js";
 
 type LocalTarget = "terminal" | "ide";
 
-// UNIT_BOUNDARY_DESCRIPTION: the cards an empty chat offers for starting a session somewhere other than this chat: a web terminal here, the agent from a local terminal or editor, or a Slack channel or Telegram chat. The local ones show the CLI command to copy; the messengers show how to bind the agent. Each card shows only to a person who holds the Agent Permission it needs: terminal for the terminals and editors, channels for the messengers.
+// UNIT_BOUNDARY_DESCRIPTION: the cards an empty chat offers for starting a session somewhere other than this chat: a web terminal here, the agent from a local terminal or editor, or a Slack channel or Telegram chat. The local ones show the CLI command to copy; the messengers show how to bind the agent. Each card shows only to a person who holds the permission it needs on the agent: terminal:manage for the terminals and editors, channels:manage for the messengers.
 export function NewSessionOptions({
   agent,
   onNewTerminal,

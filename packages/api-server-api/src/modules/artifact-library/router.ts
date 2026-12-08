@@ -31,38 +31,48 @@ const attributionOf = (access: RequestAccess) => {
 };
 
 export const artifactLibraryRouter = t.router({
-  list: onAgents({ permission: "artifacts:read" })
-    .input(artifactListInputSchema.optional())
-    .query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
+  list: onAgent({
+    permission: "artifacts:read",
+    input: artifactListInputSchema.optional(),
+    agent: (input) => agentRef(input?.agentId),
+  }).query(({ ctx, input }) => ctx.artifactLibrary.list(input)),
 
-  get: onAgents({ permission: "artifacts:read" })
-    .input(artifactIdInputSchema)
-    .query(async ({ ctx, input }) => {
-      const artifact = await ctx.artifactLibrary.get(input.id);
-      if (!artifact) throw new TRPCError({ code: "NOT_FOUND" });
-      return artifact;
-    }),
+  get: onAgent({
+    permission: "artifacts:read",
+    input: artifactIdInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(async ({ ctx, input }) => {
+    const artifact = await ctx.artifactLibrary.get(input.id);
+    if (!artifact) throw new TRPCError({ code: "NOT_FOUND" });
+    return artifact;
+  }),
 
-  getContent: onAgents({ permission: "artifacts:read" })
-    .input(artifactContentInputSchema)
-    .query(async ({ ctx, input }) => {
-      const content = await ctx.artifactLibrary.getContent(
-        input.id,
-        input.version,
-      );
-      if (!content) throw new TRPCError({ code: "NOT_FOUND" });
-      return content;
-    }),
+  getContent: onAgent({
+    permission: "artifacts:read",
+    input: artifactContentInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(async ({ ctx, input }) => {
+    const content = await ctx.artifactLibrary.getContent(
+      input.id,
+      input.version,
+    );
+    if (!content) throw new TRPCError({ code: "NOT_FOUND" });
+    return content;
+  }),
 
-  preview: onAgents({ permission: "artifacts:read" })
-    .input(artifactContentInputSchema)
-    .query(({ ctx, input }) =>
-      ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
-    ),
+  preview: onAgent({
+    permission: "artifacts:read",
+    input: artifactContentInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) =>
+    ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
+  ),
 
-  listVersions: onAgents({ permission: "artifacts:read" })
-    .input(artifactIdInputSchema)
-    .query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
+  listVersions: onAgent({
+    permission: "artifacts:read",
+    input: artifactIdInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) => ctx.artifactLibrary.listVersions(input.id)),
 
   create: onAgent({
     permission: "artifacts:manage",
