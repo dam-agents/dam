@@ -5,6 +5,8 @@ import {
   eq,
   identityLinks,
   slackDmBridges,
+  slackDmOptOuts,
+  slackInstalls,
   slackOwnedThreads,
   sql,
 } from "db";
@@ -56,7 +58,8 @@ export type SlackDmSettleResult =
       ok: false;
       code: "linked-to-another-account" | "linked-to-another-workspace";
       link: SlackDmLink;
-    };
+    }
+  | { ok: false; code: "opted-out" };
 
 /** UNIT_BOUNDARY_DESCRIPTION: what a connect asks the store to settle;
  *  `insertEmailLink` is the pairing writing the link it found the person by,
@@ -83,6 +86,62 @@ export const slackBindingInConversation = (
     sql`coalesce(${channels.config}->>'teamId', '') = ${teamId}`,
     sql`${channels.config}->>'slackChannelId' = ${dmChannelId}`,
   );
+
+/** UNIT_BOUNDARY_DESCRIPTION: whether this person closed their DM with the app in
+ *  this workspace. It is the one read the pairing, the one-click proof and an
+ *  explicit connect share, so a person who pressed Disconnect is not paired back
+ *  by their mailbox; with no row it answers no and nothing changes. */
+export function findDmOptOut(db: Db | DbTx) {
+  return async (teamId: string, slackUserId: string): Promise<boolean> =>
+    (
+      await db
+        .select({ slackUserId: slackDmOptOuts.slackUserId })
+        .from(slackDmOptOuts)
+        .where(
+          and(
+            eq(slackDmOptOuts.teamId, teamId),
+            eq(slackDmOptOuts.slackUserId, slackUserId),
+          ),
+        )
+        .limit(1)
+    ).length > 0;
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: this workspace's version of one Slack person's
+ *  link, read under the transaction that is about to act on it: the workspace it
+ *  recorded, or — only while this install set serves exactly one workspace — the
+ *  link that recorded none. Disconnect's own edge reads it, so a press made on a
+ *  page older than a sign-in acts on nothing rather than on another workspace's
+ *  row. */
+async function linkNamesWorkspace(
+  t: DbTx,
+  input: { slackUserId: string; ownerSub: string; teamId: string },
+): Promise<boolean> {
+  const link = (
+    await t
+      .select({
+        keycloakSub: identityLinks.keycloakSub,
+        teamId: identityLinks.teamId,
+      })
+      .from(identityLinks)
+      .where(
+        and(
+          eq(identityLinks.provider, "slack"),
+          eq(identityLinks.externalUserId, input.slackUserId),
+        ),
+      )
+      .limit(1)
+      .for("update")
+  )[0];
+  if (link === undefined || link.keycloakSub !== input.ownerSub) return false;
+  if (link.teamId === input.teamId) return true;
+  if (link.teamId !== null) return false;
+  const served = await t
+    .select({ teamId: slackInstalls.teamId })
+    .from(slackInstalls)
+    .where(eq(slackInstalls.credentialState, "active"));
+  return served.length === 1 && served[0]!.teamId === input.teamId;
+}
 
 function toBridge(row: typeof slackDmBridges.$inferSelect): SlackDmBridge {
   return {
@@ -145,6 +204,11 @@ export function createSlackDmBridgesRepository(db: Db) {
     try {
       const settled = await tx(async (t) => {
         await lockSlackDm(t, input.slackUserId);
+        /* UNIT_BOUNDARY_DESCRIPTION: Disconnect's mark is read under the lock the
+         * pairing takes anyway, so a person who pressed it is not paired back by
+         * their mailbox; with no row this reads exactly as before. */
+        if (await findDmOptOut(t)(input.teamId, input.slackUserId))
+          throw new OptedOut();
         const linkCreated = input.insertEmailLink
           ? await insertEmailIdentityLinkIfAbsent(t)(
               "slack",
@@ -284,6 +348,7 @@ export function createSlackDmBridgesRepository(db: Db) {
       });
       return { ok: true, ...settled };
     } catch (err) {
+      if (err instanceof OptedOut) return { ok: false, code: "opted-out" };
       if (err instanceof LinkedElsewhere)
         return { ok: false, code: err.code, link: err.link };
       throw err;
@@ -440,9 +505,108 @@ export function createSlackDmBridgesRepository(db: Db) {
     });
   }
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: Disconnect, pressed on the Home tab, in one
+   * transaction at this edge of the platform. It deletes this workspace's
+   * bindings of that DM, whatever owner's Agent made them, the threads those
+   * Agents opened there, this workspace's *active* Bridge records for it — a
+   * record another command released is that Agent's own veto and stays — and the
+   * clicker's link here, by its own key and only while the locked row still names
+   * them. Then it writes the mark that keeps the mailbox from pairing them back.
+   * Channel bindings and every other DM stay. A press always does all of it, so a
+   * second press after a rebind closes that binding again.
+   */
+  async function disconnectDm(
+    t: DbTx,
+    input: {
+      teamId: string;
+      dmChannelId: string;
+      slackUserId: string;
+      /* UNIT_BOUNDARY_DESCRIPTION: the account this press is made for, or null for
+       * the repeat a person needs when only a binding came back: their own mark is
+       * the authorization then, and there is no link left to delete. */
+      ownerSub: string | null;
+    },
+  ): Promise<void> {
+    await lockSlackDm(t, input.slackUserId);
+    if (input.ownerSub === null) {
+      if (!(await findDmOptOut(t)(input.teamId, input.slackUserId)))
+        throw new Error("no press of this person's to repeat");
+    } else if (
+      !(await linkNamesWorkspace(t, { ...input, ownerSub: input.ownerSub }))
+    )
+      throw new Error("the link this press was read from is gone");
+    await t
+      .delete(channels)
+      .where(slackBindingInConversation(input.teamId, input.dmChannelId));
+    await t
+      .delete(slackOwnedThreads)
+      .where(
+        and(
+          eq(slackOwnedThreads.teamId, input.teamId),
+          eq(slackOwnedThreads.channelId, input.dmChannelId),
+        ),
+      );
+    await t
+      .delete(slackDmBridges)
+      .where(
+        and(
+          eq(slackDmBridges.teamId, input.teamId),
+          eq(slackDmBridges.dmChannelId, input.dmChannelId),
+          eq(slackDmBridges.state, "active"),
+        ),
+      );
+    if (input.ownerSub !== null)
+      await t
+        .delete(identityLinks)
+        .where(
+          and(
+            eq(identityLinks.provider, "slack"),
+            eq(identityLinks.externalUserId, input.slackUserId),
+            eq(identityLinks.keycloakSub, input.ownerSub),
+          ),
+        );
+    /* UNIT_BOUNDARY_DESCRIPTION: every press renews when the mark was made, so the
+     * press a person made last is the one a bind flow can undo and an older flow
+     * cannot. The time is this process's clock, the same one the flow store mints
+     * its flows with, so the two orderings are comparable. */
+    const pressedAt = new Date();
+    await t
+      .insert(slackDmOptOuts)
+      .values({
+        teamId: input.teamId,
+        slackUserId: input.slackUserId,
+        createdAt: pressedAt,
+      })
+      .onConflictDoUpdate({
+        target: [slackDmOptOuts.teamId, slackDmOptOuts.slackUserId],
+        set: { createdAt: pressedAt },
+      });
+  }
+
   return {
     settleConnect,
     revokeBridge,
+    disconnectDm,
+    optOut: findDmOptOut(db),
+    /* UNIT_BOUNDARY_DESCRIPTION: the one write a completed Get started makes on
+     * the press it undoes, inside that bind's transaction: a mark written before
+     * the flow was minted goes, and a newer press — one the person made after this
+     * flow existed — survives it. With no mark it deletes nothing. */
+    clearOptOut: async (
+      t: DbTx,
+      input: { teamId: string; slackUserId: string; mintedAt: number },
+    ): Promise<void> => {
+      await t
+        .delete(slackDmOptOuts)
+        .where(
+          and(
+            eq(slackDmOptOuts.teamId, input.teamId),
+            eq(slackDmOptOuts.slackUserId, input.slackUserId),
+            sql`${slackDmOptOuts.createdAt} <= to_timestamp(${input.mintedAt / 1000})`,
+          ),
+        );
+    },
 
     async find(
       agentId: string,
@@ -655,6 +819,14 @@ export function createSlackDmBridgesRepository(db: Db) {
       return rows;
     },
   };
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: the person pressed Disconnect, so a pairing leaves
+ *  them exactly as they are until a completed Get started bind brings them back. */
+class OptedOut extends Error {
+  constructor() {
+    super("the person closed this DM");
+  }
 }
 
 class LinkedElsewhere extends Error {

@@ -96,6 +96,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
+      undefined,
     );
     expect(await h.store.peek(h.flowId)).toBe(null);
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
@@ -113,6 +114,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       true,
+      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("can now post here");
@@ -161,6 +163,7 @@ describe("slack bind flow", () => {
       "C-1",
       "T-HERE",
       false,
+      undefined,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("Send `@DAM my-agent` to talk to it.");
@@ -253,6 +256,7 @@ describe("slack bind flow", () => {
       "D-7",
       "T-HERE",
       false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
@@ -266,13 +270,73 @@ describe("slack bind flow", () => {
     });
   });
 
-  // TEST_SCENARIO: another Agent picked on a "Get started" link (the person had no assistant) gets the ordinary notice, not the assistant's greeting.
+  /* TEST_SCENARIO: another Agent picked on a "Get started" link (the person had
+   * no assistant) gets the ordinary notice, not the assistant's greeting, and the
+   * bind names no Slack person — a pick is not the person's own way back, so it
+   * clears no Disconnect mark and reopens no record. */
   it("posts the ordinary notice when the picked agent is not the assistant", async () => {
     const h = await harness({ onboardDm: true });
     h.binding.isAssistant = async () => false;
     expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
     expect(h.binding.welcome).not.toHaveBeenCalled();
     expect(h.binding.postMessage).toHaveBeenCalled();
+    /* UNIT_BOUNDARY_DESCRIPTION: the bind still names the person and the flow,
+     * because whether the press is that person's own is decided inside the
+     * transaction and not by which agent the page picked; the ordinary notice is
+     * main's answer here, and the transaction leaves an unmarked bind alone. */
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "D-7",
+      "T-HERE",
+      false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
+    );
+  });
+
+  // TEST_SCENARIO: main's answer, unchanged — an assistant's post-only DM bind still greets and posts nothing else.
+  it("keeps main's welcome for a post-only bind of the DM", async () => {
+    const h = await harness({ onboardDm: true });
+    expect(await h.run("agent-1", h.flowId, { postOnly: true })).toMatchObject({
+      ok: true,
+    });
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "D-7",
+      "T-HERE",
+      true,
+      { slackUserId: "U-7", mintedAt: 1_000 },
+    );
+    expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
+    expect(h.binding.postMessage).not.toHaveBeenCalled();
+  });
+
+  /* TEST_SCENARIO: AC-49 — the bind hands its own transaction the press it may
+   * undo, named by the moment the flow was minted; the transaction is what deletes
+   * the mark, and only for the assistant. A bind that is not a "Get started" into
+   * a DM hands nothing. */
+  it("hands only the press its own transaction may undo", async () => {
+    const h = await harness({ onboardDm: true });
+    expect(await h.run("agent-1", h.flowId)).toMatchObject({ ok: true });
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "D-7",
+      "T-HERE",
+      false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
+    );
+    expect(h.binding.welcome).toHaveBeenCalled();
+
+    const channel = await harness();
+    expect(await channel.run("agent-1", channel.flowId)).toMatchObject({
+      ok: true,
+    });
+    expect(channel.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "C-1",
+      "T-HERE",
+      false,
+      undefined,
+    );
   });
 
   // TEST_SCENARIO: an onboarding flow is still bound to the Slack person's own sign-in: another signed-in account cannot use it.

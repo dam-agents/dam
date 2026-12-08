@@ -177,6 +177,23 @@ export const slackDmBridges = pgTable(
   ],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: a person who pressed Disconnect in their DM with
+ * the app, so that nothing pairs them again by their mailbox: the silent
+ * pairing, the one-click proof and an explicit connect all refuse while this
+ * row exists, and only a completed Get started bind removes it. Its key is the
+ * workspace and the Slack user, which is what those three checks read. */
+export const slackDmOptOuts = pgTable(
+  "slack_dm_opt_outs",
+  {
+    teamId: text("team_id").notNull(),
+    slackUserId: text("slack_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.teamId, table.slackUserId] })],
+);
+
 export const slackIgnoredApps = pgTable(
   "slack_ignored_apps",
   {

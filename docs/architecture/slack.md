@@ -84,6 +84,7 @@ A revoke works from the Bridge's own record and runs as one transaction.
 A closed DM admits nothing to or from that Agent, on every inbound and outbound path.
 
 The app also has a **Home tab** ([slack-home](slack-home.md)).
+**Disconnect** there closes the person's DM: it stops the mailbox from pairing them back, and their own later **Get started** makes that possible again.
 
 ### Token rotation
 

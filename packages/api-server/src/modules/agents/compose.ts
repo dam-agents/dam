@@ -106,6 +106,9 @@ export function composeAgentsModule(deps: {
   onboardingChecklists: OnboardingChecklistReader;
   telegramBinding?: TelegramBindingPort;
   slackBinding?: SlackBindingPort;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one Disconnect write a completed Get started
+   * bind makes, brought in by the composition root. */
+  clearDmOptOut: AgentsServiceDeps["clearDmOptOut"];
   resolveSlackConversationLabels?: AgentsServiceDeps["resolveSlackConversationLabels"];
   readSlackLoopGuardDrops: NonNullable<
     AgentsServiceDeps["readSlackLoopGuardDrops"]
@@ -170,6 +173,7 @@ export function composeAgentsModule(deps: {
       forgetAllSlackThreads: createSlackOwnedThreadsRepository(deps.db)
         .forgetAgent,
       unitOfWork: createUnitOfWork(deps.db),
+      clearDmOptOut: deps.clearDmOptOut,
       channelsTxRepo: {
         upsertChannel: (tx, agentId, channel) =>
           upsertChannelTx(tx, owner, agentId, channel),

@@ -82,8 +82,15 @@
     {
       "idx": 11,
       "version": "7",
-      "when": 1796737766472,
-      "tag": "0011_grant_channel_limit",
+      "when": 1796738445102,
+      "tag": "0011_slack_dm_opt_outs",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796742725877,
+      "tag": "0012_grant_channel_limit",
       "breakpoints": true
     }
   ]

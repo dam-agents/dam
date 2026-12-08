@@ -8,10 +8,24 @@ packages:
   - "packages/agents/pi-agent/rootfs/usr/local/share/pi-platform/extensions/*"
 minimumReleaseAge: 10080 # 7 days (in minutes)
 minimumReleaseAgeExclude:
-  # cross-spawn 7.1.0 (2026-11-28 18:48 UTC) fixes the critical
-  # GHSA-ghv9-86vm-4v8m, which the override below enforces. Drop this once
-  # the release ages past the floor (2026-12-05 18:48 UTC).
-  - "cross-spawn@7.1.0"
+  # pi 1.8.0 and the @earendil-works packages it pins (2026-12-03 12:34-12:36
+  # UTC) ship cross-spawn 7.1.2 and minimatch 11.0.9: GHSA-ghv9-86vm-4v8m,
+  # GHSA-w3gc-668g-rf8f, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
+  # GHSA-hqmv-qgp3-jx75, which pi 1.6.0's exact pins of cross-spawn 7.0.6 and
+  # minimatch 11.0.3 carried. Drop this once the release ages past the floor
+  # (2026-12-10 12:40 UTC).
+  - "@earendil-works/pi-agent-core@1.8.0"
+  - "@earendil-works/pi-ai@1.8.0"
+  - "@earendil-works/pi-codemode@1.8.0"
+  - "@earendil-works/pi-coding-agent@1.8.0"
+  - "@earendil-works/pi-mcp@1.8.0"
+  - "@earendil-works/pi-schema@1.8.0"
+  - "@earendil-works/pi-telemetry@1.8.0"
+  - "@earendil-works/pi-tui@1.8.0"
+  # tar 8.1.5 (2026-12-07 17:57 UTC) fixes GHSA-qxp6-2fh7-hvwj and the other
+  # 8.0.x/8.1.x advisories of the releases before it. Drop this once the
+  # release ages past the floor (2026-12-14 17:57 UTC).
+  - "tar@8.1.5"
 trustPolicy: no-downgrade
 trustPolicyExclude:
   # rollup@2.80.0 is pinned by transitive deps still on the v2 line while
@@ -44,9 +58,9 @@ allowBuilds:
   sharp: true
 overrides:
   "esbuild@<0.25.0": "0.25.12"
-  # GHSA-ghv9-86vm-4v8m: @earendil-works/pi-coding-agent pins cross-spawn
-  # 7.0.6 exactly, and no release of it takes the fix yet.
-  "cross-spawn@<7.1.0": "7.1.0"
+  # GHSA-3924-r96c-gp9w: @earendil-works/pi-coding-agent 1.8.0 pins minimatch
+  # 11.0.9 exactly, and no release of it takes 11.0.10's fix.
+  "@earendil-works/pi-coding-agent>minimatch": "11.0.10"
 
 packageExtensions:
   "drizzle-kit":

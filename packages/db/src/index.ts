@@ -5,6 +5,7 @@ export {
   identityLinks,
   slackInstalls,
   slackDmBridges,
+  slackDmOptOuts,
   slackIgnoredApps,
   slackLoopGuardDrops,
   slackOwnedThreads,
