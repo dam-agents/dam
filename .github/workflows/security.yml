@@ -1,15 +1,12 @@
 name: Security
 
-# Scans the lockfiles a run on main built from; in the nightly run and a
-# dispatch, which rebuild every image, it also scans the images the run
-# published and the third-party images the chart runs. It keeps one summary
-# issue open while any finding stands, and only writes that issue from a run
-# that scanned the images: a push leaves it as it is. build.yml calls it on
-# every push to main and in the nightly run, after the merges, and on a push
-# after its mirrored tags are copied, so every image list-third-party names
-# exists. The nightly run also checks the base image pins. The github context
-# is the calling run's. setup-mise is referenced as `./` for the reason cd.yml
-# gives.
+# Scans the lockfiles, the source code, the images the run published and the
+# third-party images the chart runs, and keeps one summary issue open while any
+# finding stands. build.yml calls it in the nightly run and a dispatch on main
+# only, the runs that rebuild every image, after the merges: a push to main
+# scans nothing. The nightly run also checks the base image pins. The github
+# context is the calling run's. setup-mise is referenced as `./` for the reason
+# cd.yml gives.
 
 on:
   workflow_call:
@@ -18,13 +15,6 @@ on:
         description: >-
           Every image of this commit is published: no job that builds or
           merges images failed.
-        type: boolean
-        required: true
-      scan-images:
-        description: >-
-          Scan the images too: the nightly run or a dispatch, which rebuild
-          every image. A push to main scans the lockfiles alone, and leaves
-          the summary issue as it is.
         type: boolean
         required: true
     secrets:
@@ -209,16 +199,14 @@ jobs:
         with:
           name: findings-npm-audit
 
-  # Mend SCA scans the dependencies on every run. Mend SAST (`mend code`) reads
-  # every source file and takes far longer, so only the nightly run and a
-  # dispatch run it: the only runs that write the summary issue. Both scans
-  # share the login and the safety net below, and upload one findings-mend.
+  # Mend SCA scans the dependencies and Mend SAST (`mend code`) the source code.
+  # Both share the login and the safety net below, and upload one findings-mend.
   mend:
     name: Mend
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: ${{ inputs.scan-images && 90 || 15 }}
+    timeout-minutes: 90
     env:
       MEND_URL: https://ibmets.whitesourcesoftware.com
       MEND_EMAIL: eal_apm0047897service_user@ibm.com
@@ -240,8 +228,6 @@ jobs:
 
       - name: Detect vulnerabilities
         id: scan
-        env:
-          SAST: ${{ inputs.scan-images }}
         run: |
           set -euo pipefail
 
@@ -281,28 +267,25 @@ jobs:
           ')
           echo "::notice::Mend SCA: $(jq length <<<"$sca") finding(s)"
 
-          sast='[]'
-          if [ "$SAST" = true ]; then
-            # --report writes mend-sast.sarif once the tenant has the results.
-            mend_scan code --dir . --report --formats sarif --filename mend-sast \
-              --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
-            sast=$(jq '
-              [ .runs[]
-                | (.tool.driver.rules // []) as $rules
-                | .results[]
-                | .ruleId as $id
-                | ((if .ruleIndex != null then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
-                | .locations[0].physicalLocation as $at
-                | { id: ($rule.name // .ruleId),
-                    url: ($rule.helpUri // ""),
-                    severity: (.properties.severity // $rule.properties.severity // .level // "unknown"),
-                    scope: "Mend SAST",
-                    pkg: "\($at.artifactLocation.uri):\($at.region.startLine)",
-                    fixed: "" } ]
-              | unique_by(.id + "|" + .pkg)
-            ' mend-sast.sarif)
-            echo "::notice::Mend SAST: $(jq length <<<"$sast") finding(s)"
-          fi
+          # --report writes mend-sast.sarif once the tenant has the results.
+          mend_scan code --dir . --report --formats sarif --filename mend-sast \
+            --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
+          sast=$(jq '
+            [ .runs[]
+              | (.tool.driver.rules // []) as $rules
+              | .results[]
+              | .ruleId as $id
+              | ((if .ruleIndex != null then $rules[.ruleIndex] else first($rules[] | select(.id == $id)) end) // {}) as $rule
+              | .locations[0].physicalLocation as $at
+              | { id: ($rule.name // .ruleId),
+                  url: ($rule.helpUri // ""),
+                  severity: (.properties.severity // $rule.properties.severity // .level // "unknown"),
+                  scope: "Mend SAST",
+                  pkg: "\($at.artifactLocation.uri):\($at.region.startLine)",
+                  fixed: "" } ]
+            | unique_by(.id + "|" + .pkg)
+          ' mend-sast.sarif)
+          echo "::notice::Mend SAST: $(jq length <<<"$sast") finding(s)"
 
           jq -s add <(printf '%s' "$sca") <(printf '%s' "$sast") > findings.json
       # Skipped when the login was refused: there is no findings.json to upload,
@@ -315,9 +298,6 @@ jobs:
 
   trivy-images:
     name: image:resolve list-components, list-third-party
-    # The image list costs a job of its own, so only a run that scans them
-    # builds it.
-    if: inputs.scan-images
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -353,7 +333,7 @@ jobs:
     # Otherwise some of the commit's images carry no tag, and scanning the
     # rest would read as those images being clean. The summary issue then
     # stays as it is. The third-party images wait for the next nightly run too.
-    if: ${{ inputs.scan-images && inputs.images-published }}
+    if: ${{ inputs.images-published }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -542,7 +522,7 @@ jobs:
           fi
           skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped") | .key] | join(", ")' <<<"$SCANNERS")
           if [ -n "$skipped" ]; then
-            echo "::notice::scanner(s) skipped: $skipped; only a run where every scanner finished (the nightly run or a dispatch, which scan the images) updates the summary issue"
+            echo "::notice::scanner(s) skipped: $skipped; only a run where every scanner finished updates the summary issue"
             exit 0
           fi
 
