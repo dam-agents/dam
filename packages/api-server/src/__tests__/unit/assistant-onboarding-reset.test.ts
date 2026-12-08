@@ -137,6 +137,7 @@ const readyRow = (agentId: string, used = true) => ({
   epoch: 0,
   used,
   resetAt: null,
+  welcomed: false,
 });
 
 async function until(reached: () => boolean): Promise<void> {
@@ -275,6 +276,7 @@ describe("resetting a person's onboarding", () => {
       state: "creating",
       used: false,
       resetAt: null,
+      welcomed: false,
       firstResult: null,
       epoch: 0,
     });
@@ -308,6 +310,7 @@ describe("resetting a person's onboarding", () => {
       state: "ready",
       used: true,
       resetAt: null,
+      welcomed: false,
       firstResult: null,
       epoch: 0,
     });

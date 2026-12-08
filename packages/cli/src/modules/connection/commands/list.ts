@@ -3,8 +3,6 @@ import {
   aliasForTemplateId,
   PROVIDER_TEMPLATE_IDS,
   type ConnectionView,
-  type GrantScope,
-  type GrantToolAccess,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
@@ -21,6 +19,7 @@ import { formatExpiry } from "../domain/credential-check.js";
 import {
   defaultCell,
   defaultMarks,
+  type AgentGrant,
   type DefaultMark,
 } from "../domain/default-account.js";
 import { grantReach } from "../domain/github-grant.js";
@@ -67,22 +66,18 @@ function statusCell({ status, check, retiredHost }: ConnectionView): string {
     : status;
 }
 
-type GrantAccess = ReadonlyMap<string, GrantToolAccess>;
-/* UNIT_BOUNDARY_DESCRIPTION: the scope on one Agent's grant of each GitHub account it holds; null is a grant with none, which reaches everything the account does. */
-type GrantScopes = ReadonlyMap<string, GrantScope | null>;
+type GrantsById = ReadonlyMap<string, AgentGrant>;
 
 function scopeCell(
   c: ConnectionView,
   children: number,
-  access?: GrantAccess,
-  scopes?: GrantScopes,
+  grants?: GrantsById,
 ): string {
-  const granted = access?.get(c.id);
-  if (granted) return formatToolAccess(granted);
+  const grant = grants?.get(c.id);
+  if (grant?.toolAccess) return formatToolAccess(grant.toolAccess);
   if (c.toolAccess) return formatToolMode(c.toolAccess.mode);
   if (!c.isParent) return formatScope(scopeOf(c), scopeKindOf(c));
-  const scope = scopes?.get(c.id);
-  if (scope !== undefined) return grantReach(c, scope);
+  if (grant !== undefined) return grantReach(c, grant.scope ?? null);
   return children > 0
     ? `${parentLabel(c)} (${children} made from it by an earlier release)`
     : parentLabel(c);
@@ -111,8 +106,7 @@ function treeRows(
 function tableFor(
   views: readonly ConnectionView[],
   marks?: ReadonlyMap<string, DefaultMark>,
-  access?: GrantAccess,
-  scopes?: GrantScopes,
+  grants?: GrantsById,
 ): string {
   return renderTable([
     marks ? [...HEADER, "DEFAULT"] : HEADER,
@@ -124,7 +118,7 @@ function tableFor(
       providerCell(c),
       c.hosts.join(","),
       c.check?.expiresAt ? formatExpiry(c.check.expiresAt) : "—",
-      scopeCell(c, children, access, scopes),
+      scopeCell(c, children, grants),
       ...(marks ? [defaultCell(marks.get(c.id))] : []),
     ]),
   ]);
@@ -133,14 +127,15 @@ function tableFor(
 function withScope(
   views: readonly ConnectionView[],
   marks?: ReadonlyMap<string, DefaultMark>,
-  access?: GrantAccess,
-  scopes?: GrantScopes,
+  grants?: GrantsById,
 ) {
   return views.map((c) => {
     const scope = scopeOf(c);
     const mark = marks?.get(c.id);
-    const grantToolAccess = access?.get(c.id);
-    const grantScope = scopes?.get(c.id);
+    const grant = grants?.get(c.id);
+    const grantToolAccess = grant?.toolAccess;
+    const grantScope =
+      grant !== undefined && c.isParent ? (grant.scope ?? null) : undefined;
     return {
       ...c,
       ...(scope && { scope }),
@@ -266,6 +261,9 @@ export function buildListCommand(
         exitOnServiceError(allRes, host);
 
         const byId = new Map(allRes.value.map((c) => [c.id, c]));
+        const grantsById = new Map(
+          grantsRes.value.map((g) => [g.connectionId, g]),
+        );
         const granted: ConnectionView[] = [];
         const missing: string[] = [];
         for (const { connectionId } of grantsRes.value) {
@@ -273,24 +271,12 @@ export function buildListCommand(
           if (view) granted.push(view);
           else missing.push(connectionId);
         }
-        const marks = defaultMarks(granted, grantsRes.value);
-        const access: GrantAccess = new Map(
-          grantsRes.value.flatMap((g) =>
-            g.toolAccess ? [[g.connectionId, g.toolAccess] as const] : [],
-          ),
-        );
-        const scopes: GrantScopes = new Map(
-          grantsRes.value.flatMap((g) =>
-            byId.get(g.connectionId)?.isParent
-              ? [[g.connectionId, g.scope ?? null] as const]
-              : [],
-          ),
-        );
+        const marks = defaultMarks(granted, grantsById);
         const matched = onlyProviders(granted, opts.providers);
 
         if (opts.json) {
           return writeStdoutAndExit(
-            `${JSON.stringify(withScope(matched, marks, access, scopes))}\n`,
+            `${JSON.stringify(withScope(matched, marks, grantsById))}\n`,
             EXIT_SUCCESS,
           );
         }
@@ -307,7 +293,7 @@ export function buildListCommand(
         }
         if (matched.length > 0) {
           return writeStdoutAndExit(
-            tableFor(matched, marks, access, scopes),
+            tableFor(matched, marks, grantsById),
             EXIT_SUCCESS,
           );
         }

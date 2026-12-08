@@ -7,7 +7,7 @@ pub struct StorageUse {
     pub usable: u64,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the claim's three levels. Past SHORT_PERCENT the runner asks every guest to shed the scratch it keeps until use is SHED_STEP_PERCENT back under it. Past CRITICAL_PERCENT it takes no write that adds much: it creates no machine, grows no disk and takes no seed. A machine that already exists still starts and restarts, because a boot writes little and an owner whose agents are all asleep must be able to get into one to clean it up. FULL_PERCENT is the emergency: running guests may write into the claim only up to it (guest::STORAGE_ROOM_PATH), so their writes fail inside the guest past it, and the runner starts or restarts no machine. The last FULL_PERCENT short of the whole claim holds what guests write between two looks and the floor every guest keeps. The runner never stops a machine.
+// UNIT_BOUNDARY_DESCRIPTION: the claim's three levels. Past SHORT_PERCENT the runner asks every guest to shed the scratch it keeps until use is SHED_STEP_PERCENT back under it. Past CRITICAL_PERCENT it takes no write that adds much: it creates no machine, grows no disk and takes no seed. A machine that already exists still starts and restarts, because a boot writes little and an owner whose agents are all asleep must be able to get into one to clean it up. FULL_PERCENT is the emergency: running guests may write into the claim only up to it (guest::STORAGE_ROOM_PATH), so their writes fail inside the guest past it, and the runner boots a machine only while no other is up: one boot writes little, so an owner whose agents all sleep can still open one to clear its caches, while more could drain the reserve. The last FULL_PERCENT short of the whole claim holds what guests write between two looks and the floor every guest keeps. The runner never stops a machine.
 pub const SHORT_PERCENT: u64 = 75;
 pub const CRITICAL_PERCENT: u64 = 90;
 pub const FULL_PERCENT: u64 = 95;
@@ -71,12 +71,12 @@ impl StorageUse {
         limit.saturating_sub(self.used)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what the owner is told when the runner refuses a machine for want of storage, word for word the api-server's storage-full message: what is refused at this level, that a sleeping VM agent can still be opened to clean up below FULL_PERCENT, that running ones may be failing to write from it, and the ways to free space.
+    // UNIT_BOUNDARY_DESCRIPTION: what the owner is told when the runner refuses a machine for want of storage, word for word the api-server's storage-full message: what is refused at this level, that a sleeping VM agent can still be opened to clean up below FULL_PERCENT and, from it, only while none is running, that running ones may be failing to write from it, and the ways to free space.
     pub fn refusal(&self) -> String {
         let (failing, starts) = if self.full() {
             (
                 "Your running VM agents may be failing to write files now. ",
-                "Sleeping VM agents can't be started until space is freed.",
+                "Sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches.",
             )
         } else {
             (
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(at(60).to_shed(3), 0);
     }
 
-    // TEST_SCENARIO: the refusal is what the owner reads on the agent, so it says how much storage is used, whether a stopped agent can still be opened to clean up, and what to do; once the claim is full, starts are refused and writes may be failing, which it says first.
+    // TEST_SCENARIO: the refusal is what the owner reads on the agent, so it says how much storage is used, whether a stopped agent can still be opened to clean up, and what to do; once the claim is full, starts are refused but one while none is running, and writes may be failing, which it says first.
     #[test]
     fn a_refusal_names_the_use_and_the_fixes() {
         let message = StorageUse {
@@ -256,6 +256,10 @@ mod tests {
         assert!(!message.contains("failing"), "{message}");
         let nearly_full = at(95).refusal();
         assert!(nearly_full.contains("can't be started"), "{nearly_full}");
+        assert!(
+            nearly_full.contains("while none is running or starting you can start one"),
+            "{nearly_full}"
+        );
         assert!(
             nearly_full.starts_with("Your running VM agents may be failing"),
             "{nearly_full}"

@@ -1,19 +1,12 @@
 import {
   contestedDefaultAccounts,
   preferenceGroupOf,
+  type AgentConnections,
   type ConnectionView,
   type DefaultAccountKindId,
-  type GrantToolAccess,
-  type GrantScope,
 } from "api-server-api";
 
-export interface AgentGrant {
-  connectionId: string;
-  grantedAt: string;
-  preferred: boolean;
-  toolAccess?: GrantToolAccess;
-  scope?: GrantScope;
-}
+export type AgentGrant = AgentConnections["connections"][number];
 
 export interface DefaultMark {
   kind: DefaultAccountKindId;
@@ -27,12 +20,11 @@ export function isDefaultAccount(connection: ConnectionView): boolean {
 
 export function defaultMarks(
   granted: readonly ConnectionView[],
-  grants: readonly AgentGrant[],
+  grants: ReadonlyMap<string, AgentGrant>,
 ): Map<string, DefaultMark> {
-  const byId = new Map(grants.map((g) => [g.connectionId, g]));
   const groups = contestedDefaultAccounts(
     granted.map((c) => {
-      const grant = byId.get(c.id);
+      const grant = grants.get(c.id);
       return {
         id: c.id,
         name: c.name,

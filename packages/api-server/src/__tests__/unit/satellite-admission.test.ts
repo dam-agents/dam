@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import type { Db } from "db";
+import { drizzle } from "drizzle-orm/pg-proxy";
+import { describe, expect, it, vi } from "vitest";
+import { createSatellitesRepository } from "../../modules/satellites/infrastructure/satellites-repository.js";
+import { createSatelliteAgentOps } from "../../modules/satellites/services/agent-ops.js";
 import {
   RESERVED_TOOL_NAMES,
   satelliteToolNameSchema,
@@ -64,18 +68,16 @@ function satellite(patch: Partial<SatelliteRow> = {}): SatelliteRow {
   };
 }
 
-const NO_ACTIVE = { total: 0, byTool: new Map<string, number>() };
-
 describe("admission", () => {
   it("admits a call to a tool the satellite offers", () => {
-    const verdict = admit(satellite(), "run", NO_ACTIVE, NOW);
+    const verdict = admit(satellite(), "run", NOW);
     expect(verdict.ok).toBe(true);
     if (!verdict.ok) return;
     expect(verdict.tool.name).toBe("run");
   });
 
   it("refuses a tool the snapshot does not list, and says what it does offer", () => {
-    const verdict = admit(satellite(), "rm", NO_ACTIVE, NOW);
+    const verdict = admit(satellite(), "rm", NOW);
     expect(verdict.ok).toBe(false);
     if (verdict.ok) return;
     expect(verdict.reason).toContain("run, train");
@@ -85,16 +87,14 @@ describe("admission", () => {
     const stale = satellite({
       lastSeenAt: new Date(NOW.getTime() - OFFLINE_AFTER_MS - 1),
     });
-    const verdict = admit(stale, "run", NO_ACTIVE, NOW);
+    const verdict = admit(stale, "run", NOW);
     expect(verdict.ok).toBe(false);
     if (verdict.ok) return;
     expect(verdict.reason).toContain("offline");
   });
 
   it("refuses while draining", () => {
-    expect(admit(satellite({ draining: true }), "run", NO_ACTIVE, NOW).ok).toBe(
-      false,
-    );
+    expect(admit(satellite({ draining: true }), "run", NOW).ok).toBe(false);
   });
 
   /**
@@ -108,28 +108,69 @@ describe("admission", () => {
       draining: true,
       lastSeenAt: new Date(NOW.getTime() - OFFLINE_AFTER_MS - 1),
     });
-    const verdict = admit(gone, "run", NO_ACTIVE, NOW);
+    const verdict = admit(gone, "run", NOW);
     expect(verdict.ok).toBe(false);
     if (verdict.ok) return;
     expect(verdict.reason).toContain("offline");
   });
 
-  it("refuses at the satellite's concurrency limit", () => {
-    const verdict = admit(
-      satellite({ maxConcurrent: 2 }),
-      "run",
-      { total: 2, byTool: new Map() },
-      NOW,
-    );
-    expect(verdict.ok).toBe(false);
-    if (verdict.ok) return;
-    expect(verdict.reason).toContain("max 2");
-  });
-
-  it("refuses at a tool's own limit while others still start", () => {
-    const active = { total: 1, byTool: new Map([["train", 1]]) };
-    expect(admit(satellite(), "train", active, NOW).ok).toBe(false);
-    expect(admit(satellite(), "run", active, NOW).ok).toBe(true);
+  // TEST_SCENARIO: start() skips preflight activeJobs and runs FOR UPDATE -> single SQL count(*) -> sequence update -> insert in order, stopping before update/insert when full or stale.
+  it("counts capacity once in SQL under FOR UPDATE without preflight activeJobs", async () => {
+    const run = async (
+      counts: [number, number],
+      tool: string,
+      max = 2,
+      inc = satellite().incarnation,
+    ) => {
+      const sqls: string[] = [];
+      const activeJobs = vi.fn(async () => []);
+      const tx = drizzle(async (sql) => {
+        sqls.push(sql);
+        if (sql.includes("for update")) return { rows: [[7, inc]] };
+        if (sql.includes("count(*)")) return { rows: [counts] };
+        if (!sql.startsWith("insert into")) return { rows: [] };
+        const r = Array(24).fill(null);
+        r[2] = 7;
+        return { rows: [r] };
+      });
+      let txs = 0;
+      const db = {
+        transaction: <T>(w: (t: unknown) => Promise<T>) => ((txs += 1), w(tx)),
+      } as unknown as Db;
+      const repo = {
+        ...createSatellitesRepository(db),
+        grantedSatellite: async () => satellite({ maxConcurrent: max }),
+        activeJobs,
+      } as never;
+      const ops = createSatelliteAgentOps({
+        repo,
+        ownerOf: async () => "alice",
+        spillLog: async () => null,
+        now: () => NOW,
+      });
+      const res = await ops
+        .start("agent-1", "gpu-box", tool, {})
+        .catch((e: unknown) => e);
+      expect(txs).toBe(1);
+      return { res, sqls, activeJobs };
+    };
+    const ok = await run([1, 0], "train");
+    expect(ok.activeJobs).not.toHaveBeenCalled();
+    expect(ok.res).toMatchObject({ ref: "gpu-box#7", status: "queued" });
+    expect(ok.sqls.map((s) => s.slice(0, 38))).toEqual([
+      'select "next_sequence", "incarnation" ',
+      "select count(*)::int, (count(*) filter",
+      'update "satellites" set "next_sequence',
+      'insert into "satellite_jobs" ("owner",',
+    ]);
+    expect(ok.sqls[0]).toContain("for update");
+    expect(ok.sqls[1]).toMatch(/filter \(where "tool" = \$\d+\)\)::int/i);
+    const full = await run([1, 1], "train", 16);
+    expect((full.res as Error).message).toContain("max 1");
+    expect(full.sqls).toHaveLength(2);
+    const stale = await run([0, 0], "run", 2, "other");
+    expect(stale.res).toMatchObject({ code: "CONFLICT" });
+    expect(stale.sqls).toHaveLength(1);
   });
 });
 

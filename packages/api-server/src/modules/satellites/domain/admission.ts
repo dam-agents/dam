@@ -19,22 +19,17 @@ export type Admission =
   | { ok: true; tool: SatelliteTool; toolMax: number | null }
   | { ok: false; reason: string };
 
-export interface ActiveCounts {
-  total: number;
-  byTool: Map<string, number>;
-}
-
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Whether a tool call may become a Job. The platform
  * decides only what it can know from the Snapshot — that the machine is there,
- * is not shutting down, offers this tool and has room for another call. What the
- * arguments mean, and whether this particular call needs a human, is the
- * machine's own question, answered when it picks the work up.
+ * is not shutting down, and offers this tool; capacity is checked once under the
+ * registration lock when the Job is inserted. What the arguments mean, and
+ * whether this particular call needs a human, is the machine's own question,
+ * answered when it picks the work up.
  */
 export function admit(
   satellite: SatelliteRow,
   tool: string,
-  active: ActiveCounts,
   now: Date,
 ): Admission {
   if (!isOnline(satellite, now))
@@ -64,23 +59,7 @@ export function admit(
           : `${satellite.name} has no tool called "${tool}" — it offers ${satellite.tools.map((t) => t.name).join(", ")}`,
     };
 
-  if (active.total >= satellite.maxConcurrent)
-    return {
-      ok: false,
-      reason: `${satellite.name} is running ${jobCount(active.total)} (max ${satellite.maxConcurrent}) — wait for one to finish`,
-    };
-
-  const perTool = entry.maxConcurrent;
-  if (perTool !== undefined) {
-    const running = active.byTool.get(entry.name) ?? 0;
-    if (running >= perTool)
-      return {
-        ok: false,
-        reason: `${entry.name} already has ${running} running (max ${perTool}) — wait for one to finish`,
-      };
-  }
-
-  return { ok: true, tool: entry, toolMax: perTool ?? null };
+  return { ok: true, tool: entry, toolMax: entry.maxConcurrent ?? null };
 }
 
 function describeAge(ms: number): string {

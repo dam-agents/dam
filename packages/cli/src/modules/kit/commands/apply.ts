@@ -22,7 +22,6 @@ import {
   sharingWarning,
 } from "../../sharing/index.js";
 import { remainingSteps, shellWord } from "../domain/kit-plan.js";
-import { kitRefOf } from "../domain/kit-ref.js";
 import { renderSteps } from "../domain/render-steps.js";
 import {
   checkKitFlagsOrExit,
@@ -127,7 +126,7 @@ export function buildApplyCommand(deps: Deps): Command {
         host,
       );
       const trpc = deps.buildTrpc(host);
-      const { kit, catalogKits } = await resolveKitOrExit(trpc, kitRef, host);
+      const { kit, ref } = await resolveKitOrExit(trpc, kitRef, host);
       checkKitFlagsOrExit(
         kit,
         opts,
@@ -193,7 +192,6 @@ export function buildApplyCommand(deps: Deps): Command {
             }
           : step,
       );
-      const ref = kitRefOf(kit, catalogKits);
       const audience = audienceOf(agent, []);
       if (
         owned === null &&

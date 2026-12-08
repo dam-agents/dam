@@ -1399,6 +1399,7 @@ export const dambledoreProvisioned = pgTable(
       withTimezone: true,
     }),
     onboardingEpoch: integer("onboarding_epoch").notNull().default(0),
+    welcomedAt: timestamp("welcomed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

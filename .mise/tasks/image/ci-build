@@ -206,28 +206,23 @@ if [ "$serial" = true ]; then
   done
 else
   # The mise images share the oci task's stage and apt-base layout, one build
-  # per host at a time, so they take one lane beside the rest, one run of it
-  # after another. A failure is named in a file, since the lane is one process.
-  pids=() lane=()
-  : > "$ci_tmp/ci-build/mise-failed"
+  # per host at a time, so they take one lane beside the rest.
+  pids=() lane_args=() lane_names=()
   for i in "${!names[@]}"; do
     if [ "$(package_of "${names[$i]}" 2>/dev/null)" = mise ]; then
-      lane+=("$i")
+      lane_args+=("${args[$i]}")
+      lane_names+=("${names[$i]}")
       continue
     fi
     timed_build "${args[$i]}" > "$ci_tmp/ci-build/logs/${names[$i]}.log" 2>&1 &
     pids+=("$!:${names[$i]}")
   done
-  if [ ${#lane[@]} -gt 0 ]; then
-    lane_args=() lane_names=()
-    for i in "${lane[@]}"; do lane_args+=("${args[$i]}"); lane_names+=("${names[$i]}"); done
+  if [ ${#lane_args[@]} -gt 0 ]; then
     log="${lane_names[*]}"
-    (timed_build "${lane_args[@]}" > "$ci_tmp/ci-build/logs/${log// /-}.log" 2>&1 ||
-      printf '%s\n' "${lane_names[@]}" >> "$ci_tmp/ci-build/mise-failed") &
-    pids+=("$!:")
+    timed_build "${lane_args[@]}" > "$ci_tmp/ci-build/logs/${log// /-}.log" 2>&1 &
+    pids+=("$!:${lane_names[*]}")
   fi
-  for p in ${pids[@]+"${pids[@]}"}; do wait "${p%%:*}" || { [ -z "${p#*:}" ] || failed+=("${p#*:}"); }; done
-  while read -r n; do failed+=("$n"); done < "$ci_tmp/ci-build/mise-failed"
+  for p in ${pids[@]+"${pids[@]}"}; do wait "${p%%:*}" || failed+=("${p#*:}"); done
   for f in "$ci_tmp"/ci-build/logs/*.log; do
     n="${f##*/}"; echo "::group::${n%.log}"; cat "$f"; echo "::endgroup::"
   done

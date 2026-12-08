@@ -434,10 +434,10 @@ export function createSatellitesRepository(db: Db) {
         if (locked === undefined || locked.incarnation !== input.incarnation)
           return { stale: true as const };
 
-        const live = await tx
+        const [counts] = await tx
           .select({
-            status: satelliteJobs.status,
-            tool: satelliteJobs.tool,
+            total: sql<number>`count(*)::int`,
+            forTool: sql<number>`(count(*) filter (where ${satelliteJobs.tool} = ${input.tool}))::int`,
           })
           .from(satelliteJobs)
           .where(
@@ -447,12 +447,13 @@ export function createSatellitesRepository(db: Db) {
               notInArray(satelliteJobs.status, [...TERMINAL_STATUSES]),
             ),
           );
-        const forTool = live.filter((row) => row.tool === input.tool).length;
+        const total = Number(counts?.total ?? 0);
+        const forTool = Number(counts?.forTool ?? 0);
         if (
-          live.length >= input.maxConcurrent ||
+          total >= input.maxConcurrent ||
           (input.toolMax !== null && forTool >= input.toolMax)
         )
-          return { full: true as const, total: live.length, forTool };
+          return { full: true as const, total, forTool };
 
         await tx
           .update(satellites)

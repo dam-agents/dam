@@ -2031,6 +2031,52 @@ function localTime(iso: string, timeZone: string): string {
   return `${f.year}-${f.month}-${f.day}T${f.hour}:${f.minute}`;
 }
 
+export interface EnvironmentCapabilities {
+  keptSubAgents: boolean;
+  environments: OwningAgentEnvironments | null;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: reads the owner's Environments flag once per verified MCP request for keptSubAgents and Environments; a flag failure withholds both while an agent-lookup failure keeps keptSubAgents.
+export function createEnvironmentCapabilitiesLoader(deps: {
+  environmentsFlagFor: (owner: string) => Promise<boolean>;
+  servesEnvironments: boolean;
+  readAgent: (
+    agentId: string,
+    owner: string,
+  ) => Promise<{ spec: { environmentOf?: unknown } } | null>;
+  forOwningAgent: (
+    owner: string,
+    agentId: string,
+    opts: { manage: boolean },
+  ) => OwningAgentEnvironments;
+}) {
+  return async (
+    owner: string,
+    agentId: string,
+  ): Promise<EnvironmentCapabilities> => {
+    let manage: boolean;
+    try {
+      manage = await deps.environmentsFlagFor(owner);
+    } catch (err) {
+      console.error(`[environments] failed to read flag for ${owner}`, err);
+      return { keptSubAgents: false, environments: null };
+    }
+    if (!manage && !deps.servesEnvironments)
+      return { keptSubAgents: false, environments: null };
+    try {
+      const agent = await deps.readAgent(agentId, owner);
+      const environments =
+        agent && !agent.spec.environmentOf
+          ? deps.forOwningAgent(owner, agentId, { manage })
+          : null;
+      return { keptSubAgents: manage, environments };
+    } catch (err) {
+      console.error(`[environments] failed agent lookup for ${agentId}`, err);
+      return { keptSubAgents: manage, environments: null };
+    }
+  };
+}
+
 export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
@@ -2055,12 +2101,11 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  environments: (
+  // UNIT_BOUNDARY_DESCRIPTION: resolves the owner's Environments feature flag once per request for both kept sub-agents and Environment tools.
+  environmentCapabilities: (
     owner: string,
     agentId: string,
-  ) => Promise<OwningAgentEnvironments | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: whether the owner's agents see the kept sub-agent tools and options, which come with the Environments feature.
-  keptSubAgents: (owner: string) => Promise<boolean>;
+  ) => Promise<EnvironmentCapabilities>;
   agentTelemetry: AgentTelemetryService;
   spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
   satelliteOps: SatelliteAgentOpsImpl;
@@ -2133,8 +2178,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       readsChannelHistory,
       chatForms,
       grantedSatellites,
-      environments,
-      keptSubAgents,
+      { environments, keptSubAgents },
       webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
@@ -2159,20 +2203,15 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return [];
       }),
-      deps.environments(verified.owner, agentId).catch((err: unknown) => {
-        console.error(
-          `[environments] could not tell whether ${agentId} may own Environments; serving the session without them`,
-          err,
-        );
-        return null;
-      }),
-      deps.keptSubAgents(verified.owner).catch((err: unknown) => {
-        console.error(
-          `[invocations] could not read whether ${verified.owner} has kept sub-agents; serving the session without them`,
-          err,
-        );
-        return false;
-      }),
+      deps
+        .environmentCapabilities(verified.owner, agentId)
+        .catch((err: unknown) => {
+          console.error(
+            `[environments] could not read ${agentId}'s Environment capabilities; serving the session without them`,
+            err,
+          );
+          return { keptSubAgents: false, environments: null };
+        }),
       Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
         (err: unknown) => {
           console.error(

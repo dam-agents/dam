@@ -27,6 +27,7 @@ type Record = {
   resetAt: string | null;
   ready: boolean;
   firstResult: null;
+  welcomed: boolean;
 };
 
 const record = (used: boolean, resetAt: string | null = null): Record => ({
@@ -35,6 +36,7 @@ const record = (used: boolean, resetAt: string | null = null): Record => ({
   resetAt,
   ready: true,
   firstResult: null,
+  welcomed: false,
 });
 
 const cached = () =>

@@ -133,6 +133,7 @@ describe("the record's used mark", () => {
       resetAt: null,
       ready: true,
       firstResult: null,
+      welcomed: false,
     };
     queryClient.setQueryData(key, row);
     markAssistantUsed(ASSISTANT);
@@ -154,6 +155,7 @@ describe("the record's used mark", () => {
       resetAt: null,
       ready: true,
       firstResult: null,
+      welcomed: false,
     };
     queryClient.setQueryData(key, row);
     markAssistantUsed("agent-2");
@@ -206,7 +208,7 @@ describe("the greeting in the chat", () => {
     expect(pills).toHaveLength(assistantIdeas("DAM").length);
   });
 
-  // TEST_SCENARIO: the greeting has no provider line at all — not the provider, not where it is changed — because the CurveBender notice above the composer is what says which one the assistant runs on.
+  // TEST_SCENARIO: the greeting has no provider line at all — not the provider, not where it is changed — because the model chip under the composer says which one the assistant runs on.
   it("names no provider and no place to change it", () => {
     expect(host.textContent).not.toContain("CurveBender");
     expect(host.textContent).not.toContain("You're set up with");
