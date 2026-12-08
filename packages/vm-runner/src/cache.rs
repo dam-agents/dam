@@ -224,11 +224,12 @@ pub fn entry_of(rootfs: &Path, cache_root: &Path) -> anyhow::Result<Option<(Path
     let same = if root == cache_root {
         true
     } else {
-        let cache_root = cache_root
+        let cache_canon = cache_root
             .canonicalize()
             .with_context(|| format!("resolving the image cache root {}", cache_root.display()))?;
         match root.canonicalize() {
-            Ok(root) => root == cache_root,
+            Ok(root_canon) if root_canon == cache_canon => true,
+            Ok(_) => crate::files::same_dir(root, &cache_canon),
             Err(_) => return Ok(None),
         }
     };

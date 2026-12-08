@@ -197,6 +197,7 @@ impl Runtime for Fake {
         boot_mib: i32,
         memory_mib: i32,
         digest: Option<&str>,
+        _record_dir: Option<&Path>,
     ) -> anyhow::Result<()> {
         self.record(format!("start {id}"));
         locked(&self.booted_mib).push(boot_mib);

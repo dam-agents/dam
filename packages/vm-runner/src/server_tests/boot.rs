@@ -610,7 +610,7 @@ async fn a_pinned_wake_with_a_stale_digest_refuses_an_incomplete_pinned_entry() 
     let aside = entry.with_extension("aside");
     fs::rename(&entry, &aside).unwrap();
     fs::write(&entry, b"not a directory").unwrap();
-    h.server.put("m1", asked).unwrap();
+    h.server.put("m1", asked.clone()).unwrap();
     let woken = h.settle("m1").await;
     assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
     assert!(
@@ -621,6 +621,97 @@ async fn a_pinned_wake_with_a_stale_digest_refuses_an_incomplete_pinned_entry() 
         h.crane_log("digest") + h.crane_log("export"),
         0,
         "the wake fetched past a non-NotFound stat error"
+    );
+
+    fs::remove_file(&entry).unwrap();
+    fs::rename(&aside, &entry).unwrap();
+    let origin = entry.join(crate::imagecache::ORIGIN_FILE);
+    let _ = fs::remove_file(&origin);
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&origin)
+            .status()
+            .unwrap()
+            .success(),
+        "the tests need mkfifo"
+    );
+    let server = h.server.clone();
+    let asked_fifo = asked.clone();
+    let put = tokio::task::spawn_blocking(move || server.put("m1", asked_fifo));
+    let settled = tokio::time::timeout(Duration::from_secs(5), async {
+        put.await.unwrap().unwrap();
+        h.settle("m1").await
+    })
+    .await;
+    if settled.is_err() {
+        for _ in 0..40 {
+            if let Ok(mut writer) = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&origin)
+            {
+                let _ = writer.write_all(b"{not json");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    let woken = settled.expect("a fifo origin.json blocked the pinned wake");
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert!(
+        woken.message.contains("not a regular file"),
+        "a fifo origin.json was not rejected as non-regular: {woken:?}"
+    );
+    assert_eq!(
+        h.crane_log("digest") + h.crane_log("export"),
+        0,
+        "the wake fetched past a fifo origin.json"
+    );
+    assert_eq!(
+        fs::metadata(entry.join(ROOTFS_DIR)).unwrap().ino(),
+        ino_before,
+        "the surviving pinned rootfs was replaced on a fifo origin.json"
+    );
+}
+
+// TEST_SCENARIO: when pin resolution confirms digest A after an interrupted update left a stale digest B, a machine whose existing path already identifies A's cache entry by device and inode (such as through an alias mount) keeps its path rather than rewriting it, and only updates `image-digest` to A.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_wake_keeps_the_machines_path_when_pin_resolution_confirms_the_same_entry() {
+    let h = Harness::new("pin-keep-alias-path");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut asked = spec(true);
+    asked.image = format!("quay.io/x/vm@{digest}");
+    h.server.put("m1", asked.clone()).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let mut down = asked.clone();
+    down.running = false;
+    h.server.put("m1", down).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
+
+    let alias_root = h.dir.join("alias");
+    std::os::unix::fs::symlink(h.dir.join("images"), &alias_root).unwrap();
+    let alias_tree = digest_path(&alias_root, &digest).join(ROOTFS_DIR);
+    locked(&h.fake.images).insert("m1".to_string(), alias_tree.to_string_lossy().into_owned());
+    let stale = format!("sha256:{}", "b".repeat(64));
+    fs::write(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE), &stale).unwrap();
+
+    h.server.put("m1", asked).unwrap();
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.state, STATE_RUNNING, "{woken:?}");
+    assert_eq!(
+        h.fake.last_update().image,
+        None,
+        "the wake rewrote the machine path instead of keeping the alias path"
+    );
+    assert_eq!(
+        locked(&h.fake.images).get("m1").map(PathBuf::from),
+        Some(alias_tree),
+        "the machine did not keep its existing alias path"
+    );
+    assert_eq!(
+        fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
+        digest,
+        "the wake did not update image-digest to the confirmed pin"
     );
 }
 
@@ -1073,12 +1164,13 @@ async fn a_pinned_wake_ignores_a_stale_digest_beside_the_pin() {
     );
 }
 
-// TEST_SCENARIO: a digest record of the image an update leaves that cannot be parsed neither decides nor prevents the replacement: the image it moves to is resolved and booted, and the machine records that image's own digest rather than the one it could not read.
+// TEST_SCENARIO: a digest record of the image an update leaves that cannot be parsed neither decides nor prevents the replacement: the image it moves to is resolved and booted, and both the runtime path and `image-digest` name the replacement's independently known digest.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_malformed_old_digest_does_not_decide_the_replacement() {
     let h = Harness::new("update-past-digest");
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let old_digest = fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap();
     h.server.put("m1", spec(false)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_STOPPED);
     fs::write(
@@ -1087,21 +1179,62 @@ async fn a_malformed_old_digest_does_not_decide_the_replacement() {
     )
     .unwrap();
 
+    let replacement = format!("sha256:{}", "2".repeat(64));
+    assert_ne!(old_digest, replacement);
     let mut next = spec(true);
-    next.image = "quay.io/x/vm:2".into();
+    next.image = format!("quay.io/x/vm@{replacement}");
     h.server.put("m1", next).unwrap();
     let woken = h.settle("m1").await;
     assert_eq!(woken.state, STATE_RUNNING, "{woken:?}");
     assert_eq!(
         read_spec(&h.dir.join("machines"), "m1").unwrap().image,
-        "quay.io/x/vm:2"
+        format!("quay.io/x/vm@{replacement}")
     );
-    let booted = locked(&h.fake.images).get("m1").cloned().unwrap();
+    assert_eq!(
+        locked(&h.fake.images).get("m1").map(PathBuf::from),
+        Some(digest_path(&h.dir.join("images"), &replacement).join(ROOTFS_DIR)),
+        "the runtime did not move to the replacement's tree"
+    );
     assert_eq!(
         fs::read_to_string(h.dir.join("machines/m1").join(IMAGE_DIGEST_FILE)).unwrap(),
-        crate::cache::entry_shaped(Path::new(&booted)).unwrap(),
+        replacement,
         "the machine did not record the digest of the image it moved to"
     );
+}
+
+// TEST_SCENARIO: a filesystem error other than NotFound when checking a staged image tree during an update is propagated with the staged path rather than treated as absent, leaving the running machine untouched and fetching nothing from the registry.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_staged_lookup_error_leaves_the_running_machine_alone() {
+    let h = Harness::new("staged-stat-err");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    fs::write(h.dir.join("crane.log"), "").unwrap();
+
+    let staged = staged_path(&h.dir.join("images"), "quay.io/x/vm:2");
+    fs::write(&staged, b"not a directory").unwrap();
+
+    let mut next = spec(true);
+    next.image = "quay.io/x/vm:2".into();
+    h.server.put("m1", next).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.state, STATE_RUNNING, "{status:?}");
+    assert_eq!(status.reason, REASON_BOOT_FAILED, "{status:?}");
+    assert!(
+        status.message.contains("checking the staged image tree")
+            && status.message.contains(ROOTFS_DIR),
+        "the update did not propagate the staged lookup error with its path: {status:?}"
+    );
+    assert_eq!(
+        h.crane_log("digest") + h.crane_log("export"),
+        0,
+        "the update fell back to the registry after a staged stat error"
+    );
+    assert!(
+        !h.fake.calls().contains(&"stop m1".to_string()),
+        "the running machine was stopped after a staged stat error: {:?}",
+        h.fake.calls()
+    );
+    assert_eq!(h.fake.state("m1").unwrap(), State::Running);
 }
 
 // TEST_SCENARIO: a restart that keeps its image and revokes a network setting stops the old VM even when the image cannot be validated: the machine is down until the next attempt, rather than running on an allowlist its owner gave up. A restart that replaces the image still fetches first, so a pull that fails leaves it running.

@@ -542,7 +542,14 @@ mod tests {
         fn update(&self, _: &str, _: &Update<'_>) -> anyhow::Result<()> {
             Ok(())
         }
-        fn start(&self, _: &str, _: i32, _: i32, _: Option<&str>) -> anyhow::Result<()> {
+        fn start(
+            &self,
+            _: &str,
+            _: i32,
+            _: i32,
+            _: Option<&str>,
+            _: Option<&std::path::Path>,
+        ) -> anyhow::Result<()> {
             Ok(())
         }
         fn stop(&self, _: &str) -> anyhow::Result<()> {
@@ -569,7 +576,14 @@ mod tests {
         fn update(&self, _: &str, _: &Update<'_>) -> anyhow::Result<()> {
             Ok(())
         }
-        fn start(&self, _: &str, _: i32, _: i32, _: Option<&str>) -> anyhow::Result<()> {
+        fn start(
+            &self,
+            _: &str,
+            _: i32,
+            _: i32,
+            _: Option<&str>,
+            _: Option<&std::path::Path>,
+        ) -> anyhow::Result<()> {
             Ok(())
         }
         fn stop(&self, _: &str) -> anyhow::Result<()> {

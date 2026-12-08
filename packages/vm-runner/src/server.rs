@@ -1783,7 +1783,7 @@ impl Server {
                 .zip(tree.as_deref())
                 .filter(|(digest, tree)| {
                     (!spec.image.contains('@') || pinned_digest(&spec.image) == Some(*digest))
-                        && same_dir(
+                        && crate::files::same_dir(
                             tree,
                             &cache::digest_path(&self.config.image_dir, digest).join(ROOTFS_DIR),
                         )
@@ -1859,7 +1859,20 @@ impl Server {
                         self.fetch(id, image, auths)?
                     };
                     boot_digest = resolved.2.clone();
-                    Some(resolved)
+                    // UNIT_BOUNDARY_DESCRIPTION: once pin resolution confirms the digest, a machine whose existing path already names that same entry by device and inode keeps its path rather than rewriting it (which would change the path-based root marker for an image without a declared generation); only the digest record is updated.
+                    if let (Some(tree), Some(digest)) = (tree.as_deref(), boot_digest.as_deref()) {
+                        if crate::files::same_dir(
+                            tree,
+                            &cache::digest_path(&self.config.image_dir, digest).join(ROOTFS_DIR),
+                        ) {
+                            self.record_digest(id, Some(digest))?;
+                            None
+                        } else {
+                            Some(resolved)
+                        }
+                    } else {
+                        Some(resolved)
+                    }
                 } else if staged {
                     // UNIT_BOUNDARY_DESCRIPTION: the staged link and its launch record prove which tree the machine boots, so a digest that names no entry here is stale: it is cleared, and the tree is named by the launch record beside the tree the record names (see image_identity) — never by the cache entry its target is shaped like.
                     if recorded.is_some() {
@@ -2020,11 +2033,11 @@ impl Server {
             return Ok(false);
         };
         let staged = cache::staged_path(&self.config.image_dir, image);
-        if !same_dir(&staged.join(ROOTFS_DIR), tree) {
+        if !crate::files::same_dir(&staged.join(ROOTFS_DIR), tree) {
             return Ok(false);
         }
         let launch_path = staged.join(crate::launch::LAUNCH_FILE);
-        let Some(encoded) = read_regular_file(&launch_path).with_context(|| {
+        let Some(encoded) = crate::files::read_regular(&launch_path).with_context(|| {
             format!("reading the launch record beside {}", launch_path.display())
         })?
         else {
@@ -2153,6 +2166,9 @@ impl Server {
         digest: Option<&str>,
     ) -> anyhow::Result<()> {
         let digest = digest.map(str::to_string);
+        let record_dir = digest
+            .as_deref()
+            .map(|d| cache::digest_path(&self.config.image_dir, d));
         if let Some(entry) = locked(&self.machines).entries.get_mut(id) {
             entry.warming_since = Some(Instant::now());
             entry.guest_full = false;
@@ -2188,7 +2204,7 @@ impl Server {
                 &target,
                 boot,
                 size,
-                digest.as_deref(),
+                digest.as_deref().zip(record_dir.as_deref()),
                 || healthy(port),
                 || claiming.claim_own_kill(&claimed),
             )
@@ -2571,9 +2587,19 @@ impl Server {
         use anyhow::Context;
         let tree = cache::staged_path(&self.config.image_dir, image);
         let rootfs = tree.join(ROOTFS_DIR);
-        if fs::metadata(&rootfs).is_ok_and(|found| found.is_dir()) {
+        let rootfs_is_dir = match fs::metadata(&rootfs) {
+            Ok(found) => found.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                return Err(anyhow::Error::new(e).context(format!(
+                    "checking the staged image tree {}",
+                    rootfs.display()
+                )));
+            }
+        };
+        if rootfs_is_dir {
             let launch_path = tree.join(crate::launch::LAUNCH_FILE);
-            if let Some(encoded) = read_regular_file(&launch_path)
+            if let Some(encoded) = crate::files::read_regular(&launch_path)
                 .with_context(|| {
                     format!("reading the launch record beside {}", launch_path.display())
                 })
@@ -2622,7 +2648,7 @@ impl Server {
             return Ok(None);
         };
         let path = dir.join(IMAGE_DIGEST_FILE);
-        let Some(encoded) = read_regular_file(&path)
+        let Some(encoded) = crate::files::read_regular(&path)
             .with_context(|| format!("reading the machine's image digest {}", path.display()))?
         else {
             return Ok(None);
@@ -3242,11 +3268,12 @@ fn boot_and_grow(
     id: &str,
     boot: i32,
     size: i32,
-    digest: Option<&str>,
+    entry: Option<(&str, &Path)>,
     answered: impl Fn() -> bool,
     claim: impl Fn(),
 ) -> anyhow::Result<bool> {
-    runtime.start(id, boot, size, digest)?;
+    let (digest, record_dir) = entry.unzip();
+    runtime.start(id, boot, size, digest, record_dir)?;
     if boot == size {
         return Ok(false);
     }
@@ -3269,7 +3296,7 @@ fn boot_and_grow(
         }
         tracing::warn!(machine = id, error = %format!("{e:#}"), boot_mib = boot, memory_mib = size, "the guest could not grow to its size; booting it again whole");
         runtime.stop(id)?;
-        runtime.start(id, size, size, digest)?;
+        runtime.start(id, size, size, digest, record_dir)?;
         return Ok(true);
     };
     // UNIT_BOUNDARY_DESCRIPTION: a grow that ended in a SIGKILL made a counted kill, claimed the moment it is read: the error carrying it is reported only once the start's call returns, and the tick samples and expires that count in the meantime, so a hold made later would have nothing left to be assigned from.
@@ -3530,34 +3557,6 @@ impl Drop for Settle<'_> {
         }
         self.server.settled.notify_all();
     }
-}
-
-fn same_dir(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (fs::metadata(a), fs::metadata(b)) {
-        (Ok(a), Ok(b)) => a.is_dir() && b.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
-        _ => false,
-    }
-}
-
-fn read_regular_file(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    if !file.metadata()?.is_file() {
-        anyhow::bail!("{} is not a regular file", path.display());
-    }
-    let mut encoded = Vec::new();
-    file.read_to_end(&mut encoded)?;
-    Ok(Some(encoded))
 }
 
 #[cfg(test)]

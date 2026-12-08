@@ -234,7 +234,7 @@ impl Runtime for Smolvm {
             let resolver = guest_resolver(desired)?;
             let image_env = match image {
                 Some(_) => None,
-                None => recorded_image_env(record.image.as_deref(), None)
+                None => recorded_image_env(record.image.as_deref(), None, None)
                     .ok()
                     .flatten(),
             };
@@ -274,6 +274,7 @@ impl Runtime for Smolvm {
         boot_mib: i32,
         _memory_mib: i32,
         digest: Option<&str>,
+        record_dir: Option<&Path>,
     ) -> anyhow::Result<()> {
         let dir = vm_data_dir(id);
         if dir.is_dir() {
@@ -289,7 +290,7 @@ impl Runtime for Smolvm {
             anyhow::bail!("smolvm machine start: {id} records no egress allowlist, which smolvm reads as no filter");
         }
         if let Some(record) = &record {
-            write_boot_image(record, digest)?;
+            write_boot_image(record, digest, record_dir)?;
             write_boot_unpacked_as(record)?;
             write_launch(record)?;
         }
@@ -668,7 +669,11 @@ fn write_launch(record: &VmRecord) -> anyhow::Result<()> {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: writes the share's image record for the boot about to run, or removes it for a record that names no image. A record that cannot be written fails the start, after an attempt to remove it: a stale record naming the last image would have platform-init keep that image's root under a new one.
-fn write_boot_image(record: &VmRecord, digest: Option<&str>) -> anyhow::Result<()> {
+fn write_boot_image(
+    record: &VmRecord,
+    digest: Option<&str>,
+    record_dir: Option<&Path>,
+) -> anyhow::Result<()> {
     let Some((share, _, _)) = record
         .mounts
         .iter()
@@ -680,7 +685,12 @@ fn write_boot_image(record: &VmRecord, digest: Option<&str>) -> anyhow::Result<(
     let identity = record
         .image
         .as_deref()
-        .map(|image| image_identity(image, recorded_image_env(Some(image), digest)?.as_deref()))
+        .map(|image| {
+            image_identity(
+                image,
+                recorded_image_env(Some(image), digest, record_dir)?.as_deref(),
+            )
+        })
         .transpose()?;
     let written = match identity {
         Some(identity) => crate::files::write(
@@ -762,7 +772,25 @@ fn image_identity(image: &str, image_env: Option<&[String]>) -> anyhow::Result<S
 fn recorded_image_env(
     image: Option<&str>,
     digest: Option<&str>,
+    record_dir: Option<&Path>,
 ) -> anyhow::Result<Option<Vec<String>>> {
+    if let Some(entry_dir) = record_dir {
+        let env = crate::launch::read_launch(entry_dir)
+            .with_context(|| {
+                format!(
+                    "reading the image's launch record beside {}",
+                    entry_dir.join(crate::imagecache::ROOTFS_DIR).display()
+                )
+            })?
+            .map(|launch| launch.env);
+        if env.is_none() {
+            anyhow::bail!(
+                "the image cache publishes a launch record with every tree it stages, and the tree {} has none, so it is not whole; the machine is not booted on it and the wake is retried",
+                entry_dir.join(crate::imagecache::ROOTFS_DIR).display()
+            );
+        }
+        return Ok(env);
+    }
     let Some(rootfs) = image.and_then(packed_layers_dir_for_ref) else {
         return Ok(None);
     };
@@ -1215,7 +1243,7 @@ mod tests {
                 ))
             })
             .unwrap();
-        let _ = smolvm.start("m1", 1024, 1024, None);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         assert_eq!(
             smolvm.record("m1").unwrap().unwrap().mem,
             1024,
@@ -1232,7 +1260,7 @@ mod tests {
                 "{}\n",
                 image_identity(
                     record.image.as_deref().unwrap(),
-                    recorded_image_env(record.image.as_deref(), None)
+                    recorded_image_env(record.image.as_deref(), None, None)
                         .unwrap()
                         .as_deref()
                 )
@@ -1329,17 +1357,23 @@ mod tests {
             )
             .unwrap();
         let named = share.join(crate::share::IMAGE_FILE);
-        let _ = smolvm.start("m1", 1024, 1024, None);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n"
         );
 
         fs::write(&launch_file, b"{not json").unwrap();
-        let unparsable = format!("{:#}", smolvm.start("m1", 1024, 1024, None).unwrap_err());
+        let unparsable = format!(
+            "{:#}",
+            smolvm.start("m1", 1024, 1024, None, None).unwrap_err()
+        );
         fs::remove_file(&launch_file).unwrap();
         fs::create_dir(&launch_file).unwrap();
-        let unreadable = format!("{:#}", smolvm.start("m1", 1024, 1024, None).unwrap_err());
+        let unreadable = format!(
+            "{:#}",
+            smolvm.start("m1", 1024, 1024, None, None).unwrap_err()
+        );
         for err in [unparsable, unreadable] {
             assert!(err.contains("launch record"), "{err}");
             assert_eq!(
@@ -1352,7 +1386,7 @@ mod tests {
         fs::remove_dir(&launch_file).unwrap();
         fs::write(&launch_file, &declared).unwrap();
         fs::remove_file(&named).unwrap();
-        if let Err(e) = smolvm.start("m1", 1024, 1024, None) {
+        if let Err(e) = smolvm.start("m1", 1024, 1024, None, None) {
             assert!(!format!("{e:#}").contains("launch record"), "{e:#}");
         }
         assert_eq!(
@@ -1362,7 +1396,7 @@ mod tests {
         );
 
         fs::remove_file(&launch_file).unwrap();
-        let _ = smolvm.start("m1", 1024, 1024, None);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
         let exact = fs::read_to_string(&named).unwrap();
         assert!(exact.starts_with(&format!("{image} ")), "{exact}");
@@ -1427,7 +1461,7 @@ mod tests {
             .unwrap();
         let digest = format!("sha256:{}", "a".repeat(64));
         let named = share.join(crate::share::IMAGE_FILE);
-        let _ = smolvm.start("m1", 1024, 1024, Some(&digest));
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n"
@@ -1435,7 +1469,7 @@ mod tests {
 
         let aside = images.join(".unpack-evicted");
         fs::rename(&entry, &aside).unwrap();
-        let evicted = smolvm.start("m1", 1024, 1024, Some(&digest));
+        let evicted = smolvm.start("m1", 1024, 1024, Some(&digest), None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n",
@@ -1446,7 +1480,7 @@ mod tests {
 
         fs::rename(&aside, &entry).unwrap();
         fs::remove_file(&named).unwrap();
-        let _ = smolvm.start("m1", 1024, 1024, Some(&digest));
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n",
@@ -1483,14 +1517,14 @@ mod tests {
             .unwrap();
         let digest = format!("sha256:{}", "a".repeat(64));
         let named = share.join(crate::share::IMAGE_FILE);
-        let _ = smolvm.start("m1", 1024, 1024, Some(&digest));
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n"
         );
 
         fs::remove_file(&launch_file).unwrap();
-        let left = smolvm.start("m1", 1024, 1024, Some(&digest));
+        let left = smolvm.start("m1", 1024, 1024, Some(&digest), None);
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
             "root-generation default-1\n",
@@ -1498,6 +1532,63 @@ mod tests {
         );
         let left = format!("{:#}", left.unwrap_err());
         assert!(left.contains("launch record"), "{left}");
+    }
+
+    // TEST_SCENARIO: when only the `rootfs` of a cache entry is bind-mounted under an alias path whose parent has no `launch.json`, `start` reads the launch record from the verified cache entry directory passed to it while keeping the machine's alias path for the VMM and the path-based root marker.
+    #[test]
+    fn a_start_reads_the_verified_cache_entrys_record_while_keeping_the_machines_path() {
+        let home = Home::new("verified-record-dir");
+        let images = home.path.join("images");
+        let share = home.path.join("share");
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let entry = images.join(format!("sha256_{}", "a".repeat(64)));
+        let alias = home
+            .path
+            .join("alias")
+            .join(format!("sha256_{}", "a".repeat(64)))
+            .join("rootfs");
+        fs::create_dir_all(&share).unwrap();
+        fs::create_dir_all(entry.join("rootfs")).unwrap();
+        fs::create_dir_all(&alias).unwrap();
+        let launch_file = entry.join(crate::launch::LAUNCH_FILE);
+        fs::write(&launch_file, r#"{"env":[]}"#).unwrap();
+
+        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        smolvm
+            .create(
+                "m1",
+                &Machine {
+                    spec: &spec(),
+                    image: alias.to_str().unwrap(),
+                    host_port: 32000,
+                    share: &share,
+                    launch: &launch(),
+                },
+            )
+            .unwrap();
+        let named = share.join(crate::share::IMAGE_FILE);
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), Some(&entry));
+        let marker = fs::read_to_string(&named)
+            .expect("start did not write the root marker from the verified cache entry");
+        assert!(
+            marker.starts_with(&format!(
+                "local-dir:{} ",
+                alias.canonicalize().unwrap().display()
+            )),
+            "start did not keep the machine's alias path for the root marker: {marker}"
+        );
+
+        fs::write(
+            &launch_file,
+            format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#),
+        )
+        .unwrap();
+        let _ = smolvm.start("m1", 1024, 1024, Some(&digest), Some(&entry));
+        assert_eq!(
+            fs::read_to_string(&named).unwrap(),
+            "root-generation default-1\n",
+            "start did not read the generation from the verified cache entry's launch record"
+        );
     }
 
     // TEST_SCENARIO: the launch record is what makes a cache entry whole, and an entry without one is refused rather than booted. A record that cannot be read or parsed is not an entry without one: it is an error naming the record, so the wake says why instead of reporting the entry incomplete. A tree that is not shaped like an entry owes no record at all, and is whole as it always was.
@@ -1604,7 +1695,7 @@ mod tests {
             matches!(smolvm.image_tree("m1").unwrap(), Some(ImageTree::Whole(_))),
             "a tree outside the cache root is whole without a launch record"
         );
-        let _ = smolvm.start("m1", 1024, 1024, None);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         let named = share.join(crate::share::IMAGE_FILE);
         let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
         assert_eq!(
@@ -1647,7 +1738,7 @@ mod tests {
             )
             .unwrap();
         let named = share.join(crate::share::IMAGE_FILE);
-        let _ = smolvm.start("m1", 1024, 1024, None);
+        let _ = smolvm.start("m1", 1024, 1024, None, None);
         let image = smolvm.record("m1").unwrap().unwrap().image.unwrap();
         assert_eq!(
             fs::read_to_string(&named).unwrap(),
@@ -1782,10 +1873,10 @@ mod tests {
             assert_eq!(nested(&smolvm, "m1"), Some(want));
         }
 
-        let _ = smolvm.start("m1", 2048, 2048, None);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
         assert_eq!(nested(&smolvm, "m1"), Some(true));
         smolvm.nested = false;
-        let _ = smolvm.start("m1", 2048, 2048, None);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
         assert_eq!(nested(&smolvm, "m1"), Some(false));
         assert!(!smolvm.nests());
     }
@@ -1815,7 +1906,7 @@ mod tests {
             .update_vm("m1", |r| r.allowed_cidrs = None)
             .unwrap();
 
-        let err = smolvm.start("m1", 2048, 2048, None).unwrap_err();
+        let err = smolvm.start("m1", 2048, 2048, None, None).unwrap_err();
 
         assert!(
             format!("{err:#}").contains("no egress allowlist"),
@@ -1855,7 +1946,7 @@ mod tests {
             })
             .unwrap();
 
-        let _ = smolvm.start("m1", 2048, 2048, None);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
 
         let record = smolvm.record("m1").unwrap().unwrap();
         assert_eq!(record.dns, Some(GUEST_DNS_SINK));
@@ -1898,7 +1989,7 @@ mod tests {
         };
         assert_eq!(dns(&smolvm), relayed);
 
-        let _ = smolvm.start("m1", 2048, 2048, None);
+        let _ = smolvm.start("m1", 2048, 2048, None, None);
         assert_eq!(dns(&smolvm), relayed);
 
         let unnamed = spec();

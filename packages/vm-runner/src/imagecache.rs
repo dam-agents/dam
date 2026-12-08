@@ -189,10 +189,9 @@ fn boot_id() -> Option<String> {
 }
 
 fn read_origin(entry: &Path) -> anyhow::Result<Origin> {
-    match fs::read(entry.join(ORIGIN_FILE)) {
-        Ok(encoded) => Ok(serde_json::from_slice(&encoded)?),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Origin::default()),
-        Err(e) => Err(e.into()),
+    match files::read_regular(&entry.join(ORIGIN_FILE))? {
+        Some(encoded) => Ok(serde_json::from_slice(&encoded)?),
+        None => Ok(Origin::default()),
     }
 }
 
