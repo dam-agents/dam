@@ -19,6 +19,7 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -93,7 +94,8 @@ func setupReconciler(t *testing.T, agent *apiv1.Agent, objects ...runtime.Object
 		require.NoError(t, err)
 		dynObjs = append(dynObjs, u)
 	}
-	r := NewAgentReconciler(client, newFakeDynamic(dynObjs...), cfg).WithSecretMeta(secretMetadataClient(objects...))
+	dyn := newFakeDynamic(dynObjs...)
+	r := NewAgentReconciler(client, dyn, newFakeMetadata(client, dyn), cfg)
 	return r, client
 }
 
@@ -533,20 +535,22 @@ func TestReconcileOrphanLeafSecretsReadsTheFleetOnce(t *testing.T) {
 	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
 	r.WithAgentBackend(backend)
 	createAgents(t, r, agents...)
-	var listed []metav1.ListOptions
-	inner := r.listSecretMeta
-	r.listSecretMeta = func(ctx context.Context, opts metav1.ListOptions) ([]metav1.Object, error) {
-		listed = append(listed, opts)
-		return inner(ctx, opts)
-	}
+	metaClient := r.meta.(*metadatafake.FakeMetadataClient)
+	metaClient.ClearActions()
 	lists, gets = backend.readCounts()
 	r.ReconcileOrphanLeafSecrets(ctx)
 	afterLists, afterGets := backend.readCounts()
 	assert.Equal(t, 1, afterLists-lists, "the pass read the fleet more than once")
 	assert.Equal(t, 0, afterGets-gets, "the pass read a healthy Agent live")
-	assert.Equal(t, []metav1.ListOptions{
-		{LabelSelector: labelEnvoyLeaf, FieldSelector: "type=kubernetes.io/tls"},
-	}, listed, "the pass asked the API server for its own leaves by label")
+	var listed []k8stesting.ListRestrictions
+	for _, a := range metaClient.Actions() {
+		if la, ok := a.(k8stesting.ListAction); ok && la.GetResource() == secretsGVR {
+			listed = append(listed, la.GetListRestrictions())
+		}
+	}
+	require.Len(t, listed, 1, "the pass asked the API server for its own leaves once")
+	assert.Equal(t, labelEnvoyLeaf, listed[0].Labels.String(), "the pass asked the API server for its own leaves by label")
+	assert.Equal(t, "type=kubernetes.io/tls", listed[0].Fields.String(), "the pass asked the API server for TLS Secrets only")
 	assert.Zero(t, countActions(client.Actions(), "list", "secrets"), "the pass listed Secrets through the client that carries their payloads")
 	for _, agent := range agents {
 		_, err := client.CoreV1().Secrets("test-agents").Get(ctx, EnvoyLeafSecretName(agent.Name), metav1.GetOptions{})

@@ -48,6 +48,18 @@ async function signIn(user: {
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: the first landing opens the welcome over the
+ * assistant's chat, and the provider prompt and the greeting wait behind it until
+ * it closes. Its ✕ closes it, as a person who skips it does.
+ */
+async function closeWelcome(page: Page): Promise<void> {
+  const welcome = page.getByTestId("assistant-welcome");
+  await welcome.waitFor({ state: "visible", timeout: 60_000 });
+  await welcome.getByRole("button", { name: "Close" }).click();
+  await expect(welcome).toBeHidden();
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: an account with no provider Connection meets the
  * prompt its agent's first message would need one for, and closes it — what a
  * person who wants to read the greeting does. The prompt is the only thing that
@@ -68,6 +80,7 @@ test("a first-time user lands in the assistant's chat", async ({ page }) => {
   await signIn(assistantFirstUser);
   await loginViaUi(page, assistantFirstUser);
 
+  await closeWelcome(page);
   await dismissProviderPrompt(page);
 
   await test.step("the landing opens the assistant's chat", async () => {

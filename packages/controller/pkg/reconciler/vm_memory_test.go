@@ -944,7 +944,7 @@ func TestAMemoryWaitSurvivesAControllerRestart(t *testing.T) {
 
 	// UNIT_BOUNDARY_DESCRIPTION: the reconciler before it, gone with everything it held in memory, on the same clients and the same runner.
 	stopMachineWatches(r)
-	fresh := NewAgentReconciler(r.client, r.dynamic, r.config)
+	fresh := NewAgentReconciler(r.client, r.dynamic, r.meta, r.config)
 	fresh.runnerEndpoint, fresh.podStatus, fresh.clock = r.runnerEndpoint, r.podStatus, r.clock
 	fresh.WithRequeue(t.Context(), func(string, time.Duration) {})
 	t.Cleanup(func() { stopMachineWatches(fresh) })

@@ -10,7 +10,6 @@ import {
   resolveKitOrExit,
 } from "../../kit/commands/resolve-kit.js";
 import { remainingSteps } from "../../kit/domain/kit-plan.js";
-import { kitRefOf } from "../../kit/domain/kit-ref.js";
 import { renderSteps } from "../../kit/domain/render-steps.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
 import { printable } from "../../shared/printable.js";
@@ -66,7 +65,7 @@ export async function runCreateFromKit(
 ): Promise<never> {
   const { host } = ctx;
   const trpc = deps.buildTrpc(host);
-  const { kit, catalogKits } = await resolveKitOrExit(trpc, opts.kit, host);
+  const { kit, ref: kitRef } = await resolveKitOrExit(trpc, opts.kit, host);
   checkKitFlagsOrExit(
     kit,
     opts,
@@ -143,7 +142,6 @@ export async function runCreateFromKit(
     owned ?? [],
     templates,
   );
-  const kitRef = kitRefOf(kit, catalogKits);
   const audience = audienceOf(finalAgent, []);
   if (granted === null && audience.conversations.length > 0)
     process.stderr.write(

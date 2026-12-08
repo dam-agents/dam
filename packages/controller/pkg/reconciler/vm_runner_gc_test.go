@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
@@ -299,15 +300,15 @@ func TestAListThatFailsSkipsOnlyItsKind(t *testing.T) {
 	deleteAgent(t, r, "my-agent")
 	leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
 
-	r.dynamic.(interface {
-		PrependReactor(verb, resource string, reaction k8stesting.ReactionFunc)
-	}).PrependReactor("list", "certificates", func(k8stesting.Action) (bool, runtime.Object, error) {
+	r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("list", "certificates", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewTimeoutError("the certificates cannot be listed", 0)
 	})
 
 	r.ReconcileOrphanMachines(ctx)
 
-	_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	_, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
+	assert.NoError(t, err, "the kind whose list failed is skipped")
+	_, err = r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the kinds that could be read are still collected")
 	assert.True(t, runnerClaimExists(t, r, testOwner))
 }
@@ -464,7 +465,17 @@ func TestRunnerTeardownLeavesAForeignSecretAtTheUsageNameAlone(t *testing.T) {
 
 		deleteAgent(t, r, "my-agent")
 		leaveRunnerObjectsWithoutTheirDeployment(t, r, testOwner)
+		cs := r.client.(*fake.Clientset)
+		mc := r.meta.(*metadatafake.FakeMetadataClient)
+		cs.ClearActions()
+		mc.ClearActions()
 		r.ReconcileOrphanRunnerLeftovers(ctx)
+
+		for _, resource := range []string{"secrets", "services", "networkpolicies", "persistentvolumeclaims"} {
+			assert.Zero(t, countActions(cs.Actions(), "list", resource), "leftover sweep must not fetch full %s", resource)
+			assert.Equal(t, 1, countActions(mc.Actions(), "list", resource), "leftover sweep must list %s via metadata", resource)
+		}
+		assert.Equal(t, 1, countActions(mc.Actions(), "list", "certificates"), "leftover sweep must list certificates via metadata")
 
 		_, err = secrets.Get(ctx, usageName, metav1.GetOptions{})
 		assert.True(t, k8serrors.IsNotFound(err))
@@ -712,7 +723,7 @@ func TestAFailedStepWhoseObjectCannotBeReadWritesNoEvent(t *testing.T) {
 	cs.PrependReactor("delete", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewInternalError(stderrors.New("the Service cannot be removed"))
 	})
-	cs.PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+	r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("get", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if readable {
 			return false, nil, nil
 		}

@@ -1,5 +1,6 @@
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+  DAM_TEMPLATE_ID,
   GETTING_STARTED_TASKS,
   type GettingStartedTask,
 } from "api-server-api";
@@ -48,7 +49,11 @@ function tasksDone(): Observable<TaskDone> {
     ),
     e.pipe(
       ofType<ConnectionCreated>(EventType.ConnectionCreated),
-      filter((ev) => ev.templateId !== CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID),
+      filter(
+        (ev) =>
+          ev.templateId !== CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID &&
+          ev.templateId !== DAM_TEMPLATE_ID,
+      ),
       map((ev) => ({ owner: ev.actorSub, task: "create-connection" as const })),
     ),
     e.pipe(

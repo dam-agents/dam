@@ -85,6 +85,8 @@ interface ModalProps {
   widthClass?: string;
   heightClass?: string;
   onClose: (() => void) | undefined;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a click on the backdrop closes the modal. A message shown once turns it off, so a stray click cannot close it by accident; Esc still closes it. */
+  dismissOnBackdrop?: boolean;
   children: ReactNode;
 }
 
@@ -93,6 +95,7 @@ export function Modal({
   widthClass,
   heightClass,
   onClose,
+  dismissOnBackdrop = true,
   children,
 }: ModalProps) {
   const labelId = useId();
@@ -106,8 +109,8 @@ export function Modal({
     }
   }, [panel]);
 
-  const blockWhenLocked = (event: Event) => {
-    if (!onClose) event.preventDefault();
+  const blockOutsideClose = (event: Event) => {
+    if (!onClose || !dismissOnBackdrop) event.preventDefault();
   };
 
   return (
@@ -138,8 +141,8 @@ export function Modal({
                 if (!onClose || isInsideEscapeLayer(event))
                   event.preventDefault();
               }}
-              onPointerDownOutside={blockWhenLocked}
-              onInteractOutside={blockWhenLocked}
+              onPointerDownOutside={blockOutsideClose}
+              onInteractOutside={blockOutsideClose}
               className={cn(
                 widthClass ?? MODAL_SIZE[size],
                 "max-w-full",

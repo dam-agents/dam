@@ -48,38 +48,112 @@ async fn a_critical_claim_refuses_big_writes_and_still_starts_existing_machines(
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
 }
 
-// TEST_SCENARIO: once the claim is full, no machine starts or restarts either, since even a boot's few writes could fail every guest's; a running machine that asks for nothing new still keeps running, and once room is freed the same start goes through.
+// TEST_SCENARIO: once the claim is full, no machine boots while another is up, since a second boot's writes could drain the reserve every guest's writes depend on: a restart beside another running machine is refused (a start beside one is in the test below). A running machine that asks for nothing new still keeps running, and once room is freed the same restart goes through.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_full_claim_refuses_every_boot_and_leaves_running_machines_alone() {
+async fn a_full_claim_refuses_a_boot_beside_a_running_machine() {
     let (h, claim) = with_claim("storage-full");
-    h.server.put("m1", spec(true)).unwrap();
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
-    h.server.put("m2", spec(false)).unwrap();
-    assert_eq!(h.settle("m2").await.state, STATE_STOPPED);
+    for id in ["m1", "m2"] {
+        h.server.put(id, spec(true)).unwrap();
+        assert_eq!(h.settle(id).await.state, STATE_RUNNING);
+    }
     let before = h.fake.calls();
 
     *locked(&claim) = filled(95);
-    let started = h.server.put("m2", spec(true)).unwrap();
-    assert_eq!(started.reason, REASON_STORAGE_FULL, "{started:?}");
-    assert!(started.message.contains("can't be started"), "{started:?}");
     let mut changed = spec(true);
     changed.revision = "r2".into();
-    let restarted = h.server.put("m1", changed).unwrap();
+    let restarted = h.server.put("m1", changed.clone()).unwrap();
     assert_eq!(restarted.reason, REASON_STORAGE_FULL, "{restarted:?}");
-    let steady = h.server.put("m1", spec(true)).unwrap();
+    assert!(
+        restarted.message.contains("can't be started"),
+        "{restarted:?}"
+    );
+    let steady = h.server.put("m2", spec(true)).unwrap();
     assert_eq!(
         (steady.state.as_str(), steady.reason.as_str()),
         (STATE_RUNNING, "")
     );
     assert_eq!(h.fake.calls(), before, "nothing reached the runtime");
-    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_eq!(h.settle("m2").await.state, STATE_RUNNING);
 
     *locked(&claim) = filled(50);
+    h.server.put("m1", changed).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    assert_ne!(h.fake.calls(), before, "the restart reached the runtime");
+}
+
+// TEST_SCENARIO: an owner whose agents all sleep on a full claim can still start one, to open it and clear its caches; while that one is on its way up or running, a second start is refused, so two starts at once cannot both find none up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_claim_still_starts_one_machine_when_none_is_up() {
+    let (h, claim) = with_claim("storage-full-one");
+    for id in ["m1", "m2"] {
+        h.server.put(id, spec(false)).unwrap();
+        assert_eq!(h.settle(id).await.state, STATE_STOPPED);
+    }
+    *locked(&h.fake.start_delay) = Duration::from_millis(200);
+
+    *locked(&claim) = filled(95);
     assert_eq!(
-        h.server.put("m2", spec(true)).unwrap().state,
+        h.server.put("m1", spec(true)).unwrap().state,
         STATE_STARTING
     );
+    let beside = h.server.put("m2", spec(true)).unwrap();
+    assert_eq!(beside.reason, REASON_STORAGE_FULL, "{beside:?}");
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    let after = h.server.put("m2", spec(true)).unwrap();
+    assert_eq!(after.reason, REASON_STORAGE_FULL, "{after:?}");
+}
+
+// TEST_SCENARIO: a wake that arrives while its machine is stopping is booted by the worker once the stop ends, not by the put that asked for it, so the worker holds that boot to the full claim too: another machine started meanwhile keeps the slot, and the wake is refused rather than booted beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_queued_behind_a_stop_is_refused_once_another_machine_took_the_slot() {
+    let (h, claim) = with_claim("storage-full-queued");
+    *locked(&claim) = filled(50);
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.put("m2", spec(false)).unwrap();
+    assert_eq!(h.settle("m2").await.state, STATE_STOPPED);
+
+    let (stopping, release) = h.fake.hold_stop();
+    h.server.put("m1", spec(false)).unwrap();
+    stopping
+        .recv_timeout(ACTION_DEADLINE)
+        .expect("the stop never reached the runtime");
+    h.server.put("m1", spec(true)).unwrap();
+    h.server.put("m2", spec(true)).unwrap();
     assert_eq!(h.settle("m2").await.state, STATE_RUNNING);
+    *locked(&claim) = filled(95);
+    release.send(()).unwrap();
+
+    let woken = h.settle("m1").await;
+    assert_eq!(woken.reason, REASON_STORAGE_FULL, "{woken:?}");
+    assert_ne!(woken.state, STATE_RUNNING, "{woken:?}");
+}
+
+// TEST_SCENARIO: a wake queued behind a stop that asks for a larger disk is booted by the worker once the stop ends; if the claim filled meanwhile, the boot keeps the disk size it has, as a put's would, while it is still the one machine allowed up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_queued_behind_a_stop_keeps_its_disk_size_on_a_full_claim() {
+    let (h, claim) = with_claim("storage-full-growth");
+    *locked(&claim) = filled(50);
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+
+    let (stopping, release) = h.fake.hold_stop();
+    h.server.put("m1", spec(false)).unwrap();
+    stopping
+        .recv_timeout(ACTION_DEADLINE)
+        .expect("the stop never reached the runtime");
+    let mut grown = spec(true);
+    grown.storage_gib = 50;
+    h.server.put("m1", grown).unwrap();
+    *locked(&claim) = filled(95);
+    release.send(()).unwrap();
+
+    let woken = h.settle("m1").await;
+    assert_eq!(
+        (woken.state.as_str(), woken.disk_gib),
+        (STATE_RUNNING, 5),
+        "{woken:?}"
+    );
 }
 
 // TEST_SCENARIO: a guest whose writes fail on a full claim makes its boot fail with nothing typed in the error, so a failed boot on a critical claim is reported as the owner's storage being full, with the console it left, rather than as a boot to retry.

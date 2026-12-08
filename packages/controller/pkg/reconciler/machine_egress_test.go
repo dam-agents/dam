@@ -176,7 +176,7 @@ func TestAnExistingGatewayServiceGainsThePortsInPlace(t *testing.T) {
 	old.Spec.ClusterIP = "172.30.9.9"
 	client := fake.NewSimpleClientset(old)
 
-	r := NewAgentReconciler(client, nil, testConfig)
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), testConfig)
 	desired := BuildGatewayService("my-instance", testConfig, configMapOwnerRef(testOwnerCM))
 	live, err := r.reconcileGatewayService(context.Background(), desired, "")
 	require.NoError(t, err)

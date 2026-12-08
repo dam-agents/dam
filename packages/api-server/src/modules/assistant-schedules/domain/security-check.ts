@@ -1,11 +1,6 @@
 import type { SecurityCheckLevel } from "api-server-api";
 
-import {
-  weeklyRuleFor,
-  type AssistantScheduleDefinition,
-} from "./assistant-schedule.js";
-
-const KIND = "security-check";
+export const SECURITY_CHECK_KIND = "security-check";
 
 export type SecurityCheckRunLevel = Exclude<SecurityCheckLevel, "off">;
 
@@ -37,7 +32,38 @@ const CLOSING_STEPS = [
   "Your owner's alert opens this chat. Fix only what they agree to here, and follow the advisory's safer setup. When they say a problem is fine as it is, write it to your memory file as accepted, with the agent and the set-up it is about. After a fix or an acceptance, run `dam security-check report --update` with the problems that are left, so the alert shows what is still open and one your owner dismissed stays dismissed.",
 ];
 
-function composeSecurityCheckTask(level: string): string {
+const DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
+const MINUTES_PER_DAY = 24 * 60;
+const MINUTES_PER_WEEK = DAYS.length * MINUTES_PER_DAY;
+const FNV_OFFSET = 2166136261;
+const FNV_PRIME = 16777619;
+
+function hashOf(text: string): number {
+  let hash = FNV_OFFSET;
+  for (const char of text)
+    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), FNV_PRIME) >>> 0;
+  return hash;
+}
+
+export function weeklyRuleFor(owner: string): string {
+  const minuteOfWeek =
+    hashOf(`${SECURITY_CHECK_KIND}:${owner}`) % MINUTES_PER_WEEK;
+  const day = DAYS[Math.floor(minuteOfWeek / MINUTES_PER_DAY)] ?? DAYS[0];
+  const minuteOfDay = minuteOfWeek % MINUTES_PER_DAY;
+  const hour = Math.floor(minuteOfDay / 60);
+  const minute = minuteOfDay % 60;
+  return `FREQ=WEEKLY;BYDAY=${day};BYHOUR=${String(hour)};BYMINUTE=${String(minute)}`;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the procedure of the weekly security check
+ * Schedule. What counts as a problem stays in the skill's security advisory,
+ * which the task points to. At every level the assistant reads the instruction
+ * files of the Agents other people steer, which calls no model on them. Only
+ * the top level lets the assistant ask those Agents, since each question is a
+ * turn on that Agent.
+ */
+export function composeSecurityCheckTask(level: string): string {
   const steps = [
     READ_ADVISORY,
     READ_SETUP,
@@ -52,32 +78,3 @@ function composeSecurityCheckTask(level: string): string {
     ...steps.map((step, index) => `${String(index + 1)}. ${step}`),
   ].join("\n");
 }
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the weekly security check as a Schedule the
- * platform gives the assistant. The minute of the week comes from the owner,
- * so one person's check keeps its time while an install's checks do not all
- * wake their Agents at once. The task holds the whole procedure, since only
- * this run needs it: what to read, how to describe a problem, how to report
- * it, and that nothing changes before the owner agrees. What counts as a
- * problem stays in the skill's security advisory, which the task points to.
- * At every level the assistant reads the instruction files of the Agents
- * other people steer, which calls no model on them. The owner's level
- * decides whether the task also lets the assistant ask those Agents: only
- * the top level does, since each question is a turn on that Agent, and the
- * standard level tells it to send none. The model and the effort of a run
- * are the Schedule's own, which the owner sets as on any Schedule.
- * A person reads the check as "Security advisory", the name of its level in
- * the assistant's settings, so the Schedule and its Sessions carry it too.
- */
-export const securityCheckSchedule: AssistantScheduleDefinition = {
-  kind: KIND,
-  subject: "security advisory",
-  name: "Security advisory",
-  formerNames: ["Security check"],
-  sessionTitle: "Security advisory",
-  timezone: "UTC",
-  rule: (owner) => weeklyRuleFor(owner, KIND),
-  defaultLevel: SECURITY_CHECK_DEFAULT_LEVEL,
-  task: composeSecurityCheckTask,
-};
