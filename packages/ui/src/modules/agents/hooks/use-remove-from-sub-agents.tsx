@@ -27,7 +27,8 @@ interface Holders {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The removal of a Connection from an Agent whose
- * sub-agents got a copy of it. Only at that moment, and only for that
+ * sub-agents hold it too, as a copy taken when they were made or as a grant
+ * of their own. Only at that moment, and only for that
  * Connection, it reads the sub-agents the caller may change Connections on.
  * When some hold it, the confirmation names them with "Remove it from them
  * too" ticked; a sub-agent it could not read is named apart, so a failed read
@@ -123,9 +124,9 @@ function RemovalBody({
       {holding.length > 0 && (
         <p data-testid="remove-from-sub-agents-holding">
           {one ? "Its sub-agent " : "Its sub-agents "}
-          <AgentNames agents={holding} /> {one ? "holds" : "hold"} it too:{" "}
-          {one ? "it" : "they"} got a copy when {one ? "it was" : "they were"}{" "}
-          made.
+          <AgentNames agents={holding} /> {one ? "holds" : "hold"} it too.
+          Removing it from this agent leaves it on{" "}
+          {one ? "that sub-agent" : "those sub-agents"}.
         </p>
       )}
       {holding.length > 0 && (

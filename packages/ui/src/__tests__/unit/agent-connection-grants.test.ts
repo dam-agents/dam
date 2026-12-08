@@ -12,6 +12,7 @@ const server = vi.hoisted(() => ({
   writes: [] as { grant: string[]; revoke: string[] }[],
   release: [] as ((ok?: boolean) => void)[],
   readGate: null as Promise<void> | null,
+  removeFrom: vi.fn(async (_request: unknown) => true),
   access: undefined as
     | undefined
     | { role: "owner"; editors: string[] }
@@ -54,11 +55,26 @@ vi.mock("../../modules/agents/lib/agent-permissions.js", () => ({
 }));
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useAgentPageConnections: () => ({
-    data: [{ id: "c-gh" }, { id: "c-lin" }, { id: "c-slack" }],
+    data: [
+      { id: "c-gh", name: "GitHub" },
+      { id: "c-lin", name: "Linear" },
+      { id: "c-slack", name: "Slack" },
+      { id: "c-dam", name: "DAM", templateId: "dam" },
+    ],
     isPending: false,
     isError: false,
   }),
 }));
+vi.mock("../../modules/agents/hooks/use-remove-from-sub-agents.js", () => ({
+  useRemoveFromSubAgents: () => server.removeFrom,
+}));
+vi.mock(
+  "../../modules/connections/lib/dam-connection.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    isDamConnection: (c: { templateId?: string }) => c.templateId === "dam",
+  }),
+);
 vi.mock("../../modules/sandboxes/hooks/use-shared-channels.js", () => ({
   useSharedChannels: () => [],
 }));
@@ -138,6 +154,8 @@ beforeEach(() => {
   server.writes = [];
   server.release = [];
   server.access = { role: "owner", editors: [] };
+  server.removeFrom.mockClear();
+  server.removeFrom.mockResolvedValue(true);
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -267,5 +285,43 @@ describe("the grant read", () => {
       await vi.waitFor(() => expect(grants.loaded).toBe(true));
     });
     expect([...grants.grantedIds]).toEqual(["c-gh"]);
+  });
+});
+
+describe("switching a Connection off on an Agent with sub-agents", () => {
+  // TEST_SCENARIO: switching GitHub off asks first whether the Agent's sub-agents that hold it lose it too, with its own title, and removes it from the Agent once that is answered.
+  it("asks about the sub-agents before it removes the Connection", async () => {
+    await render();
+    await settle();
+    await act(async () => grants.toggleGrant("c-gh", false));
+    expect(server.removeFrom).toHaveBeenCalledWith({
+      connectionId: "c-gh",
+      section: "connections",
+      title: "Remove GitHub from this agent?",
+      confirmLabel: "Remove",
+    });
+    await releaseNext();
+    expect(server.writes).toEqual([{ grant: [], revoke: ["c-gh"] }]);
+  });
+
+  // TEST_SCENARIO: the owner cancels that question: nothing is removed.
+  it("removes nothing when the question is cancelled", async () => {
+    server.removeFrom.mockResolvedValueOnce(false);
+    await render();
+    await settle();
+    await act(async () => grants.toggleGrant("c-gh", false));
+    await settle();
+    expect(server.writes).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the platform's own Connection, which every sub-agent holds as itself, is switched off with no question about the sub-agents.
+  it("asks nothing about the sub-agents for the platform's Connection", async () => {
+    server.granted = ["c-gh", "c-dam"];
+    await render();
+    await settle();
+    await act(async () => grants.toggleGrant("c-dam", false));
+    await releaseNext();
+    expect(server.removeFrom).not.toHaveBeenCalled();
+    expect(server.writes).toEqual([{ grant: [], revoke: ["c-dam"] }]);
   });
 });

@@ -8,7 +8,7 @@ import { getBrand } from "../../../brand.js";
 import { useParentAgent, useSubAgents } from "../hooks/use-sub-agents.js";
 import { AgentNames } from "./agent-names.js";
 
-type CopiedOn = "providers" | "connections" | "network";
+type CopiedOn = "providers" | "network";
 
 const COPIED: Record<
   CopiedOn,
@@ -22,11 +22,6 @@ const COPIED: Record<
     fromParent: () => "one of its parent's providers",
     fromThis: () => "one of this agent's providers",
     notCopied: "",
-  },
-  connections: {
-    fromParent: (brand) => `the ${brand} connection (if its parent held it)`,
-    fromThis: (brand) => `the ${brand} connection (if this agent held it)`,
-    notCopied: " No other connection was copied.",
   },
   network: {
     fromParent: () => "its parent's web search control",

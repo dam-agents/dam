@@ -52,8 +52,9 @@ Only the owner gives a sub-agent more than that, through the call that part alre
 What a sub-agent holds is a copy, taken when it is made.
 A later change to its parent's Connections, scopes or web search control does not reach it.
 The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to Agents of the account only.
-The web app says so on the Providers, Connections and network pages of a parent and of each sub-agent.
+The web app says so on the Providers and network pages of a parent and of each sub-agent.
 Switching a Connection or a provider off on a parent names the sub-agents that hold it, and offers to remove it from them too.
+The platform's own Connection is left out of both: every sub-agent holds it as itself.
 
 ### Limits, spend and deletion
 

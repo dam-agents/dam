@@ -17,6 +17,7 @@ import type { ConnectionAudience } from "../../connections/lib/connection-audien
 import {
   damAudienceSentence,
   damHoldWarns,
+  isDamConnection,
 } from "../../connections/lib/dam-connection.js";
 import { useSharedChannels } from "./use-shared-channels.js";
 
@@ -49,7 +50,8 @@ export interface AgentConnectionGrants {
  * who else reaches the Agent, its editors and its shared channels, so a grant
  * can ask first, warning too while the Agent may hold the install's own
  * Connection. Switching a grant off on an Agent whose sub-agents hold the
- * same Connection asks whether they lose it too. The Agent's Connections
+ * same Connection asks whether they lose it too; the platform's own
+ * Connection, which every sub-agent holds as itself, is removed as before. The Agent's Connections
  * section and the chat's + menu both use it.
  */
 export function useAgentConnectionGrants(
@@ -108,12 +110,14 @@ export function useAgentConnectionGrants(
   const revokeGrants = (ids: readonly string[]) =>
     changeConnections.mutate({ agentId, grant: [], revoke: [...ids] });
   const toggleGrant = (id: string, on: boolean) => {
+    const connection = connections.find((c) => c.id === id);
     if (on) changeConnections.mutate({ agentId, grant: [id], revoke: [] });
+    else if (!connection || isDamConnection(connection)) revokeGrants([id]);
     else
       void removeFromSubAgents({
         connectionId: id,
         section: "connections",
-        title: `Remove ${connections.find((c) => c.id === id)?.name ?? "this connection"} from this agent?`,
+        title: `Remove ${connection.name} from this agent?`,
         confirmLabel: "Remove",
       }).then((ok) => ok && revokeGrants([id]));
   };

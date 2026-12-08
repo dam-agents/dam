@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: what the web app tells an owner about a sub-agent's copy of its parent's grants. The sub-agents and the parent are read from the Agents the caller sees. A notice on the Providers, Connections and network pages says which part of the page was copied, and that a change on it does not reach the other side. Switching a Connection or a provider off on a parent reads, at that moment and for that one Connection, the sub-agents the caller may change Connections on: those that hold it are named with "remove it from them too" ticked, one that could not be read is named apart, and with nothing to name a Connection is removed with no dialog, as before.
+// TEST_OVERVIEW: what the web app tells an owner about a sub-agent's copy of its parent's grants. The sub-agents and the parent are read from the Agents the caller sees. A notice on the Providers and network pages says which part of the page was copied, and that a change on it does not reach the other side. Switching a Connection or a provider off on a parent reads, at that moment and for that one Connection, the sub-agents the caller may change Connections on: those that hold it are named with "remove it from them too" ticked, one that could not be read is named apart, and with nothing to name a Connection is removed with no dialog, as before.
 import { act, createElement, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -64,10 +64,8 @@ const text = (element: ReactElement) =>
     .replace(/<[^>]+>/g, "")
     .replace(/&#x27;/g, "'");
 
-const notice = (
-  agentId: string,
-  section: "providers" | "connections" | "network",
-) => text(createElement(SubAgentCopyNotice, { agentId, section }));
+const notice = (agentId: string, section: "providers" | "network") =>
+  text(createElement(SubAgentCopyNotice, { agentId, section }));
 
 beforeEach(() => {
   state.agents = [
@@ -113,10 +111,10 @@ describe("the sub-agents and the parent of an Agent", () => {
 });
 
 describe("the copy notice", () => {
-  // TEST_SCENARIO: on builder's Connections page the notice names its three sub-agents, says only the platform's connection was copied and that a change here does not reach them; on tester's network page it names builder and says no network rule was copied; an Agent with neither shows nothing.
+  // TEST_SCENARIO: on builder's network page the notice names its three sub-agents, says only the web search control was copied and that a change here does not reach them; on tester's network page it names builder; an Agent with neither shows nothing.
   it("says what was copied, on the parent and on the sub-agent", () => {
-    expect(notice("builder", "connections")).toBe(
-      "Its sub-agents tester, checker and viewer each got a copy of the DAM connection (if this agent held it) when they were made. A change here does not reach them. No other connection was copied.",
+    expect(notice("builder", "network")).toBe(
+      "Its sub-agents tester, checker and viewer each got a copy of this agent's web search control when they were made. A change here does not reach them. No network rule was copied.",
     );
     expect(notice("tester", "network")).toBe(
       "This agent is a sub-agent of builder. It got a copy of its parent's web search control when it was made, and a change to its parent does not reach it. No network rule was copied.",
@@ -175,7 +173,7 @@ describe("removing a Connection from a parent", () => {
       { kind: "destructive", confirmLabel: "Remove" },
     );
     expect(asked()).toContain(
-      "Its sub-agent tester holds it too: it got a copy when it was made.",
+      "Its sub-agent tester holds it too. Removing it from this agent leaves it on that sub-agent.",
     );
     expect(asked()).not.toContain("viewer");
     expect(state.mutate).toHaveBeenCalledTimes(1);
