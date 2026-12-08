@@ -89,7 +89,9 @@ No Connection credential is added to browser traffic that names no Connection, o
 ### The Agent opens a page
 
 An Agent shows the user a page by opening it with agent-browser and writing a `platform://browser` link into its reply, as the `agent-browser` skill teaches.
-The chat renders that link as a button that opens the panel there.
+The chat renders that link as a **Browser Card**: the page's address, "Browser" under it, and a menu that restarts the browser or clears its data.
+The card opens the panel on that page, and is drawn selected while the panel shows it.
+On an Agent that does not offer the browser, or a disabled one, the card is muted and says why.
 A fresh link opens the panel by itself, once; a conversation opened later opens nothing.
 The link carries only an address, and the click is the user's.
 

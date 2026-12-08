@@ -26,6 +26,7 @@ import { SidePanelCloseButton } from "../../sessions/components/side-panel-close
 import { useBrowserControl } from "../hooks/use-browser-control.js";
 import { addressUrl } from "../lib/address.js";
 import { browserLinkLabel } from "../lib/browser-link.js";
+import { CLEAR_DATA_CONFIRM } from "../lib/clear-data.js";
 import { showsTabBar } from "../lib/tabs.js";
 import { BrowserTabBar } from "./browser-tab-bar.js";
 import { StreamView } from "./stream-view.js";
@@ -70,6 +71,11 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
   }
 
   const shownUrl = stream.page.url === "about:blank" ? "" : stream.page.url;
+  const setActiveUrl = useStore((s) => s.setBrowserActiveUrl);
+  useEffect(() => {
+    setActiveUrl(shownUrl || null);
+    return () => setActiveUrl(null);
+  }, [shownUrl, setActiveUrl]);
   useEffect(() => {
     if (!editing) setAddress(shownUrl);
   }, [shownUrl, editing]);
@@ -101,9 +107,9 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
 
   const clearData = async () => {
     const ok = await showConfirm(
-      "Sign-ins, cookies and site data stored in this agent's browser are deleted.",
-      "Clear browser data?",
-      { kind: "destructive", confirmLabel: "Clear data" },
+      CLEAR_DATA_CONFIRM.message,
+      CLEAR_DATA_CONFIRM.title,
+      CLEAR_DATA_CONFIRM.options,
     );
     if (ok) stream.clearData();
   };
