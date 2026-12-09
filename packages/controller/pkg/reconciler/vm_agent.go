@@ -69,7 +69,7 @@ var errMachineStopping = errors.New("the machine is still stopping")
 var errAgentDeleted = errors.New("the agent was deleted after this pass read it")
 
 // UNIT_BOUNDARY_DESCRIPTION: ensures the Agent's machine on its owner's runner and points the Agent's Service at it, so the api-server dials a machine exactly as it dialled a pod. `leaf` is the leaf Secret this pass's owner stamp read live, or nil when it read none.
-func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Agent, ownerRef metav1.OwnerReference, gatewayIP string, runs *bool, leaf *corev1.Secret) (vmrunner.MachineStatus, bool, string, error) {
+func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Agent, ownerRef metav1.OwnerReference, gatewayIP string, runs *bool, fromRead bool, leaf *corev1.Secret) (vmrunner.MachineStatus, bool, string, error) {
 	name, spec := agent.Name, &agent.Spec
 	owner := agent.Labels[envoyOwnerLabel]
 	if owner == "" {
@@ -78,13 +78,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	// UNIT_BOUNDARY_DESCRIPTION: a reclaim stops the machine and records the agent down under this lock, so a start this pass decided before it landed is turned into a stop here, before the machine is counted, and *runs tells the caller: started, it could be refused and reclaim another agent for room nobody asked for. A reclaim the record says still holds is what says so, whatever the pass had read.
+	// UNIT_BOUNDARY_DESCRIPTION: a reclaim stops the machine and records the agent down under this lock, so a start this pass decided before it landed is turned into a stop here, before the machine is counted, and *runs tells the caller: started, it could be refused and reclaim another agent for room nobody asked for. A stamp the pass did not read holds it, and so does a record read down where the pass took its run decision from that record rather than from its own read.
 	if *runs {
 		live, err := r.liveAgent(ctx, agent)
 		if err != nil {
 			return vmrunner.MachineStatus{}, false, "", err
 		}
-		holds, err := r.reclaimHolds(ctx, agent, live)
+		holds, err := r.reclaimHolds(ctx, agent, live, fromRead)
 		if err != nil {
 			return vmrunner.MachineStatus{}, false, "", err
 		}

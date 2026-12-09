@@ -17,6 +17,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
+	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
 func TestReclaimedPeerStaysDownUnderTheActivityItWasReclaimedUnder(t *testing.T) {
@@ -139,6 +140,37 @@ func TestAKeepAwakeToggledBackAfterAReclaimKeepsTheMachineUp(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, up, "the pass recorded the agent down under the reclaim's old stamp")
 	assert.True(t, node.spec("my-agent").Running)
+}
+
+// TEST_SCENARIO: a reclaimed agent kept awake through a parked storage-full retry has its start admitted by the runner, and the owner switches back to sleeping when idle before the pass writes its gateway. The pass decided to run on its own read under the stamp it read, so the record still down does not hold it: the admitted start's gateway is recorded up, and the next pass leaves the boot alone.
+func TestAnAdmittedRetryOfAReclaimedAgentKeepsItsGatewayWhenKeepAwakeTurnsOff(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	reclaimForTest(t, r)
+
+	editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+		require.NoError(t, unstructured.SetNestedField(live.Object, "0s", "spec", "hibernationTimeout"))
+	})
+	stale := getAgent(t, r, "my-agent")
+	stale.Status.Conditions = []metav1.Condition{{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: vmrunner.ReasonStorageFull}}
+	editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+		require.NoError(t, unstructured.SetNestedField(live.Object, "300s", "spec", "hibernationTimeout"))
+	})
+
+	require.NoError(t, r.Reconcile(ctx, stale))
+	require.True(t, node.spec("my-agent").Running, "the runner admitted the parked retry")
+	up, err := r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	assert.True(t, up, "the pass suppressed the gateway of the start the runner admitted")
+
+	before := len(node.ensures())
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	for _, spec := range node.ensures()[before:] {
+		assert.True(t, spec.Running, "the next pass stopped the admitted boot")
+	}
 }
 
 // TEST_SCENARIO: activity newer than the reclaim wakes the agent, so a pass that read it before both still records it up.

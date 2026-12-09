@@ -571,7 +571,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 				unlock()
 				return r.setError(ctx, name, fmt.Sprintf("re-reading the agent before scaling its gateway up: %v", err))
 			}
-			holds, err := r.reclaimHolds(ctx, agent, live)
+			holds, err := r.reclaimHolds(ctx, agent, live, true)
 			if err != nil {
 				unlock()
 				return r.setError(ctx, name, fmt.Sprintf("reading whether a reclaim holds the agent before scaling its gateway up: %v", err))
@@ -652,7 +652,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		pairAtRest = !machineRuns
 	}
 	asked := machineRuns
-	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, &machineRuns, leafRead)
+	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, &machineRuns, running, leafRead)
 	if stderrors.Is(err, errAgentDeleted) {
 		return nil
 	}

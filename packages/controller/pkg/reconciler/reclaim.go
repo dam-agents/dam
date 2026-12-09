@@ -164,13 +164,16 @@ func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool 
 	return !parkedTargetWaits(annotations, conds.readyReason, conds.podReadyReason)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up from an earlier read. A stamp this pass did not read is the reclaim that landed during it. The stamp it did read is one whose machine and record were already settled, so the record decides: up, something woke the Agent since — a timeout that kept it awake and was then put back included — and down, the pass read the record before the reclaim took it down.
-func (r *AgentReconciler) reclaimHolds(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured) (bool, error) {
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up. A stamp this pass did not read is the reclaim that landed during it. A stamp it did read holds nothing once the pass decided to run on that same stamp, which is a decision the record cannot overrule; otherwise the record decides, down because the pass read it before the reclaim took it down and up because something woke the Agent since.
+func (r *AgentReconciler) reclaimHolds(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured, fromRead bool) (bool, error) {
 	if !r.reclaimedAsleep(live) {
 		return false, nil
 	}
 	if live.GetAnnotations()[annReclaimedAt] != read.Annotations[annReclaimedAt] {
 		return true, nil
+	}
+	if fromRead {
+		return false, nil
 	}
 	up, err := r.gatewayDesiredUp(ctx, read.Name)
 	if err != nil {

@@ -109,7 +109,7 @@ func TestAMachinesSecretsAreReadInTwoRounds(t *testing.T) {
 
 	started := time.Now()
 	runs := true
-	_, reached, _, err := r.reconcileVMAgent(ctx, agent, agentOwnerRef(agent), "10.96.42.42", &runs, nil)
+	_, reached, _, err := r.reconcileVMAgent(ctx, agent, agentOwnerRef(agent), "10.96.42.42", &runs, true, nil)
 	elapsed := time.Since(started)
 
 	require.NoError(t, err)

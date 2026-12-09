@@ -788,7 +788,7 @@ func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner string, ag
 	if err != nil {
 		return false, err
 	}
-	holds, err := r.reclaimHolds(ctx, agent, live)
+	holds, err := r.reclaimHolds(ctx, agent, live, true)
 	if err != nil || holds {
 		return false, err
 	}
@@ -1682,13 +1682,16 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner string
 	if err != nil {
 		return false, nil
 	}
-	held, err := r.reclaimHolds(ctx, agent, live)
+	held, err := r.reclaimHolds(ctx, agent, live, true)
 	if err != nil {
 		return false, nil
 	}
 	awake := running && !held
 	if !awake {
 		if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
+			return false, nil
+		}
+		if held, err = r.reclaimHolds(ctx, agent, live, false); err != nil {
 			return false, nil
 		}
 		awake = awake && !held
