@@ -1,7 +1,7 @@
 Feature: What an agent gives its sub-agents
   An agent gives its own sub-agents connections, network rules and a spend limit with the platform's CLI.
   Each is a copy no wider than what the agent itself holds at that moment, and the sub-agent's own from then on.
-  An agent takes back only what an agent gave, and never changes what it holds itself.
+  An agent takes any of them back from its sub-agent, and never changes what it holds itself.
   Only the owner, signed in, gives a sub-agent more than its parent holds.
 
   # Every Rule here is skipped as well as marked @wip: it waits for the
@@ -17,7 +17,6 @@ Feature: What an agent gives its sub-agents
       And "builder" gives the connection "weather" to "tester" on the platform when it answers
       When Ada sends "Give tester weather" to "builder"
       Then "tester" holds the connection "weather"
-      And Ada sees that "builder" gave "weather" to "tester"
 
     Example: builder cannot give tester a connection builder does not hold
       Given Ada has a connection called "weather" to "api.weather.test"
@@ -69,7 +68,7 @@ Feature: What an agent gives its sub-agents
       Then "tester" holds the connection "weather"
 
   @skip @wip
-  Rule: An agent takes back what an agent gave, and nothing the owner gave
+  Rule: An agent takes any connection back from its sub-agent, but never its last model provider
 
     Example: builder takes weather back from tester
       Given Ada has a connection called "weather" to "api.weather.test"
@@ -80,18 +79,16 @@ Feature: What an agent gives its sub-agents
       When Ada sends "Take weather back" to "builder"
       Then "tester" does not hold the connection "weather"
 
-    Example: builder cannot take from tester the connection Ada gave it
+    Example: builder takes from tester the connection Ada gave it
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has granted "weather" to "tester"
       And "builder" takes the connection "weather" from "tester" on the platform when it answers
-      When Ada sends "Take weather back" to "builder"
-      Then the platform refuses "builder"
-      And "tester" holds the connection "weather"
+      When Ada sends "Take weather from tester" to "builder"
+      Then "tester" does not hold the connection "weather"
 
     Example: builder cannot take the only model provider of tester
-      Given Ada has a running agent called "builder"
-      And "builder" has made a sub-agent called "tester"
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And "builder" takes its model provider from "tester" on the platform when it answers
       When Ada sends "Take the provider back" to "builder"
       Then the platform refuses "builder"
@@ -110,88 +107,95 @@ Feature: What an agent gives its sub-agents
     Example: a key of Ada's cannot give tester a connection builder does not hold
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has an agent called "builder" with a sub-agent called "tester"
-      And Ada has an API key that manages connections
-      When that key grants "weather" to "tester"
-      Then the platform refuses that key
+      And Ada has an API key called "ci" that may "connections:manage"
+      When Ada grants "weather" to "tester" with the key "ci"
+      Then Ada is refused as not allowed
+      And Ada is told that "builder" does not hold "weather"
       And "tester" does not hold the connection "weather"
 
   @skip @wip
-  Rule: An agent lets its sub-agent reach only what the agent's own network rules let through
+  Rule: An agent gives its sub-agent a copy of its own network rules for the hosts it names
 
-    Example: builder lets tester read the weather
+    Example: builder gives tester its rule for the weather host
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has allowed "GET" requests to "api.weather.test" for "builder"
-      And "builder" allows "GET" requests to "api.weather.test" for "tester" on the platform when it answers
+      And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester read the weather" to "builder"
       Then Ada sees "tester" allowed "GET" requests to "api.weather.test"
-      And Ada sees that "builder" gave that rule to "tester"
 
-    Example: builder cannot let tester reach a host builder does not reach
-      Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And "builder" allows "GET" requests to "api.weather.test" for "tester" on the platform when it answers
-      When Ada sends "Let tester read the weather" to "builder"
-      Then the platform refuses "builder"
-      And Ada sees no rule of "tester" for "api.weather.test"
-
-    Example: builder cannot let tester send where builder may only read
-      Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed "GET" requests to "api.weather.test" for "builder"
-      And "builder" allows "POST" requests to "api.weather.test" for "tester" on the platform when it answers
-      When Ada sends "Let tester post the weather" to "builder"
-      Then the platform refuses "builder"
-      And Ada sees no rule of "tester" for "api.weather.test"
-
-    Example: builder cannot let tester reach a host Ada denied builder a part of
+    Example: tester gets the part Ada denied builder as a deny of its own
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has allowed all requests to "api.weather.test" for "builder"
       And Ada has denied "DELETE" requests to "api.weather.test" for "builder"
-      And "builder" allows all requests to "api.weather.test" for "tester" on the platform when it answers
+      And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester use the weather" to "builder"
+      Then Ada sees "tester" allowed all requests to "api.weather.test"
+      And Ada sees "tester" denied "DELETE" requests to "api.weather.test"
+
+    Example: builder cannot give tester a host builder has no rule for
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
+      When Ada sends "Let tester read the weather" to "builder"
       Then the platform refuses "builder"
       And Ada sees no rule of "tester" for "api.weather.test"
 
-    Example: builder cannot let tester reach every host
+    Example: builder cannot give tester its rule for every host
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has allowed all requests to every host for "builder"
-      And "builder" allows all requests to every host for "tester" on the platform when it answers
+      And "builder" gives its network rules for every host to "tester" on the platform when it answers
       When Ada sends "Open tester up" to "builder"
       Then the platform refuses "builder"
       And Ada sees no rule of "tester" for every host
 
-    Example: builder cannot let itself reach a host
+    Example: builder cannot word a rule of its own for tester
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has allowed all requests to "api.weather.test" for "builder"
+      And "builder" allows "GET" requests to "api.weather.test" for "tester" on the platform when it answers
+      When Ada sends "Let tester read the weather" to "builder"
+      Then the platform refuses "builder"
+      And Ada sees no rule of "tester" for "api.weather.test"
+
+    Example: builder cannot allow itself a host
       Given Ada has a running agent called "builder"
       And "builder" allows "GET" requests to "api.weather.test" for "builder" on the platform when it answers
       When Ada sends "Open the weather" to "builder"
       Then the platform refuses "builder"
       And Ada sees no rule of "builder" for "api.weather.test"
 
-  @skip @wip
-  Rule: An agent never undoes a network rule the owner set on its sub-agent
+    Example: builder cannot give its network rules to scratch
+      Given Ada has an agent called "scratch"
+      And Ada has a running agent called "builder"
+      And Ada has allowed "GET" requests to "api.weather.test" for "builder"
+      And "builder" gives its network rules for "api.weather.test" to "scratch" on the platform when it answers
+      When Ada sends "Let scratch read the weather" to "builder"
+      Then the platform refuses "builder"
+      And Ada sees no rule of "scratch" for "api.weather.test"
 
-    Example: builder cannot allow what Ada denied tester
+  @skip @wip
+  Rule: An agent takes a host back from its sub-agent, and never lifts a deny there
+
+    Example: tester stays denied what Ada denied it
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has allowed "GET" requests to "api.weather.test" for "builder"
       And Ada has denied "GET" requests to "api.weather.test" for "tester"
-      And "builder" allows "GET" requests to "api.weather.test" for "tester" on the platform when it answers
+      And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester read the weather" to "builder"
-      Then the platform refuses "builder"
-      And Ada sees "tester" denied "GET" requests to "api.weather.test"
+      Then Ada sees "tester" denied "GET" requests to "api.weather.test"
 
-    Example: builder cannot remove the rule Ada gave tester
+    Example: builder takes the weather host back from tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has allowed "GET" requests to "api.weather.test" for "tester"
-      And "builder" removes the rule for "api.weather.test" from "tester" on the platform when it answers
-      When Ada sends "Close the weather for tester" to "builder"
-      Then the platform refuses "builder"
-      And Ada sees "tester" allowed "GET" requests to "api.weather.test"
-
-    Example: builder removes the rule it gave tester
-      Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed "GET" requests to "api.weather.test" for "builder"
-      And "builder" has allowed "GET" requests to "api.weather.test" for "tester"
-      And "builder" removes the rule for "api.weather.test" from "tester" on the platform when it answers
+      And "builder" takes the network rules for "api.weather.test" from "tester" on the platform when it answers
       When Ada sends "Close the weather for tester" to "builder"
       Then Ada sees no rule of "tester" for "api.weather.test"
+
+    Example: builder cannot remove a deny from tester
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has denied "GET" requests to "api.weather.test" for "tester"
+      And "builder" takes the network rules for "api.weather.test" from "tester" on the platform when it answers
+      When Ada sends "Open the weather for tester" to "builder"
+      Then the platform refuses "builder"
+      And Ada sees "tester" denied "GET" requests to "api.weather.test"
 
   @skip @wip
   Rule: A connection an agent gives brings only the hosts its giver reaches
@@ -212,7 +216,7 @@ Feature: What an agent gives its sub-agents
       And "builder" gives the connection "weather" to "tester" on the platform when it answers
       When Ada sends "Give tester weather" to "builder"
       Then "tester" holds the connection "weather"
-      And Ada sees no rule of "tester" for "api.weather.test"
+      And Ada sees no rule of "tester" for all of "api.weather.test"
 
   @skip @wip
   Rule: A host the owner removed from a connection's rules stays removed when the agent's connections change
@@ -224,7 +228,7 @@ Feature: What an agent gives its sub-agents
       And Ada has granted "weather" to "builder"
       And Ada has removed the rule for "api.weather.test" from "builder"
       When Ada grants "news" to "builder"
-      Then Ada sees no rule of "builder" for "api.weather.test"
+      Then Ada sees no rule of "builder" for all of "api.weather.test"
       And Ada sees "builder" allowed all requests to "api.news.test"
 
   @skip @wip
@@ -236,7 +240,6 @@ Feature: What an agent gives its sub-agents
       And "builder" sets a daily spend limit of 2 dollars for "tester" on the platform when it answers
       When Ada sends "Give tester two dollars a day" to "builder"
       Then "tester" has a daily spend limit of 2 dollars
-      And Ada sees that "builder" set that limit for "tester"
 
     Example: builder cannot set tester a higher limit than its own
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
@@ -245,15 +248,6 @@ Feature: What an agent gives its sub-agents
       When Ada sends "Give tester twenty dollars a day" to "builder"
       Then the platform refuses "builder"
       And "tester" has no spend limit of its own
-
-    Example: builder cannot change the limit Ada set for tester
-      Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has set a daily spend limit of 10 dollars for "builder"
-      And Ada has set a daily spend limit of 1 dollars for "tester"
-      And "builder" sets a daily spend limit of 5 dollars for "tester" on the platform when it answers
-      When Ada sends "Give tester five dollars a day" to "builder"
-      Then the platform refuses "builder"
-      And "tester" has a daily spend limit of 1 dollars
 
     Example: builder cannot set a spend limit for itself
       Given Ada has a running agent called "builder"
