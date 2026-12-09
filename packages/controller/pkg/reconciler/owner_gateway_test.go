@@ -221,7 +221,7 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	assert.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot])
 	assert.Equal(t, "my-agent", svc.Spec.Selector[LabelPair], "the agent still routes to its own gateway pod")
 
-	policy, err := r.dynamic.Resource(authzPolicyGVR).Namespace("default").Get(ctx, "my-agent-harness-allow", metav1.GetOptions{})
+	policy, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace("default").Get(ctx, "my-agent-harness-allow", metav1.GetOptions{})
 	require.NoError(t, err)
 	rules := policy.Object["spec"].(map[string]interface{})["rules"].([]interface{})
 	require.Len(t, rules, 2)
@@ -1499,7 +1499,7 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	} {
 		assert.True(t, k8serrors.IsNotFound(get()))
 	}
-	policy, err := r.dynamic.Resource(authzPolicyGVR).Namespace("default").Get(ctx, "my-agent-harness-allow", metav1.GetOptions{})
+	policy, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace("default").Get(ctx, "my-agent-harness-allow", metav1.GetOptions{})
 	require.NoError(t, err)
 	rules := policy.Object["spec"].(map[string]interface{})["rules"].([]interface{})
 	require.Len(t, rules, 1, "only the owner gateway is admitted")
@@ -1515,7 +1515,7 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	_, err = r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err, "the own gateway is rendered again")
 	for _, name := range []string{"my-agent-harness-allow", "my-agent-extauthz-allow"} {
-		policy, err := r.dynamic.Resource(authzPolicyGVR).Namespace("default").Get(ctx, name, metav1.GetOptions{})
+		policy, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace("default").Get(ctx, name, metav1.GetOptions{})
 		require.NoError(t, err)
 		assert.Len(t, policy.Object["spec"].(map[string]interface{})["rules"], 2, "%s admits the agent and, while its Service still selects it, the owner gateway", name)
 	}

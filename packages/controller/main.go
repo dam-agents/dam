@@ -260,6 +260,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	// UNIT_BOUNDARY_DESCRIPTION: a Certificate is the one cached child with two label schemes — an agent leaf is labelled with its Agent, a runner's with its owner — so the informer selects neither and watches the namespace, where every Certificate is this controller's own.
 	certificateFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
 	certificates := certificateFactory.ForResource(reconciler.CertificateGVR)
+	// UNIT_BOUNDARY_DESCRIPTION: an Agent's two AuthorizationPolicies sit in the release namespace beside the api-server, selected by the Agent's own label, where neither the certificates' factory nor the agent namespace's holds them.
+	releasePolicyFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.ReleaseNamespace, func(opts *metav1.ListOptions) {
+		opts.LabelSelector = reconciler.LabelAgent
+	})
+	releasePolicies := releasePolicyFactory.ForResource(reconciler.AuthzPolicyGVR)
 	if postgres != nil {
 		agentReconciler.WithAgentBackend(postgres).
 			WithAgentCache(postgres.Lister()).
@@ -289,7 +294,8 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	runnerServices := runnerFactory.Core().V1().Services()
 	agentReconciler.WithRunnerCaches(runnerInformer, runnerPods.Lister()).
 		WithChildCaches(configMaps.Informer(), agentServices.Informer(), runnerServices.Informer(),
-			agentAccounts.Informer(), networkPolicies.Informer(), certificates.Informer())
+			agentAccounts.Informer(), networkPolicies.Informer(), certificates.Informer()).
+		WithAuthzPolicyCache(releasePolicies.Informer())
 	// UNIT_BOUNDARY_DESCRIPTION: nodes are cluster-scoped, so they take a factory of their own. A not-ready agent's reconcile asks about a node on every retry, and on a lost node those retries add up across the owner's agents. The watch keeps only the name and the Ready condition: the rest of a node object carries every image and attached volume of a shared cluster to answer one question.
 	nodes := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second, informers.WithTransform(func(obj interface{}) (interface{}, error) {
 		if node, ok := obj.(*corev1.Node); ok {
@@ -534,7 +540,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 		return agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels()))
 	}
-	for _, informer := range []cache.SharedIndexInformer{configMaps.Informer(), agentServices.Informer(), agentAccounts.Informer(), networkPolicies.Informer(), runnerServices.Informer(), certificates.Informer()} {
+	for _, informer := range []cache.SharedIndexInformer{configMaps.Informer(), agentServices.Informer(), agentAccounts.Informer(), networkPolicies.Informer(), runnerServices.Informer(), certificates.Informer(), releasePolicies.Informer()} {
 		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			UpdateFunc: func(oldObj, newObj interface{}) {
 				if !resourceVersionChanged(oldObj, newObj) {
@@ -656,6 +662,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	configMapFactory.Start(ctx.Done())
 	networkPolicyFactory.Start(ctx.Done())
 	certificateFactory.Start(ctx.Done())
+	releasePolicyFactory.Start(ctx.Done())
 	go statefulSetInformer.RunWithContext(ctx)
 	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
 		configMaps.Informer().HasSynced, agentServices.Informer().HasSynced, agentAccounts.Informer().HasSynced, networkPolicies.Informer().HasSynced, runnerServices.Informer().HasSynced}
@@ -665,7 +672,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		// UNIT_BOUNDARY_DESCRIPTION: makes that true, so it stays in the list on the custom-resource path.
 		synced = append(synced, agentInformer.Informer().HasSynced)
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants. The Certificate watch is left out of the wait for the same reason: an install without cert-manager serves no such resource, and a list that never arrives would hold every reconcile to a cache the install cannot have.
+	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants. The Certificate watch is left out of the wait for the same reason: an install without cert-manager serves no such resource, and a list that never arrives would hold every reconcile to a cache the install cannot have. The release-namespace AuthorizationPolicy watch stays out for its own: an install without Istio serves neither.
 	health.blockedOn("the informer caches")
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		slog.Error("failed to sync informer caches")

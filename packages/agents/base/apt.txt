@@ -27,7 +27,7 @@ libatomic1
 libnss-extrausers
 libnss3-tools
 openrc
-openssh-server
+openssh-client
 openssl
 patch
 procps

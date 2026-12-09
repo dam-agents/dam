@@ -568,7 +568,7 @@ controller_mode_ok() {
     { echo "$label: the controller holds a grant in a namespace it does not work in: $(jq -c '[ .] | map(.scope) | unique' <<<"$grants")" >&2; exit 1; }
   [ "$(jq -c '[ .bindings[] | select(.scope != "*") ] | sort_by(.scope)' <<<"$binds")" = "[{\"kind\":\"Role\",\"name\":\"$controller_sa\",\"scope\":\"default\"},{\"kind\":\"Role\",\"name\":\"$controller_sa\",\"scope\":\"platform-agents\"}]" ] ||
     { echo "$label: the controller's namespaced bindings are not one per namespace it works in: $(jq -c '.bindings' <<<"$binds")" >&2; exit 1; }
-  extauthz='[{"apiGroups":[""],"resources":["services"],"verbs":["get","list","create","update","delete"],"resourceNames":[]},{"apiGroups":["security.istio.io"],"resources":["authorizationpolicies"],"verbs":["get","list","create","update","delete"],"resourceNames":[]}]'
+  extauthz='[{"apiGroups":[""],"resources":["services"],"verbs":["get","list","create","update","delete"],"resourceNames":[]},{"apiGroups":["security.istio.io"],"resources":["authorizationpolicies"],"verbs":["get","list","watch","create","update","delete"],"resourceNames":[]}]'
   [ "$(jq -c --arg scope default '[ .[] | select(.scope == $scope) ] | map({apiGroups, resources, verbs: (.verbs | sort), resourceNames}) | sort_by(tostring)' <<<"$grants")" = "$(jq -c 'map(.verbs |= sort) | sort_by(tostring)' <<<"$extauthz")" ] ||
     { echo "$label: the controller's release-namespace role is not the ext-authz Service and its policy" >&2; exit 1; }
   fleet=$(jq -c --arg scope platform-agents '[ .[] | select(.scope == $scope) ]' <<<"$grants")
