@@ -155,9 +155,10 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string, skipInv
 	return agents, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: an agent whose last reconcile on this controller decided its machine should not run, whose status says it is hibernated, and whose last reconcile succeeded. One this controller has not reconciled yet, one on its way down, and one whose reconcile failed — a wake that failed before it decided anything leaves the decision before it — are not: only a reconcile that went through settles it.
-func (r *AgentReconciler) SettledAsleep(name string) bool {
-	if running, ok := r.vmRunning.Load(name); !ok || running.(bool) || r.agentCache == nil {
+// UNIT_BOUNDARY_DESCRIPTION: an agent whose last reconcile on this controller went through and which has nothing left to converge: asleep with its status saying it is hibernated, or running with its status saying it is ready. One this controller has not reconciled yet, one booting, failing or on its way down, and one whose reconcile failed — a wake that failed before it decided anything leaves the decision before it — are not: only a reconcile that went through settles it.
+func (r *AgentReconciler) Settled(name string) bool {
+	running, ok := r.vmRunning.Load(name)
+	if !ok || r.agentCache == nil {
 		return false
 	}
 	obj, err := r.agentCache.ByNamespace(r.config.Namespace).Get(name)
@@ -168,6 +169,9 @@ func (r *AgentReconciler) SettledAsleep(name string) bool {
 	if err != nil || !apimeta.IsStatusConditionTrue(agent.Status.Conditions, apiv1.ConditionReconciled) {
 		return false
 	}
+	if running.(bool) {
+		return apimeta.IsStatusConditionTrue(agent.Status.Conditions, apiv1.ConditionReady)
+	}
 	ready := apimeta.FindStatusCondition(agent.Status.Conditions, apiv1.ConditionReady)
 	return ready != nil && ready.Reason == apiv1.ReasonHibernated
 }
@@ -176,6 +180,19 @@ func (r *AgentReconciler) SettledAsleep(name string) bool {
 func (r *AgentReconciler) MachineWanted(name string) bool {
 	running, ok := r.vmRunning.Load(name)
 	return ok && running.(bool)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the owner-level checks — the hand-off, the held roll, the pressure watch — run inside a reconcile of any of the owner's agents, so one running agent back on the queue runs them all. A check that has something to see to asks for that agent rather than waiting for the drift pass, which a settled running agent now sits out.
+func (r *AgentReconciler) recheckOwner(owner string, after time.Duration) {
+	if r.requeue == nil {
+		return
+	}
+	for _, name := range r.OwnerAgentNames(owner) {
+		if r.MachineWanted(name) {
+			r.requeue(name, after)
+			return
+		}
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run is the decision its own last reconcile made, which this controller keeps in memory. Only an agent not reconciled since the controller started is read from the cluster, by its gateway, which is scaled up exactly when its machine should run.

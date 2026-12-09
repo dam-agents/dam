@@ -19,6 +19,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -292,6 +293,15 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	runnerPods := runnerFactory.Core().V1().Pods()
 	runnerPodInformer = runnerPods.Informer()
 	runnerServices := runnerFactory.Core().V1().Services()
+	// UNIT_BOUNDARY_DESCRIPTION: nothing else watches an owner's gateway: a crash-looping gateway pod changes only the status of its Deployment, which no agent's reconcile sees. Its list is not waited for, since a cluster that lists no owner gateway runs every other backend.
+	ownerGatewayFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			opts.LabelSelector = reconciler.OwnerGatewaySelector
+		}),
+		stripManagedFields,
+	)
+	ownerGatewayDeployments := ownerGatewayFactory.Apps().V1().Deployments()
 	agentReconciler.WithRunnerCaches(runnerInformer, runnerPods.Lister()).
 		WithChildCaches(configMaps.Informer(), agentServices.Informer(), runnerServices.Informer(),
 			agentAccounts.Informer(), networkPolicies.Informer(), certificates.Informer()).
@@ -387,7 +397,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		agentLister = agentInformer.Lister().ByNamespace(cfg.Namespace)
 	}
 	agentQueue := newShardedAgentQueue(agentLister)
-	// UNIT_BOUNDARY_DESCRIPTION: a budget change names no Agent, and what it changes — a runner's claim grown to a raised storage limit — is applied by any reconcile of the owner's agents, which may all be asleep. So the drift pass after one visits every agent, as every pass did before sleepers sat passes out.
+	// UNIT_BOUNDARY_DESCRIPTION: a budget change names no Agent, and what it changes — a runner's claim grown to a raised storage limit — is applied by any reconcile of the owner's agents, which may all be asleep or settled. So a change is coalesced into one flag, and the half-minute tick hands every Agent to the queue, spread over the drift interval like the drift pass does.
 	var budgetChanged atomic.Bool
 	defer agentQueue.ShutDown()
 	agentReconciler.WithRequeue(ctx, func(name string, after time.Duration) {
@@ -505,6 +515,34 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		return
 	}
 	runnerFactory.Start(ctx.Done())
+	// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's Deployment status is where a crash-looping gateway pod shows, and a readiness change reaches its owner's agents only through this watch. The initial list is skipped: every Agent is reconciling at startup anyway.
+	requeueGatewayOwner := func(obj interface{}) {
+		if m, err := meta.Accessor(obj); err == nil {
+			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
+				agentQueue.add(false, name)
+			}
+		}
+	}
+	if _, err := ownerGatewayDeployments.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			oldDep, oldOK := oldObj.(*appsv1.Deployment)
+			newDep, newOK := newObj.(*appsv1.Deployment)
+			if !oldOK || !newOK || !resourceVersionChanged(oldObj, newObj) || equality.Semantic.DeepEqual(oldDep.Status, newDep.Status) {
+				return
+			}
+			requeueGatewayOwner(newDep)
+		},
+		DeleteFunc: func(obj interface{}) {
+			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			requeueGatewayOwner(obj)
+		},
+	}); err != nil {
+		slog.Error("watching owner gateway deployments", "error", err)
+		return
+	}
+	ownerGatewayFactory.Start(ctx.Done())
 	go nodeInformer.RunWithContext(ctx)
 
 	podInformer.TypedInformer().AddTypedEventHandler(cache.TypedResourceEventHandlerDetailedFuncs[*corev1.Pod]{
@@ -686,16 +724,24 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	go every(ctx, driftInterval, func() {
 		var n int
 		driftPass++
-		settledAsleep := agentReconciler.SettledAsleep
-		if budgetChanged.Swap(false) {
-			settledAsleep = func(string) bool { return false }
-		}
 		if postgres != nil {
-			n = spreadNames(driftDue(postgres.Names(), driftPass, settledAsleep), agentQueue, driftInterval)
+			n = spreadNames(driftDue(postgres.Names(), driftPass, agentReconciler.Settled), agentQueue, driftInterval)
 		} else {
-			n = spreadNames(driftDue(storeNames(agentInformer.Informer().GetStore()), driftPass, settledAsleep), agentQueue, driftInterval)
+			n = spreadNames(driftDue(storeNames(agentInformer.Informer().GetStore()), driftPass, agentReconciler.Settled), agentQueue, driftInterval)
 		}
 		slog.DebugContext(ctx, "drift sweep enqueued agents", "count", n, "over", driftInterval)
+	})
+	go every(ctx, 30*time.Second, func() {
+		if !budgetChanged.Swap(false) {
+			return
+		}
+		var n int
+		if postgres != nil {
+			n = spreadNames(postgres.Names(), agentQueue, driftInterval)
+		} else {
+			n = spreadNames(storeNames(agentInformer.Informer().GetStore()), agentQueue, driftInterval)
+		}
+		slog.DebugContext(ctx, "budget change enqueued agents", "count", n, "over", driftInterval)
 	})
 	go every(ctx, 30*time.Second, func() {
 		parked := agentReconciler.ParkedForRetry()
@@ -1265,16 +1311,16 @@ func spreadNames(names []string, queue interface{ AddAfter(string, time.Duration
 	return len(names)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled hibernated agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep, reconciling every agent every pass was nearly all of the controller's requests. A sleeping agent has nothing time-bound left to converge, so its pass only repairs what changed without an event; a running one is still visited every pass, since a few of its checks have no other timer.
+// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep or already running, reconciling every agent every pass was nearly all of the controller's requests. A settled agent — asleep with nothing left to converge, or running with every check that used to need this pass on a timer of its own: a hand-off or a held roll asks one of the owner's running agents to look again, the pressure watch requeues one itself, a budget change is handed to the queue on its own tick, and an owner's gateway is watched — only repairs what changed without an event, so it is visited one pass in six.
 const sleeperDriftPasses = 6
 
-// UNIT_BOUNDARY_DESCRIPTION: the agents a drift pass visits: every agent that is not settled asleep, and of those that are, the sixth whose name hashes to this pass, so the sleepers spread evenly over the passes.
-func driftDue(names []string, pass int, settledAsleep func(string) bool) []string {
+// UNIT_BOUNDARY_DESCRIPTION: the agents a drift pass visits: every agent that is not settled, and of those that are, the sixth whose name hashes to this pass, so the settled agents spread evenly over the passes.
+func driftDue(names []string, pass int, settled func(string) bool) []string {
 	due := names[:0:0]
 	for _, name := range names {
 		h := fnv.New32a()
 		h.Write([]byte(name))
-		if !settledAsleep(name) || int(h.Sum32()%sleeperDriftPasses) == pass%sleeperDriftPasses {
+		if !settled(name) || int(h.Sum32()%sleeperDriftPasses) == pass%sleeperDriftPasses {
 			due = append(due, name)
 		}
 	}

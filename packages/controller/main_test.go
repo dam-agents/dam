@@ -49,18 +49,18 @@ func TestResourceVersionChanged_NonObjectFailsOpen(t *testing.T) {
 	assert.True(t, resourceVersionChanged(agentObj("a", "100"), "not-an-object"))
 }
 
-// TEST_SCENARIO: a settled hibernated agent sits out five drift passes of six, and the sleepers are spread over the passes rather than all visited on one, while every other agent is visited on every pass.
-func TestTheDriftPassVisitsASleeperEverySixthPass(t *testing.T) {
+// TEST_SCENARIO: a settled agent, asleep or running, sits out five drift passes of six, and the settled agents are spread over the passes rather than all visited on one, while every other agent is visited on every pass.
+func TestTheDriftPassVisitsASettledAgentEverySixthPass(t *testing.T) {
 	var names []string
 	for i := range 60 {
 		names = append(names, fmt.Sprintf("agent-%d", i))
 	}
-	asleep := func(name string) bool { return name != "agent-0" }
+	settled := func(name string) bool { return name != "agent-0" }
 	visits := map[string]int{}
 	for pass := 1; pass <= sleeperDriftPasses; pass++ {
-		due := driftDue(names, pass, asleep)
-		assert.Contains(t, due, "agent-0", "an agent that is not settled asleep was skipped")
-		assert.Less(t, len(due), 30, "the sleepers were not spread over the passes")
+		due := driftDue(names, pass, settled)
+		assert.Contains(t, due, "agent-0", "an agent that is not settled was skipped")
+		assert.Less(t, len(due), 30, "the settled agents were not spread over the passes")
 		for _, name := range due {
 			visits[name]++
 		}

@@ -2321,3 +2321,25 @@ func TestASuccessfulRollWithNothingToAwaitClearsItsMark(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rolling, "a settled roll holds no place")
 }
+
+// TEST_SCENARIO: a hand-off that still holds is settled on an owner's turn, so its agents are what must look again: while it holds, one of the owner's running agents goes back on the queue a poll later, rather than the drift pass a settled running agent now sits out.
+func TestAPendingHandOffAsksTheOwnersRunningAgentToLookAgain(t *testing.T) {
+	ctx := context.Background()
+	r, _ := setupRolloutReconciler(t, testOwner)
+	startAgentCache(t, r)
+	type requeue struct {
+		name  string
+		after time.Duration
+	}
+	var requeues []requeue
+	r.WithRequeue(t.Context(), func(name string, after time.Duration) { requeues = append(requeues, requeue{name, after}) })
+	r.vmRunning.Store("my-agent", true)
+
+	r.config.VM.Runner.Image = runnerV2
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
+	requeues = nil
+	require.NoError(t, r.applyRunnerDeployment(ctx, testOwner, r.runnerOwnerRef(ctx), true, nil))
+
+	require.Contains(t, runnerDep(t, r, testOwner).Annotations, annRunnerHandoffAt, "the hand-off still holds")
+	assert.Contains(t, requeues, requeue{name: "my-agent", after: vmHealthPoll})
+}

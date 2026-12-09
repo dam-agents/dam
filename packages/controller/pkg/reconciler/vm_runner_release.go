@@ -65,6 +65,10 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	}
 	if runnerReleaseOf(dep) == release {
 		r.settleRunnerHandoff(ctx, owner, dep)
+		// UNIT_BOUNDARY_DESCRIPTION: a hand-off that still holds is an owner-level check with something to settle, and it is settled on an owner's turn, so one of the owner's running agents is put back on the queue rather than waiting for the drift pass.
+		if dep.Annotations[annRunnerHandoffAt] != "" && dep.Annotations[annRunnerHandoffStalled] == "" {
+			r.recheckOwner(owner, vmHealthPoll)
+		}
 		return nil
 	}
 	r.runnerRollMu.Lock()
