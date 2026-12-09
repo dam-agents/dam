@@ -59,10 +59,12 @@ const agent = (
 ) =>
   ({ id, name: id, parentId, access: { permissions } }) as unknown as AgentView;
 
-const text = (element: ReactElement) =>
-  renderToStaticMarkup(element)
-    .replace(/<[^>]+>/g, "")
-    .replace(/&#x27;/g, "'");
+/* UNIT_BOUNDARY_DESCRIPTION: the words an element shows, as the browser reads them from its markup. */
+const text = (element: ReactElement) => {
+  const holder = document.createElement("div");
+  holder.innerHTML = renderToStaticMarkup(element);
+  return holder.textContent ?? "";
+};
 
 const notice = (agentId: string, section: "providers" | "network") =>
   text(createElement(SubAgentCopyNotice, { agentId, section }));
