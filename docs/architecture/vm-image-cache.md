@@ -69,7 +69,7 @@ A tree still being deleted is not free space: a fetch that needs it waits, and a
 Checks and the reservation happen at once: two fetches never share room.
 The bounds weigh blocks: a tree's own directory counts, a hardlink once, nothing followed.
 A fetch failing a check, with nothing to evict, is refused out of capacity before download.
-At most four fetches run at once; another waits up to a minute, then is refused out of capacity.
+At most four fetches run at once; another waits up to a minute for a slot and is refused out of capacity if none frees or too many already wait.
 
 A runner exists only once its owner's agents need one.
 The service therefore preloads the harness images the install ships, resolves their tags on every pass, and pins them against eviction.

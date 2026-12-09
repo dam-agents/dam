@@ -234,6 +234,17 @@ fn only_so_many_images_are_fetched_at_once() {
     assert_eq!(f.calls("export"), FETCHES);
     assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
 
+    let wait_started = Instant::now();
+    let direct = cache.fetch_slot(wait_started + FETCH_WAIT + Duration::from_secs(60));
+    let waited_for = wait_started.elapsed();
+    let err = direct.err().expect("a full cache handed out a slot");
+    assert!(
+        waited_for >= FETCH_WAIT,
+        "fetch_slot refused before FETCH_WAIT elapsed ({waited_for:?})"
+    );
+    assert!(err.contains("no slot came free"), "{err}");
+    assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
+
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
     for fetch in running {
         assert!(fetch.join().unwrap().resolved.is_err());
@@ -268,12 +279,43 @@ fn a_fetch_past_the_waiter_limit_is_refused_at_once() {
     *locked(&cache.fetches) = (0, 0);
 }
 
+// TEST_SCENARIO: dropping a single FetchSlot while FETCHES - 1 others remain held wakes a waiting fetch_slot call right away rather than waiting for FETCH_WAIT or for every running fetch to end.
+#[test]
+fn dropping_one_fetch_slot_wakes_a_waiter_at_once() {
+    let f = Fixture::new("fetch-slot-wake", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    *locked(&cache.fetches) = (FETCHES, 0);
+    let mut held: Vec<_> = (0..FETCHES).map(|_| FetchSlot(&cache)).collect();
+    std::thread::scope(|s| {
+        let started = Instant::now();
+        let waiter = s.spawn(|| {
+            let slot = cache.fetch_slot(Instant::now() + Duration::from_secs(60));
+            (slot, Instant::now())
+        });
+        until("the waiter queuing for a slot", || {
+            locked(&cache.fetches).1 == 1
+        });
+        let dropped = Instant::now();
+        drop(held.pop());
+        let (slot, acquired) = waiter.join().unwrap();
+        let slot = slot.expect("the waiter did not take the freed slot");
+        assert!(
+            acquired < started + FETCH_WAIT - Duration::from_secs(2)
+                && acquired.saturating_duration_since(dropped) < Duration::from_secs(1),
+            "the waiter was not woken when one slot was dropped"
+        );
+        assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
+        drop(slot);
+        drop(held);
+    });
+    assert_eq!(*locked(&cache.fetches), (0, 0));
+}
+
 // TEST_SCENARIO: a burst of new images on a cold node fetches in turn: a fetch past the limit that is still waiting when a running one ends takes its slot and fetches, rather than fail the boot that asked for it.
 #[test]
 fn a_fetch_past_the_limit_runs_once_one_ends() {
     let f = Fixture::new("fetch-limit-turn", PUBLIC_CRANE);
     let (cache, running) = saturated(&f);
-    let started = Instant::now();
     let waiter = {
         let cache = cache.clone();
         std::thread::spawn(move || cache.resolve("quay.io/x/extra:1", &[]))
@@ -282,13 +324,6 @@ fn a_fetch_past_the_limit_runs_once_one_ends() {
         locked(&cache.fetches).1 == 1
     });
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
-    until("the waiting fetch leaving the queue", || {
-        locked(&cache.fetches).1 == 0
-    });
-    assert!(
-        Instant::now() < started + FETCH_WAIT - Duration::from_secs(2),
-        "the waiting fetch did not leave the queue before its wait timeout"
-    );
     for fetch in running {
         assert!(fetch.join().unwrap().resolved.is_ok());
     }
