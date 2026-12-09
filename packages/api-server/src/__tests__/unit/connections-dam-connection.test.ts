@@ -32,6 +32,7 @@ import { AGENT_NAME_ENV } from "../../modules/runtime-delivery/services/builtin-
 import { mcpServerOf } from "../../modules/connections/domain/tool-access.js";
 import { CONNECTION_TOKEN_PLACEHOLDER } from "../../modules/connections/domain/connection-sds.js";
 import type { XactLock } from "../../core/xact-lock.js";
+import type { Giving } from "../../modules/connections/domain/giving.js";
 import {
   newConnectionsStore,
   serviceHarness,
@@ -189,6 +190,8 @@ function harness(
     mirroredChildren?: (agentId: string) => Promise<string[]>;
     connectionChildren?: (agentId: string) => Promise<string[]>;
     parentOf?: (agentId: string) => Promise<string | null>;
+    giving?: Giving;
+    signedIn?: boolean;
     store?: ConnectionsStore;
     lock?: XactLock;
   } = {},
@@ -197,6 +200,8 @@ function harness(
   const keys = fakeKeys();
   const { svc, fannedOut } = serviceHarness({
     ...(opts.lock ? { lock: opts.lock } : {}),
+    ...(opts.giving ? { giving: opts.giving } : {}),
+    ...(opts.signedIn !== undefined ? { signedIn: opts.signedIn } : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
       : {}),
@@ -965,6 +970,28 @@ describe("the platform connection of Agents made before every Agent held it", ()
     expect(store.grants.has(`${id}|env-none`)).toBe(false);
   });
 
+  // TEST_SCENARIO: the owner took the platform Connection from an Agent, and that Agent has a sub-agent that never held it. The pass gives the Connection to an Agent of the account that lacks it, and gives the sub-agent nothing: a sub-agent holds it only when someone gives it by name.
+  it("gives a sub-agent nothing by default", async () => {
+    const { svc, store } = harness(BASE_URL, {
+      giving: {
+        by: { kind: "user", id: "owner" },
+        parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
+        reaches: async () => () => true,
+      },
+      signedIn: false,
+    });
+    const id = (await svc.ensureDamConnection())!;
+
+    expect(await svc.grantPlatformDefaults(["agent-2", "sub-1"], [])).toEqual({
+      granted: 1,
+      narrowed: 0,
+      failed: 0,
+    });
+
+    expect(store.grants.has(`${id}|agent-2`)).toBe(true);
+    expect(store.grants.has(`${id}|sub-1`)).toBe(false);
+  });
+
   // TEST_SCENARIO: an earlier release already gave the owner's Agents the Connection and marked that done, and a sub-agent took the owner's access from its parent. The pass still narrows the sub-agent, gives the Agent without the Connection nothing, and then answers that it has nothing to do.
   it("narrows a child for an owner whose Agents were given it by an earlier release", async () => {
     const parents = new Map<string, string>();
@@ -1272,6 +1299,49 @@ describe("an agent's own scope on the platform connection", () => {
 
     expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
     expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
+  });
+
+  // TEST_SCENARIO: an Agent that acts as its owner on the platform gives its sub-agent the platform Connection with its own key. The gift is written as the sub-agent itself, with a key of the sub-agent's own, and the giver keeps what it had: acting as the owner is never passed on.
+  it("gives a sub-agent the platform connection as itself, whichever way its giver holds it", async () => {
+    const { store, id } = await optedIn();
+    const asAgent = harness(BASE_URL, {
+      store,
+      signedIn: false,
+      giving: {
+        by: { kind: "agent", id: "agent-1" },
+        parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
+        reaches: async () => () => true,
+      },
+    });
+
+    await asAgent.svc.updateAgentConnections("sub-1", {
+      grant: [id],
+      revoke: [],
+    });
+
+    expect(store.grantScopes.has(`${id}|agent-1`)).toBe(false);
+    expect(store.grantScopes.get(`${id}|sub-1`)?.scope).toEqual(SCOPE);
+    expect(asAgent.keys.agentIssued).toEqual(["agent-key-sub-1-1"]);
+  });
+
+  // TEST_SCENARIO: a set written through an API key of the owner's names the platform Connection for a sub-agent as held with the owner's access. A gift bounded by the sub-agent's parent never carries that mark, so the sub-agent holds the Connection as itself.
+  it("ignores a request for its owner's access on a gift bounded by a parent", async () => {
+    const { store, id } = await optedIn();
+    const withKey = harness(BASE_URL, {
+      store,
+      signedIn: false,
+      giving: {
+        by: { kind: "user", id: "owner" },
+        parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
+        reaches: async () => () => true,
+      },
+    });
+
+    await withKey.svc.setAgentConnections("sub-1", [id], {
+      asOwner: new Set([id]),
+    });
+
+    expect(store.grantScopes.get(`${id}|sub-1`)?.scope).toEqual(SCOPE);
   });
 
   // TEST_SCENARIO: a child holds the platform Connection as itself, and a set that asks for its owner's access on it finds that grant revoked at the lock boundary. The mark means nothing on a child, so the replacement needs a key the set did not prepare: the set refuses instead of writing the child a grant with its owner's access.

@@ -13,6 +13,7 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  storedParentOf,
   launchParentOf,
   composeAgentResources,
   composeSubAgentsOf,
@@ -107,6 +108,7 @@ import { ownsRegisteredAgent } from "../../../modules/usage/infrastructure/agent
 import {
   composeEgressRulesModule,
   createConnectionRulesSyncAdapter,
+  composeGiverReach,
   createEgressRuleWriterAdapter,
   createKitRulesSeederAdapter,
 } from "../../../modules/egress-rules/compose.js";
@@ -277,6 +279,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       launchParentOf: launchParentOf(db),
+      giving: {
+        by: { kind: access.actor.kind, id: access.actor.id },
+        parentOf: storedParentOf(db),
+        reaches: composeGiverReach(db),
+      },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,

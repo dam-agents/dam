@@ -283,7 +283,7 @@ describe("the roles", () => {
       expect(grants(ROLES.editor, p), p).toBe(false);
   });
 
-  // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its sub-agents, which it makes, renames and deletes, its artifacts, Environments, schedules and skills; and on its sub-agents, driving their work: their sessions, files, terminal, starting and stopping them, and their schedules. On a sub-agent it manages no Agents, since sub-agents are one level deep, and no role of an Agent disables or enables one, which only a person does. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.
+  // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its sub-agents, which it makes, renames and deletes, its artifacts, Environments, schedules and skills; and on its sub-agents, driving their work: their sessions, files, terminal, starting and stopping them, and their schedules. On its sub-agents it also gives and takes back Connections, which is the one change there that is not their work: the service that writes a grant holds every gift to what the giver itself holds, so the permission gives no reach by itself. On a sub-agent it manages no Agents, since sub-agents are one level deep, and no role of an Agent disables or enables one, which only a person does. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.
   it("let an Agent's key change only the closed list of the Agent's own work", () => {
     const changes = (role: "agent" | "parentAgent") =>
       ROLES[role].filter((p) => p.endsWith(":manage"));
@@ -295,6 +295,7 @@ describe("the roles", () => {
       "skills:manage",
     ]);
     expect(changes("parentAgent")).toEqual([
+      "connections:manage",
       "files:manage",
       "lifecycle:manage",
       "schedules:manage",

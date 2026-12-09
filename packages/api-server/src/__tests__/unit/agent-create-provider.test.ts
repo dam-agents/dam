@@ -29,6 +29,7 @@ import { callerContext, userKeyCaller } from "../helpers/caller-context.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  ownerGiving,
 } from "../helpers/connections-service.js";
 
 import { memoryParents } from "../helpers/agents-service-stub.js";
@@ -102,6 +103,7 @@ function setup(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: "owner-1",
+    giving: ownerGiving("owner-1"),
     repo: unused<ConnectionsDeps["repo"]>({
       get: async (id: string, owner: string) =>
         rows.find((c) => c.id === id && c.ownerId === owner) ?? null,

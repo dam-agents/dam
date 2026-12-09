@@ -4,10 +4,9 @@ Feature: What an agent gives its sub-agents
   An agent takes any of them back from its sub-agent, and never changes what it holds itself.
   Only the owner, signed in, gives a sub-agent more than its parent holds.
 
-  # Every Rule here is skipped as well as marked @wip: it waits for the
+  # A Rule or an Example that is skipped as well as marked @wip waits for the
   # implementation pull request that brings its calls and its steps (#7248).
 
-  @skip @wip
   Rule: An agent gives its sub-agent a connection it holds, and no other
 
     Example: builder gives tester its weather connection
@@ -56,7 +55,6 @@ Feature: What an agent gives its sub-agents
       When Ada sends "Give tester weather" to "builder"
       Then "tester" asks before each tool call of "weather"
 
-  @skip @wip
   Rule: What a sub-agent was given stays its own when its parent loses it
 
     Example: tester keeps weather after Ada takes it from builder
@@ -67,7 +65,6 @@ Feature: What an agent gives its sub-agents
       When Ada takes the connection "weather" from "builder"
       Then "tester" holds the connection "weather"
 
-  @skip @wip
   Rule: An agent takes any connection back from its sub-agent, but never its last model provider
 
     Example: builder takes weather back from tester
@@ -94,7 +91,6 @@ Feature: What an agent gives its sub-agents
       Then the platform refuses "builder"
       And "tester" holds a model provider
 
-  @skip @wip
   Rule: Only the owner, signed in, gives a sub-agent more than its parent holds
 
     Example: Ada gives tester a connection builder does not hold
@@ -197,7 +193,6 @@ Feature: What an agent gives its sub-agents
       Then the platform refuses "builder"
       And Ada sees "tester" denied "GET" requests to "api.weather.test"
 
-  @skip @wip
   Rule: A connection an agent gives brings only the hosts its giver reaches
 
     Example: tester reaches the weather host with the connection builder gave it
@@ -218,7 +213,6 @@ Feature: What an agent gives its sub-agents
       Then "tester" holds the connection "weather"
       And Ada sees no rule of "tester" for all of "api.weather.test"
 
-  @skip @wip
   Rule: A host the owner removed from a connection's rules stays removed when the agent's connections change
 
     Example: the weather host stays removed when Ada grants builder another connection

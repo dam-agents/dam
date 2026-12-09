@@ -573,12 +573,23 @@ export function childrenTakingConnections(
   return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or null for an Agent that took none from a parent, for the connections module to copy that parent's tool access onto the child's new grants.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or the stored parent of a sub-agent, or null for an Agent with neither. The connections module copies that parent's tool access onto the child's new grants, and never lets such a child act as its owner on the platform.
 export function connectionsParentOf(
   db: Db,
 ): (agentId: string) => Promise<string | null> {
   const repo = createInheritanceRepository(db);
-  return (agentId) => repo.connectionsParentOf(agentId);
+  const storedParent = storedParentOf(db);
+  return async (agentId) =>
+    (await repo.connectionsParentOf(agentId)) ?? (await storedParent(agentId));
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A gift to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row gives nothing. */
+export function storedParentOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const parents = createAgentParentsRepository(db);
+  return async (agentId) =>
+    (await parents.parentsOf([agentId])).get(agentId) ?? null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, or null for a root Agent, for the egress gate to hold the child to its ancestors' channel limits.

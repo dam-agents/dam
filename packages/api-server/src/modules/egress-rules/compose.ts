@@ -19,6 +19,7 @@ import {
   type OwnerEgressPort,
 } from "./services/child-egress-seeder.js";
 import { createEgressRuleWriter } from "./services/egress-rule-writer.js";
+import { reachesPastDriver } from "./domain/driver-reach.js";
 import { createAgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import type { AgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import { reconcileL7Promotions } from "./services/l7-promotion-reconcile.js";
@@ -185,9 +186,35 @@ export function createL7PromotionReconcile(
 
 export { createAgentL7HostsPort };
 
+/* UNIT_BOUNDARY_DESCRIPTION: one sync of an Agent's Connection rules is one transaction, so a sync that fails writes nothing: no rule, and no record that a rule is kept out. */
 export function createConnectionRulesSyncAdapter(db: Db): ConnectionRulesSync {
+  return {
+    syncForAgent: (input) =>
+      db.transaction((tx) =>
+        createConnectionRulesSync({
+          repo: createEgressRulesRepository(tx),
+        }).syncForAgent(input),
+      ),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether one Agent's own network rules, as they are at this moment, let through every request an allow rule would. A gift to a sub-agent asks it for each host: a rule the giver does not fully reach is not given. An allow for a wildcard host is never reached, because the check reads one named host at a time; a person gives those. */
+export function composeGiverReach(
+  db: Db,
+): (agentId: string) => Promise<(allow: ReachAsked) => boolean> {
   const repo = createEgressRulesRepository(db);
-  return createConnectionRulesSync({ repo });
+  return async (agentId) => {
+    const rules = await repo.listForAgent(agentId);
+    return (allow) =>
+      !allow.host.trim().startsWith("*") && !reachesPastDriver(allow, rules);
+  };
+}
+
+interface ReachAsked {
+  host: string;
+  port?: number;
+  method: string;
+  pathPattern: string;
 }
 
 export function createEgressRulesCleanupHook(

@@ -50,6 +50,20 @@ function fakeRepo(
       rows.push(...all.map(rowFrom));
     },
     listConnectionDerivedForAgent: async () => [],
+    listConnectionKeptOutForAgent: async (agentId) =>
+      rows.filter(
+        (r) =>
+          r.agentId === agentId &&
+          r.status === "revoked" &&
+          r.source.startsWith("connection:"),
+      ),
+    insertKeptOut: async (row) => {
+      rows.push({ ...rowFrom(row), status: "revoked" });
+    },
+    forget: async (id) => {
+      const index = rows.findIndex((x) => x.id === id);
+      if (index >= 0) rows.splice(index, 1);
+    },
     listUserRulesForHost: async () => [],
     findMatch: async () => null,
     getActiveByTuple: async () => null,
@@ -440,11 +454,11 @@ describe("connection-rules-sync: a revoked Connection hands a taken-over preset 
     ]);
   });
 
-  // TEST_SCENARIO: a user who revoked the preset row of a host, then granted a Connection for it, holds a row the Connection inserted fresh; revoking the Connection must not bring back the allow the user turned off.
-  it("revokes a row the Connection inserted, even for a trusted host", async () => {
+  // TEST_SCENARIO: a user who revoked the preset row of a host, then granted a Connection for it, holds a row the Connection inserted fresh; revoking the Connection must not bring back the allow the user turned off. The platform forgets the row it withdraws, so no revoked row is left that would read as a person's removal.
+  it("forgets a row the Connection inserted, even for a trusted host", async () => {
     const rows = await revokeConn1(connectionRow());
 
-    expect(rows).toEqual([expect.objectContaining({ status: "revoked" })]);
+    expect(rows).toEqual([]);
   });
 });
 

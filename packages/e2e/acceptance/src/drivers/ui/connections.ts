@@ -54,6 +54,9 @@ export function uiConnections(world: World, pages: Pages): ConnectionsDriver {
     async expectGrantRefused() {
       test.skip(true, "no UI driver for granting a connection yet");
     },
+    async take() {
+      test.skip(true, "no UI driver for taking a connection from an agent yet");
+    },
     async make(person, name, host, forAgent) {
       const page = await pages.of(person);
       if (forAgent === undefined) await openOwnConnections(page);

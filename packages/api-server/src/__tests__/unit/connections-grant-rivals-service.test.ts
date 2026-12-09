@@ -20,6 +20,7 @@ import {
   fakeMcpToolLister,
   noConnectionsParent,
   unused,
+  ownerGiving,
 } from "../helpers/connections-service.js";
 
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
@@ -97,6 +98,7 @@ function setup(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async (agentId) => agentId === AGENT,
     ownerId: OWNER,
+    giving: ownerGiving(OWNER),
     repo: unused<ConnectionsDeps["repo"]>({
       listByOwner: async () => rows,
       get: async (id) => byId.get(id) ?? null,

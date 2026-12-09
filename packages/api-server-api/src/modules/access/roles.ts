@@ -23,6 +23,14 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agents:manage` on nothing that holds it, so it never renames or deletes
  * itself, its parent or a sibling.
  *
+ * `parentAgent` also includes `connections:manage`: a parent gives its
+ * sub-agent a Connection, and takes it back. `agent` does not, so no Agent
+ * changes its own. The permission alone gives no reach: the service that
+ * writes a grant holds every gift to what the giver itself holds at that
+ * moment, under the grant lock, for every caller. An Agent takes any
+ * Connection back from its sub-agent except its last model provider. Every
+ * call this permission opens is in a closed list a test holds.
+ *
  * On its sub-agents a parent drives the work as it drives its own: it gives
  * them prompts, reads and writes their files, enters their machines, and
  * starts, stops and restarts them. A sub-agent holds nothing its parent did
@@ -103,7 +111,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "backgroundWork:read",
     "caseStudies:read",
     "chatForms:read",
-    "connections:read",
+    "connections:manage",
     "egressRules:read",
     "environments:read",
     "files:manage",

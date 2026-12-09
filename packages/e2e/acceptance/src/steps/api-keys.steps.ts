@@ -175,6 +175,25 @@ When(
 );
 
 When(
+  "{word} grants {string} to {string} with the key {string}",
+  async (
+    { world },
+    _persona: Persona,
+    connection: string,
+    agent: string,
+    name: string,
+  ) => {
+    world.outcome = await attempt(() =>
+      key(world, name).connections.updateAgentConnections.mutate({
+        agentId: world.agent(agent).id,
+        grant: [world.connection(connection).id],
+        revoke: [],
+      }),
+    );
+  },
+);
+
+When(
   "{word} makes an API key with the key {string}",
   async ({ world }, _persona: Persona, name: string) => {
     world.outcome = await attempt(() =>
