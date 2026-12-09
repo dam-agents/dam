@@ -1,5 +1,6 @@
 // UNIT_BOUNDARY_DESCRIPTION: the fakes and helpers every topic file here shares: a runtime with no hypervisor, one server over it in a directory of its own, and the stand-ins a test needs for a node, a registry, a claim and a VMM.
 use super::*;
+pub(super) use rustix::process::{kill_process, Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 
 // UNIT_BOUNDARY_DESCRIPTION: what one update asked of the fake runtime: the image it moved the machine to, if any, and the allowlist and disk size it wrote.
 #[derive(Debug, Clone, PartialEq)]
@@ -216,8 +217,10 @@ impl Runtime for Fake {
         if let Some(signal) = locked(&self.start_killed).take() {
             let mut vmm = stand_in_vmm();
             let pid = i32::try_from(vmm.id()).unwrap();
-            // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-            unsafe { libc::kill(pid, signal) };
+            let _ = kill_process(
+                Pid::from_raw(pid).unwrap(),
+                Signal::from_named_raw(signal).unwrap(),
+            );
             let ended = vmm.wait().expect("the VMM is waited on");
             return Err(
                 anyhow::anyhow!("the machine died before its guest answered").context(
@@ -248,8 +251,10 @@ impl Runtime for Fake {
             let mut vmm = stand_in_vmm();
             let pid = i32::try_from(vmm.id()).unwrap();
             locked(&self.vmm_pids).insert(id.to_string(), pid);
-            // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-            unsafe { libc::kill(pid, signal) };
+            let _ = kill_process(
+                Pid::from_raw(pid).unwrap(),
+                Signal::from_named_raw(signal).unwrap(),
+            );
             let ended = vmm.wait().expect("the VMM is waited on");
             let signal = ended.signal().unwrap_or(signal);
             self.keep_signal(pid, signal);
@@ -820,8 +825,7 @@ pub(super) fn stand_in_vmm() -> std::process::Child {
 // UNIT_BOUNDARY_DESCRIPTION: the kernel kills a machine's stand-in VMM, and its signal goes where the runtime keeps one it reaped itself, which is the death a boot or a grow reads: the kill is of this test's own child.
 pub(super) fn killed_by_the_kernel(h: &Harness, vmm: &mut std::process::Child) {
     let pid = i32::try_from(vmm.id()).unwrap();
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     let ended = vmm.wait().expect("the VMM is waited on");
     h.fake.keep_signal(pid, ended.signal().unwrap());
 }
@@ -830,23 +834,15 @@ pub(super) fn killed_by_the_kernel(h: &Harness, vmm: &mut std::process::Child) {
 pub(super) fn wait_ended_without_reaping(pid: i32) {
     let (ended, was_ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: waitid(2) writes only into `info`, and WNOWAIT leaves the status for the next reader.
-        let waited = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                u32::try_from(pid).unwrap(),
-                &raw mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        let _ = ended.send(waited);
+        // UNIT_BOUNDARY_DESCRIPTION: WNOWAIT leaves the status for the next reader.
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let waited = rustix::process::waitid(WaitId::Pid(Pid::from_raw(pid).unwrap()), options);
+        let _ = ended.send(waited.is_ok());
     });
-    assert_eq!(
+    assert!(
         was_ended
             .recv_timeout(ACTION_DEADLINE)
             .expect("the VMM was never ended"),
-        0,
         "the VMM was never ended"
     );
 }
@@ -868,8 +864,10 @@ pub(super) fn kill_vmm(h: &Harness, id: &str, signal: libc::c_int) -> MachineSta
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm(id, pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, signal) };
+    let _ = kill_process(
+        Pid::from_raw(pid).unwrap(),
+        Signal::from_named_raw(signal).unwrap(),
+    );
     let deadline = Instant::now() + ACTION_DEADLINE;
     let status = loop {
         h.server.reap_killed();
@@ -878,14 +876,10 @@ pub(super) fn kill_vmm(h: &Harness, id: &str, signal: libc::c_int) -> MachineSta
             break status;
         }
         if Instant::now() >= deadline {
-            let mut st = 0;
-            // SAFETY: WNOHANG never blocks and the status word is a valid local.
-            let reaped = unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) };
-            // SAFETY: kill(2) takes no pointers.
-            let alive = unsafe { libc::kill(pid, 0) };
+            let reaped = rustix::process::waitpid(Pid::from_raw(pid), WaitOptions::NOHANG);
+            let alive = rustix::process::test_kill_process(Pid::from_raw(pid).unwrap());
             panic!(
-                "{id}: the kill was never reported: {status:?} waitpid={reaped} alive={alive} errno={:?}",
-                std::io::Error::last_os_error()
+                "{id}: the kill was never reported: {status:?} waitpid={reaped:?} alive={alive:?}"
             );
         }
         std::thread::sleep(Duration::from_millis(5));

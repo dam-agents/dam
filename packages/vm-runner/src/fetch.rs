@@ -402,51 +402,41 @@ static SEEDED: std::sync::Mutex<Option<Vec<Seeded>>> = std::sync::Mutex::new(Non
 #[cfg(test)]
 struct Seeded {
     dir: PathBuf,
-    snapshots: Vec<libc::statvfs>,
+    snapshots: Vec<Space>,
     reads: usize,
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the room of the filesystem holding `dir`, from the kernel, or from what a test seeded for it.
 pub fn disk_space(dir: &Path) -> Option<Space> {
-    Some(Space::from_statvfs(&raw_statvfs(dir)?))
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot of the filesystem holding `dir`, from the kernel, or from what a test seeded for it.
-fn raw_statvfs(dir: &Path) -> Option<libc::statvfs> {
     #[cfg(test)]
-    if let Some(stat) = seeded(dir) {
-        return Some(stat);
+    if let Some(space) = seeded(dir) {
+        return Some(space);
     }
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
-    // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
-    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    (rc == 0).then_some(stat)
+    Some(Space::from_statvfs(&rustix::fs::statvfs(dir).ok()?))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the snapshot `dir` had seeded for it, and how often it has now been read, or nothing when the read is the kernel's.
 #[cfg(test)]
-fn seeded(dir: &Path) -> Option<libc::statvfs> {
+fn seeded(dir: &Path) -> Option<Space> {
     let mut seeded = crate::locked(&SEEDED);
     let seeded = seeded
         .as_mut()?
         .iter_mut()
         .find(|seeded| seeded.dir == dir)?;
-    let stat = seeded.snapshots[seeded.reads.min(seeded.snapshots.len() - 1)];
+    let space = seeded.snapshots[seeded.reads.min(seeded.snapshots.len() - 1)];
     seeded.reads += 1;
-    Some(stat)
+    Some(space)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: has the filesystem answer `dir` with these snapshots in turn, the last one for every read past them.
 #[cfg(test)]
-pub(crate) fn seed_statvfs(dir: &Path, snapshots: Vec<libc::statvfs>) {
+pub(crate) fn seed_statvfs(dir: &Path, snapshots: Vec<rustix::fs::StatVfs>) {
     let mut seeded = crate::locked(&SEEDED);
     let seeded = seeded.get_or_insert_with(Vec::new);
     seeded.retain(|seeded| seeded.dir != dir);
     seeded.push(Seeded {
         dir: dir.to_path_buf(),
-        snapshots,
+        snapshots: snapshots.iter().map(Space::from_statvfs).collect(),
         reads: 0,
     });
 }
@@ -462,13 +452,31 @@ pub(crate) fn statvfs_reads(dir: &Path) -> usize {
 
 impl Space {
     // UNIT_BOUNDARY_DESCRIPTION: the room one statvfs snapshot reports, in bytes and in inodes. A filesystem that keeps no inode count reports 0 of both, as btrfs does, and is asked about neither: a fetch reads nothing about inodes there rather than reading it as full.
-    pub(crate) fn from_statvfs(stat: &libc::statvfs) -> Space {
-        #[allow(clippy::unnecessary_cast)]
+    pub(crate) fn from_statvfs(stat: &rustix::fs::StatVfs) -> Space {
         Space {
-            free: (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),
-            size: (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64),
-            inodes: (stat.f_files != 0).then_some((stat.f_favail as u64, stat.f_files as u64)),
+            free: stat.f_bavail.saturating_mul(stat.f_frsize),
+            size: stat.f_blocks.saturating_mul(stat.f_frsize),
+            inodes: (stat.f_files != 0).then_some((stat.f_favail, stat.f_files)),
         }
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot as the kernel hands it over, sized in 4 KiB blocks: what is free and how large the filesystem is, in bytes, and its inodes where a test gives it any. A test seeds one so the cache reads the fields it reads in production rather than a space it was handed.
+#[cfg(test)]
+pub(crate) fn statvfs_of(free: u64, size: u64, inodes: Option<(u64, u64)>) -> rustix::fs::StatVfs {
+    let (favail, files) = inodes.unwrap_or_default();
+    rustix::fs::StatVfs {
+        f_bsize: 4096,
+        f_frsize: 4096,
+        f_blocks: size / 4096,
+        f_bfree: 0,
+        f_bavail: free / 4096,
+        f_files: files,
+        f_ffree: 0,
+        f_favail: favail,
+        f_fsid: 0,
+        f_flag: rustix::fs::StatVfsMountFlags::empty(),
+        f_namemax: 0,
     }
 }
 
@@ -871,12 +879,7 @@ mod tests {
     // TEST_SCENARIO: the room a fetch reads comes out of one statvfs snapshot: its bytes, and its inodes where the filesystem counts them. A filesystem that keeps no inode count reports 0 of both, as btrfs does, and a fetch must read that as nothing to ask about rather than as a filesystem with no inode free, which would refuse every fetch there.
     #[test]
     fn a_filesystem_that_keeps_no_inodes_reports_none() {
-        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-        stat.f_frsize = 4096;
-        stat.f_blocks = 1_000;
-        stat.f_bavail = 500;
-        stat.f_favail = 900;
-        stat.f_files = 0;
+        let mut stat = statvfs_of(500 * 4096, 1_000 * 4096, Some((900, 0)));
 
         let uncounted = Space::from_statvfs(&stat);
         assert_eq!(uncounted.free, 500 * 4096);

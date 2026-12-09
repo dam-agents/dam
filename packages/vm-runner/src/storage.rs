@@ -85,18 +85,8 @@ fn gib(bytes: u64) -> String {
 
 // UNIT_BOUNDARY_DESCRIPTION: the claim's use, as the blocks the runner's own directories hold (`dirs`: the machine disks and the bookkeeping), and its usable size as that plus what the filesystem under the first of them still gives an unprivileged writer, or nothing when it cannot be asked. Counting the runner's own blocks rather than the filesystem's used space is what makes a claim that is a directory of a shared disk read as the claim: k3s's local-path provisioner hands out such a directory, and there statvfs reports every other writer of the disk as the owner's use. A guest whose disk is held back by its host's storage guard showed that: its runner read 271 of 300 GiB used and refused every new agent, while its machine disks held a few MiB. On a volume of its own the two figures differ only by the filesystem's own metadata. The walk reads a few dozen entries per machine (its disk, its logs and sockets, its record), so a look every STORAGE_CHECK and at each admission costs little beside the statvfs it replaces. A sparse disk counts the blocks it took, not its length, and the walk follows no symlink and enters no other mount below the directories, such as the image cache a pod mounts inside its claim.
 pub fn measure(dirs: &[&Path]) -> Option<StorageUse> {
-    use std::os::unix::ffi::OsStrExt;
-    let first = dirs.first()?;
-    let path = std::ffi::CString::new(first.as_os_str().as_bytes()).ok()?;
-    // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
-    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    if rc != 0 {
-        return None;
-    }
-    #[allow(clippy::unnecessary_cast)]
-    let (available, size) = (stat.f_bavail as u64, stat.f_frsize as u64);
+    let stat = rustix::fs::statvfs(*dirs.first()?).ok()?;
+    let (available, size) = (stat.f_bavail, stat.f_frsize);
     let mounts = mount_points();
     let used = dirs
         .iter()
@@ -269,15 +259,11 @@ mod tests {
             empty,
             "another writer's file is not the claim's use"
         );
-        // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
-        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-        let path = std::ffi::CString::new(root.path().as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
-        assert_eq!(unsafe { libc::statvfs(path.as_ptr(), &mut stat) }, 0);
-        #[allow(clippy::unnecessary_cast)]
-        let fs_used = (stat.f_blocks as u64)
-            .saturating_sub(stat.f_bfree as u64)
-            .saturating_mul(stat.f_frsize as u64);
+        let stat = rustix::fs::statvfs(root.path()).unwrap();
+        let fs_used = stat
+            .f_blocks
+            .saturating_sub(stat.f_bfree)
+            .saturating_mul(stat.f_frsize);
         assert!(
             empty < fs_used.min(8 << 20),
             "the claim does not read the filesystem's use, {fs_used} bytes, as its own: {empty}"
