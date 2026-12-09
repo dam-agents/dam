@@ -435,7 +435,7 @@ const testOwner = "owner-1"
 // UNIT_BOUNDARY_DESCRIPTION: the controller creates an owner's runner itself, so the tests hand it one already reporting a ready pod — the creating path is the same code with an empty cluster.
 func runnerSecret() *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "platform-vm-runner-" + runnerSuffix(testOwner), Namespace: "test-agents"},
+		ObjectMeta: metav1.ObjectMeta{Name: "platform-vm-runner-" + runnerSuffix(testOwner), Namespace: "test-agents", UID: "runner-token-uid", ResourceVersion: "1"},
 		Data:       map[string][]byte{"token": []byte("node-token")},
 	}
 }
@@ -671,6 +671,13 @@ func startCaches(t *testing.T, r *AgentReconciler) {
 	policiesFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace("test-agents"))
 	policies := policiesFactory.Networking().V1().NetworkPolicies()
 	deployments, runnerPods := runners.Apps().V1().Deployments().Informer(), runners.Core().V1().Pods()
+	secrets := func(selector string) informers.SharedInformerFactory {
+		return informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace("test-agents"),
+			informers.WithTweakListOptions(func(opts *metav1.ListOptions) { opts.LabelSelector = selector }),
+			informers.WithTransform(StripAgentSecret))
+	}
+	leafSecrets, runnerSecrets := secrets(LeafSecretSelector).Core().V1().Secrets(), secrets(RunnerSecretSelector).Core().V1().Secrets()
+	r.WithSecretCaches(leafSecrets.Informer(), runnerSecrets.Informer())
 	runnerServices := runners.Core().V1().Services()
 	configMapsFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace("test-agents"),
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) { opts.LabelSelector = LabelAgent }),
@@ -687,13 +694,15 @@ func startCaches(t *testing.T, r *AgentReconciler) {
 		WithAuthzPolicyCache(releasePolicies.Informer())
 	agents.Start(t.Context().Done())
 	runners.Start(t.Context().Done())
+	go leafSecrets.Informer().RunWithContext(t.Context())
+	go runnerSecrets.Informer().RunWithContext(t.Context())
 	configMapsFactory.Start(t.Context().Done())
 	policiesFactory.Start(t.Context().Done())
 	certificatesFactory.Start(t.Context().Done())
 	releasePoliciesFactory.Start(t.Context().Done())
 	require.True(t, cache.WaitForCacheSync(t.Context().Done(), pods.Informer().HasSynced, statefulSets.HasSynced, deployments.HasSynced, runnerPods.Informer().HasSynced,
 		services.Informer().HasSynced, accounts.Informer().HasSynced, policies.Informer().HasSynced, configMaps.Informer().HasSynced,
-		runnerServices.Informer().HasSynced, certificates.Informer().HasSynced, releasePolicies.Informer().HasSynced))
+		runnerServices.Informer().HasSynced, certificates.Informer().HasSynced, leafSecrets.Informer().HasSynced, runnerSecrets.Informer().HasSynced, releasePolicies.Informer().HasSynced))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an informer that is never started, so a test puts in it exactly the stale view it needs.

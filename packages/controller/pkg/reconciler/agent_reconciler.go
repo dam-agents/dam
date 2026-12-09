@@ -79,6 +79,9 @@ type AgentReconciler struct {
 	runnerDeploys         cache.MutationCache
 	runnerPodCache        corelisters.PodLister
 	credentialCache       corelisters.SecretLister
+	leafSecretCache       cache.MutationCache
+	runnerSecretCache     cache.MutationCache
+	secretMemo            sync.Map
 	configMapCache        *childObjects[*corev1.ConfigMap]
 	agentServiceCache     *childObjects[*corev1.Service]
 	runnerServiceCache    *childObjects[*corev1.Service]
@@ -417,6 +420,8 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		}
 		return apply
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: the leaf the stamp read this pass, handed to the machine's CA below.
+	var leafRead *corev1.Secret
 	err = concurrently(
 		ownGateway(func() error {
 			if err := r.applyConfigMap(ctx, bootstrapCM); err != nil {
@@ -432,10 +437,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			if err := r.applyCertificate(ctx, cert); err != nil {
 				return fmt.Errorf("applying envoy leaf certificate: %v", err)
 			}
-			if err := r.ensureSecretOwnerReference(ctx, EnvoyLeafSecretName(name), nil, ownerRef); err != nil {
+			// UNIT_BOUNDARY_DESCRIPTION: the stamp hands the pass the Secret it read live, written or not, so the machine's CA in this same pass is that read rather than a copy the watch served before it; a leaf not issued yet stays the pending case it was.
+			leaf, err := r.ensureSecretOwnerReference(ctx, EnvoyLeafSecretName(name), nil, ownerRef)
+			if err != nil && !errors.IsNotFound(err) {
 				slog.Warn("setting owner ref on envoy leaf TLS Secret; will retry on next reconcile",
 					"agent", name, "error", err)
 			}
+			leafRead = leaf
 			return nil
 		}),
 		ownGateway(func() error { return r.ensureServiceAccount(ctx, name, ownerRef) }),
@@ -590,7 +598,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		}
 		pairAtRest = !machineRuns
 	}
-	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns)
+	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns, leafRead)
 	if stderrors.Is(err, errAgentDeleted) {
 		return nil
 	}
@@ -918,22 +926,27 @@ func (r *AgentReconciler) readPod(ctx context.Context, ssName string) (*corev1.P
 	return pod, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: cert-manager does not own the Secrets it issues, so without this an issued Secret outlives what it was issued for.
-func (r *AgentReconciler) ensureSecretOwnerReference(ctx context.Context, secretName string, known *corev1.Secret, ownerRef metav1.OwnerReference) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		sec := known
-		var err error
-		if sec == nil {
-			sec, err = r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, secretName, metav1.GetOptions{})
-		}
-		known = nil
+// UNIT_BOUNDARY_DESCRIPTION: cert-manager does not own the Secrets it issues, so without this an issued Secret outlives what it was issued for. Every reconcile of a running machine read each of these Secrets live to answer whether it is already owned; the watch answers that from the metadata it keeps — with the MutationCache, so the controller's own stamp counts — and the payload the caller already read answers for it too. Anything else is a live read, and the caller is handed what that read found, written or not: a stamp comes back with the payload that was live when it was written, which is newer than a copy the caller took before it. A Secret found deleted is reported as such rather than as a no-op, so a caller holding an older copy stops using it, and its key is remembered against that read.
+func (r *AgentReconciler) ensureSecretOwnerReference(ctx context.Context, secretName string, known *corev1.Secret, ownerRef metav1.OwnerReference) (*corev1.Secret, error) {
+	if known == nil {
+		known, _ = r.cachedSecret(secretName)
+	}
+	if known != nil && ownedBy(known, ownerRef) {
+		return nil, nil
+	}
+	var live *corev1.Secret
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		sec, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, secretName, metav1.GetOptions{})
 		if errors.IsNotFound(err) {
-			return nil
+			live = nil
+			r.forgetSecretKey(secretName)
+			return err
 		}
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(sec.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == ownerRef.UID }) {
+		live = sec
+		if ownedBy(sec, ownerRef) {
 			return nil
 		}
 		if r.anchors {
@@ -951,9 +964,32 @@ func (r *AgentReconciler) ensureSecretOwnerReference(ctx context.Context, secret
 				UID:        ownerRef.UID,
 			})
 		}
-		_, err = r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, sec, metav1.UpdateOptions{})
+		updated, err := r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, sec, metav1.UpdateOptions{})
+		if errors.IsNotFound(err) {
+			// UNIT_BOUNDARY_DESCRIPTION: the Secret was deleted between the read above and this write, so the copy that read returned is one the cluster no longer has: a machine built on its CA would trust a gateway that is gone.
+			live = nil
+			r.forgetSecretKey(secretName)
+			return err
+		}
+		if err == nil {
+			// UNIT_BOUNDARY_DESCRIPTION: the watch's copy is this write's response, so the owner check that follows sees the stamp; the write was built from the read above, whose resourceVersion it carried, so what it holds is what was remembered of it.
+			if watch, _ := r.watchingSecret(updated.Name); watch != nil {
+				metadata := updated.DeepCopy()
+				_, _ = StripAgentSecret(metadata)
+				watch.Mutation(metadata)
+			}
+			live = updated
+		}
 		return err
 	})
+	if live != nil {
+		r.rememberSecretKey(live, "ca.crt")
+	}
+	return live, err
+}
+
+func ownedBy(sec *corev1.Secret, ownerRef metav1.OwnerReference) bool {
+	return slices.ContainsFunc(sec.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == ownerRef.UID })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent was created under the deleted Agent's name while its cleanup ran, and owns the machine of that name now.
@@ -1107,7 +1143,7 @@ func (r *AgentReconciler) ReconcileOrphanLeafSecrets(ctx context.Context) {
 			continue
 		}
 		uid, version := one.object.UID, one.object.ResourceVersion
-		err = r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, one.object.Name, metav1.DeleteOptions{
+		err = r.deleteSecret(ctx, one.object.Name, metav1.DeleteOptions{
 			Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version},
 		})
 		if errors.IsConflict(err) {
