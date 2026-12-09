@@ -71,16 +71,16 @@ func (r *AgentReconciler) awaitRunnerPressure(ctx context.Context, w *machineWat
 			case <-ctx.Done():
 			case <-time.After(pressureUnservedBackoff):
 			}
-			// UNIT_BOUNDARY_DESCRIPTION: the runner may have been replaced meanwhile, with a new token or CA, so the next ask uses a client built from its current Secrets.
-			if fresh, err := r.runnerFor(ctx, owner); err == nil {
-				runner = fresh
-			}
+			runner = r.freshRunnerClient(ctx, owner, runner)
 			continue
 		}
 		if err != nil {
 			select {
 			case <-ctx.Done():
 			case <-time.After(wait):
+			}
+			if wait == pressureReconnectMax {
+				runner = r.freshRunnerClient(ctx, owner, runner)
 			}
 			wait = min(2*wait, pressureReconnectMax)
 			continue
@@ -114,4 +114,12 @@ func (r *AgentReconciler) pressurePass(ctx context.Context, owner string, p vmru
 	if name, ok := r.ownerMemoryPass(ctx, owner, agents, &p); ok && r.requeue != nil {
 		r.requeue(name, 0)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the runner may have been replaced while the watch waited, with a new token or CA, and no reconcile can replace a registered watch, so a watch that waited out an unserved read, or keeps failing at its longest backoff, asks with a client built from the runner's current Secrets; one that cannot be built keeps the old client and is tried again on the next retry.
+func (r *AgentReconciler) freshRunnerClient(ctx context.Context, owner string, current *vmrunner.Client) *vmrunner.Client {
+	if fresh, err := r.runnerFor(ctx, owner); err == nil {
+		return fresh
+	}
+	return current
 }

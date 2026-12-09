@@ -1297,8 +1297,8 @@ func TestTheRunnerCarriesThePriorityClassTheChartGivesIt(t *testing.T) {
 	assert.Equal(t, "platform-vm-runner-priority", dep.Spec.Template.Spec.PriorityClassName)
 }
 
-// TEST_SCENARIO: the owner-level checks run inside a reconcile of any of the owner's agents, so one running agent is put back on the queue and no more: the first, in whatever order the cache lists them, and nothing at all while every agent of the owner is asleep or none has been reconciled yet.
-func TestRecheckOwnerAsksOneOfTheOwnersRunningAgents(t *testing.T) {
+// TEST_SCENARIO: the owner-level checks run inside a reconcile of any of the owner's agents, so the owner's running agents are put back on the queue, all of them so a deleted one does not take the check along; while none runs, every agent of the owner is.
+func TestRecheckOwnerAsksTheOwnersRunningAgents(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	peer := agent.DeepCopy()
@@ -1313,14 +1313,13 @@ func TestRecheckOwnerAsksOneOfTheOwnersRunningAgents(t *testing.T) {
 	r.WithRequeue(t.Context(), func(name string, after time.Duration) { requeues = append(requeues, requeue{name, after}) })
 
 	r.recheckOwner(testOwner, vmHealthPoll)
-	require.Len(t, requeues, 1, "an owner with no running agent still has its check run, through any of its agents")
-	assert.Equal(t, vmHealthPoll, requeues[0].after)
+	assert.ElementsMatch(t, []requeue{{"my-agent", vmHealthPoll}, {"another-agent", vmHealthPoll}}, requeues, "an owner with no running agent still has its check run, through all of its agents")
 
 	requeues = nil
 	r.vmRunning.Store("my-agent", false)
 	r.vmRunning.Store("another-agent", true)
 	r.recheckOwner(testOwner, vmHealthPoll)
-	require.Len(t, requeues, 1, "one reconcile of a running agent runs every owner-level check")
+	require.Len(t, requeues, 1, "only the running agents are asked while one runs")
 	assert.Equal(t, requeue{name: "another-agent", after: vmHealthPoll}, requeues[0])
 }
 
