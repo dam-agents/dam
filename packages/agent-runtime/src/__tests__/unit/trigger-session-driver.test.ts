@@ -71,6 +71,7 @@ function fakeRuntime(opts: { refuses?: string; reason?: string } = {}): {
     holdsSessions: () => false,
     engagedChannelsFor: () => [],
     holdsSession: () => false,
+    resumeQueue: () => {},
     refreshEnv: () => {},
     recycleForConfig: () => {},
     harnesses: () => [],

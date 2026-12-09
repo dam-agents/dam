@@ -53,6 +53,7 @@ import {
 } from "./services/acp-runtime/acp-runtime.js";
 import { createSessionTranscript } from "./services/acp-runtime/session-transcript.js";
 import { createSessionController } from "./services/session-controller.js";
+import { createPromptQueueStore } from "./services/prompt-queue-store.js";
 import {
   modeSettingOf,
   sessionSettingFrames,
@@ -415,6 +416,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
       controller.transcriptChanged(sessionId, holds),
     log: opts.log,
   });
+  const queues = createPromptQueueStore();
   const controller = createSessionController({
     holds: (sessionId) => transcript.metadataOf(sessionId).cached,
     deleted: (sessionId) => sessionMetadata.isTombstoned(sessionId),
@@ -423,6 +425,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
   setInterval(() => transcript.evictIdle(), IDLE_SWEEP_MS).unref();
   const servedSteers = createServedSteers();
   const runtime = createLeaseRouter({
+    queues,
     servedSteers,
     sessionDefaults: createSessionDefaultsStore(opts.stateBackend),
     defaultHarness: opts.defaultHarness,
@@ -528,6 +531,10 @@ export function composeAcp(opts: ComposeAcpOptions): {
         replayLogs,
         transcript,
         controller,
+        queues,
+        owns: scoped.owns,
+        originOf: scoped.originOf,
+        channelFor: scoped.channelFor,
         unattended: (sessionId) => {
           const meta = sessionMetadata.get(sessionId)?.meta;
           return (

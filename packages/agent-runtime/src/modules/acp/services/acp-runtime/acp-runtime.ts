@@ -10,6 +10,7 @@ import {
 import {
   buildPlatformSenderRecordedNotification,
   buildPlatformTurnStartedNotification,
+  buildPlatformQueueRecordNotification,
   buildPlatformVerdictRecordedNotification,
   stampedSenderOf,
   buildPlatformQueueChangedNotification,
@@ -142,6 +143,11 @@ import {
   createSessionController,
   type SessionController,
 } from "../session-controller.js";
+import {
+  createPromptQueueStore,
+  type PromptQueueStore,
+} from "../prompt-queue-store.js";
+import { waitingFromLog } from "../../domain/queue-records.js";
 import { MAX_RESUME_ATTEMPTS } from "../interrupted-turn-recovery.js";
 import { platformOf, withPlatform } from "../../domain/platform-meta.js";
 import { verdictOf, withoutAnsweredBy } from "../../domain/attribution.js";
@@ -204,6 +210,7 @@ export interface AcpRuntime {
   holdsSessions(): boolean;
   engagedChannelsFor(sessionId: string): ClientChannel[];
   holdsSession(sessionId: string): boolean;
+  resumeQueue(sessionId: string): void;
   refreshEnv(opts: { force: boolean }): void;
   recycleForConfig(): void;
   harnesses(): RunningHarness[];
@@ -236,6 +243,10 @@ export interface AcpRuntimeDeps {
   replayTailEvents?: number;
   transcript?: SessionTranscript;
   controller?: SessionController;
+  queues?: PromptQueueStore;
+  owns?: (sessionId: string) => boolean;
+  originOf?: (channel: ClientChannel) => unknown;
+  channelFor?: (origin: unknown) => ClientChannel | null;
   unattended?: (sessionId: string) => boolean;
   harnessLoadTimeoutMs?: number;
   historyProvider?: HistoryProvider;
@@ -431,6 +442,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   };
 
   const autonomousTurns = createAutonomousTurns({
+    onStarted: (sessionId, turnId) =>
+      announceTurnStart(sessionId, undefined, undefined, turnId),
     onEnded: (sessionId, turnId) =>
       transcript.append(
         sessionId,
@@ -529,8 +542,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.activeTurns.remove(sessionId);
   }
 
+  const leaseToken = {};
+  const queueStore = deps.queues ?? createPromptQueueStore();
   const promptScheduler = createPromptScheduler({
     sendToAgent: (frame) => sendToHarness(frame),
+    queues: queueStore.view(deps.owns ?? (() => true)),
+    bind: (entry) => bindHere(entry),
+    whenLogged: (sessionId, send) => whenLogged(sessionId, send),
     modeRoleOf: (entry) => entry.modeRole ?? null,
     onTurnStarted: ({
       sessionId,
@@ -560,7 +578,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         queuedAt === undefined ? channel : null,
         echoId,
       );
-      announceTurnStart(sessionId, sender);
+      announceTurnStart(sessionId, sender, promptId ?? undefined, turnId);
       if (sender !== undefined) recordSender(sessionId, echoId, sender);
       deps.activeTurns.record(
         sessionId,
@@ -640,6 +658,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     sessionLoaded: (sessionId) => !harnessCold(sessionId),
     onQueueDropped(sessionId, dropped, cause) {
       const recordedAt = new Date().toISOString();
+      for (const entry of dropped)
+        recordQueue(sessionId, entry.promptId, "undelivered");
       if (dropped.some((entry) => carriesContinuedFrom(entry.frame)))
         deps.continuedFrom.markUnsent(sessionId);
       deps.undeliveredPrompts.remember(
@@ -840,7 +860,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       orphanLoad(sessionId, outboundId);
     },
     onFillStarted: (sessionId) => controller.fillStarted(sessionId),
-    onFillEnded: (sessionId, filled) => controller.fillEnded(sessionId, filled),
+    onFillEnded: (sessionId, filled) => {
+      controller.fillEnded(sessionId, filled);
+      if (filled) restoreQueue(sessionId);
+    },
     mcpServersFor,
   });
 
@@ -1459,16 +1482,178 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }
   }
 
-  function announceTurnStart(sessionId: string, sender?: Sender): void {
+  function announceTurnStart(
+    sessionId: string,
+    sender?: Sender,
+    promptId?: string,
+    turnId?: string | null,
+  ): void {
     if (sender === undefined) turnSenders.delete(sessionId);
     else turnSenders.set(sessionId, sender);
-    const line = JSON.stringify(
-      buildPlatformTurnStartedNotification({
-        sessionId,
-        ...(sender !== undefined && { sender }),
-      }),
+    transcript.append(
+      sessionId,
+      JSON.stringify(
+        buildPlatformTurnStartedNotification({
+          sessionId,
+          ...(sender !== undefined && { sender }),
+          ...(promptId !== undefined && { promptId }),
+          ...(turnId !== null && turnId !== undefined && { turnId }),
+        }),
+      ),
     );
-    for (const channel of engagedViewersOf(sessionId)) channel.send(line);
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a prompt's queue record in the Session's log,
+   * written when the prompt is accepted and on each change while it waits,
+   * so the queue outlives a crash, a restart and a move. A prompt with no id
+   * has no record: nothing could match it to the message it becomes.
+   */
+  function recordQueue(
+    sessionId: string,
+    promptId: string | null,
+    state: "queued" | "edited" | "removed" | "undelivered",
+    detail: {
+      prompt?: unknown;
+      editable?: boolean;
+      steerable?: boolean;
+      unattended?: boolean;
+      sender?: Sender;
+    } = {},
+  ): void {
+    if (promptId === null) return;
+    transcript.append(
+      sessionId,
+      JSON.stringify(
+        buildPlatformQueueRecordNotification({
+          sessionId,
+          promptId,
+          state,
+          at: new Date().toISOString(),
+          ...(Array.isArray(detail.prompt) && {
+            prompt: detail.prompt as unknown[],
+          }),
+          ...(detail.editable !== undefined && { editable: detail.editable }),
+          ...(detail.steerable !== undefined && {
+            steerable: detail.steerable,
+          }),
+          ...(detail.unattended !== undefined && {
+            unattended: detail.unattended,
+          }),
+          ...(detail.sender !== undefined && { sender: detail.sender }),
+        }),
+      ),
+    );
+  }
+
+  function whenLogged(sessionId: string, send: () => void): void {
+    if (!deps.replayLogs?.isWritable(sessionId)) {
+      send();
+      return;
+    }
+    deps.replayLogs.written(sessionId).then(send, send);
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a waiting prompt lives in the agent's one
+   * queue store, not in this lease, so the lease that runs it may not be the
+   * one that accepted it: a Session moves between leases with its queue, and
+   * after a restart a prompt comes back from the log with no lease at all.
+   * Before this lease sends a prompt it takes it over: a request id of its
+   * own, mapped back to the sender's connection on this lease.
+   */
+  function bindHere(entry: PromptSubmission): void {
+    if (entry.boundTo === leaseToken) return;
+    const channel =
+      (entry.origin !== undefined && deps.channelFor?.(entry.origin)) ||
+      entry.channel;
+    const outboundId = nextOutboundId++;
+    mapOutbound(outboundId, {
+      channel,
+      originalId: entry.originalId,
+      method: "session/prompt",
+      promptSessionId: entry.sessionId,
+      platformMeta: null,
+    });
+    entry.frame = promptFrameFor(
+      entry.source ?? entry.frame,
+      entry.sessionId,
+      outboundId,
+      carriesContinuedFrom(entry.frame),
+    );
+    entry.channel = channel;
+    entry.outboundId = outboundId;
+    entry.boundTo = leaseToken;
+  }
+
+  function releaseQueued(sessionId: string): void {
+    for (const entry of queueStore.entries(sessionId)) {
+      if (entry.boundTo !== leaseToken) continue;
+      outboundIdToClient.delete(entry.outboundId);
+      entry.boundTo = undefined;
+    }
+  }
+
+  const detachedChannel: ClientChannel = {
+    send: () => {},
+    close: () => {},
+    isOpen: () => false,
+    onMessage: () => {},
+    onClose: () => {},
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: after a restart the agent's queue is empty and
+   * the log holds what waited. When a Session is filled again and nothing
+   * waits or runs for it, the prompts its log leaves waiting are queued again
+   * with no sender, in the order they were queued, and run as their turns
+   * come; their records are already in the log, so none is written twice.
+   */
+  function restoreQueue(sessionId: string): void {
+    if (
+      queueStore.entries(sessionId).length > 0 ||
+      promptScheduler.hasTurnInFlight(sessionId)
+    )
+      return;
+    const waiting = waitingFromLog(transcript.lines(sessionId).frames);
+    if (waiting.length === 0) return;
+    deps.log?.(
+      `restored ${String(waiting.length)} queued prompt(s) for ${sessionId} from its log`,
+    );
+    for (const record of waiting) {
+      const source = {
+        jsonrpc: "2.0",
+        id: null,
+        method: "session/prompt",
+        params: { sessionId, prompt: record.prompt },
+      };
+      promptScheduler.submit({
+        sessionId,
+        channel: detachedChannel,
+        outboundId: -1,
+        originalId: null,
+        frame: source,
+        promptId: record.promptId,
+        source,
+        typed: record.prompt,
+        blocks: queueableBlocks(record.prompt),
+        editable: record.editable,
+        steerable: record.steerable,
+        unattended: record.unattended,
+        queuedAt: record.at,
+        ...(record.sender !== undefined && { sender: record.sender }),
+      });
+    }
+    resumeQueue(sessionId);
+  }
+
+  function resumeQueue(sessionId: string): void {
+    if (!promptScheduler.hasWork(sessionId)) return;
+    if (harnessCold(sessionId)) {
+      if (!rehydratingSessions.has(sessionId)) startHarnessRehydrate(sessionId);
+      return;
+    }
+    promptScheduler.onSessionReady(sessionId);
   }
 
   function recordSender(
@@ -1531,7 +1716,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     { promptId, prompt }: PlatformUpdateQueuedParams,
     sender: Sender | null,
   ): boolean {
-    return promptScheduler.update(sessionId, promptId, (entry) => {
+    const updated = promptScheduler.update(sessionId, promptId, (entry) => {
       const source = isNonNullObject(entry.source) ? entry.source : {};
       const params = isNonNullObject(source.params) ? source.params : {};
       const edited = { ...source, params: { ...params, prompt } };
@@ -1548,6 +1733,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         sender: sender ?? entry.sender,
       };
     });
+    if (updated) recordQueue(sessionId, promptId, "edited", { prompt });
+    return updated;
   }
 
   function answerQueueEdit(
@@ -2553,7 +2740,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             markHarnessCold(sid);
           }
           const { turnEnded, promptId, turnId, runPrompt, steered } =
-            promptScheduler.onPromptResponse(sid, outboundId);
+            promptScheduler.onPromptResponse(sid, outboundId, {
+              deferNext: true,
+            });
           if (turnEnded) {
             openToolCalls.delete(sid);
             generating.delete(sid);
@@ -2624,6 +2813,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
                       .filter(Boolean)
                       .join(": "),
             });
+          if (turnEnded) promptScheduler.startNext(sid);
           maybeCloseIdleSession(sid);
         }
         lease.maybeRecycle();
@@ -2802,6 +2992,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           ? promptScheduler.remove(paramsSid, parsed.data.promptId)
           : null;
         if (removed !== null) {
+          recordQueue(paramsSid, removed.promptId, "removed");
           outboundIdToClient.delete(removed.outboundId);
           if (removed.originalId !== null)
             sendToChannel(
@@ -3145,6 +3336,20 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           (frame as { params?: unknown }).params,
           "sender",
         );
+        const editable = surface === "ui";
+        const steerable = surface === "ui" || surface === MESSAGE_SURFACE;
+        const unattended =
+          nonViewerChannels.has(channel) &&
+          (isMachineSession(promptSessionId) ||
+            surface === SCHEDULE_SURFACE ||
+            surface === MESSAGE_SURFACE);
+        recordQueue(promptSessionId, promptId, "queued", {
+          prompt: typedPrompt,
+          editable,
+          steerable,
+          unattended,
+          ...(sender !== null && { sender }),
+        });
         const fate = submitPrompt(rewritten, {
           sessionId: promptSessionId,
           channel,
@@ -3155,16 +3360,17 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           source: frame,
           typed: typedPrompt,
           blocks: queueableBlocks(typedPrompt),
-          editable: surface === "ui",
-          steerable: surface === "ui" || surface === MESSAGE_SURFACE,
-          unattended:
-            nonViewerChannels.has(channel) &&
-            (isMachineSession(promptSessionId) ||
-              surface === SCHEDULE_SURFACE ||
-              surface === MESSAGE_SURFACE),
+          editable,
+          steerable,
+          unattended,
+          origin: deps.originOf?.(channel),
+          boundTo: leaseToken,
           ...(sender !== null && { sender }),
         });
-        if (fate === "refused") return;
+        if (fate === "refused") {
+          recordQueue(promptSessionId, promptId, "removed");
+          return;
+        }
         if (
           retryOf !== null &&
           deps.undeliveredPrompts.forget(promptSessionId, retryOf)
@@ -3306,12 +3512,15 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
 
     releaseSession(sessionId) {
+      releaseQueued(sessionId);
       tearDownSession(sessionId);
       for (const sessions of engagedSessions.values())
         sessions.delete(sessionId);
     },
 
     engagedChannelsFor,
+
+    resumeQueue,
 
     holdsSession(sessionId) {
       return (

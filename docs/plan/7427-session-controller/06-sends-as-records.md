@@ -14,7 +14,7 @@ Apply `/react-ui-engineering` for the UI and `/typescript-engineering` for the r
 
 1. UI: a send record (prompt id, Session id, parts, state) in the store, persisted like drafts; `hooks/use-acp-prompt.ts` sends it at once in any connection state and keeps it until the queued-prompt line with its id arrives.
 2. After a page reload, unconfirmed records are resent by prompt id; the controller ignores a prompt id it already logged (runtime: `acp-runtime.ts`, the `session/prompt` case).
-3. The bubble shows the record's state in place: sending, queued, failed with Retry.
+3. The record shows at the bottom with its state, sending, queued or undelivered with Retry and Remove, until its started or steered line arrives; the message then shows at the place it entered.
 4. Remove the held send (`components/chat-input.tsx` `heldSendFor`, `sendWaits`), the browser's undelivered records (`lib/undelivered-store.ts`, `appendUndelivered`, `heldStillUndelivered`, `handOverUndelivered`), and the Reload history menu item (`components/session-row.tsx`, `hooks/use-session-row-actions.ts`); the runtime's `platform/reloadHistory` stays.
 5. Update the QA profile under `.quality-inspector/qi-profile-dam/` if a journey uses the removed parts.
 
@@ -22,7 +22,7 @@ Apply `/react-ui-engineering` for the UI and `/typescript-engineering` for the r
 
 - [ ] A send made while a Session opens goes out at once and shows as queued.
 - [ ] A switch, a reconnect or a reload never drops a send, never shows it twice, and never sends it to another Session.
-- [ ] An undelivered prompt shows where it was sent, with Retry.
+- [ ] An undelivered prompt stays at the bottom, marked, with Retry and Remove.
 - [ ] The Reload history item is gone from the menu.
 - [ ] `mise run //packages/ui:test`, `mise run //packages/agent-runtime:test` and `mise run check` pass.
 

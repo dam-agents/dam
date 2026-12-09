@@ -8,6 +8,9 @@
  * the merged line is still a frame a client renders the same, and it keeps the
  * first chunk's _meta, whose time is when the message started. User message
  * chunks never merge: one prompt's separate text blocks share a messageId.
+ * A prompt's queue record is not part of the conversation and may arrive
+ * while a message streams, so it passes through at once without ending the
+ * run: the message stays one line, and the record reaches the file before it.
  */
 
 const MERGEABLE = new Set(["agent_message_chunk", "agent_thought_chunk"]);
@@ -45,6 +48,19 @@ function textChunkOf(line: string): TextChunk | null {
     messageId: typeof messageId === "string" ? messageId : undefined,
     text: content.text,
   };
+}
+
+const SIDE_LINE_METHOD = "platform/queueRecord";
+
+function isSideLine(line: string): boolean {
+  if (!line.includes(SIDE_LINE_METHOD)) return false;
+  try {
+    return (
+      (JSON.parse(line) as { method?: unknown }).method === SIDE_LINE_METHOD
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function continuesRun(previous: string, next: string): boolean {
@@ -104,6 +120,7 @@ export function createReplayMerger<T = never>(): ReplayMerger<T> {
         run.tags.push(...tags);
         return [];
       }
+      if (run && isSideLine(line)) return [{ line, tags }];
       const ready = close();
       if (chunk) {
         run = { first: chunk, texts: [chunk.text], tags };

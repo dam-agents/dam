@@ -75,6 +75,7 @@ export interface ReplayLogs {
     replayed?: boolean,
   ): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
+  written(sessionId: string): Promise<void>;
   close(sessionId: string): Promise<void>;
   closeAll(): Promise<void>;
   isWritable(sessionId: string): boolean;
@@ -411,6 +412,10 @@ export function createReplayLogStore(opts: {
       return enqueue(sessionId, state, async () => {
         await state.handle?.sync();
       });
+    },
+
+    written(sessionId) {
+      return states.get(sessionId)?.queue ?? Promise.resolve();
     },
 
     close,

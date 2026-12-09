@@ -79,7 +79,7 @@ describe("acp-runtime: senders and verdicts", () => {
       sessionId: SESSION,
       entry: { promptId: "p-owner", sender: OWNER },
     });
-    expect(editor.saw("platform/turnStarted")[0]?.params).toEqual({
+    expect(editor.saw("platform/turnStarted")[0]?.params).toMatchObject({
       sessionId: SESSION,
       sender: OWNER,
     });
@@ -106,9 +106,12 @@ describe("acp-runtime: senders and verdicts", () => {
     machine.send(frames.prompt(3, SESSION, "nightly triage"));
 
     expect(viewer.saw("platform/senderRecorded")).toEqual([]);
-    expect(viewer.saw("platform/turnStarted")[0]?.params).toEqual({
+    expect(viewer.saw("platform/turnStarted")[0]?.params).toMatchObject({
       sessionId: SESSION,
     });
+    expect(viewer.saw("platform/turnStarted")[0]?.params).not.toHaveProperty(
+      "sender",
+    );
     expect(meta.store.get(SESSION)?.starter).toBeUndefined();
   });
 

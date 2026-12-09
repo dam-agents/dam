@@ -24,10 +24,12 @@ Pages it changes: [sessions](../../architecture/sessions.md), [session-loading](
    The per-lease copies came from #4490 reusing the single-harness runtime once per lease, not from a decision about them.
 2. **A transcript stays in memory while nobody watches**, up to 128 MB per agent, the Session left longest evicted first.
    Closing an idle harness session is separate and stays.
-3. **A prompt enters the transcript and the Replay Log when the controller accepts it**, marked queued.
-   Later events change only its state: started, steered, edited, removed, undelivered.
-   The queue is rebuilt from the log after a restart.
-   An undelivered prompt stays where it was sent, so the separate undelivered stores and their append-at-the-end go.
+3. **A prompt enters the transcript and the Replay Log when the controller accepts it**, as a queue record with its prompt id and text, written to disk before the controller confirms it.
+   Later lines name the same prompt id and change only its state: edited, removed, undelivered, and started or steered, which is written where the user's message enters the conversation.
+   The log stays append-only: a prompt's state is the sum of its lines, and nothing is moved or rewritten.
+   The chat shows a prompt at the bottom until it really enters the conversation, then at the place it entered; an undelivered prompt stays at the bottom, marked, with Retry and Remove.
+   The queue is rebuilt from the log after a restart, and the separate undelivered stores go.
+   (Amended 2026-12-09: the prompt shows where it enters, not where it was queued.)
 4. **A streaming reply is written as one merged line when it ends.**
    A warm Session is read from memory, and a line's file position is assigned when its write is queued, so where memory meets the file is always known.
 5. **The chat catches up by address**: the Replay Log's epoch and a line's position, one numbering for memory and file.
@@ -41,7 +43,9 @@ Pages it changes: [sessions](../../architecture/sessions.md), [session-loading](
    The controller writes turn start and turn end lines, autonomous turns included.
    A cut-off Session is repaired by appending what is missing where a reader exists, else rebuilt once through the harness; every repair is logged.
 8. **A move to another lease changes only the pipe.**
-   The queue survives it and waits for the new harness to load the Session; a running turn still blocks a move.
+   The controller owns the queue, its order, edits, removals and "steer now"; a lease only runs turns: it asks the controller for the next prompt when its harness is free, asks at a steer point whether a waiting prompt steers in, and reports started, steered and ended.
+   Nothing waits in a lease, so a move hands nothing over: the queue waits for the new harness to open the Session; a running turn still blocks a move.
+   (Decided 2026-12-09.)
 9. **Two state machines** (below) replace the twenty structures; only loading creates a log.
 10. **Delivery**: five phases in #7428, each tested and pushed, one review when all are in; smoke tests after phases 3 and 4.
 
@@ -103,16 +107,16 @@ The schemas live in `packages/api-server-api/src/modules/acp/types.ts`; the runt
 
 ## Sub-issues
 
-| #   | Title                        | Scope                                                                                                       | Depends on |
-| --- | ---------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------- |
-| 01  | One transcript per agent ✅  | Session Transcript and Replay Log one per agent, single writer, positions on enqueue, memory budget         | —          |
-| 02  | Session states ✅            | the two state machines and the event table; only loading creates a log                                      | 01         |
-| 03  | One prompt queue per agent   | scheduler above the leases; prompts logged on acceptance; turn lines; queue rebuilt on restart              | 02         |
-| 04  | Catch-up by address, runtime | addresses on lines, `since` on `session/load`, format version 3                                             | 03         |
-| 05  | Catch-up by address, UI      | cache keeps the address; return, reconnect and reload only append                                           | 04         |
-| 06  | Sends as records             | send records bound to their session; held sends, browser undelivered records and the Reload history item go | 05         |
-| 07  | Cold-open check              | the turn rule, the cheap check, repair or one rebuild, logged                                               | 04         |
-| 08  | Docs                         | architecture pages rewritten; the plan folder removed                                                       | all        |
+| #   | Title                         | Scope                                                                                                       | Depends on |
+| --- | ----------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------- |
+| 01  | One transcript per agent ✅   | Session Transcript and Replay Log one per agent, single writer, positions on enqueue, memory budget         | —          |
+| 02  | Session states ✅             | the two state machines and the event table; only loading creates a log                                      | 01         |
+| 03  | One prompt queue per agent ✅ | scheduler above the leases; prompts logged on acceptance; turn lines; queue rebuilt on restart              | 02         |
+| 04  | Catch-up by address, runtime  | addresses on lines, `since` on `session/load`, format version 3                                             | 03         |
+| 05  | Catch-up by address, UI       | cache keeps the address; return, reconnect and reload only append                                           | 04         |
+| 06  | Sends as records              | send records bound to their session; held sends, browser undelivered records and the Reload history item go | 05         |
+| 07  | Cold-open check               | the turn rule, the cheap check, repair or one rebuild, logged                                               | 04         |
+| 08  | Docs                          | architecture pages rewritten; the plan folder removed                                                       | all        |
 
 ```mermaid
 graph LR

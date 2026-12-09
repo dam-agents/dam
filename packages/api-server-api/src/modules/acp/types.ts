@@ -434,6 +434,8 @@ export function buildPlatformSenderRecordedNotification(
 export const platformTurnStartedParamsSchema = z.object({
   sessionId: z.string(),
   sender: senderSchema.optional(),
+  promptId: z.string().optional(),
+  turnId: z.string().optional(),
 });
 export type PlatformTurnStartedParams = z.infer<
   typeof platformTurnStartedParamsSchema
@@ -559,6 +561,51 @@ export const queuedPromptSchema = z.object({
 export type QueuedPrompt = z.infer<typeof queuedPromptSchema>;
 
 export const platformQueueMetaSchema = z.array(queuedPromptSchema);
+
+/* UNIT_BOUNDARY_DESCRIPTION: a prompt's queue record in the Session's Replay Log. The controller writes one when it accepts a prompt, with the prompt itself, and one more for each later change of a waiting prompt; a prompt's state is its last record, and its started or steered user message, written where it entered the conversation, ends the wait. After a restart the queue is rebuilt from these records. */
+export const platformQueueRecordStateSchema = z.enum([
+  "queued",
+  "edited",
+  "removed",
+  "undelivered",
+]);
+export type PlatformQueueRecordState = z.infer<
+  typeof platformQueueRecordStateSchema
+>;
+
+export const platformQueueRecordParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  promptId: z.string().min(1),
+  state: platformQueueRecordStateSchema,
+  at: z.string(),
+  prompt: z.array(z.unknown()).optional(),
+  editable: z.boolean().optional(),
+  steerable: z.boolean().optional(),
+  unattended: z.boolean().optional(),
+  sender: senderSchema.optional(),
+});
+export type PlatformQueueRecordParams = z.infer<
+  typeof platformQueueRecordParamsSchema
+>;
+
+const platformQueueRecordNotificationSchema = z.object({
+  jsonrpc: z.literal("2.0"),
+  method: z.literal("platform/queueRecord"),
+  params: platformQueueRecordParamsSchema,
+});
+type PlatformQueueRecordNotification = z.infer<
+  typeof platformQueueRecordNotificationSchema
+>;
+
+export function buildPlatformQueueRecordNotification(
+  params: PlatformQueueRecordParams,
+): PlatformQueueRecordNotification {
+  return platformQueueRecordNotificationSchema.parse({
+    jsonrpc: "2.0",
+    method: "platform/queueRecord",
+    params,
+  });
+}
 
 export const platformQueueChangedParamsSchema = z.object({
   sessionId: z.string().min(1),
