@@ -180,15 +180,15 @@ func TestReleaseNsSweepRemovesARetiredExtAuthzPolicy(t *testing.T) {
 				authzPolicy(agents[1].Name+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, map[string]string{LabelAgent: agents[1].Name}, nil),
 			}
 			for _, p := range append([]*unstructured.Unstructured{retired}, kept...) {
-				_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Create(ctx, p, metav1.CreateOptions{})
+				_, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).Create(ctx, p, metav1.CreateOptions{})
 				require.NoError(t, err)
 			}
 
 			require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-			_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, retired.GetName(), metav1.GetOptions{})
+			_, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, retired.GetName(), metav1.GetOptions{})
 			assert.True(t, apierrors.IsNotFound(err), "a retired ext-authz policy outlived the pass")
 			for _, p := range kept {
-				_, err = r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, p.GetName(), metav1.GetOptions{})
+				_, err = r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, p.GetName(), metav1.GetOptions{})
 				assert.NoError(t, err, "%s went", p.GetName())
 			}
 		})

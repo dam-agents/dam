@@ -20,7 +20,7 @@ const retiredExtAuthzPolicySuffix = "-extauthz-allow"
 // UNIT_BOUNDARY_DESCRIPTION: the controller made it: its name is its labelled Agent's plus the suffix, and it carries
 // UNIT_BOUNDARY_DESCRIPTION: the controller's managed-by label, so a policy someone else named alike stays.
 func (r *AgentReconciler) retireExtAuthzPolicies(ctx context.Context) error {
-	policies, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+	policies, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 		List(ctx, metav1.ListOptions{LabelSelector: envoyManagedByLabel + "=platform-controller," + LabelAgent})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
@@ -36,7 +36,7 @@ func (r *AgentReconciler) retireExtAuthzPolicies(ctx context.Context) error {
 			continue
 		}
 		uid, version := policy.GetUID(), policy.GetResourceVersion()
-		err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Delete(ctx, name,
+		err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).Delete(ctx, name,
 			metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
 		switch {
 		case apierrors.IsNotFound(err) || apierrors.IsConflict(err):
@@ -95,7 +95,7 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 		})
 	}
 
-	policies, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+	policies, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 		List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return stderrors.Join(retireErr, fmt.Errorf("listing per-agent AuthorizationPolicies in the release namespace: %w", err))
@@ -160,10 +160,11 @@ func (r *AgentReconciler) deleteReleaseNsObject(ctx context.Context, kind, name 
 		}
 		return nil
 	default:
-		if err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+		if err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 			Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("deleting per-agent AuthorizationPolicy %s: %w", name, err)
 		}
+		r.forgotChild(r.config.ReleaseNamespace, "AuthorizationPolicy", name)
 		return nil
 	}
 }
