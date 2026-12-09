@@ -128,6 +128,23 @@ describe("loadConfig — Connection setup", () => {
     process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "false";
     expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
   });
+
+  // TEST_SCENARIO: a local cluster install, an Environment's included, reaches private addresses in Connection setup, because outside names resolve to the gateway's private address there; every other install keeps the chart's default, off.
+  it("turns private targets on in the local overlay alone", () => {
+    const read = (file: string) =>
+      load(
+        readFileSync(
+          new URL(`../../../../../helm/${file}`, import.meta.url),
+          "utf8",
+        ),
+      ) as { connections?: { outbound?: { allowPrivateTargets?: boolean } } };
+    expect(
+      read("values.yaml").connections?.outbound?.allowPrivateTargets,
+    ).toBe(false);
+    expect(
+      read("values-local.yaml").connections?.outbound?.allowPrivateTargets,
+    ).toBe(true);
+  });
 });
 
 describe("loadConfig — object storage", () => {
