@@ -14,7 +14,7 @@ import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { Message } from "../../../types.js";
 import { extractErrorMessage, isNotQueuedError } from "../../acp/errors.js";
-import { partsOf } from "../../acp/session-projection.js";
+import { isQueuedSend, partsOf } from "../../acp/session-projection.js";
 import {
   removeQueuedPrompt,
   steerQueuedPrompt,
@@ -231,7 +231,9 @@ export function QueuedPrompts({
   const items = useStore((s) => s.queuedPrompts);
   const messages = useStore((s) => s.messages);
   const listed = new Set(items.flatMap((item) => item.promptId ?? []));
-  const inConversation = new Set(messages.map((m) => m.id));
+  const inConversation = new Set(
+    messages.filter((m) => !isQueuedSend(m)).map((m) => m.id),
+  );
   const pending = messages.filter(
     (m) => m.role === "user" && m.queued === true && !listed.has(m.id),
   );
