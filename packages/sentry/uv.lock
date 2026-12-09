@@ -997,9 +997,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "sentry", extras = ["classifier", "postgres"], marker = "extra == 'data-check'", directory = "../../../sentry/sentry-core" },
-    { name = "sentry", extras = ["llm", "rules-builder", "postgres"], marker = "extra == 'onboarder'", directory = "../../../sentry/sentry-core" },
-    { name = "sentry", extras = ["postgres"], directory = "../../../sentry/sentry-core" },
+    { name = "sentry", extras = ["classifier", "postgres"], marker = "extra == 'data-check'", git = "https://github.com/s-and-p-team/sentry?rev=a6176895a0dbeabfc95267df3bb75a43d75fed7c" },
+    { name = "sentry", extras = ["llm", "rules-builder", "postgres"], marker = "extra == 'onboarder'", git = "https://github.com/s-and-p-team/sentry?rev=a6176895a0dbeabfc95267df3bb75a43d75fed7c" },
+    { name = "sentry", extras = ["postgres"], git = "https://github.com/s-and-p-team/sentry?rev=a6176895a0dbeabfc95267df3bb75a43d75fed7c" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'data-check'", specifier = ">=2.2", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform != 'linux' and extra == 'data-check'", specifier = ">=2.2" },
 ]
@@ -1619,7 +1619,7 @@ wheels = [
 [[package]]
 name = "sentry"
 version = "0.1.0"
-source = { directory = "../../../sentry/sentry-core" }
+source = { git = "https://github.com/s-and-p-team/sentry?rev=a6176895a0dbeabfc95267df3bb75a43d75fed7c#a6176895a0dbeabfc95267df3bb75a43d75fed7c" }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
@@ -1647,26 +1647,6 @@ rules-builder = [
     { name = "langgraph" },
     { name = "tenacity" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "jsonschema", specifier = ">=4.26" },
-    { name = "langchain-core", marker = "extra == 'llm'", specifier = ">=1.5.2" },
-    { name = "langchain-openai", marker = "extra == 'llm'", specifier = ">=1.4.1" },
-    { name = "langgraph", marker = "extra == 'rules-builder'", specifier = ">=1.2.10" },
-    { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2" },
-    { name = "psycopg-pool", marker = "extra == 'postgres'", specifier = ">=3.2" },
-    { name = "pydantic", specifier = ">=2.7" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3" },
-    { name = "sentry", extras = ["llm"], marker = "extra == 'rules-builder'" },
-    { name = "tenacity", marker = "extra == 'llm'", specifier = ">=9.1.4" },
-    { name = "testcontainers", marker = "extra == 'test'", specifier = ">=4.15" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'classifier'", specifier = ">=2.2", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'classifier'", specifier = ">=2.2" },
-    { name = "transformers", marker = "extra == 'classifier'", specifier = ">=4.57,<4.58" },
-]
-provides-extras = ["classifier", "keycloak", "postgres", "llm", "rules-builder", "test"]
 
 [[package]]
 name = "setuptools"

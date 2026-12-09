@@ -33,7 +33,8 @@ sentry_pack() {
     --only-binary :all: --no-deps --require-hashes -r "$work/requirements.txt" \
     --index-url https://pypi.org/simple --extra-index-url https://download.pytorch.org/whl/cpu \
     --index-strategy unsafe-best-match
-  # sentry's source, as the lock names it: its path now, a git URL once pushed.
+  # sentry's source, as the lock names it: the public repository's git URL at
+  # the pinned commit, which needs no checkout beside this one and no token.
   src="$(uv export --frozen --no-dev --no-hashes --no-annotate --no-header --no-emit-project \
     | grep -Ev '^[A-Za-z0-9_.-]+==' | grep -v '^ ' | head -1)"
   uv pip install --quiet --target "$site" --python-version "$py" --python-platform "$platform" --no-deps \

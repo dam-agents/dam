@@ -30,11 +30,12 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/platform_sentry"]
 
-# sentry from its checkout beside this repository's, until it is pushed: then a
-# git source on the public s-and-p-team/sentry, pinned to a commit, takes the
-# place of this path.
+# sentry from the public s-and-p-team/sentry, pinned to a commit: no checkout
+# beside this repository's and no token. A git source has no release date, so
+# the lock's 7-day floor does not apply to it; it moves only when this rev does,
+# as the upstream skills and the user docs move with their repository's head.
 [tool.uv.sources]
-sentry = { path = "../../../sentry/sentry-core", editable = false }
+sentry = { git = "https://github.com/s-and-p-team/sentry", rev = "a6176895a0dbeabfc95267df3bb75a43d75fed7c" }
 # torch from the CPU-only index on Linux, as sentry's own pyproject takes it: uv
 # sources are not part of sentry's wheel, so a project depending on its
 # classifier extra names the index itself. No CUDA packages (nvidia-*, triton)
