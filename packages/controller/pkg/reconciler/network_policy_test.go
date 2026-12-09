@@ -1,6 +1,8 @@
 package reconciler
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -8,15 +10,19 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
 
 // TEST_SCENARIO: a machine's traffic leaves from the owner's VM runner, so its gateway admits that runner on the proxy port — and only that owner's runner, because a guest that escapes into another owner's runner must not reach this gateway.
 func TestGatewayIngressAdmitsTheOwnersRunnerForAVMAgent(t *testing.T) {
-	np := BuildGatewayIngressNetworkPolicy("my-instance", testOwner, testConfig, configMapOwnerRef(testOwnerCM))
+	np := BuildGatewayNetworkPolicy("my-instance", testOwner, testConfig, configMapOwnerRef(testOwnerCM))
 
 	require.Len(t, np.Spec.Ingress, 2)
 	from := np.Spec.Ingress[0].From
@@ -27,7 +33,7 @@ func TestGatewayIngressAdmitsTheOwnersRunnerForAVMAgent(t *testing.T) {
 
 // TEST_SCENARIO: a machine reaches its gateway without proxy settings on the proxy port, which the runner is already admitted on, and on the machine resolver, only through the owner's runner.
 func TestGatewayIngressAdmitsTheMachinesTransparentPortsFromItsRunnerOnly(t *testing.T) {
-	np := BuildGatewayIngressNetworkPolicy("my-instance", testOwner, testConfig, configMapOwnerRef(testOwnerCM))
+	np := BuildGatewayNetworkPolicy("my-instance", testOwner, testConfig, configMapOwnerRef(testOwnerCM))
 
 	machine := np.Spec.Ingress[1]
 	require.Len(t, machine.From, 1)
@@ -49,7 +55,7 @@ func gatewayEgressFor(t *testing.T, extra []string) *networkingv1.NetworkPolicy 
 	cfg.GatewayEgress.ExtraCIDRs = extra
 	cfg.GatewayEgress.ClusterDNS.Namespace = "kube-system"
 	cfg.GatewayEgress.ClusterDNS.PodLabels = map[string]string{"k8s-app": "kube-dns"}
-	return BuildGatewayEgressNetworkPolicy("my-instance", &cfg, configMapOwnerRef(testOwnerCM))
+	return BuildGatewayNetworkPolicy("my-instance", testOwner, &cfg, configMapOwnerRef(testOwnerCM))
 }
 
 func ipBlocks(np *networkingv1.NetworkPolicy) map[string][]string {
@@ -66,9 +72,9 @@ func ipBlocks(np *networkingv1.NetworkPolicy) map[string][]string {
 
 func TestGatewayEgressSelectsOnlyThePairedGateway(t *testing.T) {
 	np := gatewayEgressFor(t, nil)
-	assert.Equal(t, "my-instance-gateway-egress", np.Name)
+	assert.Equal(t, "my-instance-gateway-policy", np.Name)
 	assert.Equal(t, map[string]string{LabelPair: "my-instance", LabelRole: RoleGateway}, np.Spec.PodSelector.MatchLabels)
-	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
+	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
 }
 
 func TestGatewayEgressReachesThePublicInternetButNoPrivateRange(t *testing.T) {
@@ -122,14 +128,14 @@ func TestGatewayEgressAdmitsOperatorPeersOnTheirPortsAndHBONEOnlyInMesh(t *testi
 		PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": "llm"}},
 	}}
 	cfg.GatewayEgress.Peers = []config.GatewayEgressPeer{peer}
-	np := BuildGatewayEgressNetworkPolicy("my-instance", &cfg, configMapOwnerRef(testOwnerCM))
+	np := BuildGatewayNetworkPolicy("my-instance", testOwner, &cfg, configMapOwnerRef(testOwnerCM))
 	assert.Contains(t, np.Spec.Egress, networkingv1.NetworkPolicyEgressRule{To: to, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}}})
 	peer.Mesh = true
 	cfg.GatewayEgress.Peers = []config.GatewayEgressPeer{peer}
-	assert.Contains(t, BuildGatewayEgressNetworkPolicy("my-instance", &cfg, configMapOwnerRef(testOwnerCM)).Spec.Egress,
+	assert.Contains(t, BuildGatewayNetworkPolicy("my-instance", testOwner, &cfg, configMapOwnerRef(testOwnerCM)).Spec.Egress,
 		networkingv1.NetworkPolicyEgressRule{To: to, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}, {Protocol: &tcp, Port: &hbone}}})
 	cfg.GatewayEgress.Peers = nil
-	assert.Len(t, BuildGatewayEgressNetworkPolicy("my-instance", &cfg, configMapOwnerRef(testOwnerCM)).Spec.Egress, len(np.Spec.Egress)-1, "no peer adds no rule")
+	assert.Len(t, BuildGatewayNetworkPolicy("my-instance", testOwner, &cfg, configMapOwnerRef(testOwnerCM)).Spec.Egress, len(np.Spec.Egress)-1, "no peer adds no rule")
 }
 
 func TestGatewayEgressOpensOperatorRangesButNeverTheMetadataEndpoint(t *testing.T) {
@@ -138,4 +144,88 @@ func TestGatewayEgressOpensOperatorRangesButNeverTheMetadataEndpoint(t *testing.
 	assert.Equal(t, []string{"169.254.169.254/32"}, blocks["169.254.0.0/16"])
 	assert.Equal(t, []string{"fd00:ec2::254/128"}, blocks["fd00::/8"])
 	assert.NotContains(t, blocks, "169.254.169.254/32", "a range that is only the metadata endpoint is dropped")
+}
+
+// TEST_SCENARIO: a gateway's ingress and egress rules are one NetworkPolicy now, and NetworkPolicy rules only ever add up, so the merge must leave every caller and every destination exactly as the two policies it replaces did: the same rules in both directions, with the policy types that enforce both, whether an owner names the gateway or not.
+func TestTheMergedGatewayPolicyCarriesBothDirections(t *testing.T) {
+	np := BuildGatewayNetworkPolicy("my-instance", testOwner, testConfig, configMapOwnerRef(testOwnerCM))
+
+	assert.Equal(t, "my-instance-gateway-policy", np.Name)
+	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
+	assert.Len(t, np.Spec.Ingress, 2, "the owner's runner on the proxy port and on the machine resolver")
+	assert.NotEmpty(t, np.Spec.Egress, "the destinations the gateway dials")
+
+	tcp, envoyPort := corev1.ProtocolTCP, intstr.FromInt(testConfig.EnvoyPort)
+	assert.Equal(t, []networkingv1.NetworkPolicyIngressRule{{Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &envoyPort}}}},
+		BuildGatewayNetworkPolicy("my-instance", "", testConfig, configMapOwnerRef(testOwnerCM)).Spec.Ingress,
+		"a gateway no owner names admits every source on the proxy port alone")
+}
+
+// TEST_SCENARIO: an agent's gateway still carries the two NetworkPolicies it had before the merge. The merged one must be created before either legacy one goes, since between the two deletes the gateway pod would carry no policy at all and every pod could reach it.
+func TestTheMergedGatewayPolicyIsCreatedBeforeTheLegacyOnesGo(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	client := r.client.(*fake.Clientset)
+	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Create(ctx, &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: r.config.Namespace},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	client.ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	merged := createdBeforeTheNetworkPolicyDeletes(t, client, "my-agent-gateway-policy")
+	assert.True(t, merged, "the merged policy is created")
+	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Get(ctx, legacy, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err), "%s is removed once the merged policy is applied", legacy)
+	}
+}
+
+// TEST_SCENARIO: the legacy pair is all a gateway has until the merged policy lands, so an apply that fails must leave both in place rather than remove them.
+func TestAFailedGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	client := r.client.(*fake.Clientset)
+	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Create(ctx, &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: r.config.Namespace},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	client.PrependReactor("create", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("apiserver unavailable")
+	})
+
+	client.ClearActions()
+	assert.Error(t, r.Reconcile(ctx, agent))
+	for _, action := range client.Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			assert.NotEqual(t, "networkpolicies", del.GetResource().Resource, "no legacy policy is deleted after a failed apply")
+		}
+	}
+	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Get(ctx, legacy, metav1.GetOptions{})
+		assert.NoError(t, err, "%s stays", legacy)
+	}
+}
+
+// TEST_SCENARIO: a gateway reconciled while it carries no legacy policy must send no delete at all, so a settled agent costs no write for the migration that already ran.
+func TestASettledGatewayReconcileDeletesNoLegacyPolicy(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	client := r.client.(*fake.Clientset)
+
+	client.ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, action := range client.Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			assert.NotEqual(t, "networkpolicies", del.GetResource().Resource, "a settled pass sends no NetworkPolicy delete")
+		}
+	}
 }

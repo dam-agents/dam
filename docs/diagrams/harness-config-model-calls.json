@@ -131,7 +131,7 @@
       "to": "provider",
       "label": "real key",
       "offset": 40,
-      "code": "packages/controller/pkg/reconciler/network_policy.go#func BuildGatewayEgressNetworkPolicy("
+      "code": "packages/controller/pkg/reconciler/network_policy.go#func BuildGatewayNetworkPolicy("
     }
   ],
   "legend": [

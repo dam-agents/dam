@@ -276,7 +276,7 @@ func (r *AgentReconciler) WithCredentialCache(lister corelisters.SecretLister) *
 	return r
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a steady vm agent's reconcile compared its ServiceAccount, its Service, both gateway NetworkPolicies, its leaf Certificate and its envoy bootstrap ConfigMap against a live GET every time, and its owner's runner Service and runner Certificate the same — around ten calls per agent per reconcile, which a fleet multiplies. These informer caches answer that comparison instead, through applyResource's cache-first path: a cached copy that says the object is current costs no call, and anything else is read live, so no write is ever sent from the cache's copy. Each is wrapped so a reconcile reads its own writes, since the programme that decides the next value may run before the informer has seen the last one. A reconciler built without them — the tests — reads every one of these live.
+// UNIT_BOUNDARY_DESCRIPTION: a steady vm agent's reconcile compared its ServiceAccount, its Service, its gateway NetworkPolicy, its leaf Certificate and its envoy bootstrap ConfigMap against a live GET every time, and its owner's runner Service and runner Certificate the same — around ten calls per agent per reconcile, which a fleet multiplies. These informer caches answer that comparison instead, through applyResource's cache-first path: a cached copy that says the object is current costs no call, and anything else is read live, so no write is ever sent from the cache's copy. Each is wrapped so a reconcile reads its own writes, since the programme that decides the next value may run before the informer has seen the last one. A reconciler built without them — the tests — reads every one of these live.
 func (r *AgentReconciler) WithChildCaches(
 	configMaps, agentServices, runnerServices, agentAccounts, networkPolicies, certificates cache.SharedIndexInformer,
 ) *AgentReconciler {
@@ -489,10 +489,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return nil
 		},
 		ownGateway(func() error {
-			return r.applyNetworkPolicy(ctx, BuildGatewayIngressNetworkPolicy(name, owner, r.config, ownerRef))
-		}),
-		ownGateway(func() error {
-			return r.applyNetworkPolicy(ctx, BuildGatewayEgressNetworkPolicy(name, r.config, ownerRef))
+			if err := r.applyNetworkPolicy(ctx, BuildGatewayNetworkPolicy(name, owner, r.config, ownerRef)); err != nil {
+				return err
+			}
+			r.deleteLegacyGatewayPolicies(ctx, name, "-gateway-ingress")
+			return nil
 		}),
 		func() (err error) {
 			if liveGatewaySvc, err = r.reconcileGatewayService(ctx, BuildGatewayService(name, r.config, ownerRef), owner); err != nil {
