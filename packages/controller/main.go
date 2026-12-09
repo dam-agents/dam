@@ -483,35 +483,40 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
 			opts.LabelSelector = reconciler.CredentialSecretSelector
 		}),
-		informers.WithTransform(func(obj interface{}) (interface{}, error) {
-			if s, ok := obj.(*corev1.Secret); ok {
-				s.Data, s.StringData = nil, nil
-			}
-			return obj, nil
-		}),
+		informers.WithTransform(reconciler.StripCredentialSecret),
 	)
 	secretInformer := secretFactory.Core().V1().Secrets()
+	requeueCredentialHolders := func(s *corev1.Secret) {
+		if agent := reconciler.AgentKeyAgent(s.Labels); agent != "" {
+			agentQueue.add(false, agent)
+		}
+		for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(s.Labels)) {
+			agentQueue.add(false, name)
+		}
+	}
 	secretInformer.TypedInformer().AddTypedEventHandler(cache.TypedResourceEventHandlerDetailedFuncs[*corev1.Secret]{
-		// UNIT_BOUNDARY_DESCRIPTION: an Agent Key Secret comes and goes with its Agent's Environments rule, so its gateway is reconciled when one is written or removed, not only when one changes; any other credential Secret is reconciled when a grant names it, which the Agent's own spec change already does.
+		// UNIT_BOUNDARY_DESCRIPTION: a reconcile reads the owner's credential Secrets from this cache, so a Secret written or removed reconciles the owner's agents: a grant that names a Secret the cache did not hold yet rendered without it, and only this event renders it in. An Agent Key Secret comes and goes with its Agent's Environments rule, so its own agent is reconciled too.
 		AddFunc: func(s *corev1.Secret, isInInitialList bool) {
-			if agent := reconciler.AgentKeyAgent(s.Labels); agent != "" && !isInInitialList {
-				agentQueue.add(false, agent)
+			if !isInInitialList {
+				requeueCredentialHolders(s)
 			}
 		},
 		UpdateFunc: func(oldSecret, newSecret *corev1.Secret) {
 			if oldSecret.ResourceVersion == newSecret.ResourceVersion {
 				return
 			}
-			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(newSecret.Labels)) {
-				agentQueue.add(false, name)
+			requeueCredentialHolders(newSecret)
+			if reconciler.AgentOwner(oldSecret.Labels) != reconciler.AgentOwner(newSecret.Labels) {
+				requeueCredentialHolders(oldSecret)
 			}
 		},
 		DeleteFunc: func(deleted coreinformers.DeletedSecret) {
 			if deleted.OptionalObj != nil {
-				agentQueue.add(false, reconciler.AgentKeyAgent(deleted.OptionalObj.Labels))
+				requeueCredentialHolders(deleted.OptionalObj)
 			}
 		},
 	})
+	agentReconciler.WithCredentialCache(secretInformer.Lister())
 
 	if dynFactory != nil {
 		dynFactory.Start(ctx.Done())

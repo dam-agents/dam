@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	k8stesting "k8s.io/client-go/testing"
@@ -68,6 +69,65 @@ func TestASteadyVMReconcileReadsItsObjectsFromTheCaches(t *testing.T) {
 	assert.Zero(t, reads["list pods"], "the runner's pods come from the cache")
 	assert.Equal(t, 1, reads["get secrets "+r.runnerName(testOwner)], "the runner's token is read once")
 	assert.Equal(t, 1, reads["get secrets "+r.runnerTLSName(testOwner)], "the runner's certificate is read once")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the credential Secret watch main.go runs, with its selector and its transform, so the reconciler reads what production reads: every key, and one byte for each value that is set.
+func startCredentialCache(t *testing.T, r *AgentReconciler) {
+	t.Helper()
+	factory := informers.NewSharedInformerFactoryWithOptions(r.client.(*fake.Clientset), 0, informers.WithNamespace("test-agents"),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) { opts.LabelSelector = CredentialSecretSelector }),
+		informers.WithTransform(StripCredentialSecret))
+	secrets := factory.Core().V1().Secrets()
+	r.WithCredentialCache(secrets.Lister())
+	factory.Start(t.Context().Done())
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), secrets.Informer().HasSynced))
+}
+
+// TEST_SCENARIO: every reconcile listed its owner's credential Secrets live, payloads and all, to render the gateway. The watch the controller already runs on those Secrets answers instead, holding each key with one byte for a value that is set and no credential at all, and the gateway it renders is the one the live list rendered, so moving the read moves no gateway.
+func TestTheCredentialCacheRendersTheGatewayTheLiveListDid(t *testing.T) {
+	ctx := context.Background()
+	render := func(cached bool) (*corev1.ConfigMap, *appsv1.StatefulSet, int) {
+		agent := vmAgentCR()
+		agent.Spec.GrantedConnectionIDs = []string{"conn-a"}
+		r, _, _ := setupVMReconciler(t, agent)
+		client := r.client.(*fake.Clientset)
+		cred := credSecret("conn-a", "api.example.com")
+		cred.Namespace = "test-agents"
+		cred.Data["empty"] = nil
+		_, err := client.CoreV1().Secrets("test-agents").Create(ctx, &cred, metav1.CreateOptions{})
+		require.NoError(t, err)
+		if cached {
+			startCredentialCache(t, r)
+		}
+		client.ClearActions()
+		require.NoError(t, r.Reconcile(ctx, agent))
+		cm, err := client.CoreV1().ConfigMaps("test-agents").Get(ctx, EnvoyBootstrapName("my-agent"), metav1.GetOptions{})
+		require.NoError(t, err)
+		return cm, getStatefulSet(t, r, GatewayName("my-agent")), clientActions(r, "list", "secrets")
+	}
+	liveCM, liveSS, liveLists := render(false)
+	cachedCM, cachedSS, cachedLists := render(true)
+
+	require.Contains(t, liveCM.Data["envoy.yaml"], "api.example.com", "the granted connection reached the gateway")
+	assert.Equal(t, liveCM.Data, cachedCM.Data)
+	assert.Equal(t, liveSS.Spec.Template, cachedSS.Spec.Template)
+	assert.Equal(t, 1, liveLists)
+	assert.Zero(t, cachedLists, "the reconcile listed the owner's credential Secrets live")
+}
+
+// TEST_SCENARIO: the credential Secret cache holds no credential: every key stays, so the render still knows which files exist, a value that is set becomes one byte and an empty one stays empty, and nothing of the value is kept.
+func TestTheCredentialCacheHoldsNoCredentialBytes(t *testing.T) {
+	cred := credSecret("conn-a", "api.example.com")
+	cred.Data["token"] = []byte("s3cr3t-value")
+	cred.Data["empty"] = nil
+	cred.StringData = map[string]string{"also": "s3cr3t-value"}
+
+	got, err := StripCredentialSecret(&cred)
+
+	require.NoError(t, err)
+	stripped := got.(*corev1.Secret)
+	assert.Equal(t, map[string][]byte{sdsFileKeyForHost("api.example.com"): {1}, "token": {1}, "empty": {}}, stripped.Data)
+	assert.Nil(t, stripped.StringData)
 }
 
 // TEST_SCENARIO: the runner pod cache can hold a pod from before its last change. A resize sent from it carries that old resourceVersion, so the API server refuses it rather than applying it over the change, and the resize is decided again from a live read of the pod.

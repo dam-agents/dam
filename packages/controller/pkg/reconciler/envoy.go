@@ -18,7 +18,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
+	corelisters "k8s.io/client-go/listers/core/v1"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
@@ -325,12 +327,59 @@ const agentKeyHeader = "x-platform-agent-key"
 
 const CredentialSecretSelector = envoyManagedByLabel + "=api-server"
 
-func listAgentCredentialSecrets(ctx context.Context, client kubernetes.Interface, namespace, agent, owner string, spec *apiv1.AgentSpec) ([]corev1.Secret, error) {
-	all, err := listOwnerCredentialSecrets(ctx, client, namespace, owner)
+func (r *AgentReconciler) listAgentCredentialSecrets(ctx context.Context, agent, owner string, spec *apiv1.AgentSpec) ([]corev1.Secret, error) {
+	var all []corev1.Secret
+	var err error
+	if r.credentialCache == nil {
+		all, err = listOwnerCredentialSecrets(ctx, r.client, r.config.Namespace, owner)
+	} else {
+		all, err = cachedOwnerCredentialSecrets(r.credentialCache.Secrets(r.config.Namespace), owner)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return filterByGrants(agent, all, spec.GrantedSecretIDs, spec.GrantedConnectionIDs, spec.DerivedCredentials), nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the cache holds no credential bytes: StripCredentialSecret leaves each key with one byte for a value that is set, which is all an agent's gateway render reads of them — which files exist and whether each is empty. The owner gateway copies the bytes themselves, so it lists live.
+func cachedOwnerCredentialSecrets(lister corelisters.SecretNamespaceLister, owner string) ([]corev1.Secret, error) {
+	if owner == "" {
+		return nil, nil
+	}
+	selector, err := labels.Parse(fmt.Sprintf("%s=%s,%s", envoyOwnerLabel, owner, CredentialSecretSelector))
+	if err != nil {
+		return nil, err
+	}
+	cached, err := lister.List(selector)
+	if err != nil {
+		return nil, fmt.Errorf("listing owner credential secrets: %w", err)
+	}
+	items := make([]corev1.Secret, 0, len(cached))
+	for _, s := range cached {
+		items = append(items, *s.DeepCopy())
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	return items, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the credential Secret cache keeps of a Secret: every key, its value replaced by one byte when it is set and left empty when it is not, so no credential sits in the controller's memory.
+func StripCredentialSecret(obj interface{}) (interface{}, error) {
+	s, ok := obj.(*corev1.Secret)
+	if !ok {
+		return obj, nil
+	}
+	if s.Data != nil {
+		keys := make(map[string][]byte, len(s.Data))
+		for k, v := range s.Data {
+			keys[k] = []byte{}
+			if len(v) > 0 {
+				keys[k] = []byte{1}
+			}
+		}
+		s.Data = keys
+	}
+	s.StringData = nil
+	return s, nil
 }
 
 type grantKind string
