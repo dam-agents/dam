@@ -7,7 +7,7 @@
 # side changed must rerun these. The image's entrypoint (image.toml) passes
 # arguments this binary has to accept, and the chart's image cache template the
 # arguments the image cache service has to accept.
-#MISE sources=["src/**/*.rs", "tests/**/*.rs", "platform-init/src/**/*.rs", "Cargo.toml", "platform-init/Cargo.toml", "Cargo.lock", "smolvm.pin", "smolvm.patch", "contract/*.json", "image.toml", "reboot-id", "reboot-id.pins", "{{env.PLATFORM_REPO_ROOT}}/helm/templates/controller/vm-image-cache.yaml", "{{env.PLATFORM_REPO_ROOT}}/helm/templates/controller/vm-runner-releases.yaml"]
+#MISE sources=["src/**/*.rs", "tests/**/*.rs", "platform-init/src/**/*.rs", "Cargo.toml", "platform-init/Cargo.toml", "Cargo.lock", "smolvm.pin", "smolvm.patch", ".mise/smolvm-release-lib", "contract/*.json", "image.toml", "reboot-id", "reboot-id.pins", "{{env.PLATFORM_REPO_ROOT}}/helm/templates/controller/vm-image-cache.yaml", "{{env.PLATFORM_REPO_ROOT}}/helm/templates/controller/vm-runner-releases.yaml"]
 #MISE outputs=[]
 #MISE cache.enabled=true
 set -euo pipefail
@@ -19,6 +19,12 @@ cargo test --locked "$@"
 # teardown's own kill may not replace, and the disks a launch formats.
 # A lane filtered by name exits 0 when a name matches nothing, so the count is
 # asserted: a test renamed in the patch has to be renamed here too.
+# On macOS smolvm's own targets weak-link libkrun, which the linker still has
+# to find; the tests never call it, so the binary runs without it.
+if [ "$(uname)" = Darwin ]; then
+    LIBKRUN_DIR="$(./.mise/smolvm-release-lib)"
+    export LIBKRUN_DIR
+fi
 lane=$(
     cargo test --locked --manifest-path .smolvm/Cargo.toml -p smolvm --lib -- \
         a_failed_launch_record_names_the_pid_and_the_signal \
