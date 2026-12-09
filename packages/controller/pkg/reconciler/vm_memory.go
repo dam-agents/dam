@@ -371,10 +371,8 @@ func roundedMiB(mib int) int {
 	return (mib + memoryRequestStepMiB - 1) / memoryRequestStepMiB * memoryRequestStepMiB
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: puts the agents a reclaim chose to sleep, and answers how many of them it did. The idle probe they were chosen on takes time, and the api-server writes pins and activity without taking the owner's lock, so each victim is read again just before its stamp: one that gained a pin, fresh activity, a stop request or a migration since selection is left running, and so is one whose version moved between that read and the stamp. The other victims are still reclaimed, since the room the start needs is freed by whichever of them holds it. The count is what the caller counts as room made even when a later one fails: a failure stops the loop, so the agents it did hibernate are the side effects the retry finds and the ones it did not are the work a later pass repeats. A victim whose stop was accepted and whose gateway is down counts even when the status write that publishes it failed, because that room is freed and the next pass cannot choose it again; one it skipped counts nothing, since it still holds its room.
+// UNIT_BOUNDARY_DESCRIPTION: puts the agents a reclaim chose to sleep, and answers how many of them it did. The idle probe they were chosen on takes time, and the api-server writes pins and activity without taking the owner's lock, so each victim is read again just before its stamp: one that gained a pin, fresh activity, a stop request or a migration since selection is left running, and so is one whose version moved between that read and the stamp. Each victim is stamped at its own turn, so a pass that read activity after the batch began still finds that victim's stamp newer than what it read. The other victims are still reclaimed, since the room the start needs is freed by whichever of them holds it. The count is what the caller counts as room made even when a later one fails: a failure stops the loop, so the agents it did hibernate are the side effects the retry finds and the ones it did not are the work a later pass repeats. A victim whose stop was accepted and whose gateway is down counts even when the status write that publishes it failed, because that room is freed and the next pass cannot choose it again; one it skipped counts nothing, since it still holds its room.
 func (r *AgentReconciler) hibernateReclaimed(ctx context.Context, chosen []reclaimCandidate, owner, forName, why string) (int, error) {
-	now := r.clockNow().UTC()
-	stamp := now.Format(time.RFC3339Nano)
 	hibernated := 0
 	for _, c := range chosen {
 		live, err := r.backend.Get(ctx, c.name)
@@ -385,6 +383,8 @@ func (r *AgentReconciler) hibernateReclaimed(ctx context.Context, chosen []recla
 		if err != nil {
 			return hibernated, err
 		}
+		now := r.clockNow().UTC()
+		stamp := now.Format(time.RFC3339Nano)
 		if _, ok := reclaimEligible(peer, effectiveIdleTimeout(peer.Spec.HibernationTimeout, r.config.AgentBase), now, r.reclaimFloor(peer, now, c.forRefusedStart)); !ok {
 			slog.InfoContext(ctx, "left an agent running: it stopped being idle while its reclaim was being decided", "agent", c.name, "for", forName, "owner", owner)
 			continue
