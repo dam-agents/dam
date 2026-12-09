@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -206,7 +206,9 @@ func TestReleaseNsSweepRemovesARetiredExtAuthzPolicy(t *testing.T) {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a per-agent ext-authz Service as the old builder wrote it: its Agent's exact name, and the controller's managed-by label.
+// UNIT_BOUNDARY_DESCRIPTION: a per-agent ext-authz Service exactly as the old builder wrote it, labels and all, copied from
+// UNIT_BOUNDARY_DESCRIPTION: `git show df75b75d0b:packages/controller/pkg/reconciler/extauthz_service.go`: a sweep keyed on any
+// UNIT_BOUNDARY_DESCRIPTION: other label would pass a test that made its own Service up.
 func legacyExtAuthzService(t *testing.T, r *AgentReconciler, agent, name string) {
 	t.Helper()
 	if name == "" {
@@ -216,7 +218,11 @@ func legacyExtAuthzService(t *testing.T, r *AgentReconciler, agent, name string)
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: r.config.ReleaseNamespace,
-			Labels:    map[string]string{LabelAgent: agent, discoveryv1.LabelManagedBy: "platform-controller"},
+			Labels: map[string]string{
+				LabelAgent:                     agent,
+				"app.kubernetes.io/component":  "apiserver",
+				"app.kubernetes.io/managed-by": "platform-controller",
+			},
 		},
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
@@ -295,12 +301,16 @@ func TestReleaseNsSweepRetiresPerAgentExtAuthzServices(t *testing.T) {
 		foreign := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
 			Name:      r.config.ExtAuthzServiceName(agents[0].Name) + "-old",
 			Namespace: r.config.ReleaseNamespace,
-			Labels:    map[string]string{LabelAgent: agents[0].Name, discoveryv1.LabelManagedBy: "platform-controller"},
+			Labels: map[string]string{
+				LabelAgent:                     agents[0].Name,
+				"app.kubernetes.io/component":  "apiserver",
+				"app.kubernetes.io/managed-by": "platform-controller",
+			},
 		}}
 		unmanaged := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
 			Name:      r.config.ExtAuthzServiceName(agents[2].Name),
 			Namespace: r.config.ReleaseNamespace,
-			Labels:    map[string]string{LabelAgent: agents[2].Name},
+			Labels:    map[string]string{LabelAgent: agents[2].Name, "app.kubernetes.io/component": "apiserver"},
 		}}
 		for _, svc := range []*corev1.Service{foreign, unmanaged} {
 			_, err := r.client.CoreV1().Services(r.config.ReleaseNamespace).Create(ctx, svc, metav1.CreateOptions{})
@@ -417,5 +427,237 @@ func TestReleaseNsSweepWaitsOutTheControllersStart(t *testing.T) {
 		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 		assert.True(t, perAgentServiceRetired(t, r, agents[0].Name), "a Service nothing dials outlived the hold")
 		assert.True(t, perAgentServiceRetired(t, r, agents[1].Name), "a Service nothing dials outlived the hold")
+	})
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's cluster file as this release writes it, with the one address in it.
+func ownerClusterFile(host string) []byte {
+	return []byte(`{"version_info":"o7","type_url":"type.googleapis.com/envoy.config.cluster.v3.Cluster","resources":[` +
+		`{"name":"ext_authz_cluster_agent-0","load_assignment":{"cluster_name":"ext_authz_cluster_agent-0","endpoints":[` +
+		`{"lb_endpoints":[{"endpoint":{"address":{"socket_address":{"address":"` + host + `","port_value":4002}}}}]}]}}]}`)
+}
+
+func ownerFilesSecret(t *testing.T, r *AgentReconciler, owner string, cds []byte) *corev1.Secret {
+	t.Helper()
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: ownerGatewayName(r.config.ReleaseName, owner), Namespace: r.config.Namespace},
+		Data:       map[string][]byte{ownerGatewayCDSKey: cds},
+	}
+	created, err := r.client.CoreV1().Secrets(r.config.Namespace).Create(context.Background(), secret, metav1.CreateOptions{})
+	require.NoError(t, err)
+	return created
+}
+
+func ownGatewayStatefulSet(agent string) *appsv1.StatefulSet {
+	labels := map[string]string{LabelAgent: agent, LabelPair: agent, LabelRole: RoleGateway}
+	return &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: GatewayName(agent), Namespace: "test-agents", Labels: labels},
+		Spec: appsv1.StatefulSetSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{
+			LabelAgent: agent, LabelPair: agent, LabelRole: RoleGateway, envoyOwnerLabel: "owner-1",
+		}}}},
+	}
+}
+
+func ownerGatewayReplicaSet(owner string, replicas int32, statusReplicas int32) *appsv1.ReplicaSet {
+	labels := map[string]string{"app.kubernetes.io/component": ownerGatewayComponent, envoyOwnerLabel: owner}
+	return &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "platform-gateway-" + runnerSuffix(owner) + "-old", Namespace: "test-agents", Labels: labels},
+		Spec: appsv1.ReplicaSetSpec{
+			Replicas: &replicas,
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}},
+		},
+		Status: appsv1.ReplicaSetStatus{Replicas: statusReplicas},
+	}
+}
+
+func ownerGatewayDeploymentOnPerAgentHost(owner string) *appsv1.Deployment {
+	labels := map[string]string{"app.kubernetes.io/component": ownerGatewayComponent, envoyOwnerLabel: owner}
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: ownerGatewayName("platform", owner), Namespace: "test-agents", Labels: labels},
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}},
+		},
+	}
+}
+
+// TEST_SCENARIO: a StatefulSet's pod template is what its next pod is made from, so a pod list is not proof enough: a template that lacks the shared label holds its Agent's Service back even while no pod of it runs.
+func TestReleaseNsSweepHoldsBackTheServiceOfAGatewayStatefulSetThatStillHasIt(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		_, err := client.AppsV1().StatefulSets("test-agents").Create(ctx, ownGatewayStatefulSet("agent-1"), metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		assert.False(t, perAgentServiceRetired(t, r, "agent-1"), "the Service of an Agent whose gateway template lacks the label went")
+		assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a Service no gateway holds back outlived the pass")
+	})
+}
+
+// TEST_SCENARIO: an owner gateway's pod list says nothing about a ReplicaSet an older template left behind: one that still has a replica creates a pod that may dial the per-agent host, and holds back every Service of its owner; one scaled to zero creates nothing and holds nothing back.
+func TestReleaseNsSweepHoldsBackAnOwnerGatewaysOldReplicaSet(t *testing.T) {
+	for name, want := range map[string]struct {
+		rs        *appsv1.ReplicaSet
+		holdsBack bool
+	}{
+		"one replica":    {rs: ownerGatewayReplicaSet("owner-1", 1, 1), holdsBack: true},
+		"scaled to zero": {rs: ownerGatewayReplicaSet("owner-1", 0, 0)},
+		"status only":    {rs: ownerGatewayReplicaSet("owner-1", 0, 1), holdsBack: true},
+		"another owner":  {rs: ownerGatewayReplicaSet("owner-2", 1, 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agents := anchorPassAgents(2)
+			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+				ctx := context.Background()
+				for _, agent := range agents {
+					legacyExtAuthzService(t, r, agent.Name, "")
+				}
+				_, err := client.AppsV1().ReplicaSets("test-agents").Create(ctx, want.rs, metav1.CreateOptions{})
+				require.NoError(t, err)
+
+				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-0"), "the ReplicaSet's owner was judged wrongly")
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "the ReplicaSet's owner was judged wrongly")
+			})
+		})
+	}
+}
+
+// TEST_SCENARIO: an owner gateway Deployment whose template lacks the shared label is one no release has rewritten, such as a refused owner's, which mounts the files it has for as long as it lives: every Service of its owner waits for it.
+func TestReleaseNsSweepHoldsBackAnOwnerGatewaysOldDeployment(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		_, err := client.AppsV1().Deployments("test-agents").Create(ctx, ownerGatewayDeploymentOnPerAgentHost("owner-1"), metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		for _, agent := range agents {
+			assert.False(t, perAgentServiceRetired(t, r, agent.Name), "an owner gateway template without the label was not held back")
+		}
+	})
+}
+
+// TEST_SCENARIO: a labelled owner gateway pod reads its files again, so the label is no proof of what the owner's cluster file dials: a file an older controller left naming a per-agent host holds its Agents back, and so does one the sweep cannot parse, which proves nothing either.
+func TestReleaseNsSweepHoldsBackAnOwnerWhoseFilesStillDialThePerAgentHost(t *testing.T) {
+	for name, cds := range map[string][]byte{
+		"per-agent host":  ownerClusterFile("platform-extauthz-agent-0.default.svc.cluster.local"),
+		"unparseable":     []byte("not a discovery response"),
+		"no cluster file": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			agents := anchorPassAgents(2)
+			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
+				ctx := context.Background()
+				for _, agent := range agents {
+					legacyExtAuthzService(t, r, agent.Name, "")
+				}
+				ownerFilesSecret(t, r, "owner-1", cds)
+				start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
+				r.clock = func() time.Time { return start }
+				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+				r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
+				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+				for _, agent := range agents {
+					assert.False(t, perAgentServiceRetired(t, r, agent.Name), "an owner whose cluster file does not prove the shared host was retired")
+				}
+			})
+		})
+	}
+}
+
+// TEST_SCENARIO: an owner gateway's cluster file that dials the shared Service is what the pods read within the kubelet's sync, so the sweep waits one sync interval after first seeing it before its Agents' Services go, and the kubelet asks no Agent for anything meanwhile.
+func TestReleaseNsSweepWaitsForAnOwnerCleanFilesToReachItsPods(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		secret := ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
+		start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
+		r.clock = func() time.Time { return start }
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file was trusted on the pass that first saw it")
+
+		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait - time.Minute) }
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file was trusted before the kubelet could have synced it")
+
+		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file held its owner's Services back past a sync")
+		assert.True(t, perAgentServiceRetired(t, r, "agent-1"), "a clean file held its owner's Services back past a sync")
+		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, secret.Name, metav1.GetOptions{})
+		require.NoError(t, err, "the sweep removed the owner's files")
+	})
+}
+
+// TEST_SCENARIO: the owner's cluster file cannot be read, so nothing proves what its gateway dials: the pass retires nothing and reports the failure, which the next pass answers with a fresh read.
+func TestReleaseNsSweepRetiresNothingWhenAnOwnerFilesCannotBeRead(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		secret := ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
+		client.PrependReactor("get", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if action.(k8stesting.GetAction).GetName() != secret.Name {
+				return false, nil, nil
+			}
+			return true, nil, stderrors.New("the API server is not answering")
+		})
+
+		require.Error(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		for _, agent := range agents {
+			assert.False(t, perAgentServiceRetired(t, r, agent.Name), "%s went on a read that failed", agent.Name)
+		}
+	})
+}
+
+// TEST_SCENARIO: an owner gateway's cluster file can go back to dialling a per-agent host — a rollback leaves the file that way — so a clean sighting from before it must not count when it comes back clean: the wait starts again, or the pods would be assumed to have read a file they have not.
+func TestReleaseNsSweepWaitsAgainForAnOwnerFilesThatCameBackClean(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		secret := ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
+		start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
+		r.clock = func() time.Time { return start }
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		secret.Data[ownerGatewayCDSKey] = ownerClusterFile("platform-extauthz-agent-0.default.svc.cluster.local")
+		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a file that came back dialling the per-agent host was not held back")
+
+		secret.Data[ownerGatewayCDSKey] = ownerClusterFile("platform-extauthz.default.svc.cluster.local")
+		_, err = r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + 2*time.Minute) }
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a sighting from before the file went dirty was spent on its clean copy again")
+
+		r.clock = func() time.Time { return start.Add(2*extAuthzOwnerFilesSyncWait + 2*time.Minute) }
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file held its owner's Services back past a sync")
 	})
 }
