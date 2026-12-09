@@ -40,7 +40,7 @@ A chat's model pick saves the chat default, and [profiles](profiles.md) describe
 With no model saved, a run takes the **automatic model**: the platform's preferred model for that harness on the agent's providers, else the first one listed.
 It is never saved, and the pickers name it.
 A saved model whose provider is gone also falls back to the automatic model.
-Only an agent that holds no model provider fails the run, saying to connect one.
+Only an agent that holds no model provider fails the run for want of one.
 
 Turns the platform starts on its own run on the chat default: kit setup, and the result of a satellite Job or sub-agent that no waiting session takes.
 An agent from before per-session defaults has no saved pair.
@@ -49,13 +49,12 @@ The owner is told on [Home](home-feed.md) when that changed a default, or when a
 
 ### The pickers
 
-Every model picker reads its list from the api-server's [owner catalog](owner-model-catalog.md), never from the agent, so a sleeping agent lists its models too.
+Every model picker reads its list from the api-server's [owner catalog](owner-model-catalog.md), never from the agent, so a sleeping agent lists its models.
 Before a session starts, a picker picks harness, model and provider in turn.
 A provider the agent does not hold connects when it is picked.
 Loading, unavailable and empty listings are shown as such, with a retry; a failed listing never falls back to a static list.
 
-A web terminal starts from a menu of the harnesses the agent carries.
-The person sees and switches the model in the harness's own screen, so a terminal keeps a pair of its own.
+A web terminal starts from a menu of the harnesses the agent carries, and its own screen switches the model, so a terminal keeps a pair of its own.
 
 ### The Model Catalog
 
@@ -66,15 +65,13 @@ The catalog is rebuilt on every change of the agent's environment, when a Connec
 A failed listing keeps that Connection's last good list, marked unavailable, and never empties another's.
 It also remembers in memory why it failed (a rejected or denied key, or an unreachable provider) until a listing succeeds; a catalog restored from disk remembers none.
 
-A harness reads its model names and context windows only when it starts.
-So a new harness waits a bounded time until every granted Connection has a list.
+A harness reads its model names and context windows only when it starts, so a new harness waits a bounded time until every granted Connection has a list.
 A list kept from the previous boot counts, so a wake whose kept lists cover every Connection starts at once.
 
 Each harness sees the models whose provider speaks one of its API dialects and supplies the harness's authentication and endpoint, so a subscription Connection is offered only to Claude Code.
 
 Bedrock is the one **native Connection**.
 The router lists no models for it, and only Claude Code and Pi run on it, in their own Bedrock mode.
-A session on Bedrock runs in a harness process of its own.
 
 ### The Model Router
 
@@ -91,7 +88,7 @@ The router books each call to the session it belongs to, from what each harness 
 It stamps the call with that session for the gateway's spend [meter](spend-limits.md).
 Booking never picks the model.
 The router retries no failed call, since a second call is a second bill.
-It resends only a call a model refused for content the router can drop, such as an image.
+It resends only a call refused for content it can drop, such as an image.
 An upstream error names the provider, model and harness where it failed.
 
 Claude Code sends some calls on its own tier slots, such as titles, summaries and subagents.
@@ -100,9 +97,10 @@ A turn of the main conversation always runs on the model the session was given.
 
 A session's **subagent model** reaches the harness's own subagents, and a platform sub-agent the session spawns follows the session's platform sub-agent settings ([invocations](invocations.md)).
 
-A prompt or a call naming a model whose provider failed to list is refused, unless that listing held it.
-The refusal names what to fix, a rejected key or an unreachable provider, never an unknown model; the 404 stays for a provider that listed.
-A prompt first waits one rebuild, in case the owner replaced the key.
+A prompt or a call on a model whose provider failed to list is refused at once, unless that listing still holds the model.
+The refusal names what to fix: a rejected key, a key the provider will not let list, or a provider it could not reach, then asks for the send again.
+A provider it could not reach is not held against a prompt while a boot or an env change still lists.
+The refusal nudges the catalog, at most once per window.
 
 ### Preferred models
 

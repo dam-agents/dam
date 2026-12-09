@@ -421,7 +421,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
       modelUsableOn(opts.catalog, harness, model, opts.providerAliases()),
     listingFailure: (model, harness) =>
       opts.catalog.listingFailureOf(harness, model),
-    relistCatalog: () => opts.catalog.refreshOnce(),
+    retrySoon: () => opts.catalog.retrySoon(),
     automaticModel: (harness, preferAliases) =>
       automaticModelOf(
         opts.catalog,

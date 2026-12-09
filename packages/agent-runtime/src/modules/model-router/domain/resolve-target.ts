@@ -30,7 +30,7 @@ export type ResolveOutcome =
   /* UNIT_BOUNDARY_DESCRIPTION: `bare` is a reason written for the person who owns the key, so the reply carries it without the router's own prefix; every other refusal names the router. */
   | {
       ok: false;
-      status: 400 | 401 | 404 | 503;
+      status: 400 | 401 | 403 | 404 | 503;
       reason: string;
       bare?: true;
     };
@@ -101,7 +101,10 @@ export function resolveTarget(input: ResolveInput): ResolveOutcome {
       if (failed?.listingFailure !== undefined)
         return {
           ok: false,
-          status: failed.listingFailure.kind === "rejected-key" ? 401 : 503,
+          status:
+            failed.listingFailure.kind === "rejected-key"
+              ? failed.listingFailure.httpStatus
+              : 503,
           reason: listingFailureMessage(
             failed.displayName,
             failed.listingFailure,

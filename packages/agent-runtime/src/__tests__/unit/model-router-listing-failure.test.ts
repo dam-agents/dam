@@ -175,10 +175,11 @@ describe("a model whose provider failed its listing", () => {
     providers[2] = denied;
     try {
       const { status, body } = await call("anthropic/claude-opus-4-8");
-      expect(status).toBe(401);
+      expect(status).toBe(403);
       expect(body.error?.message).toContain("denied the key");
       expect(body.error?.message).not.toContain(AUTH_ERROR_HINT);
       expect(body.error?.message).not.toContain("model-router:");
+      expect(JSON.stringify(body)).not.toContain("authentication_error");
     } finally {
       providers[2] = saved;
     }

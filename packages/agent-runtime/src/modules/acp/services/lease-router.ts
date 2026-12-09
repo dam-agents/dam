@@ -86,8 +86,8 @@ export interface LeaseRouterDeps {
     model: string | null,
     harness: string,
   ) => { displayName: string; failure: ListingFailure } | null;
-  /* UNIT_BOUNDARY_DESCRIPTION: one model catalog rebuild pass, awaited and shared with the pass already running, which never starts a second pass and does not hold the next harness spawn as an outside refresh does. */
-  relistCatalog?: () => Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: asks the model catalog to list a failed provider again soon, without opening the spawn wait and without multiplying listings on repeated refusals; the refusal itself never waits for it. */
+  retrySoon?: () => void;
   automaticModel?: (
     harness: string,
     preferAliases: readonly string[],
@@ -161,7 +161,6 @@ interface Attachment {
 const DEFAULT_IDLE_CHECK_MS = 30_000;
 const DEFAULT_LEASE_IDLE_MS = 10 * 60_000;
 const DEFAULT_MODEL_WAIT_MS = 30_000;
-const LISTING_WAIT_MS = 10_000;
 const SWALLOWED_ID_PREFIX = "platform-lease-";
 const ROUTED_ID = /^platform-lease-in-([0-9a-f]+)-(\d+)-(.+)$/s;
 const REWRITE_FROM_METHOD = "platform/rewriteFrom";
@@ -547,7 +546,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
   const missesModel = (choice: SessionChoice): boolean =>
     choice.model === null && deps.modelRequired(choice.harness);
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the provider behind the session's model, when a failed listing leaves it unable to say it serves that model; with no model, the provider that could have served the harness, so a run is told the provider's failure instead of being told to connect one it holds. A model the harness runs natively has no listing behind it, so a failed routed listing of the same Connection never holds it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the provider whose failed listing leaves the session unable to run; the catalog names it only when the model identifies one, or when one provider is all its harness could run on. A model the harness runs natively has no listing behind it, so a failed routed listing of the same Connection never refuses it. */
   const listingFailed = (
     choice: SessionChoice,
   ): { displayName: string; failure: ListingFailure } | null => {
@@ -698,26 +697,11 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
    * The bound belongs to the frames held when the wait started: a change that
    * re-routes them keeps its deadline, and only an empty hold starts a new
    * one, so a catalog that keeps changing cannot keep a frame waiting forever.
-   * A prompt whose provider failed its last listing rides the same queue: a
-   * harness on a provider that lists nothing sends no call and answers
-   * nothing, so the frame is held for the one catalog pass it starts, or for
-   * its own shorter bound, and is then delivered or refused with the
-   * provider's failure. Held work belongs to its Session: a cancel drops it,
-   * and a later prompt of the Session queues behind it, so neither overtakes
-   * the other.
    */
-  interface HeldFrame {
-    real: ClientChannel;
-    data: string;
-    /* UNIT_BOUNDARY_DESCRIPTION: the Session the frame is for, or null for a frame that names none yet, such as a Session being opened; a cancel takes back only its own Session's frames. */
-    sessionId: string | null;
-    listing: boolean;
-  }
-  const heldForModel: HeldFrame[] = [];
+  const heldForModel: { real: ClientChannel; data: string }[] = [];
   const modelWaitChecks = new Set<() => void>();
   let modelWaitTimer: ReturnType<typeof setTimeout> | null = null;
   let modelWaitOver = false;
-  let listingPass: Promise<void> | null = null;
 
   function firstStateSettled(): boolean {
     if (deps.envReady !== undefined && !deps.envReady()) return false;
@@ -725,65 +709,28 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     return deps.sessionDefaults.get()?.chat != null;
   }
 
-  function startModelWait(boundMs: number): void {
+  function startModelWait(): void {
     modelWaitTimer ??= setTimeout(() => {
       modelWaitOver = true;
       modelWaitTimer = null;
       for (const check of [...modelWaitChecks]) check();
       modelWaitChecks.clear();
       releaseHeldForModel();
-    }, boundMs);
+    }, deps.envWaitMs ?? DEFAULT_MODEL_WAIT_MS);
     modelWaitTimer.unref?.();
   }
 
-  function holdForModel(
-    real: ClientChannel,
-    data: string,
-    sessionId: string | null,
-    listing: boolean,
-  ): boolean {
+  function holdForModel(real: ClientChannel, data: string): boolean {
     if (modelWaitOver) return false;
     if (firstStateSettled() && deps.automaticModel === undefined) return false;
-    heldForModel.push({ real, data, sessionId, listing });
-    startModelWait(
-      listing ? LISTING_WAIT_MS : (deps.envWaitMs ?? DEFAULT_MODEL_WAIT_MS),
-    );
+    heldForModel.push({ real, data });
+    startModelWait();
     return true;
   }
 
-  /**
-   * UNIT_BOUNDARY_DESCRIPTION: one catalog pass for every frame held on a
-   * provider's failed listing, and the release when it lands: a provider that
-   * still lists nothing cannot be helped by a second pass, so the pass decides
-   * the frames it was started for. A catalog change releases them sooner,
-   * inside the change itself, before the harness recycle that change asks for.
-   */
-  function startListingPass(): Promise<void> {
-    listingPass ??= (deps.relistCatalog?.() ?? Promise.resolve()).finally(
-      () => {
-        listingPass = null;
-        for (const check of [...modelWaitChecks]) check();
-        releaseHeldForModel((held) => held.listing);
-      },
-    );
-    return listingPass;
-  }
-
-  function releaseHeldForModel(
-    which: (held: HeldFrame) => boolean = () => true,
-  ): void {
-    const releasing = heldForModel.filter(which);
-    if (releasing.length > 0) {
-      for (let i = heldForModel.length - 1; i >= 0; i -= 1)
-        if (which(heldForModel[i]!)) heldForModel.splice(i, 1);
-      for (const held of releasing)
-        if (attachments.has(held.real))
-          route(held.real, held.data, held.listing);
-    }
-    endModelWaitUnlessHeld();
-  }
-
-  function endModelWaitUnlessHeld(): void {
+  function releaseHeldForModel(): void {
+    for (const held of heldForModel.splice(0))
+      if (attachments.has(held.real)) route(held.real, held.data);
     if (heldForModel.length > 0 || modelWaitChecks.size > 0) return;
     if (modelWaitTimer) {
       clearTimeout(modelWaitTimer);
@@ -795,18 +742,6 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
   function releaseOnChange(): void {
     releaseHeldForModel();
     for (const check of [...modelWaitChecks]) check();
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a cancel is the Session's, so it takes back what its Session has held and nothing else; a frame no Session named is left to its own bound. */
-  function dropHeldForSession(sessionId: string): number {
-    let dropped = 0;
-    for (let i = heldForModel.length - 1; i >= 0; i -= 1)
-      if (heldForModel[i]!.sessionId === sessionId) {
-        heldForModel.splice(i, 1);
-        dropped += 1;
-      }
-    if (dropped > 0) endModelWaitUnlessHeld();
-    return dropped;
   }
 
   function attemptModel(sessionId: string): boolean {
@@ -836,7 +771,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     else runtime.markTurnFailed(sessionId);
   }
 
-  function route(real: ClientChannel, data: string, waited = false): void {
+  function route(real: ClientChannel, data: string): void {
     const attachment = attachments.get(real);
     if (!attachment) return;
     const frame = parseFrame(data) as
@@ -919,7 +854,13 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       if (unresolved(choice)) {
         const resolved = resolvedModel(typeOf(frame), choice);
         if (resolved === null) {
-          if (holdForModel(real, data, null, false)) return;
+          const failed = listingFailed(choice);
+          if (failed !== null) {
+            deps.retrySoon?.();
+            refuse(real, frame.id, providerListingFailed(failed));
+            return;
+          }
+          if (holdForModel(real, data)) return;
           refuse(real, frame.id, noModel());
           return;
         }
@@ -976,25 +917,6 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       v.deliver(data);
       return;
     }
-    /**
-     * UNIT_BOUNDARY_DESCRIPTION: a cancel is for the Session, so it takes back
-     * whatever that Session has held before a harness sees it, and a Session
-     * with nothing held and no process to ask answers it without a process. A
-     * process that does hold work still gets it, so a cancel of a running turn
-     * stops that turn.
-     */
-    if (method === "session/cancel") {
-      const dropped = dropHeldForSession(sessionId);
-      if (dropped > 0)
-        deps.log(
-          `${dropped} held prompt(s) for ${sessionId} dropped: the Session was cancelled`,
-        );
-      if (
-        leaseOfSession(sessionId) === undefined &&
-        !isSessionRunning(sessionId)
-      )
-        return;
-    }
     const steerId =
       method === STEER_METHOD ? platformOf(frame)?.promptId : null;
     if (
@@ -1049,35 +971,34 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       choice = sessionChoice(sessionId, true);
     }
     if (submits) {
+      /**
+       * UNIT_BOUNDARY_DESCRIPTION: a harness whose provider lists nothing
+       * sends no model call, so a forwarded turn would wait for an answer
+       * nobody makes. A prompt on such a model is refused at once with the
+       * provider's failure, and the catalog is nudged to list again, which no
+       * refusal waits for.
+       */
       const failed = listingFailed(choice);
-      const waiting = heldForModel.some((held) => held.sessionId === sessionId);
-      const behind = !waited && waiting;
-      const listing =
-        failed !== null ||
-        heldForModel.some(
-          (held) => held.sessionId === sessionId && held.listing,
-        );
-      if (failed !== null || unresolved(choice) || behind) {
-        if (!waited && holdForModel(real, data, sessionId, listing)) {
-          if (listing) void startListingPass();
-          return;
-        }
+      if (failed !== null) {
+        deps.retrySoon?.();
         if (method === "session/prompt") markTurnFailed(sessionId);
         if (isRequest(frame)) {
-          refuse(
-            real,
-            frame.id,
-            failed !== null ? providerListingFailed(failed) : noModel(),
-          );
+          refuse(real, frame.id, providerListingFailed(failed));
           return;
         }
         deps.log(
-          `dropped a prompt for ${sessionId}: ${
-            failed === null
-              ? "the session has no model"
-              : `${failed.displayName} could not list its models`
-          }`,
+          `dropped a prompt for ${sessionId}: ${failed.displayName} could not list its models`,
         );
+        return;
+      }
+      if (unresolved(choice)) {
+        if (holdForModel(real, data)) return;
+        if (method === "session/prompt") markTurnFailed(sessionId);
+        if (isRequest(frame)) {
+          refuse(real, frame.id, noModel());
+          return;
+        }
+        deps.log(`dropped a prompt for ${sessionId}: the session has no model`);
         return;
       }
     }
@@ -1401,12 +1322,8 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         return Promise.resolve(false);
       const failed = listingFailed(sessionChoice(sessionId, false));
       if (failed !== null) {
-        if (modelWaitOver) return Promise.reject(providerListingFailed(failed));
-        return startListingPass().then(() => {
-          const still = listingFailed(sessionChoice(sessionId, false));
-          if (still !== null) throw providerListingFailed(still);
-          return attemptModel(sessionId);
-        });
+        deps.retrySoon?.();
+        return Promise.reject(providerListingFailed(failed));
       }
       if (attemptModel(sessionId)) return Promise.resolve(true);
       if (modelWaitOver) return Promise.resolve(false);
@@ -1422,7 +1339,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
           resolve(false);
         };
         modelWaitChecks.add(check);
-        startModelWait(deps.envWaitMs ?? DEFAULT_MODEL_WAIT_MS);
+        startModelWait();
       });
     },
 
@@ -1533,8 +1450,6 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       if (modelWaitTimer) clearTimeout(modelWaitTimer);
       modelWaitTimer = null;
       modelWaitOver = true;
-      heldForModel.length = 0;
-      listingPass = null;
       for (const check of [...modelWaitChecks]) check();
       modelWaitChecks.clear();
       catalogChange?.();

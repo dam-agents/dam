@@ -129,6 +129,10 @@ function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
   return discover;
 }
 
+async function settleTicks(): Promise<void> {
+  for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+}
+
 function catalogWith(
   listing: Listing,
   providers: RuntimeEnvState["providers"],
@@ -658,13 +662,66 @@ describe("the model catalog", () => {
     }
   });
 
-  /** TEST_SCENARIO: Two callers ask for a listing in the same breath, as a
-   * held prompt and a scheduled run do. They join the one pass already
-   * running, so one provider is listed once, not twice. */
-  it("joins the pass already running instead of starting another", async () => {
-    const { catalog, discover } = catalogWith(BOTH, [ibmLayer, cbLayer]);
-    await Promise.all([catalog.refreshOnce(), catalog.refreshOnce()]);
-    expect(discover.calls).toHaveLength(2);
+  /** TEST_SCENARIO: A person resends a refused message, or several people do
+   * at once. Each refusal nudges the catalog, but a nudge that already ran
+   * covers every refusal in its window, so a burst cannot turn a provider that
+   * answered 401 into a listing flood; after the window one more is allowed. */
+  it("nudges one listing per window, not one per refusal", async () => {
+    vi.useFakeTimers();
+    try {
+      const { catalog, discover } = catalogWith(
+        {
+          "https://ibm.example": { fail: 401 },
+          "https://cb.example": { fail: 401 },
+        },
+        [ibmLayer, cbLayer],
+      );
+      await catalog.refresh();
+      expect(discover.calls).toHaveLength(2);
+
+      for (let send = 0; send < 5; send += 1) {
+        catalog.retrySoon();
+        await settleTicks();
+      }
+      expect(discover.calls).toHaveLength(4);
+
+      await vi.advanceTimersByTimeAsync(2_001);
+      catalog.retrySoon();
+      await settleTicks();
+      expect(discover.calls).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** TEST_SCENARIO: A Session with no model, or a model named without its
+   * provider, is only blamed on a provider that failed when that provider is
+   * the one that could serve its harness. A second provider that still lists
+   * leaves nothing to attribute, so nothing is refused on its account. */
+  it("attributes a failed listing only to an identified or sole provider", async () => {
+    const { catalog } = catalogWith(
+      {
+        "https://ibm.example": { fail: 401 },
+        "https://cb.example": { ids: ["rits/zai-org/glm-5-3"] },
+      },
+      [ibmLayer, cbLayer],
+    );
+    await catalog.refresh();
+
+    expect(catalog.listingFailureOf("claude-code", null)).toBeNull();
+    expect(catalog.listingFailureOf("claude-code", "gpt-5.5")).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "ibm/gpt-5.5"),
+    ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+
+    const sole = catalogWith({ "https://ibm.example": { fail: 401 } }, [
+      ibmLayer,
+    ]);
+    await sole.catalog.refresh();
+    expect(sole.catalog.listingFailureOf("claude-code", null)).toMatchObject({
+      displayName: "IBM ETE LiteLLM Proxy",
+      failure: { kind: "rejected-key", httpStatus: 401 },
+    });
   });
 
   /** TEST_SCENARIO: A key the provider rejects, one it will not allow to list,
@@ -680,7 +737,7 @@ describe("the model catalog", () => {
     expect(ibmOf().listingFailure).toBeUndefined();
 
     listing["https://ibm.example"] = { fail: 401 };
-    await catalog.refreshOnce();
+    await catalog.refresh();
     expect(ibmOf().listingFailure).toEqual({
       kind: "rejected-key",
       httpStatus: 401,
@@ -688,18 +745,18 @@ describe("the model catalog", () => {
     expect(ibmOf().entries.map((e) => e.name)).toEqual(["ibm/gpt-5.5"]);
 
     listing["https://ibm.example"] = { fail: 403 };
-    await catalog.refreshOnce();
+    await catalog.refresh();
     expect(ibmOf().listingFailure).toEqual({
       kind: "rejected-key",
       httpStatus: 403,
     });
 
     listing["https://ibm.example"] = { fail: 503 };
-    await catalog.refreshOnce();
+    await catalog.refresh();
     expect(ibmOf().listingFailure).toEqual({ kind: "unreachable" });
 
     listing["https://ibm.example"] = { ids: ["gpt-5.5"] };
-    await catalog.refreshOnce();
+    await catalog.refresh();
     expect(ibmOf().listingFailure).toBeUndefined();
     expect(ibmOf().entries.map((e) => e.name)).toEqual(["ibm/gpt-5.5"]);
   });

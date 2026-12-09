@@ -38,6 +38,7 @@ const REFRESH_MS = 30 * 60_000;
 const RETRY_INITIAL_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
 const SPAWN_WAIT_RETRY_MS = 1_000;
+const NUDGE_WINDOW_MS = 2_000;
 const CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface NativeListing {
@@ -122,7 +123,7 @@ export interface ModelCatalog {
   forHarness(harness: string): CatalogEntry[];
   resolve(name: string, harness?: string): CatalogEntry | null;
   view(harness: string): HarnessCatalogView;
-  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, or, with no model, the provider that could have served the harness; null when the model is served, nothing failed, or nothing is known. */
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, so a turn on it cannot run; with no model, or a bare one, only a sole provider that could serve the harness. Null when the model is served, nothing is known, another provider could serve it, or the provider is merely unreachable while this boot is still listing. */
   listingFailureOf(
     harness: string,
     model: string | null,
@@ -130,7 +131,8 @@ export interface ModelCatalog {
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
-  refreshOnce(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: brings the next listing of a failed provider forward, without opening the spawn wait and without multiplying listings when refusals come in a burst: one nudge per window, and the retry delay starts over. */
+  retrySoon(): void;
   refreshForEnvChange(): Promise<void>;
   onChange(listener: () => void): () => void;
   start(): void;
@@ -524,25 +526,18 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   };
 
   /**
-   * UNIT_BOUNDARY_DESCRIPTION: one rebuild pass, shared with the pass already
-   * running, and never a second one: a caller here asked for the catalog as
-   * it is now, not for anything a change during the pass would add. `run`
-   * loops over it so a change that lands mid-pass is answered by one more
-   * pass, and `start` and the retry timer go through that loop.
+   * UNIT_BOUNDARY_DESCRIPTION: the listing a refusal nudges, at most once per
+   * window, so a person retrying a refused send cannot turn the retry loop
+   * into a flood of listings against a provider that already said no.
    */
-  let pass: Promise<void> | null = null;
+  let nudgedAt: number | null = null;
 
-  const onePass = (): Promise<void> => {
-    pass ??= (async () => {
-      try {
-        await rebuild();
-      } catch (err) {
-        deps.log(`[model-catalog] rebuild failed: ${(err as Error).message}`);
-      }
-    })().finally(() => {
-      pass = null;
-    });
-    return pass;
+  const retrySoon = (): void => {
+    const at = now().getTime();
+    if (nudgedAt !== null && at - nudgedAt < NUDGE_WINDOW_MS) return;
+    nudgedAt = at;
+    retryDelay = retryMs.initial;
+    void run();
   };
 
   const run = (): Promise<void> => {
@@ -553,7 +548,11 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     inFlight = (async () => {
       do {
         again = false;
-        await onePass();
+        try {
+          await rebuild();
+        } catch (err) {
+          deps.log(`[model-catalog] rebuild failed: ${(err as Error).message}`);
+        }
       } while (again);
     })().finally(() => {
       inFlight = null;
@@ -640,21 +639,26 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         model === null
           ? null
           : parseQualifiedModel(model, { claudePrefix: true });
+      const eligible =
+        binding === undefined
+          ? []
+          : known.filter((p) => servesHarness(p, harness, binding));
       const failed =
         parsed !== null
           ? failedListingFor(known, parsed.alias, parsed.upstreamId)
-          : (known.find(
-              (p) =>
-                p.listingFailure !== undefined &&
-                binding !== undefined &&
-                servesHarness(p, harness, binding),
-            ) ?? null);
-      return failed?.listingFailure === undefined
-        ? null
-        : {
-            displayName: failed.displayName,
-            failure: failed.listingFailure,
-          };
+          : eligible.length === 1
+            ? model === null
+              ? (eligible[0] ?? null)
+              : failedListingFor(known, eligible[0]!.alias, model)
+            : null;
+      const failure = failed?.listingFailure;
+      if (failure === undefined) return null;
+      if (
+        failure.kind === "unreachable" &&
+        (spawnWait !== null || spawnGate !== null)
+      )
+        return null;
+      return { displayName: failed!.displayName, failure };
     },
     view: (harness): HarnessCatalogView => {
       const binding = deps.harnesses[harness];
@@ -709,7 +713,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       };
     },
     refresh,
-    refreshOnce: onePass,
+    retrySoon,
     refreshForEnvChange,
     onChange: (listener) => {
       listeners.add(listener);
@@ -726,6 +730,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       timer = null;
       if (retry) clearTimeout(retry);
       retry = null;
+      nudgedAt = null;
       closeSpawnWait();
     },
   };
