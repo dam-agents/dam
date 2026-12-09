@@ -44,6 +44,13 @@ export class InProcessRequestError extends Error {
 export interface InProcessCaller {
   request<T>(method: string, params: unknown): Promise<T>;
   notify(method: string, params: unknown): void;
+  // UNIT_BOUNDARY_DESCRIPTION: a notify that settles once the runtime sends a frame `accepted` matches, and fails on an error answer, on the connection closing first, or after `timeoutMs`; the answer at the end of the work counts as accepted.
+  notifyUntil(
+    method: string,
+    params: unknown,
+    accepted: (frame: object) => boolean,
+    timeoutMs: number,
+  ): Promise<void>;
   // UNIT_BOUNDARY_DESCRIPTION: a JSON-RPC notification, with no id, for a method the protocol defines as one (session/cancel); notify carries an id, which the runtime schedules as a request.
   signal(method: string, params: unknown): void;
   close(): void;
@@ -53,6 +60,7 @@ export function createInProcessCaller(
   attach: (channel: ClientChannel) => void,
 ): InProcessCaller {
   const pending = new Map<number, (frame: JsonRpcResponseFrame) => void>();
+  const watchers = new Set<(frame: object) => void>();
   let nextId = 1;
   let open = true;
   let onMessageHandler: ((data: string) => void) | null = null;
@@ -62,7 +70,7 @@ export function createInProcessCaller(
     if (open) onMessageHandler?.(line);
   };
 
-  const close = (): void => {
+  const close = (_code?: number, reason?: string): void => {
     if (!open) return;
     open = false;
     onCloseHandler?.();
@@ -71,11 +79,21 @@ export function createInProcessCaller(
       handler({
         id,
         error: {
-          message: "the runtime closed the connection before answering",
+          message: `the runtime closed the connection before answering${reason ? `: ${reason}` : ""}`,
         },
       });
     }
   };
+
+  const rejectWith = (
+    method: string,
+    error: NonNullable<JsonRpcResponseFrame["error"]>,
+  ): InProcessRequestError =>
+    new InProcessRequestError(
+      `${method} failed: ${describeError(error)}`,
+      error.code,
+      error.data,
+    );
 
   attach({
     send(line) {
@@ -86,9 +104,9 @@ export function createInProcessCaller(
       } catch {
         return;
       }
+      if (!frame || typeof frame !== "object") return;
+      for (const watch of [...watchers]) watch(frame);
       if (
-        !frame ||
-        typeof frame !== "object" ||
         !("id" in frame) ||
         typeof (frame as { id: unknown }).id !== "number" ||
         !("result" in frame || "error" in frame)
@@ -117,13 +135,7 @@ export function createInProcessCaller(
         const id = nextId++;
         pending.set(id, (frame) => {
           if (frame.error) {
-            reject(
-              new InProcessRequestError(
-                `${method} failed: ${describeError(frame.error)}`,
-                frame.error.code,
-                frame.error.data,
-              ),
-            );
+            reject(rejectWith(method, frame.error));
             return;
           }
           resolve(frame.result as T);
@@ -134,6 +146,39 @@ export function createInProcessCaller(
     notify(method: string, params: unknown) {
       const id = nextId++;
       sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    },
+    notifyUntil(method, params, accepted, timeoutMs) {
+      return new Promise<void>((resolve, reject) => {
+        const id = nextId++;
+        const settle = (error?: Error): void => {
+          clearTimeout(timer);
+          watchers.delete(watch);
+          pending.delete(id);
+          if (error) reject(error);
+          else resolve();
+        };
+        const watch = (frame: object): void => {
+          if (accepted(frame)) settle();
+        };
+        const timer = setTimeout(
+          () =>
+            settle(
+              new Error(
+                `${method} failed: the runtime did not take it within ${String(timeoutMs / 1000)} s`,
+              ),
+            ),
+          timeoutMs,
+        );
+        watchers.add(watch);
+        pending.set(id, (frame) =>
+          settle(frame.error ? rejectWith(method, frame.error) : undefined),
+        );
+        if (!open) {
+          settle(rejectWith(method, { message: "the connection is closed" }));
+          return;
+        }
+        sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      });
     },
     signal(method: string, params: unknown) {
       sendToServer(JSON.stringify({ jsonrpc: "2.0", method, params }));

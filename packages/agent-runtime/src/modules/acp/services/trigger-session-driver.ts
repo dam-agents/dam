@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
@@ -32,6 +33,8 @@ export interface TriggerSessionDriver {
 
 const CANCEL_WAIT_MS = 60_000;
 const CANCEL_POLL_MS = 500;
+// UNIT_BOUNDARY_DESCRIPTION: longer than a cold process takes to open (boot work, then a warm start), shorter than the api-server waits for the event.
+const ACCEPT_WAIT_MS = 30_000;
 
 export class SessionModelError extends Error {
   constructor(
@@ -208,18 +211,40 @@ export function createTriggerSessionDriver(deps: {
           : unattended
             ? SCHEDULE_SURFACE
             : null;
-        caller.notify("session/prompt", {
-          sessionId,
-          prompt: [{ type: "text", text: task }],
-          ...((surface || invocationRun) && {
-            _meta: {
-              platform: {
-                ...(surface && { surface }),
-                ...(invocationRun && { invocationRun }),
+        /**
+         * UNIT_BOUNDARY_DESCRIPTION: a run has started once the runtime takes
+         * its prompt, which on a process that is still starting is later than
+         * the send; closing the connection before then would drop the prompt.
+         */
+        const promptId = randomUUID();
+        await caller
+          .notifyUntil(
+            "session/prompt",
+            {
+              sessionId,
+              prompt: [{ type: "text", text: task }],
+              _meta: {
+                platform: {
+                  promptId,
+                  ...(surface && { surface }),
+                  ...(invocationRun && { invocationRun }),
+                },
               },
             },
-          }),
-        });
+            (frame) => {
+              const { method, params } = frame as {
+                method?: unknown;
+                params?: { sessionId?: unknown; promptId?: unknown };
+              };
+              return (
+                method === "platform/promptAccepted" &&
+                params?.sessionId === sessionId &&
+                params.promptId === promptId
+              );
+            },
+            ACCEPT_WAIT_MS,
+          )
+          .catch(asNoSessionModel);
 
         return { sessionId };
       } finally {

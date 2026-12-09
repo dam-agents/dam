@@ -195,6 +195,7 @@ describe("adoptHarnessTitle", () => {
         } as T;
       },
       notify: () => {},
+      notifyUntil: async () => {},
       signal: () => {},
       close: () => {},
     };
