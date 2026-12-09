@@ -172,8 +172,23 @@ export function buildPlatformTurnEndedNotification(
   });
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: where a logged line sits in its Session's Replay Log: the file's epoch and the line's byte position in it, one numbering for the runtime's memory and the file. A client keeps the address of the last whole line it holds and loads again with it as `since`, to get only what follows. A streaming reply's chunks carry none until the reply is one line. */
+export const platformLineAddressSchema = z.object({
+  epoch: z.string().min(1),
+  position: z.number().int().nonnegative(),
+});
+export type PlatformLineAddress = z.infer<typeof platformLineAddressSchema>;
+
+export const platformCatchUpMetaSchema = z.object({
+  address: platformLineAddressSchema.optional(),
+  epochChanged: z.boolean().optional(),
+  gap: z.boolean().optional(),
+});
+export type PlatformCatchUpMeta = z.infer<typeof platformCatchUpMetaSchema>;
+
 export const platformFrameMetaSchema = z.object({
   at: z.string().datetime({ offset: true }).optional(),
+  address: platformLineAddressSchema.optional(),
   replayFor: z.string().min(1).optional(),
   telemetryPromptId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),

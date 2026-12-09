@@ -11,6 +11,7 @@ import {
   buildPlatformSenderRecordedNotification,
   buildPlatformTurnStartedNotification,
   buildPlatformQueueRecordNotification,
+  platformLineAddressSchema,
   buildPlatformVerdictRecordedNotification,
   stampedSenderOf,
   buildPlatformQueueChangedNotification,
@@ -863,6 +864,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       orphanLoad(sessionId, outboundId);
     },
     onFillStarted: (sessionId) => controller.fillStarted(sessionId),
+    ...(deps.replayLogs && { files: deps.replayLogs }),
     onFillEnded: (sessionId, filled) => {
       controller.fillEnded(sessionId, filled);
       if (filled) restoreQueue(sessionId);
@@ -3237,9 +3239,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             loadToken,
           });
         } else {
+          const since = platformLineAddressSchema.safeParse(
+            platformOf(frame)?.since,
+          );
           bootstrap.requestLoad(channel, frame.id, paramsSid, {
             tail: platformOf(frame)?.tail === true,
             loadToken,
+            ...(since.success && { since: since.data }),
           });
         }
         return;

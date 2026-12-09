@@ -43,6 +43,16 @@ export interface ReplayClip {
 
 export type PageReplay = { ok: true; clip: ReplayClip } | { ok: false };
 
+export interface LineAddress {
+  epoch: string;
+  position: number;
+}
+
+export type SinceCatchUp =
+  | { kind: "replayed"; address: LineAddress | null }
+  | { kind: "epoch" }
+  | { kind: "before"; firstPosition: number | null };
+
 export interface ReplayOpts {
   tail?: boolean;
   replayFor?: string;
@@ -68,6 +78,24 @@ export interface SessionTranscript {
     opts?: { replayFor?: string },
   ): PageReplay;
   advanceToTail(channel: ClientChannel, sessionId: string): void;
+  catchUpSince(
+    channel: ClientChannel,
+    sessionId: string,
+    since: LineAddress,
+    opts?: { replayFor?: string },
+  ): SinceCatchUp;
+  catchUpAll(
+    channel: ClientChannel,
+    sessionId: string,
+    opts?: { replayFor?: string },
+  ): LineAddress | null;
+  replayFileLines(
+    channel: ClientChannel,
+    epoch: string,
+    lines: readonly { position: number; line: string }[],
+    opts?: { replayFor?: string },
+  ): void;
+  lastAddress(sessionId: string): LineAddress | null;
   continuesBefore(sessionId: string, before: string): void;
   historyStart(sessionId: string): string | null;
   historyBefore(sessionId: string, cursor: string): string | null;
@@ -172,7 +200,7 @@ function stripBinary(line: string): string {
 
 function withPlatformMeta(
   line: string,
-  patch: Record<string, string | undefined>,
+  patch: Record<string, unknown>,
 ): string {
   if (Object.values(patch).every((value) => value === undefined)) return line;
   let frame: unknown;
@@ -374,7 +402,7 @@ export function createSessionTranscript(
     sessionId: string,
     line: string,
     replayed = false,
-  ): number {
+  ): LogEntry {
     const log = getOrCreateLog(sessionId);
     touch(sessionId, log);
     const heldBefore = log.totalBytes;
@@ -435,7 +463,52 @@ export function createSessionTranscript(
     }
     heldBytes += log.totalBytes - heldBefore;
     evictOverBudget(sessionId);
-    return seq;
+    return entry;
+  }
+
+  function addressOf(
+    log: SessionLog,
+    entry: LogEntry,
+  ): LineAddress | undefined {
+    return log.fileEpoch !== null && entry.filePos !== undefined
+      ? { epoch: log.fileEpoch, position: entry.filePos }
+      : undefined;
+  }
+
+  function lastAddressOf(log: SessionLog): LineAddress | null {
+    for (let i = log.entries.length - 1; i >= 0; i--) {
+      const address = addressOf(log, log.entries[i]!);
+      if (address) return address;
+    }
+    return null;
+  }
+
+  function stamped(
+    log: SessionLog,
+    entry: LogEntry,
+    replayFor: string | undefined,
+  ): string {
+    return withPlatformMeta(rewriteAuthError(entry.line), {
+      replayFor,
+      address: addressOf(log, entry),
+    });
+  }
+
+  function replayEntries(
+    channel: ClientChannel,
+    sessionId: string,
+    log: SessionLog,
+    from: number,
+    replayFor: string | undefined,
+  ): void {
+    let lastSeq: number | null = null;
+    for (const entry of log.entries.slice(from)) {
+      if (!channel.isOpen()) break;
+      channel.send(stamped(log, entry, replayFor));
+      lastSeq = entry.seq;
+    }
+    const tail = log.entries.at(-1)?.seq ?? 0;
+    setCursor(channel, sessionId, lastSeq ?? tail);
   }
 
   function floorOf(sessionId: string, log: SessionLog): string | null {
@@ -497,8 +570,13 @@ export function createSessionTranscript(
     shouldSend: (channel: ClientChannel) => boolean,
     replayed = false,
   ): void {
-    const seq = appendToLog(sessionId, line, replayed);
-    const out = rewriteAuthError(line);
+    const entry = appendToLog(sessionId, line, replayed);
+    const seq = entry.seq;
+    const log = sessionLogs.get(sessionId);
+    const address = log && addressOf(log, entry);
+    const out = rewriteAuthError(
+      address ? withPlatformMeta(line, { address }) : line,
+    );
     for (const channel of deps.engagedChannelsFor(sessionId)) {
       if (!channel.isOpen()) continue;
       if (cursorFor(channel, sessionId) >= seq) continue;
@@ -555,11 +633,7 @@ export function createSessionTranscript(
       let lastSeq = current;
       for (const entry of pending) {
         if (!channel.isOpen()) break;
-        channel.send(
-          withPlatformMeta(rewriteAuthError(entry.line), {
-            replayFor: opts?.replayFor,
-          }),
-        );
+        channel.send(stamped(log, entry, opts?.replayFor));
         lastSeq = entry.seq;
       }
       if (lastSeq !== current) setCursor(channel, sessionId, lastSeq);
@@ -587,11 +661,7 @@ export function createSessionTranscript(
         return { ok: true, clip: olderThanLog(sessionId, log) };
       for (const entry of page) {
         if (!channel.isOpen()) break;
-        channel.send(
-          withPlatformMeta(rewriteAuthError(entry.line), {
-            replayFor: opts?.replayFor,
-          }),
-        );
+        channel.send(stamped(log, entry, opts?.replayFor));
       }
       if (older.length > page.length) {
         return {
@@ -644,6 +714,52 @@ export function createSessionTranscript(
           }),
         );
       }
+    },
+
+    catchUpSince(channel, sessionId, since, opts) {
+      const log = sessionLogs.get(sessionId);
+      if (!log || log.fileEpoch === null || log.fileEpoch !== since.epoch)
+        return { kind: "epoch" };
+      touch(sessionId, log);
+      const first = log.entries.find((entry) => entry.filePos !== undefined);
+      if (first === undefined || first.filePos! > since.position)
+        return { kind: "before", firstPosition: first?.filePos ?? null };
+      let from = log.entries.findIndex(
+        (entry) =>
+          entry.filePos !== undefined && entry.filePos > since.position,
+      );
+      if (from === -1) {
+        let last = log.entries.length - 1;
+        while (last >= 0 && log.entries[last]!.filePos === undefined) last--;
+        from = last + 1;
+      }
+      replayEntries(channel, sessionId, log, from, opts?.replayFor);
+      return { kind: "replayed", address: lastAddressOf(log) ?? since };
+    },
+
+    catchUpAll(channel, sessionId, opts) {
+      const log = sessionLogs.get(sessionId);
+      if (!log) return null;
+      touch(sessionId, log);
+      replayEntries(channel, sessionId, log, 0, opts?.replayFor);
+      return lastAddressOf(log);
+    },
+
+    replayFileLines(channel, epoch, lines, opts) {
+      for (const { position, line } of lines) {
+        if (!channel.isOpen()) break;
+        channel.send(
+          withPlatformMeta(rewriteAuthError(line), {
+            replayFor: opts?.replayFor,
+            address: { epoch, position },
+          }),
+        );
+      }
+    },
+
+    lastAddress(sessionId) {
+      const log = sessionLogs.get(sessionId);
+      return log ? lastAddressOf(log) : null;
     },
 
     advanceToTail(channel, sessionId) {

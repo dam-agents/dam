@@ -92,6 +92,11 @@ export interface ReplayLogs {
     position: number,
     limits: ReplayReadLimits,
   ): Promise<ReplayRead | null>;
+  readAfter(
+    sessionId: string,
+    position: number,
+    limits: ReplayReadLimits & { until?: number },
+  ): Promise<ReplayRead | null>;
 }
 
 interface FileState {
@@ -325,6 +330,72 @@ export function createReplayLogStore(opts: {
     }
   }
 
+  async function readForwards(
+    sessionId: string,
+    after: number,
+    limits: ReplayReadLimits & { until?: number },
+  ): Promise<ReplayRead | null> {
+    const path = pathOf(sessionId);
+    if (!path) return null;
+    await states.get(sessionId)?.queue;
+    let handle: FileHandle;
+    try {
+      handle = await open(path, "r");
+    } catch {
+      return null;
+    }
+    try {
+      const header = await readHeader(handle);
+      if (!header) return null;
+      const size = (await handle.stat()).size;
+      const end = Math.min(limits.until ?? size, size);
+      const skipFirst = after >= header.end;
+      let cursor = Math.max(after, header.end);
+      let bytesRead = header.bytes;
+      let carry = Buffer.alloc(0);
+      let carryAt = cursor;
+      let skipping = skipFirst;
+      const lines: ReplayLine[] = [];
+      let lineBytes = 0;
+      const full = () =>
+        lines.length >= limits.maxLines ||
+        (lines.length > 0 && lineBytes >= limits.maxBytes);
+      while (cursor < end && !full()) {
+        const length = Math.min(READ_CHUNK_BYTES, end - cursor);
+        const chunk = Buffer.alloc(length);
+        const { bytesRead: got } = await handle.read(chunk, 0, length, cursor);
+        if (got === 0) break;
+        bytesRead += got;
+        const buf = Buffer.concat([carry, chunk.subarray(0, got)]);
+        let start = 0;
+        for (let i = 0; i < buf.length && !full(); i++) {
+          if (buf[i] !== 0x0a) continue;
+          if (skipping) skipping = false;
+          else {
+            lines.push({
+              position: carryAt + start,
+              line: buf.subarray(start, i).toString("utf8"),
+            });
+            lineBytes += i + 1 - start;
+          }
+          start = i + 1;
+        }
+        carry = Buffer.from(buf.subarray(start));
+        carryAt += start;
+        cursor += got;
+      }
+      return {
+        epoch: header.epoch,
+        lines,
+        firstPosition: lines[0]?.position ?? end,
+        atStart: !skipFirst,
+        bytesRead,
+      };
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  }
+
   async function close(sessionId: string): Promise<void> {
     const state = states.get(sessionId);
     if (!state) return;
@@ -462,6 +533,10 @@ export function createReplayLogStore(opts: {
 
     readBefore(sessionId, position, limits) {
       return readBackwards(sessionId, position, limits);
+    },
+
+    readAfter(sessionId, position, limits) {
+      return readForwards(sessionId, position, limits);
     },
 
     readAll(sessionId) {
