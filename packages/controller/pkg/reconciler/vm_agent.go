@@ -274,10 +274,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		machine = vmrunner.MachineSpec{Running: false}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the Agent this pass works from was read when it was queued, and the delete queue removes the machine under this same lock. An ensure that names an image creates a machine the runner does not hold, so one sent for an Agent deleted since would bring back the machine the delete just removed, with nothing to delete it before the orphan sweep. Read under the lock, either the delete comes after this ensure and removes what it made, or it came before and nothing is sent.
+	// UNIT_BOUNDARY_DESCRIPTION: a reclaim also stops the machine under this lock, so a start this pass decided before one landed asks for the machine stopped instead: started here, it could be refused and reclaim another agent for room nobody asked for.
 	if live, err := r.backend.Get(ctx, name); k8serrors.IsNotFound(err) || err == nil && live.GetUID() != agent.UID {
 		return vmrunner.MachineStatus{}, false, "", errAgentDeleted
 	} else if err != nil {
 		return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the agent before ensuring its machine: %w", err)
+	} else if running && r.reclaimedSince(agent, live) {
+		running, machine.Running = false, false
 	}
 	st, err := runner.Ensure(ctx, name, machine)
 	r.stallRunnerHandoffOnEnsure(ctx, owner, err)

@@ -1617,7 +1617,8 @@ func (r *AgentReconciler) ownerGatewayProbe() *http.Client {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an agent moves to its owner gateway from its own pass and from nowhere else, so no pass of a sibling or of the rollout sweep can race the agent's own: the workqueue serializes one agent's passes, and a move made inside its own pass cannot record a desired-up another pass is about to write. The move renders the owner gateway first, under the same lock: this pass's own copy of the render runs before the pass knows it, so a move that trusted it would take the agent onto a listener whose files were never written, or onto an owner this same pass refused. It happens only after that render succeeded and kept the owner on, and only once that pod serves the agent's current listener, probed at the pod's own address because its Service still selects the agent's own gateway pod, and only while the owner gateway asks for a replica: nothing moves onto a pod on its way out. The move rewrites only the Service's selector and target ports, keeps its ClusterIP and so changes no machine spec, and is marked on the Service, so every later reconcile renders the moved form. Readiness after the move is probed through the Service. An asleep agent not being moved stays on a gateway of its own until its own pass moves it, while the owner gateway pod runs for a sibling.
-func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner, name string, running bool) bool {
+func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner string, agent *apiv1.Agent, running bool) bool {
+	name := agent.Name
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
@@ -1659,6 +1660,14 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner, name 
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the move records the agent up when this pass has it running, the wake its reconcile would record, and otherwise carries over whether its own gateway was up, since its reconcile records only a wake: a moved agent with no record would read as asleep, and a turn running past the idle timeout would lose its machine. The own gateway is read here, under the same lock, so the count it carries is the one its Service would have had.
 	awake := running
+	// UNIT_BOUNDARY_DESCRIPTION: a reclaim since the pass read the agent took its own gateway down, so the count carried over is that one.
+	if awake {
+		reclaimed, err := r.reclaimedSinceRead(ctx, agent)
+		if err != nil {
+			return false
+		}
+		awake = !reclaimed
+	}
 	if !awake {
 		if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
 			return false

@@ -543,6 +543,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			// UNIT_BOUNDARY_DESCRIPTION: only a wake is recorded here. The record is the replica count an own gateway would carry, and applyStatefulSet never scales that count down for a lapsed idle timeout: the idle checker, which also asks agent-runtime whether a turn is running, records the agent down, and a park, a reclaim and a hard stop record it down through scaleAgentPairToZero. Writing false here would stop a working machine on its activity stamp alone. A wake also scales the owner gateway up, since the pod it serves the agent from may be asleep.
 			if running && !hardStop {
 				woke, err := r.wakeOwnerGateway(ctx, owner, agent)
+				if stderrors.Is(err, errAgentDeleted) {
+					return err
+				}
 				if err != nil {
 					return r.setError(ctx, name, fmt.Sprintf("recording whether the agent should run: %v", err))
 				}
@@ -560,6 +563,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			lock.Lock()
 			unlock = lock.Unlock
 			reclaimed, err := r.reclaimedSinceRead(ctx, agent)
+			if stderrors.Is(err, errAgentDeleted) {
+				unlock()
+				return err
+			}
 			if err != nil {
 				unlock()
 				return r.setError(ctx, name, fmt.Sprintf("re-reading the agent for a reclaim: %v", err))
@@ -612,6 +619,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since that pod's start is most of a warm wake; the readiness publish waits for the runner either way.
 	if served && running && !hardStop && runnerAccepted {
 		woke, err := r.wakeOwnerGateway(ctx, owner, agent)
+		if stderrors.Is(err, errAgentDeleted) {
+			return nil
+		}
 		if err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("recording whether the agent should run: %v", err))
 		}
@@ -765,7 +775,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 
 	// UNIT_BOUNDARY_DESCRIPTION: only this agent's own pass moves it onto its owner gateway. The workqueue serializes one agent's passes, so the move cannot race this one, which is what a move from a sibling's pass or from the rollout sweep did: it could record a desired-up the agent's own pass was about to overwrite, or move an agent this pass is parking and record it up. The move renders the owner gateway itself, under its lock, since the render this pass already made runs before the pass knows whether it parks, and a failed one only logs. The slot its Service records is what the move maps, and an agent without one has not been rendered yet, so its next pass comes back to it. The own gateway's objects stay until the next pass reads the Service as moved, so its leaf outlives this pass by one while cert-manager issues the owner gateway's.
 	if !served && ownerGatewayOn && !hardStop && !parked {
-		if r.moveOntoOwnerGateway(ctx, owner, name, running) {
+		if r.moveOntoOwnerGateway(ctx, owner, agent, running) {
 			served = true
 			timer.mark("ownerGatewayMove")
 		} else if running && r.requeue != nil {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -83,4 +84,90 @@ func TestAReclaimDuringAPassKeepsTheAgentAsleep(t *testing.T) {
 			assert.False(t, node.spec("my-agent").Running, "the next pass started the machine the reclaim stopped")
 		})
 	}
+}
+
+// TEST_SCENARIO: the pass read an Agent that never sleeps, and its Environment gave it a finite timeout before a reclaim put it to sleep. The timeout the pass weighs the reclaim against is the live one, or the read's "never" would record the agent up again.
+func TestAReclaimDuringAPassWeighsTheLiveTimeout(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	stale := getAgent(t, r, "my-agent")
+	stale.Spec.HibernationTimeout = &metav1.Duration{}
+	_, err := r.hibernateReclaimed(ctx, []reclaimCandidate{{name: "my-agent", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+	require.NoError(t, err)
+
+	require.NoError(t, r.Reconcile(ctx, stale))
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	assert.False(t, node.spec("my-agent").Running)
+}
+
+// TEST_SCENARIO: activity newer than the reclaim wakes the agent, so a pass that read it before both still records it up.
+func TestAWakeAfterAReclaimRecordsTheAgentUp(t *testing.T) {
+	ctx := context.Background()
+	r, node, _ := servedVMReconciler(t)
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	stale := getAgent(t, r, "my-agent")
+	_, err := r.hibernateReclaimed(ctx, []reclaimCandidate{{name: "my-agent", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+	require.NoError(t, err)
+	patchAgentAnn(t, r, "my-agent", map[string]any{annLastActivity: time.Now().Add(time.Second).UTC().Format(time.RFC3339)})
+
+	require.NoError(t, r.Reconcile(ctx, stale))
+	up, err := r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	assert.True(t, up)
+	assert.True(t, node.spec("my-agent").Running)
+}
+
+// TEST_SCENARIO: a parked start asks the runner before it records anything, so a reclaim that landed since the pass read the agent is found at the runner call: the pass asks for the machine stopped rather than start one that could be refused and reclaim another agent for it.
+func TestAReclaimBeforeTheRunnerCallAsksForTheMachineStopped(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	stale := getAgent(t, r, "my-agent")
+	stale.Status.Conditions = []metav1.Condition{{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: apiv1.ReasonAwaitingMemory}}
+	_, err := r.hibernateReclaimed(ctx, []reclaimCandidate{{name: "my-agent", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+	require.NoError(t, err)
+
+	before := len(node.ensures())
+	require.NoError(t, r.Reconcile(ctx, stale))
+	for _, spec := range node.ensures()[before:] {
+		assert.False(t, spec.Running, "the pass asked the runner to start the machine the reclaim stopped")
+	}
+}
+
+// TEST_SCENARIO: a reclaim can land after the pass asked the runner and before it moves the agent onto its owner gateway. The move carries over the agent's own gateway, which the reclaim took down, rather than record up the pass's stale decision.
+func TestAMoveAfterAReclaimRecordsTheAgentDown(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	stale := getAgent(t, r, "my-agent")
+	_, err := r.hibernateReclaimed(ctx, []reclaimCandidate{{name: "my-agent", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+	require.NoError(t, err)
+	serveOwnerGateway(t, r)
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	_, moved, err := r.servedDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	require.False(t, moved, "the asleep agent's own pass did not move it onto a gateway at zero")
+	// TEST_SCENARIO: an awake sibling keeps the owner gateway up.
+	peerVMAgent(t, r, "sibling", "2Gi", "20Gi", true)
+	_, err = r.client.CoreV1().Services("test-agents").Create(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: GatewayName("sibling"), Namespace: "test-agents", Labels: map[string]string{LabelRole: RoleGateway, LabelAgent: "sibling"}},
+		Spec:       corev1.ServiceSpec{ClusterIP: "10.43.0.99"},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.scaleOwnerGateway(ctx, testOwner, 1))
+
+	require.True(t, r.moveOntoOwnerGateway(ctx, testOwner, stale, true), "the agent moved onto its owner gateway")
+	up, ok, err := r.servedDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.False(t, up)
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	assert.False(t, node.spec("my-agent").Running)
 }

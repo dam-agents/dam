@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -132,15 +134,23 @@ func reclaimEligible(peer *apiv1.Agent, idleTimeout time.Duration, now time.Time
 	return last, true
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the agent to sleep after the pass read it as `read` and nothing has woken it since, read live. A reclaim stamps the agent and records it down under the owner's lock, so a pass that checks this under that lock before recording the agent up never writes over one.
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the agent to sleep after the pass read it as `read` and nothing has woken it since, read live. A reclaim stamps the agent and records it down under the owner's lock, so a pass that checks this under that lock before recording the agent up never writes over one. An Agent deleted or replaced since the read answers errAgentDeleted.
 func (r *AgentReconciler) reclaimedSinceRead(ctx context.Context, read *apiv1.Agent) (bool, error) {
 	live, err := r.backend.Get(ctx, read.Name)
+	if k8serrors.IsNotFound(err) || err == nil && live.GetUID() != read.UID {
+		return false, errAgentDeleted
+	}
 	if err != nil {
 		return false, err
 	}
+	return r.reclaimedSince(read, live), nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the timeout is the live one, since an Agent moved from never sleeping to a finite timeout since the read is reclaimable, and the read's zero would keep it running.
+func (r *AgentReconciler) reclaimedSince(read *apiv1.Agent, live *unstructured.Unstructured) bool {
 	annotations := live.GetAnnotations()
 	if annotations[annReclaimedAt] == read.Annotations[annReclaimedAt] {
-		return false, nil
+		return false
 	}
-	return !shouldRun(annotations, effectiveIdleTimeout(read.Spec.HibernationTimeout, r.config.AgentBase), r.clockNow().UTC()), nil
+	return !shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC())
 }
