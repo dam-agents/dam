@@ -34,6 +34,7 @@ function fakeStore(): SessionMetadataStore {
     adopt: () => {},
     tombstone: () => {},
     isTombstoned: () => false,
+    settleTerminalSessions: () => ({ moved: [], kept: [], retired: [] }),
     findByRef: () => undefined,
   };
 }

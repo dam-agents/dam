@@ -87,6 +87,7 @@ import {
   readTerminalSessionPins,
   type PlatformSessionOf,
 } from "./infrastructure/terminal-session-pins.js";
+import { settleTerminalSessions } from "./infrastructure/terminal-session-settlement.js";
 import {
   createLeaseRouter,
   type LeaseRouter,
@@ -155,6 +156,7 @@ export interface HarnessRuntime extends SessionHarness {
     exportName?: string;
   };
   terminalSessionPins?: string;
+  terminalSessionsUnlinked?: boolean;
   sessionModel: boolean;
   initialize?: Record<string, unknown>;
   harnessState?: HarnessStateDialect;
@@ -330,6 +332,13 @@ export function composeAcp(opts: ComposeAcpOptions): {
     createSessionMetadataStore(opts.stateBackend),
     sessionChanges,
   );
+  settleTerminalSessions({
+    store: sessionMetadata,
+    pinsDirOf: (harness) => opts.harnesses[harness]?.terminalSessionPins,
+    unlinked: (harness) =>
+      opts.harnesses[harness]?.terminalSessionsUnlinked === true,
+    log: opts.log,
+  });
   const backgroundWork = createBackgroundWorkRegistry({
     keepPolicy: opts.keepPolicy,
     log: opts.log,

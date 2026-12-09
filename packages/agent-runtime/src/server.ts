@@ -523,6 +523,9 @@ const {
               homeDir,
             ),
           }),
+          ...(manifest.terminalSessionsUnlinked && {
+            terminalSessionsUnlinked: true,
+          }),
           sessionModel: sessionModelOf(manifest),
           ...(manifest.modelRouter?.sessionModel && {
             sessionModelFrame: {
