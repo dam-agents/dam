@@ -849,6 +849,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             deps.sessionMetadata?.get(sessionId)?.unstored === true,
           onSource: (sessionId, source, positions, older, epoch) =>
             transcript.fillSource(sessionId, source, positions, older, epoch),
+          onWaiting: (sessionId, waiting) =>
+            waitingBeforeRebuild.set(sessionId, waiting),
           ...(deps.log && { log: deps.log }),
         })
       : deps.historyProvider,
@@ -1599,6 +1601,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }
   }
 
+  const waitingBeforeRebuild = new Map<string, WaitingPrompt[]>();
   const detachedChannel: ClientChannel = {
     send: () => {},
     close: () => {},
@@ -1618,7 +1621,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
    * written twice.
    */
   function restoreQueue(sessionId: string): void {
+    const kept = waitingBeforeRebuild.get(sessionId);
+    waitingBeforeRebuild.delete(sessionId);
     if (!queueStore.claimRestore(sessionId)) return;
+    if (kept !== undefined) {
+      requeue(sessionId, kept, true);
+      return;
+    }
     const whole = deps.replayLogs?.hasFile(sessionId)
       ? deps.replayLogs.readAll(sessionId).catch(() => null)
       : Promise.resolve(null);
@@ -1630,7 +1639,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     });
   }
 
-  function requeue(sessionId: string, found: WaitingPrompt[]): void {
+  function requeue(
+    sessionId: string,
+    found: WaitingPrompt[],
+    recordAgain = false,
+  ): void {
     const known = new Set(
       queueStore.entries(sessionId).map((entry) => entry.promptId),
     );
@@ -1643,6 +1656,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       `restored ${String(waiting.length)} queued prompt(s) for ${sessionId} from its log`,
     );
     for (const record of waiting) {
+      if (recordAgain)
+        recordQueue(sessionId, record.promptId, "queued", {
+          prompt: record.prompt,
+          editable: record.editable,
+          steerable: record.steerable,
+          unattended: record.unattended,
+          ...(record.sender !== undefined && { sender: record.sender }),
+        });
       const source = {
         jsonrpc: "2.0",
         id: null,

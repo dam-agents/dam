@@ -7,6 +7,11 @@ import type {
   ReplayRead,
 } from "../../infrastructure/replay-log-store.js";
 import { framesNotIn } from "../../domain/replay-dedupe.js";
+import {
+  waitingFromLog,
+  type WaitingPrompt,
+} from "../../domain/queue-records.js";
+import { endsMidTurn } from "../../domain/turn-lines.js";
 import { FILE_CURSOR, type FillSource } from "./session-transcript.js";
 
 function windowOf(read: ReplayRead): HistoryWindow {
@@ -37,7 +42,11 @@ function windowOf(read: ReplayRead): HistoryWindow {
  * already hold is not served twice. That reader answers at once when its
  * history is no newer than the file, so a file in sync costs a stat, and a
  * reader that fails or is slow leaves the file served as it is. Each repair
- * is logged.
+ * is logged. A file whose last turn has a start and no end was cut off while
+ * that turn ran: with a reader the check above repairs it, and with none the
+ * file is not served and the Session is rebuilt once from the harness under a
+ * new epoch, the prompts it left waiting handed on first so the rebuild does
+ * not lose them. A file that ended between turns is never rebuilt.
  */
 export function withReplayLog(opts: {
   files: ReplayLogs;
@@ -53,9 +62,33 @@ export function withReplayLog(opts: {
     epoch?: string,
   ) => void;
   log?: (msg: string) => void;
+  onWaiting?: (sessionId: string, waiting: WaitingPrompt[]) => void;
 }): HistoryProvider {
   const { files, inner } = opts;
   const fromFile = (sessionId: string) => !opts.unstored(sessionId);
+  const rebuilding = new Set<string>();
+  const cutOff = async (
+    sessionId: string,
+    read: ReplayRead,
+  ): Promise<"serve" | "rebuild"> => {
+    if (!endsMidTurn(read.lines.map((l) => l.line))) return "serve";
+    if (inner?.missingAfter) {
+      opts.log?.(
+        `replay log for ${sessionId} ends in a turn with no end: checking it against the harness history`,
+      );
+      return "serve";
+    }
+    opts.log?.(
+      `replay log for ${sessionId} ends in a turn with no end and no reader can check it: rebuilding it once from the harness`,
+    );
+    const whole = await files.readAll(sessionId).catch(() => null);
+    if (whole)
+      opts.onWaiting?.(
+        sessionId,
+        waitingFromLog(whole.lines.map((l) => l.line)),
+      );
+    return "rebuild";
+  };
   const missingFrom = async (
     sessionId: string,
     read: ReplayRead,
@@ -77,7 +110,8 @@ export function withReplayLog(opts: {
   };
   return {
     async fetch(sessionId) {
-      if (fromFile(sessionId)) {
+      const decided = rebuilding.delete(sessionId);
+      if (fromFile(sessionId) && !decided) {
         const newest = await (
           opts.wholeReads === "all"
             ? files.readAll(sessionId)
@@ -86,7 +120,11 @@ export function withReplayLog(opts: {
                 maxBytes: opts.pageBytes,
               })
         ).catch(() => null);
-        if (newest && newest.lines.length > 0) {
+        if (
+          newest &&
+          newest.lines.length > 0 &&
+          (await cutOff(sessionId, newest)) === "serve"
+        ) {
           const missing = await missingFrom(sessionId, newest);
           opts.onSource(
             sessionId,
@@ -115,7 +153,10 @@ export function withReplayLog(opts: {
       }
       if (ask.before === undefined && fromFile(sessionId)) {
         const tail = await files.readTail(sessionId, limits).catch(() => null);
-        if (tail && tail.lines.length > 0) {
+        const fill =
+          tail && tail.lines.length > 0 ? await cutOff(sessionId, tail) : null;
+        if (fill === "rebuild") rebuilding.add(sessionId);
+        if (tail && fill === "serve") {
           const missing = await missingFrom(sessionId, tail);
           opts.onSource(sessionId, "file", tail.lines, false, tail.epoch);
           const window = windowOf(tail);
