@@ -1,0 +1,15 @@
+# ruff/pytest run from the locked dev group (uv run --frozen), never uvx-latest,
+# as in the Python driver SDK. The uv deps provider syncs the locked dev group
+# and both extras, the onboarder's and the data check's, before any task runs,
+# so the checks can deny the network.
+[deps.uv]
+auto = true
+run = "uv sync --frozen --all-extras --group dev"
+
+[tasks.check]
+description = "Run this package's checks"
+depends = [":check:*"]
+
+[tasks.fix]
+description = "Apply this package's fixes"
+depends = [":fix:*"]

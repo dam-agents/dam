@@ -1,0 +1,90 @@
+"""The data check's settings, from the environment, and its entry point's config check."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+from platform_sentry.data_check import __main__ as entry
+from platform_sentry.data_check.check import PolicyCache
+from platform_sentry.data_check.server import LOGGER_NAME
+from platform_sentry.data_check.settings import Settings
+
+NAMES = [
+    "SENTRY_DATA_CHECK_TOKEN",
+    "SENTRY_DATA_CHECK_TOKEN_FILE",
+    "SENTRY_DATA_CHECK_HOST",
+    "SENTRY_DATA_CHECK_PORT",
+    "SENTRY_DATABASE_URL",
+    "SENTRY_DATABASE_URL_FILE",
+    "SENTRY_OPA_URL",
+    "SENTRY_OPA_TIMEOUT_SECONDS",
+    "SENTRY_POLICY_TTL_SECONDS",
+    "SENTRY_DESTINATIONS_TTL_SECONDS",
+    "SENTRY_INTERNAL_HOSTS",
+    "SENTRY_CLASSIFIER",
+    "SENTRY_AUDIT_URL",
+    "SENTRY_AUDIT_NAMESPACE",
+]
+
+
+def clear(monkeypatch) -> None:
+    for name in NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_the_defaults(monkeypatch):
+    clear(monkeypatch)
+    s = Settings.from_env()
+    assert (s.host, s.port, s.opa_url, s.opa_timeout_seconds) == ("0.0.0.0", 9191, "http://127.0.0.1:8181", 2.0)
+    assert (s.policy_ttl_seconds, s.destinations_ttl_seconds) == (5.0, 5.0)
+    assert s.internal_hosts == ("*.svc.cluster.local", "*.svc")
+    assert (s.classifier, s.audit_url, s.audit_namespace) == ("model", "", "platform-agents")
+    assert s.problems() == [
+        "SENTRY_DATA_CHECK_TOKEN_FILE or SENTRY_DATA_CHECK_TOKEN is not set",
+        "SENTRY_DATABASE_URL_FILE or SENTRY_DATABASE_URL is not set",
+    ]
+
+
+def test_secrets_come_from_files_and_never_show(monkeypatch, tmp_path):
+    clear(monkeypatch)
+    token, database = tmp_path / "token", tmp_path / "database-url"
+    token.write_text("file-check-token-6a2b\n")
+    database.write_text("postgresql://sentry:file-db-password-9e3d@postgres/sentry\n")
+    monkeypatch.setenv("SENTRY_DATA_CHECK_TOKEN_FILE", str(token))
+    monkeypatch.setenv("SENTRY_DATABASE_URL_FILE", str(database))
+    monkeypatch.setenv("SENTRY_CLASSIFIER", "none")
+    s = Settings.from_env()
+    assert s.problems() == [] and s.token.value() == "file-check-token-6a2b"
+    shown = repr(s) + json.dumps(s.summary())
+    assert "file-check-token-6a2b" not in shown and "file-db-password-9e3d" not in shown
+
+
+def test_an_unknown_classifier_is_a_problem(monkeypatch):
+    clear(monkeypatch)
+    monkeypatch.setenv("SENTRY_CLASSIFIER", "regex")
+    assert "SENTRY_CLASSIFIER is one of model, none" in Settings.from_env().problems()
+
+
+def test_the_entry_point_refuses_to_start_without_its_settings(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    monkeypatch.setattr(entry, "_configure_logging", lambda: None)
+    clear(monkeypatch)
+    assert entry.main() == 2
+    line = json.loads(caplog.records[-1].getMessage())
+    assert line["event"] == "config-invalid" and line["problems"]
+
+
+def test_the_policy_is_read_again_only_after_its_ttl():
+    class Store:
+        reads = 0
+
+        def composed(self):
+            Store.reads += 1
+            return Store.reads
+
+    now = [0.0]
+    cache = PolicyCache(Store(), ttl=5, clock=lambda: now[0])
+    assert (cache.get(), cache.get()) == (1, 1)
+    now[0] = 5.0
+    assert cache.get() == 2

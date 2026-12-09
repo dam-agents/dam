@@ -1,0 +1,67 @@
+# Sentry inside the platform: the onboarder, which fills in each Agent's tool
+# rules and splits the security policies through the api-server's internal
+# Sentry API, and the data check, which the egress gate asks about a call's
+# data. Both run on sentry, the platform-free core (s-and-p-team/sentry), and
+# nothing else of Sentry's.
+#
+# Each image installs only its own extra: `onboarder` (the LLM, the rules
+# builder and the Postgres stores) or `data-check` (the classifier, CPU-only
+# torch, and the Postgres stores). The tests and the linters run on both.
+[project]
+name = "platform-sentry"
+version = "0.0.0"
+description = "Sentry's onboarder and data check, on sentry's core"
+requires-python = ">=3.12"
+dependencies = ["sentry[postgres]"]
+
+[project.optional-dependencies]
+onboarder = ["sentry[llm,rules-builder,postgres]"]
+# torch is named here too, so the CPU-only source below applies to it: uv
+# takes a source for a direct dependency only.
+data-check = ["sentry[classifier,postgres]", "torch>=2.2"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/platform_sentry"]
+
+# sentry from its checkout beside this repository's, until it is pushed: then a
+# git source on the public s-and-p-team/sentry, pinned to a commit, takes the
+# place of this path.
+[tool.uv.sources]
+sentry = { path = "../../../sentry/sentry-core", editable = false }
+# torch from the CPU-only index on Linux, as sentry's own pyproject takes it: uv
+# sources are not part of sentry's wheel, so a project depending on its
+# classifier extra names the index itself. No CUDA packages (nvidia-*, triton)
+# reach the lock for Linux; macOS's wheel from PyPI is CPU already.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers"]
+markers = [
+  "llm: calls a real LLM endpoint; skips unless LLM_BASE_URL, LLM_MODEL and LLM_API_KEY are set",
+  "opa: runs a real OPA server from the `opa` binary on PATH; skips when there is none",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+# The test vocabulary's entity list is CSV in a string, its header one line.
+"tests/onboarder/vocabulary.py" = ["E501"]

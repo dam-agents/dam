@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Run Sentry's onboarder and data check pytest suites, the data check's against a real OPA"
+#MISE sources=["{src,tests}/**/*.py", "pyproject.toml", "uv.lock"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+# The data check's tests run the compiled data rules in OPA itself, from the
+# `opa` tool the root config pins; the live LLM tests (-m llm) skip unless
+# LLM_BASE_URL, LLM_MODEL and LLM_API_KEY are set.
+set -euo pipefail
+uv run --frozen --all-extras --group dev pytest -q "$@"

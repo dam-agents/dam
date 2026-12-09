@@ -1,0 +1,208 @@
+"""The company step: the company security policy an Operator writes, kept current as rules.
+
+The policy is read from the internal Sentry API and split once per version into role rules and
+data rules (Sentry's policy split, ``sentry.policy_split``). The role rules, who may do what, go to
+the platform as its company rules (``PUT /internal/sentry/company-rules``), which the platform's
+own policy decides every call from; they are written again whenever the platform does not hold
+them. The data rules, which data may go where, never go to the platform: they go to Sentry's rule
+store, with the sentences the split could not write, and its OPA serves them (``data_rules``); the
+data check decides each call the gate asks it about from them. They are written again whenever the
+store does not hold them.
+
+The split is matched against the realm's roles, read through sentry's identity-provider protocol
+(``sentry.idp.RealmRoles``), and against Sentry's rule catalogue and rule vocabulary (its schema and
+entity list), which sentry ships and reads in-process (``ShippedCatalogue``): no other service is
+asked.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+# The split is sentry's. Read from sentry.policy_split itself, so a patch on sentry's module reaches
+# this code.
+import sentry.policy_split as company_policy
+from sentry.idp import RealmRoles
+from sentry.llm import LLMSettings
+
+from . import data_rules
+from .clients import ApiError, SentryApi
+from .log import log
+from .onboarding import scopes_of
+from .state import StateStore
+
+# The code that splits the company policy, sentry's ``sentry.policy_split``: a change to it splits the
+# policy again.
+RENDER_COMPANY = "".join(p.read_text() for p in sorted(Path(company_policy.__file__).parent.glob("*.py")))
+
+
+def company_operations(connections: list[dict]) -> tuple[dict[str, str], dict[str, list[dict]]]:
+    """The operations the company policy is split against, from the Connections the agents with
+    Sentry on hold, as the platform lists them: ``<connection name>.<tool>`` (``.<operation>`` for a tool the platform
+    decides per operation) with its description; and, for each name, the {host, tool, operation} it
+    is on each host a Connection of that name reaches. A Connection whose tools the platform has not read yet
+    adds none."""
+    ops: dict[str, str] = {}
+    where: dict[str, list[dict]] = {}
+    for conn in sorted(connections, key=lambda c: (c.get("name") or "", c.get("host") or "", c["connection"])):
+        if conn.get("tools") is None or not conn.get("name"):
+            continue
+        for scope, meta in sorted(scopes_of(conn).items()):
+            name = f"{conn['name']}.{scope}"
+            ops.setdefault(name, meta["description"])
+            tool, _, operation = scope.partition(".")
+            target = {"host": conn.get("host"), "tool": tool, "operation": operation or None}
+            if target not in where.setdefault(name, []):
+                where[name].append(target)
+    return ops, where
+
+
+def company_rules_of(found: company_policy.Split, names: dict[str, str], where: dict[str, list[dict]]) -> list[dict]:
+    """The split's access-control rules (its role rules) as the platform's company rules: each sentence, its
+    kind (grant or restrict), the operations it covers ({host, tool, operation} on each Connection's
+    own host, operation None for the whole tool), the agents it covers by id, and its roles. Data
+    rules never go to the platform: they go to the data check."""
+    out = []
+    for rule in found.role_rules:
+        out.append(
+            {
+                "text": rule.text,
+                "kind": rule.kind,
+                "operations": rule_operations(rule, where),
+                "agents": sorted(names[a] for a in rule.agents if a in names),
+                "roles": sorted(rule.roles),
+            }
+        )
+    return out
+
+
+def rule_operations(rule: company_policy.RoleRule, where: dict[str, list[dict]]) -> list[dict]:
+    """The {host, tool, operation} a role rule covers, on each Connection's own host; none listed:
+    every operation."""
+    return [target for name in sorted(rule.operations) for target in where.get(name, [])]
+
+
+def comparable_operations(rule: dict) -> list:
+    return sorted((o["host"], o["tool"], o["operation"] or "") for o in rule["operations"])
+
+
+def _comparable(rules: list[dict]) -> list:
+    """Company rules in an order-free form, to tell whether the platform holds what Sentry would write (a
+    rule the platform holds with no kind, written before rules had one, is not)."""
+    return [
+        [
+            r["text"],
+            r.get("kind"),
+            comparable_operations(r),
+            sorted(a["id"] if isinstance(a, dict) else a for a in r["agents"]),
+            sorted(r["roles"]),
+        ]
+        for r in rules
+    ]
+
+
+def write_company_rules(api: SentryApi, policy: dict, rules: list[dict]) -> bool:
+    """Write the version's company rules to the platform unless it holds them already. Returns
+    whether the platform holds them afterwards; a stale version (the operator saved again) is left to the next loop.
+    Before any policy is saved (version 0) the platform has no version to hold rules for, and none to write."""
+    if policy["version"] == 0 and not rules:
+        return True
+    if policy.get("rulesVersion") == policy["version"] and _comparable(policy.get("rules") or []) == _comparable(rules):
+        return True
+    try:
+        answer = api.put_company_rules(policy["version"], rules)
+    except ApiError as err:
+        if err.status == 409:
+            log("company-rules-stale", version=policy["version"])
+            return False
+        raise
+    log(
+        "company-rules-written",
+        version=policy["version"],
+        rules=answer.get("written"),
+        reason="split" if policy.get("rulesVersion") != policy["version"] else "missing or changed in the platform",
+    )
+    return True
+
+
+class ShippedCatalogue:
+    """Sentry's rule catalogue and rule vocabulary, as the split reads them: the ones sentry ships
+    (``company_policy.shipped_catalogue``, ``company_policy.shipped_vocabulary``), read in-process."""
+
+    def __repr__(self) -> str:
+        return "ShippedCatalogue()"
+
+    def fetch(self) -> dict:
+        return company_policy.shipped_catalogue()
+
+    def vocabulary(self) -> company_policy.DgVocabulary:
+        return company_policy.shipped_vocabulary()
+
+
+def company_step(
+    store: StateStore,
+    roles: RealmRoles,
+    catalogue: ShippedCatalogue,
+    state: dict,
+    connections: list[dict],
+    enforcing: dict,
+    api: SentryApi,
+    data: data_rules.DataRules,
+    retry_seconds: float = 60.0,
+    llm: LLMSettings | None = None,
+) -> dict:
+    """Keep the company rules current. A new policy version is split once (one LLM pass). Its
+    access-control rules are written to the platform, which decides every call from them, and its
+    data rules to the rule store, which the data check decides each call's data from; each is
+    written again, with no LLM, whenever its holder does not hold it. While a version is being
+    split, or when it could not be (the split failed), and when the store refuses a write, the
+    platform and the store keep the earlier version's rules. The operations are those of the
+    Connections the agents with Sentry on hold (``connections``, as the API lists them); a change
+    to them splits the policy again. ``llm`` is the LLM's settings; none given, the ``LLM_*``
+    environment's."""
+    policy = api.company_policy()
+    names = {a["name"]: i for i, a in enforcing.items()}
+    ops, where = company_operations(connections)
+    material = hashlib.sha256(
+        json.dumps([policy["text"], sorted(names), sorted(ops.items()), RENDER_COMPANY]).encode()
+    ).hexdigest()[:16]
+    if state.get("material") != material or data_rules.old_split(state.get("split") or {}):
+        log("company-policy-splitting", version=policy["version"], chars=len(policy["text"]))
+        agents = {a["name"]: a["description"] for a in enforcing.values()}
+        realm_roles = roles.role_names()
+        try:
+            catalogue_rules = catalogue.fetch()
+            found = company_policy.split(
+                policy["text"],
+                ops,
+                agents,
+                realm_roles,
+                catalogue_rules,
+                catalogue.vocabulary(),
+                policy_version=str(policy["version"]),
+                settings=llm,
+            )
+        except Exception as err:  # noqa: BLE001 - a failed split: the earlier rules hold
+            log("company-policy-failed", version=policy["version"], error=type(err).__name__, detail=str(err)[:300])
+            return state
+        found = company_policy.checked(found, ops, agents, realm_roles)
+        state = {"material": material, "version": policy["version"], "split": found.model_dump()}
+        store.save_company(state)
+        log(
+            "company-policy-split",
+            version=policy["version"],
+            role_rules=len(found.role_rules),
+            data_rules=len(found.data_rules),
+            unmatched=found.unmatched,
+            unclear=[u.model_dump() for u in found.unclear],
+        )
+    if state.get("version") != policy["version"]:
+        state = {**state, "version": policy["version"]}  # the same text saved again: the split holds
+        store.save_company({k: v for k, v in state.items() if k != "data_failed"})
+    found = company_policy.Split.model_validate(state["split"])
+    write_company_rules(api, policy, company_rules_of(found, names, where))
+    body = data_rules.write_body(found, state["version"], data_rules.ids_by_name(enforcing))
+    data_rules.write_rules(data.store, data.opa, body, state, retry_seconds=retry_seconds)
+    return state
