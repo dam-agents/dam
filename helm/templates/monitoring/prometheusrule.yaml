@@ -185,6 +185,20 @@ spec:
             summary: The nodes are nearly out of room for VM runners.
             description: >-
               The users' runners reserve {{ "{{ $value | humanizePercentage }}" }} of the {{ "{{ $labels.platform_vm_pool_resource }}" }} the nodes that can run a runner hold.
+    # The release's own containers, whose memory grows with the owners. RSS
+    # and not the working set, which ClickHouse fills with page cache up to
+    # the limit. The series are cAdvisor's and kube-state-metrics'.
+    - name: platform-memory
+      rules:
+        - alert: ContainerMemoryNearLimit
+          expr: max by (cluster, namespace, pod, container) (container_memory_rss{namespace="{{ .Release.Namespace }}", container!=""}) / on (cluster, namespace, pod, container) max by (cluster, namespace, pod, container) (kube_pod_container_resource_limits{namespace="{{ .Release.Namespace }}", resource="memory"} > 0) > {{ $t.memory | default 0.8 }}
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: A container's memory is near its limit.
+            description: >-
+              The container {{ "{{ $labels.container }}" }} of {{ "{{ $labels.pod }}" }} holds {{ "{{ $value | humanizePercentage }}" }} of its memory limit; at the limit the kernel kills it. Raise its resources in the install's values: the controller, the api-server and the waypoint grow with the number of owners.
     {{- if .Values.clickstack.enabled }}
     {{- $volume := printf `namespace="%s", persistentvolumeclaim=~".*%s-clickhouse.*"` .Release.Namespace (include "platform.clickstack.fullname" .) }}
     {{- $available := printf "kubelet_volume_stats_available_bytes{%s}" $volume }}

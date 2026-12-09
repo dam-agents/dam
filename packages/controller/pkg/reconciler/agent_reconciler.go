@@ -365,6 +365,15 @@ func (r *AgentReconciler) WithRequeue(lifetime context.Context, fn func(name str
 	return r
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Ready reasons a parked agent carries: its start was refused or waits for the node, its storage or its owner's room, and the parked tick asks again. A reason that is not one of these is a start that got in, so the agent's own activity is what says it runs; and an agent with no Ready condition at all has never started, which is a start to make.
+func parkedReadyReason(reason string) bool {
+	switch reason {
+	case apiv1.ReasonOverBudget, apiv1.ReasonAwaitingAllocation, apiv1.ReasonAwaitingWarmUp, apiv1.ReasonAwaitingMemory, apiv1.ReasonAllocationUnreadable, vmrunner.ReasonStorageFull:
+		return true
+	}
+	return false
+}
+
 func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (err error) {
 	name := agent.Name
 	var secretRefused string
@@ -531,9 +540,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	served = served && ownerGatewayOn
 	applyGateway := func() error {
 		if served {
-			// UNIT_BOUNDARY_DESCRIPTION: only a wake is recorded here. The record is the replica count an own gateway would carry, and applyStatefulSet never scales that count down for a lapsed idle timeout: the idle checker, which also asks agent-runtime whether a turn is running, records the agent down, and a park, a reclaim and a hard stop record it down through scaleAgentPairToZero. Writing false here would stop a working machine on its activity stamp alone.
+			// UNIT_BOUNDARY_DESCRIPTION: only a wake is recorded here. The record is the replica count an own gateway would carry, and applyStatefulSet never scales that count down for a lapsed idle timeout: the idle checker, which also asks agent-runtime whether a turn is running, records the agent down, and a park, a reclaim and a hard stop record it down through scaleAgentPairToZero. Writing false here would stop a working machine on its activity stamp alone. A wake also scales the owner gateway up, since the pod it serves the agent from may be asleep.
 			if running && !hardStop {
-				if err := recordDesiredUp(ctx, r.client, r.config.Namespace, name, true); err != nil {
+				if err := r.wakeOwnerGateway(ctx, owner, name); err != nil {
 					return r.setError(ctx, name, fmt.Sprintf("recording whether the agent should run: %v", err))
 				}
 			}
@@ -569,7 +578,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	// UNIT_BOUNDARY_DESCRIPTION: a waking gateway pod takes longer to start than the machine beside it, mostly for the pod network and the kubelet's relist once a second, so it is scaled up before the runner call. The runner can still refuse a machine for lack of room, so an agent whose last start was refused or is waiting for the node, or one with no status yet, keeps the other order: a parked agent retried every few seconds must not start and stop a gateway pod each time.
 	lastReady := apimeta.FindStatusCondition(agent.Status.Conditions, apiv1.ConditionReady)
 	// UNIT_BOUNDARY_DESCRIPTION: a start the runner refused for the owner's storage is answered the same way until space frees, so this pass keeps the old order rather than start a gateway pod the refusal will scale down again.
-	parkedLast := lastReady != nil && (lastReady.Reason == apiv1.ReasonOverBudget || lastReady.Reason == apiv1.ReasonAwaitingAllocation || lastReady.Reason == apiv1.ReasonAwaitingWarmUp || lastReady.Reason == apiv1.ReasonAwaitingMemory || lastReady.Reason == apiv1.ReasonAllocationUnreadable || lastReady.Reason == vmrunner.ReasonStorageFull)
+	parkedLast := lastReady != nil && parkedReadyReason(lastReady.Reason)
 	runnerAccepted := lastReady != nil && !parkedLast
 	gatewayUp := running && !hardStop && runnerAccepted && !served
 	if gatewayUp {
@@ -580,6 +589,12 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return fmt.Errorf("agent %s: publishing gateway readiness: %w", name, err)
 		}
 		timer.mark("gatewayReadiness")
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since that pod's start is most of a warm wake; the readiness publish waits for the runner either way.
+	if served && running && !hardStop && runnerAccepted {
+		if err := r.wakeOwnerGateway(ctx, owner, name); err != nil {
+			return r.setError(ctx, name, fmt.Sprintf("recording whether the agent should run: %v", err))
+		}
 	}
 	var machine vmrunner.MachineStatus
 	var runnerReached bool
@@ -727,6 +742,15 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		r.recordParkedRetry(name)
 	}
 
+	// UNIT_BOUNDARY_DESCRIPTION: only this agent's own pass moves it onto its owner gateway. The workqueue serializes one agent's passes, so the move cannot race this one, which is what a move from a sibling's pass or from the rollout sweep did: it could record a desired-up the agent's own pass was about to overwrite, or move an agent this pass is parking and record it up. The move renders the owner gateway itself, under its lock, since the render this pass already made runs before the pass knows whether it parks, and a failed one only logs. The slot its Service records is what the move maps, and an agent without one has not been rendered yet, so its next pass comes back to it. The own gateway's objects stay until the next pass reads the Service as moved, so its leaf outlives this pass by one while cert-manager issues the owner gateway's.
+	if !served && ownerGatewayOn && !hardStop && !parked {
+		if r.moveOntoOwnerGateway(ctx, owner, name, running) {
+			served = true
+			timer.mark("ownerGatewayMove")
+		} else if running && r.requeue != nil {
+			r.requeue(name, ownerListenerRecheck)
+		}
+	}
 	if !gatewayUp || !running || served {
 		if err := applyGateway(); err != nil {
 			return err
@@ -736,6 +760,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	if hardStop {
 		if _, err := hibernateAgentPair(ctx, r.client, r.backend, r.HaltMachine, owner, r.config.Namespace, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("stopping agent: %v", err))
+		}
+		if r.ownerGatewayServes() {
+			r.syncOwnerGatewayReplicas(ctx, owner, name)
 		}
 		err = r.publishReconciled(ctx, agent)
 		timer.mark("hardStop")
@@ -757,6 +784,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	if parked && (awaitingReason != apiv1.ReasonAwaitingAllocation || !shouldRun(agent.Annotations, idleTimeout, time.Now().UTC())) {
 		if err := scaleAgentPairToZero(ctx, r.client, r.HaltMachine, owner, r.config.Namespace, name); err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("scaling down parked agent pair: %v", err))
+		}
+		if r.ownerGatewayServes() {
+			r.syncOwnerGatewayReplicas(ctx, owner, name)
 		}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a refusal for room and a start waiting for the node are published under their own reason on Ready, which is what the budget surfaces and the parked retry read, and the kill goes on AgentPodReady in the same update, so the owner still hears what took their machine down.

@@ -214,6 +214,17 @@ istio:
   # Service. Istio's mesh-controller synthesises the waypoint Deployment
   # + Pod from the Gateway resource declared in apiserver/waypoint.yaml.
   waypointName: apiserver-waypoint
+  waypoint:
+    # Patched onto the istio-proxy container of the Deployment Istio renders,
+    # key by key: CPU is left out, so it keeps Istio's own 100m / 2. Every
+    # replica holds the xDS of every agent's Service and AuthorizationPolicy,
+    # ~0.3 MiB per owner, and has reached 0.72 GiB; Istio's 128Mi / 1Gi
+    # OOM-killed it once. `resources: null` keeps Istio's own.
+    resources:
+      requests:
+        memory: 256Mi
+      limits:
+        memory: 2Gi
   # Where a kubelet probe of a pod in the mesh arrives from. istio-cni rewrites
   # the source of a host probe to one fixed link-local address, so ztunnel can
   # tell a probe from a workload's traffic; an owner gateway's ingress policy
@@ -1004,6 +1015,9 @@ monitoring:
     # The users' runner memory limits against the memory the nodes that can
     # run a runner hold.
     overcommit: 1.5
+    # Share of its memory limit a release container's resident memory may hold
+    # for 15 minutes. Needs the cAdvisor and kube-state-metrics series.
+    memory: 0.8
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
 # operator charts installed out-of-band first (the cluster:install task). See docs/architecture/observability.md.
@@ -1036,14 +1050,18 @@ clickstack:
     # which upstream defines as limit_percentage minus spike_limit_percentage
     # of this limit — 55% with the values in templates/clickstack/collector-config.yaml.
     # At 512Mi that put refusal at 281Mi with the collector idling at 387Mi,
-    # which is how it accumulated 99 SIGKILLs. At 1Gi the soft limit is 563Mi.
+    # which is how it accumulated 99 SIGKILLs. Ingest grows ~0.5 MiB per owner
+    # (p90) plus bursts from large pushes: at 3Gi the soft limit is 1.65Gi.
+    # GOMEMLIMIT is set to half the limit, so Go collects before uncollected
+    # heap counts against the soft limit. Go keeps GOMAXPROCS at 2 or more, so a
+    # CPU limit under 2 throttles it.
     resources:
       requests:
         cpu: 100m
-        memory: 448Mi
-      limits:
-        cpu: "1"
         memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 3Gi
 
   # --- forwarded to the clickstack subchart ---
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
@@ -1100,6 +1118,16 @@ clickstack:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
             tag: "26.8.52.10-alpine@sha256:65277cb775d9ab4b6d0f087b9e4df82719bfbc0b70f7f09da2ea19d4c6e9fb5d"
+          # The operator's 512Mi / 512Mi left Keeper at 71–86% of its limit,
+          # growing slowly with owners and uptime. The operator fills in its
+          # CPU defaults only when this block is empty, so they are repeated.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
     cluster:
       spec:
         containerTemplate:
@@ -1969,14 +1997,16 @@ apiServer:
   # Every session stream, agent status poll and driver request funnels through
   # this one pod, so it is sized as a control plane and not as a chat backend.
   # Half a core let the event loop miss its health probe under load, and the
-  # kubelet restart took every in-flight request with it.
+  # kubelet restart took every in-flight request with it. Memory grows ~0.2 MiB
+  # per owner on every replica, more replicas do not lower it, and 1Gi was
+  # OOM-killed at ~1,160 owners.
   resources:
     requests:
       cpu: "500m"
-      memory: 512Mi
+      memory: 768Mi
     limits:
       cpu: "2"
-      memory: 1Gi
+      memory: 2Gi
 
 # -- Where Agents and user budgets are authoritative.
 #
@@ -2281,13 +2311,17 @@ controller:
   # under `clickstack.enabled`), falling back to the controller's inherited
   # OTEL_* env for BYO collectors; sampling always comes from the relayed
   # OTEL_TRACES_SAMPLER. With no OTLP endpoint present, gateways emit nothing.
+  # Its informer caches grow ~0.7 MiB per owner: 0.88 GiB at ~1,000 owners. Go
+  # keeps GOMAXPROCS at 2 or more, so a CPU limit under 2 throttles it. The
+  # memory request stays at the old limit, so an install that set only a
+  # limit never ends up with a request above it.
   resources:
     requests:
       cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
       memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
 
 # -- Agent templates, keyed by template name. Override values files merge
 # per entry; set an entry to `null` to drop it. Fields named identically to
