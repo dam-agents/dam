@@ -331,8 +331,14 @@ for d in usr opt; do printf '\n[[oci.copy]]\nhost = "../build/%s"\nimage = "/%s"
   # layer's resolve inside the image and those in smolvm's guest rootfs inside
   # the guest; it flags the copies, though both are this build's own tree; and
   # an image with no tools is the point.
-  { ${sudo[@]+"${sudo[@]}"} env "${envs[@]}" "$(command -v mise)" oci build --no-mise --from "$from" -o "$work/layout" 2>&1 1>&3 3>&- |
-    { grep -vE 'oci layer: symlink [^ ]*(/mise-oci-apt-rootfs-[^ ]*/diff|/agent-rootfs)/[^ ]* .* has an absolute target outside|mise oci build: (copying host path |no tools in the toolset)' || true; } >&2; } 3>&1
+  build() {
+    { ${sudo[@]+"${sudo[@]}"} env "${envs[@]}" "$(command -v mise)" oci build --no-mise --from "$from" -o "$work/layout" 2>&1 1>&3 3>&- |
+      { grep -vE 'oci layer: symlink [^ ]*(/mise-oci-apt-rootfs-[^ ]*/diff|/agent-rootfs)/[^ ]* .* has an absolute target outside|mise oci build: (copying host path |no tools in the toolset)' || true; } >&2; } 3>&1
+  }
+  # mirror.gcr.io answers 429 once its per-minute quota is spent, and mise's own
+  # retries of the base pull all end within seconds, inside the same minute
+  # (run 46909985676). One more build after 65 s starts in a new window.
+  build || { echo "mise oci build failed; retrying in 65s" >&2; sleep 65; ${sudo[@]+"${sudo[@]}"} rm -rf "$work/layout"; build; }
 )
 [ ${#sudo[@]} -eq 0 ] || sudo chown -R "$(id -u):$(id -g)" "$work"
 "$repo/.mise/tasks/image/name-layout" "$work/layout" platform-vm-runner:latest

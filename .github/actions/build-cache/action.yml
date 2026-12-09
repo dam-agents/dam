@@ -64,16 +64,21 @@ runs:
         GO_HASH: ${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
         PNPM_HASH: ${{ hashFiles('pnpm-lock.yaml') }}
         PNPM_VERIFIED_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
+        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'packages/keycloak-theme/vite.config.ts', 'mise.lock') }}
         RUST_RELEASE_HASH: ${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
         VM_RUNNER_DEPS_HASH: ${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
       run: |
         set -euo pipefail
+        # The theme build's Maven project comes from keycloakify, which pins
+        # its plugins, and from the theme's vite config: a change to either
+        # is a new Maven entry.
+        keycloakify="$(awk '/^  packages\/keycloak-theme:$/ {t = 1} t && /^      keycloakify:$/ {k = 1} k && /^        version:/ {sub(/\(.*/, "", $2); print $2; exit}' pnpm-lock.yaml)"
+        [ -n "$keycloakify" ] || { echo "::error::pnpm-lock.yaml resolves no keycloakify"; exit 1; }
         {
           echo "go=go-${CACHE_OS}-check-test-${GO_HASH}"
           echo "pnpm=pnpm-store-${CACHE_OS}-${PNPM_HASH}"
           echo "pnpm-verified=pnpm-lockfile-verified-${CACHE_OS}-${PNPM_VERIFIED_HASH}"
-          echo "maven=maven-repo-${CACHE_OS}-${MAVEN_HASH}"
+          echo "maven=maven-repo-${CACHE_OS}-${MAVEN_HASH}-keycloakify-${keycloakify}"
           echo "keycloak-theme=mise-task-artifacts-${CACHE_OS}-keycloak-theme-${CACHE_SHA}"
           echo "vm-runner-deps=vm-runner-deps-${CACHE_OS}-${CACHE_ARCH}-${VM_RUNNER_DEPS_HASH}"
           [ "$FALLBACK" != "true" ] || echo "vm-runner-deps-restore-keys=vm-runner-deps-${CACHE_OS}-${CACHE_ARCH}-"
