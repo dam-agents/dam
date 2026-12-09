@@ -11,6 +11,7 @@ import type {
 import { SessionMode, SessionType } from "api-server-api";
 import {
   NoSessionModelError,
+  PromptRefusedError,
   SessionModelError,
   type TriggerSessionDriver,
 } from "../../acp/index.js";
@@ -228,7 +229,8 @@ export function createTriggerPlugin(deps: {
     } catch (err) {
       if (
         !(err instanceof SessionModelError) &&
-        !(err instanceof NoSessionModelError)
+        !(err instanceof NoSessionModelError) &&
+        !(err instanceof PromptRefusedError)
       )
         throw err;
       deps.log(`[trigger] ${payload.scheduleId} not run: ${err.message}`);
@@ -295,6 +297,7 @@ export function createTriggerPlugin(deps: {
         if (
           err instanceof SessionModelError ||
           err instanceof NoSessionModelError ||
+          err instanceof PromptRefusedError ||
           err instanceof StartTimeoutError ||
           err instanceof SessionGoneError ||
           attempt >= START_ATTEMPTS

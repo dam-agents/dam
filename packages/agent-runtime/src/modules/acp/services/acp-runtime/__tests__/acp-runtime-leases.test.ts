@@ -1491,6 +1491,101 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(promptTextsOf(harness)).toEqual(["due"]);
   });
 
+  /** TEST_SCENARIO: A scheduled fire whose followed default moved to a
+   * process that has not started yet must not report a started run while its
+   * prompt waits for that process: the driver's connection closes when start
+   * returns, and a prompt still waiting then would never reach a harness. */
+  it("delivers a scheduled prompt that waits for a cold process", async () => {
+    let spawnGate: () => void = () => {};
+    const world = createLeaseWorld({
+      providers: ["conn-bedrock", "conn-ibm"],
+      modelRequired: true,
+      beforeSpawn: () =>
+        new Promise<void>((resolve) => {
+          spawnGate = resolve;
+        }),
+      sessionDefaults: {
+        get: () => ({
+          chat: null,
+          channel: null,
+          scheduled: {
+            harness: "claude-code",
+            provider: "conn-bedrock",
+            model: "bedrock/claude-sonnet-4-5",
+          },
+        }),
+        revision: () => 2,
+        set: () => {},
+      },
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "ibm/claude-sonnet-4-5",
+      follows: "scheduled",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    spawnGate();
+    await tick();
+    const plain = world.harness("claude-code");
+    plain.replyTo("initialize", {});
+    plain.replyTo("session/load", {});
+    await tick();
+    let settled = false;
+    void started.finally(() => {
+      settled = true;
+    });
+    await tick();
+    expect(settled).toBe(false);
+
+    spawnGate();
+    await tick();
+    const native = world.harness("claude-code/native-conn-bedrock");
+    native.replyTo("initialize", {});
+    native.replyTo("session/load", {});
+    native.replyToSession("session/set_config_option", "scheduled", {});
+    expect((await started).sessionId).toBe("scheduled");
+    expect(promptTextsOf(native)).toEqual(["due"]);
+  });
+
+  /** TEST_SCENARIO: A caller that gives up on a prompt still waiting for its
+   * process takes the prompt with it, so a fire that failed for want of an
+   * acceptance and is delivered again never runs its task twice. */
+  it("drops a prompt whose caller closed before its process started", async () => {
+    let spawnGate: () => void = () => {};
+    const world = createLeaseWorld({
+      providers: ["conn-bedrock"],
+      modelRequired: true,
+      beforeSpawn: () =>
+        new Promise<void>((resolve) => {
+          spawnGate = resolve;
+        }),
+    });
+    world.metadata.store.set("s", {
+      mode: "chat",
+      harness: "claude-code",
+      model: "bedrock/opus",
+    });
+    const client = world.connect();
+    client.send(frames.prompt(1, "s", "due"));
+    client.disconnect();
+    spawnGate();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(world.harnessCount("claude-code/native-conn-bedrock")).toBe(0);
+  });
+
   /** TEST_SCENARIO: A Session whose native provider is revoked mid-turn keeps
    * its transcript on the process it started on: resolving another model for
    * it must not write to its metadata while the turn runs, so the change lands

@@ -1,6 +1,6 @@
 # Schedules
 
-Last verified: 2026-12-04
+Last verified: 2026-12-09
 
 A **Schedule** is a task attached to an Agent that fires on its own: a recurrence or a single moment, and a task prompt.
 A recurring Schedule may carry a **Precheck**, a shell command that decides each occurrence before any model wakes.
@@ -37,7 +37,7 @@ When a fire is due:
 3. Runtime delivery sends the event once the Agent is `Ready` (step 3).
    The event expires, so an Agent down through several occurrences replays no stale backlog.
 4. agent-runtime opens a Session and submits the task as a prompt.
-   A fire without a Precheck settles once the prompt is submitted.
+   A fire without a Precheck settles once the runtime takes the prompt.
    A fire with a Precheck settles the moment the runtime accepts it, and decides afterwards (steps 4 to 7).
 
 A fire can be **held**: on an Agent whose [starter kit](starter-kits.md) onboarding is still pending, or whose payer is at a [spend limit](spend-limits.md).

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventContext, EventReportInput } from "agent-runtime-api";
 import {
   NoSessionModelError,
+  PromptRefusedError,
   type TriggerSessionDriver,
 } from "../../modules/acp/index.js";
 import {
@@ -451,5 +452,38 @@ describe("trigger plugin one-time tasks", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  /** TEST_SCENARIO: A scheduled fire whose prompt the runtime refuses, as a
+   * full queue does, never took a turn: the fire reports the refusal as its
+   * failure, so the Schedule does not keep the success recorded when the fire
+   * was sent. */
+  it("reports a fire whose prompt the runtime refuses", async () => {
+    const reports: EventReportInput[] = [];
+    const handler = createTriggerPlugin({
+      driver: {
+        cancel: async () => true,
+        async start() {
+          throw new PromptRefusedError("session/prompt failed: queue is full");
+        },
+      },
+      stateStore: {
+        getSessionForSchedule: () => undefined,
+        setSessionForSchedule: vi.fn(),
+        clearSessionForSchedule: vi.fn(),
+      },
+      runPrecheck: allows,
+      log: () => {},
+      reporter: { report: async (input) => void reports.push(input) },
+    }).bindEvent!("trigger", { impl: "trigger" });
+
+    await handler({ scheduleId: "sch-1", task: "do it" }, ctx);
+
+    expect(reports).toEqual([
+      expect.objectContaining({
+        eventId: "evt-1:1",
+        outcome: "failed",
+        detail: expect.stringMatching(/queue is full/),
+      }),
+    ]);
   });
 });
