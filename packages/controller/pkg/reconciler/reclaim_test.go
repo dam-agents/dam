@@ -173,6 +173,43 @@ func TestAnAdmittedRetryOfAReclaimedAgentKeepsItsGatewayWhenKeepAwakeTurnsOff(t 
 	}
 }
 
+// TEST_SCENARIO: a Schedule fire rotates the activity token, so a running agent's projected reclaim stamp disappears, and a declined precheck restores it. A pass that read during the fire read fresh activity and no stamp, and the stamp it finds is older than that activity: no reclaim landed during it, so the pass sends no stop over the up record.
+func TestARestoredOldReclaimStampIsNoReclaimDuringThePass(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	reclaimForTest(t, r)
+
+	editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+		require.NoError(t, unstructured.SetNestedField(live.Object, "0s", "spec", "hibernationTimeout"))
+	})
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	up, err := r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	require.True(t, up, "keeping the agent awake recorded it up")
+	require.True(t, node.spec("my-agent").Running, "keeping the agent awake restarted its machine")
+	editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+		require.NoError(t, unstructured.SetNestedField(live.Object, "300s", "spec", "hibernationTimeout"))
+	})
+
+	stale := getAgent(t, r, "my-agent")
+	stamped, err := time.Parse(time.RFC3339, stale.Annotations[annReclaimedAt])
+	require.NoError(t, err)
+	delete(stale.Annotations, annReclaimedAt)
+	stale.Annotations[annLastActivity] = stamped.Add(2 * time.Second).UTC().Format(time.RFC3339)
+	before := len(node.ensures())
+
+	require.NoError(t, r.Reconcile(ctx, stale))
+	for _, spec := range node.ensures()[before:] {
+		assert.True(t, spec.Running, "the pass stopped the machine over a stamp older than the activity it read")
+	}
+	up, err = r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	assert.True(t, up, "the pass recorded the agent down over a stamp older than the activity it read")
+}
+
 // TEST_SCENARIO: activity newer than the reclaim wakes the agent, so a pass that read it before both still records it up.
 func TestAWakeAfterAReclaimRecordsTheAgentUp(t *testing.T) {
 	ctx := context.Background()

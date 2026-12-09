@@ -164,12 +164,14 @@ func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool 
 	return !parkedTargetWaits(annotations, conds.readyReason, conds.podReadyReason)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up. A stamp this pass did not read is the reclaim that landed during it. A stamp it did read holds nothing once the pass decided to run on that same stamp, which is a decision the record cannot overrule; otherwise the record decides, down because the pass read it before the reclaim took it down and up because something woke the Agent since.
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up. A reclaim only takes an agent idle past a floor, so only a stamp newer than the activity the pass read is one that landed during it. A pass that decided to run on the stamp it read is not overruled by the record; any other pass reads the record, which is down when it read the record before the reclaim took it down and up when something woke the Agent since.
 func (r *AgentReconciler) reclaimHolds(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured, fromRead bool) (bool, error) {
 	if !r.reclaimedAsleep(live) {
 		return false, nil
 	}
-	if live.GetAnnotations()[annReclaimedAt] != read.Annotations[annReclaimedAt] {
+	stamp, stampErr := time.Parse(time.RFC3339, live.GetAnnotations()[annReclaimedAt])
+	last, lastErr := time.Parse(time.RFC3339, read.Annotations[annLastActivity])
+	if stampErr == nil && live.GetAnnotations()[annReclaimedAt] != read.Annotations[annReclaimedAt] && (lastErr != nil || stamp.After(last)) {
 		return true, nil
 	}
 	if fromRead {
