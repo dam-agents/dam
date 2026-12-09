@@ -8,7 +8,6 @@ import {
   platformRunResultResponseSchema,
   platformTurnEndedParamsSchema,
   PROMPT_QUEUE_FULL_CODE,
-  RECONNECT_BACKOFF_MS,
   runEndedSupported,
   SessionMode,
   SessionType,
@@ -27,6 +26,7 @@ import {
   type RunConnection,
 } from "../infrastructure/acp-run-connection.js";
 import { acpUrl } from "../infrastructure/acp-session-client.js";
+import { RECONNECT_BACKOFF_MS } from "../domain/reconnect-backoff.js";
 import type { BootstrapContext, BootstrapError } from "./chat-service.js";
 
 export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
@@ -39,7 +39,10 @@ export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
  * a command; a provider the CLI cannot reach is left to its own advice, since
  * nothing here can tell whether the key is at fault.
  */
-function noModelHint(error: { message?: unknown; data?: unknown }): string {
+export function noModelHint(error: {
+  message?: unknown;
+  data?: unknown;
+}): string {
   const reason = (error.data as { platform?: { reason?: unknown } } | undefined)
     ?.platform?.reason;
   if (reason === NO_MODEL_REASON)

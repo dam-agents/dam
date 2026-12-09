@@ -22,7 +22,7 @@ export interface KeepState extends KeepPolicy {
  * running Detached Processes that keep the agent awake comes from the last
  * scan, and so does the count of open Environment Link processes, which
  * keep it awake whatever the keep decisions say: a link is a person or the
- * owning agent at work, as an open terminal is. Listeners hear when the user changes a Harness Task's keep decision,
+ * owning agent at work. Listeners hear when the user changes a Harness Task's keep decision,
  * so the harness side reads which tasks are kept again.
  */
 export function createKeepState(

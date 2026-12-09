@@ -1,14 +1,7 @@
 import http from "node:http";
-import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
-import { userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import headlessPkg from "@xterm/headless";
-const { Terminal: HeadlessTerminal } = headlessPkg;
-import serializePkg from "@xterm/addon-serialize";
-const { SerializeAddon } = serializePkg;
-import * as nodePty from "@lydell/node-pty";
 import { WebSocketServer, type WebSocket as WsWebSocket } from "ws";
 import { createHTTPHandler } from "@trpc/server/adapters/standalone";
 import { applyWSSHandler } from "@trpc/server/adapters/ws";
@@ -23,15 +16,6 @@ import {
   type AgentRuntimeContext,
   type ApplyStateInput,
 } from "agent-runtime-api";
-import {
-  OP_INPUT,
-  OP_OUTPUT,
-  OP_RESIZE,
-  OP_SESSION,
-  decodeFrame,
-  encodeDataFrame,
-  encodeExit,
-} from "api-server-api";
 import { z } from "zod";
 import { createFileDocumentStoreBackend } from "./core/document-store.js";
 import { startMemReaper, startRuntimeMetrics } from "./core/mem-reaper.js";
@@ -60,19 +44,6 @@ import {
   createModelCallExporter,
   homeConnectionEnv,
 } from "./modules/model-router/index.js";
-import { terminalBusy } from "./modules/terminal-busy.js";
-import { terminalDefaultModel } from "./modules/terminal-default-model.js";
-import { terminalReap } from "./modules/terminal-reap.js";
-import {
-  loginShellOf,
-  shellSessionMeta,
-  startsShell,
-  terminalEnvLease,
-  type TerminalLaunch,
-  terminalProgram,
-  type TerminalRequest,
-} from "./modules/terminal-launch.js";
-import { moveTerminalSlot } from "./modules/terminal-slots.js";
 import { composeBrowser } from "./modules/browser-preview.js";
 import { config } from "./modules/config.js";
 import { composeAcp } from "./modules/acp/compose.js";
@@ -120,11 +91,7 @@ import {
 import { harnessManifestPaths } from "./modules/runtime-channel/manifest-paths.js";
 import { leaseSpawnEnv, mergedSpawnEnv } from "./core/runtime-env.js";
 import { reportHomeVolumeFullOnCrash } from "./core/home-volume-full.js";
-import {
-  canonicalModel,
-  PROVIDER_REMOVED_REASON,
-  type SessionChoice,
-} from "./modules/acp/services/lease-router.js";
+import { type SessionChoice } from "./modules/acp/services/lease-router.js";
 import {
   aliasForTemplateId,
   HARNESS_HOME_PROVIDERS,
@@ -498,39 +465,6 @@ const nativeEnv = (connectionId: string): Record<string, string> => {
   const layer = envStore.state().providers.find((l) => l.id === connectionId);
   return layer ? layerEnvOf(layer) : {};
 };
-/**
- * UNIT_BOUNDARY_DESCRIPTION: a terminal's harness starts with the same model
- * env as its chat process: a native Connection's env and the harness's own
- * model name, else the router's env and catalog name.
- */
-const terminalModelEnv = (lease: {
-  harness: string;
-  model: string | null;
-}): Record<string, string> => {
-  const native = nativeConnectionOf(lease.harness, lease.model);
-  if (native)
-    return {
-      ...nativeEnv(native),
-      ...(lease.model !== null && {
-        PLATFORM_MODEL:
-          parseQualifiedModel(lease.model)?.upstreamId ?? lease.model,
-      }),
-    };
-  return {
-    ...unroutedProviderEnv(lease.harness),
-    ...routerEnvOf(lease.harness),
-    ...nonClaudeModelEnv(
-      harnessManifests[lease.harness]?.modelRouter?.nonClaudeModelEnv,
-      [lease.model],
-    ),
-    ...(lease.model !== null && {
-      PLATFORM_MODEL: renderSessionModel(
-        lease.model,
-        harnessManifests[lease.harness]?.modelRouter,
-      ),
-    }),
-  };
-};
 const renderSessionModel = (
   model: string,
   binding: RuntimeManifest["modelRouter"],
@@ -626,7 +560,6 @@ const {
       ];
     }),
   ),
-  isTerminalSessionActive: isPtySessionActive,
   keepPolicy: processes.keepPolicy,
   onArtifactTouch: artifactTouchReporter.report,
   agentRequests: toolApprovalReporter,
@@ -852,69 +785,13 @@ const trpcHandler = createHTTPHandler({
   maxBodySize: TRPC_MAX_BODY_SIZE,
 });
 
-const PTY_DETACH_GRACE_MS = 30_000;
-const PTY_IDLE_REAP_MS = 5 * 60_000;
-const PTY_BACKGROUND_WORK_RECHECK_MS = 15_000;
-const PTY_ACTIVE_WINDOW_MS = 5_000;
-const PTY_INPUT_ECHO_MS = 500;
-
-function isPtySessionActive(sessionId: string): boolean {
-  const slot = ptySlots.get(sessionId);
-  return !!slot?.pty && Date.now() - slot.lastBusyAt < PTY_ACTIVE_WINDOW_MS;
-}
-
-interface PtySlot {
-  sessionId: string;
-  terminalId: string;
-  pty: nodePty.IPty | null;
-  headless: InstanceType<typeof HeadlessTerminal>;
-  serialize: InstanceType<typeof SerializeAddon>;
-  client: WsWebSocket | null;
-  graceTimer: ReturnType<typeof setTimeout> | null;
-  lastOutputAt: number;
-  lastSeenStampAt: number;
-  lastActivityStampAt: number;
-  lastBusyAt: number;
-  lastInputAt: number;
-  sawInput: boolean;
-  detachedAt: number;
-  dying: boolean;
-}
-
-const ptySlots = new Map<string, PtySlot>();
-const ptyLog = (sid: string, msg: string) =>
-  process.stderr.write(`[pty] [${sid}] ${msg}\n`);
-
-const PTY_LIVENESS_SWEEP_MS = 1_000;
-const ptyLiveness = new Set<string>();
-let ptyLivenessTimer: NodeJS.Timeout | undefined;
-let pullRequestTimer: NodeJS.Timeout | undefined;
-
-function sweepPtyLiveness(): void {
-  let changed = false;
-  for (const sessionId of ptySlots.keys()) {
-    const active = isPtySessionActive(sessionId);
-    if (active === ptyLiveness.has(sessionId)) continue;
-    if (active) ptyLiveness.add(sessionId);
-    else ptyLiveness.delete(sessionId);
-    changed = true;
-  }
-  for (const sessionId of [...ptyLiveness]) {
-    if (ptySlots.has(sessionId)) continue;
-    ptyLiveness.delete(sessionId);
-    changed = true;
-  }
-  if (changed) sessionChanges.notify();
-}
-
 sessionChanges.watch(() => runtimeChannel.sessionDirectory.report());
 changes.onPullRequestsChanged(() => sessionChanges.announce());
 
+let pullRequestTimer: NodeJS.Timeout | undefined;
 sessionChanges.onDemand({
   start: () => {
-    if (ptyLivenessTimer) return;
-    ptyLivenessTimer = setInterval(sweepPtyLiveness, PTY_LIVENESS_SWEEP_MS);
-    ptyLivenessTimer.unref?.();
+    if (pullRequestTimer) return;
     pullRequestTimer = setInterval(
       changes.refreshPullRequests,
       PULL_REQUEST_TTL_MS,
@@ -922,326 +799,10 @@ sessionChanges.onDemand({
     pullRequestTimer.unref?.();
   },
   stop: () => {
-    if (ptyLivenessTimer) clearInterval(ptyLivenessTimer);
     if (pullRequestTimer) clearInterval(pullRequestTimer);
-    ptyLivenessTimer = undefined;
     pullRequestTimer = undefined;
-    ptyLiveness.clear();
   },
 });
-
-const PTY_SEEN_STAMP_DEBOUNCE_MS = 30_000;
-const PTY_ACTIVITY_STAMP_DEBOUNCE_MS = 10_000;
-const PTY_DETACH_SETTLE_MS = 2_000;
-
-function markTerminalSeen(sessionId: string): void {
-  if (sessionMetadata.get(sessionId)) sessionMetadata.recordSeen(sessionId);
-  else sessionMetadata.set(sessionId, { mode: "terminal" });
-}
-
-const grantedModel = (model: string): boolean => {
-  const alias = parseQualifiedModel(model)?.alias;
-  return !alias || grantedAliases().includes(alias);
-};
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: a model whose provider the agent no longer holds
- * refuses the terminal with the provider-removed reason, as a chat prompt
- * would be refused. A shell asks for no harness and no model, so neither can
- * refuse it.
- */
-function terminalLease(
-  sessionId: string,
-  requested: TerminalRequest,
-): TerminalLaunch | string {
-  const meta = sessionMetadata.get(sessionId)?.meta;
-  if (startsShell(meta, requested)) {
-    sessionMetadata.set(sessionId, shellSessionMeta(meta));
-    return { kind: "shell" };
-  }
-  const harness = meta?.harness ?? requested.harness ?? defaultHarness;
-  if (!Object.hasOwn(harnessManifests, harness))
-    return `this agent does not carry the ${harness} harness`;
-  const chosen =
-    meta?.harness !== undefined
-      ? acpRuntime.sessionChoice(sessionId).model
-      : requested.model !== undefined
-        ? canonicalModel(requested.model)
-        : terminalDefaultModel({
-            harness,
-            chatDefault: acpRuntime.defaults()?.chat,
-            granted: grantedModel,
-          });
-  if (chosen && !grantedModel(chosen)) return PROVIDER_REMOVED_REASON;
-  sessionMetadata.set(sessionId, {
-    ...meta,
-    mode: "terminal",
-    harness,
-    ...(chosen !== null && { model: chosen }),
-  });
-  return { kind: "harness", harness, model: chosen };
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: Stamps activity for output produced while nobody is
- * attached, which is what makes a terminal session unread. A terminal admits one
- * viewer at a time, so an absent client is an unambiguous "not watching" — while
- * one is attached the seen stamp above covers it, and stamping both would race.
- * Output within PTY_DETACH_SETTLE_MS of a detach is the shell repainting after
- * the viewer's parting resize, and output from a slot being torn down is the
- * harness dying on SIGHUP, which can take seconds. Neither is activity or busy.
- */
-function markTerminalActivity(sessionId: string): void {
-  if (!sessionMetadata.get(sessionId))
-    sessionMetadata.set(sessionId, { mode: "terminal" });
-  sessionMetadata.recordActivity(sessionId);
-}
-
-function killPtySlot(sessionId: string): void {
-  const slot = ptySlots.get(sessionId);
-  if (!slot) return;
-  if (slot.graceTimer) clearTimeout(slot.graceTimer);
-  slot.dying = true;
-  try {
-    slot.pty?.kill();
-  } catch {}
-  slot.headless.dispose();
-  ptySlots.delete(sessionId);
-  backgroundWork.forget(sessionId);
-  ptyLog(sessionId, "killed");
-}
-
-function anyPtyBusy(): boolean {
-  const kept = new Set(backgroundWork.held().map((h) => h.sessionId));
-  const now = Date.now();
-  return [...ptySlots.values()].some((slot) =>
-    terminalBusy({
-      attached: slot.client !== null,
-      sinceDetachMs: now - slot.detachedAt,
-      quietMs: now - slot.lastOutputAt,
-      detachGraceMs: PTY_DETACH_GRACE_MS,
-      idleReapMs: PTY_IDLE_REAP_MS,
-      keptBackgroundWork: kept.has(slot.sessionId),
-    }),
-  );
-}
-
-function reapPtySlotIfIdle(sessionId: string): void {
-  const slot = ptySlots.get(sessionId);
-  if (!slot || slot.client || !slot.pty) return;
-  const reap = terminalReap({
-    quietMs: Date.now() - slot.lastOutputAt,
-    idleReapMs: PTY_IDLE_REAP_MS,
-    holdsBackgroundWork: backgroundWork.hasWork(sessionId),
-    recheckMs: PTY_BACKGROUND_WORK_RECHECK_MS,
-  });
-  if (reap.kind === "kill") {
-    killPtySlot(sessionId);
-    return;
-  }
-  slot.graceTimer = setTimeout(
-    () => reapPtySlotIfIdle(slot.sessionId),
-    reap.ms,
-  );
-}
-
-function attachPty(
-  sessionId: string,
-  ws: WsWebSocket,
-  opts: { reset: boolean; lease: TerminalRequest },
-): void {
-  if (opts.reset) killPtySlot(sessionId);
-  let initialized = false;
-  ws.binaryType = "nodebuffer";
-  const attached = () =>
-    [...ptySlots.values()].find((slot) => slot.client === ws);
-
-  const detach = () => {
-    const slot = attached();
-    if (!slot) return;
-    slot.client = null;
-    slot.detachedAt = Date.now();
-    markTerminalSeen(slot.sessionId);
-    void sessionsService.adoptHarnessTitle(slot.sessionId);
-    if (!slot.pty) return;
-    if (slot.graceTimer) clearTimeout(slot.graceTimer);
-    slot.graceTimer = setTimeout(
-      () => reapPtySlotIfIdle(slot.sessionId),
-      PTY_DETACH_GRACE_MS,
-    );
-  };
-  ws.on("error", detach);
-  ws.on("close", detach);
-
-  ws.on("message", (raw: Buffer) => {
-    let frame;
-    try {
-      frame = decodeFrame(raw);
-    } catch {
-      return;
-    }
-
-    if (!initialized) {
-      if (frame.op !== OP_RESIZE) {
-        ws.close(1002, "first frame must be RESIZE");
-        return;
-      }
-      initialized = true;
-      const { cols, rows } = frame;
-
-      const existing = ptySlots.get(sessionId);
-      if (existing) {
-        if (existing.graceTimer) clearTimeout(existing.graceTimer);
-        if (
-          existing.client &&
-          existing.client !== ws &&
-          existing.client.readyState === 1
-        ) {
-          existing.client.close(1000, "replaced by new connection");
-        }
-        existing.client = ws;
-        existing.detachedAt = 0;
-        markTerminalSeen(sessionId);
-        existing.lastInputAt = Date.now();
-        existing.headless.resize(cols, rows);
-        existing.pty?.resize(cols, rows);
-        const serialized = existing.serialize.serialize();
-        if (serialized.length > 0)
-          ws.send(encodeDataFrame(OP_OUTPUT, serialized));
-        return;
-      }
-
-      const lease = terminalLease(sessionId, opts.lease);
-      if (typeof lease === "string") {
-        ws.close(1008, lease);
-        return;
-      }
-      const headless = new HeadlessTerminal({
-        cols,
-        rows,
-        scrollback: 1000,
-        allowProposedApi: true,
-      });
-      const serialize = new SerializeAddon();
-      headless.loadAddon(serialize);
-      const terminalId = randomUUID();
-      browser.start();
-      const envLease = terminalEnvLease(lease, defaultHarness);
-      const program = terminalProgram(lease, () =>
-        loginShellOf(() => userInfo().shell, process.env),
-      );
-      const pty = nodePty.spawn(program.file, program.args, {
-        name: "xterm-256color",
-        cols,
-        rows,
-        cwd: workDir,
-        env: {
-          ...(Object.fromEntries(
-            Object.entries(
-              leaseSpawnEnv(envStore, {
-                harness: envLease.harness,
-                provider: null,
-                model: null,
-              }),
-            ).filter(
-              ([k, v]) =>
-                v !== undefined &&
-                !k.startsWith("npm_config_") &&
-                !k.startsWith("npm_lifecycle_"),
-            ),
-          ) as Record<string, string>),
-          ...terminalModelEnv(envLease),
-          TERM: "xterm-256color",
-          COLORTERM: "truecolor",
-          ...gitTraceEnv(gitTraceDir, sessionEnvVars),
-          HARNESS_SESSION_ID: sessionId,
-          PLATFORM_TERMINAL_ID: terminalId,
-        },
-      });
-      const slot: PtySlot = {
-        sessionId,
-        terminalId,
-        pty,
-        headless,
-        serialize,
-        client: ws,
-        graceTimer: null,
-        lastOutputAt: Date.now(),
-        lastActivityStampAt: 0,
-        lastSeenStampAt: Date.now(),
-        lastBusyAt: 0,
-        lastInputAt: 0,
-        sawInput: false,
-        detachedAt: 0,
-        dying: false,
-      };
-      ptySlots.set(sessionId, slot);
-      ptyLog(sessionId, `spawned PTY (${cols}x${rows})`);
-      markTerminalSeen(sessionId);
-
-      pty.onData((data) => {
-        const now = Date.now();
-        slot.lastOutputAt = now;
-        const settling =
-          slot.dying ||
-          (slot.detachedAt > 0 && now - slot.detachedAt < PTY_DETACH_SETTLE_MS);
-        if (
-          !settling &&
-          slot.sawInput &&
-          now - slot.lastInputAt > PTY_INPUT_ECHO_MS
-        )
-          slot.lastBusyAt = now;
-        if (
-          slot.client &&
-          now - slot.lastSeenStampAt > PTY_SEEN_STAMP_DEBOUNCE_MS
-        ) {
-          slot.lastSeenStampAt = now;
-          markTerminalSeen(slot.sessionId);
-        }
-        if (
-          !slot.client &&
-          !settling &&
-          now - slot.lastActivityStampAt > PTY_ACTIVITY_STAMP_DEBOUNCE_MS
-        ) {
-          slot.lastActivityStampAt = now;
-          markTerminalActivity(slot.sessionId);
-        }
-        slot.headless.write(data);
-        if (slot.client?.readyState === 1)
-          slot.client.send(encodeDataFrame(OP_OUTPUT, data));
-      });
-      pty.onExit(({ exitCode }) => {
-        ptyLog(slot.sessionId, `exited ${exitCode}`);
-        void sessionsService.adoptHarnessTitle(slot.sessionId);
-        if (slot.graceTimer) clearTimeout(slot.graceTimer);
-        if (slot.client?.readyState === 1) {
-          slot.client.send(encodeExit(exitCode));
-          slot.client.close(1000, "pty exited");
-        }
-        slot.pty = null;
-        slot.headless.dispose();
-        ptySlots.delete(slot.sessionId);
-        backgroundWork.forget(slot.sessionId);
-      });
-      return;
-    }
-
-    const slot = attached();
-    if (!slot) return;
-    if (frame.op === OP_INPUT) {
-      const now = Date.now();
-      slot.lastInputAt = now;
-      slot.sawInput = true;
-      const text = new TextDecoder().decode(frame.data);
-      if (/[\r\n]/.test(text)) slot.lastBusyAt = now;
-      slot.pty?.write(text);
-    } else if (frame.op === OP_RESIZE) {
-      slot.lastInputAt = Date.now();
-      slot.headless.resize(frame.cols, frame.rows);
-      slot.pty?.resize(frame.cols, frame.rows);
-    }
-  });
-}
 
 function isLoopback(address: string | undefined): boolean {
   return (
@@ -1309,7 +870,6 @@ const server = http.createServer((req, res) => {
     const status = {
       idle:
         acp.idle &&
-        !anyPtyBusy() &&
         !kbPublish.isBusy() &&
         !invocationScripts.isBusy() &&
         !fileUpload.isBusy(),
@@ -1330,25 +890,6 @@ const server = http.createServer((req, res) => {
     void fileUpload.handleFileUpload(req, res);
     return;
   }
-
-  if (
-    jsonPost(
-      req,
-      res,
-      /^\/api\/terminals\/([^/]+)\/session$/,
-      z.object({ sessionId: z.uuid() }),
-      async (terminalId, { sessionId }) => {
-        const slot = moveTerminalSlot(ptySlots, terminalId, sessionId);
-        if (slot) {
-          ptyLog(sessionId, "harness moved its PTY here");
-          markTerminalSeen(sessionId);
-          if (slot.client?.readyState === 1)
-            slot.client.send(encodeDataFrame(OP_SESSION, sessionId));
-        }
-      },
-    )
-  )
-    return;
 
   if (
     jsonPost(
@@ -1399,7 +940,6 @@ const server = http.createServer((req, res) => {
 });
 
 const acpWss = new WebSocketServer({ noServer: true });
-const termWss = new WebSocketServer({ noServer: true });
 const trpcWss = new WebSocketServer({ noServer: true });
 const browserWss = new WebSocketServer({ noServer: true });
 
@@ -1420,32 +960,11 @@ acpWss.on("connection", (ws, req: http.IncomingMessage) => {
 server.on("upgrade", (req, socket, head) => {
   if (environmentForward?.handleUpgrade(req, socket, head)) return;
   const url = new URL(req.url!, `http://${req.headers.host}`);
-  if (
-    environmentOf !== "" &&
-    (url.pathname === "/api/acp" || url.pathname === "/api/terminal")
-  ) {
+  if (environmentOf !== "" && url.pathname === "/api/acp") {
     socket.destroy();
   } else if (url.pathname === "/api/acp") {
     acpWss.handleUpgrade(req, socket, head, (ws) =>
       acpWss.emit("connection", ws, req),
-    );
-  } else if (url.pathname === "/api/terminal") {
-    const sessionId = url.searchParams.get("sessionId") ?? "default";
-    const reset = url.searchParams.get("reset") === "1";
-    const leaseParam = (name: string): string | undefined =>
-      url.searchParams.get(name) || undefined;
-    const lease = {
-      ...(leaseParam("harness") !== undefined && {
-        harness: leaseParam("harness"),
-      }),
-      ...(leaseParam("provider") !== undefined && {
-        provider: leaseParam("provider"),
-      }),
-      ...(leaseParam("model") !== undefined && { model: leaseParam("model") }),
-      ...(url.searchParams.get("shell") === "1" && { shell: true }),
-    };
-    termWss.handleUpgrade(req, socket, head, (ws) =>
-      attachPty(sessionId, ws, { reset, lease }),
     );
   } else if (url.pathname === "/api/browser/display") {
     browser.start();
@@ -1541,7 +1060,6 @@ function gracefulShutdown(signal: string): void {
   shuttingDown = true;
   process.stderr.write(`[shutdown] ${signal} received, closing\n`);
   server.close();
-  for (const sid of [...ptySlots.keys()]) killPtySlot(sid);
   browser.close();
   activeTurns.markStopped();
   acpRuntime.shutdown();

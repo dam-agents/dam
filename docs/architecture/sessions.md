@@ -1,10 +1,10 @@
 # Sessions
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
-A Session is a chat, a terminal or a shell, and the UI, the CLI and the channels all reach it through the same relays.
+The UI, the CLI and the channels all reach a Session through the same relays.
 
 ## How it works
 
@@ -115,14 +115,11 @@ Background work the Session reports holds the close back ([agent-processes](agen
 So does an **Autonomous Turn**: a turn the harness runs on its own after answering the prompt, which the harness reports.
 A permission request the agent sends with nobody watching is reported to the api-server at once, so the owner can answer it from Home or Slack ([home-feed](home-feed.md)).
 
-## Terminal and shell Sessions
+## Sessions from the removed terminal
 
-A terminal Session runs the harness's terminal entrypoint in a terminal device, for one viewer at a time.
-A **shell** Session runs the agent user's login shell instead, with the env a terminal on the default harness gets.
-Only the agent's owner may open a terminal or a shell.
-There is no shared log: reattaching while the terminal lives replays its scrollback, and the harness's own store is the only durable record.
-A detached terminal is reaped once its harness has gone quiet and no reported background work runs, so a running build survives switching away.
-A viewer whose connection drops reconnects by itself.
+No Session runs in a terminal device: the platform offers no terminal and no shell into the machine.
+A Session an earlier web terminal left behind lists as a chat.
+Loading it replays what its harness kept, where the harness's ACP adapter can load its own sessions; a shell Session has nothing to replay.
 
 ## Guarantees
 

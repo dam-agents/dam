@@ -52,7 +52,7 @@ The runtime sorts what runs into four kinds, one row per process tree, with its 
 - A **Startup Item** is a command the machine starts at every boot ([below](#startup-items)).
 
 A machine runs one chat harness per [Harness Lease](sessions.md), and the runtime reads each the same way.
-The platform's own processes are never listed: agent-runtime, the harnesses it runs and terminals.
+The platform's own processes are never listed: agent-runtime and the harnesses it runs.
 
 A row shows the tail of the regular file its process writes its output to, when there is one.
 The runtime reads only a file its scan recorded, never a path a caller names.

@@ -4,26 +4,36 @@ import type { AuthRejectionOptions } from "../../shared/auth-message.js";
 import { describePreflightError } from "../../shared/preflight.js";
 import type { ErrorDescription } from "../../shared/trpc/print.js";
 import type { ChatError, ChatService } from "../services/chat-service.js";
-import type { TerminalStrategy } from "../services/sessions-service.js";
-import type { ReconnectNotice } from "../infrastructure/terminal-bridge.js";
+import type { ChatStrategy } from "../services/sessions-service.js";
+import { choicesOrInvalid } from "./run.js";
+import { dim, resumeLine } from "../domain/chat-lines.js";
 import {
+  EXIT_AGENT_NOT_REACHABLE,
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
-  EXIT_SIGINT,
 } from "../../shared/exit-codes.js";
 
-export function buildChatCommand(deps: {
-  chatService: ChatService;
-  pause: () => Promise<boolean>;
-}): Command {
+export function buildChatCommand(deps: { chatService: ChatService }): Command {
   return new Command("chat")
-    .description("Connect your terminal to an agent's interactive TUI")
+    .description("Chat with an agent from your terminal")
     .argument("<agent>", "agent name or ID")
     .option("--server <url>", "override the configured server URL")
-    .option("-c, --continue", "continue the most recent terminal session")
+    .option("-c, --continue", "continue your most recent chat")
     .option("-r, --resume <session-id>", "resume a specific session by ID")
-    .option("--reset", "kill existing PTY and start a fresh terminal")
-    .option("--no-pause", "connect without waiting on the leave hint")
+    .option(
+      "--harness <name>",
+      "harness a new chat runs on, one the agent carries (default: the agent's default)",
+    )
+    .option(
+      "--model <model>",
+      "model a new chat runs on, as <provider>/<model id> (default: the agent's default; see `dam agent models`)",
+    )
+    .option(
+      "--setting <id=value>",
+      "a per-session setting of the harness for a new chat, e.g. effort=high (repeatable)",
+      (v: string, acc: string[]) => [...acc, v],
+      [] as string[],
+    )
     .action(
       async (
         agentRef: string,
@@ -31,27 +41,33 @@ export function buildChatCommand(deps: {
           server?: string;
           continue?: boolean;
           resume?: string;
-          reset?: boolean;
-          pause: boolean;
+          harness?: string;
+          model?: string;
+          setting: string[];
         },
       ) => {
-        const strategy: TerminalStrategy = opts.resume
+        const strategy: ChatStrategy = opts.resume
           ? { kind: "resume", sessionId: opts.resume }
           : opts.continue
             ? { kind: "continue" }
             : { kind: "new" };
+        const choices = choicesOrInvalid(opts);
+        if (!choices.ok) {
+          process.stderr.write(`error: ${choices.error}\n`);
+          process.exit(EXIT_INVALID_INPUT);
+        }
+        if (choices.value !== undefined && strategy.kind !== "new") {
+          process.stderr.write(
+            "error: --harness, --model and --setting choose for a new chat; a continued or resumed chat keeps its own\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
 
         const result = await deps.chatService.run({
           agentRef,
           serverFlag: opts.server,
           strategy,
-          reset: opts.reset,
-          onAttach: async (sessionId) => {
-            process.stderr.write(`${attachNotice(agentRef, sessionId)}\n`);
-            if (opts.pause && !(await deps.pause())) process.exit(EXIT_SIGINT);
-          },
-          title: (sessionId) => attachTitle(agentRef, sessionId),
-          reconnectNotice,
+          ...(choices.value && { choices: choices.value }),
         });
 
         if (!result.ok) {
@@ -62,42 +78,20 @@ export function buildChatCommand(deps: {
           process.exit(exitCode);
         }
 
-        const bridge = result.value;
-        const resume = resumeCommand(agentRef, bridge.sessionId);
-        const status =
-          bridge.kind === "exited"
-            ? `\x1b[33mSession ended\x1b[0m \x1b[2mProcess exited with code ${bridge.code}\x1b[0m`
-            : `\x1b[33mDisconnected\x1b[0m \x1b[2m${bridge.reason}\x1b[0m`;
-        process.stderr.write(
-          `\x1b[2J\x1b[H${status}\n\nResume this session with: ${resume}\n\x1b[2m${LEAVE_HINT}\x1b[0m\n`,
-        );
-        process.exit(bridge.kind === "exited" ? bridge.code : 1);
+        const end = result.value;
+        if (end.disconnected !== null)
+          process.stderr.write(
+            `\x1b[33mDisconnected\x1b[0m ${dim(end.disconnected)}\n`,
+          );
+        if (end.turnRunning)
+          process.stderr.write(
+            `${dim("The running turn goes on in the agent.")}\n`,
+          );
+        if (end.sessionId !== null)
+          process.stderr.write(`${resumeLine(agentRef, end.sessionId)}\n`);
+        process.exit(end.disconnected === null ? 0 : EXIT_RUNTIME_FAILURE);
       },
     );
-}
-
-function resumeCommand(agentRef: string, sessionId: string): string {
-  return `\x1b[32mdam chat ${agentRef} --resume ${sessionId}\x1b[0m`;
-}
-
-const LEAVE_HINT =
-  "To leave, close this terminal — Ctrl+C goes to the agent and stops its work.";
-
-export function attachNotice(agentRef: string, sessionId: string): string {
-  return `\x1b[2m${LEAVE_HINT} Come back with:\x1b[0m ${resumeCommand(agentRef, sessionId)}`;
-}
-
-export function reconnectNotice({
-  reason,
-  attempt,
-  delayMs,
-}: ReconnectNotice): string {
-  const seconds = Math.max(1, Math.round(delayMs / 1000));
-  return `\x1b[33mReconnecting\x1b[0m \x1b[2m${reason}\x1b[0m\n\nAttempt ${attempt} in ${seconds} s, to the same session. Press Ctrl+C to stop.`;
-}
-
-export function attachTitle(agentRef: string, sessionId: string): string {
-  return `${agentRef} · close the terminal to leave, Ctrl+C goes to the agent · back: dam chat ${agentRef} --resume ${sessionId}`;
 }
 
 export function describeChatError(
@@ -121,33 +115,28 @@ export function describeChatError(
       };
     case "not-a-tty":
       return {
-        stderr: "error: dam chat requires an interactive terminal (TTY)\n",
+        stderr:
+          "error: dam chat requires an interactive terminal (TTY); use dam run for scripts\n",
         exitCode: EXIT_INVALID_INPUT,
+      };
+    case "agent-unreachable":
+      return {
+        stderr:
+          e.why === null
+            ? "error: could not connect to the agent\n"
+            : `error: the agent could not start: ${e.why}\n`,
+        exitCode: EXIT_AGENT_NOT_REACHABLE,
       };
     case "session-failed":
       return {
         stderr: `error: session error: ${e.reason}\n`,
         exitCode: EXIT_RUNTIME_FAILURE,
       };
-    case "no-terminal-session":
+    case "no-chat-session":
       return {
         stderr:
-          "error: no terminal session to continue; start one with: dam chat <agent>\n",
+          "error: no chat to continue; start one with: dam chat <agent>\n",
         exitCode: EXIT_INVALID_INPUT,
       };
-    case "multiple-terminal-sessions":
-      return {
-        stderr:
-          "error: multiple terminal sessions found; specify one with --resume:\n" +
-          e.sessionIds.map((id) => `  ${id}\n`).join(""),
-        exitCode: EXIT_INVALID_INPUT,
-      };
-    case "session-not-found":
-      return {
-        stderr: `error: session '${e.sessionId}' not found\n`,
-        exitCode: EXIT_INVALID_INPUT,
-      };
-    case "mode-switch-declined":
-      return { stderr: "", exitCode: EXIT_INVALID_INPUT };
   }
 }

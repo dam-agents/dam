@@ -1,6 +1,6 @@
 # Tool approval
 
-Last verified: 2026-12-02
+Last verified: 2026-12-09
 
 **Tool approval** decides whether a harness runs a tool call without asking a person.
 The platform names three choices: `ask` asks first, `auto` lets a classifier decide, and `bypass` runs every tool unasked.
@@ -55,7 +55,6 @@ The runtime leaves the agent's value out, and the session starts as if there wer
 
 The agent's value sets the session's start mode, which the session does not save as its own pick.
 So the session keeps following the agent's value.
-A terminal session is not covered: its harness shows and switches the mode on its own screen.
 
 With no agent value and no pick, the runtime derives the start mode from the catalog.
 That is Auto mode on Claude Code, or the first mode the session's model allows where it cannot use Auto ([harness configuration](harness-config.md)).

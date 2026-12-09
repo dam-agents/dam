@@ -80,11 +80,14 @@ The CLI follows a few conventions across groups:
 - Destructive commands confirm on a terminal, and refuse without one unless told to go ahead.
 - Where the CLI and the UI must show or compute the same thing, both use one helper in the contract package.
 
-### Terminal attach
+### Chat from the terminal
 
-The CLI can attach the local terminal to a running Agent's harness, using the same terminal protocol as the UI's terminal mode.
-Keystrokes, Ctrl+C included, pass through to the harness, and closing the terminal is how the user leaves.
-Sessions belong to the Agent, so the CLI lists them over the same relay the UI uses and picks the Session itself.
+`dam chat` is a chat Session from the user's own terminal, spoken over the Agent's chat relay as the web chat speaks it.
+It starts nothing on the machine but the Agent's harness, and reaches no shell there.
+A new chat is a regular chat Session, made on its first prompt, so the UI lists it with the other chats and either side can continue it.
+The reply streams in, and each tool call shows as one line.
+A permission request on the Session is asked at the prompt; one answered elsewhere leaves the prompt once its tool call moves on.
+Ctrl+C stops a running turn, and Ctrl+C at an empty prompt or Ctrl+D leaves without stopping anything.
 After a dropped connection it reconnects to the same Session.
 
 ### Headless runs

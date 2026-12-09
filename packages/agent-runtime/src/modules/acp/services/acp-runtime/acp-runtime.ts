@@ -246,7 +246,6 @@ export interface AcpRuntimeDeps {
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
   onReportableTurnEnded?: (report: ReportableTurn) => void;
-  isTerminalSessionActive?: (sessionId: string) => boolean;
   onArtifactTouch: (touch: ArtifactTouch) => void;
   onSubAgentSpawn?: (spawn: SubAgentSpawn) => void;
   onToolActivity?: (activity: ToolActivity) => void;
@@ -707,8 +706,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   });
 
   const sessionIsRunning = (sessionId: string): boolean =>
-    promptScheduler.hasTurnInFlight(sessionId) ||
-    (deps.isTerminalSessionActive?.(sessionId) ?? false);
+    promptScheduler.hasTurnInFlight(sessionId);
 
   const transcript = createSessionTranscript({
     logBytesCap,

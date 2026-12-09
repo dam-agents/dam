@@ -65,7 +65,7 @@ The api-server writes every Agent's definition and stamps the label on the Secre
 
 Roles and permissions decide who may do what ([access](access.md)).
 An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its owner does.
-Its connections, network rules, Channel Bindings, settings, environment variables and terminals stay the owner's alone.
+Its connections, network rules, Channel Bindings, settings and environment variables stay the owner's alone.
 
 The controller mounts on a gateway only Secrets that carry its owner's label and the api-server's management label, and only those the Agent is granted.
 A Secret with no owner label belongs to no owner and is never mounted.

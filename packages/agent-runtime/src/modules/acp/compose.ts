@@ -10,6 +10,7 @@ import {
   platformSubagentSettingsError,
   sessionSettingsError,
   type SessionRepository,
+  type SessionsService,
   type SubAgentHarnessConfig,
   withoutApproval,
 } from "agent-runtime-api";
@@ -77,11 +78,7 @@ import {
   notifyingSessionMetadataStore,
   type SessionChanges,
 } from "./services/session-changes.js";
-import { createInProcessCaller } from "./infrastructure/in-process-request.js";
-import {
-  createSessionsService,
-  type RuntimeSessionsService,
-} from "./services/sessions-service.js";
+import { createSessionsService } from "./services/sessions-service.js";
 import {
   claudeSessionState,
   type HarnessStatePort,
@@ -113,7 +110,6 @@ export interface ComposeAcpOptions {
   envReader: LeaseEnvReader;
   defaultHarness: string;
   harnesses: Readonly<Record<string, HarnessRuntime>>;
-  isTerminalSessionActive: (sessionId: string) => boolean;
   keepPolicy: KeepPolicy;
   onArtifactTouch: (touch: ArtifactTouch) => void;
   onToolActivity?: (activity: ToolActivity) => void;
@@ -318,7 +314,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
   sessionMetadata: SessionMetadataStore;
   backgroundWork: BackgroundWorkRegistry;
   harnessWork: HarnessWork;
-  sessions: RuntimeSessionsService;
+  sessions: SessionsService;
   sessionChanges: SessionChanges;
   activeTurns: ActiveTurnStore;
   undeliveredPrompts: UndeliveredPromptStore;
@@ -561,7 +557,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         ...(harness?.loadTimeoutMs && {
           harnessLoadTimeoutMs: harness.loadTimeoutMs,
         }),
-        isTerminalSessionActive: opts.isTerminalSessionActive,
         onArtifactTouch: opts.onArtifactTouch,
         ...(opts.onToolActivity && { onToolActivity: opts.onToolActivity }),
         ...(opts.onInvocationTurn && {
@@ -610,7 +605,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
     log: (msg) => opts.log?.(msg),
   });
   const sessions = createSessionsService({
-    defaultHarness: opts.defaultHarness,
     subAgentContextOf: (meta) => {
       const harness = meta.harness ?? opts.defaultHarness;
       return {
@@ -618,10 +612,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         inherited: inheritedSubAgentConfig(opts.harnesses[harness], meta),
       };
     },
-    openCaller: () =>
-      createInProcessCaller((channel) =>
-        runtime.attach(channel, { viewer: false }),
-      ),
     sessionMetadata,
     isRunning: (sessionId) => runtime.isSessionRunning(sessionId),
     changes: sessionChanges,
@@ -640,7 +630,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
       onSource: () => {},
     }),
     ...(terminalSessionPins ? { terminalSessionPins } : {}),
-    log: opts.log,
   });
 
   return {

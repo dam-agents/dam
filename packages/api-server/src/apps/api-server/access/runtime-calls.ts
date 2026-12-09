@@ -36,8 +36,8 @@ const PROCEDURE_PATH = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/;
  * runs) need `sessions:manage`, the live model settings `harnessConfig:read`,
  * the list of what runs in the background `backgroundWork:read`, and startup
  * items and a pending restart `lifecycle:manage`. Any other procedure, such as
- * skill writes or publishing, needs `terminal:manage`, since a terminal already
- * controls everything in the Agent. A path with any character a procedure
+ * skill writes or publishing, needs `terminal:manage`, the permission for full
+ * control of the Agent's machine. A path with any character a procedure
  * name cannot have is no procedure at all and is refused, so a
  * percent-escaped comma cannot hide a second procedure when tRPC decodes it.
  */

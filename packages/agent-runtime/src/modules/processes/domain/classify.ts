@@ -110,7 +110,6 @@ export function platformOwnPids(
  * below it. The user-services manager that runs those supervisors is no row
  * at all: its processes are dropped from every tree and its services re-parented
  * to the reaper in its place, so they classify as they would without it.
- * Work under an attached PTY is not listed until it detaches.
  */
 export function classifyProcesses(input: ClassifyInput): ProcessTree[] {
   const scanned = input.snapshot.processes;

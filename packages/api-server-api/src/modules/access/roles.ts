@@ -24,7 +24,7 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * nothing that changes what the Agent holds or who reaches it, which stays
  * with the owner: its name, Connections, network rules and approvals,
  * channels, editors, Environment members, settings, environment variables,
- * terminal, spend limits and published skills. An editor who talks to the
+ * full control of its machine, spend limits and published skills. An editor who talks to the
  * Agent makes it act with what the owner gave it, so naming an editor
  * trusts them with that.
  */

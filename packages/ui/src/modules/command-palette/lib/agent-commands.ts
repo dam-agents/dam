@@ -7,7 +7,6 @@ import {
   Exit,
   Globe,
   Restart,
-  Terminal,
   Tools,
   TrashCan,
 } from "@carbon/icons-react";
@@ -81,15 +80,8 @@ export function agentCommands(
             ),
         ]
       : []),
-    ...(may("terminal:manage")
+    ...(may("sessions:manage")
       ? [
-          of({
-            id: "new-terminal",
-            label: "new terminal session",
-            icon: Terminal,
-            prior: PRIOR.terminal,
-            run: () => act.newTerminal(agent.id),
-          }),
           of({
             id: "copy-cli",
             label: "copy CLI chat command",
