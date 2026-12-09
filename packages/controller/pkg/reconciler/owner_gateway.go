@@ -424,15 +424,6 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		out.revisions = rendered.Revisions
 		return out, nil
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: the answer a repair waits on is taken here, before the render that would act on it, and only from the pod that is serving now: a rollout leaves a second pod that may have mounted before the arrival and would receive the arrival and its repair in one flip, so a repair waits until exactly one pod is left and that pod answers the revision that encodes the arrival. The receipts are this plan's own input; nothing a previous readiness probe saw is consulted, so a probe that could not be made leaves the debt owed.
-	receipts := map[string]string{}
-	if owing := r.ownerGatewayOwesRepair(owner, held, names); len(owing) > 0 {
-		receipts = r.probeOwnerGatewayForRepair(ctx, owner, members, owing)
-	}
-	// UNIT_BOUNDARY_DESCRIPTION: the plan is built from the membership the owner keeps, never from a wider render it may refuse, so a discarded render cannot record a credential as published. Its requeues are made only for the plan that is kept, below: a refused wide render's plan named every member of the owner, and requeuing them reconciled every agent of a refused owner each time it was refused again.
-	planFor := func(names []string) *ownerGatewayRepairPlan {
-		return r.ownerGatewayRepairPlan(owner, memberKeys(held, names), receipts, r.clockNow())
-	}
 	budget := cmp.Or(r.ownerGatewayBudget, ownerGatewayConfigBudget) - ownerGatewayHeadroom
 	// UNIT_BOUNDARY_DESCRIPTION: a refusal is remembered against what decides the wide render's size, so an owner that stays too large renders the membership it serves and nothing else: the wide render costs its whole configuration. A fingerprint that moved (an agent added or removed, a grant, a credential of another length, a promoted host, a moved Service address) renders wide again. The entry also expires, so an input the fingerprint misses, such as repair state a migration pruned, is re-checked at most once per re-check interval instead of never. In memory only, so a restart decides once more.
 	fingerprint := ownerGatewayFingerprint(members, names, budget)
@@ -440,6 +431,21 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	if held, ok := r.ownerGatewayRefused.Load(owner); ok && r.config.VM.Gateway.PerOwner {
 		refusal, _ := held.(ownerGatewayRefusal)
 		stillRefused = refusal.fingerprint == fingerprint && r.clockNow().Sub(refusal.decided) < ownerGatewayRefusalRecheck
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the answer a repair waits on is taken here, before the render that would act on it, and only from the pod that is serving now: a rollout leaves a second pod that may have mounted before the arrival and would receive the arrival and its repair in one flip, so a repair waits until exactly one pod is left and that pod answers the revision that encodes the arrival. The receipts are this plan's own input; nothing a previous readiness probe saw is consulted, so a probe that could not be made leaves the debt owed.
+	// UNIT_BOUNDARY_DESCRIPTION: only the agents the kept render serves are asked: a refused owner renders none of the others, so an agent off its owner gateway has no listener there to answer, and asking for one requeued that agent every recheck for as long as its old debt lasted.
+	kept := names
+	if stillRefused {
+		kept = onIt
+	}
+	receipts := map[string]string{}
+	owing := r.ownerGatewayOwesRepair(owner, held, kept)
+	if len(owing) > 0 {
+		receipts = r.probeOwnerGatewayForRepair(ctx, owner, members, owing)
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the plan is built from the membership the owner keeps, never from a wider render it may refuse, so a discarded render cannot record a credential as published. Its requeues are made only for the plan that is kept, below: a refused wide render's plan named every member of the owner, and requeuing them reconciled every agent of a refused owner each time it was refused again.
+	planFor := func(names []string) *ownerGatewayRepairPlan {
+		return r.ownerGatewayRepairPlan(owner, memberKeys(held, names), receipts, r.clockNow())
 	}
 	var plan *ownerGatewayRepairPlan
 	var current ownerRender
@@ -458,6 +464,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 			if size := secretSize(current.files); size > budget {
 				r.ownerGatewayRefused.Store(owner, ownerGatewayRefusal{fingerprint: fingerprint, decided: r.clockNow()})
 				slog.Warn(ownerGatewayRefusalMessage, "owner", owner, "agents", len(names), "KiB", size>>10)
+				kept = onIt
 				plan = planFor(onIt)
 				if current, err = render(onIt, plan); err != nil {
 					return nil, err
@@ -470,6 +477,12 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	for name, after := range plan.due {
 		if r.requeue != nil {
 			r.requeue(name, max(after, 50*time.Millisecond))
+		}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a debt the probe could not settle is asked again on the recheck, once the kept membership is final: a wide render this pass refused probed agents it then discarded.
+	for _, name := range owing {
+		if receipts[name] == "" && slices.Contains(kept, name) && r.requeue != nil {
+			r.requeue(name, ownerListenerRecheck)
 		}
 	}
 	if len(onIt) == 0 && !r.ownerGatewayOn(owner) {
@@ -498,7 +511,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 				r.ownerGatewayEpochs.Store(agentName, plan.arrivedOf(agentName))
 			}
 			plan.adopt(r.ownerGatewayOffersFor(owner))
-			r.refreshOwnerGatewayCredentials(ctx, owner, files.Annotations[annOwnerCredentialsHash], names, r.clockNow())
+			r.refreshOwnerGatewayCredentials(ctx, owner, files.Annotations[annOwnerCredentialsHash], kept, r.clockNow())
 			return nil
 		},
 		func() error {
@@ -1171,20 +1184,12 @@ func (r *AgentReconciler) ownerGatewayOwesRepair(owner string, held map[string][
 	return owing
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: takes the answer a repair is gated on, and returns it keyed by agent: only an answer obtained here, from the sole owner gateway pod that is not terminating, can settle a repair. While a rollout has two pods the newer one may have mounted before the arrival and would receive the arrival and its repair in one flip, so nothing is returned and every owing member is requeued; a list, address or transport failure is the same, because an unanswered debt must stay owed rather than be settled on evidence this plan did not gather. Each owing member is asked once, on its own proxy port, and no settled sibling is probed.
+// UNIT_BOUNDARY_DESCRIPTION: takes the answer a repair is gated on, and returns it keyed by agent: only an answer obtained here, from the sole owner gateway pod that is not terminating, can settle a repair. While a rollout has two pods the newer one may have mounted before the arrival and would receive the arrival and its repair in one flip, so nothing is returned and the render requeues every owing member it keeps; a list, address or transport failure is the same, because an unanswered debt must stay owed rather than be settled on evidence this plan did not gather. Each owing member is asked once, on its own proxy port, and no settled sibling is probed.
 func (r *AgentReconciler) probeOwnerGatewayForRepair(ctx context.Context, owner string, members map[string]ownerGatewayMember, owing []string) map[string]string {
 	receipts := map[string]string{}
-	hold := func() map[string]string {
-		for _, name := range owing {
-			if r.requeue != nil {
-				r.requeue(name, ownerListenerRecheck)
-			}
-		}
-		return receipts
-	}
 	pods, err := r.client.CoreV1().Pods(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + envoyOwnerLabel + "=" + owner})
 	if err != nil {
-		return hold()
+		return receipts
 	}
 	serving, pods_ := "", 0
 	for _, pod := range pods.Items {
@@ -1192,12 +1197,12 @@ func (r *AgentReconciler) probeOwnerGatewayForRepair(ctx context.Context, owner 
 			continue
 		}
 		if pods_++; pods_ > 1 {
-			return hold()
+			return receipts
 		}
 		serving = pod.Status.PodIP
 	}
 	if serving == "" {
-		return hold()
+		return receipts
 	}
 	for _, name := range owing {
 		m, ok := members[name]
@@ -1206,10 +1211,6 @@ func (r *AgentReconciler) probeOwnerGatewayForRepair(ctx context.Context, owner 
 		}
 		if revision, ok := r.ownerListenerAnswers(ctx, name, serving, ownerGatewayProxyPort(m.slot)); ok {
 			receipts[name] = revision
-			continue
-		}
-		if r.requeue != nil {
-			r.requeue(name, ownerListenerRecheck)
 		}
 	}
 	return receipts

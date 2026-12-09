@@ -2092,6 +2092,86 @@ func TestOwnerGateway_ARefusedWideRenderRequeuesNoAgent(t *testing.T) {
 	assert.NotContains(t, requeued, "zz-agent", "the refused render's plan is discarded with it")
 }
 
+// TEST_SCENARIO: a refused owner renders only the agents still on its owner gateway, so an agent off it is never waited on for that gateway: neither the credential sync's follow-up nor a repair probe requeues it, even when it still carries a debt from before the refusal. aa-agent sorts first, so it was the carrier the follow-up picked, and its debt made every render probe a listener the refused owner never renders, on the 2-second recheck.
+func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	ownerSecondAgent(t, r, "aa-agent", "10.96.42.43", false)
+	for name, host := range map[string]string{"platform-conn-cos": "s3.example.cloud", "platform-conn-two": "two.example.cloud"} {
+		s := signingSecret(name, strings.TrimPrefix(name, "platform-conn-"), host)
+		s.Namespace = ns
+		_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &s, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	grantConnectionToAgent(t, r, "cos")
+	grantConnectionTo(t, r, "aa-agent", "two")
+	now := time.Date(2026, 12, 2, 13, 45, 0, 0, time.UTC)
+	r.clock = func() time.Time { return now }
+	var requeued []string
+	r.requeue = func(name string, after time.Duration) {
+		requeued = append(requeued, fmt.Sprintf("%s after %s", name, after))
+	}
+	render := func() {
+		_, err := r.ensureOwnerGateway(ctx, testOwner)
+		require.NoError(t, err)
+	}
+	probe := r.ownerProbeClient.Transport.(*http.Transport)
+	dial, probed := probe.DialContext, map[string]int{}
+	probe.DisableKeepAlives = true
+	probe.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		probed[addr]++
+		return dial(ctx, network, addr)
+	}
+	aaListener := net.JoinHostPort("10.42.0.9", strconv.Itoa(ownerGatewayProxyPort(1)))
+
+	r.ownerGatewayBudget = 0
+	render()
+	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
+	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
+	set := r.ownerGatewayOffersFor(testOwner)
+	owe := func() {
+		set.mu.Lock()
+		set.agents["aa-agent"] = &ownerGatewayRepair{Arrived: 2, Repaired: 1, Keys: ownerGatewayKeyDigest([]string{"platform-conn-two.aws-credentials"})}
+		set.mu.Unlock()
+	}
+	owe()
+	now = now.Add(time.Minute)
+	requeued = nil
+	clear(probed)
+	render()
+	require.False(t, r.ownerGatewayOn(testOwner))
+	require.Positive(t, probed[aaListener], "the wide render this pass tries serves aa-agent, so its debt is probed")
+	for _, q := range requeued {
+		assert.NotContains(t, q, "aa-agent", "the refusing pass probed aa-agent for the wide render it then discarded, and requeues it for nothing")
+	}
+	assert.Contains(t, requeued, "my-agent after 5s", "the refusal changes the owner's credentials, and the sync's follow-up goes to an agent the gateway still renders")
+
+	owe()
+	requeued = nil
+	clear(probed)
+	for range 5 {
+		now = now.Add(3 * time.Second)
+		render()
+	}
+	for _, q := range requeued {
+		assert.NotContains(t, q, "aa-agent", "the refused owner does not render aa-agent, so nothing on it is awaited")
+	}
+	assert.Zero(t, probed[aaListener], "while the refusal holds, aa-agent's listener is never asked for")
+
+	// TEST_SCENARIO: an agent the refused owner still serves keeps its recheck: with a second pod no receipt is taken, so its debt is asked again.
+	surging := ownerGatewayPod("10.42.0.10")
+	surging.Name = "owner-gw-2"
+	_, err := r.client.CoreV1().Pods(ns).Create(ctx, surging, metav1.CreateOptions{})
+	require.NoError(t, err)
+	set.mu.Lock()
+	set.agents["my-agent"].Arrived = set.agents["my-agent"].Repaired + 1
+	set.mu.Unlock()
+	requeued = nil
+	now = now.Add(3 * time.Second)
+	render()
+	assert.Contains(t, requeued, fmt.Sprintf("my-agent after %s", ownerListenerRecheck))
+}
+
 // TEST_SCENARIO: reconciling an unchanged gateway Service reads it once and writes nothing; when a concurrent write races between read and update, the conflict retry re-reads and recomputes from the newer live Service rather than applying a decision made against the older version.
 func TestOwnerGateway_ReconcileGatewayServiceSingleGetAndConflictRecompute(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
