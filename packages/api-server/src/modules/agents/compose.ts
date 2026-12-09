@@ -1,4 +1,5 @@
 import { getLogger } from "../../core/logger.js";
+import type { OwnerOnly } from "../../core/giving.js";
 import {
   PROVIDER_TEMPLATE_IDS,
   providerTypeForTemplateId,
@@ -127,6 +128,8 @@ export function composeAgentsModule(deps: {
   startPair?: AgentsServiceDeps["startPair"];
   copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
   viewer: Authenticated | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
+  ownerOnly: OwnerOnly;
   actor?: string;
   actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
@@ -148,6 +151,7 @@ export function composeAgentsModule(deps: {
   return {
     agents: createAgentsService({
       repo,
+      ownerOnly: deps.ownerOnly,
       agentEnvRepo,
       agentIdleTimeoutMinutes: deps.agentIdleTimeoutMinutes,
       agentDefaultLimits: deps.agentDefaultLimits,

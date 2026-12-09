@@ -109,20 +109,19 @@ Feature: What an agent gives its sub-agents
       And Ada is told that "builder" does not hold "weather"
       And "tester" does not hold the connection "weather"
 
-  @skip @wip
   Rule: An agent gives its sub-agent a copy of its own network rules for the hosts it names
 
     Example: builder gives tester its rule for the weather host
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed "GET" requests to "api.weather.test" for "builder"
+      And "builder" may make "GET" requests to "api.weather.test"
       And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester read the weather" to "builder"
       Then Ada sees "tester" allowed "GET" requests to "api.weather.test"
 
     Example: tester gets the part Ada denied builder as a deny of its own
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed all requests to "api.weather.test" for "builder"
-      And Ada has denied "DELETE" requests to "api.weather.test" for "builder"
+      And "builder" may make any request to "api.weather.test"
+      And "builder" may not make "DELETE" requests to "api.weather.test"
       And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester use the weather" to "builder"
       Then Ada sees "tester" allowed all requests to "api.weather.test"
@@ -133,61 +132,61 @@ Feature: What an agent gives its sub-agents
       And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester read the weather" to "builder"
       Then the platform refuses "builder"
-      And Ada sees no rule of "tester" for "api.weather.test"
+      And Ada sees that "tester" holds no rule for "api.weather.test"
 
     Example: builder cannot give tester its rule for every host
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed all requests to every host for "builder"
+      And "builder" may make any request to every host
       And "builder" gives its network rules for every host to "tester" on the platform when it answers
       When Ada sends "Open tester up" to "builder"
       Then the platform refuses "builder"
-      And Ada sees no rule of "tester" for every host
+      And Ada sees that "tester" holds no rule for every host
 
     Example: builder cannot word a rule of its own for tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed all requests to "api.weather.test" for "builder"
+      And "builder" may make any request to "api.weather.test"
       And "builder" allows "GET" requests to "api.weather.test" for "tester" on the platform when it answers
       When Ada sends "Let tester read the weather" to "builder"
       Then the platform refuses "builder"
-      And Ada sees no rule of "tester" for "api.weather.test"
+      And Ada sees that "tester" holds no rule for "api.weather.test"
 
     Example: builder cannot allow itself a host
       Given Ada has a running agent called "builder"
       And "builder" allows "GET" requests to "api.weather.test" for "builder" on the platform when it answers
       When Ada sends "Open the weather" to "builder"
       Then the platform refuses "builder"
-      And Ada sees no rule of "builder" for "api.weather.test"
+      And Ada sees that "builder" holds no rule for "api.weather.test"
 
     Example: builder cannot give its network rules to scratch
       Given Ada has an agent called "scratch"
       And Ada has a running agent called "builder"
-      And Ada has allowed "GET" requests to "api.weather.test" for "builder"
+      And "builder" may make "GET" requests to "api.weather.test"
       And "builder" gives its network rules for "api.weather.test" to "scratch" on the platform when it answers
       When Ada sends "Let scratch read the weather" to "builder"
       Then the platform refuses "builder"
-      And Ada sees no rule of "scratch" for "api.weather.test"
+      And Ada sees that "scratch" holds no rule for "api.weather.test"
 
-  @skip @wip
   Rule: An agent takes a host back from its sub-agent, and never lifts a deny there
 
-    Example: tester stays denied what Ada denied it
+    Example: builder cannot lift what Ada denied tester with a copy
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed "GET" requests to "api.weather.test" for "builder"
-      And Ada has denied "GET" requests to "api.weather.test" for "tester"
+      And "builder" may make "GET" requests to "api.weather.test"
+      And "tester" may not make "GET" requests to "api.weather.test"
       And "builder" gives its network rules for "api.weather.test" to "tester" on the platform when it answers
       When Ada sends "Let tester read the weather" to "builder"
-      Then Ada sees "tester" denied "GET" requests to "api.weather.test"
+      Then the platform refuses "builder"
+      And Ada sees "tester" denied "GET" requests to "api.weather.test"
 
     Example: builder takes the weather host back from tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has allowed "GET" requests to "api.weather.test" for "tester"
+      And "tester" may make "GET" requests to "api.weather.test"
       And "builder" takes the network rules for "api.weather.test" from "tester" on the platform when it answers
       When Ada sends "Close the weather for tester" to "builder"
-      Then Ada sees no rule of "tester" for "api.weather.test"
+      Then Ada sees that "tester" holds no rule for "api.weather.test"
 
     Example: builder cannot remove a deny from tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has denied "GET" requests to "api.weather.test" for "tester"
+      And "tester" may not make "GET" requests to "api.weather.test"
       And "builder" takes the network rules for "api.weather.test" from "tester" on the platform when it answers
       When Ada sends "Open the weather for tester" to "builder"
       Then the platform refuses "builder"

@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { ownerOnlyForSignedInOwner } from "./giving.js";
 import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 
@@ -74,6 +75,7 @@ export function stubAgentsService(
       }),
   );
   const agents = createAgentsService({
+    ownerOnly: ownerOnlyForSignedInOwner(),
     owner: defaultOwner,
     actor: defaultOwner,
     repo: unused<AgentsDeps["repo"]>({

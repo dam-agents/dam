@@ -12,6 +12,7 @@ import {
   egressRuleUpdateInputSchema,
   egressChildEgressInputSchema,
   egressSetChildEgressInputSchema,
+  egressGiveInputSchema,
 } from "./schemas.js";
 import type { AgentRef } from "../access/targets.js";
 
@@ -109,6 +110,14 @@ export const egressRulesRouter = t.router({
   }).mutation(({ ctx, input }) => {
     return ctx.egressRules.setChildEgress(input.agentId, input.on);
   }),
+
+  give: onAgent({
+    permission: "egressRules:manage",
+    input: egressGiveInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.egressRules.give(input.agentId, input.host),
+  ),
 
   trustedHosts: onAgents({ permission: "platform:read" }).query(({ ctx }) =>
     ctx.egressRules.trustedHosts(),

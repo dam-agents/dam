@@ -75,6 +75,12 @@ export const egressChildEgressInputSchema = z.object({
   agentId: z.string().min(1),
 });
 
+/* UNIT_BOUNDARY_DESCRIPTION: a copy of a parent's network rules for one host onto its sub-agent: the sub-agent, and the host its parent names. A wildcard host passes the form and is refused with the reason. */
+export const egressGiveInputSchema = z.strictObject({
+  agentId: z.string().min(1),
+  host: egressHostSchema,
+});
+
 export const egressSetChildEgressInputSchema = z.object({
   agentId: z.string().min(1),
   on: z.boolean(),

@@ -1,4 +1,5 @@
 import type { ToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
+import { ownerOnlyForSignedInOwner } from "./giving.js";
 import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-hold.js";
 import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
@@ -350,6 +351,7 @@ export function makeTestApprovalsService(
   },
 ) {
   return createApprovalsService({
+    ownerOnly: ownerOnlyForSignedInOwner(),
     webSearchRuleWriter: { write: async () => {} },
     egressRuleWriter: {
       insert: async (input) => ({

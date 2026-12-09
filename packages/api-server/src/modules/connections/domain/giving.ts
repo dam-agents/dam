@@ -1,4 +1,5 @@
 import type { GrantScope, GrantToolAccess } from "api-server-api";
+import type { Giver } from "../../../core/giving.js";
 
 export interface HostAllow {
   host: string;
@@ -7,22 +8,9 @@ export interface HostAllow {
   pathPattern: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: who gives in one request, and what the service needs to hold a gift to what its giver holds. `by` is the principal that acts: a person, or an Agent with its own key. `parentOf` answers the stored parent of a sub-agent, and null for every other Agent. `reaches` answers, for one Agent, whether its own network rules at this moment let through every request an allow rule would. */
-export interface Giving {
-  by: { kind: "user" | "agent"; id: string };
-  parentOf(agentId: string): Promise<string | null>;
+/* UNIT_BOUNDARY_DESCRIPTION: who gives Connections in one request, and what the service needs to hold the gift to what its giver holds. Beside the giver, `reaches` answers, for one Agent, whether its own network rules at this moment let through every request an allow rule would. */
+export interface Giving extends Giver {
   reaches(agentId: string): Promise<(allow: HostAllow) => boolean>;
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: the Agent whose own grants bound what this request may give one Agent, or null when nothing bounds it. An Agent that acts gives only what it holds itself, whoever the target is. A person's API key gives a sub-agent only what that sub-agent's parent holds. Only a person signed in gives without a bound, which is how the owner gives a sub-agent more than its parent holds. */
-export async function boundOf(
-  giving: Giving,
-  signedIn: boolean,
-  agentId: string,
-): Promise<string | null> {
-  if (giving.by.kind === "agent") return giving.by.id;
-  if (signedIn) return null;
-  return giving.parentOf(agentId);
 }
 
 export interface HeldGrant {

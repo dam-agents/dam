@@ -1025,6 +1025,7 @@ export type {
   EgressRulesService,
   PlatformRuleState,
   ChildEgressState,
+  EgressHostGift,
 } from "./modules/egress-rules/types.js";
 export {
   PLATFORM_ENVIRONMENTS_SOURCE,

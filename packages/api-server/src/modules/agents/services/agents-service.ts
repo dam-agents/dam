@@ -1,4 +1,5 @@
 import { avatarCharacter, isAvatarCharacter } from "api-server-api/avatar/svg";
+import type { OwnerOnly } from "../../../core/giving.js";
 import {
   DEFAULT_TEMPLATE_ID,
   RETIRED_TEMPLATE_HARNESS,
@@ -774,6 +775,8 @@ export interface StorageGatePort {
 
 export function createAgentsService(deps: {
   repo: AgentsRepository;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
+  ownerOnly: OwnerOnly;
   agentEnvRepo: AgentEnvRepository;
   agentIdleTimeoutMinutes: number;
   owner: string | undefined;
@@ -2422,6 +2425,8 @@ export function createAgentsService(deps: {
             );
         }
       }
+      if (input.webSearchControl !== undefined)
+        await deps.ownerOnly(input.id, "Web search control");
       const patch: Record<string, unknown> = {};
       if (input.name !== undefined) patch.name = input.name;
       if (input.description !== undefined)

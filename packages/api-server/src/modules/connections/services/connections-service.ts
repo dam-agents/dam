@@ -160,8 +160,8 @@ import {
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import { stripControlChars } from "../infrastructure/github-identity.js";
 import type { ContributionFanOut } from "./contribution-fanout.js";
+import { boundOf } from "../../../core/giving.js";
 import {
-  boundOf,
   giftRefusal,
   takeBackRefusal,
   type GiftRefusal,

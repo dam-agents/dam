@@ -85,6 +85,13 @@ export interface EgressRulesService {
   restorePlatformRule(agentId: string): Promise<EgressRuleView>;
   childEgress(agentId: string): Promise<ChildEgressState>;
   setChildEgress(agentId: string, on: boolean): Promise<ChildEgressState>;
+  give(agentId: string, host: string): Promise<EgressHostGift>;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a copy of a parent's rules for one host wrote on its sub-agent: the host, and the rules written, none when the sub-agent already held each of them. */
+export interface EgressHostGift {
+  host: string;
+  written: EgressRuleView[];
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the platform's Environments rule: `active` (listed among its rules), `removed` (its owner removed it, and it can be restored), or `unavailable` (the install serves no Environments, or the Agent is an Environment).

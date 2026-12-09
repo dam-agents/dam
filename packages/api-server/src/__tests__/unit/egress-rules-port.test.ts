@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { noHostCopy, signedInOwner } from "../helpers/giving.js";
 import { load as parseYaml } from "js-yaml";
 import { describe, it, expect } from "vitest";
 import { createEgressRulesService } from "../../modules/egress-rules/services/egress-rules-service.js";
@@ -108,6 +109,8 @@ describe("egress-rules-service: reconverge projects the rule table onto spec.l7H
     const { repo } = fakeRepo();
     const l7 = fakeL7Hosts();
     const svc = createEgressRulesService({
+      ...signedInOwner(),
+      copyHost: noHostCopy,
       repo,
       l7Hosts: l7.port,
       trustedHosts: [],
@@ -136,6 +139,8 @@ describe("egress-rules-service: reconverge projects the rule table onto spec.l7H
     const { repo } = fakeRepo();
     const l7 = fakeL7Hosts();
     const svc = createEgressRulesService({
+      ...signedInOwner(),
+      copyHost: noHostCopy,
       repo,
       l7Hosts: l7.port,
       trustedHosts: [],
@@ -161,6 +166,8 @@ describe("egress-rules-service: reconverge projects the rule table onto spec.l7H
     const { repo } = fakeRepo();
     const l7 = fakeL7Hosts();
     const svc = createEgressRulesService({
+      ...signedInOwner(),
+      copyHost: noHostCopy,
       repo,
       l7Hosts: l7.port,
       trustedHosts: [],
@@ -207,6 +214,8 @@ describe("egress-rules-service: reconverge projects the rule table onto spec.l7H
     const { repo } = fakeRepo(seed);
     const l7 = fakeL7Hosts();
     const svc = createEgressRulesService({
+      ...signedInOwner(),
+      copyHost: noHostCopy,
       repo,
       l7Hosts: l7.port,
       trustedHosts: [],
@@ -247,6 +256,8 @@ describe("egress-rules-service: reconverge projects the rule table onto spec.l7H
     const { repo } = fakeRepo(seed);
     const l7 = fakeL7Hosts();
     const svc = createEgressRulesService({
+      ...signedInOwner(),
+      copyHost: noHostCopy,
       repo,
       l7Hosts: l7.port,
       trustedHosts: [],
