@@ -6,6 +6,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
+
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 const (
@@ -13,7 +15,33 @@ const (
 	LeafSecretSelector = labelEnvoyLeaf
 	// UNIT_BOUNDARY_DESCRIPTION: the label every object of an owner's runner carries, its token and its serving certificate included, so this selector finds the runner's Secrets and nothing else.
 	RunnerSecretSelector = "app.kubernetes.io/component=" + vmRunnerComponent
+	// UNIT_BOUNDARY_DESCRIPTION: the Secrets an owner's running machines and gateway read that no other watch holds: an Agent's secretRef, which is honoured only when it carries its owner's label, and the owner gateway's own. The api-server's credentials and the runner's Secrets have watches of their own.
+	OwnedSecretSelector = envoyOwnerLabel + ",!" + envoyManagedByLabel + ",app.kubernetes.io/component!=" + vmRunnerComponent
 )
+
+// UNIT_BOUNDARY_DESCRIPTION: the running agents a change to one of the owner's Secrets reaches, so a rotated or revoked Secret reaches a running machine on its own event rather than on the drift pass, which a settled running agent sits out: every running agent of the owner for the owner gateway's Secrets, and for any other Secret the running agents whose secretRef names it. A sleeping agent reads its Secrets when it wakes.
+func (r *AgentReconciler) SecretHolders(secret metav1.Object) []string {
+	labels := secret.GetLabels()
+	gateway := labels["app.kubernetes.io/component"] == ownerGatewayComponent
+	var names []string
+	for _, name := range r.OwnerAgentNames(labels[envoyOwnerLabel]) {
+		if !r.MachineWanted(name) {
+			continue
+		}
+		if !gateway {
+			obj, err := r.agentCache.ByNamespace(r.config.Namespace).Get(name)
+			if err != nil {
+				continue
+			}
+			agent, err := FromCacheObject[apiv1.Agent](obj)
+			if err != nil || agent.Spec.SecretRef != secret.GetName() {
+				continue
+			}
+		}
+		names = append(names, name)
+	}
+	return names
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: a steady reconcile of a running machine read three Secrets live — the agent's leaf for the machine's MITM CA, the runner's token and the runner's serving certificate — and used one key of each. The watches keep the metadata a reconcile decides with and no payload at all: no key, no token, and no annotation, one of which can carry a whole manifest written by kubectl apply. The key a live read takes is remembered under the version the read returned, and served again only while the watch still reports that version. A Secret written since, a key never read, and a Secret the watch does not hold all read live.
 func StripAgentSecret(obj interface{}) (interface{}, error) {

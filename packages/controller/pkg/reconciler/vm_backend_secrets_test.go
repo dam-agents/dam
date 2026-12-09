@@ -137,3 +137,26 @@ func TestASleepingVMAgentWithScaledDownRunnerStillRefusesUnownedSecretRef(t *tes
 	assert.Equal(t, metav1.ConditionFalse, reconciled.Status)
 	assert.Equal(t, "ReconcileError", reconciled.Reason)
 }
+
+// TEST_SCENARIO: a settled running agent sits out most drift passes, so a change to the Secret its secretRef names reaches it through the owned-Secret watch instead: the running agents that name the Secret are handed over, a sleeping one and one naming another Secret are not, and an owner gateway's Secret reaches every running agent of its owner.
+func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
+	agent := vmAgentCR()
+	agent.Spec.SecretRef = "my-env"
+	r, _, _ := setupVMReconciler(t, agent)
+	asleep := agent.DeepCopy()
+	asleep.Name = "asleep-agent"
+	other := agent.DeepCopy()
+	other.Name = "other-agent"
+	other.Spec.SecretRef = "other-env"
+	createAgents(t, r, asleep, other)
+	startAgentCache(t, r)
+	r.vmRunning.Store("my-agent", true)
+	r.vmRunning.Store("asleep-agent", false)
+	r.vmRunning.Store("other-agent", true)
+
+	secret := &metav1.ObjectMeta{Name: "my-env", Labels: map[string]string{envoyOwnerLabel: testOwner}}
+	assert.Equal(t, []string{"my-agent"}, r.SecretHolders(secret))
+
+	secret.Name, secret.Labels["app.kubernetes.io/component"] = ownerGatewayName("platform", testOwner), ownerGatewayComponent
+	assert.ElementsMatch(t, []string{"my-agent", "other-agent"}, r.SecretHolders(secret))
+}

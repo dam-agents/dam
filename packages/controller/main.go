@@ -336,6 +336,8 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	}
 	leafSecretFactory, runnerSecretFactory := secretWatch(reconciler.LeafSecretSelector), secretWatch(reconciler.RunnerSecretSelector)
 	leafSecrets, runnerSecrets := leafSecretFactory.Core().V1().Secrets().Informer(), runnerSecretFactory.Core().V1().Secrets().Informer()
+	ownedSecretFactory := secretWatch(reconciler.OwnedSecretSelector)
+	ownedSecrets := ownedSecretFactory.Core().V1().Secrets().Informer()
 	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
 
 	idleChecker := reconciler.NewIdleChecker(client, dynClient, cfg).WithMachineHalt(agentReconciler.HaltMachine).WithOwnerLock(agentReconciler.OwnerLock)
@@ -690,6 +692,38 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			return
 		}
 	}
+
+	requeueOwnedSecretHolders := func(obj interface{}) {
+		if m, err := meta.Accessor(obj); err == nil {
+			for _, name := range agentReconciler.SecretHolders(m) {
+				agentQueue.add(true, name)
+			}
+		}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a Secret that loses its owner label leaves this watch's selector and arrives as a delete, so a revoked secretRef reaches the running agent that named it; one that gains it arrives as an add, and one moved to another owner reaches the agents of both. Its list is not waited for, and nothing reads from it: a reconcile reads these Secrets live, as it always did.
+	if _, err := ownedSecrets.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			if !isInInitialList {
+				requeueOwnedSecretHolders(obj)
+			}
+		},
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			if resourceVersionChanged(oldObj, newObj) {
+				requeueOwnedSecretHolders(newObj)
+				requeueOwnedSecretHolders(oldObj)
+			}
+		},
+		DeleteFunc: func(obj interface{}) {
+			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			requeueOwnedSecretHolders(obj)
+		},
+	}); err != nil {
+		slog.Error("watching owned Secrets", "error", err)
+		return
+	}
+	ownedSecretFactory.Start(ctx.Done())
 
 	if dynFactory != nil {
 		dynFactory.Start(ctx.Done())
