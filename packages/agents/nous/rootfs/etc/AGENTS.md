@@ -153,7 +153,7 @@ Use `nous stop <run_id>` to halt cleanly.
 
 ## Long runs & recovery
 
-A campaign launched with `platform-keep` holds the sandbox awake until it exits, so it **progresses to completion on its own** — the user does not need to keep a terminal or SSH session open (an autonomous session is the exception: see "Autonomous sessions").
+A campaign launched with `platform-keep` holds the sandbox awake until it exits, so it **progresses to completion on its own** — the user does not need to keep a terminal open (an autonomous session is the exception: see "Autonomous sessions").
 Once nothing kept runs, the sandbox sleeps after the install's idle timeout, like any agent, and wakes on the next message or schedule.
 
 The sandbox can still go away while a campaign runs — an image upgrade, a node drain/eviction, an OOM, or a plain crash.

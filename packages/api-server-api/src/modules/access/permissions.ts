@@ -162,7 +162,7 @@ export const PERMISSIONS = permissionTable({
   "spendLimits:manage": { about: "how much an Agent may spend" },
   "telegramChats:read": { about: "the Telegram chats an Agent is in" },
   "telemetry:read": { about: "an Agent's logs and turns" },
-  "terminal:manage": { about: "open a terminal or SSH session on an Agent" },
+  "terminal:manage": { about: "open a terminal on an Agent" },
 });
 
 export type Permission = keyof typeof PERMISSIONS;

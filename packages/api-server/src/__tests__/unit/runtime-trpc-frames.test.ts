@@ -33,7 +33,7 @@ describe("a caller on the runtime's tRPC socket", () => {
           id: 1,
           jsonrpc: "2.0",
           method: "mutation",
-          params: { path: "ssh.authorizeKey", input: {} },
+          params: { path: "skills.writeLocal", input: {} },
         },
         { id: 2, method: "mutation", params: { path: "files.write" } },
       ]),
@@ -50,7 +50,7 @@ describe("a caller on the runtime's tRPC socket", () => {
           code: -32003,
           data: expect.objectContaining({
             code: "FORBIDDEN",
-            path: "ssh.authorizeKey",
+            path: "skills.writeLocal",
           }),
         }),
       },

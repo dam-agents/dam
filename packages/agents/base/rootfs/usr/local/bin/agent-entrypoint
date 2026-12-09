@@ -11,12 +11,10 @@ uid=$(id -u)
 # non-root container cannot traverse (CoreDNS and traefik under k3s die on it).
 umask 022
 
-# On a machine, SSH logins as `agent` land as root, the harness's user, through
-# the uid 0 `agent` entry platform-init lays over the image's /etc/passwd.
+# On a machine the agent runs as root, through the uid 0 `agent` entry
+# platform-init lays over the image's /etc/passwd. ssh refuses a config another
+# uid owns, and a moved agent's home keeps the container's uid.
 if [ "$uid" = 0 ]; then
-	install -d -m 0755 /run/sshd
-	# ssh refuses a config another uid owns, and a moved agent's home keeps
-	# the container's uid.
 	if [ -f "$home/.ssh/config" ]; then
 		find "$home/.ssh/config" ! -user 0 -exec chown 0:0 {} + || :
 	fi
