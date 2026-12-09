@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -502,11 +503,15 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	files, leafAgents := current.files, current.leafAgents
 	files.Annotations[annOwnerRegenerated] = plan.regenerated()
+	files.OwnerReferences = r.ownerGatewayFilesRefs(ctx, owner, refs)
 	name := ownerGatewayName(r.config.ReleaseName, owner)
 	err = concurrently(
 		func() error {
-			if err := r.applyOwnerGatewayFiles(ctx, files); err != nil {
-				return err
+			// UNIT_BOUNDARY_DESCRIPTION: the legacy Secret is mirrored whatever the new one's write did, since a refused create (a Secret-count quota) must not leave the pod that still mounts the legacy Secret on credentials a rotation or a revocation has replaced.
+			applyErr := r.applyOwnerGatewayFiles(ctx, files)
+			mirrorErr := r.mirrorLegacyOwnerFiles(ctx, owner, files)
+			if applyErr != nil {
+				return errors.Join(applyErr, mirrorErr)
 			}
 			// UNIT_BOUNDARY_DESCRIPTION: what was applied is the new truth, adopted before anything else can fail: the Secret is the file the pod reads, so a later ServiceAccount or cleanup failure must not make this publication unrecorded. The revision goes in first, because the answer a repair is gated on is only ever recorded against the revision the owner has published.
 			for agentName, rev := range current.revisions {
@@ -514,7 +519,6 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 				r.ownerGatewayEpochs.Store(agentName, plan.arrivedOf(agentName))
 			}
 			plan.adopt(r.ownerGatewayOffersFor(owner))
-			mirrorErr := r.mirrorLegacyOwnerFiles(ctx, owner, files)
 			r.refreshOwnerGatewayCredentials(ctx, owner, files.Annotations[annOwnerCredentialsHash], kept, r.clockNow())
 			return mirrorErr
 		},
@@ -542,6 +546,15 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	return members, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the files Secret goes with the owner gateway's Deployment, so a controller from before the rename that deletes the Deployment and the legacy Secret cannot leave the files and their copied credentials behind. Until the Deployment exists the Secret keeps the runner ServiceAccount's reference, so it is never ownerless; the Deployment is itself owned by that ServiceAccount, so an uninstall still collects the files through it. No blockOwnerDeletion: the controller may not set it on a Deployment.
+func (r *AgentReconciler) ownerGatewayFilesRefs(ctx context.Context, owner string, runnerRefs []metav1.OwnerReference) []metav1.OwnerReference {
+	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
+	if err != nil || dep.UID == "" || dep.DeletionTimestamp != nil {
+		return runnerRefs
+	}
+	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: dep.Name, UID: dep.UID, Controller: new(true)}}
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a pod rolled out before the files moved to their own name still mounts the legacy Secret and reads its credentials from it, so while that Secret exists it is rewritten with the same bytes as the new one, and a revoked grant reaches the old pod even when its roll waits for a place in the roll budget. It is never created: a gateway that has no legacy Secret has no pod that needs one. Once one read finds it absent, no later pass of this controller's run reads again.
 func (r *AgentReconciler) mirrorLegacyOwnerFiles(ctx context.Context, owner string, files *corev1.Secret) error {
 	if _, gone := r.ownerLegacyFilesGone.Load(owner); gone {
@@ -549,13 +562,15 @@ func (r *AgentReconciler) mirrorLegacyOwnerFiles(ctx context.Context, owner stri
 	}
 	legacy := files.DeepCopy()
 	legacy.Name = ownerGatewayName(r.config.ReleaseName, owner)
-	if _, err := r.client.CoreV1().Secrets(legacy.Namespace).Get(ctx, legacy.Name, metav1.GetOptions{}); err != nil {
+	existing, err := r.client.CoreV1().Secrets(legacy.Namespace).Get(ctx, legacy.Name, metav1.GetOptions{})
+	if err != nil {
 		if k8serrors.IsNotFound(err) {
 			r.ownerLegacyFilesGone.Store(owner, true)
 			return nil
 		}
 		return fmt.Errorf("reading the owner gateway's legacy files: %w", err)
 	}
+	legacy.OwnerReferences = existing.OwnerReferences
 	return r.applyOwnerGatewayFiles(ctx, legacy)
 }
 
@@ -1525,6 +1540,8 @@ func (r *AgentReconciler) rollOwnerGateways(ctx context.Context) {
 		lock.Lock()
 		var err error
 		_, err = r.ensureOwnerGateway(ctx, owner)
+		// UNIT_BOUNDARY_DESCRIPTION: a pass of the rollout sweep forgets which owners had no legacy Secret, so one that came back — an operator's, or an older controller's before a roll forward in the same leadership — is mirrored again at the next reconcile, while a steady reconcile still adds no read.
+		r.ownerLegacyFilesGone.Delete(owner)
 		lock.Unlock()
 		if err != nil {
 			slog.Warn("owner gateway rollout: applying an owner gateway failed", "owner", owner, "error", err)

@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,7 +12,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
@@ -99,15 +104,7 @@ func TestGatewayNames_TheLegacyFilesFollowTheNewOnesUntilTheRollSettles(t *testi
 	oldImage := r.config.EnvoyImage
 	r.config.EnvoyImage = "envoy:next"
 
-	live, err := r.dynamic.Resource(AgentsGVR).Namespace(ns).Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
-	granted, err := FromCacheObject[apiv1.Agent](live)
-	require.NoError(t, err)
-	granted.Spec.GrantedConnectionIDs = nil
-	revokedAgent, err := agentToUnstructured(granted)
-	require.NoError(t, err)
-	_, err = r.dynamic.Resource(AgentsGVR).Namespace(ns).Update(ctx, revokedAgent, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	revokeGrants(t, r)
 	_, err = r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 
@@ -244,4 +241,110 @@ func TestGatewayNames_ATemplateThatNamesTheLegacyFilesKeepsThem(t *testing.T) {
 	r.retireLegacyOwnerFiles(ctx, testOwner)
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
+}
+
+func revokeGrants(t *testing.T, r *AgentReconciler) {
+	t.Helper()
+	ctx, ns := context.Background(), "test-agents"
+	live, err := r.dynamic.Resource(AgentsGVR).Namespace(ns).Get(ctx, "my-agent", metav1.GetOptions{})
+	require.NoError(t, err)
+	granted, err := FromCacheObject[apiv1.Agent](live)
+	require.NoError(t, err)
+	granted.Spec.GrantedConnectionIDs = nil
+	revoked, err := agentToUnstructured(granted)
+	require.NoError(t, err)
+	_, err = r.dynamic.Resource(AgentsGVR).Namespace(ns).Update(ctx, revoked, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+// TEST_SCENARIO: renders an owner that holds one credential, then gives it the legacy Secret an old pod would mount.
+func grantedOwnerWithLegacyFiles(t *testing.T) (*AgentReconciler, *corev1.Secret) {
+	t.Helper()
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	secret := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
+	secret.Namespace = ns
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &secret, metav1.CreateOptions{})
+	require.NoError(t, err)
+	grantConnectionToAgent(t, r, "cos")
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	legacy := getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = ownerGatewayName("platform", testOwner), ""
+	legacy.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "ServiceAccount", Name: "runner", UID: "sa-uid"}}
+	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.ownerLegacyFilesGone.Delete(testOwner)
+	return r, legacy
+}
+
+// TEST_SCENARIO: a refused create of the new files Secret (a Secret-count quota) still updates the legacy Secret the old pod mounts, so a revocation reaches it, and the reconcile reports the refusal. The legacy Secret keeps the owner reference it had.
+func TestGatewayNames_ARefusedNewFilesWriteStillMirrorsIntoTheLegacyFiles(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, legacy := grantedOwnerWithLegacyFiles(t)
+	filesName := ownerGatewayFilesName("platform", testOwner)
+	require.NoError(t, r.client.CoreV1().Secrets(ns).Delete(ctx, filesName, metav1.DeleteOptions{}))
+	r.client.(*fake.Clientset).PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.CreateAction).GetObject().(*corev1.Secret).Name == filesName {
+			return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, filesName, errors.New("exceeded quota"))
+		}
+		return false, nil, nil
+	})
+	revokeGrants(t, r)
+
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
+	require.Error(t, err, "the refusal is reported")
+	assert.Contains(t, err.Error(), "quota")
+	now := getSecret(t, r, legacy.Name)
+	assert.NotContains(t, now.Data, "platform-conn-cos.aws-credentials", "the revoked credential is gone from the old pod's Secret")
+	assert.Equal(t, legacy.OwnerReferences, now.OwnerReferences)
+}
+
+// TEST_SCENARIO: a legacy Secret that comes back after the controller found none is mirrored again once a rollout sweep pass has gone by, while the reconciles before it read nothing.
+func TestGatewayNames_ARecreatedLegacySecretIsMirroredAgainAfterASweepPass(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	_, gone := r.ownerLegacyFilesGone.Load(testOwner)
+	require.True(t, gone, "the controller found no legacy Secret")
+	legacy := getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = ownerGatewayName("platform", testOwner), ""
+	legacy.Data = map[string][]byte{"stale": []byte("old")}
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.config.GatewayUpstreamTrustBundle = "bundle"
+
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	assert.Contains(t, getSecret(t, r, legacy.Name).Data, "stale", "a steady reconcile does not look")
+
+	r.rollOwnerGateways(ctx)
+	_, gone = r.ownerLegacyFilesGone.Load(testOwner)
+	assert.False(t, gone, "the sweep pass forgot it")
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	assert.Equal(t, getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).Data, getSecret(t, r, legacy.Name).Data)
+}
+
+// TEST_SCENARIO: once the owner gateway's Deployment exists, the files Secret is owned by it alone, so a controller from before the rename that deletes the Deployment leaves the files collectable. Until it exists the Secret keeps the reference it was given.
+func TestGatewayNames_TheFilesGoWithTheOwnerDeployment(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	name := ownerGatewayName("platform", testOwner)
+	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	dep.UID = "dep-uid"
+	_, err = r.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, name, metav1.DeleteOptions{}))
+	refs := getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).OwnerReferences
+	require.Len(t, refs, 1, "owned by nothing else, so the Deployment's deletion collects it")
+	assert.Equal(t, "Deployment", refs[0].Kind)
+	assert.Equal(t, name, refs[0].Name)
+	assert.Equal(t, types.UID("dep-uid"), refs[0].UID)
+
+	runner := []metav1.OwnerReference{{APIVersion: "v1", Kind: "ServiceAccount", Name: "runner", UID: "sa-uid"}}
+	assert.Equal(t, runner, r.ownerGatewayFilesRefs(ctx, testOwner, runner), "with no Deployment the given reference stays")
 }
