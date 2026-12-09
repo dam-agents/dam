@@ -175,7 +175,6 @@ func TestRemovingARunnerForgetsWhatTheControllerKeptForTheOwner(t *testing.T) {
 		"resizeRefused": &r.resizeRefused, "steppedSince": &r.steppedSince, "claimNotices": &r.claimNotices,
 		"runnerCapacity": &r.runnerCapacity, "runnerUnavailable": &r.runnerUnavailable, "nodeLostNotices": &r.nodeLostNotices,
 		"ownerGatewayRefused": &r.ownerGatewayRefused, "ownerGatewayOffers": &r.ownerGatewayOffers, "ownerGatewayGone": &r.ownerGatewayGone,
-		"ownerGatewayTeardown": &r.ownerGatewayTeardown,
 	}
 	byOwnerPrefix := map[string]*sync.Map{"poolLevels": &r.poolLevels, "resizeNotices": &r.resizeNotices}
 	others := []string{"owner-2", testOwner + "-b"}

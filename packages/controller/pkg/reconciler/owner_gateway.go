@@ -502,13 +502,8 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		if !gatewayDeletesSettled(&r.ownerGatewayGone, owner, r.clockNow()) {
 			found, complete := r.deleteOwnerGateway(ctx, owner)
 			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, r.clockNow())
-			if complete {
-				r.ownerGatewayTeardown.Delete(owner)
-			} else {
-				r.ownerGatewayTeardown.Store(owner, true)
-				if len(vmNames) > 0 && r.requeue != nil {
-					r.requeue(vmNames[0], gatewayPodGoneRecheck)
-				}
+			if !complete && len(vmNames) > 0 && r.requeue != nil {
+				r.requeue(vmNames[0], gatewayPodGoneRecheck)
 			}
 		}
 		return nil, nil
@@ -1766,13 +1761,35 @@ func (r *AgentReconciler) servedDesiredUp(ctx context.Context, name string) (up,
 
 // UNIT_BOUNDARY_DESCRIPTION: an owner whose agents all sleep has no reconcile to carry a new owner gateway template, so the rollout sweep offers every existing owner gateway its turn, in name order, under its owner's lock. It only updates a gateway that exists, so it never brings back one the orphan sweep removed. It renders the gateway rather than only its Deployment: a template that mounts a files Secret the old layout never wrote would leave the new pod waiting for one, and an owner whose combined files are past the limit must be refused here too, so its old pod keeps the objects it mounts while its agents move back. With the flag off the same render removes a gateway none is left on, such as one whose last agent was deleted before it moved back.
 func (r *AgentReconciler) rollOwnerGateways(ctx context.Context) {
-	if !r.agentCacheReady() {
-		slog.Info("owner gateway rollout: waiting for the agent cache before rendering, so a half-read owner is not written as an empty one")
-		return
-	}
 	list, err := r.client.AppsV1().Deployments(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent})
 	if err != nil {
 		slog.Warn("owner gateway rollout: listing owner gateways failed", "error", err)
+		return
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a teardown that waits for its pods leaves the owner gateway's NetworkPolicies after its Deployment, and after a restart, or once no agent is on that gateway any more, nothing else names the owner, so its policies name it here. Under the owner's lock a live read confirms the Deployment is gone, since a render writes the policies before the Deployment.
+	owners := map[string]bool{}
+	if policies, err := r.client.NetworkingV1().NetworkPolicies(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent}); err != nil {
+		slog.Warn("owner gateway rollout: listing owner gateway policies failed", "error", err)
+	} else {
+		for i := range policies.Items {
+			if owner := policies.Items[i].Labels[envoyOwnerLabel]; owner != "" {
+				owners[owner] = true
+			}
+		}
+	}
+	for i := range list.Items {
+		delete(owners, list.Items[i].Labels[envoyOwnerLabel])
+	}
+	for owner := range owners {
+		lock := r.ownerLock(owner)
+		lock.Lock()
+		if _, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+			r.deleteOwnerGateway(ctx, owner)
+		}
+		lock.Unlock()
+	}
+	if !r.agentCacheReady() {
+		slog.Info("owner gateway rollout: waiting for the agent cache before rendering, so a half-read owner is not written as an empty one")
 		return
 	}
 	slices.SortFunc(list.Items, func(a, b appsv1.Deployment) int { return strings.Compare(a.Name, b.Name) })
