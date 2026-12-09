@@ -5,7 +5,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,6 +15,34 @@ import (
 // UNIT_BOUNDARY_DESCRIPTION: gets a new one, so every one found is removed at once rather than waited out.
 const retiredExtAuthzPolicySuffix = "-extauthz-allow"
 
+// UNIT_BOUNDARY_DESCRIPTION: removes the retired ext-authz policies in either Agent store, the custom resources
+// UNIT_BOUNDARY_DESCRIPTION: included, where the orphan sweep below does not run. A policy is removed only when
+// UNIT_BOUNDARY_DESCRIPTION: the controller made it: its name is its labelled Agent's plus the suffix, and it carries
+// UNIT_BOUNDARY_DESCRIPTION: the controller's managed-by label, so a policy someone else named alike stays.
+func (r *AgentReconciler) retireExtAuthzPolicies(ctx context.Context) error {
+	policies, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+		List(ctx, metav1.ListOptions{LabelSelector: envoyManagedByLabel + "=platform-controller," + LabelAgent})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("listing retired ext-authz AuthorizationPolicies: %w", err)
+	}
+	var errs []error
+	for i := range policies.Items {
+		name := policies.Items[i].GetName()
+		if name != policies.Items[i].GetLabels()[LabelAgent]+retiredExtAuthzPolicySuffix {
+			continue
+		}
+		if err := r.deleteReleaseNsObject(ctx, "AuthorizationPolicy", name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		slog.Info("release-namespace sweep: removed a retired per-agent ext-authz policy", "name", name)
+	}
+	return stderrors.Join(errs...)
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the release-namespace half of the delete protocol: an Agent's ext-authz Service
 // UNIT_BOUNDARY_DESCRIPTION: and its AuthorizationPolicies live beside the api-server, where an owner
 // UNIT_BOUNDARY_DESCRIPTION: reference in the Agent namespace cannot reach them. The delete queue names them
@@ -24,15 +51,16 @@ const retiredExtAuthzPolicySuffix = "-extauthz-allow"
 // UNIT_BOUNDARY_DESCRIPTION: and one whose row is gone waits the same grace an anchor does, because a read that
 // UNIT_BOUNDARY_DESCRIPTION: comes back empty is not proof the Agent is gone.
 func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context) error {
+	retireErr := r.retireExtAuthzPolicies(ctx)
 	if !r.anchors {
-		return nil
+		return retireErr
 	}
 	if err := r.assertStoreAbsorbed(ctx); err != nil {
-		return err
+		return stderrors.Join(retireErr, err)
 	}
 	agents, err := r.incarnationsOf(ctx)
 	if err != nil {
-		return fmt.Errorf("listing Agents for the release-namespace sweep: %w", err)
+		return stderrors.Join(retireErr, fmt.Errorf("listing Agents for the release-namespace sweep: %w", err))
 	}
 
 	type candidate struct {
@@ -42,13 +70,12 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 		kind  string
 	}
 	var candidates []candidate
-	var retired []string
 
 	services, err := r.client.CoreV1().Services(r.config.ReleaseNamespace).List(ctx, metav1.ListOptions{
 		LabelSelector: LabelAgent,
 	})
 	if err != nil {
-		return fmt.Errorf("listing per-agent Services in the release namespace: %w", err)
+		return stderrors.Join(retireErr, fmt.Errorf("listing per-agent Services in the release namespace: %w", err))
 	}
 	for i := range services.Items {
 		svc := &services.Items[i]
@@ -63,15 +90,11 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 	policies, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 		List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("listing per-agent AuthorizationPolicies in the release namespace: %w", err)
+		return stderrors.Join(retireErr, fmt.Errorf("listing per-agent AuthorizationPolicies in the release namespace: %w", err))
 	}
 	if policies != nil {
 		for i := range policies.Items {
 			policy := &policies.Items[i]
-			if strings.HasSuffix(policy.GetName(), retiredExtAuthzPolicySuffix) {
-				retired = append(retired, policy.GetName())
-				continue
-			}
 			candidates = append(candidates, candidate{
 				key:   "authorizationpolicy/" + policy.GetName(),
 				name:  policy.GetName(),
@@ -81,14 +104,7 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 		}
 	}
 
-	var errs []error
-	for _, name := range retired {
-		if err := r.deleteReleaseNsObject(ctx, "AuthorizationPolicy", name); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		slog.Info("release-namespace sweep: removed a retired per-agent ext-authz policy", "name", name)
-	}
+	errs := []error{retireErr}
 	for _, one := range candidates {
 		if one.agent == "" {
 			continue

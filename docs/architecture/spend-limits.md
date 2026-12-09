@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 DAM measures what each model call costs in the agent's own gateway, for every harness and provider.
 That number is **Metered Spend**: the agent cannot change it, because the meter runs only in parts the agent does not control.
@@ -130,7 +130,7 @@ An agent reads its own limits and spend through a platform tool, and has no tool
 ## Guarantees
 
 - Metered Spend is measured in the `gateway` and priced in the api-server; the agent can change neither.
-- A spend record is tied to its agent by an address only that agent's gateway reaches.
+- A spend record is tied to its agent by the name its gateway sends.
 - A sub-agent's calls count for its root driver, and no limit is set on a sub-agent.
 - Only the owner sets, removes or continues a limit; an agent never can.
 - Only a platform operator sets a Spend Ceiling, and "continue" never lifts it.

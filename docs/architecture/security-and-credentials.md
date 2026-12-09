@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -92,7 +92,7 @@ The runner hands them to the node [image cache](vm-image-cache.md) for one fetch
 ## The egress gate
 
 Every request the gateway forwards for an agent passes an egress check at the api-server.
-The gateway calls a Service of that Agent's own, which tells the api-server which Agent asks.
+The gateway names its Agent in the call, which tells the api-server which Agent asks.
 The api-server finds the matching egress rule and allows the request, denies it, or holds it while the owner decides on Home.
 Platform-internal hops pass without a person: the harness, and the artifact store, whose links the api-server signs per object.
 

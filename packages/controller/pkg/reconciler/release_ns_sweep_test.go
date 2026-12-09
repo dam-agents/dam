@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -158,24 +159,38 @@ func TestReleaseNsSweepMeasuresTheGraceFromTheLiveRead(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err), "an orphan outlived its grace")
 }
 
-// TEST_SCENARIO: gateways check against the release's own ext-authz Service now, so an install that still holds a per-agent ext-authz policy loses it on the first pass, though its Agent lives on. The harness policy beside it stays: the waypoint still enforces that one.
+// TEST_SCENARIO: gateways check against the release's own ext-authz Service now, so an install that still holds a per-agent ext-authz policy loses it on the first pass, though its Agent lives on, in either Agent store. The harness policy beside it stays, as the waypoint still enforces it, and so does a policy the controller did not make: one named for another Agent, or one without the controller's managed-by label.
 func TestReleaseNsSweepRemovesARetiredExtAuthzPolicy(t *testing.T) {
-	ctx := context.Background()
-	agents := anchorPassAgents(1)
-	r, _ := setupReconciler(t, nil)
-	r.WithAgentBackend(newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace}))
-	createAgents(t, r, agents...)
-	labels := map[string]string{LabelAgent: agents[0].Name}
-	retired := authzPolicy(agents[0].Name+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, labels, nil)
-	kept := authzPolicy(agents[0].Name+"-harness-allow", r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, labels, nil)
-	for _, p := range []*unstructured.Unstructured{retired, kept} {
-		_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Create(ctx, p, metav1.CreateOptions{})
-		require.NoError(t, err)
-	}
+	for _, crd := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crd=%v", crd), func(t *testing.T) {
+			ctx := context.Background()
+			agents := anchorPassAgents(1)
+			r, _ := setupReconciler(t, nil)
+			backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+			backend.writable = crd
+			r.WithAgentBackend(backend)
+			require.Equal(t, !crd, r.anchors)
+			createAgents(t, r, agents...)
+			agent := agents[0].Name
+			owned := map[string]string{LabelAgent: agent, envoyManagedByLabel: "platform-controller"}
+			retired := authzPolicy(agent+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, owned, nil)
+			kept := []*unstructured.Unstructured{
+				authzPolicy(agent+"-harness-allow", r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, owned, nil),
+				authzPolicy("audit"+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, owned, nil),
+				authzPolicy("other"+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, map[string]string{LabelAgent: "other"}, nil),
+			}
+			for _, p := range append([]*unstructured.Unstructured{retired}, kept...) {
+				_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Create(ctx, p, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
 
-	require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-	_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, retired.GetName(), metav1.GetOptions{})
-	assert.True(t, apierrors.IsNotFound(err), "a retired ext-authz policy outlived the pass")
-	_, err = r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, kept.GetName(), metav1.GetOptions{})
-	require.NoError(t, err, "the live Agent's harness policy went")
+			require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+			_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, retired.GetName(), metav1.GetOptions{})
+			assert.True(t, apierrors.IsNotFound(err), "a retired ext-authz policy outlived the pass")
+			for _, p := range kept {
+				_, err = r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, p.GetName(), metav1.GetOptions{})
+				assert.NoError(t, err, "%s went", p.GetName())
+			}
+		})
+	}
 }

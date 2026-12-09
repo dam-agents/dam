@@ -88,3 +88,47 @@ func TestSpendMeter_MetersAnUnaddressedRequest(t *testing.T) {
 	assert.Contains(t, script, `  elseif DEFAULT_CONN ~= "" then`)
 	assert.Contains(t, script, `  local providers = CHAIN_PROVIDERS`)
 }
+
+// TEST_SCENARIO: every gateway sends its checks and its spend records to the release's one ext-authz Service, and the api-server tells Agents apart by the gRPC authority alone. So the HTTP check, the L4 check and the spend-record stream of a metered gateway each name the gateway's own Agent, and the cluster they share dials the release's Service; a consumer that named the shared host would have the api-server refuse it as no Agent.
+func TestSpendMeter_EveryExtAuthzCallNamesItsAgent(t *testing.T) {
+	doc := renderWithChoices(t, gatewayChoices{}, providerSecret(t))
+
+	uses := map[string]string{}
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch x := v.(type) {
+		case map[string]any:
+			if g, ok := x["envoy_grpc"].(map[string]any); ok && strings.HasPrefix(g["cluster_name"].(string), "ext_authz_cluster") {
+				uses[path] = g["authority"].(string)
+			}
+			name, _ := x["name"].(string)
+			for k, val := range x {
+				walk(val, path+"/"+name+k)
+			}
+		case []any:
+			for _, val := range x {
+				walk(val, path)
+			}
+		}
+	}
+	walk(doc, "")
+
+	kinds := map[string]bool{}
+	for path, authority := range uses {
+		assert.Equal(t, bootstrapTestCfg.ExtAuthzHostFor("inst-1"), authority, "%s does not name its Agent", path)
+		for _, kind := range []string{"envoy.filters.http.ext_authz", "envoy.filters.network.ext_authz", "envoy.access_loggers.http_grpc"} {
+			if strings.Contains(path, kind) {
+				kinds[kind] = true
+			}
+		}
+	}
+	assert.Len(t, kinds, 3, "a check or the spend-record stream was not found: %v", uses)
+
+	for _, c := range doc["static_resources"].(map[string]any)["clusters"].([]any) {
+		if c.(map[string]any)["name"] == "ext_authz_cluster" {
+			assert.Equal(t, bootstrapTestCfg.ExtAuthzHost(), pinnedClusterHost(t, c.(map[string]any)))
+			return
+		}
+	}
+	require.FailNow(t, "no ext_authz_cluster")
+}

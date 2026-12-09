@@ -828,7 +828,7 @@ func (r *AgentReconciler) reconcileGatewayService(ctx context.Context, desired *
 	return live, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the agent's Service selects its owner gateway, whatever the flag says: until the agent has moved back, its policies must keep admitting the owner gateway, or the pod its traffic still reaches is refused at the harness and at ext-authz.
+// UNIT_BOUNDARY_DESCRIPTION: whether the agent's Service selects its owner gateway, whatever the flag says: until the agent has moved back, its policies must keep admitting the owner gateway, or the pod its traffic still reaches is refused at the harness.
 func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool, error) {
 	_, ok, err := r.servedDesiredUp(ctx, name)
 	return ok, err
