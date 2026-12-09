@@ -1214,15 +1214,10 @@ func (r *AgentReconciler) forceRollStuckPod(ctx context.Context, namespace, stat
 	return nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: creates the Service once and leaves it as it is, except that a headless one replaces one with a cluster address: a machine needs a Service it can remap a published port on, and a cluster address cannot be changed in place.
+// UNIT_BOUNDARY_DESCRIPTION: creates the Service once and leaves it as it is.
 func (r *AgentReconciler) applyService(ctx context.Context, desired *corev1.Service) error {
 	cli := r.client.CoreV1().Services(desired.Namespace)
 	existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
-	if err == nil && desired.Spec.ClusterIP == corev1.ClusterIPNone && existing.Spec.ClusterIP != corev1.ClusterIPNone {
-		if err = cli.Delete(ctx, desired.Name, metav1.DeleteOptions{}); err == nil || errors.IsNotFound(err) {
-			err = errors.NewNotFound(corev1.Resource("services"), desired.Name)
-		}
-	}
 	if errors.IsNotFound(err) {
 		_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
 		return err

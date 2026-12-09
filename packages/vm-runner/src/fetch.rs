@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{
     REASON_BOOT_FAILED, REASON_CACHE_FULL, REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE,
-    REASON_OUT_OF_PORTS, REASON_SEED_MISSING, REASON_STORAGE_FULL,
+    REASON_OUT_OF_PORTS, REASON_STORAGE_FULL,
 };
 use crate::cache::{repository, PULL_TIMEOUT};
 use crate::command::{self, PipelineFailure};
@@ -74,14 +74,6 @@ pub fn out_of_ports(detail: impl std::fmt::Display) -> anyhow::Error {
 pub fn cache_unreachable(detail: impl std::fmt::Display) -> anyhow::Error {
     Refusal {
         reason: REASON_CACHE_UNREACHABLE,
-        message: detail.to_string(),
-    }
-    .into()
-}
-
-pub fn seed_missing(detail: impl std::fmt::Display) -> anyhow::Error {
-    Refusal {
-        reason: REASON_SEED_MISSING,
         message: detail.to_string(),
     }
     .into()

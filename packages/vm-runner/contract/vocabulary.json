@@ -9,10 +9,8 @@
     "MachineImageUnavailable",
     "MachineImageCacheUnreachable",
     "MachineBootFailed",
-    "MachineSeedMissing",
     "MachineStorageFull",
     "MachineHomeFull",
-    "MachineCopyingDisk",
     "MachineOOMKilled",
     "MachineSeccompKilled"
   ],

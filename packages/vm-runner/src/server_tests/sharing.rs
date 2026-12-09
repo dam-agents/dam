@@ -1,7 +1,7 @@
 use super::support::*;
 use super::*;
 
-// TEST_SCENARIO: once the owner's claim is critically full, every write that adds much is refused with the reason the controller shows as full storage, and nothing is created for it: a create and a seed upload alike. An image is fetched onto the node's disk rather than the claim, so a new image for an existing machine is not refused. A machine that already exists still starts and restarts, so an owner whose agents are all asleep can get into one to clean it up, but at the disk size it has: a larger size waits for a start that finds room. A running machine whose spec asks for nothing new keeps running untouched.
+// TEST_SCENARIO: once the owner's claim is critically full, every write that adds much is refused with the reason the controller shows as full storage, and nothing is created for it. An image is fetched onto the node's disk rather than the claim, so a new image for an existing machine is not refused. A machine that already exists still starts and restarts, so an owner whose agents are all asleep can get into one to clean it up, but at the disk size it has: a larger size waits for a start that finds room. A running machine whose spec asks for nothing new keeps running untouched.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_critical_claim_refuses_big_writes_and_still_starts_existing_machines() {
     let (h, claim) = with_claim("storage-critical");
@@ -23,10 +23,6 @@ async fn a_critical_claim_refuses_big_writes_and_still_starts_existing_machines(
         "{created:?}"
     );
     assert!(read_spec(&h.dir.join("machines"), "m3").is_none());
-    assert_eq!(
-        h.server.claim_seed("m2", None).err().map(|e| e.status),
-        Some(507)
-    );
     let steady = h.server.put("m1", spec(true)).unwrap();
     assert_eq!(
         (steady.state.as_str(), steady.reason.as_str()),
@@ -594,22 +590,6 @@ async fn a_boot_whose_console_shows_a_full_home_reports_it() {
         failed.message.contains("This agent's storage is full"),
         "{failed:?}"
     );
-}
-
-// TEST_SCENARIO: a user whose storage is short is told what fills it, so the usage read names, beside each machine's disk, what a migration's seed takes of the claim.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_usage_read_names_the_seeds() {
-    let h = Harness::new("usage-parts");
-    h.server.put("m1", spec(true)).unwrap();
-    h.settle("m1").await;
-    let seed = h
-        .dir
-        .join("machines/m1")
-        .join(SHARE_DIR)
-        .join(share::SEED_FILE);
-    fs::write(&seed, vec![1u8; 1 << 20]).unwrap();
-    let storage = h.server.usage().unwrap().storage;
-    assert!(storage.seed_bytes >= 1 << 20, "{storage:?}");
 }
 
 // TEST_SCENARIO: a running agent that filled its disk says so: platform-init marks it on the console, which reaches the guest's kernel log, and the usage read names the machine's full home. The mark is read from where the last probe stopped, so it is found among the lines the VMM logs as the guest runs, and a mark of room back clears it. A machine that does not run carries no mark, whatever its log says.

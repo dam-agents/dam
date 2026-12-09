@@ -90,13 +90,6 @@ Past both, the boot is judged as one of an unknown image.
 
 A tree a runner boots with the service unreachable stays in one owner.
 
-### Moving the directory
-
-An upgrade that moves the cache directory reaches each runner only when it rolls, which can wait a day for a busy owner ([vm-runner-upgrades](vm-runner-upgrades.md)).
-So the move takes two deploys.
-The first sets `imageCache.legacyPath` to the old directory, which runs a second service over it for runners not yet rolled.
-The second, once every runner has rolled, removes the key.
-
 ### Staged images
 
 Local development has no registry for its own images.

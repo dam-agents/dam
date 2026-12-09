@@ -245,7 +245,7 @@ func (c *IdleChecker) hibernateIdle(ctx context.Context, agent *unstructured.Uns
 		return 0
 	}
 	conds := readIdleConditions(live)
-	// UNIT_BOUNDARY_DESCRIPTION: the boot hold is the one guard the sweep's own reading of whether the pair is at zero can switch off, and a wake brings a pair up without taking the owner's lock, so an Agent the sweep read at zero is read again here when a boot hold is what it now has: one whose gateway came up is copying a disk, and the sweep must not stop it. A read that fails skips the stop, since a pair this sweep cannot place is one it must not decide for.
+	// UNIT_BOUNDARY_DESCRIPTION: the boot hold is the one guard the sweep's own reading of whether the pair is at zero can switch off, and a wake brings a pair up without taking the owner's lock, so an Agent the sweep read at zero is read again here when a boot hold is what it now has: one whose gateway came up is booting, and the sweep must not stop it. A read that fails skips the stop, since a pair this sweep cannot place is one it must not decide for.
 	if atZero && conds.startHolds(annotations, effective, now) {
 		zero, err := c.agentAtZero(ctx, name)
 		if err != nil {
@@ -349,7 +349,7 @@ func (c idleConditions) keepsMachineUp(annotations map[string]string, idleTimeou
 	return parkedTargetWaits(annotations, c.readyReason, c.podReadyReason)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a cold first boot of a vm agent can outlast the idle timeout the wake started: an image no runner has cached, a fresh runner expanding its disk templates, a large nested guest. The idle clock therefore runs from the moment the agent turned ready, and a boot still in progress is never idle, so a scheduled fire is not lost to a hibernation mid-boot. A boot in progress is a machine not ready for no reason of its own and with no start failure decided — a machine the kernel, its seccomp filter or its runner's own OOM kill took down is booting again, and that reason says why it went down rather than that it is up to nothing; the start failure report ends the hold for a machine that runs without answering. The hold is capped at vmStartHold past the idle timeout, since a machine can read not ready for causes no start failure covers, such as an unreachable runner. A boot the runner reports copying a disk is held without that cap: the runner bounds it, for up to six hours, and a hibernation would stop the copy and start it again from nothing. It needs the pair awake, which the caller checks: a hibernation the runner has not confirmed reads not ready too.
+// UNIT_BOUNDARY_DESCRIPTION: a cold first boot of a vm agent can outlast the idle timeout the wake started: an image no runner has cached, a fresh runner expanding its disk templates, a large nested guest. The idle clock therefore runs from the moment the agent turned ready, and a boot still in progress is never idle, so a scheduled fire is not lost to a hibernation mid-boot. A boot in progress is a machine not ready for no reason of its own and with no start failure decided — a machine the kernel, its seccomp filter or its runner's own OOM kill took down is booting again, and that reason says why it went down rather than that it is up to nothing; the start failure report ends the hold for a machine that runs without answering. The hold is capped at vmStartHold past the idle timeout, since a machine can read not ready for causes no start failure covers, such as an unreachable runner. It needs the pair awake, which the caller checks: a hibernation the runner has not confirmed reads not ready too.
 func (c idleConditions) startHolds(annotations map[string]string, idleTimeout time.Duration, now time.Time) bool {
 	if idleTimeout <= 0 || c.startFailed {
 		return false
@@ -364,8 +364,6 @@ func (c idleConditions) startHolds(annotations map[string]string, idleTimeout ti
 func (c idleConditions) booting(annotations map[string]string, idleTimeout time.Duration, now time.Time) bool {
 	// UNIT_BOUNDARY_DESCRIPTION: a machine the kernel or its seccomp filter killed is booting again, which is held like any boot: the reason says why the machine went down, not that it is up to nothing.
 	switch c.podReadyReason {
-	case vmrunner.ReasonCopyingDisk:
-		return true
 	case vmrunner.ReasonNotReady, apiv1.ReasonMachineRestarting, vmrunner.ReasonOOMKilled, vmrunner.ReasonSeccompKilled, apiv1.ReasonRunnerOutOfMemory:
 	default:
 		return false

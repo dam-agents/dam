@@ -666,24 +666,9 @@ pub(super) fn spec(running: bool) -> MachineSpec {
         revision: "r1".into(),
         running,
         pull_auths: Vec::new(),
-        migration: None,
-        expect_seed: None,
         nested_virtualization: false,
         admit_mib: 0,
     }
-}
-
-pub(super) fn expecting(running: bool, seed: &SeedResult) -> MachineSpec {
-    MachineSpec {
-        expect_seed: Some(seed.clone()),
-        ..spec(running)
-    }
-}
-
-pub(super) fn upload(h: &Harness, id: &str, body: &[u8]) -> SeedResult {
-    let mut seeding = h.server.claim_seed(id, None).unwrap();
-    seeding.write(body).unwrap();
-    seeding.commit().unwrap()
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: binds a published port on loopback, retrying for a few seconds while the closed runner's listener lets go of it.

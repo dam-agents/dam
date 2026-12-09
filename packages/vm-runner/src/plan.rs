@@ -84,9 +84,6 @@ impl Health {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how long a boot that copies a disk before its first answer may stay quiet: one that restores a runtime migration's seed. The guest copies the whole home before it serves, and a restart would start the copy again from nothing, so a home that takes longer than UNHEALTHY_RESTART to copy would never boot. The controller reads the status reason REASON_COPYING_DISK as such a boot and leaves its bound to this one.
-pub const COPYING_RESTART: Duration = Duration::from_secs(6 * 3600);
-
 // UNIT_BOUNDARY_DESCRIPTION: how long a machine may stay quiet before the runner restarts it. A foreign machine gets FOREIGN_UNHEALTHY_RESTART. A boot that has answered gets STALLED_RESTART, unless the runner restarted the machine for going quiet less than UNHEALTHY_RESTART ago: a guest that stalls again so soon is not cured by a reboot, so it is restarted at most once per UNHEALTHY_RESTART instead of every minute. A boot that has not answered is a slow boot, and gets UNHEALTHY_RESTART.
 pub fn quiet_limit(
     foreign: bool,
@@ -107,7 +104,7 @@ pub fn reads_ready(state: State) -> bool {
     matches!(state, State::Running | State::Creating | State::Starting)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the next action for a machine, or none when it already is what was asked. `state` is what the runtime reports; an action already in flight is never planned over. A stopped spec that carries a whole shape creates an absent machine without booting it, so its home can be seeded before the first boot reads it; a bare stop, which names no shape, still creates nothing.
+// UNIT_BOUNDARY_DESCRIPTION: the next action for a machine, or none when it already is what was asked. `state` is what the runtime reports; an action already in flight is never planned over. A stopped spec that carries a whole shape creates an absent machine without booting it, so its home can be laid out before the first boot reads it; a bare stop, which names no shape, still creates nothing.
 pub fn step(
     applied: Option<&MachineSpec>,
     desired: &MachineSpec,
@@ -319,7 +316,7 @@ mod tests {
         }
     }
 
-    // TEST_SCENARIO: a machine whose home is seeded from an agent's old volume must exist before its first boot, because the seed is uploaded into its share and platform-init reads it only on the boot that finds no home on the disk. So a stopped spec with a whole shape creates an absent machine, and never boots it. A bare stop names no shape — the controller sends one for a machine it no longer knows — and it must still create nothing, or a stop would fail on an empty image.
+    // TEST_SCENARIO: a machine must exist before its first boot, because its share is written and platform-init reads it only on the boot that finds no home on the disk. So a stopped spec with a whole shape creates an absent machine, and never boots it. A bare stop names no shape — the controller sends one for a machine it no longer knows — and it must still create nothing, or a stop would fail on an empty image.
     #[test]
     fn a_shaped_stop_creates_an_absent_machine_and_a_bare_stop_does_not() {
         let stop = MachineSpec {
@@ -738,31 +735,6 @@ mod tests {
         assert!(!changed(&running_spec(), &desired));
     }
 
-    // TEST_SCENARIO: the controller marks a machine as migrating while it copies the home and drops the mark once the copy is done. The mark says what a seed capability may do, not what the machine is, so neither change reshapes it.
-    #[test]
-    fn a_migration_mark_is_never_a_reason_to_restart() {
-        let desired = MachineSpec {
-            migration: Some(crate::api::Migration {}),
-            ..running_spec()
-        };
-        assert!(!changed(&running_spec(), &desired));
-        assert!(!changed(&desired, &running_spec()));
-    }
-
-    // TEST_SCENARIO: the controller expects a seed while a migration boots the machine and stops expecting one once the migration ends. That says nothing about the machine's shape, so neither edge restarts a guest that is up; a restart there would reboot every freshly migrated agent the moment its migration finished.
-    #[test]
-    fn an_expected_seed_is_never_a_reason_to_restart() {
-        let expecting = MachineSpec {
-            expect_seed: Some(crate::api::SeedResult {
-                bytes: 4,
-                sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into(),
-            }),
-            ..running_spec()
-        };
-        assert!(!changed(&expecting, &running_spec()));
-        assert!(!changed(&running_spec(), &expecting));
-    }
-
     fn running_spec() -> MachineSpec {
         MachineSpec {
             image: "quay.io/x/vm:1".into(),
@@ -777,8 +749,6 @@ mod tests {
             revision: "1".into(),
             running: true,
             pull_auths: Vec::new(),
-            migration: None,
-            expect_seed: None,
             nested_virtualization: false,
             admit_mib: 0,
         }

@@ -310,9 +310,10 @@ fn a_release_takes_over_the_machines_and_a_broken_one_gives_them_back() {
 
     pod.stage("runner:3", CRASHES, "runtime-a");
     pod.name("runner:3");
-    wait_for("runner:3 to be held as failed, and runner:2's machine", || {
-        pod.status().held == HELD_FAILED && lines(&dir.join("machines")).len() == 3
-    });
+    wait_for(
+        "runner:3 to be held as failed, and runner:2's machine",
+        || pod.status().held == HELD_FAILED && lines(&dir.join("machines")).len() == 3,
+    );
     let status = pod.status();
     assert_eq!(
         (status.running.as_str(), status.target.as_str()),
@@ -708,11 +709,14 @@ fn a_loader_that_became_another_gives_the_machines_back_to_the_release_it_replac
     // TEST_SCENARIO: the release with a loader of its own takes over and its runner exits at once, so the machines go back to runner:2 — the release the pod ran — and never to runner:1.
     pod.stage_declaring("runner:3", CRASHES, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:3");
-    wait_for("runner:3 to be held as failed, and runner:2's machine", || {
-        pod.status().held == HELD_FAILED
-            && pod.status().running == "runner:2"
-            && lines(&dir.join("machines")).len() == 3
-    });
+    wait_for(
+        "runner:3 to be held as failed, and runner:2's machine",
+        || {
+            pod.status().held == HELD_FAILED
+                && pod.status().running == "runner:2"
+                && lines(&dir.join("machines")).len() == 3
+        },
+    );
     let runners = lines(&dir.join("runners"));
     assert_eq!(
         runners.last().map(String::as_str),
@@ -883,9 +887,10 @@ fn a_loader_that_cannot_write_down_what_follows_it_is_not_become() {
     pod.stage_declaring("runner:2", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:2");
     // UNIT_BOUNDARY_DESCRIPTION: runner:1 was closed for the hand-off and is started again, and the stop below reaches it only once its machine is logged.
-    wait_for("runner:2 to be held as failed, and runner:1's machine", || {
-        pod.status().held == HELD_FAILED && lines(&dir.join("machines")).len() == 2
-    });
+    wait_for(
+        "runner:2 to be held as failed, and runner:1's machine",
+        || pod.status().held == HELD_FAILED && lines(&dir.join("machines")).len() == 2,
+    );
     let status = pod.status();
     assert_eq!(
         (status.running.as_str(), status.target.as_str()),

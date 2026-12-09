@@ -213,13 +213,13 @@ func answerReason(st vmrunner.MachineStatus) string {
 	return ""
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a full node cache, a port it has none of, a missing seed, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
+// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a full node cache, a port it has none of, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
 func refusedReason(reason string) bool {
 	switch reason {
 	case vmrunner.ReasonOutOfCapacity, vmrunner.ReasonStorageFull, vmrunner.ReasonHomeFull,
 		vmrunner.ReasonImageUnavailable, vmrunner.ReasonImageCacheUnreachable,
 		vmrunner.ReasonImageCacheFull, vmrunner.ReasonOutOfPorts,
-		vmrunner.ReasonSeedMissing, vmrunner.ReasonBootFailed:
+		vmrunner.ReasonBootFailed:
 		return true
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is not refused, and must not be added here: what it holds counts toward the request that has to grow for it, so counting it as holding nothing would leave the request raised by the machines that are not waiting and the retry refused for ever.

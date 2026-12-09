@@ -55,10 +55,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-
-# Reads a seed upload's body frame by frame, so a home of many GiB is never
-# held in memory. Already in the lock by way of axum.
-http-body-util = "0.1"
 # The image cache reads each gzip layer's trailer with the blocking client,
 # trusting the system store crane trusts. No crypto provider of its own: the
 # crate installs ring. smolvm's major, so the lock holds one reqwest; move with
@@ -72,8 +68,6 @@ tar = "0.4"
 # Each test's directory, removed when the test ends. Already in the lock by way
 # of smolvm, so this adds a dependency edge and no crate.
 tempfile = "3"
-# Drives stalled-stream bodies in http's unit tests.
-futures-util = { version = "0.3", default-features = false }
 # Drives the router in-process, the way the controller's client reaches it,
 # without binding a socket. Already in the lock by way of axum.
 tower = { version = "0.5", features = ["util"] }

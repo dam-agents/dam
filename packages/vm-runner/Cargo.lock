@@ -2786,7 +2786,6 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "fuser",
- "hex",
  "libc",
  "nix 0.32.0",
  "rand 0.10.4",
@@ -2796,9 +2795,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "smolvm-protocol",
- "tar",
  "tempfile",
  "tokio",
 ]
@@ -4931,9 +4928,7 @@ dependencies = [
  "axum",
  "axum-server",
  "clap",
- "futures-util",
  "hex",
- "http-body-util",
  "libc",
  "platform-init",
  "reqwest",
