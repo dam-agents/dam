@@ -58,6 +58,27 @@ func TestGatewayNames_TheMoveToTheOwnerGatewayDeletesBothBootstraps(t *testing.T
 	}
 }
 
+// TEST_SCENARIO: an operator's ConfigMap under the legacy bootstrap name carries none of the agent's label, so the move to the owner gateway leaves it as it was; the labelled one an older controller wrote is deleted by the test above.
+func TestGatewayNames_TheMoveLeavesAForeignConfigMapAtTheLegacyBootstrapName(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	foreign := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: legacyEnvoyBootstrapName("my-agent"), Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": "operator"}},
+		Data:       map[string]string{"envoy.yaml": "the operator's own"},
+	}
+	_, err := r.client.CoreV1().ConfigMaps(ns).Create(ctx, foreign, metav1.CreateOptions{})
+	require.NoError(t, err)
+	serveOwnerGateway(t, r)
+	for range 3 {
+		require.NoError(t, r.Reconcile(ctx, agent))
+	}
+	require.Equal(t, "true", getService(t, r, GatewayName("my-agent")).Annotations[annOwnerGatewayServed])
+	kept, err := r.client.CoreV1().ConfigMaps(ns).Get(ctx, legacyEnvoyBootstrapName("my-agent"), metav1.GetOptions{})
+	require.NoError(t, err, "an operator's ConfigMap under the legacy bootstrap name survives")
+	assert.Equal(t, foreign.Data, kept.Data)
+}
+
 // TEST_SCENARIO: the owner gateway's Deployment mounts its files, and the resolver's one file, from the Secret under the new name and from no other.
 func TestGatewayNames_TheOwnerDeploymentMountsTheNewFilesName(t *testing.T) {
 	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)
@@ -186,6 +207,44 @@ func TestGatewayNames_OwnerDeleteRemovesBothFilesSecrets(t *testing.T) {
 		_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
 		assert.True(t, k8serrors.IsNotFound(err), "%s is deleted", name)
 	}
+}
+
+// TEST_SCENARIO: an operator's Secret under the legacy files name carries none of the owner gateway's labels, so removing the owner gateway leaves it as it was; the labelled Secret an older controller wrote is deleted, at the UID and resource version it was read at.
+func TestGatewayNames_OwnerDeleteKeepsAForeignSecretAtTheLegacyName(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	legacyName := ownerGatewayName("platform", testOwner)
+	foreign := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: legacyName, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": "operator"}},
+		Data:       map[string][]byte{"keep": []byte("me")},
+	}
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, foreign, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	_, complete := r.deleteOwnerGateway(ctx, testOwner)
+	require.True(t, complete)
+	kept, err := r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	require.NoError(t, err, "an operator's Secret under the legacy name survives")
+	assert.Equal(t, foreign.Data, kept.Data)
+
+	kept.Labels = ownerGatewayLabels("platform", testOwner)
+	_, err = r.client.CoreV1().Secrets(ns).Update(ctx, kept, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	found, complete := r.deleteOwnerGateway(ctx, testOwner)
+	require.True(t, complete)
+	assert.True(t, found, "the labelled legacy Secret is deleted")
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	require.True(t, k8serrors.IsNotFound(err))
+
+	var preconditions *metav1.Preconditions
+	for _, action := range r.client.(*fake.Clientset).Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok && del.GetResource().Resource == "secrets" && del.GetName() == legacyName {
+			preconditions = del.GetDeleteOptions().Preconditions
+		}
+	}
+	require.NotNil(t, preconditions, "the delete carries preconditions")
+	assert.Equal(t, kept.UID, *preconditions.UID)
+	assert.Equal(t, kept.ResourceVersion, *preconditions.ResourceVersion)
 }
 
 // TEST_SCENARIO: an owner whose files exist only under the legacy name, written by an older controller, resumes its repair state from that Secret's annotation, and the new Secret wins once it exists.

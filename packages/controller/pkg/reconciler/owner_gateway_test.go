@@ -1924,7 +1924,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 
 	// TEST_SCENARIO: a controller restart forgets the mark, so the deletes run again until two passes a quiet period apart find nothing.
 	r.ownGatewayGone.Delete("my-agent")
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 8, "the first reconcile sends all eight")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first reconcile sends all seven")
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period they are not sent again")
 
 	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
@@ -1935,11 +1935,11 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, EnvoyLeafSecretName("my-agent"), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the late leaf is removed")
 
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 8, "the first pass that finds nothing starts the quiet period")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first pass that finds nothing starts the quiet period")
 	now = now.Add(gatewayDeletesQuiet - time.Second)
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period nothing is sent")
 	now = now.Add(time.Second)
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 8, "a pass at its end confirms it")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "a pass at its end confirms it")
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after that nothing is sent")
 
 	// TEST_SCENARIO: a queued issuance reading a stale cache writes the leaf after the deletes stopped; the confirming pass after the recheck interval removes it, and the pass after that sends nothing again.
@@ -1993,13 +1993,13 @@ func TestOwnerGateway_ARefusedOwnersGatewayDeletesStopOnceQuiet(t *testing.T) {
 	moveBack()
 
 	r.ownerGatewayBudget = 1
-	assert.Len(t, deletesSent(t, r, render), 8, "the refusal removes the owner gateway")
+	assert.Len(t, deletesSent(t, r, render), 7, "the refusal removes the owner gateway")
 	require.False(t, r.ownerGatewayOn(testOwner))
-	assert.Len(t, deletesSent(t, r, render), 8, "the first pass that finds nothing starts the quiet period")
+	assert.Len(t, deletesSent(t, r, render), 7, "the first pass that finds nothing starts the quiet period")
 	now = now.Add(gatewayDeletesQuiet - time.Second)
 	assert.Empty(t, deletesSent(t, r, render), "inside the quiet period nothing is sent")
 	now = now.Add(time.Second)
-	assert.Len(t, deletesSent(t, r, render), 8, "a pass at its end confirms it")
+	assert.Len(t, deletesSent(t, r, render), 7, "a pass at its end confirms it")
 	assert.Empty(t, deletesSent(t, r, render), "after that nothing is sent")
 
 	r.ownerGatewayBudget = 0

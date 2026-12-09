@@ -767,7 +767,7 @@ func (r *AgentReconciler) ownerGatewayFailure(ctx context.Context, owner string)
 	return "", "", false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
+// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each; the legacy files Secret, which this controller no longer creates, is the exception, and legacyDelete deletes it. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
 func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) (found, complete bool) {
 	name, ns := ownerGatewayName(r.config.ReleaseName, owner), r.config.Namespace
 	files := ownerGatewayFilesName(r.config.ReleaseName, owner)
@@ -781,7 +781,6 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	}{
 		{"Deployment", name, func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) }},
 		{"Secret", files, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, files, opts) }},
-		{"Secret", name, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) }},
 		{"Certificate", name + ownerGatewayLeafSuffix, func() error {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts)
 		}},
@@ -805,7 +804,34 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 			complete = false
 		}
 	}
-	return found, complete
+	secrets := r.client.CoreV1().Secrets(ns)
+	legacyFound, legacyComplete := legacyDelete(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
+	return found || legacyFound, complete && legacyComplete
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a legacy object is one this controller no longer creates and only ever deletes, so an operator's object may hold its name: it goes only when it still carries the labels the old builder set, and only at the UID and resource version it was read at, so an object that is not ours, or that was written between the read and the delete, stays. A read that found none, or one that is not ours, leaves nothing to delete; a read or a delete that failed holds the deletes open, so the sweep comes back rather than settle over an object that is still there.
+func legacyDelete[T metav1.Object](ctx context.Context, name string, labels map[string]string, get func(context.Context, string, metav1.GetOptions) (T, error), remove func(context.Context, string, metav1.DeleteOptions) error) (found, complete bool) {
+	legacy, err := get(ctx, name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return false, true
+	}
+	if err != nil {
+		slog.Warn("removing a legacy object", "name", name, "error", err)
+		return false, false
+	}
+	if !equality.Semantic.DeepDerivative(labels, legacy.GetLabels()) {
+		return false, true
+	}
+	uid, resourceVersion := legacy.GetUID(), legacy.GetResourceVersion()
+	preconditions := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}}
+	if err := remove(ctx, name, preconditions); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return false, true
+		}
+		slog.Warn("removing a legacy object", "name", name, "error", err)
+		return false, false
+	}
+	return true, true
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how a gateway's deletes stop. A delete does not stop an issuance cert-manager already started, and that issuance writes the leaf Secret back after the delete; cert-manager gives an issuance ten seconds, so they stop once two passes at least gatewayDeletesQuiet apart find nothing. A queued issuance reading a stale cache can still write later, which no wait bounds, so a stopped cleanup runs one confirming pass every gatewayDeletesRecheck: an object written back is gone within that interval, at one pass per interval instead of one per reconcile.
@@ -938,7 +964,7 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is what a gateway that has not restarted still dials. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
-// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the eight deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
+// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 	if gatewayDeletesSettled(&r.ownGatewayGone, name, r.clockNow()) {
 		return
@@ -952,9 +978,6 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 	}{
 		{"StatefulSet", GatewayName(name), func() error { return r.client.AppsV1().StatefulSets(ns).Delete(ctx, GatewayName(name), opts) }},
 		{"ConfigMap", EnvoyBootstrapName(name), func() error { return r.client.CoreV1().ConfigMaps(ns).Delete(ctx, EnvoyBootstrapName(name), opts) }},
-		{"ConfigMap", legacyEnvoyBootstrapName(name), func() error {
-			return r.client.CoreV1().ConfigMaps(ns).Delete(ctx, legacyEnvoyBootstrapName(name), opts)
-		}},
 		{"Certificate", EnvoyLeafSecretName(name), func() error {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
 		}},
@@ -980,7 +1003,9 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 			complete = false
 		}
 	}
-	recordGatewayDeletes(&r.ownGatewayGone, name, found, complete, r.clockNow())
+	configMaps := r.client.CoreV1().ConfigMaps(ns)
+	bootstrapFound, bootstrapComplete := legacyDelete(ctx, legacyEnvoyBootstrapName(name), map[string]string{LabelAgent: name}, configMaps.Get, configMaps.Delete)
+	recordGatewayDeletes(&r.ownGatewayGone, name, found || bootstrapFound, complete && bootstrapComplete, r.clockNow())
 }
 
 func retargetedGatewayService(svc *corev1.Service, owner string, slot int) *corev1.Service {
