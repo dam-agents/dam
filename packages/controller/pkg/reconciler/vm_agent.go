@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -333,8 +334,8 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		r.unwatchMachine(name)
 	}
 	if !running && machineStopped(st) {
-		// UNIT_BOUNDARY_DESCRIPTION: the machine that just stopped may have been the owner's last busy one, so the runner is looked at here, under the lock this reconcile holds; a wait short enough to be worth a timer is requeued, and the longer ones are left to the five-minute pass and the ten-minute sweep, which would otherwise pile forty-eight hours of timers on the queue after every sweep.
-		if left := r.scaleDownIdleRunner(ctx, owner, runner); left > 0 && left <= 5*time.Minute && r.requeue != nil {
+		// UNIT_BOUNDARY_DESCRIPTION: the machine that just stopped may have been the owner's last busy one, so the runner is looked at here, under the lock this reconcile holds; a wait that ends before the next owner sweep is requeued, and the longer ones are left to that sweep, which would otherwise pile forty-eight hours of timers on the queue after every pass.
+		if left := r.scaleDownIdleRunner(ctx, owner, runner); left > 0 && left <= OwnerSweepInterval && r.requeue != nil {
 			r.requeue(name, left)
 		}
 	}
@@ -522,9 +523,13 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 	r.orphans.clear(orphanOwnerlessPrefix + owner)
 	r.sweepMachines(ctx, owner, ids, agents, runner.client.Delete)
 	if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
-		// UNIT_BOUNDARY_DESCRIPTION: a scale-down that waits for its claim's trim is looked at again through one of the owner's agents, whose reconcile asks again when its machine is stopped, so the pod goes seconds after the trim ends rather than at the next sweep.
-		if left := r.scaleDownIdleRunner(ctx, owner, runner.client); left > 0 && left <= runnerTrimPoll && len(agents) > 0 && r.requeue != nil {
-			r.requeue(agents[0].GetName(), left)
+		// UNIT_BOUNDARY_DESCRIPTION: a scale-down due before the next sweep — a trim that is running, or an owner whose idle time runs out meanwhile — is looked at again through one of the owner's vm agents, whose reconcile asks again when its machine is stopped, so the pod goes when it is due rather than at the next sweep. The drift pass visits a hibernated agent too seldom to stand in for this timer, and an Agent still on the container backend is refused before its reconcile reaches the runner.
+		vm := slices.IndexFunc(agents, func(a unstructured.Unstructured) bool {
+			backend, _, _ := unstructured.NestedString(a.Object, "spec", "backend", "type")
+			return !r.specFromCustomResources() || backend == "vm"
+		})
+		if left := r.scaleDownIdleRunner(ctx, owner, runner.client); left > 0 && left <= OwnerSweepInterval && vm >= 0 && r.requeue != nil {
+			r.requeue(agents[vm].GetName(), left)
 		}
 		return
 	}
