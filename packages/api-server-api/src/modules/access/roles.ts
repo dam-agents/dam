@@ -28,8 +28,14 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * changes its own. The permission alone gives no reach: the service that
  * writes a grant holds every gift to what the giver itself holds at that
  * moment, under the grant lock, for every caller. An Agent takes any
- * Connection back from its sub-agent except its last model provider. Every
- * call this permission opens is in a closed list a test holds.
+ * Connection back from its sub-agent except its last model provider.
+ *
+ * `parentAgent` also includes `egressRules:manage`, for two calls only: a
+ * parent gives its sub-agent a copy of its own network rules for one host,
+ * and removes an allow rule from it, never a deny and never the platform's
+ * own rule. Every other call under that permission is the owner's: its
+ * service refuses an Agent, and a person's API key on a sub-agent. Every call
+ * either permission opens is in a closed list a test holds.
  *
  * On its sub-agents a parent drives the work as it drives its own: it gives
  * them prompts, reads and writes their files, enters their machines, and
@@ -112,7 +118,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "caseStudies:read",
     "chatForms:read",
     "connections:manage",
-    "egressRules:read",
+    "egressRules:manage",
     "environments:read",
     "files:manage",
     "harnessConfig:read",

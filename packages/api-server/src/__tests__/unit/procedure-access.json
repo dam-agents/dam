@@ -151,6 +151,7 @@
   "egressRules.create": "mutation egressRules:manage on agent",
   "egressRules.currentPreset": "query egressRules:read on agent",
   "egressRules.get": "query egressRules:read on agent",
+  "egressRules.give": "mutation egressRules:manage on agent",
   "egressRules.listForAgent": "query egressRules:read on agent",
   "egressRules.platformRule": "query egressRules:read on agent",
   "egressRules.restorePlatformRule": "mutation egressRules:manage on agent",

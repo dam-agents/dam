@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ownerOnly } from "./core/giving.js";
 import { createClient as createClickHouseClient } from "@clickhouse/client";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
@@ -1788,6 +1789,12 @@ export async function bootstrap() {
    * conversation alone. It also answers the one write a completed Get started
    * makes, so it comes before the Agents module is composed. */
   const slackDmBridges = createSlackDmBridgesRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner-only check for work the platform does with no person signed in, such as a Slack button or a sweep: such work is held as a person's API key is, so on a sub-agent it makes no write only the owner makes. */
+  const platformOwnerOnly = (id: string) =>
+    ownerOnly(
+      { by: { kind: "user", id }, parentOf: storedParentOf(db) },
+      false,
+    );
   const { agents: systemAgents } = composeAgentsModule({
     clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
@@ -1806,6 +1813,7 @@ export async function bootstrap() {
     },
     owner: undefined,
     viewer: null,
+    ownerOnly: platformOwnerOnly("platform"),
     resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
     db,
     readTemplateSpec: async () => null,
@@ -2301,6 +2309,7 @@ export async function bootstrap() {
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
       const { service } = composeApprovalsService({
         db,
+        ownerOnly: platformOwnerOnly(ownerSub),
         ownerSub,
         actor: ownerSub,
         actorEmail: null,
@@ -3180,6 +3189,7 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
+      ownerOnly: platformOwnerOnly(as?.actor ?? owner),
       clearDmOptOut: slackDmBridges.clearOptOut,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),

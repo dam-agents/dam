@@ -72,6 +72,34 @@ describe("the access every procedure declares", () => {
     });
   });
 
+  // TEST_SCENARIO: an Agent holds `egressRules:manage` on its sub-agents, so every procedure that asks for it is listed here, each with who may call it. Two are an Agent's: giving a copy of its rules for one host, and removing an allow rule. Every other one refuses an Agent in its own service; a new procedure fails here until a person reads it and says which it is.
+  it("asks for egressRules:manage in ten procedures only, two of them an Agent's", () => {
+    const AGENTS = new Set(["egressRules.give", "egressRules.revoke"]);
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "egressRules:manage",
+          )
+          .map(([path, { access }]) => [
+            path,
+            `${access?.on}, ${AGENTS.has(path) ? "an Agent's" : "the owner's"}`,
+          ]),
+      ),
+    ).toEqual({
+      "agents.setWebSearchControl": "agent, the owner's",
+      "approvals.approveForChildren": "agent, the owner's",
+      "egressRules.applyPreset": "agent, the owner's",
+      "egressRules.create": "agent, the owner's",
+      "egressRules.give": "agent, an Agent's",
+      "egressRules.restorePlatformRule": "agent, the owner's",
+      "egressRules.revoke": "agent, an Agent's",
+      "egressRules.setChildEgress": "agent, the owner's",
+      "egressRules.update": "agent, the owner's",
+      "webSearch.setRule": "agent, the owner's",
+    });
+  });
+
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.
   it("never lets a read permission change anything", () => {
     const changingReads = procedures.filter(

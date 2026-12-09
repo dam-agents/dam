@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { boundOf } from "../../core/giving.js";
 import {
-  boundOf,
   giftRefusal,
   takeBackRefusal,
   type Giving,

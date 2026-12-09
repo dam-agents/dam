@@ -1,4 +1,5 @@
 import type { ApiContext, Authenticated, RequestAccess } from "api-server-api";
+import { ownerOnly, type Giver } from "../../../core/giving.js";
 import {
   accountOfUser,
   ChannelType,
@@ -273,18 +274,21 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       if (mode !== "user") return false;
       return featureOnForUser(mode, (await features.flags())[feature]);
     };
+    /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, for every write that gives an Agent something or that only the owner makes. Each such write is bounded by this, in its own service. */
+    const giver: Giver = {
+      by: { kind: access.actor.kind, id: access.actor.id },
+      parentOf: storedParentOf(db),
+    };
+    const signedIn = caller.credential.kind === "session";
+    const ownerOnlyWrite = ownerOnly(giver, signedIn);
     const connections = composeConnectionsForOwner({
       ownerId: owner,
-      signedIn: caller.credential.kind === "session",
+      signedIn,
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       launchParentOf: launchParentOf(db),
-      giving: {
-        by: { kind: access.actor.kind, id: access.actor.id },
-        parentOf: storedParentOf(db),
-        reaches: composeGiverReach(db),
-      },
+      giving: { ...giver, reaches: composeGiverReach(db) },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
@@ -373,6 +377,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       owner: owner,
       actor: actor,
       viewer: caller,
+      ownerOnly: ownerOnlyWrite,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       db,
       telegramBinding: telegramBindFlows
@@ -576,6 +581,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       db,
       ownerSub: owner,
       actor: actor,
+      giver,
+      signedIn,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       isAgentOwnedBy,
       l7Hosts,
@@ -596,6 +603,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const { service: approvals } = composeApprovalsService({
       db,
+      ownerOnly: ownerOnlyWrite,
       ownerSub: owner,
       actor: actor,
       actorEmail: signedInEmailOf(caller),
@@ -626,6 +634,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const webSearch = composeWebSearchForOwner({
       db,
+      ownerOnly: ownerOnlyWrite,
       controlOf: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
       platformSearch: config.webSearchApiKey !== null,

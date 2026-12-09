@@ -1,5 +1,11 @@
-import type { Db } from "db";
-import type { EgressRulesService } from "api-server-api";
+import { randomUUID } from "node:crypto";
+import { sql, type Db } from "db";
+import {
+  CHILD_INHERITED_SOURCE,
+  type EgressRulesService,
+} from "api-server-api";
+import { hostCopy } from "./domain/host-copy.js";
+import type { EgressRuleRow } from "./domain/types.js";
 import { createEgressRulesRepository } from "./infrastructure/egress-rules-repository.js";
 import {
   createEgressRulesService,
@@ -27,7 +33,7 @@ import type { K8sClient } from "../agents/infrastructure/k8s.js";
 import { AGENTS_PLURAL } from "../agents/infrastructure/labels.js";
 
 export function composeEgressRulesModule(
-  deps: Omit<CreateEgressRulesServiceDeps, "repo"> & { db: Db },
+  deps: Omit<CreateEgressRulesServiceDeps, "repo" | "copyHost"> & { db: Db },
 ): {
   service: EgressRulesService;
 } {
@@ -36,8 +42,44 @@ export function composeEgressRulesModule(
     service: createEgressRulesService({
       ...serviceDeps,
       repo: createEgressRulesRepository(db),
+      copyHost: createHostCopyAdapter(db),
     }),
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a parent's copy of its rules for one host onto its sub-agent, in one transaction that holds the sub-agent's copy lock. Both Agents' rules are read inside it, so the copy is decided on what it writes against. Each rule is written as copied from the parent. A rule the store answers with the other verdict, because one was written meanwhile, rolls the whole copy back, so a copy never lands without its denies. */
+export function createHostCopyAdapter(
+  db: Db,
+): CreateEgressRulesServiceDeps["copyHost"] {
+  return ({ parentId, agentId, host, decidedBy }) =>
+    db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(pg_catalog.hashtext(${`egress-copy:${agentId}`}))`,
+      );
+      const repo = createEgressRulesRepository(tx);
+      const copy = hostCopy(
+        host,
+        await repo.listForAgent(parentId),
+        await repo.listForAgent(agentId),
+      );
+      if (!copy.ok) return { copy, written: [] };
+      const written: EgressRuleRow[] = [];
+      for (const rule of copy.rules) {
+        const row = await repo.insert({
+          id: randomUUID(),
+          agentId,
+          ...rule,
+          decidedBy,
+          source: CHILD_INHERITED_SOURCE,
+        });
+        if (row.verdict !== rule.verdict)
+          throw new Error(
+            `a rule for ${row.host} changed while it was copied; nothing was copied`,
+          );
+        written.push(row);
+      }
+      return { copy, written };
+    });
 }
 
 export { ruleSpeaksFor } from "./domain/rule-speaks-for.js";

@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: Agent-management API keys can create with a known provider without listing credentials; invalid providers fail before any agent or registry credential is persisted.
+import { ownerOnlyForSignedInOwner } from "../helpers/giving.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   type ApiContext,
@@ -199,6 +200,7 @@ function setup(
   const save = vi.fn(async (_agentId: string, _pair: unknown) => {});
   const caller = userKeyCaller(["agents:manage"]);
   const agents = createAgentsService({
+    ownerOnly: ownerOnlyForSignedInOwner(),
     defaultHarness: "claude-code",
     owner: "owner-1",
     actor: "owner-1",

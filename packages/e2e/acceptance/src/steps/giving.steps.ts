@@ -4,6 +4,7 @@ import { createBdd } from "playwright-bdd";
 import { test } from "../fixtures.js";
 import type { Person, Persona } from "../people.js";
 import { idOf, onThePlatform } from "../scripted.js";
+import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -112,4 +113,177 @@ Then(
       `${world.agent(agent).id} does not hold "${world.connection(connection).name}"`,
     );
   },
+);
+
+/** UNIT_BOUNDARY_DESCRIPTION: the commands that copy an agent's network rules for one host to another agent, write a rule in the agent's own words, and remove one rule. Each names the agents and rules by id, and passes --yes because no terminal answers the CLI's gateway restart question in a machine. */
+const givesRules = (host: string, agentId: string) =>
+  onThePlatform(`network give ${agentId} --host '${host}' --yes`);
+const writesRule = (method: string, host: string, agentId: string) =>
+  onThePlatform(
+    `network create ${agentId} --host '${host}' --method ${method} --yes`,
+  );
+const removesRule = (ruleId: string) =>
+  onThePlatform(`network revoke ${ruleId} --yes`);
+
+const EVERY_HOST = "*";
+
+/** UNIT_BOUNDARY_DESCRIPTION: the agent's rules for one host, as its owner reads them. */
+async function rulesFor(owner: Person, agentId: string, host: string) {
+  return (await owner.api.egressRules.listForAgent.query({ agentId })).filter(
+    (rule) => rule.host === host,
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the owner, signed in, writes the rule on the agent. Only the rule is written: these examples read which rules an agent holds and what the platform refuses, so no request is sent through the agent's gateway, and the agent need not run. */
+async function ownerWrites(
+  { person, world }: { person: (p: Persona) => Promise<Person>; world: World },
+  agent: string,
+  rule: { host: string; method: string },
+  verdict: "allow" | "deny",
+) {
+  const record = world.agent(agent);
+  const owner = await person(record.owner);
+  const made = await owner.api.egressRules.create.mutate({
+    agentId: record.id,
+    host: rule.host,
+    method: rule.method,
+    pathPattern: "*",
+    verdict,
+  });
+  world.undo.push(async () => {
+    await owner.api.egressRules.revoke.mutate({ id: made.id });
+  });
+  world.note({ step: "rule written", agent, rule: made });
+}
+
+Given(
+  "{string} may make {string} requests to {string}",
+  async ({ person, world }, agent: string, method: string, host: string) =>
+    ownerWrites({ person, world }, agent, { host, method }, "allow"),
+);
+
+Given(
+  "{string} may make any request to {string}",
+  async ({ person, world }, agent: string, host: string) =>
+    ownerWrites({ person, world }, agent, { host, method: "*" }, "allow"),
+);
+
+Given(
+  "{string} may make any request to every host",
+  async ({ person, world }, agent: string) =>
+    ownerWrites(
+      { person, world },
+      agent,
+      { host: EVERY_HOST, method: "*" },
+      "allow",
+    ),
+);
+
+Given(
+  "{string} may not make {string} requests to {string}",
+  async ({ person, world }, agent: string, method: string, host: string) =>
+    ownerWrites({ person, world }, agent, { host, method }, "deny"),
+);
+
+Given(
+  "{string} gives its network rules for {string} to {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, host: string, other: string) =>
+    setup.script(agent, (self) =>
+      givesRules(host, idOf(world, other, agent, self)),
+    ),
+);
+
+Given(
+  "{string} gives its network rules for every host to {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) =>
+      givesRules(EVERY_HOST, idOf(world, other, agent, self)),
+    ),
+);
+
+Given(
+  "{string} allows {string} requests to {string} for {string} on the platform when it answers",
+  async (
+    { setup, world },
+    agent: string,
+    method: string,
+    host: string,
+    other: string,
+  ) =>
+    setup.script(agent, (self) =>
+      writesRule(method, host, idOf(world, other, agent, self)),
+    ),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rules are read when the step runs, so the script removes, one command each, every rule the other agent holds for the host at that moment, the denies with the allows. An agent with no rule there fails the step, since the example would then show nothing. */
+Given(
+  "{string} takes the network rules for {string} from {string} on the platform when it answers",
+  async (
+    { setup, person, world },
+    agent: string,
+    host: string,
+    other: string,
+  ) => {
+    const record = world.agent(other);
+    const rules = await rulesFor(await person(record.owner), record.id, host);
+    world.note({ step: "rules read", agent: other, host, rules });
+    expect(rules, `${other} holds a rule for ${host}`).not.toHaveLength(0);
+    await setup.script(agent, () =>
+      rules.map((rule) => removesRule(rule.id)).join("; "),
+    );
+  },
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rule may be written while an agent answers, so the read is repeated until the deny shows. */
+Then(
+  "{word} sees {string} denied {string} requests to {string}",
+  async (
+    { person, world },
+    persona: Persona,
+    agent: string,
+    method: string,
+    host: string,
+  ) => {
+    const owner = await person(persona);
+    await expect
+      .poll(
+        async () =>
+          (await rulesFor(owner, world.agent(agent).id, host)).some(
+            (rule) =>
+              rule.verdict === "deny" &&
+              rule.method === method &&
+              rule.pathPattern === "*",
+          ),
+        { timeout: 60_000, message: `${agent} holds no deny of ${method}` },
+      )
+      .toBe(true);
+  },
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: a rule may be removed while an agent answers, so the read is repeated until the host holds no rule of any verdict. */
+async function expectNoRule(
+  { person, world }: { person: (p: Persona) => Promise<Person>; world: World },
+  persona: Persona,
+  agent: string,
+  host: string,
+) {
+  const owner = await person(persona);
+  await expect
+    .poll(async () => rulesFor(owner, world.agent(agent).id, host), {
+      timeout: 60_000,
+      message: `${agent} still holds a rule for ${host}`,
+    })
+    .toEqual([]);
+}
+
+Then(
+  "{word} sees that {string} holds no rule for {string}",
+  async ({ person, world }, persona: Persona, agent: string, host: string) =>
+    expectNoRule({ person, world }, persona, agent, host),
+);
+
+Then(
+  "{word} sees that {string} holds no rule for every host",
+  async ({ person, world }, persona: Persona, agent: string) =>
+    expectNoRule({ person, world }, persona, agent, EVERY_HOST),
 );

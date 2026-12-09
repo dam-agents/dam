@@ -1,3 +1,4 @@
+import type { OwnerOnly } from "../../core/giving.js";
 import {
   createChildEgressRequests,
   type ChildEgressRequests,
@@ -97,6 +98,7 @@ import {
 
 interface ComposeApprovalsServiceDeps {
   db: Db;
+  ownerOnly: OwnerOnly;
   ownerSub: string;
   actor: string;
   actorEmail: string | null;
@@ -119,6 +121,7 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
   const repo = createApprovalsRepository(deps.db);
   const service = createApprovalsService({
     repo,
+    ownerOnly: deps.ownerOnly,
     egressRuleWriter: deps.egressRuleWriter,
     webSearchRuleWriter: deps.webSearchRuleWriter,
     wrapperFrameSender: deps.wrapperFrameSender,
