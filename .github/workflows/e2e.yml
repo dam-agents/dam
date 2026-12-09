@@ -239,7 +239,7 @@ jobs:
           keycloak-theme: ${{ inputs.verify }}
           pnpm: ${{ inputs.verify }}
           pnpm-verified: "true"
-          maven: ${{ inputs.verify && env.E2E_SUITES != 'acceptance' }}
+          maven: ${{ inputs.verify }}
           go: ${{ steps.controller-changed.outputs.changed == 'true' }}
       - &e2e-setup-mise
         if: steps.scope.outputs.skip != 'true'

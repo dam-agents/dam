@@ -63,15 +63,17 @@ try:
             # A registry can cut a layer download short ("error writing layer:
             # unexpected EOF" from registry.access.redhat.com in CI), so
             # a failed pull is retried, each time into an empty layout, as in
-            # image:pull.
+            # image:pull. The last try waits past a minute: mirror.gcr.io's 429
+            # quota is per minute, and crane's own retries end within seconds.
             for attempt in range(1, 4):
                 shutil.rmtree(tmp, ignore_errors=True)
                 if subprocess.run(["crane", "pull", "--format=oci", "--platform", f"linux/{arch}", args.base, tmp]).returncode == 0:
                     break
                 if attempt == 3:
                     raise SystemExit(f"image:pack: pull of {args.base} failed")
-                print(f"pull of {args.base} failed (attempt {attempt}); retrying in {attempt * 5}s", file=sys.stderr)
-                time.sleep(attempt * 5)
+                wait = 5 if attempt == 1 else 65
+                print(f"pull of {args.base} failed (attempt {attempt}); retrying in {wait}s", file=sys.stderr)
+                time.sleep(wait)
             try:
                 tmp.rename(base)
             except OSError:

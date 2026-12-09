@@ -134,6 +134,10 @@ lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]
 task.disable_spec_from_run_scripts = true
 # Bound for the local task-artifact store: least recently used entries go first once it grows past 5GiB.
 task.cache_max_size = "5GiB"
+# The aqua package downloads Maven from archive.apache.org, which timed out an
+# arm64 release build six times in four minutes. Maven Central publishes the
+# same archive, and mise still checks it against mise.lock's checksum.
+url_replacements = { "regex:^https://archive\\.apache\\.org/dist/maven/maven-3/([^/]+)/binaries/(apache-maven-[^/]+-bin\\.tar\\.gz)$" = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$1/$2" }
 
 [task_templates."ts:check:tsc"]
 description = "TypeScript type-checks"
