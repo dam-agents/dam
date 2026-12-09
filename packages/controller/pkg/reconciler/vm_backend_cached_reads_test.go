@@ -125,8 +125,7 @@ func TestASteadyVMReconcileReadsItsObjectsFromTheCaches(t *testing.T) {
 	assert.Equal(t, 1, reads["get serviceaccounts "+r.config.VM.Runner.ServiceAccountName], "the runner's ServiceAccount is read live, since its UID stamps every runner object")
 	assert.Zero(t, reads["get services my-agent"], "the agent's Service comes from the cache")
 	assert.Zero(t, reads["get services "+r.runnerName(testOwner)], "the runner's Service comes from the cache")
-	assert.Zero(t, reads["get networkpolicies my-agent-gateway-ingress"], "the gateway's ingress NetworkPolicy comes from the cache")
-	assert.Zero(t, reads["get networkpolicies my-agent-gateway-egress"], "the gateway's egress NetworkPolicy comes from the cache")
+	assert.Zero(t, reads["get networkpolicies my-agent-gateway-policy"], "the gateway's NetworkPolicy comes from the cache")
 	assert.Zero(t, reads["get networkpolicies "+r.runnerName(testOwner)+"-ingress"], "the runner's NetworkPolicy comes from the cache")
 	assert.Zero(t, reads["dyn get certificates "+EnvoyLeafSecretName("my-agent")], "the agent's leaf Certificate comes from the cache")
 	assert.Zero(t, reads["dyn get certificates "+r.runnerTLSName(testOwner)], "the runner's Certificate comes from the cache")
@@ -339,7 +338,7 @@ func TestADeletedOrHandEditedChildIsRepaired(t *testing.T) {
 
 	assert.Equal(t, 1, reads["get serviceaccounts my-agent"], "the deleted ServiceAccount is read live")
 	assert.Equal(t, 1, reads["get configmaps "+EnvoyBootstrapName("my-agent")], "the edited ConfigMap is read live")
-	assert.Zero(t, reads["get networkpolicies my-agent-gateway-ingress"], "a child nobody touched is still served from the cache")
+	assert.Zero(t, reads["get networkpolicies my-agent-gateway-policy"], "a child nobody touched is still served from the cache")
 	assert.Zero(t, reads["dyn get certificates "+EnvoyLeafSecretName("my-agent")], "and so is the agent's Certificate")
 	_, err = accounts.Get(ctx, "my-agent", metav1.GetOptions{})
 	assert.NoError(t, err, "and the ServiceAccount is created again")
@@ -418,7 +417,7 @@ func TestADeletedObjectIsCreatedWithoutAStaleResourceVersion(t *testing.T) {
 	ctx := context.Background()
 	r, _, agent := runningVMWithCaches(t)
 	client := r.client.(*fake.Clientset)
-	cached := BuildGatewayIngressNetworkPolicy("my-agent", "another-owner", r.config, agentOwnerRef(agent))
+	cached := BuildGatewayNetworkPolicy("my-agent", "another-owner", r.config, agentOwnerRef(agent))
 	cached.ResourceVersion = "7"
 	r.WithChildCaches(
 		staleInformer(&corev1.ConfigMap{}),
@@ -434,7 +433,7 @@ func TestADeletedObjectIsCreatedWithoutAStaleResourceVersion(t *testing.T) {
 	})
 	require.NoError(t, client.NetworkingV1().NetworkPolicies("test-agents").Delete(ctx, cached.Name, metav1.DeleteOptions{}))
 
-	desired := BuildGatewayIngressNetworkPolicy("my-agent", testOwner, r.config, agentOwnerRef(agent))
+	desired := BuildGatewayNetworkPolicy("my-agent", testOwner, r.config, agentOwnerRef(agent))
 	require.NoError(t, r.applyNetworkPolicy(ctx, desired))
 	live, err := client.NetworkingV1().NetworkPolicies("test-agents").Get(ctx, desired.Name, metav1.GetOptions{})
 	require.NoError(t, err)

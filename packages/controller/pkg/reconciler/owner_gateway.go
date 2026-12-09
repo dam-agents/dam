@@ -238,7 +238,7 @@ func secretSize(secret *corev1.Secret) int {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the owner gateway admits only the owner's own runner, which dials it on each machine's behalf, on the agent port range for TCP and UDP, the controller on the proxy ports for its readiness probe, and the mesh's kubelet-probe source (istio-cni rewrites a host probe to one fixed link-local address, so ztunnel can tell it from a workload's traffic) on the health port alone. The controller is in the ambient mesh, so its probe also arrives on HBONE.
-func buildOwnerGatewayIngressPolicy(owner string, cfg *config.Config, ownerRefs []metav1.OwnerReference) *networkingv1.NetworkPolicy {
+func ownerGatewayIngressRules(owner string, cfg *config.Config) []networkingv1.NetworkPolicyIngressRule {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
 	first, last := ownerGatewayPortRange()
 	from := intstr.FromInt(first)
@@ -252,7 +252,6 @@ func buildOwnerGatewayIngressPolicy(owner string, cfg *config.Config, ownerRefs 
 			"app.kubernetes.io/instance":  cfg.APIServerInstanceLabel,
 		}},
 	}
-	name := ownerGatewayName(cfg.ReleaseName, owner)
 	health := intstr.FromInt(cfg.EnvoyPort)
 	probe := make([]networkingv1.NetworkPolicyPeer, 0, len(cfg.IstioHostProbeSNAT))
 	for _, cidr := range cfg.IstioHostProbeSNAT {
@@ -272,21 +271,15 @@ func buildOwnerGatewayIngressPolicy(owner string, cfg *config.Config, ownerRefs 
 	if len(probe) > 0 {
 		ingress = append(ingress, networkingv1.NetworkPolicyIngressRule{From: probe, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &health}}})
 	}
-	return &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{Name: name + "-ingress", Namespace: cfg.Namespace, Labels: ownerGatewayLabels(cfg.ReleaseName, owner), OwnerReferences: ownerRefs},
-		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/component": ownerGatewayComponent, envoyOwnerLabel: owner}},
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			Ingress:     ingress,
-		},
-	}
+	return ingress
 }
 
-func buildOwnerGatewayEgressPolicy(owner string, cfg *config.Config, ownerRefs []metav1.OwnerReference) *networkingv1.NetworkPolicy {
-	np := BuildGatewayEgressNetworkPolicy(ownerGatewayName(cfg.ReleaseName, owner), cfg, metav1.OwnerReference{})
+func buildOwnerGatewayPolicy(owner string, cfg *config.Config, ownerRefs []metav1.OwnerReference) *networkingv1.NetworkPolicy {
+	np := BuildGatewayNetworkPolicy(ownerGatewayName(cfg.ReleaseName, owner), owner, cfg, metav1.OwnerReference{})
 	np.Labels = ownerGatewayLabels(cfg.ReleaseName, owner)
 	np.OwnerReferences = ownerRefs
 	np.Spec.PodSelector = metav1.LabelSelector{MatchLabels: map[string]string{"app.kubernetes.io/component": ownerGatewayComponent, envoyOwnerLabel: owner}}
+	np.Spec.Ingress = ownerGatewayIngressRules(owner, cfg)
 	return np
 }
 
@@ -535,10 +528,12 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		},
 		func() error { return r.ensureOwnerGatewayServiceAccount(ctx, owner, refs) },
 		func() error {
-			return r.applyNetworkPolicy(ctx, buildOwnerGatewayIngressPolicy(owner, r.config, refs))
-		},
-		func() error {
-			return r.applyNetworkPolicy(ctx, buildOwnerGatewayEgressPolicy(owner, r.config, refs))
+			policy := buildOwnerGatewayPolicy(owner, r.config, refs)
+			if err := r.applyNetworkPolicy(ctx, policy); err != nil {
+				return err
+			}
+			r.deleteLegacyGatewayPolicies(ctx, name, "-ingress", policy)
+			return nil
 		},
 	)
 	if err != nil {
@@ -907,6 +902,7 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	r.ownerGatewayOffers.Delete(owner)
 	complete = true
 	opts := metav1.DeleteOptions{}
+	legacy := legacyGatewayPolicyNames(name, "-ingress")
 	for _, del := range []struct {
 		kind   string
 		name   string
@@ -919,10 +915,11 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 		}},
 		{"Secret", name + ownerGatewayLeafSuffix, func() error { return r.deleteSecret(ctx, name+ownerGatewayLeafSuffix, opts) }},
 		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
-		{"NetworkPolicy", name + "-ingress", func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts) }},
-		{"NetworkPolicy", name + "-gateway-egress", func() error {
-			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
+		{"NetworkPolicy", name + "-gateway-policy", func() error {
+			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-policy", opts)
 		}},
+		{"NetworkPolicy", legacy[0], func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[0], opts) }},
+		{"NetworkPolicy", legacy[1], func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[1], opts) }},
 	} {
 		err := del.remove()
 		if err == nil || k8serrors.IsNotFound(err) {
@@ -1072,13 +1069,14 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
-// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the seven deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
+// UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the eight deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 	if gatewayDeletesSettled(&r.ownGatewayGone, name, r.clockNow()) {
 		return
 	}
 	found, complete := false, true
 	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
+	legacy := legacyGatewayPolicyNames(name, "-gateway-ingress")
 	for _, del := range []struct {
 		kind   string
 		name   string
@@ -1090,11 +1088,14 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
 		}},
 		{"Secret", EnvoyLeafSecretName(name), func() error { return r.deleteSecret(ctx, EnvoyLeafSecretName(name), opts) }},
-		{"NetworkPolicy", name + "-gateway-ingress", func() error {
-			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-ingress", opts)
+		{"NetworkPolicy", name + "-gateway-policy", func() error {
+			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-policy", opts)
 		}},
-		{"NetworkPolicy", name + "-gateway-egress", func() error {
-			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
+		{"NetworkPolicy", legacy[0], func() error {
+			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[0], opts)
+		}},
+		{"NetworkPolicy", legacy[1], func() error {
+			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[1], opts)
 		}},
 		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 	} {
