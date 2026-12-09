@@ -1,3 +1,4 @@
+import type { StarterKitView } from "api-server-api";
 import { useId, useMemo, useState } from "react";
 
 import { DialogBody, DialogHeader, Modal } from "@/components/modal";
@@ -7,8 +8,9 @@ import { Callout } from "@/components/ui/callout";
 import { ListSkeleton } from "../../../components/list-skeleton.js";
 import { useStore } from "../../../store.js";
 import { useConnectionTemplates } from "../../connections/api/queries.js";
-import { useStarterKits } from "../api/queries.js";
+import { useFeaturedKits, useStarterKits } from "../api/queries.js";
 import type { KitSource } from "../lib/catalog-cards.js";
+import { FeaturedKitsBanner } from "./featured-kits-banner.js";
 import { KitFilterBar, KitSourceTabs, useKitFilter } from "./kit-browser.js";
 import { KitCard } from "./kit-card.js";
 import { KitCatalogEmpty, KitCategoryGroups } from "./kit-catalog-panel.js";
@@ -33,7 +35,8 @@ export function BrowseKitsModal() {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The starter kit catalog: search and the
- * "Import from link" button, a tab for the team's kits and one for the
+ * "Import from link" button, the install's featured kits while nothing is
+ * searched, a tab for the team's kits and one for the
  * community's, and the selected tab's kits under category headings. The
  * Starter kits page and the Browse starter kits dialog both show it, and the
  * store keeps the selected tab, so the dialog that the kit page's Back opens
@@ -42,6 +45,7 @@ export function BrowseKitsModal() {
 export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
   const navigateToStarterKit = useStore((s) => s.navigateToStarterKit);
   const kits = useStarterKits();
+  const featured = useFeaturedKits();
   const templates = useConnectionTemplates();
   const templateById = useMemo(
     () => new Map((templates.data ?? []).map((t) => [t.id, t])),
@@ -55,6 +59,10 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
   const counts = {
     team: matched.team.length,
     community: matched.community.length,
+  };
+  const openKit = (kit: StarterKitView) => {
+    onOpenKit?.();
+    navigateToStarterKit(kit.catalog, kit.id);
   };
   const panelIdPrefix = useId();
   const panelId = (kitSource: KitSource) => `${panelIdPrefix}-${kitSource}`;
@@ -95,6 +103,9 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
             onQueryChange={setQuery}
             action={importFromLink}
           />
+          {query.trim() === "" && featured.length > 0 && (
+            <FeaturedKitsBanner kits={featured} onOpen={openKit} />
+          )}
           <KitSourceTabs
             value={source}
             onValueChange={setSource}
@@ -123,10 +134,7 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
                     kit={kit}
                     templates={templates.data ?? []}
                     templateById={templateById}
-                    onOpen={() => {
-                      onOpenKit?.();
-                      navigateToStarterKit(kit.catalog, kit.id);
-                    }}
+                    onOpen={() => openKit(kit)}
                   />
                 )}
               />

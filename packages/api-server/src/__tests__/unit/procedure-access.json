@@ -282,6 +282,7 @@
   "spend.turns": "query spend:read on agent",
   "starterKits.applyToAgent": "mutation kits:manage on account",
   "starterKits.create": "mutation kits:manage on account",
+  "starterKits.featured": "query platform:read on agents",
   "starterKits.get": "query platform:read on agents",
   "starterKits.inspect": "query kits:read on account",
   "starterKits.list": "query platform:read on agents",

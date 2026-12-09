@@ -399,6 +399,7 @@ export type {
   StarterKitScheduleOverride,
   StarterKitView,
   StarterKitsService,
+  FeaturedKitAddress,
   ResolvedStarterKit,
   SeedStamp,
   KitUpdatePending,

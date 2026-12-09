@@ -1,6 +1,6 @@
 # Starter Kits
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 A **Starter Kit** is a proven way of working applied to a new Agent.
 It brings the connections, channels and schedules a job needs, optionally its own agent image, and an onboarding step that asks only for what the user alone can supply.
@@ -32,6 +32,7 @@ An operator can switch off a built-in kit or point its image elsewhere in the ch
 
 The catalog entry names the **Kit Publisher**, the platform team or a user, and the publisher decides which tab lists the kit.
 The kit's own file cannot claim it, so a user's kit never passes as the team's.
+The install features a few kits above the tabs, named by address in `starterKits.featured`; an address that names no kit is skipped.
 
 Kits are read from public GitHub anonymously, and from at most one GitHub Enterprise host with a credential the install holds.
 Only a catalog the operator placed on that host, or the built-in one, may point at it.
@@ -94,13 +95,11 @@ The kit's `onboarding` field decides what the session opens with:
 
 The briefing is composed from the Agent's state when the turn is sent, not at create.
 It names the definition and its commit, each connection with whether it is connected now, the schedules and the bound channel.
-The chat shows it as a collapsed Setup instructions card.
 
 An Agent from a kit with a briefing is **not fully configured** until the agent says so.
 While onboarding is pending, the agent's MCP session carries tools to set a checklist of what it needs from the user, tick steps, and mark onboarding complete.
 The platform verifies no step; only the completion stamp counts.
 Until then the scheduler **holds every recurring schedule** of that Agent: each occurrence is skipped, and the cadence goes on.
-The agents list shows an Onboarding tag with the checklist's progress.
 An Agent with no briefing to read, from `false` or a command, is stamped onboarded at create.
 
 ### Linked Kit

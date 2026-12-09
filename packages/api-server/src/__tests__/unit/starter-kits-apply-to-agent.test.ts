@@ -307,6 +307,7 @@ function makeHarness(
         throw new Error("no linked kit in this test");
       },
     },
+    featured: [],
     sessionPair: async () => undefined,
     runtimeMutator: {
       bump: async (_id, events) => {

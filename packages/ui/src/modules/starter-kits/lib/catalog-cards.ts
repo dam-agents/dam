@@ -1,6 +1,7 @@
 import type {
   ConnectionTemplateView,
   EgressPreset,
+  FeaturedKitAddress,
   StarterKitView,
 } from "api-server-api";
 import { match } from "ts-pattern";
@@ -117,4 +118,17 @@ export function sortKits(kits: readonly StarterKitView[]): StarterKitView[] {
       CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) ||
       a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
   );
+}
+
+export function resolveFeaturedKits(
+  addresses: readonly FeaturedKitAddress[],
+  kits: readonly StarterKitView[],
+): StarterKitView[] {
+  const found = addresses.flatMap((address) => {
+    const kit = kits.find(
+      (k) => k.catalog === address.catalog && k.id === address.id,
+    );
+    return kit ? [kit] : [];
+  });
+  return [...new Set(found)];
 }

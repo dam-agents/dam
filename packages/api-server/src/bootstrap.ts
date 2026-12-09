@@ -361,6 +361,7 @@ import {
   createKitSeedOutcome,
   createResolvedCatalogRepository,
   parseCatalogSeeds,
+  parseFeaturedKits,
   parseKitRef,
 } from "./modules/starter-kits/index.js";
 import {
@@ -872,11 +873,16 @@ export async function bootstrap() {
     scanSkills: scanKitSkills,
     sourceForEntry: kitSourceForEntry,
   });
+  const catalogSeeds = parseCatalogSeeds(
+    config.starterKitsCatalogs,
+    kitGitHosts,
+  );
+  const featuredKits = parseFeaturedKits(
+    config.starterKitsFeatured,
+    catalogSeeds.map((c) => c.name),
+  );
   const starterKitsRefresh = createCatalogRefresh({
-    catalogs: parseCatalogSeeds(
-      config.starterKitsCatalogs,
-      kitGitHosts,
-    ).flatMap((c) => {
+    catalogs: catalogSeeds.flatMap((c) => {
       const located = createCatalogSourceFromLocator(
         kitGitHosts,
         c.locator,
@@ -3462,6 +3468,7 @@ export async function bootstrap() {
     starterKitsRepo: resolvedCatalog,
     kitUpstream,
     linkedKits,
+    featuredKits,
     firePair,
     runBoundary,
     apiKeysModule,

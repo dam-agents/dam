@@ -23,6 +23,7 @@ vi.mock("../../store.js", () => ({
 }));
 vi.mock("../../modules/starter-kits/api/queries.js", () => ({
   useStarterKits: () => kits.state,
+  useFeaturedKits: () => [],
 }));
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useConnectionTemplates: () => ({ data: [] }),

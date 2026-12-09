@@ -508,6 +508,10 @@ spec:
             - name: STARTER_KITS_CATALOGS
               value: {{ $catalogs | toJson | quote }}
             {{- end }}
+            {{- with .Values.starterKits.featured }}
+            - name: STARTER_KITS_FEATURED
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- if $hasGhe }}
             - name: GITHUB_ENTERPRISE_HOST
               value: {{ $gheHost | quote }}

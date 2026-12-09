@@ -60,6 +60,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A crash notice carrying the link stays until it is closed, so *Tab* reaches the link and *Enter* opens the chat as a click does.
 - **Starter kit** — a ready setup an agent is created from (connections, schedules, size).
   The Starter kits page and the *Browse starter kits* dialog list the platform team's kits and the users' kits on two tabs, *<brand> team* and *Community*, each with its kit count, under category headings; the search keeps the selected tab and the counts show each tab's matches.
+  Above the tabs, a *Featured kits* banner shows the kits the install features, one at a time, with *See details* and a dot per kit; it hides while the search has text.
   A card shows the kit's name, its short description and one tag per connection the kit needs; a community card also names its author, linked to the author's page in a new tab, and a team card names no one.
   The kit's modal says who publishes it: "By" the brand, with a check mark, for the platform team's kits, or "By" a named user, linked.
 - **Connection** — a stored credential (model provider, GitHub, Slack…) granted to agents.
