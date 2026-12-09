@@ -185,7 +185,7 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *ru
 		},
 		func() error { return r.applyRunnerPVC(ctx, owner) },
 		func() error { return r.applyService(ctx, r.buildRunnerService(owner, refs)) },
-		func() error { return applyNetworkPolicy(ctx, r.client, np) },
+		func() error { return r.applyNetworkPolicy(ctx, np) },
 	); err != nil {
 		return nil, false, err
 	}
@@ -947,6 +947,7 @@ func (r *AgentReconciler) ReconcileOrphanRunnerLeftovers(ctx context.Context) {
 						slog.Warn("runner leftovers: an object was not removed", "owner", owner, "kind", object.kind, "name", object.name, "error", err)
 						r.leftoverEvent(ctx, object, ns, "the owner's VM runner was deleted and this object refuses its delete; an operator removes it when the runner's owner has no Agent left")
 					}
+					r.forgotChild(ns, object.kind, object.name)
 				}
 				slog.Info("runner leftovers: removed what a deleted runner left of an owner with no agents", "owner", owner, "objects", len(left.objects), "claim", left.claim != nil)
 			}
@@ -1042,8 +1043,8 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 		gvr        schema.GroupVersionResource
 		remove     func(name string, opts metav1.DeleteOptions) error
 	}{
-		{"cert-manager.io/v1", "Certificate", certificateGVR, func(name string, opts metav1.DeleteOptions) error {
-			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, name, opts)
+		{"cert-manager.io/v1", "Certificate", CertificateGVR, func(name string, opts metav1.DeleteOptions) error {
+			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, name, opts)
 		}},
 		{"v1", "Secret", secretsGVR, func(name string, opts metav1.DeleteOptions) error {
 			return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts)
@@ -1120,8 +1121,8 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	r.forgetRunnerHandoffUnstaged(name)
 	var checkedUsageUID types.UID
 	for _, left := range []runnerObject{
-		{gvr: certificateGVR, apiVersion: "cert-manager.io/v1", kind: "Certificate", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
-			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)
+		{gvr: CertificateGVR, apiVersion: "cert-manager.io/v1", kind: "Certificate", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
+			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)
 		}},
 		{gvr: secretsGVR, apiVersion: "v1", kind: "Secret", name: name, reason: reasonRunnerObjectLeftBehind, remove: func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) }},
 		{gvr: secretsGVR, apiVersion: "v1", kind: "Secret", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
@@ -1161,6 +1162,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 			slog.Warn("removing a VM runner left an object behind", "owner", owner, "kind", left.kind, "name", left.name, "error", err)
 			r.leftoverEvent(ctx, left, ns, "the owner's VM runner was deleted, so this object was left behind; the runner sweep removes it once the owner has no Agent left, and a claim it only reports")
 		}
+		r.forgotChild(ns, left.kind, left.name)
 	}
 	r.runnerMu.Lock()
 	delete(r.runners, owner)
@@ -1287,7 +1289,7 @@ func (r *AgentReconciler) runnerOOMKill(ctx context.Context, owner string) runne
 
 // UNIT_BOUNDARY_DESCRIPTION: what cert-manager says about a Certificate it has not issued yet — a missing issuer, a CA that is not ready, a rate limit — from its Ready condition. Empty when it says nothing, or the Certificate cannot be read.
 func (r *AgentReconciler) certificateNotReady(ctx context.Context, name string) string {
-	cert, err := r.dynamic.Resource(certificateGVR).Namespace(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+	cert, err := r.dynamic.Resource(CertificateGVR).Namespace(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return ""
 	}
