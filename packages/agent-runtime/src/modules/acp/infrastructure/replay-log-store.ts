@@ -10,8 +10,8 @@ import {
 
 type OnWritten = (position: number) => void;
 
-/* UNIT_BOUNDARY_DESCRIPTION: the Replay Log's format version. Files of an earlier version read as absent, so each such session's next open rebuilds its log whole from the harness's own history, once. Version 1 files could have missed lines a harness lease closed the file under. Version 2 files were written by one writer per lease, so a session that moved could still lose lines, and they have no queue records or turn start lines; version 3 is the first written by the agent's one Session Transcript. */
-const FORMAT_VERSION = 3;
+/* UNIT_BOUNDARY_DESCRIPTION: the Replay Log's format version. Files of an earlier version read as absent, so each such session's next open rebuilds its log whole from the harness's own history, once. Version 1 files could have missed lines a harness lease closed the file under; version 2 is written by the agent's one Session Transcript. */
+const FORMAT_VERSION = 2;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEADER_MAX_BYTES = 4 * 1024;
 const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
