@@ -77,6 +77,7 @@ type AgentReconciler struct {
 	statefulSets          cache.MutationCache
 	runnerDeploys         cache.MutationCache
 	runnerPodCache        corelisters.PodLister
+	credentialCache       corelisters.SecretLister
 	nodeCache             corelisters.NodeLister
 	nodeCacheSynced       cache.InformerSynced
 	vmRunning             sync.Map
@@ -258,6 +259,12 @@ func (r *AgentReconciler) WithRunnerCaches(deployments cache.SharedIndexInformer
 	return r
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: every reconcile listed its owner's credential Secrets live, and the controller already watches those Secrets to reconcile the agents that use them, so that watch's cache answers instead. A reconciler built without it — the tests — lists live.
+func (r *AgentReconciler) WithCredentialCache(lister corelisters.SecretLister) *AgentReconciler {
+	r.credentialCache = lister
+	return r
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a not-ready agent's reconcile asks about a node, and the requeue behind it runs from three seconds to a minute, so on a lost node the ask scales with the number of agents waiting there. The node watch answers instead, as the runner pods' cache does, and its sync decides whether it can answer at all: a watch that has not synced reads as a node that cannot be read, never as a node that is gone. The cache is not waited for at startup, since a cluster without the node read permission must still run everything else. A reconciler built without the cache — the tests — reads nodes live.
 func (r *AgentReconciler) WithNodeCache(lister corelisters.NodeLister, synced cache.InformerSynced) *AgentReconciler {
 	r.nodeCache, r.nodeCacheSynced = lister, synced
@@ -339,7 +346,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	agentSpec := &agent.Spec
 
-	credentialSecrets, err := listAgentCredentialSecrets(ctx, r.client, r.config.Namespace, name, owner, agentSpec)
+	credentialSecrets, err := r.listAgentCredentialSecrets(ctx, name, owner, agentSpec)
 	if err != nil {
 		return r.setError(ctx, name, fmt.Sprintf("listing credential secrets: %v", err))
 	}
