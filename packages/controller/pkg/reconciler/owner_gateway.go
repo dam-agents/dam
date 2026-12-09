@@ -1651,8 +1651,7 @@ func (r *AgentReconciler) retireOrphanOwnerFiles(ctx context.Context, gateways [
 		slog.Warn("orphan owner files: skipped, the Agent store is not the absorbed one", "error", err)
 		return
 	}
-	ns := r.config.Namespace
-	listed, err := r.meta.Resource(secretsGVR).Namespace(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent})
+	listed, err := r.meta.Resource(secretsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent})
 	if err != nil {
 		slog.Warn("orphan owner files: listing Secrets failed", "error", err)
 		return
@@ -1666,7 +1665,7 @@ func (r *AgentReconciler) retireOrphanOwnerFiles(ctx context.Context, gateways [
 	owners := map[string]bool{}
 	for i := range listed.Items {
 		owner := listed.Items[i].Labels[envoyOwnerLabel]
-		if owner == "" || gated[owner] {
+		if owner == "" {
 			continue
 		}
 		// UNIT_BOUNDARY_DESCRIPTION: the leaf Secret of an owner gateway carries the same labels, so a candidate is one of the two Secrets the gateway's files live under, named for the owner it serves.
@@ -1675,34 +1674,59 @@ func (r *AgentReconciler) retireOrphanOwnerFiles(ctx context.Context, gateways [
 		}
 		owners[owner] = true
 	}
-	secrets := r.client.CoreV1().Secrets(ns)
 	for owner := range owners {
 		key := orphanOwnerFilesPrefix + owner
-		agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
-		if err != nil {
-			slog.Warn("orphan owner files: listing an owner's Agents failed", "owner", owner, "error", err)
-			continue
-		}
-		if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
+		// UNIT_BOUNDARY_DESCRIPTION: an owner whose gateway the sweep saw is not gone, and its grace must end here: leaving the key would make the next absence delete at once on this pass's timestamp.
+		if gated[owner] {
 			r.orphans.clear(key)
 			continue
 		}
-		if _, first, expired := r.orphans.check(key, r.clockNow(), orphanGrace); first || !expired {
-			if first {
-				slog.Info("orphan owner files: an owner's gateway is gone and it has no Agent left; its files are removed if that lasts", "owner", owner, "grace", orphanGrace)
-			}
-			continue
+		// UNIT_BOUNDARY_DESCRIPTION: the pass holds the owner's lock, which a reconcile of one of the owner's agents holds while it builds its runner and renders its gateway, so a returning owner cannot create the Deployment or rewrite the files between what this reads and what it deletes.
+		lock := r.ownerLock(owner)
+		lock.Lock()
+		r.retireOwnerFiles(ctx, owner)
+		lock.Unlock()
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the caller holds the owner's lock. The gateway's Deployment is read again rather than taken from the sweep's list, since a reconcile may have created it after that list, and its presence ends the owner's grace as a live Agent does, so an owner that comes back and leaves again waits the whole grace over. Only an owner with neither, and with no Agent in either store, loses its files, and only after that grace.
+func (r *AgentReconciler) retireOwnerFiles(ctx context.Context, owner string) {
+	key := orphanOwnerFilesPrefix + owner
+	ns := r.config.Namespace
+	_, err := r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
+	switch {
+	case err == nil:
+		r.orphans.clear(key)
+		return
+	case !k8serrors.IsNotFound(err):
+		slog.Warn("orphan owner files: reading an owner gateway's Deployment failed", "owner", owner, "error", err)
+		return
+	}
+	agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
+	if err != nil {
+		slog.Warn("orphan owner files: listing an owner's Agents failed", "owner", owner, "error", err)
+		return
+	}
+	if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
+		r.orphans.clear(key)
+		return
+	}
+	if _, first, expired := r.orphans.check(key, r.clockNow(), orphanGrace); first || !expired {
+		if first {
+			slog.Info("orphan owner files: an owner's gateway is gone and it has no Agent left; its files are removed if that lasts", "owner", owner, "grace", orphanGrace)
 		}
-		complete := true
-		for _, name := range []string{ownerGatewayFilesName(r.config.ReleaseName, owner), ownerGatewayName(r.config.ReleaseName, owner)} {
-			found, done := deleteLabelled(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
-			complete = complete && done
-			if found {
-				slog.Info("orphan owner files: removed an owner gateway's files nothing collects", "secret", name, "owner", owner)
-			}
+		return
+	}
+	secrets := r.client.CoreV1().Secrets(ns)
+	complete := true
+	for _, name := range []string{ownerGatewayFilesName(r.config.ReleaseName, owner), ownerGatewayName(r.config.ReleaseName, owner)} {
+		found, done := deleteLabelled(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
+		complete = complete && done
+		if found {
+			slog.Info("orphan owner files: removed an owner gateway's files nothing collects", "secret", name, "owner", owner)
 		}
-		if complete {
-			r.orphans.clear(key)
-		}
+	}
+	if complete {
+		r.orphans.clear(key)
 	}
 }

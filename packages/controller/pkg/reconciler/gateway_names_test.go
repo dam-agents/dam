@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -376,6 +377,163 @@ func TestGatewayNames_TheRolloutSweepKeepsAForeignSecretAtTheOwnerFilesName(t *t
 	assert.Equal(t, foreign.Data, kept.Data)
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the controller's own legacy files are removed beside it")
+}
+
+// TEST_SCENARIO: an owner that comes back between the sweep's list and its delete — a reconcile of one of its agents creating the Deployment, or the Agent itself — keeps its files: the pass holds the owner's lock and reads both again under it, so what it deletes is what it checked.
+func TestGatewayNames_TheOrphanFilesSweepKeepsFilesOfAnOwnerThatCameBack(t *testing.T) {
+	for _, arrival := range []string{"deployment", "agent"} {
+		t.Run(arrival, func(t *testing.T) {
+			ctx, ns := context.Background(), "test-agents"
+			r, _, _ := servedVMReconciler(t)
+			now := time.Now()
+			r.clock = func() time.Time { return now }
+			filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+			legacy := getSecret(t, r, filesName).DeepCopy()
+			legacy.Name, legacy.ResourceVersion = legacyName, ""
+			_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+			require.NoError(t, err)
+			require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+			deleteAgent(t, r, "my-agent")
+			r.rollOwnerGateways(ctx)
+			now = now.Add(orphanGrace + time.Minute)
+
+			appeared := false
+			r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+				if !appeared {
+					appeared = true
+					switch arrival {
+					case "deployment":
+						_, err := r.client.AppsV1().Deployments(ns).Create(ctx, buildOwnerGatewayDeployment(testOwner, r.config, nil), metav1.CreateOptions{})
+						require.NoError(t, err)
+					case "agent":
+						agent := vmAgentCR()
+						agent.Labels = map[string]string{envoyOwnerLabel: testOwner}
+						createAgents(t, r, agent)
+					}
+				}
+				return false, nil, nil
+			})
+			r.rollOwnerGateways(ctx)
+			require.True(t, appeared, "the owner came back after the sweep listed its Secrets")
+
+			for _, name := range []string{filesName, legacyName} {
+				_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+				assert.NoError(t, err, "%s stays: the owner came back before the delete", name)
+			}
+		})
+	}
+}
+
+// TEST_SCENARIO: an owner seen again — its gateway Deployment, or an Agent — ends its grace, so an absence, a return and a second absence waits a whole grace from the second one: the first absence's timestamp must not let the sweep delete at once.
+func TestGatewayNames_TheOrphanFilesGraceRestartsWithTheOwnersReturn(t *testing.T) {
+	for _, arrival := range []string{"deployment", "agent"} {
+		t.Run(arrival, func(t *testing.T) {
+			ctx, ns := context.Background(), "test-agents"
+			r, _, _ := servedVMReconciler(t)
+			now := time.Now()
+			r.clock = func() time.Time { return now }
+			filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+			legacy := getSecret(t, r, filesName).DeepCopy()
+			legacy.Name, legacy.ResourceVersion = legacyName, ""
+			_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+			require.NoError(t, err)
+			require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+			deleteAgent(t, r, "my-agent")
+
+			r.rollOwnerGateways(ctx)
+			now = now.Add(orphanGrace + time.Minute)
+			switch arrival {
+			case "deployment":
+				seen := false
+				r.client.(*fake.Clientset).PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					if !seen && action.(k8stesting.GetAction).GetName() == legacyName {
+						seen = true
+						return true, buildOwnerGatewayDeployment(testOwner, r.config, nil), nil
+					}
+					return false, nil, nil
+				})
+				r.rollOwnerGateways(ctx)
+				require.True(t, seen, "the sweep saw the owner's gateway come back")
+			case "agent":
+				agent := vmAgentCR()
+				agent.Labels = map[string]string{envoyOwnerLabel: testOwner}
+				createAgents(t, r, agent)
+				r.rollOwnerGateways(ctx)
+				deleteAgent(t, r, "my-agent")
+			}
+			for _, name := range []string{filesName, legacyName} {
+				_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, err, "%s is kept while the owner is there", name)
+			}
+
+			now = now.Add(time.Minute)
+			r.rollOwnerGateways(ctx)
+			now = now.Add(orphanGrace - time.Minute)
+			r.rollOwnerGateways(ctx)
+			for _, name := range []string{filesName, legacyName} {
+				_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+				require.NoError(t, err, "%s waits the grace the return restarted", name)
+			}
+
+			now = now.Add(2 * time.Minute)
+			r.rollOwnerGateways(ctx)
+			for _, name := range []string{filesName, legacyName} {
+				_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+				assert.True(t, k8serrors.IsNotFound(err), "%s is removed once the second absence outlasts the grace", name)
+			}
+		})
+	}
+}
+
+// TEST_SCENARIO: the sweep's own list already says the owner's gateway is there, and that ends the owner's grace just as the live read does: a grace left standing would let the next absence delete at once.
+func TestGatewayNames_TheSweepEndsTheGraceOfAnOwnerWhoseGatewayItSees(t *testing.T) {
+	r, _, _ := servedVMReconciler(t)
+	key := orphanOwnerFilesPrefix + testOwner
+	r.orphans.since.Store(key, time.Now().Add(-orphanGrace-time.Minute))
+
+	r.retireOrphanOwnerFiles(context.Background(), []appsv1.Deployment{*buildOwnerGatewayDeployment(testOwner, r.config, nil)})
+
+	_, held := r.orphans.since.Load(key)
+	assert.False(t, held, "the grace ends once the owner's gateway is seen")
+}
+
+// TEST_SCENARIO: the sweep is about to delete an ownerless owner's files while a reconcile holds the owner's lock; it waits, and the Agent that reconcile creates is there by the time it reads, so the files stay.
+func TestGatewayNames_TheOrphanFilesSweepWaitsForTheOwnersLock(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+	legacy := getSecret(t, r, filesName).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = legacyName, ""
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.client.AppsV1().Deployments("test-agents").Delete(ctx, legacyName, metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
+	r.orphans.since.Store(orphanOwnerFilesPrefix+testOwner, now.Add(-orphanGrace-time.Minute))
+
+	lock := r.ownerLock(testOwner)
+	lock.Lock()
+	done := make(chan struct{})
+	go func() {
+		r.rollOwnerGateways(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Fatal("the sweep went ahead while a reconcile held the owner's lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	agent := vmAgentCR()
+	agent.Labels = map[string]string{envoyOwnerLabel: testOwner}
+	createAgents(t, r, agent)
+	lock.Unlock()
+	<-done
+
+	for _, name := range []string{filesName, legacyName} {
+		_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, name, metav1.GetOptions{})
+		assert.NoError(t, err, "%s stays: the owner had an Agent under the lock", name)
+	}
 }
 
 // TEST_SCENARIO: an owner whose files exist only under the legacy name, written by an older controller, resumes its repair state from that Secret's annotation, and the new Secret wins once it exists.
