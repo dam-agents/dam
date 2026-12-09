@@ -31,13 +31,20 @@ import { useBrowserControl } from "../hooks/use-browser-control.js";
 import { addressUrl } from "../lib/address.js";
 import { browserLinkLabel } from "../lib/browser-link.js";
 import { CLEAR_DATA_CONFIRM } from "../lib/clear-data.js";
+import {
+  frameDistance,
+  frameSignature,
+  NEW_FRAME_DISTANCE,
+} from "../lib/frame-signature.js";
 import { BrowserTabBar } from "./browser-tab-bar.js";
 import { StreamView } from "./stream-view.js";
 
 const SIGN_IN_NOTICE_KEY = "platform.browserPanel.signInNoticeSeen";
 const SLOW_START_MS = 20_000;
 const SWITCH_SETTLE_MS = 500;
+const SWITCH_SAME_LOOK_MS = 3_000;
 const SWITCH_GIVE_UP_MS = 10_000;
+const SWITCH_CHECK_MS = 100;
 
 interface Props {
   agentId: string;
@@ -76,24 +83,40 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
     stream.restartBrowser();
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the screen still shows the tab before for a moment after the tab in front changes, until the runtime has switched and the video caught up, so it is covered at once and uncovered shortly after the runtime confirms the switch, or after a while without one. */
+  /* UNIT_BOUNDARY_DESCRIPTION: after the tab in front changes, the video keeps showing the tab before until the runtime has switched and the stream caught up, which on a busy machine takes seconds. So the screen is covered at once and uncovered once the runtime confirms the switch and the picture clearly differs from the one at the switch; when it cannot tell — no picture to read — half a second after the confirmation, when the two tabs look alike after three seconds, and after ten seconds in any case. */
   const [switching, setSwitching] = useState(false);
   const shownTab = useRef(stream.activeTab);
+  const frameBefore = useRef<Uint8ClampedArray | null>(null);
   useEffect(() => {
     const before = shownTab.current;
     shownTab.current = stream.activeTab;
-    if (before && stream.activeTab && before !== stream.activeTab)
-      setSwitching(true);
+    if (!before || !stream.activeTab || before === stream.activeTab) return;
+    frameBefore.current = frameSignature(screenRef.current);
+    setSwitching(true);
   }, [stream.activeTab]);
-  const switched = stream.confirmedTab === stream.activeTab;
+  const switched = useRef(false);
+  switched.current = stream.confirmedTab === stream.activeTab;
   useEffect(() => {
     if (!switching) return;
-    const timer = setTimeout(
-      () => setSwitching(false),
-      switched ? SWITCH_SETTLE_MS : SWITCH_GIVE_UP_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [switching, switched, stream.activeTab]);
+    const startedAt = Date.now();
+    let confirmedAt: number | null = null;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (now - startedAt >= SWITCH_GIVE_UP_MS) return setSwitching(false);
+      if (!switched.current) return;
+      confirmedAt ??= now;
+      const before = frameBefore.current;
+      const current = frameSignature(screenRef.current);
+      const waited = now - confirmedAt;
+      const done =
+        !before || !current
+          ? waited >= SWITCH_SETTLE_MS
+          : frameDistance(before, current) >= NEW_FRAME_DISTANCE ||
+            waited >= SWITCH_SAME_LOOK_MS;
+      if (done) setSwitching(false);
+    }, SWITCH_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [switching, stream.activeTab]);
 
   const shownUrl = stream.page.url === "about:blank" ? "" : stream.page.url;
   const setActiveUrl = useStore((s) => s.setBrowserActiveUrl);
