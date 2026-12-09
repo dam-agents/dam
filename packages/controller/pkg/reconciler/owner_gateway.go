@@ -620,6 +620,7 @@ func (r *AgentReconciler) retireLegacyOwnerFiles(ctx context.Context, owner stri
 		return
 	}
 	preconditions := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &legacy.UID, ResourceVersion: &legacy.ResourceVersion}}
+	r.forgetSecretKey(name)
 	if err := r.client.CoreV1().Secrets(ns).Delete(ctx, name, preconditions); err != nil {
 		if !k8serrors.IsNotFound(err) && !k8serrors.IsConflict(err) {
 			slog.Warn("owner gateway: deleting the legacy files failed", "owner", owner, "error", err)
@@ -780,11 +781,11 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 		remove func() error
 	}{
 		{"Deployment", name, func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) }},
-		{"Secret", files, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, files, opts) }},
+		{"Secret", files, func() error { return r.deleteSecret(ctx, files, opts) }},
 		{"Certificate", name + ownerGatewayLeafSuffix, func() error {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts)
 		}},
-		{"Secret", name + ownerGatewayLeafSuffix, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts) }},
+		{"Secret", name + ownerGatewayLeafSuffix, func() error { return r.deleteSecret(ctx, name+ownerGatewayLeafSuffix, opts) }},
 		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 		{"NetworkPolicy", name + "-ingress", func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts) }},
 		{"NetworkPolicy", name + "-gateway-egress", func() error {
@@ -805,6 +806,7 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 		}
 	}
 	secrets := r.client.CoreV1().Secrets(ns)
+	r.forgetSecretKey(name)
 	legacyFound, legacyComplete := legacyDelete(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
 	return found || legacyFound, complete && legacyComplete
 }
@@ -981,7 +983,7 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		{"Certificate", EnvoyLeafSecretName(name), func() error {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
 		}},
-		{"Secret", EnvoyLeafSecretName(name), func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, EnvoyLeafSecretName(name), opts) }},
+		{"Secret", EnvoyLeafSecretName(name), func() error { return r.deleteSecret(ctx, EnvoyLeafSecretName(name), opts) }},
 		{"NetworkPolicy", name + "-gateway-ingress", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-ingress", opts)
 		}},

@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 The `dam` CLI is the command-line client of a DAM install.
 Users install it from npm on their own machine and point it at an install, and every Agent's image carries the same client for the install it runs on.
@@ -11,7 +11,7 @@ It is at parity with the web UI: every action a user can take in the browser has
 ### A thin client
 
 The CLI shares the api-server's contract package, and calls the api-server over plain HTTP for most commands.
-The doors that open a live conversation or a shell, such as attaching to a harness, a headless run or SSH, open a WebSocket to the api-server's relays.
+The doors that open a live conversation, such as attaching to a harness or a headless run, open a WebSocket to the api-server's relays.
 
 The CLI owns no domain logic.
 Each command group is a thin surface over the procedures its subsystem already exposes, so the concepts live on that subsystem's page.
@@ -98,16 +98,6 @@ A run that loses its connection reconnects and finishes from the record.
 The CLI never answers a permission request, because an automatic deny would also deny the platform's network approvals.
 It prints which approval the run waits on, and a person answers it on Home or in the approvals queue.
 A request nobody answers within the runtime's wait is dropped, and the turn runs on.
-
-### SSH access
-
-The CLI opens a plain login shell in the Agent's workspace, and supports what real SSH does: file copy, port forwarding and editor remote sessions.
-The shell has the Agent's environment, so tools reach the network through its gateway as they do for the harness.
-An `sshd` inside the Agent is started per connection and tunnelled over the Agent's WebSocket; the api-server relays the bytes and reads none of them.
-The user's identity is the bearer checked when the WebSocket opens.
-The SSH key is a transport credential of the CLI's own, so the Agent's host key is not checked.
-The CLI never touches the user's own SSH keys.
-For editors it adds one include line to the user's SSH configuration, pointing at host entries in a file of its own.
 
 ### Agent skill
 

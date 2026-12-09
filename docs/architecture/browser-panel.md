@@ -1,9 +1,9 @@
 # Browser panel
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 The **Browser Panel** lets a user see and use a web app their Agent runs, from a panel beside the chat.
-It may be a dev server or a whole nested platform, with no SSH port-forwarding.
+It may be a dev server or a whole nested platform, with no port-forwarding.
 The app never runs in the user's browser: a Chromium inside the Agent's machine loads it, and the panel shows that browser's screen as video.
 The panel shows only on an Agent that requires named connections, which a new Agent does by default.
 
@@ -79,7 +79,7 @@ The panel uses two connections, as the picture shows.
    One supervisor in agent-runtime serves every panel.
    It launches the browser if it is not running, follows its tabs over the DevTools Protocol, and runs the toolbar's actions directly on the tab they name.
    It relaunches a browser that is gone or stops answering, while the panels stay connected and show its state.
-2. **The stream** is one more agent relay beside chat, terminal and SSH, with the same admission ([cli](cli.md)).
+2. **The stream** is one more agent relay beside chat and terminal, with the same admission ([cli](cli.md)).
    The api-server relays it to agent-runtime, which hands it to Selkies on the machine's loopback.
 
 Both halves refuse an Agent that does not require named connections.

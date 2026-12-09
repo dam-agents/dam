@@ -67,7 +67,7 @@ export function terminalEnvLease(
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the program a terminal PTY runs: the image's
  * terminal entrypoint for a harness, and for a shell the agent user's shell
- * started as a login shell, so it reads the same profile as an SSH login.
+ * started as a login shell, so it reads the user's login profile.
  */
 export function terminalProgram(
   launch: TerminalLaunch,
@@ -84,7 +84,7 @@ export function terminalProgram(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the agent user's login shell: the one its passwd
- * entry names, which is the shell `dam ssh` gives the same user, else
+ * entry names, which is the shell a login gives the same user, else
  * `$SHELL`, else `/bin/sh`. A uid with no passwd entry makes the read throw,
  * which counts as no entry.
  */

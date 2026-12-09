@@ -197,16 +197,22 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *ru
 	var dep *appsv1.Deployment
 	var depErr error
 	_ = concurrently(
-		func() error {
-			tls, tlsErr = r.client.CoreV1().Secrets(ns).Get(ctx, r.runnerTLSName(owner), metav1.GetOptions{})
-			return nil
-		},
+		func() error { tls, tlsErr = r.runnerTLSCA(ctx, owner); return nil },
 		func() error { dep, depErr = r.runnerDeployment(ctx, name, true); return nil },
 	)
 	if tlsErr == nil {
 		for _, ref := range refs {
-			if err := r.ensureSecretOwnerReference(ctx, r.runnerTLSName(owner), tls, ref); err != nil {
+			// UNIT_BOUNDARY_DESCRIPTION: the stamp's own read decides what the runner is dialled with, so this pass never keeps a copy the cluster has moved past: a Secret found deleted is no certificate yet, as a live read of it always said, and one found changed — written or not — is what the client and the api-server get.
+			repaired, err := r.ensureSecretOwnerReference(ctx, r.runnerTLSName(owner), tls, ref)
+			if k8serrors.IsNotFound(err) {
+				tls, tlsErr = nil, err
+				break
+			}
+			if err != nil {
 				slog.Warn("vm runner: owning the issued TLS Secret; will retry on next reconcile", "owner", owner, "error", err)
+			}
+			if repaired != nil {
+				tls = repaired
 			}
 		}
 	}
@@ -227,6 +233,8 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *ru
 	return client, ready, nil
 }
 
+type runnerUsageWritten struct{ url, ca, tokenUID, tokenVersion string }
+
 // UNIT_BOUNDARY_DESCRIPTION: what the api-server reads an owner's runner with to show their pools and refuse an agent their storage cannot hold: the runner's URL, the CA its certificate chains to, and a usage capability derived from its token, which the runner accepts on its usage read alone. Neither the token, which creates and deletes machines, nor the TLS Secret, which holds the runner's key, is ever given to the api-server. The Secret carries the runner's labels, so the sweep and an uninstall collect it with the runner, and a label of its own the api-server selects it by; it is written again whenever the token or the CA it was built from changes. What was last written is remembered, so a reconcile whose token and CA have not changed reads nothing more. A runner outside the cluster serves every owner, so its one Secret is written for no owner and carries no owner label.
 func (r *AgentReconciler) applyRunnerUsageSecret(ctx context.Context, owner string, token *corev1.Secret, tls *corev1.Secret, refs []metav1.OwnerReference) error {
 	name, ns := r.runnerUsageName(owner), r.config.Namespace
@@ -240,19 +248,15 @@ func (r *AgentReconciler) applyRunnerUsageSecret(ctx context.Context, owner stri
 		"ca.crt":     tls.Data["ca.crt"],
 		"capability": []byte(vmrunner.MintUsageCapability(string(token.Data["token"]))),
 	}
-	sum := sha256.New()
-	for _, k := range []string{"url", "ca.crt", "capability"} {
-		sum.Write(data[k])
-		sum.Write([]byte{0})
-	}
-	digest := hex.EncodeToString(sum.Sum(nil))
-	if last, ok := r.usageSecrets.Load(owner); ok && last == digest {
+	// UNIT_BOUNDARY_DESCRIPTION: what was last written is remembered without any of the credential: the token by its Secret's identity and version, which move whenever the token does, and the URL and the CA, which are public, as they are. A token read without a version is never taken as unchanged, so it is written through the compare-and-write path.
+	written := runnerUsageWritten{url: string(data["url"]), ca: string(data["ca.crt"]), tokenUID: string(token.UID), tokenVersion: token.ResourceVersion}
+	if last, ok := r.usageSecrets.Load(owner); ok && last == written && token.ResourceVersion != "" {
 		return nil
 	}
 	if err := r.writeRunnerUsageSecret(ctx, name, ns, labels, data, refs); err != nil {
 		return err
 	}
-	r.usageSecrets.Store(owner, digest)
+	r.usageSecrets.Store(owner, written)
 	return nil
 }
 
@@ -305,6 +309,22 @@ func (r *AgentReconciler) runnerDeployment(ctx context.Context, name string, fro
 
 func (r *AgentReconciler) runnerTLSName(owner string) string {
 	return r.runnerName(owner) + "-tls"
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the CA the controller dials an owner's runner with, of which every reconcile of a running machine read the runner's TLS Secret live; the watch answers while it still holds the version the CA was read at.
+func (r *AgentReconciler) runnerTLSCA(ctx context.Context, owner string) (*corev1.Secret, error) {
+	name := r.runnerTLSName(owner)
+	if sec, ok := r.cachedSecretKey(name, "ca.crt"); ok {
+		return sec, nil
+	}
+	sec, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case k8serrors.IsNotFound(err):
+		r.forgetSecretKey(name)
+	case err == nil:
+		r.rememberSecretKey(sec, "ca.crt")
+	}
+	return sec, err
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the runner's serving certificate comes from the runners' own CA issuer, so cert-manager holds the only CA key and renews what it issued. It is not the gateways' MITM CA: that one signs leaves for hostnames taken from users' credential hosts, and one naming a runner's Service host would pass for the runner, since the controller trusts whatever that CA signed. It names only the Service host the controller dials, and is good for serving alone. The Secret carries the runner's labels so the sweep's one List of runner Secrets finds it too.
@@ -419,13 +439,25 @@ func newRunnerToken() string {
 
 func (r *AgentReconciler) ensureRunnerToken(ctx context.Context, owner string, refs []metav1.OwnerReference) (*corev1.Secret, error) {
 	name, ns := r.runnerName(owner), r.config.Namespace
+	// UNIT_BOUNDARY_DESCRIPTION: every reconcile of a running machine read the runner's token live; the watch answers while it still holds the version that read returned. A watch that does not hold the Secret says nothing of whether it exists, so only a hit skips the read.
+	if sec, ok := r.cachedSecretKey(name, "token"); ok {
+		if sec.DeletionTimestamp != nil {
+			return nil, errRunnerTerminating
+		}
+		return sec, nil
+	}
 	existing, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
 	if err == nil && existing.DeletionTimestamp != nil {
 		return nil, errRunnerTerminating
 	}
-	if !k8serrors.IsNotFound(err) {
+	switch {
+	case err == nil:
+		r.rememberSecretKey(existing, "token")
+		return existing, nil
+	case !k8serrors.IsNotFound(err):
 		return existing, err
 	}
+	r.forgetSecretKey(name)
 	sec := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: vmRunnerLabels(owner, r.config.ReleaseName), OwnerReferences: refs},
 		Data:       map[string][]byte{"token": []byte(newRunnerToken())},
@@ -436,7 +468,13 @@ func (r *AgentReconciler) ensureRunnerToken(ctx context.Context, owner string, r
 		if err == nil && existing.DeletionTimestamp != nil {
 			return nil, errRunnerTerminating
 		}
+		if err == nil {
+			r.rememberSecretKey(existing, "token")
+		}
 		return existing, err
+	}
+	if err == nil {
+		r.rememberSecretKey(created, "token")
 	}
 	return created, err
 }
@@ -1047,7 +1085,7 @@ func (r *AgentReconciler) runnerLeftovers(ctx context.Context, list metav1.ListO
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, name, opts)
 		}},
 		{"v1", "Secret", secretsGVR, func(name string, opts metav1.DeleteOptions) error {
-			return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts)
+			return r.deleteSecret(ctx, name, opts)
 		}},
 		{"v1", "Service", servicesGVR, func(name string, opts metav1.DeleteOptions) error {
 			return r.client.CoreV1().Services(ns).Delete(ctx, name, opts)
@@ -1124,9 +1162,9 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 		{gvr: CertificateGVR, apiVersion: "cert-manager.io/v1", kind: "Certificate", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, r.runnerTLSName(owner), opts)
 		}},
-		{gvr: secretsGVR, apiVersion: "v1", kind: "Secret", name: name, reason: reasonRunnerObjectLeftBehind, remove: func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) }},
+		{gvr: secretsGVR, apiVersion: "v1", kind: "Secret", name: name, reason: reasonRunnerObjectLeftBehind, remove: func() error { return r.deleteSecret(ctx, name, opts) }},
 		{gvr: secretsGVR, apiVersion: "v1", kind: "Secret", name: r.runnerTLSName(owner), reason: reasonRunnerObjectLeftBehind, remove: func() error {
-			return r.client.CoreV1().Secrets(ns).Delete(ctx, r.runnerTLSName(owner), opts)
+			return r.deleteSecret(ctx, r.runnerTLSName(owner), opts)
 		}},
 		{gvr: secretsGVR, apiVersion: "v1", kind: "Secret", name: r.runnerUsageName(owner), reason: reasonRunnerObjectLeftBehind, usageSecret: true, checkedUID: &checkedUsageUID, remove: func() error {
 			secrets := r.client.CoreV1().Secrets(ns)
@@ -1139,7 +1177,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 			}
 			uid, rv := usage.UID, usage.ResourceVersion
 			checkedUsageUID = uid
-			return secrets.Delete(ctx, usage.Name, metav1.DeleteOptions{
+			return r.deleteSecret(ctx, usage.Name, metav1.DeleteOptions{
 				Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv},
 			})
 		}},
