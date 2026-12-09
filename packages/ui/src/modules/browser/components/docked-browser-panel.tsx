@@ -36,6 +36,8 @@ import { StreamView } from "./stream-view.js";
 
 const SIGN_IN_NOTICE_KEY = "platform.browserPanel.signInNoticeSeen";
 const SLOW_START_MS = 20_000;
+const SWITCH_SETTLE_MS = 500;
+const SWITCH_GIVE_UP_MS = 10_000;
 
 interface Props {
   agentId: string;
@@ -73,6 +75,25 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
     setRestarts((n) => n + 1);
     stream.restartBrowser();
   }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the screen still shows the tab before for a moment after the tab in front changes, until the runtime has switched and the video caught up, so it is covered at once and uncovered shortly after the runtime confirms the switch, or after a while without one. */
+  const [switching, setSwitching] = useState(false);
+  const shownTab = useRef(stream.activeTab);
+  useEffect(() => {
+    const before = shownTab.current;
+    shownTab.current = stream.activeTab;
+    if (before && stream.activeTab && before !== stream.activeTab)
+      setSwitching(true);
+  }, [stream.activeTab]);
+  const switched = stream.confirmedTab === stream.activeTab;
+  useEffect(() => {
+    if (!switching) return;
+    const timer = setTimeout(
+      () => setSwitching(false),
+      switched ? SWITCH_SETTLE_MS : SWITCH_GIVE_UP_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [switching, switched, stream.activeTab]);
 
   const shownUrl = stream.page.url === "about:blank" ? "" : stream.page.url;
   const setActiveUrl = useStore((s) => s.setBrowserActiveUrl);
@@ -254,6 +275,14 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
           agentName={agentName}
           reconnects={stream.connects}
         />
+        {switching && !starting && (
+          <div
+            data-testid="browser-switching"
+            className="absolute inset-0 flex items-center justify-center bg-background"
+          >
+            <Spinner size={18} label="Switching tabs" />
+          </div>
+        )}
         {starting && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/80 px-6 text-center text-sm text-muted-foreground">
             <span className="flex items-center gap-3">
