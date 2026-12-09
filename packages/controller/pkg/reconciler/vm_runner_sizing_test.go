@@ -1324,7 +1324,7 @@ func TestRecheckOwnerAsksOneOfTheOwnersRunningAgents(t *testing.T) {
 	assert.Equal(t, requeue{name: "another-agent", after: vmHealthPoll}, requeues[0])
 }
 
-// TEST_SCENARIO: a pool read that finds the storage limit moved — the memory pass's live read after a budget notification that never arrived — asks one of the owner's agents to reconcile, which grows the claim; a read that finds only the memory moved, or nothing, asks for nothing.
+// TEST_SCENARIO: a pool read that finds the storage limit moved — the memory pass's live read after a budget notification that never arrived — asks every agent of the owner to reconcile, any of which grows the claim; a read that finds only the memory moved, or nothing, asks for nothing.
 func TestAStorageLimitSeenMovedRechecksTheOwner(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)

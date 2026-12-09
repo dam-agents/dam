@@ -71,6 +71,10 @@ func (r *AgentReconciler) awaitRunnerPressure(ctx context.Context, w *machineWat
 			case <-ctx.Done():
 			case <-time.After(pressureUnservedBackoff):
 			}
+			// UNIT_BOUNDARY_DESCRIPTION: the runner may have been replaced meanwhile, with a new token or CA, so the next ask uses a client built from its current Secrets.
+			if fresh, err := r.runnerFor(ctx, owner); err == nil {
+				runner = fresh
+			}
 			continue
 		}
 		if err != nil {

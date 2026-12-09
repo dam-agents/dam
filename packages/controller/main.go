@@ -342,6 +342,17 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		opts.LabelSelector = reconciler.OwnedSecretSelector
 	})
 	ownedSecrets := ownedSecretFactory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
+	// UNIT_BOUNDARY_DESCRIPTION: metadata still carries annotations, and kubectl apply writes a Secret's whole manifest into one, so they are dropped as the other Secret watches drop them.
+	if err := ownedSecrets.SetTransform(func(obj interface{}) (interface{}, error) {
+		if m, err := meta.Accessor(obj); err == nil {
+			m.SetAnnotations(nil)
+			m.SetManagedFields(nil)
+		}
+		return obj, nil
+	}); err != nil {
+		slog.Error("stripping owned Secret metadata", "error", err)
+		return
+	}
 	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
 
 	idleChecker := reconciler.NewIdleChecker(client, dynClient, cfg).WithMachineHalt(agentReconciler.HaltMachine).WithOwnerLock(agentReconciler.OwnerLock)
