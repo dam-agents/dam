@@ -1,3 +1,4 @@
+import { printable } from "../../shared/printable.js";
 import {
   formatDuration,
   isFinished,
@@ -11,8 +12,19 @@ export const dim = (text: string): string => `\x1b[2m${text}\x1b[0m`;
 
 export const warn = (text: string): string => `\x1b[33m${text}\x1b[0m`;
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what the agent or another client wrote, made
+ * safe to stream to the terminal: control characters go, so an escape
+ * sequence in a fetched page or a channel message cannot move the cursor or
+ * rewrite the prompt. Lines and tabs stay.
+ */
+export const agentText = (text: string): string =>
+  printable(text, { lines: true });
+
 function oneLine(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = printable(text, { replacement: " " })
+    .replace(/\s+/g, " ")
+    .trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
@@ -30,7 +42,7 @@ export function toolLine(step: ToolStep): string {
       ? ` ${formatDuration(step.durationMs)}`
       : "";
   return dim(
-    `  ${markOf(step)} ${step.tool}${summary === "" ? "" : ` ${summary}`}${took}`,
+    `  ${markOf(step)} ${printable(step.tool)}${summary === "" ? "" : ` ${summary}`}${took}`,
   );
 }
 
@@ -80,7 +92,9 @@ export function permissionQuestionOf(
 export function permissionLines(question: PermissionQuestion): string[] {
   return [
     warn(`  ? The agent asks to run ${oneLine(question.title, SUMMARY_MAX)}`),
-    ...question.options.map((o, i) => `    ${String(i + 1)}) ${o.name}`),
+    ...question.options.map(
+      (o, i) => `    ${String(i + 1)}) ${oneLine(o.name, SUMMARY_MAX)}`,
+    ),
   ];
 }
 
@@ -111,7 +125,7 @@ export function historyLines(steps: readonly Step[]): string[] {
         ? toolLine(step)
         : step.role === "user"
           ? userLine(step.text)
-          : step.text.trimEnd(),
+          : agentText(step.text.trimEnd()),
     ),
   ];
 }

@@ -38,6 +38,7 @@ import {
   type StepLog,
 } from "../domain/session-steps.js";
 import {
+  agentText,
   chosenOption,
   dim,
   headerLines,
@@ -353,7 +354,7 @@ export function createChatService(deps: {
         const change = live.apply(params);
         const text = agentTextOf(params);
         if (text !== null) {
-          screen.write(text);
+          screen.write(agentText(text));
           return;
         }
         const prompted = userTextOf(params);
@@ -547,14 +548,14 @@ export function createChatService(deps: {
           screen.line(
             dim("  some of the chat is not shown here; see dam session show"),
           );
-        if (missed.grown !== null) screen.write(missed.grown);
+        if (missed.grown !== null) screen.write(agentText(missed.grown));
         for (const step of missed.finished)
           screen.line(toolLine(step), step.toolCallId);
         const mine = new Set(sentTexts.values());
         for (const step of missed.after) {
           if (step.kind === "tool")
             screen.line(toolLine(step), step.toolCallId);
-          else if (step.role === "agent") screen.write(step.text);
+          else if (step.role === "agent") screen.write(agentText(step.text));
           else if (!mine.has(step.text)) screen.line(userLine(step.text));
         }
       };
