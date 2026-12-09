@@ -138,3 +138,40 @@ func TestASleepingVMAgentWithScaledDownRunnerStillRefusesUnownedSecretRef(t *tes
 	assert.Equal(t, metav1.ConditionFalse, reconciled.Status)
 	assert.Equal(t, "ReconcileError", reconciled.Reason)
 }
+
+// TEST_SCENARIO: a settled running agent sits out most drift passes, so a change to a Secret a machine reads reaches it through the Secret watch instead. The readers are the running agents, whatever the Secret's own labels say: the one whose secretRef or imagePullSecretRef names it — an ownerless pull Secret is honoured for every owner, so a name match is the whole of it — every running agent for a name the install lists as an image pull default, and the owner's running agents when it is the owner gateway's. A sleeping agent is only read when it wakes, and a Secret no running machine reads reaches nobody.
+func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
+	agent := vmAgentCR()
+	agent.Spec.SecretRef = "my-env"
+	r, _, _ := setupVMReconciler(t, agent)
+	asleep := agent.DeepCopy()
+	asleep.Name = "asleep-agent"
+	pull := agent.DeepCopy()
+	pull.Name = "pull-agent"
+	pull.Spec.SecretRef = ""
+	pull.Spec.ImagePullSecretRef = "shared-pull"
+	other := agent.DeepCopy()
+	other.Name = "other-agent"
+	other.Labels[envoyOwnerLabel] = "someone-else"
+	other.Spec.SecretRef = ""
+	other.Spec.ImagePullSecretRef = "own-pull"
+	createAgents(t, r, asleep, pull, other)
+	startAgentCache(t, r)
+	r.vmRunning.Store("my-agent", true)
+	r.vmRunning.Store("pull-agent", true)
+	r.vmRunning.Store("other-agent", true)
+	r.vmRunning.Store("asleep-agent", false)
+
+	env := &metav1.ObjectMeta{Name: "my-env", Labels: map[string]string{envoyOwnerLabel: testOwner}}
+	assert.ElementsMatch(t, []string{"my-agent"}, r.SecretReaders(env), "a sleeping agent naming the Secret is not a reader")
+
+	assert.ElementsMatch(t, []string{"pull-agent"}, r.SecretReaders(&metav1.ObjectMeta{Name: "shared-pull"}), "an ownerless opaque pull Secret is honoured for any agent that names it")
+	assert.ElementsMatch(t, []string{"other-agent"}, r.SecretReaders(&metav1.ObjectMeta{Name: "own-pull"}), "the name matches across owners, since an ownerless pull Secret is honoured for every owner and a relabel must reach the owner it left")
+	r.config.AgentBase.ImagePullSecrets = []string{"install-pull"}
+	assert.ElementsMatch(t, []string{"my-agent", "pull-agent", "other-agent"}, r.SecretReaders(&metav1.ObjectMeta{Name: "install-pull"}), "a name the install lists as a default is read by every running machine")
+	assert.Empty(t, r.SecretReaders(&metav1.ObjectMeta{Name: "someone-elses-credential"}))
+
+	leaf := buildOwnerLeafCertificate(testOwner, r.config, nil, nil)
+	ca := &metav1.ObjectMeta{Name: leaf.Spec.SecretName, Labels: leaf.Spec.SecretTemplate.Labels}
+	assert.ElementsMatch(t, []string{"my-agent", "pull-agent"}, r.SecretReaders(ca), "the owner gateway's leaf reaches only that owner's running agents")
+}

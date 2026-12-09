@@ -153,6 +153,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if err != nil || !free {
 		if !free {
 			r.forgetRunnerCacheOutage(ctx, existing)
+			r.recheckOwner(owner, ownerSlowRecheck)
 		}
 		return false, err
 	}
@@ -160,12 +161,17 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	interrupted, waits, over := r.runnerRollWaitsForIdle(ctx, owner, existing, reboots, ready, unreadable && !forRelease)
 	if waits {
 		// UNIT_BOUNDARY_DESCRIPTION: a missing label or owner reference waits with the roll, since the roll's own write is what puts them back: a pass that waits restores nothing, and the runner keeps what it has until the roll starts. KNOWN CEILING: the owner reference of a Deployment written by a controller older than this is therefore restored only once that Deployment's roll lands, so an uninstall that removes the runner's service account while the roll waits leaves the runner behind for that window.
+		// UNIT_BOUNDARY_DESCRIPTION: the wait is decided on an owner's turn, so one of the owner's running agents looks again in a minute: that is what lifts the roll once the agents are idle, and what refreshes the held-roll gauge meanwhile.
+		r.recheckOwner(owner, vmHealthPoll)
 		return false, nil
 	}
 	r.runnerRollMu.Lock()
 	defer r.runnerRollMu.Unlock()
 	rolling, free, err := r.runnerRollPlace(ctx, owner, dep.Name, waiting, true)
 	if err != nil || !free {
+		if err == nil {
+			r.recheckOwner(owner, ownerSlowRecheck)
+		}
 		return false, err
 	}
 	dep.Annotations = map[string]string{}
