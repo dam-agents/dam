@@ -12,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: an AuthorizationPolicy this release rendered for an Agent's ext-authz Service
@@ -33,11 +32,12 @@ const extAuthzServiceManagedBy = "app.kubernetes.io/managed-by"
 
 // UNIT_BOUNDARY_DESCRIPTION: the per-agent ext-authz Services and legacy bootstrap ConfigMaps an earlier release wrote are retired here, from the sweep
 // UNIT_BOUNDARY_DESCRIPTION: that already runs over the release namespace. A labelled gateway pod mounts only config that dials the shared host, so
-// UNIT_BOUNDARY_DESCRIPTION: only a pod without the label can still need either: an Agent's own StatefulSet, an owner's Deployment or an active ReplicaSet
-// UNIT_BOUNDARY_DESCRIPTION: of one that makes such pods, and then the pods that exist, starting, serving or terminating, hold its Agent back. The
-// UNIT_BOUNDARY_DESCRIPTION: producers are read before the pods, so a pod an old workload makes after the pod read is caught by its template. A pod of an
-// UNIT_BOUNDARY_DESCRIPTION: owner gateway holds back every Agent of its owner and every Agent with no known owner. A read that fails retires nothing this
-// UNIT_BOUNDARY_DESCRIPTION: pass, and the next pass is ten minutes later.
+// UNIT_BOUNDARY_DESCRIPTION: only a pod without the label can still need either. An Agent's own gateway holds back that Agent alone: its StatefulSet, or
+// UNIT_BOUNDARY_DESCRIPTION: a pod of it, without the label. An owner gateway holds back every candidate: an Agent recreated under another owner can still
+// UNIT_BOUNDARY_DESCRIPTION: be served by its old owner's gateway, so no map from Agent to owner is safe, and one Deployment, ReplicaSet or pod without the
+// UNIT_BOUNDARY_DESCRIPTION: label, of any owner, waits the whole pass. That over-hold lasts only while the owner gateways roll after the release that
+// UNIT_BOUNDARY_DESCRIPTION: labels them. The producers are read before the pods, so a pod an old workload makes after the pod read is caught by its
+// UNIT_BOUNDARY_DESCRIPTION: template. A read that fails retires nothing this pass, and the next pass is ten minutes later.
 func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 	services, err := r.client.CoreV1().Services(r.config.ReleaseNamespace).List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil {
@@ -66,19 +66,22 @@ func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 	for agent := range legacyBootstraps {
 		agents[agent] = true
 	}
-	candidates, err := r.candidateOwners(ctx, agents)
-	if err != nil {
-		return err
-	}
 	// UNIT_BOUNDARY_DESCRIPTION: what makes pods is read parent-first and the pods last: a StatefulSet, and an owner's Deployment, then its ReplicaSets, then the pods. A pod
 	// UNIT_BOUNDARY_DESCRIPTION: an unlabelled template creates after its parent was read is caught by that template or its unobserved generation, one a ReplicaSet creates
 	// UNIT_BOUNDARY_DESCRIPTION: after the Deployment was read is caught by the ReplicaSet read next, and one created before the pod list is in it.
 	held := map[string]string{}
-	if err := r.gatewayWorkloadHolds(ctx, candidates, held); err != nil {
+	ownerHold, err := r.gatewayWorkloadHolds(ctx, agents, held)
+	if err != nil {
 		return err
 	}
-	if err := r.gatewayPodHolds(ctx, candidates, held); err != nil {
+	podOwnerHold, err := r.gatewayPodHolds(ctx, agents, held)
+	if err != nil {
 		return err
+	}
+	if ownerHold = cmp.Or(ownerHold, podOwnerHold); ownerHold != "" {
+		for agent := range agents {
+			held[agent] = ownerHold
+		}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: nothing is retired before this controller has run long enough for a previous leader's last writes to have landed: see extAuthzRetireHold. The pass still lists and says how much waits.
 	if uptime := r.clockNow().Sub(r.startedAt); uptime < extAuthzRetireHold {
@@ -143,114 +146,76 @@ func (r *AgentReconciler) legacyBootstrapConfigMaps(ctx context.Context) (map[st
 	return out, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the candidates by owner, and the ones the fleet read does not place kept aside: a gateway of an owner
-// UNIT_BOUNDARY_DESCRIPTION: holds back every candidate of that owner, and one it cannot place may be that owner's too, so it waits
-// UNIT_BOUNDARY_DESCRIPTION: with them. One fleet list pays for every hold that is per owner, and it is read here rather than from the
-// UNIT_BOUNDARY_DESCRIPTION: sweep's own list, which runs after the anchors gate and only on the anchors side.
-type candidateAgents struct {
-	all      map[string]bool
-	byOwner  map[string][]string
-	unplaced []string
-}
-
-func (r *AgentReconciler) candidateOwners(ctx context.Context, candidates map[string]bool) (candidateAgents, error) {
-	fleet, err := r.backend.List(ctx, labels.Everything())
-	if err != nil {
-		return candidateAgents{}, fmt.Errorf("listing Agents to place a gateway: %w", err)
-	}
-	owners := make(map[string]string, len(fleet))
-	for i := range fleet {
-		owners[fleet[i].GetName()] = fleet[i].GetLabels()[envoyOwnerLabel]
-	}
-	out := candidateAgents{all: make(map[string]bool, len(candidates)), byOwner: map[string][]string{}}
-	for agent := range candidates {
-		out.all[agent] = true
-		if owner := owners[agent]; owner != "" {
-			out.byOwner[owner] = append(out.byOwner[owner], agent)
-			continue
-		}
-		out.unplaced = append(out.unplaced, agent)
-	}
-	return out, nil
-}
-
-func (c candidateAgents) holdBack(held map[string]string, owner, by string) {
-	for _, agent := range c.byOwner[owner] {
-		held[agent] = by
-	}
-	for _, agent := range c.unplaced {
-		held[agent] = by
-	}
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the workloads that make gateway pods: an Agent's own StatefulSet and an
-// UNIT_BOUNDARY_DESCRIPTION: owner's Deployment whose pod template lacks the shared label, or whose controller has not yet observed its latest
-// UNIT_BOUNDARY_DESCRIPTION: generation, since a labelled template may be the one the previous generation's pod creation is still running
-// UNIT_BOUNDARY_DESCRIPTION: ahead of; and a ReplicaSet an owner gateway left with a replica, or a reported one, that an older template made. A pod
-// UNIT_BOUNDARY_DESCRIPTION: made right after a list would be past it, so the templates are read as well as the pods. A ReplicaSet scaled to zero
-// UNIT_BOUNDARY_DESCRIPTION: creates nothing and holds nothing back. The owner workloads are read parent-first, Deployments before ReplicaSets.
-func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates candidateAgents, held map[string]string) error {
+// UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the workloads that make gateway pods. An Agent's own StatefulSet whose pod template lacks the
+// UNIT_BOUNDARY_DESCRIPTION: shared label, or whose controller has not observed its latest generation, holds that Agent back, since a labelled template may be
+// UNIT_BOUNDARY_DESCRIPTION: the one a pod creation from the previous generation's unlabelled template is still running ahead of. An owner gateway Deployment
+// UNIT_BOUNDARY_DESCRIPTION: held the same way, and a ReplicaSet that is unlabelled and either has a replica or has not observed its generation, hold back every
+// UNIT_BOUNDARY_DESCRIPTION: candidate: the name of the first is returned. A ReplicaSet at zero replicas has not settled until its controller observed the scale-down,
+// UNIT_BOUNDARY_DESCRIPTION: since a pod creation from before it may still be in admission. A pod made right after a list would be past it, so the templates are read
+// UNIT_BOUNDARY_DESCRIPTION: as well as the pods. The owner workloads are read parent-first, Deployments before ReplicaSets.
+func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, agents map[string]bool, held map[string]string) (string, error) {
 	statefulSets, err := r.client.AppsV1().StatefulSets(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway})
 	if err != nil {
-		return fmt.Errorf("listing gateway StatefulSets: %w", err)
+		return "", fmt.Errorf("listing gateway StatefulSets: %w", err)
 	}
 	for i := range statefulSets.Items {
 		sts := &statefulSets.Items[i]
 		if sts.Spec.Template.Labels[labelExtAuthzShared] == "shared" && sts.Status.ObservedGeneration >= sts.Generation {
 			continue
 		}
-		if agent := cmp.Or(sts.Labels[LabelPair], sts.Labels[LabelAgent]); candidates.all[agent] {
+		if agent := cmp.Or(sts.Labels[LabelPair], sts.Labels[LabelAgent]); agents[agent] {
 			held[agent] = sts.Name
 		}
 	}
 	ownerSelector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent}
 	deployments, err := r.client.AppsV1().Deployments(r.config.Namespace).List(ctx, ownerSelector)
 	if err != nil {
-		return fmt.Errorf("listing owner gateways: %w", err)
+		return "", fmt.Errorf("listing owner gateways: %w", err)
 	}
+	ownerHold := ""
 	for i := range deployments.Items {
 		dep := &deployments.Items[i]
-		if dep.Spec.Template.Labels[labelExtAuthzShared] == "shared" && dep.Status.ObservedGeneration >= dep.Generation {
-			continue
+		if dep.Spec.Template.Labels[labelExtAuthzShared] != "shared" || dep.Status.ObservedGeneration < dep.Generation {
+			ownerHold = cmp.Or(ownerHold, dep.Name)
 		}
-		candidates.holdBack(held, dep.Labels[envoyOwnerLabel], dep.Name)
 	}
 	replicaSets, err := r.client.AppsV1().ReplicaSets(r.config.Namespace).List(ctx, ownerSelector)
 	if err != nil {
-		return fmt.Errorf("listing owner gateway ReplicaSets: %w", err)
+		return "", fmt.Errorf("listing owner gateway ReplicaSets: %w", err)
 	}
 	for i := range replicaSets.Items {
 		rs := &replicaSets.Items[i]
-		if rs.Spec.Template.Labels[labelExtAuthzShared] == "shared" || (rs.Spec.Replicas == nil || *rs.Spec.Replicas == 0) && rs.Status.Replicas == 0 {
-			continue
+		settledAtZero := (rs.Spec.Replicas == nil || *rs.Spec.Replicas == 0) && rs.Status.Replicas == 0 && rs.Status.ObservedGeneration >= rs.Generation
+		if rs.Spec.Template.Labels[labelExtAuthzShared] != "shared" && !settledAtZero {
+			ownerHold = cmp.Or(ownerHold, rs.Name)
 		}
-		candidates.holdBack(held, rs.Labels[envoyOwnerLabel], rs.Name)
 	}
-	return nil
+	return ownerHold, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what holds an Agent back through the gateway pods that exist, read after everything that makes them. A pod without the
-// UNIT_BOUNDARY_DESCRIPTION: shared label may still mount the Agent's per-agent config, whether it is starting, serving or terminating. An owner gateway's
-// UNIT_BOUNDARY_DESCRIPTION: pod holds back every Agent of its owner, since an owner gateway renders every machine of that owner, and every Agent with no known owner.
-func (r *AgentReconciler) gatewayPodHolds(ctx context.Context, candidates candidateAgents, held map[string]string) error {
+// UNIT_BOUNDARY_DESCRIPTION: shared label may still mount the Agent's per-agent config, whether it is starting, serving or terminating. An own gateway's pod
+// UNIT_BOUNDARY_DESCRIPTION: holds back its Agent alone; the name of the first owner gateway pod without the label is returned, for the caller to hold back every candidate.
+func (r *AgentReconciler) gatewayPodHolds(ctx context.Context, agents map[string]bool, held map[string]string) (string, error) {
 	pods, err := r.metadataPods(ctx, LabelRole+"="+RoleGateway)
 	if err != nil {
-		return fmt.Errorf("listing gateway pods: %w", err)
+		return "", fmt.Errorf("listing gateway pods: %w", err)
 	}
+	ownerHold := ""
 	for i := range pods {
 		pod := &pods[i]
 		if pod.Labels[labelExtAuthzShared] == "shared" {
 			continue
 		}
 		if pod.Labels["app.kubernetes.io/component"] == ownerGatewayComponent {
-			candidates.holdBack(held, pod.Labels[envoyOwnerLabel], pod.Name)
+			ownerHold = cmp.Or(ownerHold, pod.Name)
 			continue
 		}
-		if agent := cmp.Or(pod.Labels[LabelPair], pod.Labels[LabelAgent]); candidates.all[agent] {
+		if agent := cmp.Or(pod.Labels[LabelPair], pod.Labels[LabelAgent]); agents[agent] {
 			held[agent] = pod.Name
 		}
 	}
-	return nil
+	return ownerHold, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: gateway pods as partial objects, so the pod specs the agent namespace holds stay out of a pass that asks about labels

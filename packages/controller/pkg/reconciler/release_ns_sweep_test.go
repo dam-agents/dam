@@ -34,7 +34,7 @@ import (
 // TEST_OVERVIEW: it finds at once, whether its Agent lives or not.
 // TEST_OVERVIEW: The per-agent ext-authz Service an earlier release wrote is retired on the same pass,
 // TEST_OVERVIEW: once no gateway pod can still dial it: a pod without the shared label holds back its
-// TEST_OVERVIEW: own Agent's Service, or those of every Agent of its owner. The legacy bootstrap
+// TEST_OVERVIEW: own Agent's Service, or every candidate's for an owner gateway pod. The legacy bootstrap
 // TEST_OVERVIEW: ConfigMap of an Agent goes under the same hold.
 
 // TEST_SCENARIO: A clean pass over a fleet of healthy Agents lists the fleet once and reads no Agent
@@ -362,8 +362,8 @@ func TestReleaseNsSweepHoldsBackTheServiceOfTheGatewayPodThatStillHasIt(t *testi
 	}
 }
 
-// TEST_SCENARIO: an owner gateway renders every machine of its owner, so a pod of it without the shared label holds back the Services of every Agent of that owner, and only those: another owner's Agent is judged on its own gateway pods, and an Agent whose owner cannot be read waits with them.
-func TestReleaseNsSweepHoldsBackAnOwnerGatewaysAgents(t *testing.T) {
+// TEST_SCENARIO: an Agent recreated under another owner can still be served by its old owner's gateway, so an owner gateway pod without the shared label holds back every candidate of the pass, whichever owner the Agent is labelled for and whether it has an owner at all, legacy bootstrap ConfigMaps included. Own-gateway holds stay per Agent, and with that pod gone every candidate retires.
+func TestReleaseNsSweepHoldsBackEveryAgentForAnOwnerGatewayPod(t *testing.T) {
 	agents := anchorPassAgents(3)
 	agents[2].Labels = map[string]string{envoyOwnerLabel: "owner-2"}
 	unplaced := anchorPassAgents(1)[0]
@@ -374,14 +374,23 @@ func TestReleaseNsSweepHoldsBackAnOwnerGatewaysAgents(t *testing.T) {
 		for _, agent := range append(agents, unplaced) {
 			legacyExtAuthzService(t, r, agent.Name, "")
 		}
+		legacyBootstrapConfigMap(t, client, "agent-only-bootstrap")
 		createGatewayPodShape(t, client, "platform-gateway-owner-1-0", gatewayPodShape{labels: ownerGatewayPodLabels("owner-1"), phase: corev1.PodRunning})
 
 		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 
-		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "an owner gateway pod without the label still renders this Agent")
-		assert.False(t, perAgentServiceRetired(t, r, "agent-1"), "an owner gateway pod without the label still renders this Agent")
-		assert.True(t, perAgentServiceRetired(t, r, "agent-2"), "another owner's Agent was held back")
-		assert.False(t, perAgentServiceRetired(t, r, "agent-unknown-owner"), "an Agent the fleet read cannot place was judged anyway")
+		for _, agent := range []string{"agent-0", "agent-1", "agent-2", "agent-unknown-owner"} {
+			assert.False(t, perAgentServiceRetired(t, r, agent), "an unlabelled owner gateway pod did not hold back %s", agent)
+		}
+		assert.True(t, legacyBootstrapExists(t, client, "agent-only-bootstrap"), "an unlabelled owner gateway pod did not hold back a legacy bootstrap")
+
+		require.NoError(t, client.CoreV1().Pods("test-agents").Delete(ctx, "platform-gateway-owner-1-0", metav1.DeleteOptions{}))
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		for _, agent := range []string{"agent-0", "agent-1", "agent-2", "agent-unknown-owner"} {
+			assert.True(t, perAgentServiceRetired(t, r, agent), "%s stayed after no owner gateway pod was left", agent)
+		}
+		assert.False(t, legacyBootstrapExists(t, client, "agent-only-bootstrap"))
 	})
 }
 
@@ -488,16 +497,23 @@ func TestReleaseNsSweepHoldsBackTheServiceOfAGatewayStatefulSetThatStillHasIt(t 
 	})
 }
 
-// TEST_SCENARIO: an owner gateway's pod list says nothing about a ReplicaSet an older template left behind: one that still has a replica creates a pod that may dial the per-agent host, and holds back every Service of its owner; one scaled to zero creates nothing and holds nothing back.
+// TEST_SCENARIO: an owner gateway's pod list says nothing about a ReplicaSet an older template left behind: one that still has a replica creates a pod that may dial the per-agent host, and holds back every candidate; one scaled to zero holds nothing back once its controller has observed that, since until then a pod creation from before the scale-down may still be in admission.
 func TestReleaseNsSweepHoldsBackAnOwnerGatewaysOldReplicaSet(t *testing.T) {
+	zeroAt := func(generation, observed int64) *appsv1.ReplicaSet {
+		rs := ownerGatewayReplicaSet("owner-1", 0, 0)
+		rs.Generation, rs.Status.ObservedGeneration = generation, observed
+		return rs
+	}
 	for name, want := range map[string]struct {
 		rs        *appsv1.ReplicaSet
 		holdsBack bool
 	}{
-		"one replica":    {rs: ownerGatewayReplicaSet("owner-1", 1, 1), holdsBack: true},
-		"scaled to zero": {rs: ownerGatewayReplicaSet("owner-1", 0, 0)},
-		"status only":    {rs: ownerGatewayReplicaSet("owner-1", 0, 1), holdsBack: true},
-		"another owner":  {rs: ownerGatewayReplicaSet("owner-2", 1, 1)},
+		"one replica":                      {rs: ownerGatewayReplicaSet("owner-1", 1, 1), holdsBack: true},
+		"scaled to zero":                   {rs: ownerGatewayReplicaSet("owner-1", 0, 0)},
+		"status only":                      {rs: ownerGatewayReplicaSet("owner-1", 0, 1), holdsBack: true},
+		"another owner holds every Agent":  {rs: ownerGatewayReplicaSet("owner-2", 1, 1), holdsBack: true},
+		"zero replicas, generation unseen": {rs: zeroAt(2, 1), holdsBack: true},
+		"zero replicas, generation seen":   {rs: zeroAt(2, 2)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agents := anchorPassAgents(2)
@@ -511,14 +527,14 @@ func TestReleaseNsSweepHoldsBackAnOwnerGatewaysOldReplicaSet(t *testing.T) {
 
 				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 
-				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-0"), "the ReplicaSet's owner was judged wrongly")
-				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "the ReplicaSet's owner was judged wrongly")
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-0"), "the ReplicaSet was judged wrongly")
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "the ReplicaSet was judged wrongly")
 			})
 		})
 	}
 }
 
-// TEST_SCENARIO: an owner gateway Deployment whose template lacks the shared label is one no release has rewritten, such as a refused owner's, which mounts the files it has for as long as it lives: every Service of its owner waits for it.
+// TEST_SCENARIO: an owner gateway Deployment whose template lacks the shared label is one no release has rewritten, such as a refused owner's, which mounts the files it has for as long as it lives: every candidate waits for it.
 func TestReleaseNsSweepHoldsBackAnOwnerGatewaysOldDeployment(t *testing.T) {
 	agents := anchorPassAgents(2)
 	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
@@ -681,7 +697,7 @@ func TestReleaseNsSweepLegacyBootstrapReadsAndDeletesFailSafely(t *testing.T) {
 	})
 }
 
-// TEST_SCENARIO: an owner gateway pod with the shared label mounts only the new files Secret, so it holds back none of its owner's Agents, whatever it is doing.
+// TEST_SCENARIO: an owner gateway pod with the shared label mounts only the new files Secret, so it holds back no Agent, whatever it is doing.
 func TestReleaseNsSweepIgnoresALabelledOwnerGatewayPod(t *testing.T) {
 	agents := anchorPassAgents(2)
 	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
@@ -701,7 +717,7 @@ func TestReleaseNsSweepIgnoresALabelledOwnerGatewayPod(t *testing.T) {
 	})
 }
 
-// TEST_SCENARIO: a labelled template is no proof while its controller has not observed the generation that wrote it: a pod creation from the previous generation's unlabelled template can still be in flight. An unobserved StatefulSet holds its Agent back and an unobserved owner Deployment holds its owner's Agents back; once observed, they retire.
+// TEST_SCENARIO: a labelled template is no proof while its controller has not observed the generation that wrote it: a pod creation from the previous generation's unlabelled template can still be in flight. An unobserved StatefulSet holds its Agent back and an unobserved owner Deployment holds every candidate back; once observed, they retire.
 func TestReleaseNsSweepHoldsBackAWorkloadWhoseGenerationIsNotObserved(t *testing.T) {
 	for name, want := range map[string]struct {
 		observed  int64
@@ -750,7 +766,7 @@ func TestReleaseNsSweepHoldsBackAWorkloadWhoseGenerationIsNotObserved(t *testing
 				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-0"), "a labelled Deployment was judged wrongly against its generation")
 				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "a labelled Deployment was judged wrongly against its generation")
 				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-unknown-owner"), "an Agent with no known owner was judged wrongly against the Deployment's generation")
-				assert.True(t, perAgentServiceRetired(t, r, "agent-2"), "another owner's Agent was held back")
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-2"), "another owner's Agent was judged wrongly against the Deployment's generation")
 			})
 		})
 	}
