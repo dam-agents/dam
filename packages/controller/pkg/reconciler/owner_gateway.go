@@ -1440,13 +1440,26 @@ func (r *AgentReconciler) probeOwnerGatewayForRepair(ctx context.Context, owner 
 	if serving == "" {
 		return receipts
 	}
-	for _, name := range owing {
+	// UNIT_BOUNDARY_DESCRIPTION: the owing members are asked together under one shared deadline, so a pod that drops probes costs a render one probe timeout rather than one per owing member, which stalled a first wake past its deadline.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	answers := make([]string, len(owing))
+	var wg sync.WaitGroup
+	for i, name := range owing {
 		m, ok := members[name]
 		if !ok {
 			continue
 		}
-		if revision, ok := r.ownerListenerAnswers(ctx, name, serving, ownerGatewayProxyPort(m.slot)); ok {
-			receipts[name] = revision
+		wg.Go(func() {
+			if revision, ok := r.ownerListenerAnswers(ctx, name, serving, ownerGatewayProxyPort(m.slot)); ok {
+				answers[i] = revision
+			}
+		})
+	}
+	wg.Wait()
+	for i, name := range owing {
+		if answers[i] != "" {
+			receipts[name] = answers[i]
 		}
 	}
 	return receipts

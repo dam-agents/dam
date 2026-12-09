@@ -2448,6 +2448,57 @@ func TestOwnerGateway_ARenderProbesOnlyTheOwingAgent(t *testing.T) {
 	assert.Equal(t, []string{"10.42.0.9:" + strconv.Itoa(ownerGatewayProxyPort(1))}, asked, "the render asks the owing agent's port and not its settled sibling's")
 }
 
+// TEST_SCENARIO: a pod that drops probes costs a render one probe timeout, not one per owing member: a first wake renders twice before its own gateway is applied, and probing its owing siblings one after another took it past its wake deadline. An answer that does come within that deadline is still the receipt, and a member whose probe hung stays owed.
+func TestOwnerGateway_ARenderProbesItsOwingMembersTogether(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := servedVMReconciler(t)
+	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", true)
+	ownerTwoSigningSecrets(t, r)
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	held := map[string][]string{
+		"my-agent": {"platform-conn-cos.aws-credentials"},
+		"agent-b":  {"platform-conn-two.aws-credentials"},
+	}
+	owe := func() {
+		t.Helper()
+		set := r.ownerGatewayOffersFor(testOwner)
+		set.mu.Lock()
+		set.agents["my-agent"].Repaired = 0
+		set.agents["agent-b"].Repaired = 0
+		set.mu.Unlock()
+		require.Equal(t, []string{"agent-b", "my-agent"}, r.ownerGatewayOwesRepair(testOwner, held, []string{"agent-b", "my-agent"}))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(r.ownerGatewayRevisionOf("my-agent")))
+	}))
+	t.Cleanup(srv.Close)
+	probeHangs := func(answering int) {
+		r.ownerProbeClient = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasSuffix(addr, ":"+strconv.Itoa(answering)) {
+				return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}}
+	}
+
+	owe()
+	probeHangs(-1)
+	start := time.Now()
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	assert.Less(t, time.Since(start), 3*time.Second, "two hanging probes share one 2 s deadline")
+	assert.Equal(t, []string{"agent-b", "my-agent"}, r.ownerGatewayOwesRepair(testOwner, held, []string{"agent-b", "my-agent"}), "an unanswered debt stays owed")
+
+	// TEST_SCENARIO: my-agent's port answers while agent-b's hangs, so only my-agent's debt is settled.
+	owe()
+	probeHangs(ownerGatewayProxyPort(0))
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"agent-b"}, r.ownerGatewayOwesRepair(testOwner, held, []string{"agent-b", "my-agent"}))
+}
+
 // TEST_SCENARIO: the DELETE calls one step sends, on the typed and the dynamic client together, as resource/name.
 func deletesSent(t *testing.T, r *AgentReconciler, step func()) []string {
 	t.Helper()
