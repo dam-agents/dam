@@ -305,9 +305,16 @@ func TestOwnerGateway_CutOverWaitsForTheCurrentListener(t *testing.T) {
 	assert.Equal(t, ownerGatewayComponent, svc.Spec.Selector["app.kubernetes.io/component"], "a later reconcile keeps the agent moved")
 	assert.Equal(t, 20000, svc.Spec.Ports[0].TargetPort.IntValue())
 
+	var rechecks []time.Duration
+	r.requeue = func(name string, after time.Duration) {
+		if name == "my-agent" {
+			rechecks = append(rechecks, after)
+		}
+	}
 	ready, _, _ := r.gatewayReadiness(ctx, agent)
 	assert.True(t, ready)
 	assert.Contains(t, asked, svc.Spec.ClusterIP+":10000", "after the move readiness is probed through the agent's own Service")
+	assert.Equal(t, []time.Duration{ownerListenerHealthRecheck}, rechecks, "a listener that answers is probed again on its own timer, not on the drift pass")
 	answer = "older"
 	ready, reason, _ := r.gatewayReadiness(ctx, agent)
 	assert.False(t, ready)
