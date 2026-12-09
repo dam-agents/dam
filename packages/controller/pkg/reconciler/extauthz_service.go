@@ -50,6 +50,6 @@ func (r *AgentReconciler) applyExtAuthzService(ctx context.Context, desired *cor
 		desired.Spec.ClusterIP = existing.Spec.ClusterIP
 		desired.ResourceVersion = existing.ResourceVersion
 		return desired, true, nil
-	})
+	}, nil)
 	return err
 }

@@ -2,7 +2,7 @@ import type { LibraryArtifact } from "api-server-api";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the latest version of an interactive HTML page
- * an Agent published, not public, may call its publishing Agent's API from
+ * an Agent published, public ones included, may call its publishing Agent's API from
  * wherever it is shown: a chat's side panel, the Artifacts library or its own
  * browser tab. It needs no chat, as the server checks the artifact again on
  * every call.
@@ -14,7 +14,6 @@ export function canUseArtifactAgentApi(
   return (
     artifact?.interactive === true &&
     artifact.kind === "html" &&
-    artifact.visibility !== "public" &&
     artifact.agentId !== null &&
     artifact.version === version
   );

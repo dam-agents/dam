@@ -6,11 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -19,6 +21,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
@@ -90,6 +93,214 @@ func TestADeleteNeverRemovesWhatAnAgentCreatedSinceOwns(t *testing.T) {
 
 	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), "agent-uid"))
 	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
+}
+
+// TEST_SCENARIO: a reconcile reads the Agent when it is dequeued, so one that read it before the delete can reach the runner after the delete queue removed the machine. Its start must not create the machine again: nothing would delete it before the orphan sweep, half an hour later. Nor may it start one under the name once another Agent holds it, while that Agent's own start still goes through.
+func TestAStartThatReadTheAgentBeforeItsDeleteCreatesNoMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent")))
+	require.Equal(t, []string{"my-agent"}, node.deleted)
+
+	require.NoError(t, r.Reconcile(ctx, agent), "a pass for a deleted Agent ends quietly")
+	assert.NotContains(t, node.specs, "my-agent", "the start recreated the deleted Agent's machine")
+
+	recreated := vmAgentCR()
+	recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
+	createAgents(t, r, recreated)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.NotContains(t, node.specs, "my-agent", "a start for the deleted Agent ran under the name of the one created since")
+	require.NoError(t, r.Reconcile(ctx, recreated))
+	assert.Contains(t, node.specs, "my-agent", "the Agent created since under the name starts")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent store that runs a hook once, after the first read that follows `armed`, so a test can act right after a reconcile has read the Agent live. Reads made while the hook runs, the delete's own among them, pass straight through.
+type hookedBackend struct {
+	AgentBackend
+	armed func() bool
+	fired atomic.Bool
+	after func()
+	// UNIT_BOUNDARY_DESCRIPTION: closed at the first read made while the hook runs, which is the delete's own read of the Agent.
+	read     chan struct{}
+	readOnce atomic.Bool
+}
+
+func (b *hookedBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	u, err := b.AgentBackend.Get(ctx, name)
+	if b.fired.Load() && b.read != nil && b.readOnce.CompareAndSwap(false, true) {
+		close(b.read)
+	}
+	if b.armed() && b.fired.CompareAndSwap(false, true) {
+		b.after()
+	}
+	return u, err
+}
+
+// TEST_SCENARIO: the Agent is deleted after the reconcile building its start read it live, and the delete queue's cleanup runs before that start reaches the runner. The cleanup waits for the start, then removes the machine it made, so nothing is left running.
+func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	var leafRead atomic.Bool
+	r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() == EnvoyLeafSecretName("my-agent") {
+			leafRead.Store(true)
+		}
+		return false, nil, nil
+	})
+	deleted, read := make(chan error, 1), make(chan struct{})
+	hooked := &hookedBackend{AgentBackend: r.backend, armed: leafRead.Load, read: read, after: func() {
+		go func() {
+			cli := r.dynamic.Resource(AgentsGVR).Namespace("test-agents")
+			if err := cli.Delete(ctx, "my-agent", metav1.DeleteOptions{}); err != nil {
+				deleted <- err
+				return
+			}
+			deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), agent.UID)
+		}()
+		select {
+		case <-read:
+		case <-time.After(5 * time.Second):
+		}
+		time.Sleep(100 * time.Millisecond)
+	}}
+	r.backend = hooked
+
+	_ = r.Reconcile(ctx, agent)
+	select {
+	case err := <-deleted:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delete never ran or never returned")
+	}
+	require.NotEmpty(t, node.ensures(), "the start reached the runner before the delete")
+	assert.NotContains(t, node.specs, "my-agent", "the start that crossed the delete left the machine up")
+}
+
+// TEST_SCENARIO: the cleanup read the Agent gone and then waited for the owner's lock, while an Agent was created again under the name. When the same owner took it, the machine of that name on this runner is the new Agent's by the time the cleanup gets the lock, so it is left alone. When another owner took it, the new Agent's machine is on that owner's runner, and the old one here is still deleted.
+func TestADeleteThatWaitedForTheLockLeavesOnlyANewAgentsMachine(t *testing.T) {
+	for _, tc := range []struct {
+		owner   string
+		deleted []string
+	}{{testOwner, nil}, {"owner-b", []string{"my-agent"}}} {
+		t.Run(tc.owner, func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			r, node, _ := setupVMReconciler(t, agent)
+			require.NoError(t, r.Reconcile(ctx, agent))
+			uid := deleteAgentCR(t, r, "my-agent")
+			lock := r.ownerLock(testOwner)
+			lock.Lock()
+			deleted := make(chan error, 1)
+			go func() { deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid) }()
+			time.Sleep(100 * time.Millisecond)
+			recreated := vmAgentCR()
+			recreated.UID, recreated.Labels = "agent-uid-2", map[string]string{envoyOwnerLabel: tc.owner}
+			createAgents(t, r, recreated)
+			lock.Unlock()
+
+			require.NoError(t, <-deleted)
+			assert.Equal(t, tc.deleted, node.deleted)
+		})
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the controller keeps in memory for one Agent incarnation: its running machine, a start held on an unreadable grant, and a start's memory grace.
+func keepAgentState(r *AgentReconciler, name string, uid types.UID) {
+	r.noteMachineUse(name, uid, vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.grantHolds.Store(name, grantHold{uid: uid, since: time.Now()})
+	r.markMemoryGraced(name, uid, "the start's activity")
+}
+
+func keptAgentState(r *AgentReconciler, name string) []string {
+	var kept []string
+	if _, ok := r.vmLive.Load(name); ok {
+		kept = append(kept, "running machine")
+	}
+	if _, ok := r.grantHolds.Load(name); ok {
+		kept = append(kept, "grant hold")
+	}
+	r.budgetMu.Lock()
+	defer r.budgetMu.Unlock()
+	if _, ok := r.memoryGraces[name]; ok {
+		kept = append(kept, "memory grace")
+	}
+	return kept
+}
+
+// TEST_SCENARIO: an ephemeral Agent is created and deleted again and again under new names, and the controller runs for weeks, so whatever it keeps in memory for an Agent has to go with the Agent's cleanup, whether the delete is driven by the custom resources or by the anchor.
+func TestADeleteForgetsWhatTheControllerKeptForTheAgent(t *testing.T) {
+	for _, anchors := range []bool{false, true} {
+		t.Run(map[bool]string{false: "custom resources", true: "anchor"}[anchors], func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			r, _, _ := setupVMReconciler(t, agent)
+			require.NoError(t, r.Reconcile(ctx, agent))
+			keepAgentState(r, "my-agent", agent.UID)
+			if anchors {
+				r.anchors = true
+				_, err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: anchorName("my-agent"), Namespace: r.config.Namespace,
+						Labels: map[string]string{envoyOwnerLabel: testOwner, LabelAgent: "my-agent"},
+					},
+					Data: map[string]string{anchorIncarnation: string(agent.UID)},
+				}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent")))
+			assert.Empty(t, keptAgentState(r, "my-agent"))
+		})
+	}
+}
+
+// TEST_SCENARIO: the cleanup of a deleted Agent can run long after the delete, and an Agent created again under the same name meanwhile has a machine running, a start held on the node's grant or a memory grace of its own. The cleanup forgets what it kept for the incarnation it is for, and none of what the Agent created since holds.
+func TestADeleteForgetsNothingAnAgentCreatedSinceKept(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	uid := deleteAgentCR(t, r, "my-agent")
+	keepAgentState(r, "my-agent", "agent-uid-2")
+
+	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid))
+	assert.ElementsMatch(t, []string{"running machine", "grant hold", "memory grace"}, keptAgentState(r, "my-agent"))
+}
+
+// TEST_SCENARIO: the cleanup of a deleted Agent finds the name already taken by an Agent created since, so it removes nothing outside the controller. What the controller kept for the deleted incarnation goes all the same: nothing else would ever forget it.
+func TestACleanupThatFindsTheNameTakenForgetsItsOwnIncarnation(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	keepAgentState(r, "my-agent", agent.UID)
+	uid := deleteAgentCR(t, r, "my-agent")
+	recreated := vmAgentCR()
+	recreated.UID = "agent-uid-2"
+	createAgents(t, r, recreated)
+
+	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid))
+	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
+	assert.Empty(t, keptAgentState(r, "my-agent"))
+}
+
+// TEST_SCENARIO: after a relist the informer can report an Agent deleted and created again under the same name as one update, with no delete event for the old incarnation. What the controller kept for the old incarnation goes then, and an ordinary update of the same incarnation forgets nothing.
+func TestAnUpdateThatReplacesTheIncarnationForgetsTheOldOne(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	keepAgentState(r, "my-agent", agent.UID)
+	edited := vmAgentCR()
+
+	r.ForgetReplacedIncarnation(agent, edited)
+	assert.Len(t, keptAgentState(r, "my-agent"), 3, "an update of the same Agent forgot its state")
+
+	recreated := vmAgentCR()
+	recreated.UID = "agent-uid-2"
+	r.ForgetReplacedIncarnation(agent, recreated)
+	assert.Empty(t, keptAgentState(r, "my-agent"))
 }
 
 // TEST_SCENARIO: the deleted Agent's owner label names the runner its machine is on, so only that runner is asked. Another owner's runner is not called at all, and an owner with no runner gets no Secret minted for a runner that does not exist.
@@ -252,4 +463,28 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 
 	assert.Equal(t, []string{"someone-elses"}, node.deleted,
 		"the machine whose Agent belongs to another owner is collected, and this owner's own machine is left alone")
+}
+
+// TEST_SCENARIO: the drift pass visits a settled hibernated agent only every sixth pass, so only an agent this controller's own reconcile put to sleep counts as settled: one not reconciled since the controller started, or one whose machine should run, is visited every pass, as is one whose last reconcile failed, since some of a running agent's checks have no other timer.
+func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettledAsleep(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	hibernateTheAgent(t, agent)
+	r, node, _ := setupVMReconciler(t, agent)
+	scaleGateway(t, r, 0)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent})
+	startAgentCache(t, r)
+	assert.False(t, r.SettledAsleep("my-agent"), "an agent not reconciled yet is not settled")
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, apiv1.ReasonHibernated, requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason)
+	assert.Eventually(t, func() bool { return r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond)
+	require.Error(t, r.setError(ctx, "my-agent", "a wake failed before it decided anything"))
+	assert.Eventually(t, func() bool { return !r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond, "an agent whose last reconcile failed is visited every pass")
+
+	awake := vmAgentCR()
+	r, _, _ = setupVMReconciler(t, awake)
+	startAgentCache(t, r)
+	require.NoError(t, r.Reconcile(ctx, awake))
+	assert.Never(t, func() bool { return r.SettledAsleep("my-agent") }, 200*time.Millisecond, 10*time.Millisecond, "an agent whose machine should run is visited every pass")
 }

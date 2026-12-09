@@ -34,6 +34,8 @@ import {
   type WebSearchControl,
   type WebSearchRules,
 } from "./services/web-search-gate.js";
+import { createPatternQueryInspector } from "./services/query-inspector.js";
+import type { QueryInspector } from "./services/web-search-hold.js";
 import {
   createApprovalsRelayService,
   type ApprovalsRelayService,
@@ -153,6 +155,8 @@ interface ComposeApprovalsSystemDeps {
     rules: WebSearchRules;
     sessions: ScheduledSessions;
     platformSearch: boolean;
+    /* UNIT_BOUNDARY_DESCRIPTION: what checks a search's query for personal data and secrets. Left out, the platform's own patterns do. */
+    inspector?: QueryInspector;
   };
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
@@ -201,6 +205,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     releases,
     rules: deps.webSearch.rules,
     sessions: deps.webSearch.sessions,
+    inspector: deps.webSearch.inspector ?? createPatternQueryInspector(),
     holdSeconds: deps.holdSeconds,
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
   };

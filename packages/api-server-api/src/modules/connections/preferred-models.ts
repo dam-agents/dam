@@ -10,12 +10,13 @@
  * Entries are read in three groups: the harness's own, then those that name
  * no harness, then another harness's. So the `work` list reads: the harness's
  * own models where a granted provider serves them — Claude Code Claude Opus,
- * Codex GPT, Gemini CLI Gemini, Bob Bob's fast then explorer — then DeepSeek
- * V4.1 Flash, which every install serves, and then the models of the other
- * harnesses, which answer only where a listing holds nothing the first two
- * groups name. An agent runs on the models its harness was built for; a
- * harness that names no model of its own, such as Pi or Hermes, takes
- * DeepSeek, and another harness's model only where no provider lists DeepSeek.
+ * Codex GPT, Gemini CLI Gemini, Bob Bob's fast then explorer — then Inkling
+ * 2 Small, CurveBender's work model, then DeepSeek V4.1 Flash, which every
+ * install serves, and then the models of the other harnesses, which answer
+ * only where a listing holds nothing the first two groups name. An agent runs
+ * on the models its harness was built for; a harness that names no model of
+ * its own, such as Pi or Hermes, takes Inkling, then DeepSeek, and another
+ * harness's model only where no provider lists either.
  * `work` decides a new agent's default model and the model a default with
  * none runs on, `classifier` what Claude Code's non-reasoning permission
  * classifier runs on, which is the same on every harness. The order is the
@@ -65,6 +66,7 @@ export const PREFERRED_MODELS: readonly PreferredModel[] = [
     version: [],
     alias: "bob",
   },
+  { role: "work", family: ["inkling"], version: ["2"], variant: "small" },
   { role: "work", family: ["deepseek"], version: ["4", "1"], variant: "flash" },
   {
     role: "classifier",
@@ -152,7 +154,7 @@ export interface ProviderListing {
  * within one entry, so two providers serving the same model resolve the way a
  * default provider always has. The harness's own entries are read before the
  * harness-agnostic ones, which are read before another harness's, so a Claude
- * Code agent gets Claude where a provider serves it, then DeepSeek, and never
+ * Code agent gets Claude where a provider serves it, then Inkling, and never
  * another harness's model ahead of them; a caller that names no harness reads
  * the harness-agnostic entries first, as an unrouted image's own harness and a
  * catalogue lookup do. The listing's own order breaks a tie inside one

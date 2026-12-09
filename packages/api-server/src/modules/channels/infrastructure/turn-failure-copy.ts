@@ -9,6 +9,7 @@ import {
   AcpModelRefusedError,
   AcpTurnAbandonedError,
   harnessModelRefusal,
+  providerListingRefusal,
   refusedForNoModel,
 } from "../../../core/acp-client.js";
 import { agentSessionUrl } from "./agent-footer.js";
@@ -105,6 +106,13 @@ export function classifyTurnFailure(err: unknown): TurnFailure {
           harnessRefusal,
           agentPageUrl(uiBaseUrl, agentId, "providers"),
         ),
+    };
+  const listingRefusal = providerListingRefusal(err);
+  if (listingRefusal !== null)
+    return {
+      kind: "plain",
+      reason: "provider-listing-failed",
+      copy: () => listingRefusal,
     };
   if (err instanceof AcpModelCallFailedError)
     return {

@@ -1,6 +1,6 @@
 # Profiles
 
-Last verified: 2026-12-02
+Last verified: 2026-12-08
 
 A **profile** is an owner's named choice of harness, provider template, model, platform sub-agent and settings, usable on all their agents.
 It names a kind of provider, not one Connection, so it runs on whichever Connection of that template the agent holds.
@@ -31,7 +31,7 @@ An empty subagent slot follows the primary's profile, and with no profile behind
 The api-server resolves a profile reference into the pair the runtime is sent.
 So an edit of the profile reaches every later run that follows it.
 A session that picked its own model keeps its pick ([harness configuration](harness-config.md)).
-An interactive page keeps the same two slots for the sessions its prompts open ([a page's model](artifact-library.md#a-pages-model)).
+An interactive page keeps the same two slots for the sessions its prompts open ([a page's model](interactive-pages.md#a-pages-model)).
 
 ### Chat default, channels and schedules
 

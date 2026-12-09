@@ -158,12 +158,8 @@ fn wait(
 
 // UNIT_BOUNDARY_DESCRIPTION: kills a child and every process in its group, then reaps it. Each child is spawned as the leader of its own group, so the group id is its pid.
 fn kill(child: &mut Child) {
-    if let Ok(pid) = i32::try_from(child.id()) {
-        // SAFETY: kill(2) takes no pointers; a group that has already exited returns ESRCH, which is ignored.
-        unsafe {
-            libc::kill(-pid, libc::SIGKILL);
-        }
-    }
+    let pid = rustix::process::Pid::from_child(child);
+    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     let _ = child.kill();
     let _ = child.wait();
 }

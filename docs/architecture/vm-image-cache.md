@@ -1,6 +1,6 @@
 # VM image cache
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 A machine reaches only its gateway, so it cannot fetch its own image.
 The **node image cache** fetches each image for it, unpacks it once into a tree, and every machine of that image on the node boots that tree read-only.
@@ -42,6 +42,7 @@ A writer that dies midway leaves a scratch tree, which the next start reclaims.
 A tree that lacks its `rootfs` is fetched again, not served.
 After a host crash, a tree never flushed to disk is fetched again rather than booted.
 A fetch that fails for its image is an unavailable image, a full disk a lack of capacity.
+A machine whose tree is gone, as after the node's cache directory changes, resolves its image again when it wakes.
 
 ### Eviction and preload
 
@@ -89,13 +90,6 @@ An unreachable registry reads like a refusal, so the old proof lasts one more da
 Past both, the boot is judged as one of an unknown image.
 
 A tree a runner boots with the service unreachable stays in one owner.
-
-### Moving the directory
-
-An upgrade that moves the cache directory reaches each runner only when it rolls, which can wait a day for a busy owner ([vm-runner-upgrades](vm-runner-upgrades.md)).
-So the move takes two deploys.
-The first sets `imageCache.legacyPath` to the old directory, which runs a second service over it for runners not yet rolled.
-The second, once every runner has rolled, removes the key.
 
 ### Staged images
 

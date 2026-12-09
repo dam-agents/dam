@@ -15,7 +15,6 @@ const runnerUsageSchema = z.object({
   storage: z.object({
     usedBytes: z.number().nonnegative(),
     usableBytes: z.number().nonnegative(),
-    seedBytes: z.number().nonnegative().default(0),
   }),
   memory: z.object({
     limitMiB: z.number().nonnegative(),

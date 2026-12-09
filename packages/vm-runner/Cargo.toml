@@ -32,9 +32,15 @@ axum = "0.8"
 # library, beside the ring the runner installs.
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 clap = { version = "4", features = ["derive"] }
-# kill(2) for a VMM that outlived its stop. Already in the lock by way of
-# smolvm, so this adds an edge and no crate.
+# The loader's signal masks and the macOS process table, which no safe wrapper
+# covers. Already in the lock by way of smolvm, so this adds an edge and no crate.
 libc = "0.2"
+# sysconf(3): rustix reads the clock tick rate from the aux vector itself and
+# panics where it cannot. Already in the lock, so this adds an edge and no crate.
+nix = { version = "0.32", features = ["feature"] }
+# Safe wrappers for signals, waits, statvfs(3), syncs and xattrs. Already in
+# the lock by way of platform-init, so this adds an edge and no crate.
+rustix = { version = "1.1", features = ["fs", "process"] }
 # The TLS stack axum-server serves over, with ring as its one crypto backend:
 # smolvm.patch takes aws-lc out of smolvm's axum-server too. The runner still
 # installs ring explicitly. Already in the lock by way of smolvm.
@@ -55,10 +61,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-
-# Reads a seed upload's body frame by frame, so a home of many GiB is never
-# held in memory. Already in the lock by way of axum.
-http-body-util = "0.1"
 # The image cache reads each gzip layer's trailer with the blocking client,
 # trusting the system store crane trusts. No crypto provider of its own: the
 # crate installs ring. smolvm's major, so the lock holds one reqwest; move with
@@ -69,8 +71,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 # Builds fixture archives in fetch's unit tests. Already in the lock by way of
 # smolvm, so this adds a dependency edge and no crate.
 tar = "0.4"
-# Drives stalled-stream bodies in http's unit tests.
-futures-util = { version = "0.3", default-features = false }
+# Each test's directory, removed when the test ends. Already in the lock by way
+# of smolvm, so this adds a dependency edge and no crate.
+tempfile = "3"
 # Drives the router in-process, the way the controller's client reaches it,
 # without binding a socket. Already in the lock by way of axum.
 tower = { version = "0.5", features = ["util"] }

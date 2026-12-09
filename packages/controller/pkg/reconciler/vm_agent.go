@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -63,8 +65,11 @@ var errLeafSecretPending = errors.New("envoy leaf TLS Secret not yet issued")
 // UNIT_BOUNDARY_DESCRIPTION: the runner took the stop but the guest is still being signalled, quiesced and powered off. The runner answers a stop at once, so a machine reads stopped only on a later status.
 var errMachineStopping = errors.New("the machine is still stopping")
 
-// UNIT_BOUNDARY_DESCRIPTION: ensures the Agent's machine on its owner's runner and points the Agent's Service at it, so the api-server dials a machine exactly as it dialled a pod.
-func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Agent, ownerRef metav1.OwnerReference, gatewayIP string, running bool) (vmrunner.MachineStatus, bool, string, error) {
+// UNIT_BOUNDARY_DESCRIPTION: the Agent was deleted, or replaced by one of the same name, after this pass read it: the delete queue owns its machine now, and the pass ends without touching it.
+var errAgentDeleted = errors.New("the agent was deleted after this pass read it")
+
+// UNIT_BOUNDARY_DESCRIPTION: ensures the Agent's machine on its owner's runner and points the Agent's Service at it, so the api-server dials a machine exactly as it dialled a pod. `leaf` is the leaf Secret this pass's owner stamp read live, or nil when it read none.
+func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Agent, ownerRef metav1.OwnerReference, gatewayIP string, running bool, leaf *corev1.Secret) (vmrunner.MachineStatus, bool, string, error) {
 	name, spec := agent.Name, &agent.Spec
 	owner := agent.Labels[envoyOwnerLabel]
 	if owner == "" {
@@ -104,7 +109,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	var (
 		runner                   *vmrunner.Client
 		ready                    bool
-		sec, leaf                *corev1.Secret
+		sec                      *corev1.Secret
 		pullAuths                []string
 		secErr, leafErr, pullErr error
 	)
@@ -113,10 +118,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		func() error { runner, ready, err = r.ensureRunner(ctx, owner, up); return nil },
 		func() error { sec, secErr = r.ownedSecretRef(ctx, agent); return nil },
 		func() error {
-			leaf, leafErr = r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(name), metav1.GetOptions{})
-			if k8serrors.IsNotFound(leafErr) {
-				leaf, leafErr = r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner)+ownerGatewayLeafSuffix, metav1.GetOptions{})
-			}
+			leaf, leafErr = r.envoyLeafSecret(ctx, name, owner, leaf)
 			return nil
 		},
 		func() error {
@@ -236,16 +238,16 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 			// UNIT_BOUNDARY_DESCRIPTION: a failed read is no evidence either way, and acting on it is how a restart in flight becomes a stop: the answer returns without parking, so the Agent keeps its gateway and the restart the runner already performs, and the reconcile is retried.
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the state of %s to admit it against a node that has not reported its grant: %w", name, statusErr)
 		case holdsMemory(live.State):
-			admitMiB = r.holdInFlight(owner, name)
-			r.grantHolds.Delete(name)
+			admitMiB = r.holdInFlight()
+			forgetKept(&r.grantHolds, name, agent.UID)
 		case live.State == vmrunner.StateUnknown:
 			// UNIT_BOUNDARY_DESCRIPTION: the runner says it cannot read the machine's own record, which is a machine that may still hold its memory: absence of an active state is not proof of a stop, so this is retried rather than held, parked or admitted.
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("the runner cannot read the record of %s, so whether it holds memory is unknown and it may not be admitted against a node that has not reported its grant", name)
 		default:
-			return r.holdUnreadableGrant(ctx, owner, name, demand, live.State), false, secretRefused, nil
+			return r.holdUnreadableGrant(ctx, owner, name, agent.UID, demand, live.State), false, secretRefused, nil
 		}
 	}
-	r.grantHolds.Delete(name)
+	forgetKept(&r.grantHolds, name, agent.UID)
 
 	var leafCA []byte
 	if leaf != nil {
@@ -270,6 +272,12 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	// UNIT_BOUNDARY_DESCRIPTION: a stop that goes ahead although a credential could not be read asks for the stop alone. The runner's own plan creates a machine it does not hold from any spec that names an image, so a start's spec sent here would pull a private image without the auth that could not be read, under a stop request.
 	if !running && (leafErr != nil || pullErr != nil || secErr != nil) {
 		machine = vmrunner.MachineSpec{Running: false}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the Agent this pass works from was read when it was queued, and the delete queue removes the machine under this same lock. An ensure that names an image creates a machine the runner does not hold, so one sent for an Agent deleted since would bring back the machine the delete just removed, with nothing to delete it before the orphan sweep. Read under the lock, either the delete comes after this ensure and removes what it made, or it came before and nothing is sent.
+	if live, err := r.backend.Get(ctx, name); k8serrors.IsNotFound(err) || err == nil && live.GetUID() != agent.UID {
+		return vmrunner.MachineStatus{}, false, "", errAgentDeleted
+	} else if err != nil {
+		return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the agent before ensuring its machine: %w", err)
 	}
 	st, err := runner.Ensure(ctx, name, machine)
 	r.stallRunnerHandoffOnEnsure(ctx, owner, err)
@@ -316,15 +324,15 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	// UNIT_BOUNDARY_DESCRIPTION: a machine the kernel or its seccomp filter killed is watched as a boot, its reason saying why it went down rather than that the attempt failed: the runner's next boot of it moves the status, and that read is what the agent waits for.
 	// UNIT_BOUNDARY_DESCRIPTION: a running machine is watched by its long poll whether or not it is ready: a ready guest going quiet or being restarted by the runner moves the machine's status, and that read is what notices it, so the backstop of reconciling every running agent every minute is not needed to find out. A machine that should run but reports a failure is left off the watch and to the health poll, because the runner answers a failed attempt with a new status version, and a watch on it would reconcile the agent as fast as it fails; on its way up it is watched, since its guest can answer before the start call returns. A machine that should not run is watched until it stops.
 	// UNIT_BOUNDARY_DESCRIPTION: a start the runner admitted after refusing it for the node's grant keeps the refusal's reason until its boot ends. It is on its way up, and nothing moves its version but the boot, so it is watched. A stopping machine is not: the runner refuses a start against it with a new version on every ensure: left to the retry tick, it waited behind the background lane long after its guest answered.
-	watched := st.Ready || st.Reason == "" || st.Reason == vmrunner.ReasonNotReady || st.Reason == vmrunner.ReasonCopyingDisk || st.Reason == vmrunner.ReasonOOMKilled || st.Reason == vmrunner.ReasonSeccompKilled || st.Reason == vmrunner.ReasonAwaitingAllocation && (st.State == vmrunner.StateCreating || st.State == vmrunner.StateStarting || st.State == vmrunner.StateRestarting)
+	watched := st.Ready || st.Reason == "" || st.Reason == vmrunner.ReasonNotReady || st.Reason == vmrunner.ReasonOOMKilled || st.Reason == vmrunner.ReasonSeccompKilled || st.Reason == vmrunner.ReasonAwaitingAllocation && (st.State == vmrunner.StateCreating || st.State == vmrunner.StateStarting || st.State == vmrunner.StateRestarting)
 	if running && watched || !running && !machineStopped(st) {
 		r.watchMachine(runner, name, st.Version)
 	} else {
 		r.unwatchMachine(name)
 	}
 	if !running && machineStopped(st) {
-		// UNIT_BOUNDARY_DESCRIPTION: the machine that just stopped may have been the owner's last busy one, so the runner is looked at here, under the lock this reconcile holds; a wait short enough to be worth a timer is requeued, and the longer ones are left to the five-minute pass and the ten-minute sweep, which would otherwise pile forty-eight hours of timers on the queue after every sweep.
-		if left := r.scaleDownIdleRunner(ctx, owner, runner); left > 0 && left <= 5*time.Minute && r.requeue != nil {
+		// UNIT_BOUNDARY_DESCRIPTION: the machine that just stopped may have been the owner's last busy one, so the runner is looked at here, under the lock this reconcile holds; a wait that ends before the next owner sweep is requeued, and the longer ones are left to that sweep, which would otherwise pile forty-eight hours of timers on the queue after every pass.
+		if left := r.scaleDownIdleRunner(ctx, owner, runner); left > 0 && left <= OwnerSweepInterval && r.requeue != nil {
 			r.requeue(name, left)
 		}
 	}
@@ -370,6 +378,7 @@ func (r *AgentReconciler) applyVMAgentService(ctx context.Context, name, owner s
 		}
 	}
 
+	cached := r.agentServiceCache.view(r.config.Namespace)
 	_, err := applyResource(ctx, r.client.CoreV1().Services(r.config.Namespace), name, desired, func(existing *corev1.Service) (*corev1.Service, bool, error) {
 		if maps.Equal(existing.Spec.Selector, desired.Spec.Selector) && len(desired.Spec.Ports) == len(existing.Spec.Ports) && equality.Semantic.DeepDerivative(desired.Spec.Ports, existing.Spec.Ports) {
 			return nil, false, nil
@@ -377,7 +386,7 @@ func (r *AgentReconciler) applyVMAgentService(ctx context.Context, name, owner s
 		existing.Spec.Selector = desired.Spec.Selector
 		existing.Spec.Ports = desired.Spec.Ports
 		return existing, true, nil
-	})
+	}, cached)
 	return err
 }
 
@@ -407,7 +416,7 @@ func (r *AgentReconciler) applyHostRunnerEndpoints(ctx context.Context, svc *cor
 		}
 		existing.Endpoints, existing.Ports = desired.Endpoints, desired.Ports
 		return existing, true, nil
-	})
+	}, nil)
 	return err
 }
 
@@ -512,9 +521,13 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 	r.orphans.clear(orphanOwnerlessPrefix + owner)
 	r.sweepMachines(ctx, owner, ids, agents, runner.client.Delete)
 	if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
-		// UNIT_BOUNDARY_DESCRIPTION: a scale-down that waits for its claim's trim is looked at again through one of the owner's agents, whose reconcile asks again when its machine is stopped, so the pod goes seconds after the trim ends rather than at the next sweep.
-		if left := r.scaleDownIdleRunner(ctx, owner, runner.client); left > 0 && left <= runnerTrimPoll && len(agents) > 0 && r.requeue != nil {
-			r.requeue(agents[0].GetName(), left)
+		// UNIT_BOUNDARY_DESCRIPTION: a scale-down due before the next sweep — a trim that is running, or an owner whose idle time runs out meanwhile — is looked at again through one of the owner's vm agents, whose reconcile asks again when its machine is stopped, so the pod goes when it is due rather than at the next sweep. The drift pass visits a hibernated agent too seldom to stand in for this timer, and an Agent still on the container backend is refused before its reconcile reaches the runner.
+		vm := slices.IndexFunc(agents, func(a unstructured.Unstructured) bool {
+			backend, _, _ := unstructured.NestedString(a.Object, "spec", "backend", "type")
+			return !r.specFromCustomResources() || backend == "vm"
+		})
+		if left := r.scaleDownIdleRunner(ctx, owner, runner.client); left > 0 && left <= OwnerSweepInterval && vm >= 0 && r.requeue != nil {
+			r.requeue(agents[vm].GetName(), left)
 		}
 		return
 	}
@@ -658,11 +671,22 @@ func (r *AgentReconciler) cachedOwnerAgents(ctx context.Context, owner string) i
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an agent's machine lives on its owner's runner, so a delete that knows the owner goes to that runner alone, and an owner with no runner has no machine to delete. The runner's Deployment is read first, so an owner who never had a runner is not reported as an unreachable one. A delete with no owner, from an Agent whose labels the informer never saw, is offered to every runner, each of which ignores a machine it does not have. Anything a targeted delete misses, such as a machine left on a runner the Agent's owner label no longer names, is collected by the orphan sweep.
-func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string) error {
-	r.unwatchMachine(name)
+// UNIT_BOUNDARY_DESCRIPTION: `nameFree`, when given, is asked under a runner's owner's lock whether the name is still free on that runner: an Agent created again under it may have started its machine there while this delete waited for the lock, and that machine is not this delete's. It answers errNameTaken for such a runner.
+func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string, nameFree func(ctx context.Context, runnerOwner string) error) error {
 	if owner == "" && r.config.VM.Runner.HostAddress == "" {
-		return r.deleteMachineEverywhere(ctx, name)
+		r.unwatchMachine(name)
+		return r.deleteMachineEverywhere(ctx, name, nameFree)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: the whole delete holds the owner's lock, which a reconcile holds while it ensures the machine, so a start that read the Agent before the delete either lands first and is removed here, or reads the Agent gone under the lock and sends nothing.
+	lock := r.ownerLock(owner)
+	lock.Lock()
+	defer lock.Unlock()
+	if nameFree != nil {
+		if err := nameFree(ctx, owner); err != nil {
+			return err
+		}
+	}
+	r.unwatchMachine(name)
 	if r.config.VM.Runner.HostAddress == "" {
 		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
 		if k8serrors.IsNotFound(err) {
@@ -673,11 +697,7 @@ func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string)
 		}
 		// UNIT_BOUNDARY_DESCRIPTION: a scaled-down runner has no pod, so the machine's disk is removed by the retry this asks for. The pod is started here, under the owner's lock, and never deleted from: the disk of a deleted agent is the one thing that must go.
 		if runnerScaledDown(dep) {
-			lock := r.ownerLock(owner)
-			lock.Lock()
-			_, _, err := r.ensureRunner(ctx, owner, &runnerDemand{})
-			lock.Unlock()
-			if err != nil {
+			if _, _, err := r.ensureRunner(ctx, owner, &runnerDemand{}); err != nil {
 				return fmt.Errorf("starting the owner's VM runner so the machine can be deleted: %w", err)
 			}
 			return errors.New("the owner's VM runner was scaled to zero; it is starting so the machine can be deleted")
@@ -693,7 +713,7 @@ func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string)
 	return nil
 }
 
-func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name string) error {
+func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name string, nameFree func(ctx context.Context, runnerOwner string) error) error {
 	runners, err := r.knownRunners(ctx)
 	if err != nil {
 		return fmt.Errorf("listing VM runners: %w", err)
@@ -703,7 +723,17 @@ func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name stri
 		if runner.client == nil || runner.scaledDown {
 			continue
 		}
-		if err := runner.client.Delete(ctx, name); err != nil {
+		lock := r.ownerLock(runner.owner)
+		lock.Lock()
+		var err error
+		if nameFree != nil {
+			err = nameFree(ctx, runner.owner)
+		}
+		if err == nil {
+			err = runner.client.Delete(ctx, name)
+		}
+		lock.Unlock()
+		if err != nil && !errors.Is(err, errNameTaken) {
 			errs = append(errs, fmt.Errorf("owner %s: %w", runner.owner, err))
 		}
 	}
@@ -783,10 +813,17 @@ func (r *AgentReconciler) HaltMachine(ctx context.Context, owner, name string) e
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the ceiling a machine the runner is already bringing up is re-sent with, while the node reports no grant. It authorizes no footprint at all — admission needs strictly more than this — so a runner that finds the machine stopped refuses the start instead of booting it, while an operation already admitted is let through by the same runner, and a runner from before that exemption keeps such an operation because this controller no longer parks a boot in flight. Zero would be the whole pool in exactly that stopped case, so the figure is one MiB: the tightest ceiling the wire can carry, and one no boot of a machine that holds memory can be confused with.
-func (r *AgentReconciler) holdInFlight(owner, name string) int {
-	r.holdHeld.Store(name, true)
+func (r *AgentReconciler) holdInFlight() int {
 	return grantHeldMiB
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: since when a start of this Agent incarnation has been held on an unreadable grant.
+type grantHold struct {
+	uid   types.UID
+	since time.Time
+}
+
+func (h grantHold) incarnation() types.UID { return h.uid }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a start held on an unreadable grant reads as once the wait outlasts grantUnreadableBound: the problem named, and the cadence it is retried at, since nothing the owner does frees memory the node has not reported.
 const vmAllocationUnreadableMessage = "The node has not reported how much memory it granted this owner's VM runner, so this start can't be admitted yet. The platform keeps retrying every 30 seconds; if this lasts, an admin should check that the cluster can resize pods in place."
@@ -801,16 +838,17 @@ func holdsMemory(state string) bool {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a start the runner's own limit has room for and the node has granted nothing it can be admitted against waits for the node to report. That wait is short when the node is merely late, so the Agent is retried at the machine watch's cadence under the reason a waiting start carries, and the resize the start needs is asked for in this same reconcile, even when it asks for nothing new, so a node that cannot report is told apart from one that has not answered yet. A wait that outlasts the bound ends in a state that names the problem and is retried at the parked tick: the promise of an automatic start has to have a way out, while the start keeps holding.
-func (r *AgentReconciler) holdUnreadableGrant(ctx context.Context, owner, name string, demand runnerDemand, state string) vmrunner.MachineStatus {
-	since, held := r.grantHolds.Load(name)
-	if !held {
-		since = time.Now()
-		r.grantHolds.Store(name, since)
+func (r *AgentReconciler) holdUnreadableGrant(ctx context.Context, owner, name string, uid types.UID, demand runnerDemand, state string) vmrunner.MachineStatus {
+	stored, held := r.grantHolds.Load(name)
+	hold, _ := stored.(grantHold)
+	if !held || hold.uid != uid {
+		hold = grantHold{uid: uid, since: time.Now()}
+		r.grantHolds.Store(name, hold)
 	}
 	if r.config.VM.Runner.HostAddress == "" {
 		r.probeRunnerResize(ctx, owner, demand)
 	}
-	if time.Since(since.(time.Time)) >= grantUnreadableBound {
+	if time.Since(hold.since) >= grantUnreadableBound {
 		return vmrunner.MachineStatus{State: state, Reason: apiv1.ReasonAllocationUnreadable, Message: vmAllocationUnreadableMessage}
 	}
 	return vmrunner.MachineStatus{State: state, Reason: vmrunner.ReasonAwaitingAllocation, Message: vmAwaitingAllocationMessage}
@@ -1165,6 +1203,26 @@ func resolveVMDiskGiB(spec *apiv1.AgentSpec, defaults config.HarnessTemplateDefa
 		}
 	}
 	return max(int((quantity.Value()+(1<<30)-1)>>30), 1), nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the MITM CA a machine's leaf Secret carries, of which every reconcile of a running machine read that Secret live; the watch answers while it still holds the version the CA was read at. `known` is the Secret this pass already read live — the owner stamp's read, which may be newer than the watch — and it answers first: reading the same Secret twice in one pass is one read too many, and the older of the two is the wrong CA. The owner gateway's own leaf is selected by no watch, so it is read live as before, and a leaf issued before the label existed is found by the same read and never remembered.
+func (r *AgentReconciler) envoyLeafSecret(ctx context.Context, agent, owner string, known *corev1.Secret) (*corev1.Secret, error) {
+	if known != nil {
+		return known, nil
+	}
+	if sec, ok := r.cachedSecretKey(EnvoyLeafSecretName(agent), "ca.crt"); ok {
+		return sec, nil
+	}
+	sec, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(agent), metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		r.forgetSecretKey(EnvoyLeafSecretName(agent))
+		return r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner)+ownerGatewayLeafSuffix, metav1.GetOptions{})
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.rememberSecretKey(sec, "ca.crt")
+	return sec, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a machine trusts, as the one ca.crt its share carries: the gateway's MITM CA, then the extra CAs the install names. The entrypoint trusts every certificate in it, and the runtime wrapper hands all of them to the containers the machine runs.

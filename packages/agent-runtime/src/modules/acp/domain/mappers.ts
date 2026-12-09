@@ -27,7 +27,8 @@ export function undeliveredOf(
 const AUTH_HINT = `${AUTH_ERROR_HINT}\n\nError: `;
 
 export function rewriteAuthError(line: string): string {
-  if (!line.includes("authentication_error")) return line;
+  if (!line.includes("authentication_error") || line.includes(AUTH_ERROR_HINT))
+    return line;
   try {
     const msg = JSON.parse(line);
     if (msg?.error?.message?.includes?.("authentication_error")) {

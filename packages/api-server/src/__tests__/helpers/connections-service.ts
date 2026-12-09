@@ -168,6 +168,10 @@ export function serviceHarness(opts: {
   ) => Promise<void>;
   fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
   fanOutPublish?: (agentId: string) => Promise<void>;
+  fanOutEvent?: (
+    agentId: string,
+    event: { kind: string; payload: unknown },
+  ) => Promise<void>;
   adoptDamKey?: (input: {
     id: string;
     keyId: string;
@@ -376,8 +380,10 @@ export function serviceHarness(opts: {
         },
       }),
       runtimeMutator: unused<RuntimeMutator>({
-        bump: async (agentId) => {
+        bump: async (agentId, events) => {
           if (opts.fanOutPublish) await opts.fanOutPublish(agentId);
+          for (const event of events)
+            if (opts.fanOutEvent) await opts.fanOutEvent(agentId, event);
           return 0;
         },
         enqueueAfterCommit: async () => {},

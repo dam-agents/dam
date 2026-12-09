@@ -8,6 +8,8 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -32,21 +34,29 @@ const (
 // UNIT_BOUNDARY_DESCRIPTION: state is not a machine that stopped, so it
 // UNIT_BOUNDARY_DESCRIPTION: forgets nothing: what the runner last reported
 // UNIT_BOUNDARY_DESCRIPTION: stands until it reads the machine again.
-func (r *AgentReconciler) noteMachineUse(name string, machine vmrunner.MachineStatus) {
+func (r *AgentReconciler) noteMachineUse(name string, uid types.UID, machine vmrunner.MachineStatus) {
 	if machine.State == vmrunner.StateUnknown {
 		return
 	}
 	if machine.State == vmrunner.StateRunning {
-		r.vmLive.Store(name, machine)
+		r.vmLive.Store(name, machineUse{uid: uid, machine: machine})
 		return
 	}
 	r.vmLive.Delete(name)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the running machine as remembered, with the Agent incarnation it was remembered for, so the cleanup of a deleted Agent forgets its own machine and never that of an Agent created since under the same name.
+type machineUse struct {
+	uid     types.UID
+	machine vmrunner.MachineStatus
+}
+
+func (u machineUse) incarnation() types.UID { return u.uid }
+
 func (r *AgentReconciler) liveMachine(name string) vmrunner.MachineStatus {
 	live, _ := r.vmLive.Load(name)
-	machine, _ := live.(vmrunner.MachineStatus)
-	return machine
+	use, _ := live.(machineUse)
+	return use.machine
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a machine that should run is counted at,
@@ -277,7 +287,7 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 	}
 	r.refreshVMPoolFromCache(ctx, owner)
 	var first *apiv1.Agent
-	var up []string
+	var up []*apiv1.Agent
 	lock := r.ownerLock(owner)
 	for _, a := range agents {
 		if r.specFromCustomResources() && !a.Spec.IsVM() {
@@ -287,7 +297,7 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 		if err != nil || !running {
 			continue
 		}
-		up = append(up, a.Name)
+		up = append(up, a)
 		if first == nil && !r.refusedWithoutMachine(a) {
 			first = a
 		}
@@ -305,9 +315,16 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 		for _, m := range usage.Machines {
 			held[m.ID] = m
 		}
-		for _, name := range up {
-			m := held[name]
-			r.noteMachineUse(name, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
+		for _, a := range up {
+			// UNIT_BOUNDARY_DESCRIPTION: the pass read its Agents before it took the lock, so the name may belong to an Agent created since, whose machine this reading is: it is left to that Agent's own reconcile, or a later cleanup of the deleted one would forget it.
+			if r.agentCache != nil {
+				current, err := r.agentCache.ByNamespace(r.config.Namespace).Get(a.Name)
+				if err != nil || current.(metav1.Object).GetUID() != a.UID {
+					continue
+				}
+			}
+			m := held[a.Name]
+			r.noteMachineUse(a.Name, a.UID, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
 		}
 	}
 	lock.Unlock()

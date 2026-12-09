@@ -37,6 +37,7 @@ export const eventKind = z.enum([
   "session-defaults",
   "startup-items",
   "kit-seed",
+  "connection-credential-changed",
 ]);
 export type EventKind = z.infer<typeof eventKind>;
 
@@ -500,6 +501,21 @@ export const sessionMessageEvent = z.object({
   payload: sessionMessageEventPayload,
 });
 
+export const connectionCredentialChangedEventPayload = z.object({
+  connectionId: z.string().min(1),
+});
+export type ConnectionCredentialChangedEventPayload = z.infer<
+  typeof connectionCredentialChangedEventPayload
+>;
+
+export const connectionCredentialChangedEvent = z.object({
+  id: z.string().min(1),
+  kind: z.literal("connection-credential-changed"),
+  version: z.number().int().nonnegative(),
+  expiresAt: z.string().datetime({ offset: true }),
+  payload: connectionCredentialChangedEventPayload,
+});
+
 export const event = z.discriminatedUnion("kind", [
   triggerEvent,
   scheduleResetEvent,
@@ -516,6 +532,7 @@ export const event = z.discriminatedUnion("kind", [
   sessionDefaultsEvent,
   startupItemsEvent,
   kitSeedEvent,
+  connectionCredentialChangedEvent,
 ]);
 export type Event = z.infer<typeof event>;
 

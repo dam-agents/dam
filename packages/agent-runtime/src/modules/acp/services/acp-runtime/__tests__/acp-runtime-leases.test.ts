@@ -4,8 +4,10 @@ import {
   MODEL_REFUSED_BY_HARNESS_REASON,
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
+  PROVIDER_LISTING_FAILED_REASON,
   type SessionDefaultsEventPayload,
 } from "agent-runtime-api";
+import { AUTH_ERROR_HINT, type ListingFailure } from "api-server-api";
 import {
   IDLE_REAP_DELAY_MS,
   createClient,
@@ -30,13 +32,20 @@ import type { SessionDefaultsStore } from "../../../infrastructure/session-defau
 import { createBackgroundWorkRegistry } from "../../background-work-registry.js";
 import {
   catalogOn,
+  CURVE_BENDER,
   curveBender,
   IBM,
   keptCatalogPath,
   removeKeptCatalogs,
   stateOf,
 } from "../../../../../__tests__/unit/model-catalog-fixture.js";
-import type { ModelCatalog } from "../../../../model-catalog/index.js";
+import {
+  createModelCatalog,
+  VENDORED_PRICE_TABLE,
+  type ModelCatalog,
+} from "../../../../model-catalog/index.js";
+import type { ModelDiscovery } from "../../../../runtime-channel/infrastructure/model-discovery.js";
+import { HARNESSES } from "../../../../../__tests__/unit/model-catalog-fixture.js";
 import type { RuntimeEnvState } from "../../../../runtime-channel/infrastructure/env-state-store.js";
 import {
   automaticModelOf,
@@ -106,6 +115,15 @@ function createLeaseWorld(opts: {
   catalog?: ModelCatalog;
   sessionDefaults?: SessionDefaultsStore;
   beforeSpawn?: () => Promise<void>;
+  listingFailure?: (
+    model: string | null,
+    harness: string,
+  ) => { displayName: string; failure: ListingFailure } | null;
+  automaticModel?: (
+    harness: string,
+    preferAliases: readonly string[],
+  ) => string | null;
+  retrySoon?: () => void;
   log?: (msg: string) => void;
 }) {
   let providers = opts.providers;
@@ -152,6 +170,9 @@ function createLeaseWorld(opts: {
       onCatalogChange: (listener) => opts.catalog!.onChange(listener),
     }),
     ...(opts.sessionDefaults && { sessionDefaults: opts.sessionDefaults }),
+    ...(opts.listingFailure && { listingFailure: opts.listingFailure }),
+    ...(opts.automaticModel && { automaticModel: opts.automaticModel }),
+    ...(opts.retrySoon && { retrySoon: opts.retrySoon }),
     settingScope: (_harness, id) => SESSION_SETTINGS[id] ?? null,
     settingsError: (_harness, settings) =>
       Object.keys(settings).some((id) => !SESSION_SETTINGS[id])
@@ -293,6 +314,10 @@ function startSession(
   )
     harness.replyTo("initialize", {});
   harness.replyTo("session/new", { sessionId });
+}
+
+async function settleTicks(): Promise<void> {
+  for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
 }
 
 const modelFrames = (harness: Harness, sessionId: string): string[] =>
@@ -1466,6 +1491,101 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(promptTextsOf(harness)).toEqual(["due"]);
   });
 
+  /** TEST_SCENARIO: A scheduled fire whose followed default moved to a
+   * process that has not started yet must not report a started run while its
+   * prompt waits for that process: the driver's connection closes when start
+   * returns, and a prompt still waiting then would never reach a harness. */
+  it("delivers a scheduled prompt that waits for a cold process", async () => {
+    let spawnGate: () => void = () => {};
+    const world = createLeaseWorld({
+      providers: ["conn-bedrock", "conn-ibm"],
+      modelRequired: true,
+      beforeSpawn: () =>
+        new Promise<void>((resolve) => {
+          spawnGate = resolve;
+        }),
+      sessionDefaults: {
+        get: () => ({
+          chat: null,
+          channel: null,
+          scheduled: {
+            harness: "claude-code",
+            provider: "conn-bedrock",
+            model: "bedrock/claude-sonnet-4-5",
+          },
+        }),
+        revision: () => 2,
+        set: () => {},
+      },
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "ibm/claude-sonnet-4-5",
+      follows: "scheduled",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    spawnGate();
+    await tick();
+    const plain = world.harness("claude-code");
+    plain.replyTo("initialize", {});
+    plain.replyTo("session/load", {});
+    await tick();
+    let settled = false;
+    void started.finally(() => {
+      settled = true;
+    });
+    await tick();
+    expect(settled).toBe(false);
+
+    spawnGate();
+    await tick();
+    const native = world.harness("claude-code/native-conn-bedrock");
+    native.replyTo("initialize", {});
+    native.replyTo("session/load", {});
+    native.replyToSession("session/set_config_option", "scheduled", {});
+    expect((await started).sessionId).toBe("scheduled");
+    expect(promptTextsOf(native)).toEqual(["due"]);
+  });
+
+  /** TEST_SCENARIO: A caller that gives up on a prompt still waiting for its
+   * process takes the prompt with it, so a fire that failed for want of an
+   * acceptance and is delivered again never runs its task twice. */
+  it("drops a prompt whose caller closed before its process started", async () => {
+    let spawnGate: () => void = () => {};
+    const world = createLeaseWorld({
+      providers: ["conn-bedrock"],
+      modelRequired: true,
+      beforeSpawn: () =>
+        new Promise<void>((resolve) => {
+          spawnGate = resolve;
+        }),
+    });
+    world.metadata.store.set("s", {
+      mode: "chat",
+      harness: "claude-code",
+      model: "bedrock/opus",
+    });
+    const client = world.connect();
+    client.send(frames.prompt(1, "s", "due"));
+    client.disconnect();
+    spawnGate();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(world.harnessCount("claude-code/native-conn-bedrock")).toBe(0);
+  });
+
   /** TEST_SCENARIO: A Session whose native provider is revoked mid-turn keeps
    * its transcript on the process it started on: resolving another model for
    * it must not write to its metadata while the turn runs, so the change lands
@@ -2434,5 +2554,496 @@ describe("acp-runtime: one harness process per harness", () => {
       params: { sessionId: "s", settings: { approvals: "ask" } },
     });
     expect(client.reply(3)?.error).toMatchObject({ code: -32602 });
+  });
+
+  /** TEST_SCENARIO: The session's provider rejected its key and the catalog
+   * holds nothing for it, so a harness would receive a prompt it can never
+   * run: no model call follows, and the chat waits for ever. The prompt is
+   * refused at once with the rejected-key copy, and the listing it nudges can
+   * never settle without delaying that refusal — the person is told what to
+   * fix instead of waiting for a provider that already answered. */
+  it("refuses a prompt at once while a listing never settles", async () => {
+    const nudges: number[] = [];
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "rejected-key", httpStatus: 401 },
+      }),
+      retrySoon: () => void nudges.push(1),
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "hi"));
+
+    expect(client.reply(2)?.error).toMatchObject({
+      message: expect.stringContaining(AUTH_ERROR_HINT),
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+    expect(nudges).toEqual([1]);
+    const harness = world.harness("claude-code");
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: The provider listed nothing when the person sent, so the
+   * send was refused; the owner then replaces the key and the catalog lists
+   * again. Nothing of the refused send is replayed, and the next message the
+   * person sends reaches the harness and runs. */
+  it("runs a new send after the key is replaced, without replaying the refused one", async () => {
+    let failing = true;
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () =>
+        failing
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "refused"));
+    expect(client.reply(2)?.error).toMatchObject({
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+
+    failing = false;
+    const harness = world.harness("claude-code");
+    client.send(frames.prompt(3, "s-1", "again"));
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+
+    expect(client.reply(3)?.error).toBeUndefined();
+    expect(promptTextsOf(harness)).toEqual(["again"]);
+  });
+
+  /** TEST_SCENARIO: The machine wakes with no kept catalog and a gateway that
+   * does not listen yet, so every listing is merely unreachable while the boot
+   * is still listing. That is main's boot, not a verdict against the key, so a
+   * prompt that arrives in it is not refused: it is forwarded as it always
+   * was, and the first listing that lands decides later turns. */
+  it("does not refuse a prompt while the wake is still listing", async () => {
+    const catalog = catalogOn({
+      cachePath: keptCatalogPath(),
+      models: () => ["aws/claude-opus-5-5"],
+      state: stateOf(() => [IBM]),
+      status: () => "unavailable",
+    }).catalog;
+    const booting = catalog.refresh();
+    const nudges: number[] = [];
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      retrySoon: () => void nudges.push(1),
+    });
+    await booting;
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+
+    expect(client.reply(2)).toBeUndefined();
+    expect(nudges).toEqual([]);
+    const harness = world.harness("claude-code");
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    expect(promptTextsOf(harness)).toEqual(["hi"]);
+  });
+
+  /** TEST_SCENARIO: No model is saved and the one provider that could serve
+   * the harness failed to list its models. The run is told what the provider
+   * did, not to connect a provider the agent already holds. */
+  it("names the provider's failure when no model is saved", async () => {
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      automaticModel: () => null,
+      listingFailure: (_model, harness) =>
+        harness === "claude-code"
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 403 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("s-1", { mode: "chat", harness: "claude-code" });
+    const client = world.connect();
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+
+    expect(client.reply(2)?.error).toMatchObject({
+      message: expect.stringContaining("denied the key"),
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+  });
+
+  /** TEST_SCENARIO: The session names no model, two providers could serve its
+   * harness, one of them failed and the other lists nothing yet. Nothing says
+   * the session would have run on the failed one, so its send is not refused
+   * on that account; it waits for a model, as it always did. */
+  it("does not refuse a session with no model for an unrelated provider", async () => {
+    const discover = (async (_spec: unknown, env: Record<string, string>) => {
+      if (env.OPENAI_BASE_URL?.includes("ibm"))
+        return { status: "unavailable" as const, httpStatus: 401 };
+      return {
+        status: "observed" as const,
+        models: [],
+        entries: [],
+        via: "test",
+      };
+    }) as ModelDiscovery;
+    const catalog = createModelCatalog({
+      envState: stateOf(() => [IBM, CURVE_BENDER]),
+      envReady: () => true,
+      discover,
+      harnesses: HARNESSES,
+      table: VENDORED_PRICE_TABLE,
+      log: () => {},
+      spawnWaitMs: 10_000,
+    });
+    await catalog.refresh();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm", "conn-cb"],
+      catalog,
+      envReady: () => true,
+      modelRequired: true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("s-1", { mode: "chat", harness: "claude-code" });
+    const client = world.connect();
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+
+    expect(client.reply(2)).toBeUndefined();
+    expect(world.harnessCount("claude-code")).toBe(0);
+  });
+
+  /** TEST_SCENARIO: Taking a message back cuts the conversation but runs no
+   * turn, so it needs no model, even from a provider that cannot list one. */
+  it("forwards a rewrite that submits no prompt while the provider fails", async () => {
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "rejected-key", httpStatus: 401 },
+      }),
+      retrySoon: () => {},
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "platform/rewriteFrom",
+      params: {
+        sessionId: "s-1",
+        mode: "rewind",
+        messageId: "m-1",
+        upToMessageId: null,
+      },
+    });
+    await settleTicks();
+
+    const refusal = client.reply(2)?.error as
+      { data?: { platform?: { reason?: string } } } | undefined;
+    expect(refusal?.data?.platform?.reason).toBeUndefined();
+  });
+
+  /** TEST_SCENARIO: A scheduled Session follows its kind's default, and the
+   * owner moved that default to a provider whose key is now rejected while the
+   * Session still remembers a healthy model. The run's preflight decides on
+   * the model its turn will actually run on, so it fails with the provider's
+   * copy instead of reporting a success the refused prompt never ran. */
+  it("fails a run whose followed default moved to a failed provider", async () => {
+    const world = createLeaseWorld({
+      providers: ["conn-ibm", "conn-cb"],
+      envReady: () => true,
+      modelRequired: true,
+      sessionDefaults: {
+        get: () => ({
+          chat: null,
+          channel: null,
+          scheduled: {
+            harness: "claude-code",
+            provider: null,
+            model: "ibm/aws/claude-opus-5-5",
+          },
+        }),
+        revision: () => 2,
+        set: () => {},
+      },
+      listingFailure: (model) =>
+        model?.startsWith("ibm/")
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "cb/rits/zai-org/glm-5-3",
+      follows: "scheduled",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+
+    await expect(started).rejects.toThrow(/rejected the key/);
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A model-less run waits for a model, and the default that
+   * arrives names a granted provider whose key is now rejected. The run's
+   * preflight judges the model that default settled, exactly as its prompt
+   * would, so it fails with the provider's copy instead of reporting a success
+   * the refused prompt never ran. */
+  it("fails a waiting run whose new default names a rejected provider", async () => {
+    let model: string | null = null;
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      sessionDefaults: {
+        get: () => ({
+          chat: { harness: "claude-code", provider: null, model: null },
+          channel: null,
+          scheduled: { harness: "claude-code", provider: null, model },
+        }),
+        revision: () => 1,
+        set: () => {},
+      },
+      listingFailure: (chosen) =>
+        chosen !== null
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    const outcome = started.then(
+      () => "resolved",
+      (err: Error) => err.message,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    await settleTicks();
+
+    model = "ibm/aws/claude-opus-5-5";
+    world.router.receiveDefaults(world.router.defaults()!);
+    await settleTicks();
+
+    expect(await outcome).toContain("rejected the key");
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A run waits for the agent's only provider to list, and it
+   * answers a rejected key while the run is waiting. The run hears that answer
+   * as it lands, not at the end of its wait, and fails with the provider's own
+   * copy rather than being told to connect the provider it already holds. */
+  it("fails a waiting run with the provider's answer as it lands", async () => {
+    let httpStatus: number | undefined;
+    const discover = (async () =>
+      httpStatus === undefined
+        ? { status: "unavailable" as const }
+        : {
+            status: "unavailable" as const,
+            httpStatus,
+          }) as ModelDiscovery;
+    const catalog = createModelCatalog({
+      envState: stateOf(() => [IBM]),
+      envReady: () => true,
+      discover,
+      harnesses: HARNESSES,
+      table: VENDORED_PRICE_TABLE,
+      log: () => {},
+      spawnWaitMs: 10_000,
+    });
+    await catalog.refresh();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      modelRequired: true,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    expect(harness.receivedMethods()).not.toContain("session/prompt");
+
+    httpStatus = 401;
+    await catalog.refresh();
+    const outcome = await Promise.race([
+      started.then(
+        () => "resolved",
+        (err: Error) => err.message,
+      ),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("still waiting"), 200),
+      ),
+    ]);
+    expect(outcome).toContain("rejected the key");
+  });
+
+  /** TEST_SCENARIO: A run waits for the agent's only provider to list, and
+   * that provider answers a rejected key before the wait ends, with no listing
+   * change able to tell the waiter. At the end of the wait the run names the
+   * provider's failure, not a provider to connect that it already holds. */
+  it("names the provider's failure when a run's wait for a model ends", async () => {
+    vi.useFakeTimers();
+    let failing = false;
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      listingFailure: () =>
+        failing
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    const outcome = started.then(
+      () => "resolved",
+      (err: Error) => err.message,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.receivedMethods()).not.toContain("session/prompt");
+
+    failing = true;
+    await vi.advanceTimersByTimeAsync(ENV_WAIT_MS);
+    expect(await outcome).toContain("rejected the key");
+  });
+
+  /** TEST_SCENARIO: A schedule fires while its provider rejects the key. The
+   * run fails with the provider's own copy before any prompt is sent, instead
+   * of reporting a success no turn ran. */
+  it("fails a scheduled run with its provider's failure before notify", async () => {
+    const nudges: number[] = [];
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "rejected-key", httpStatus: 401 },
+      }),
+      retrySoon: () => void nudges.push(1),
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+
+    await expect(started).rejects.toThrow(/rejected the key/);
+    expect(promptTextsOf(harness)).toEqual([]);
+    expect(nudges).toEqual([1]);
   });
 });

@@ -74,7 +74,7 @@ func TestAStartWaitingForTheNodesMemoryIsRetriedAtOnceAndHibernatesNothing(t *te
 		for _, peer := range []string{"idle-peer", "other-peer"} {
 			peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
 			patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
-			r.noteMachineUse(peer, measured(700))
+			r.noteMachineUse(peer, "", measured(700))
 		}
 		// TEST_SCENARIO: a refused start holds nothing, which is what the runner reports for the machine it did not start.
 		node.statuses["my-agent"] = vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: tc.reason}
@@ -127,7 +127,7 @@ func TestAStartWaitingOnADeferredResizeFreesWhatTheNodeDidGrant(t *testing.T) {
 	for _, peer := range []string{"idle-peer", "other-peer"} {
 		peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
 		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
-		r.noteMachineUse(peer, measured(700))
+		r.noteMachineUse(peer, "", measured(700))
 	}
 	runnerPod(t, r, "9Gi", "16Gi")
 	pod, err := r.client.CoreV1().Pods("test-agents").Get(ctx, r.runnerName(testOwner)+"-abc", metav1.GetOptions{})
@@ -182,7 +182,7 @@ func TestReclaimForAWaitingStartDoesNotCountTheOtherWaiter(t *testing.T) {
 		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 	}
 	// TEST_SCENARIO: one idle machine is up and holding memory; the second waiter reached this same wait first and its machine is stopped, holding nothing while it waits.
-	r.noteMachineUse("idle-peer", measured(700))
+	r.noteMachineUse("idle-peer", "", measured(700))
 	r.vmAnswers.Store("other-peer", vmrunner.ReasonAwaitingAllocation)
 	runnerPod(t, r, "9Gi", "16Gi")
 	pod, err := r.client.CoreV1().Pods("test-agents").Get(ctx, r.runnerName(testOwner)+"-abc", metav1.GetOptions{})
@@ -310,7 +310,7 @@ func ownerWithTwoIdlePeers(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Ag
 		require.NoError(t, err)
 		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 		node.set(peer, vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true})
-		r.noteMachineUse(peer, measured(700))
+		r.noteMachineUse(peer, "", measured(700))
 	}
 	return r, node, agent
 }
@@ -602,7 +602,7 @@ func TestASoleWaiterWaitsOutTheGraceLikeAnyOther(t *testing.T) {
 	r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 	peerVMAgent(t, r, "idle-peer", "4Gi", "20Gi", true)
 	patchAgentAnn(t, r, "idle-peer", map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
-	r.noteMachineUse("idle-peer", measured(2304))
+	r.noteMachineUse("idle-peer", "", measured(2304))
 	// TEST_SCENARIO: the agent being reconciled is the owner's only start waiting for the node, and the pod carries the whole demand the node has deferred at a grant of 2560 MiB.
 	runnerPod(t, r, "1Gi", "16Gi")
 	pod, err := r.client.CoreV1().Pods("test-agents").Get(ctx, r.runnerName(testOwner)+"-abc", metav1.GetOptions{})
@@ -643,8 +643,8 @@ func TestTheGraceBelongsToTheAskItWasMadeFor(t *testing.T) {
 
 	// TEST_SCENARIO: the wave the node granted takes the start up beside the machine already held, so the owner holds more and the next ask is a different figure.
 	peerVMAgent(t, r, "holder-b", "4Gi", "20Gi", true)
-	r.noteMachineUse("holder-b", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
-	r.noteMachineUse("waiter-b", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("holder-b", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("waiter-b", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
 	r.vmAnswers.Delete("waiter-b")
 	peerVMAgent(t, r, "waiter-c", "4Gi", "20Gi", true)
 	r.vmAnswers.Store("waiter-c", vmrunner.ReasonAwaitingAllocation)
@@ -681,7 +681,7 @@ func TestASpentGraceIsNotInheritedByALaterAskOfTheSameSize(t *testing.T) {
 
 	// TEST_SCENARIO: the node grants the ask and its start goes, so nothing is stepped any more and the reconcile that reaches no wait records that.
 	runnerPodReportsItsGrant(t, r, "2560Mi")
-	r.noteMachineUse("waiter-b", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("waiter-b", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
 	r.vmAnswers.Delete("waiter-b")
 	_, stepped := r.runnerAskIsStepped(ctx, testOwner, theSizingDemand(t, r, agent))
 	require.False(t, stepped, "precondition: no start is waiting, so nothing is stepped")
@@ -691,7 +691,7 @@ func TestASpentGraceIsNotInheritedByALaterAskOfTheSameSize(t *testing.T) {
 
 	// TEST_SCENARIO: the admitted machine sleeps, the request and the grant fall back, and a same-sized start wakes later and is stepped to the very same figure on the very same pod.
 	runnerPodReportsItsGrant(t, r, "1536Mi")
-	r.noteMachineUse("waiter-b", vmrunner.MachineStatus{State: vmrunner.StateStopped})
+	r.noteMachineUse("waiter-b", "", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 	r.vmAnswers.Store("waiter-b", vmrunner.ReasonAwaitingAllocation)
 	r.noteSteppedAsk(ctx, testOwner, theSizingDemand(t, r, agent))
 	laterAsk := theRecordedAsk(t, r)
@@ -808,7 +808,7 @@ func theGraceFixture(t *testing.T, grant string) (context.Context, *AgentReconci
 		Spec:       appsv1.StatefulSetSpec{Replicas: &up},
 	}, metav1.CreateOptions{})
 	require.NoError(t, err)
-	r.noteMachineUse("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("my-agent", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
 	runnerPod(t, r, "1Gi", "16Gi")
 	deferredPodCondition(t, r, grant)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning})
@@ -895,7 +895,7 @@ func deferredResizeOnNode(t *testing.T, stepped bool) (context.Context, *AgentRe
 		peerVMAgent(t, r, peer, "4Gi", "20Gi", true)
 		patchAgentAnn(t, r, peer, map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
 	}
-	r.noteMachineUse("idle-peer", measured(2304))
+	r.noteMachineUse("idle-peer", "", measured(2304))
 	r.vmAnswers.Store("peer-b", vmrunner.ReasonAwaitingAllocation)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Reason: vmrunner.ReasonAwaitingAllocation})
 

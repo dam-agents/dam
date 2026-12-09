@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
+import { AUTH_ERROR_HINT } from "api-server-api";
+import { PROVIDER_LISTING_FAILED_REASON } from "agent-runtime-api";
 
 import {
   choicesOrInvalid,
@@ -691,6 +693,75 @@ describe("run service: session choices", () => {
       !result.ok && "reason" in result.error ? result.error.reason : "";
     expect(reason).toContain("no model provider that serves this session");
     expect(reason).toContain("dam agent update <agent> --provider");
+  });
+
+  /**
+   * TEST_SCENARIO: A provider rejected its key, and the copy already says
+   * where to replace it; the CLI adds the command that checks it.
+   */
+  it("names the key check after a rejected-key refusal", async () => {
+    relay = startRelay((ws, frame) => {
+      if (frame.method === "session/new")
+        ws.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            error: {
+              code: -32001,
+              message: AUTH_ERROR_HINT,
+              data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+            },
+          }),
+        );
+    });
+    const { service } = serviceFor(relay);
+
+    const result = await service.run({
+      agentRef: "agent-1",
+      prompt: "go",
+      timeoutSeconds: 10,
+    });
+
+    expect(result.ok).toBe(false);
+    const reason =
+      !result.ok && "reason" in result.error ? result.error.reason : "";
+    expect(reason).toContain("dam connection test <connection>");
+  });
+
+  /**
+   * TEST_SCENARIO: A provider could not be reached, which says nothing about
+   * the key; the CLI adds no key check that would send its owner after a key
+   * that may be fine.
+   */
+  it("adds no key check when the provider could not be reached", async () => {
+    relay = startRelay((ws, frame) => {
+      if (frame.method === "session/new")
+        ws.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            error: {
+              code: -32001,
+              message:
+                "IBM LiteLLM could not be reached to list its models, so the agent can't answer. Try again in a few minutes.",
+              data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+            },
+          }),
+        );
+    });
+    const { service } = serviceFor(relay);
+
+    const result = await service.run({
+      agentRef: "agent-1",
+      prompt: "go",
+      timeoutSeconds: 10,
+    });
+
+    expect(result.ok).toBe(false);
+    const reason =
+      !result.ok && "reason" in result.error ? result.error.reason : "";
+    expect(reason).toContain("could not be reached");
+    expect(reason).not.toContain("dam connection test");
   });
 });
 

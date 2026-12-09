@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -91,6 +92,7 @@ func (r *AgentReconciler) ParkedForRetry() []string {
 // UNIT_BOUNDARY_DESCRIPTION: more loader rather than a failed wake, and keeps the stamp on
 // UNIT_BOUNDARY_DESCRIPTION: the Agent meaning only the room a reclaim earned.
 type memoryGrace struct {
+	uid          types.UID
 	lastActivity string
 	until        time.Time
 }
@@ -98,15 +100,15 @@ type memoryGrace struct {
 // UNIT_BOUNDARY_DESCRIPTION: whether this start is inside its grace, opening one if it has
 // UNIT_BOUNDARY_DESCRIPTION: never been given one; a start whose grace has run out, or that
 // UNIT_BOUNDARY_DESCRIPTION: has had its wait already, is answered false.
-func (r *AgentReconciler) memoryGrace(name, lastActivity string) bool {
+func (r *AgentReconciler) memoryGrace(name string, uid types.UID, lastActivity string) bool {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
 	grace, ok := r.memoryGraces[name]
-	if !ok || grace.lastActivity != lastActivity {
+	if !ok || grace.uid != uid || grace.lastActivity != lastActivity {
 		if r.memoryGraces == nil {
 			r.memoryGraces = make(map[string]memoryGrace)
 		}
-		r.memoryGraces[name] = memoryGrace{lastActivity: lastActivity, until: r.clockNow().Add(memoryGraceWait)}
+		r.memoryGraces[name] = memoryGrace{uid: uid, lastActivity: lastActivity, until: r.clockNow().Add(memoryGraceWait)}
 		return true
 	}
 	return r.clockNow().Before(grace.until)
@@ -114,19 +116,21 @@ func (r *AgentReconciler) memoryGrace(name, lastActivity string) bool {
 
 // UNIT_BOUNDARY_DESCRIPTION: this start has had its wait, so the refusal that follows is
 // UNIT_BOUNDARY_DESCRIPTION: the pool's rather than one given a grace of its own.
-func (r *AgentReconciler) markMemoryGraced(name, lastActivity string) {
+func (r *AgentReconciler) markMemoryGraced(name string, uid types.UID, lastActivity string) {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
 	if r.memoryGraces == nil {
 		r.memoryGraces = make(map[string]memoryGrace)
 	}
-	r.memoryGraces[name] = memoryGrace{lastActivity: lastActivity}
+	r.memoryGraces[name] = memoryGrace{uid: uid, lastActivity: lastActivity}
 }
 
-func (r *AgentReconciler) clearMemoryGrace(name string) {
+func (r *AgentReconciler) clearMemoryGrace(name string, uid types.UID) {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
-	delete(r.memoryGraces, name)
+	if grace, ok := r.memoryGraces[name]; ok && grace.uid == uid {
+		delete(r.memoryGraces, name)
+	}
 }
 
 type ownerLocker struct {

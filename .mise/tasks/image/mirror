@@ -56,7 +56,10 @@ for src in $MIRRORS; do
     continue
   fi
   echo "copying  $src -> $dst"
-  if crane copy "$src" "$dst"; then
+  # mirror.gcr.io answers 429 once its per-minute quota is spent, and crane's
+  # own retries end within seconds, so the second copy waits past the minute.
+  # A tag another run copied meanwhile is kept, as above.
+  if crane copy "$src" "$dst" || { echo "retrying in 65s"; sleep 65; crane digest "$dst" >/dev/null 2>&1 || crane copy "$src" "$dst"; }; then
     copied=$((copied + 1))
   else
     echo "failed   $src -> $dst"

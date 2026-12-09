@@ -26,6 +26,7 @@ import {
   isPlatformSubagentSetting,
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
+  PROVIDER_LISTING_FAILED_REASON,
   sessionTypeSchema,
   sessionDefaultKind,
   sessionSettingsSchema,
@@ -38,10 +39,12 @@ import {
   RUN_ENDED_CAPABILITY,
   SERVES_STEERING_CAPABILITY,
   STEER_METHOD,
+  type ListingFailure,
 } from "api-server-api";
 import type { EnvChange } from "../../runtime-channel/drivers/env-plugin.js";
 import type { KeepPolicy } from "../../processes/index.js";
 import { platformOf, withPlatform } from "../domain/platform-meta.js";
+import { listingFailureMessage } from "../../model-catalog/domain/listing-failure.js";
 
 export interface LeasePair {
   harness: string;
@@ -78,6 +81,13 @@ export interface LeaseRouterDeps {
   ) => Record<string, string> | undefined;
   modelRequired: (harness: string) => boolean;
   modelUsable?: (harness: string, model: string) => boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model (or, with no model, the one provider that could serve the harness) failed its last listing and does not hold the model among its kept entries; null when the model is served, unknown, or run natively. */
+  listingFailure?: (
+    model: string | null,
+    harness: string,
+  ) => { displayName: string; failure: ListingFailure } | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: asks the model catalog to list a failed provider again soon, without opening the spawn wait and without multiplying listings on repeated refusals; the refusal itself never waits for it. */
+  retrySoon?: () => void;
   automaticModel?: (
     harness: string,
     preferAliases: readonly string[],
@@ -120,6 +130,7 @@ export interface LeaseRouter extends AcpRuntime {
   leases(): LeasePair[];
   sessionChoice(sessionId: string): SessionChoice;
   modelMissing(sessionId: string): boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Session's model can run a turn now; false when no provider serves it, and a rejection carrying the refusal when its provider failed to list and does not hold the model, so a run started by the platform fails with what a person can fix instead of a prompt no harness would answer. */
   modelReady(sessionId: string): Promise<boolean>;
   receiveDefaults(defaults: SessionDefaultsEventPayload): void;
   defaults(): SessionDefaultsEventPayload | null;
@@ -521,8 +532,54 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     };
   }
 
+  function providerListingFailed(failed: {
+    displayName: string;
+    failure: ListingFailure;
+  }): object {
+    return {
+      code: -32001,
+      message: listingFailureMessage(failed.displayName, failed.failure),
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    };
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a turn on a model whose provider failed to list
+   * is refused at once with what that provider said, and the catalog is nudged
+   * to list again, which the refusal never waits for.
+   */
+  function refuseListing(
+    real: ClientChannel,
+    frame: JsonRpcFrame & Record<string, unknown>,
+    sessionId: string,
+    failed: { displayName: string; failure: ListingFailure },
+    prompt: boolean,
+  ): void {
+    deps.retrySoon?.();
+    if (prompt) markTurnFailed(sessionId);
+    if (isRequest(frame)) {
+      refuse(real, frame.id, providerListingFailed(failed));
+      return;
+    }
+    deps.log(
+      `dropped a prompt for ${sessionId}: ${failed.displayName} could not list its models`,
+    );
+  }
+
   const missesModel = (choice: SessionChoice): boolean =>
     choice.model === null && deps.modelRequired(choice.harness);
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the provider whose failed listing leaves the session unable to run; the catalog names it only when the model identifies one, or when one provider is all its harness could run on. A model the harness runs natively has no listing behind it, so a failed routed listing of the same Connection never refuses it. */
+  const listingFailed = (
+    choice: SessionChoice,
+  ): { displayName: string; failure: ListingFailure } | null => {
+    if (
+      choice.model !== null &&
+      deps.nativeConnectionOf?.(choice.harness, choice.model) != null
+    )
+      return null;
+    return deps.listingFailure?.(choice.model, choice.harness) ?? null;
+  };
 
   function usable(harness: string, model: string | null): boolean {
     if (model === null) return false;
@@ -710,19 +767,49 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     for (const check of [...modelWaitChecks]) check();
   }
 
-  function attemptModel(sessionId: string): boolean {
+  type ModelState =
+    | { kind: "ready" }
+    | {
+        kind: "listing";
+        failed: { displayName: string; failure: ListingFailure };
+      }
+    | { kind: "missing" };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the model a frame or a run will actually use,
+   * taken the same way for both: the Session's followed default when a prompt
+   * or a rewrite that submits takes one, else its own choice, else a model the
+   * catalog offers. A caller judges the choice it gets back, never the one it
+   * had, so a preflight and its prompt cannot decide on different models.
+   */
+  function settleModel(
+    sessionId: string,
+    opts: { follow: boolean; freeze: boolean },
+  ): SessionChoice {
+    if (opts.follow) followDefault(sessionId);
+    let choice = sessionChoice(sessionId, opts.freeze);
+    if (!unresolved(choice)) return choice;
     const entry = deps.sessionMetadata.get(sessionId);
-    if (!entry) return false;
-    const choice = sessionChoice(sessionId, false);
-    if (!unresolved(choice)) return true;
     const resolved = resolvedModel(
-      entry.meta.type,
+      entry?.meta.type,
       choice,
-      entry.meta.followsAfter,
+      entry?.meta.followsAfter,
     );
-    if (resolved === null) return false;
-    takeModel(sessionId, choice, resolved);
-    return !unresolved(sessionChoice(sessionId, false));
+    if (resolved !== null) takeModel(sessionId, choice, resolved);
+    choice = sessionChoice(sessionId, opts.freeze);
+    return choice;
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the one judgement of a settled model, shared by
+   * a prompt and a run: the provider whose failed listing leaves it unrunnable
+   * is named, a harness no provider names a model for is missing, and anything
+   * else runs.
+   */
+  function modelState(choice: SessionChoice): ModelState {
+    const failed = listingFailed(choice);
+    if (failed !== null) return { kind: "listing", failed };
+    return unresolved(choice) ? { kind: "missing" } : { kind: "ready" };
   }
 
   function isSessionRunning(sessionId: string): boolean {
@@ -820,6 +907,12 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       if (unresolved(choice)) {
         const resolved = resolvedModel(typeOf(frame), choice);
         if (resolved === null) {
+          const failed = listingFailed(choice);
+          if (failed !== null) {
+            deps.retrySoon?.();
+            refuse(real, frame.id, providerListingFailed(failed));
+            return;
+          }
           if (holdForModel(real, data)) return;
           refuse(real, frame.id, noModel());
           return;
@@ -902,9 +995,16 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       });
       return;
     }
-    if (method === "session/prompt" || method === REWRITE_FROM_METHOD)
-      followDefault(sessionId);
-    let choice = sessionChoice(sessionId, true);
+    /**
+     * UNIT_BOUNDARY_DESCRIPTION: a prompt, or a rewrite that submits the
+     * message it replaces, is what a turn runs on, so it is what waits for a
+     * model; a rewrite that only cuts a conversation back takes nothing back
+     * but the history, and runs on no model at all.
+     */
+    const submits = method === "session/prompt" || submitsPrompt(frame);
+    let choice = namesModel(method)
+      ? settleModel(sessionId, { follow: submits, freeze: true })
+      : sessionChoice(sessionId, true);
     if (!deps.harnessKnown(choice.harness)) {
       if (isRequest(frame))
         refuse(real, frame.id, {
@@ -913,18 +1013,19 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         });
       return;
     }
-    const waitsForModel =
-      method === "session/prompt" || method === REWRITE_FROM_METHOD;
-    if (namesModel(method) && unresolved(choice)) {
-      const entry = deps.sessionMetadata.get(sessionId);
-      const resolved = resolvedModel(
-        entry?.meta.type,
-        choice,
-        entry?.meta.followsAfter,
-      );
-      if (resolved !== null) takeModel(sessionId, choice, resolved);
-      choice = sessionChoice(sessionId, true);
-      if (waitsForModel && unresolved(choice)) {
+    if (submits) {
+      const state = modelState(choice);
+      if (state.kind === "listing") {
+        refuseListing(
+          real,
+          frame,
+          sessionId,
+          state.failed,
+          method === "session/prompt",
+        );
+        return;
+      }
+      if (state.kind === "missing") {
         if (holdForModel(real, data)) return;
         if (method === "session/prompt") markTurnFailed(sessionId);
         if (isRequest(frame)) {
@@ -1253,11 +1354,37 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     modelReady(sessionId) {
       if (deps.sessionMetadata.get(sessionId) === undefined)
         return Promise.resolve(false);
-      if (attemptModel(sessionId)) return Promise.resolve(true);
+      /**
+       * UNIT_BOUNDARY_DESCRIPTION: a run is decided on the same settled model
+       * its prompt will run on, so a default that arrives while it waits — or
+       * a provider that answers a failed listing — can never pass the
+       * preflight and then be refused behind the run's back.
+       */
+      const decide = (): { ready: boolean; refusal?: object } => {
+        const state = modelState(
+          settleModel(sessionId, { follow: true, freeze: false }),
+        );
+        return state.kind === "listing"
+          ? { ready: false, refusal: providerListingFailed(state.failed) }
+          : { ready: state.kind === "ready" };
+      };
+      const decided = decide();
+      if (decided.refusal !== undefined) {
+        deps.retrySoon?.();
+        return Promise.reject(decided.refusal);
+      }
+      if (decided.ready) return Promise.resolve(true);
       if (modelWaitOver) return Promise.resolve(false);
-      return new Promise<boolean>((resolve) => {
+      return new Promise<boolean>((resolve, reject) => {
         const check = (): void => {
-          if (attemptModel(sessionId)) {
+          const now = decide();
+          if (now.refusal !== undefined) {
+            modelWaitChecks.delete(check);
+            deps.retrySoon?.();
+            reject(now.refusal);
+            return;
+          }
+          if (now.ready) {
             modelWaitChecks.delete(check);
             resolve(true);
             return;
@@ -1425,6 +1552,14 @@ function typeOf(frame: unknown): string | undefined {
   const type = platformOf(frame)?.type;
   return typeof type === "string" ? type : undefined;
 }
+
+/** UNIT_BOUNDARY_DESCRIPTION: a rewrite submits the message that replaces the one it cuts, and runs it as a turn; without a prompt it only cuts the conversation back, which needs no model. */
+const submitsPrompt = (
+  frame: JsonRpcFrame & Record<string, unknown>,
+): boolean =>
+  frame.method === REWRITE_FROM_METHOD &&
+  isNonNullObject(frame.params) &&
+  frame.params.prompt !== undefined;
 
 const namesModel = (method: string): boolean =>
   method === "session/prompt" ||

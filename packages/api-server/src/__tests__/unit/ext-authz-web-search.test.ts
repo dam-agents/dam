@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
+import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
 import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
 import * as securityLogModule from "../../core/security-log.js";
 import { modelCallBodyOf } from "../../apps/ext-authz/grpc.js";
@@ -140,6 +141,7 @@ function world(options: WorldOptions = {}) {
         },
       },
       sessions: { isScheduled: async () => options.scheduled === true },
+      inspector: createPatternQueryInspector(),
       ...(options.platformSearch ? { platformSearch: true } : {}),
       ...(options.outlivesClient === undefined
         ? {}
@@ -311,6 +313,27 @@ describe("web search control at the gate", () => {
     expect(w.bus.publishes[0]!.payload).toContain("Web search: dam agents");
 
     w.repo.resolve(row.id, "allow");
+    w.bus.fire(`approval:${row.id}`, "");
+    expect(await inflight).toBe("allow");
+  });
+
+  // TEST_SCENARIO: the agent's rule allows every search, and Claude Code sends a search whose query holds an email address. The rule must not let it through: it waits as an approval that records the kind found, and the owner's approve once sends it on.
+  it("holds a search whose query holds personal data although the rule allows search", async () => {
+    const w = world({ rule: "allow" });
+    const inflight = w.call(searchBody("who is jana.novak@example.com"));
+    await flushMicrotasks();
+
+    expect(w.repo.rows).toHaveLength(1);
+    const row = w.repo.rows[0]!;
+    expect(row.payload).toMatchObject({
+      kind: "web_search",
+      flagged: {
+        kinds: ["email"],
+        spans: [{ kind: "email", start: 7, end: 29 }],
+      },
+    });
+
+    w.repo.resolve(row.id, "allow_once");
     w.bus.fire(`approval:${row.id}`, "");
     expect(await inflight).toBe("allow");
   });

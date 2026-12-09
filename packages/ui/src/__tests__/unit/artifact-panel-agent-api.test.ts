@@ -25,6 +25,7 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
   useArtifactVersions: () => ({ data: undefined }),
   useArtifactContent: () => ({ data: undefined, isLoading: false }),
   useArtifactPreview: () => ({ data: "<p>hi</p>", isLoading: false }),
+  useArtifactPageState: () => ({ data: undefined }),
 }));
 vi.mock("../../modules/artifacts/api/mutations.js", () => ({
   useDeleteArtifact: () => ({ mutate: vi.fn() }),
@@ -146,13 +147,13 @@ describe("the artifact's Agent API outside its agent's chat", () => {
     expect(fake.frame?.onSendPrompt).toBeUndefined();
   });
 
-  // TEST_SCENARIO: a public artifact never calls its agent, on any mount.
-  it("relays nothing for a public artifact", () => {
+  // TEST_SCENARIO: the owner keeps the live page after making it public; only people without access get its Snapshot.
+  it("relays a public artifact's requests for its owner", () => {
     fake.artifact = artifact({
       visibility: "public",
       shareUrl: "https://share.example.com/a/pm-dashboard",
     });
     render({ agentId: null, standalone: true });
-    expect(fake.frame?.agentApiArtifactId).toBeUndefined();
+    expect(fake.frame?.agentApiArtifactId).toBe("art-1");
   });
 });

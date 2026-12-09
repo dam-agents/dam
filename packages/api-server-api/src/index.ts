@@ -134,6 +134,7 @@ export type {
   ProviderCatalogView,
   ProviderListingSpec,
   ProviderListingStatus,
+  ListingFailure,
 } from "./modules/model-catalog/index.js";
 
 export type {
@@ -475,6 +476,40 @@ export {
   type ArtifactResponseMessage,
   type ArtifactWhoamiResponseMessage,
 } from "./modules/artifact-library/prompt.js";
+export {
+  PAGE_DATA_PIECE_MAX_BYTES,
+  PAGE_DATA_TOTAL_MAX_BYTES,
+  PAGE_DATA_MAX_PIECES,
+  PAGE_DATA_NAME_MAX_LENGTH,
+  PAGE_DATA_WRITE_MAX_PIECES,
+  PAGE_DATA_NAME_RULE,
+  isPageDataName,
+  pageDataNameSchema,
+  pageDataPrefixSchema,
+  ARTIFACT_DATA_TYPE,
+  artifactDataMessageSchema,
+  pageDataReadInputSchema,
+  pageDataListInputSchema,
+  type ArtifactDataMessage,
+  type PageDataPiece,
+  type PageDataReadResult,
+  type PageDataListResult,
+  ARTIFACT_SNAPSHOT_MISS_TYPE,
+  ARTIFACT_SNAPSHOT_EXPLORE_TYPE,
+  ARTIFACT_SNAPSHOT_EXPLORED_TYPE,
+  ARTIFACT_SNAPSHOT_PROGRESS_TYPE,
+  SNAPSHOT_EXPLORE_LIMIT_MS,
+  artifactSnapshotProgressMessageSchema,
+  snapshotMissSchema,
+  artifactSnapshotMissMessageSchema,
+  type SnapshotMiss,
+  type ArtifactPageState,
+  ARTIFACT_STORAGE_TYPE,
+  ARTIFACT_STORAGE_NAME_PREFIX,
+  PAGE_STORAGE_MAX_BYTES,
+  artifactStorageMessageSchema,
+  pageStorageKey,
+} from "./modules/artifact-library/page-data.js";
 export {
   ARTIFACT_ICON_RULE,
   artifactIconDataUrl,
@@ -923,6 +958,7 @@ export type {
   SpendLimitPayload,
   McpToolCallPayload,
   SlackPostPayload,
+  WebSearchPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
   HeldPromptEnd,
@@ -932,6 +968,18 @@ export type {
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
 export { describeApprovalPayload } from "./modules/approvals/format.js";
+export {
+  SENSITIVE_DATA_KINDS,
+  flaggedQueryLine,
+  flaggedQueryNote,
+  sensitiveKindName,
+  sensitiveKindsPhrase,
+} from "./modules/approvals/sensitive-data.js";
+export type {
+  FlaggedQuery,
+  SensitiveDataKind,
+  SensitiveSpan,
+} from "./modules/approvals/sensitive-data.js";
 export type {
   SlackMessageCall,
   TemplateToolCall,

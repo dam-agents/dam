@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+use rustix::process::{kill_process, Pid, Signal};
 use vm_runner::api::{RunnerRelease, HELD_FAILED, HELD_REBOOT, HELD_RUNTIME, HELD_UNSTAGED};
 use vm_runner::release::{self, FILES, LOADER, MANIFEST, REBOOT_ID, RUNNER, RUNTIME_ID};
 
-// UNIT_BOUNDARY_DESCRIPTION: the machine is logged only once the traps are set, so a test that waits for a runner's machine to appear knows the runner takes its stop. The loader forwards a stop as soon as it spawned the process, and on macOS it forwards without waiting for a handler to exist, so a stop that arrives earlier kills the shell outright and fails the loader.
+// UNIT_BOUNDARY_DESCRIPTION: the machine is logged only once the traps are set, so a test that waits for a runner's machine to appear knows the runner takes its stop. A test waits for the machine of every runner it starts before it names another release or stops the pod, not for the status alone: the loader writes the status as soon as it spawned the process, sends a hand-off's USR1 without waiting for a handler, and on macOS forwards a stop without waiting either, so a signal that arrives earlier kills the shell outright and the runner neither logs its machine nor exits as the test expects.
 const RUNS: &str = r#"#!/bin/sh
 [ "$1" = --help ] && exit 0
 echo $$ >> "$RUNNER_PID_LOG"
@@ -109,6 +110,7 @@ fn alive(pid: &str) -> bool {
 struct Pod {
     dir: PathBuf,
     loader: Child,
+    _dir: tempfile::TempDir,
 }
 
 impl Pod {
@@ -124,9 +126,11 @@ impl Pod {
         target: Option<(&str, &str)>,
         env: &[(&str, &str)],
     ) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("vm-runner-loader-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let owned = tempfile::Builder::new()
+            .prefix(&format!("vmr-{name}-"))
+            .tempdir()
+            .unwrap();
+        let dir = owned.path().to_path_buf();
         let builtin = dir.join("builtin");
         let builtin_runtime = dir.join("builtin-runtime");
         release_dir(&builtin, script, "runtime-a");
@@ -163,12 +167,15 @@ impl Pod {
             .envs(env.iter().copied())
             .spawn()
             .unwrap();
-        Self { dir, loader }
+        Self {
+            dir,
+            loader,
+            _dir: owned,
+        }
     }
 
     fn terminate(&mut self) -> std::process::ExitStatus {
-        // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-        unsafe { libc::kill(i32::try_from(self.loader.id()).unwrap(), libc::SIGTERM) };
+        let _ = kill_process(Pid::from_child(&self.loader), Signal::TERM);
         self.loader.wait().unwrap()
     }
 
@@ -274,7 +281,6 @@ impl Drop for Pod {
                 let _ = Command::new("kill").arg("-9").arg(&pid).status();
             }
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -304,9 +310,10 @@ fn a_release_takes_over_the_machines_and_a_broken_one_gives_them_back() {
 
     pod.stage("runner:3", CRASHES, "runtime-a");
     pod.name("runner:3");
-    wait_for("runner:3 to be held as failed", || {
-        pod.status().held == HELD_FAILED
-    });
+    wait_for(
+        "runner:3 to be held as failed, and runner:2's machine",
+        || pod.status().held == HELD_FAILED && lines(&dir.join("machines")).len() == 3,
+    );
     let status = pod.status();
     assert_eq!(
         (status.running.as_str(), status.target.as_str()),
@@ -403,8 +410,10 @@ fn a_machine_a_hand_off_orphaned_is_the_loaders_to_reap() {
     );
 
     // TEST_SCENARIO: the machine dies while no runner it belongs to is watching, and the signal is where the next runner reads it.
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(machine.parse().unwrap(), libc::SIGSYS) };
+    let _ = kill_process(
+        Pid::from_raw(machine.parse().unwrap()).unwrap(),
+        Signal::SYS,
+    );
     let record = dir
         .join("state")
         .join(vm_runner::state::EXIT_RECORDS)
@@ -702,9 +711,14 @@ fn a_loader_that_became_another_gives_the_machines_back_to_the_release_it_replac
     // TEST_SCENARIO: the release with a loader of its own takes over and its runner exits at once, so the machines go back to runner:2 — the release the pod ran — and never to runner:1.
     pod.stage_declaring("runner:3", CRASHES, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:3");
-    wait_for("runner:3 to be held as failed", || {
-        pod.status().held == HELD_FAILED && pod.status().running == "runner:2"
-    });
+    wait_for(
+        "runner:3 to be held as failed, and runner:2's machine",
+        || {
+            pod.status().held == HELD_FAILED
+                && pod.status().running == "runner:2"
+                && lines(&dir.join("machines")).len() == 3
+        },
+    );
     let runners = lines(&dir.join("runners"));
     assert_eq!(
         runners.last().map(String::as_str),
@@ -824,7 +838,7 @@ fn a_loader_starts_the_release_it_was_given_after_the_node_drops_it() {
     let mut pod = Pod::start("hand-off-to-a-dropped-release", RUNS);
     let dir = pod.dir.clone();
     wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1"
+        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
     });
     pod.stage_declaring("runner:2", SLOW, "runtime-a", None, None);
     pod.name("runner:2");
@@ -852,8 +866,8 @@ fn a_loader_starts_the_release_it_was_given_after_the_node_drops_it() {
     });
     // UNIT_BOUNDARY_DESCRIPTION: the loader writes the status only after it spawned the runner, so the runner's start line can come before it.
     wait_for(
-        "the successor to settle on runner:3, the release it was given",
-        || pod.status().running == "runner:3",
+        "the successor to settle on runner:3, the release it was given, and its machine",
+        || pod.status().running == "runner:3" && lines(&dir.join("machines")).len() == 2,
     );
     let exited = pod.terminate();
     assert!(exited.success(), "the loader exited with {exited}");
@@ -874,9 +888,11 @@ fn a_loader_that_cannot_write_down_what_follows_it_is_not_become() {
 
     pod.stage_declaring("runner:2", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:2");
-    wait_for("runner:2 to be held as failed", || {
-        pod.status().held == HELD_FAILED
-    });
+    // UNIT_BOUNDARY_DESCRIPTION: runner:1 was closed for the hand-off and is started again, and the stop below reaches it only once its machine is logged.
+    wait_for(
+        "runner:2 to be held as failed, and runner:1's machine",
+        || pod.status().held == HELD_FAILED && lines(&dir.join("machines")).len() == 2,
+    );
     let status = pod.status();
     assert_eq!(
         (status.running.as_str(), status.target.as_str()),
@@ -909,17 +925,19 @@ fn a_release_staged_again_with_another_loader_is_become_again() {
     let mut pod = Pod::start("restaged-loader", RUNS);
     let dir = pod.dir.clone();
     wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1"
+        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
     });
     pod.stage_declaring("runner:2", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:2");
     wait_for("the pod to become runner:2's loader", || {
-        pod.status().running == "runner:2"
+        pod.status().running == "runner:2" && lines(&dir.join("machines")).len() == 2
     });
     // TEST_SCENARIO: a release carrying the same loader, so the pod keeps the loader it became for the restaging below.
     pod.stage_declaring("runner:3", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:3");
-    wait_for("runner:3 to run", || pod.status().running == "runner:3");
+    wait_for("runner:3 to run", || {
+        pod.status().running == "runner:3" && lines(&dir.join("machines")).len() == 3
+    });
 
     pod.stage_declaring(
         "runner:2",
@@ -930,7 +948,9 @@ fn a_release_staged_again_with_another_loader_is_become_again() {
     );
     pod.name("runner:2");
     wait_for("the pod to become runner:2's loader again", || {
-        pod.status().running == "runner:2" && lines(&dir.join("loaders")).len() == 4
+        pod.status().running == "runner:2"
+            && lines(&dir.join("loaders")).len() == 4
+            && lines(&dir.join("machines")).len() == 4
     });
     let loaders = lines(&dir.join("loaders"));
     assert!(
@@ -946,24 +966,24 @@ fn a_release_staged_again_with_another_loader_is_become_again() {
 fn a_stop_in_the_window_before_the_exec_is_not_lost() {
     let mut pod = Pod::start_named(
         "stop-in-the-window",
-        RUNS,
+        SLOW,
         None,
         &[("VM_RUNNER_LOADER_TEST_STOP_WINDOW_MS", "4000")],
     );
     let dir = pod.dir.clone();
-    wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
+    // UNIT_BOUNDARY_DESCRIPTION: SLOW starts no machine, so the runner started again for the stop leaves no process behind when the stop reaches it before its traps, as it can on macOS.
+    wait_for("the pod's own runner to take its stop", || {
+        lines(&dir.join("runners"))
+            .iter()
+            .any(|line| line.starts_with("started "))
     });
     pod.stage_declaring("runner:2", RUNS, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:2");
-    // TEST_SCENARIO: the release's loader is asked to start at once, and the window the loader opens before it looks lasts four seconds, so the stop lands inside it.
-    wait_for("the release's loader to be asked", || {
-        !lines(&dir.join("loaders")).is_empty()
-    });
+    // TEST_SCENARIO: the runner the pod had is gone once the hand-off is done, and the window the loader then opens before it looks lasts four seconds, so the stop lands inside it.
+    let runner = lines(&dir.join("runner-pids"))[0].clone();
+    wait_for("the hand-off to runner:2's loader", || !alive(&runner));
     std::thread::sleep(Duration::from_millis(250));
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(i32::try_from(pod.loader.id()).unwrap(), libc::SIGTERM) };
-    let exited = pod.loader.wait().unwrap();
+    let exited = pod.terminate();
     let loaders = lines(&dir.join("loaders"));
     assert_eq!(
         loaders.len(),
@@ -982,24 +1002,21 @@ fn a_stop_in_the_window_before_the_exec_is_not_lost() {
 fn a_stop_after_the_last_look_is_taken_by_the_loader_that_follows() {
     let mut pod = Pod::start_named(
         "stop-after-the-look",
-        SLOW,
+        RUNS,
         None,
         &[("VM_RUNNER_LOADER_TEST_EXEC_WINDOW_MS", "4000")],
     );
     let dir = pod.dir.clone();
     wait_for("the pod's own runner", || {
-        pod.status().running == "runner:1"
+        pod.status().running == "runner:1" && lines(&dir.join("machines")).len() == 1
     });
     pod.stage_declaring("runner:2", SLOW, "runtime-a", None, Some(STAGED_LOADER));
     pod.name("runner:2");
-    wait_for("the release's loader to be asked", || {
-        !lines(&dir.join("loaders")).is_empty()
-    });
-    // TEST_SCENARIO: the window the loader opened after its last look is four seconds, so the stop waits in the mask for whoever execs.
+    // TEST_SCENARIO: the runner the pod had closes at once, and the loader looks right after the hand-off and then opens a window of four seconds, so the stop waits in the mask for whoever execs.
+    let runner = lines(&dir.join("runner-pids"))[0].clone();
+    wait_for("the hand-off to runner:2's loader", || !alive(&runner));
     std::thread::sleep(Duration::from_millis(500));
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(i32::try_from(pod.loader.id()).unwrap(), libc::SIGTERM) };
-    let exited = pod.loader.wait().unwrap();
+    let exited = pod.terminate();
     assert!(exited.success(), "the loader exited with {exited}");
     let loaders = lines(&dir.join("loaders"));
     assert_eq!(
@@ -1036,9 +1053,7 @@ fn a_stop_during_the_check_keeps_the_runner_the_pod_has() {
     wait_for("the release's loader to begin its check", || {
         !lines(&dir.join("loaders")).is_empty()
     });
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(i32::try_from(pod.loader.id()).unwrap(), libc::SIGTERM) };
-    let exited = pod.loader.wait().unwrap();
+    let exited = pod.terminate();
     let loaders = lines(&dir.join("loaders"));
     assert_eq!(
         loaders.len(),

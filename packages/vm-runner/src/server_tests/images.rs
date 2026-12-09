@@ -276,3 +276,35 @@ async fn a_node_cache_that_cannot_be_reached_boots_only_what_the_runner_holds() 
     );
     assert!(!locked(&h.fake.created).contains_key("m3"));
 }
+
+// TEST_SCENARIO: the tree a cache that cannot be reached still boots is one this runner holds. A reference pinned by digest is answered by that digest alone: a machine whose stored spec names the same pin may have stopped mid-update on another digest, and a scan by name would boot that other image for a caller that pinned this one. It is refused as the cache's fault, like any other reference the runner cannot serve.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_cache_that_cannot_be_reached_never_boots_another_digest_for_a_pin() {
+    let h = Harness::with("pinned-down", on_node_cache);
+    let pinned = format!("quay.io/x/vm:1@sha256:{}", "a".repeat(64));
+    let other = format!("sha256:{}", "b".repeat(64));
+    let entry = digest_path(&h.dir.join("images"), &other);
+    fs::create_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    fs::write(
+        entry.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/from-tree"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    let machine = h.dir.join("machines/m1");
+    fs::create_dir_all(&machine).unwrap();
+    let mut left = spec(true);
+    left.image.clone_from(&pinned);
+    write_spec(&h.dir.join("machines"), "m1", &left).unwrap();
+    fs::write(machine.join(IMAGE_DIGEST_FILE), &other).unwrap();
+
+    let mut asked = spec(true);
+    asked.image = pinned;
+    h.server.put("m2", asked).unwrap();
+    let refused = h.settle("m2").await;
+    assert_eq!(refused.reason, REASON_CACHE_UNREACHABLE, "{refused:?}");
+    assert!(refused.message.contains("cannot be reached"), "{refused:?}");
+    assert!(
+        !locked(&h.fake.created).contains_key("m2"),
+        "a machine pinned to one digest booted another"
+    );
+}

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the permission it needs, so an Agent Editor of a Shared Agent is offered no terminal, local editor or messenger.
+// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the permission it needs, so an Agent Editor of a Shared Agent is offered no terminal, local terminal or messenger.
 import { type Permission, ROLES } from "api-server-api";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -46,7 +46,7 @@ function render(access: object = OWNER) {
   );
 }
 
-// TEST_SCENARIO: the launcher cards offer the web terminal, the local terminal and editor, and the messengers.
+// TEST_SCENARIO: the launcher cards offer the web terminal, the local terminal, and the messengers.
 it("keeps the launcher cards", () => {
   const html = render();
   expect(html).toContain('data-testid="new-session-launcher"');
@@ -66,6 +66,6 @@ it("keeps the terminal cards without the channels permission", () => {
     permissions: ROLES.owner.filter((p) => p !== "channels:manage"),
   });
   expect(html).toContain("Web terminal");
-  expect(html).toContain("VS Code and Zed");
+  expect(html).toContain("Use the agent from your own terminal");
   expect(html).not.toContain("Slack");
 });

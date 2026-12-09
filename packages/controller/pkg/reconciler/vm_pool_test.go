@@ -409,7 +409,7 @@ func TestAUserBudgetMemoryResizesTheRunnerPodInPlace(t *testing.T) {
 	assert.Equal(t, "24Gi", limit.String())
 	assert.Equal(t, template, runnerDep(t, r, testOwner).Annotations[annRunnerTemplate], "the pool change rolled the runner")
 
-	r.noteMachineUse(agent.Name, vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 4, MemoryMiB: 12032, UsedMiB: 10000})
+	r.noteMachineUse(agent.Name, "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 4, MemoryMiB: 12032, UsedMiB: 10000})
 	applyUserBudget(t, r, testOwner, apiv1.UserBudgetSpec{Memory: new(resource.MustParse("4Gi"))})
 	r.refreshVMPool(ctx, testOwner)
 	require.NoError(t, r.Reconcile(ctx, agent))

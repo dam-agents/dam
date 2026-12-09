@@ -95,17 +95,13 @@ describe("pool bars", () => {
     );
   });
 
-  it("lists what fills storage largest first, each agent, the parts beside them and what is left, skipping what takes nothing", () => {
-    const rows = storageRows(
-      { ...usage, storage: { ...usage.storage, seedBytes: 1.25 * GiB } },
-      agents,
-    );
+  it("lists what fills storage largest first, each agent and what is left, skipping what takes nothing", () => {
+    const rows = storageRows(usage, agents);
     expect(rows.map((r) => [r.label, r.bytes / GiB])).toEqual([
       ["b", 60],
       ["asleep", 20],
       ["a", 10],
-      ["Logs and system", 3.25],
-      ["Machine disk copies", 1.25],
+      ["Logs and system", 4.5],
       ["tiny", 0.5],
     ]);
     expect(rows.find((r) => r.label === "b")?.agent?.id).toBe("b");

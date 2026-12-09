@@ -60,6 +60,7 @@ Other cards go to every workspace where the owner can get cards.
 A row shows what the request is and offers the web's verdicts in Slack's words: allow once, deny, and the rule buttons.
 A background card groups network requests by host and source, where a source is the agent, one sub-agent or one Environment.
 A row nobody waits on any more becomes a **rule row**, which offers only the rule buttons.
+A [flagged query](web-search-query-check.md)'s row names the kinds found, without rule buttons.
 The app's own posts never start turns, so an Agent bound to the owner's DM never reads or answers a card.
 
 ### Sub-agent questions and launch rules

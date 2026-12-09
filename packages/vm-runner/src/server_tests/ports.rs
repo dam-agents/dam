@@ -74,32 +74,23 @@ async fn a_port_that_cannot_be_bound_at_adoption_is_published_once_it_can() {
         }
         retrying_listen()(port)
     });
-    let next = Harness {
-        dir: h.dir.clone(),
-        fake: h.fake.clone(),
-        server: Server::start(
-            Config {
-                state_dir: h.dir.join("machines"),
-                image_dir: h.dir.join("images"),
-                images: None,
-                image_budget: 1 << 40,
-                init: None,
-                runc: None,
-                ports: h.base..=h.base + 1,
-                memory_mib: 1 << 20,
-                reserve_mib: 0,
-                headroom_mib: 0,
-                boot_mib: 0,
-                listen: Some(listen),
-                runtime: None,
-                cgroup_dir: None,
-                measure_storage: Arc::new(|| None),
-            },
-            h.fake.clone(),
-        )
-        .unwrap(),
-        base: h.base,
-    };
+    let next = h.starting(Config {
+        state_dir: h.dir.join("machines"),
+        image_dir: h.dir.join("images"),
+        images: None,
+        image_budget: 1 << 40,
+        init: None,
+        runc: None,
+        ports: h.base..=h.base + 1,
+        memory_mib: 1 << 20,
+        reserve_mib: 0,
+        headroom_mib: 0,
+        boot_mib: 0,
+        listen: Some(listen),
+        runtime: None,
+        cgroup_dir: None,
+        measure_storage: Arc::new(|| None),
+    });
     next.until("m1", "ready", |s| s.ready).await;
     assert!(
         !next.server.forwarder.is_published("m1"),
@@ -212,4 +203,54 @@ async fn assert_allocation_refused_over(harness: &str, unusable: &str) {
         !chosen.exists(),
         "the allocation wrote down a port it chose without reading every one taken"
     );
+}
+
+// TEST_SCENARIO: a same-image restart publishes the machine's port before attempting to stop the old VM, so after a hand-off when the port cannot yet be bound, a revision-only update fails with the bind error and leaves the running VM untouched.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_same_image_restart_does_not_stop_a_running_vm_when_its_port_cannot_be_bound() {
+    let h = Harness::new("restart-port-busy");
+    h.server.put("m1", spec(true)).unwrap();
+    assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
+    h.server.hand_off().await;
+
+    let listen: Arc<Listen> = Arc::new(|_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "the port is still held",
+        ))
+    });
+    let next = h.starting(Config {
+        state_dir: h.dir.join("machines"),
+        image_dir: h.dir.join("images"),
+        images: Some(node_cache_in(&h.dir, 1 << 40)),
+        image_budget: 1 << 40,
+        init: Some(h.dir.join("platform-init")),
+        runc: None,
+        ports: h.base..=h.base + 1,
+        memory_mib: 1 << 20,
+        reserve_mib: 0,
+        headroom_mib: 0,
+        boot_mib: 0,
+        listen: Some(listen),
+        runtime: None,
+        cgroup_dir: None,
+        measure_storage: Arc::new(|| None),
+    });
+
+    let mut revised = spec(true);
+    revised.revision = "r2".into();
+    next.server.put("m1", revised).unwrap();
+    let status = next.settle("m1").await;
+    assert_eq!(status.reason, REASON_BOOT_FAILED, "{status:?}");
+    assert!(
+        status.message.contains("the port is still held"),
+        "the restart failed for another reason than port publication: {status:?}"
+    );
+    assert!(
+        !next.fake.calls().contains(&"stop m1".to_string()),
+        "the running VM was stopped before port publication succeeded: {:?}",
+        next.fake.calls()
+    );
+    assert_eq!(next.fake.state("m1").unwrap(), State::Running);
+    next.server.close().await;
 }

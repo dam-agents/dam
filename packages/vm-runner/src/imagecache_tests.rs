@@ -1,7 +1,7 @@
 use super::*;
 use crate::api::{REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE};
 use crate::cacheapi::{self, CacheClient};
-use crate::fetch::failure_reason;
+use crate::fetch::{failure_reason, statvfs_of};
 
 // TEST_OVERVIEW: the image cache's one writer, the node service. It resolves a reference to a digest, fetches that digest once for every caller, holds what callers name so eviction spares it, and on a shared cache serves a privately fetched entry only to a caller whose credentials read it. The node service reaches runners over a Unix socket, and the end-to-end tests drive that socket in-process.
 
@@ -194,14 +194,21 @@ fn a_pinned_reference_is_never_resolved_and_an_unknown_tag_is_refused() {
         "{log}"
     );
 
+    for invalid in ["../escape", "quay.io/x/../vm:1"] {
+        let refused = cache.resolve(invalid, &[]).resolved.unwrap_err();
+        assert_eq!(
+            failure_reason(&refused),
+            REASON_IMAGE_UNAVAILABLE,
+            "{invalid}"
+        );
+    }
+
     fs::write(f.dir.path().join("registry-down"), "").unwrap();
     let refused = cache
         .resolve("quay.io/x/never:1", &[])
         .resolved
         .unwrap_err();
     assert_eq!(failure_reason(&refused), REASON_IMAGE_UNAVAILABLE);
-    let invalid = cache.resolve("../escape", &[]).resolved.unwrap_err();
-    assert_eq!(failure_reason(&invalid), REASON_IMAGE_UNAVAILABLE);
 }
 
 fn digest_of(cache: &ImageCache, reference: &str) -> String {
@@ -1062,19 +1069,6 @@ fn fetches_under_way_count_against_the_ceiling() {
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
     assert!(first.join().unwrap());
     assert_eq!(locked(&cache.memory).in_flight, 0);
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot as the kernel hands it over, sized in 4 KiB blocks: what is free and how large the filesystem is, in bytes, and its inodes where a test gives it any. A test seeds one so the cache reads the fields it reads in production rather than a space it was handed.
-fn statvfs_of(free: u64, size: u64, inodes: Option<(u64, u64)>) -> libc::statvfs {
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    stat.f_frsize = 4096;
-    stat.f_blocks = (size / 4096) as _;
-    stat.f_bavail = (free / 4096) as _;
-    if let Some((available, total)) = inodes {
-        stat.f_favail = available as _;
-        stat.f_files = total as _;
-    }
-    stat
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: puts an entry of `bytes` under `digest` into what the cache has weighed, with no tree behind it, so a test sets what the cache holds without unpacking that much.

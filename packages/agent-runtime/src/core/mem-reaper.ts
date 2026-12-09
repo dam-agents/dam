@@ -54,7 +54,7 @@ export function readProcTable(): ProcEntry[] {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Picks which process a memory-pressure reap
  * sacrifices. The root (agent-runtime) and its direct children — the harness,
- * PTY harnesses, the pod service, per-connection sshds — are the supervised
+ * PTY harnesses, the pod service — are the supervised
  * platform processes and are never picked. Some harnesses run the conversation
  * itself one level further down: claude-agent-acp is an adapter, and each
  * Session's `claude` process is its child. The harness's runtime manifest names

@@ -75,7 +75,7 @@ func TestAMachineWatchEndsWhenTheAgentStopsOrGoes(t *testing.T) {
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStarting, Port: 31000})
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.True(t, r.watchingMachine("my-agent"))
-	r.deleteMachine(ctx, "my-agent", testOwner)
+	r.deleteMachine(ctx, "my-agent", testOwner, nil)
 	assert.False(t, r.watchingMachine("my-agent"), "deleting ends the watch")
 
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped, Port: 31000, Reason: vmrunner.ReasonBootFailed, Message: "kernel panic"})

@@ -5,6 +5,7 @@ import {
   rewriteAuthError,
   rewriteCwd,
 } from "../../modules/acp/domain/mappers.js";
+import { listingFailureMessage } from "../../modules/model-catalog/domain/listing-failure.js";
 
 describe("rewriteAuthError", () => {
   it("prepends hint when error.message contains authentication_error", () => {
@@ -31,6 +32,21 @@ describe("rewriteAuthError", () => {
     expect(out.params.update.content.text).toBe(
       `${AUTH_ERROR_HINT}\n\nError: authentication_error occurred`,
     );
+  });
+
+  it("leaves the router's 403 permission copy alone", () => {
+    const denied = listingFailureMessage("IBM LiteLLM", {
+      kind: "rejected-key",
+      httpStatus: 403,
+    });
+    const input = JSON.stringify({
+      error: {
+        message: `Model request failed: 403 {"error":{"message":"${denied}","type":"invalid_request_error"}}`,
+        type: "invalid_request_error",
+      },
+    });
+    expect(rewriteAuthError(input)).toBe(input);
+    expect(rewriteAuthError(input)).not.toContain("replace the key");
   });
 
   it("leaves unrelated frames untouched", () => {

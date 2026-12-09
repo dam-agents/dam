@@ -106,15 +106,15 @@ describe("curve-bender connection template", () => {
     ).toEqual([expect.objectContaining({ host })]);
   });
 
-  // TEST_SCENARIO: Curve Bender serves open models only, so Bob — like Codex and Pi — has to start on DeepSeek V4.1 Flash rather than on a Claude model this proxy does not know.
-  it("pins Bob to DeepSeek", async () => {
+  // TEST_SCENARIO: Curve Bender serves open models only, so Bob — like Codex and Pi — has to start on Inkling 2 Small rather than on a Claude model this proxy does not know.
+  it("pins Bob to Inkling", async () => {
     const { contributions } = await buildIbmLitellm("curve-bender");
     expect(envOf(contributions, "BOB_SHELL_MODEL")).toMatchObject({
-      placeholder: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      placeholder: "rits/thinkingmachines/Inkling-2-Small",
     });
   });
 
-  it("pins every work slot to DeepSeek and leaves the classifier to the router", async () => {
+  it("pins every work slot to Inkling and leaves the classifier to the router", async () => {
     const { contributions } = await buildIbmLitellm("curve-bender");
     for (const name of [
       "ANTHROPIC_MODEL",
@@ -125,7 +125,7 @@ describe("curve-bender connection template", () => {
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
     ]) {
       expect(envOf(contributions, name)).toMatchObject({
-        placeholder: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        placeholder: "rits/thinkingmachines/Inkling-2-Small",
       });
     }
     expect(envOf(contributions, "CLAUDE_CODE_AUTO_MODE_SERVER")).toMatchObject({

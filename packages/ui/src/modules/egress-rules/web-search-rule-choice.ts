@@ -15,7 +15,7 @@ export const WEB_SEARCH_RULE_CHOICES: readonly {
   {
     value: "allow",
     label: "Always allow",
-    hint: "Every search goes ahead without asking, whatever the query, in every run.",
+    hint: "Every search goes ahead without asking, in every run. A query that looks like it holds personal data or a secret still asks you.",
   },
   {
     value: "deny",
