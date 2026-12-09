@@ -1,10 +1,10 @@
 # Sessions
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
-A Session is a chat, a terminal or a shell, and the UI, the CLI and the channels all reach it through the same relays.
+The UI, the CLI and the channels all reach a Session through the same relays.
 
 ## How it works
 
@@ -115,14 +115,14 @@ Background work the Session reports holds the close back ([agent-processes](agen
 So does an **Autonomous Turn**: a turn the harness runs on its own after answering the prompt, which the harness reports.
 A permission request the agent sends with nobody watching is reported to the api-server at once, so the owner can answer it from Home or Slack ([home-feed](home-feed.md)).
 
-## Terminal and shell Sessions
+## Sessions from the removed terminal
 
-A terminal Session runs the harness's terminal entrypoint in a terminal device, for one viewer at a time.
-A **shell** Session runs the agent user's login shell instead, with the env a terminal on the default harness gets.
-Only the agent's owner may open a terminal or a shell.
-There is no shared log: reattaching while the terminal lives replays its scrollback, and the harness's own store is the only durable record.
-A detached terminal is reaped once its harness has gone quiet and no reported background work runs, so a running build survives switching away.
-A viewer whose connection drops reconnects by itself.
+No Session runs in a terminal device: the platform offers no terminal and no shell into the machine.
+At start, the runtime turns each Session an earlier web terminal left behind into a chat, once.
+One whose harness took the Session id keeps it.
+One whose harness chose its own id, named in a pin file or a log's first line, moves to that id, where the harness loads it.
+A shell, or a Session with no conversation to load, retires like a deleted Session.
+A moved Session's old id finds nothing, and its earlier spend stays under that id.
 
 ## Guarantees
 
@@ -132,7 +132,6 @@ A viewer whose connection drops reconnects by itself.
 - The platform never resends a prompt on its own; recovery is a send the user starts.
 - A model never changes in the middle of a turn, and a prompt never runs on a substitute model the harness refused.
 - An agent reaches only its own Sessions with a Session message, and the platform resolves the sender.
-- A reconnecting terminal never wakes the agent or resets its Session.
 
 ## Related
 

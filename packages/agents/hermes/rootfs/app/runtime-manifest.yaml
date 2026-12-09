@@ -13,6 +13,11 @@ modelRouter:
   defaultModelEnv: [PLATFORM_MODEL]
   sessionFromRunningTurn: true
 
+# A terminal session ran plain `hermes`, which kept no link from the platform
+# session to its conversation, so the runtime retires those sessions rather
+# than list chats with nothing to load.
+terminalSessionsUnlinked: true
+
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin by test:harness-initialize-capabilities. The
 # setup method opens Hermes's provider wizard, which the router makes moot.

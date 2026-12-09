@@ -1,6 +1,6 @@
 # Per-user resource budgets
 
-Last verified: 2026-12-05
+Last verified: 2026-12-09
 
 A **Budget** is a per-user pool of memory, CPU and storage that the user's agents share: the limits of their [VM runner](vm-runner.md).
 The cluster has a fixed compute pool, and without a pool per user the first users to start agents could starve everyone else.
@@ -46,7 +46,7 @@ The controller reads it from the Agent Store ([persistence](persistence.md)), so
 ### Enforcement at start
 
 Enforcement lives in the controller and the owner's runner, at the start of a machine.
-Every wake path ends in the controller's one admission: the UI, terminal relays, channels, the scheduler and a bare activity stamp.
+Every wake path ends in the controller's one admission: the UI, relays, channels, the scheduler and a bare activity stamp.
 No api-server path can bypass it.
 Kubernetes offers no per-user primitive for this, since all agents share one namespace.
 

@@ -33,7 +33,7 @@ Each write carries the mark in its own condition, so a disable that lands in bet
 An explicit wake answers with a *disabled* error.
 A relay's wait for the Agent fails with the *stopped* error, which says that the Agent is disabled.
 
-So no chat, terminal, Slack or Telegram message, Environment visit, connection event, Schedule fire or Invocation outcome starts it.
+So no chat, Slack or Telegram message, Environment visit, connection event, Schedule fire or Invocation outcome starts it.
 A channel tells its sender that the Agent is disabled and that its owner can enable it.
 
 ### Runs while it is disabled

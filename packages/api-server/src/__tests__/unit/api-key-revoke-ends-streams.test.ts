@@ -174,7 +174,7 @@ describe("API key revocation and open streams", () => {
     expect(await closed).toBe(4401);
   });
 
-  // TEST_SCENARIO: A terminal or ACP relay is admitted once on upgrade with an API key, and the key is revoked. The relay socket must be cut on the next key re-check.
+  // TEST_SCENARIO: An ACP relay is admitted once on upgrade with an API key, and the key is revoked. The relay socket must be cut on the next key re-check.
   it("cuts an agent relay socket once its key is revoked", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const { key, authenticate } = apiKey();
@@ -191,8 +191,8 @@ describe("API key revocation and open streams", () => {
         handleUpgrade: (req, socket, head) =>
           wss.handleUpgrade(req, socket, head, () => {}),
       },
-      "terminal",
-      "terminal:manage",
+      "acp",
+      "sessions:manage",
     );
     const server = createServer();
     server.on("upgrade", (req, socket, head) => {
@@ -202,7 +202,7 @@ describe("API key revocation and open streams", () => {
     const port = await listen(server);
 
     const ws = await openSocket(
-      `ws://127.0.0.1:${port}/api/agents/agent-1/terminal?token=pk_x&passive=1`,
+      `ws://127.0.0.1:${port}/api/agents/agent-1/acp?token=pk_x&passive=1`,
     );
     const closed = closeOf(ws);
 

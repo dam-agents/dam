@@ -98,9 +98,9 @@ Until the checker decides, a machine past its idle timeout keeps running and kee
 Four signals keep an Agent awake:
 
 - **agent-runtime's idle flag** reads busy while a turn, an [Autonomous Turn](sessions.md) or queued prompts run, and while a request waits for the user.
-  Kept background work, a script sub-agent, an open [Environment Link](environments.md) and a live terminal count too.
+  Kept background work, a script sub-agent and an open [Environment Link](environments.md) count too.
   It tracks work, not watchers.
-- **Active session** counts open chat, terminal and browser connections at the api-server, so a chat merely open keeps the Agent awake.
+- **Active session** counts open chat and browser connections at the api-server, so a chat merely open keeps the Agent awake.
 - **Last activity** is bumped by relay traffic, a wake and a Schedule fire, and the idle timeout measures from it.
   A fire whose Precheck declines puts the previous value back, so a frequent check cannot hold an Agent awake.
 - **The Invocation Pin** holds an Agent that drives a running Invocation, or whose own run as a target waits to start.
