@@ -129,7 +129,7 @@
       "from": "gateway",
       "to": "outside",
       "label": "allowed calls",
-      "code": "packages/controller/pkg/reconciler/network_policy.go#func BuildGatewayEgressNetworkPolicy("
+      "code": "packages/controller/pkg/reconciler/network_policy.go#func BuildGatewayNetworkPolicy("
     },
     {
       "from": "controller",

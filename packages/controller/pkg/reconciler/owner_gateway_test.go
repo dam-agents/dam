@@ -143,7 +143,7 @@ func TestOwnerGateway_FlagOffRendersNothing(t *testing.T) {
 func TestOwnerGatewayIngressAdmitsTheMeshProbeOnTheHealthPortAlone(t *testing.T) {
 	cfg := *testConfig
 	cfg.IstioHostProbeSNAT = []string{"169.254.7.127/32", "fd16:9254:7127:1337:ffff:ffff:ffff:ffff/128"}
-	np := buildOwnerGatewayIngressPolicy(testOwner, &cfg, nil)
+	np := buildOwnerGatewayPolicy(testOwner, &cfg, nil)
 
 	tcp := corev1.ProtocolTCP
 	health := intstr.FromInt(cfg.EnvoyPort)
@@ -173,7 +173,7 @@ func TestOwnerGatewayIngressAdmitsTheMeshProbeOnTheHealthPortAlone(t *testing.T)
 func TestOwnerGatewayIngressWithoutProbeSourcesAdmitsNoOneElse(t *testing.T) {
 	cfg := *testConfig
 	cfg.IstioHostProbeSNAT = nil
-	np := buildOwnerGatewayIngressPolicy(testOwner, &cfg, nil)
+	np := buildOwnerGatewayPolicy(testOwner, &cfg, nil)
 	require.Len(t, np.Spec.Ingress, 2)
 	for _, rule := range np.Spec.Ingress {
 		assert.NotEmpty(t, rule.From, "every rule names who it admits")
@@ -213,9 +213,7 @@ func TestOwnerGateway_FlagOnRendersOneOwnerGateway(t *testing.T) {
 	assert.Contains(t, string(files.Data[ownerGatewayBootstrap]), "owner_gateway_health")
 	_, err = r.client.CoreV1().ServiceAccounts(ns).Get(ctx, name, metav1.GetOptions{})
 	assert.NoError(t, err)
-	_, err = r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-ingress", metav1.GetOptions{})
-	assert.NoError(t, err)
-	_, err = r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-gateway-egress", metav1.GetOptions{})
+	_, err = r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, name+"-gateway-policy", metav1.GetOptions{})
 	assert.NoError(t, err)
 	svc := getService(t, r, GatewayName("my-agent"))
 	assert.Equal(t, "0", svc.Annotations[annOwnerGatewaySlot])
@@ -1526,7 +1524,7 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 			return err
 		},
 		func() error {
-			_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, "my-agent-gateway-ingress", metav1.GetOptions{})
+			_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, "my-agent-gateway-policy", metav1.GetOptions{})
 			return err
 		},
 	} {
@@ -1567,7 +1565,7 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err))
 
 	// TEST_SCENARIO: the owner gateway's pod is still there, so its NetworkPolicies stay; with no agent on that gateway any more to ask for it, the rollout sweep finishes the removal once the pod is gone.
-	ownerPolicies := []string{ownerGatewayName("platform", testOwner) + "-ingress", ownerGatewayName("platform", testOwner) + "-gateway-egress"}
+	ownerPolicies := []string{ownerGatewayName("platform", testOwner) + "-gateway-policy"}
 	for _, policy := range ownerPolicies {
 		_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, policy, metav1.GetOptions{})
 		require.NoError(t, err, "%s stays while the owner gateway pod is there", policy)
@@ -2607,7 +2605,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 
 	// TEST_SCENARIO: a controller restart forgets the mark, so the deletes run again until two passes a quiet period apart find nothing.
 	r.ownGatewayGone.Delete("my-agent")
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first reconcile sends all seven")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 8, "the first reconcile sends all eight")
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period they are not sent again")
 
 	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: EnvoyLeafSecretName("my-agent"), Namespace: ns}}, metav1.CreateOptions{})
@@ -2618,11 +2616,11 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayDeletesStopOnceQuiet(t *testing.T) {
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, EnvoyLeafSecretName("my-agent"), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the late leaf is removed")
 
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "the first pass that finds nothing starts the quiet period")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 8, "the first pass that finds nothing starts the quiet period")
 	now = now.Add(gatewayDeletesQuiet - time.Second)
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "inside the quiet period nothing is sent")
 	now = now.Add(time.Second)
-	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 7, "a pass at its end confirms it")
+	assert.Len(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), 8, "a pass at its end confirms it")
 	assert.Empty(t, filterPrefix(deletesSent(t, r, reconcile), "my-agent"), "after that nothing is sent")
 
 	// TEST_SCENARIO: a queued issuance reading a stale cache writes the leaf after the deletes stopped; the confirming pass after the recheck interval removes it, and the pass after that sends nothing again.
@@ -2677,13 +2675,13 @@ func TestOwnerGateway_ARefusedOwnersGatewayDeletesStopOnceQuiet(t *testing.T) {
 	require.NoError(t, r.client.CoreV1().Pods(ns).Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}), "the fake client has no garbage collector to remove the Deployment's pod")
 
 	r.ownerGatewayBudget = 1
-	assert.Len(t, deletesSent(t, r, render), 7, "the refusal removes the owner gateway")
+	assert.Len(t, deletesSent(t, r, render), 8, "the refusal removes the owner gateway")
 	require.False(t, r.ownerGatewayOn(testOwner))
-	assert.Len(t, deletesSent(t, r, render), 7, "the first pass that finds nothing starts the quiet period")
+	assert.Len(t, deletesSent(t, r, render), 8, "the first pass that finds nothing starts the quiet period")
 	now = now.Add(gatewayDeletesQuiet - time.Second)
 	assert.Empty(t, deletesSent(t, r, render), "inside the quiet period nothing is sent")
 	now = now.Add(time.Second)
-	assert.Len(t, deletesSent(t, r, render), 7, "a pass at its end confirms it")
+	assert.Len(t, deletesSent(t, r, render), 8, "a pass at its end confirms it")
 	assert.Empty(t, deletesSent(t, r, render), "after that nothing is sent")
 
 	r.ownerGatewayBudget = 0
@@ -2952,7 +2950,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayPoliciesGoAfterItsPod(t *testing.T) 
 			requeued = append(requeued, name)
 		}
 	}
-	policies := []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"}
+	policies := []string{"my-agent-gateway-policy", "my-agent-gateway-ingress", "my-agent-gateway-egress"}
 	for _, name := range policies {
 		_, err := r.client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}, metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -2982,7 +2980,7 @@ func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
 	name := ownerGatewayName(r.config.ReleaseName, testOwner)
-	policies := []string{name + "-ingress", name + "-gateway-egress"}
+	policies := []string{name + "-gateway-policy", name + "-ingress", name + "-gateway-egress"}
 	for _, policy := range policies {
 		_, err := r.client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: policy, Namespace: ns}}, metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -3005,7 +3003,7 @@ func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	})
 	_, complete := r.deleteOwnerGateway(ctx, testOwner)
 	assert.False(t, complete)
-	assert.Equal(t, 2, policiesLeft(), "a failed Deployment delete keeps the policies")
+	assert.Equal(t, 3, policiesLeft(), "a failed Deployment delete keeps the policies")
 
 	failing = false
 	terminating, deleted := ownerGatewayPod("10.0.0.9"), metav1.Now()
@@ -3014,14 +3012,14 @@ func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	require.NoError(t, err)
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
 	assert.False(t, complete, "a pod is still terminating")
-	assert.Equal(t, 2, policiesLeft(), "the policies stay while a pod is left")
+	assert.Equal(t, 3, policiesLeft(), "the policies stay while a pod is left")
 
 	require.NoError(t, r.client.CoreV1().Pods(ns).Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
 	_, err = r.client.AppsV1().ReplicaSets(ns).Create(ctx, &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "owner-gw", Namespace: ns, Labels: terminating.Labels}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
 	assert.False(t, complete, "the ReplicaSet the garbage collector has not removed yet can still start a pod")
-	assert.Equal(t, 2, policiesLeft())
+	assert.Equal(t, 3, policiesLeft())
 
 	require.NoError(t, r.client.AppsV1().ReplicaSets(ns).Delete(ctx, "owner-gw", metav1.DeleteOptions{}))
 	secretFails := true
@@ -3033,7 +3031,7 @@ func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	})
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
 	assert.False(t, complete)
-	assert.Equal(t, 2, policiesLeft(), "a failed delete keeps the policies, which name the owner for the next pass")
+	assert.Equal(t, 3, policiesLeft(), "a failed delete keeps the policies, which name the owner for the next pass")
 
 	secretFails = false
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
@@ -3048,7 +3046,7 @@ func TestOwnerGateway_TheRolloutSweepFinishesATeardownFromItsPolicies(t *testing
 	r.config.VM.Gateway.PerOwner = true
 	deleteAgent(t, r, "my-agent")
 	name := ownerGatewayName(r.config.ReleaseName, testOwner)
-	policies := []string{name + "-ingress", name + "-gateway-egress"}
+	policies := []string{name + "-gateway-policy", name + "-ingress", name + "-gateway-egress"}
 	for _, policy := range policies {
 		_, err := r.client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: policy, Namespace: ns, Labels: ownerGatewayLabels(r.config.ReleaseName, testOwner)}}, metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -3072,4 +3070,87 @@ func TestOwnerGateway_TheRolloutSweepFinishesATeardownFromItsPolicies(t *testing
 	}
 	_, err = r.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the sweep never writes the gateway back")
+}
+
+// TEST_SCENARIO: an owner gateway carried an ingress policy and an egress policy until they were merged into one, so the merged policy must select the owner gateway's pods alone, keep both rule sets, and carry the policy types that enforce both.
+func TestTheMergedOwnerGatewayPolicyCarriesBothDirections(t *testing.T) {
+	np := buildOwnerGatewayPolicy(testOwner, testConfig, nil)
+	name := ownerGatewayName(testConfig.ReleaseName, testOwner)
+
+	assert.Equal(t, name+"-gateway-policy", np.Name)
+	assert.Equal(t, map[string]string{"app.kubernetes.io/component": ownerGatewayComponent, envoyOwnerLabel: testOwner}, np.Spec.PodSelector.MatchLabels)
+	assert.Equal(t, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}, np.Spec.PolicyTypes)
+	assert.NotEmpty(t, np.Spec.Ingress, "the owner's runner, the controller's probe and the mesh probe are still admitted")
+	assert.NotEmpty(t, np.Spec.Egress, "the destinations the owner gateway dials")
+}
+
+// TEST_SCENARIO: an owner gateway still carries the two NetworkPolicies it had before the merge. The merged one must be created before either legacy one goes: a legacy policy removed first leaves the owner gateway pod unisolated in its direction.
+func TestTheMergedOwnerGatewayPolicyIsCreatedBeforeTheLegacyOnesGo(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	client := r.client.(*fake.Clientset)
+	name, merged := ownerGatewayName(r.config.ReleaseName, testOwner), ownerGatewayName(r.config.ReleaseName, testOwner)+"-gateway-policy"
+	require.NoError(t, client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, merged, metav1.DeleteOptions{}))
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
+		_, err := client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: ns},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	client.ClearActions()
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	assert.True(t, createdBeforeTheNetworkPolicyDeletes(t, client, merged), "the merged policy is created")
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
+		_, err := client.NetworkingV1().NetworkPolicies(ns).Get(ctx, legacy, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err), "%s is removed once the merged policy is applied", legacy)
+	}
+}
+
+// TEST_SCENARIO: the legacy pair is all an owner gateway has until the merged policy lands, so an apply that fails must leave both in place rather than remove them.
+func TestAFailedOwnerGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	client := r.client.(*fake.Clientset)
+	name := ownerGatewayName(r.config.ReleaseName, testOwner)
+	require.NoError(t, client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-policy", metav1.DeleteOptions{}))
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
+		_, err := client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: ns},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	client.PrependReactor("create", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("apiserver unavailable")
+	})
+
+	client.ClearActions()
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
+	assert.Error(t, err)
+	for _, action := range client.Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			assert.NotEqual(t, "networkpolicies", del.GetResource().Resource, "no legacy policy is deleted after a failed apply")
+		}
+	}
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
+		_, err := client.NetworkingV1().NetworkPolicies(ns).Get(ctx, legacy, metav1.GetOptions{})
+		assert.NoError(t, err, "%s stays", legacy)
+	}
+}
+
+// TEST_SCENARIO: an owner gateway reconciled while it carries no legacy policy must send no delete at all, so a settled owner costs no write for the migration that already ran.
+func TestASettledOwnerGatewayReconcileDeletesNoLegacyPolicy(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := servedVMReconciler(t)
+	client := r.client.(*fake.Clientset)
+
+	client.ClearActions()
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	for _, action := range client.Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok {
+			assert.NotEqual(t, "networkpolicies", del.GetResource().Resource, "a settled pass sends no NetworkPolicy delete")
+		}
+	}
 }
