@@ -4,13 +4,16 @@
  * false is held by the table itself, and only a real server can show it: a
  * sub-agent has one parent, which never changes; sub-agents are one level
  * deep, also when two writes that would nest arrive together; and the limit
- * of sub-agents per Agent holds when many creates arrive together.
+ * of sub-agents per Agent holds when many creates arrive together. A new
+ * sub-agent's tool approval is its parent's, copied only within one owner.
  *
  * Run by `mise run //packages/api-server:test:agent-parents` against a
  * disposable database with this branch's migrations applied.
  */
 import { createDb, sql } from "db";
 import { createAgentParentsRepository } from "../src/modules/agents/infrastructure/agent-parents-repository.js";
+import { createSubPseudonymizer } from "../src/core/sub-pseudonymizer.js";
+import { createToolApprovalCopier } from "../src/modules/harness-config/infrastructure/tool-approval-copier.js";
 
 const url = process.env.AGENT_PARENTS_DATABASE_URL;
 if (!url) {
@@ -174,6 +177,56 @@ async function main(): Promise<void> {
   );
 
   await db.execute(sql`DELETE FROM agent_parents`);
+  await toolApprovalCopy();
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the copy of a parent's tool approval onto a new sub-agent, on the real agents table: it writes the sub-agent's row whether or not the saga wrote it yet, copies nothing from an Agent that holds none, and never reads or writes an Agent of another owner. */
+async function toolApprovalCopy(): Promise<void> {
+  const pseudo = createSubPseudonymizer("agent-parents-check");
+  const ada = pseudo.hashSub("ada");
+  const ben = pseudo.hashSub("ben");
+  const copy = createToolApprovalCopier(db, pseudo, "ada");
+  const approvalOf = async (id: string): Promise<string | null | undefined> =>
+    (
+      await db.execute<{ tool_approval: string | null }>(
+        sql`SELECT tool_approval FROM agents WHERE id = ${id}`,
+      )
+    )[0]?.tool_approval;
+  await db.execute(
+    sql`DELETE FROM agents WHERE id IN ('ta-builder', 'ta-plain', 'ta-tester', 'ta-made', 'ta-bens', 'ta-other')`,
+  );
+  await db.execute(
+    sql`INSERT INTO agents (id, owner_sub, tool_approval) VALUES ('ta-builder', ${ada}, 'ask'), ('ta-plain', ${ada}, NULL), ('ta-made', ${ada}, NULL), ('ta-bens', ${ben}, 'bypass'), ('ta-other', ${ben}, NULL)`,
+  );
+
+  await copy("ta-builder", "ta-tester");
+  check(
+    "a sub-agent whose row is not written yet gets its parent's tool approval",
+    (await approvalOf("ta-tester")) === "ask",
+  );
+  await copy("ta-builder", "ta-made");
+  check(
+    "a sub-agent whose row the saga wrote gets its parent's tool approval",
+    (await approvalOf("ta-made")) === "ask",
+  );
+  await copy("ta-plain", "ta-fresh");
+  check(
+    "a parent that holds none copies nothing",
+    (await approvalOf("ta-fresh")) === undefined,
+  );
+  await copy("ta-bens", "ta-tester");
+  check(
+    "another owner's Agent is never read",
+    (await approvalOf("ta-tester")) === "ask",
+  );
+  check(
+    "another owner's Agent is never written, and the copy says so",
+    (await refused(copy("ta-builder", "ta-other"))) &&
+      (await approvalOf("ta-other")) === null,
+  );
+  await db.execute(
+    sql`DELETE FROM agents WHERE id IN ('ta-builder', 'ta-plain', 'ta-tester', 'ta-made', 'ta-bens', 'ta-other', 'ta-fresh')`,
+  );
 }
 
 main()

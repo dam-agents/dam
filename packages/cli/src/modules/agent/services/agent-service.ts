@@ -44,6 +44,16 @@ export interface AgentService {
   ): Promise<
     Result<AgentView, TransportError | AuthRequiredError | NotFoundError>
   >;
+  sleep(
+    id: string,
+  ): Promise<
+    Result<AgentView, TransportError | AuthRequiredError | NotFoundError>
+  >;
+  wake(
+    id: string,
+  ): Promise<
+    Result<AgentView, TransportError | AuthRequiredError | NotFoundError>
+  >;
   updateIdentity(
     input: Pick<AgentUpdateInput, "id" | "name" | "avatar">,
   ): Promise<
@@ -104,6 +114,20 @@ export function createAgentService(deps: { trpc: TrpcClient }): AgentService {
     async setDisabled(id, disabled) {
       try {
         return ok(await deps.trpc.agents.setDisabled.mutate({ id, disabled }));
+      } catch (e) {
+        return notFoundOnMutate(e, id);
+      }
+    },
+    async sleep(id) {
+      try {
+        return ok(await deps.trpc.agents.sleep.mutate({ id }));
+      } catch (e) {
+        return notFoundOnMutate(e, id);
+      }
+    },
+    async wake(id) {
+      try {
+        return ok(await deps.trpc.agents.wake.mutate({ id }));
       } catch (e) {
         return notFoundOnMutate(e, id);
       }

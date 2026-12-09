@@ -43,6 +43,8 @@ export function AgentManagementActions({
         onClick: () => void management.restart(agent),
       },
     },
+  ];
+  const availability: Action[] = [
     {
       kind: "button",
       icon: <Power />,
@@ -92,6 +94,7 @@ export function AgentManagementActions({
   const canDelete = holds(agent.access, "agents:manage");
   const actions = [
     ...(holds(agent.access, "lifecycle:manage") ? lifecycle : []),
+    ...(holds(agent.access, "availability:manage") ? availability : []),
     ...(holds(agent.access, "environments:manage") ? environmentAccess : []),
     ...(canDelete ? removal : []),
   ];

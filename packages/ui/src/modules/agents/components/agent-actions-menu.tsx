@@ -116,7 +116,7 @@ export function AgentActionsMenu({
       <DropdownMenuItem key="settings" onSelect={() => settings()}>
         <Settings size={13} /> Agent settings
       </DropdownMenuItem>,
-      holds(access, "lifecycle:manage") && (
+      holds(access, "availability:manage") && (
         <DropdownMenuItem
           key="disable"
           disabled={management.togglingDisabled}

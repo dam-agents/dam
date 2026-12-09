@@ -11,8 +11,9 @@ Its definition, Schedules, channels, Sessions and disk stay as they are.
 
 ### Who disables an Agent
 
-A person who holds the Agent's `lifecycle` permission disables and enables it.
+A person who holds the Agent's `availability:manage` permission disables and enables it.
 That is its owner, and an Agent Editor ([agent-editors](agent-editors.md)).
+No role of an Agent includes it, so no Agent's key disables or enables one: a parent that wakes and stops its sub-agent never enables one a person disabled ([sub-agents](sub-agents.md)).
 The web UI offers the action in the Agent actions menu, in the chat's agent menu and in the Agent's settings.
 The CLI offers `dam agent disable` and `dam agent enable` ([CLI](cli.md)).
 

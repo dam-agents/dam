@@ -42,6 +42,7 @@ import {
   composeHarnessConfigModule,
   defaultSettingsProblem,
   composeStartPair,
+  composeToolApprovalCopy,
   createDefaultModelNoticeReader,
   createRunBoundary,
   isNoDefaultModelError,
@@ -413,6 +414,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         subPseudonymizer,
         owner: owner,
         ownerCatalog: () => connections.modelCatalog(),
+      }),
+      copyToolApproval: composeToolApprovalCopy({
+        db,
+        subPseudonymizer,
+        owner,
       }),
     });
     const agentExists = async (agentId: string) =>
