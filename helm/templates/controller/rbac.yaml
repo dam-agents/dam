@@ -1,8 +1,9 @@
 {{/*
 Controller RBAC — one ServiceAccount, and a Role and RoleBinding in each of the
 two namespaces the controller works in: the agent namespace, where the fleet
-lives, and the release namespace, where an Agent's ext-authz Service and its
-AuthorizationPolicy sit. The chart requires them to differ, so both roles render.
+lives, and the release namespace, where the per-agent ext-authz Services an
+earlier release wrote and an Agent's AuthorizationPolicy sit. The chart requires
+them to differ, so both roles render.
 A ClusterRole carries only what no namespace boundary can: the node and CRD
 reads, and the SelfSubjectAccessReview the startup fence asks with.
 */}}
@@ -16,9 +17,11 @@ metadata:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 ---
-# The release namespace: the per-Agent Service a gateway may still dial, and the
-# AuthorizationPolicies beside it. The controller writes the Service per Agent,
-# and the sweep removes the ones an Agent's deletion left behind.
+# The release namespace: the per-Agent ext-authz Services an earlier release
+# wrote, and the AuthorizationPolicies beside it. No release creates a Service
+# there any more, since every gateway dials the release's own ext-authz Service;
+# the sweep retires an Agent's once no gateway pod can still dial it, and removes
+# the ones an Agent's deletion left behind.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

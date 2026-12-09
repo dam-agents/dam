@@ -140,11 +140,13 @@ type AgentReconciler struct {
 	ownerGatewayGone sync.Map
 	// UNIT_BOUNDARY_DESCRIPTION: owners whose legacy files Secret is known absent, so a steady reconcile does not read for it again; memory only, so a restart reads once more, and each rollout sweep pass clears it.
 	ownerLegacyFilesGone sync.Map
+	// UNIT_BOUNDARY_DESCRIPTION: when this process started, which the sweep reads before it retires anything: a previous leader's last writes can land after this process starts.
+	startedAt time.Time
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, meta metadata.Interface, cfg *config.Config) *AgentReconciler {
 	r := &AgentReconciler{client: client, dynamic: dyn, meta: meta, config: cfg, rollViewTTL: runnerRollViewTTL,
-		backend: crAgentBackend{dynamic: dyn, namespace: cfg.Namespace}}
+		backend: crAgentBackend{dynamic: dyn, namespace: cfg.Namespace}, startedAt: time.Now()}
 	r.podStatus = func(ctx context.Context, name string) (bool, bool) {
 		return agentIdleStatus(ctx, r.config.Namespace, name)
 	}
@@ -458,12 +460,6 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return nil
 		}),
 		ownGateway(func() error { return r.ensureServiceAccount(ctx, name, ownerRef) }),
-		func() error {
-			if err := r.applyExtAuthzService(ctx, BuildExtAuthzService(name, r.config)); err != nil {
-				return fmt.Errorf("applying ext-authz service: %v", err)
-			}
-			return nil
-		},
 		func() error {
 			policy := BuildHarnessAuthorizationPolicy(name, r.config, agent.Namespace, ownerRef)
 			if ownerGatewayOn || onOwnerGateway {

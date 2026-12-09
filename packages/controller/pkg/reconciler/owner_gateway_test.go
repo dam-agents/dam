@@ -1519,7 +1519,7 @@ func TestOwnerGateway_OldPodServesItsStreamsBeforeItStops(t *testing.T) {
 	assert.GreaterOrEqual(t, envoy.Lifecycle.PreStop.Sleep.Seconds, int64(20))
 }
 
-// TEST_SCENARIO: once its owner gateway serves an agent, the agent's own gateway objects are removed and its policies admit only the owner gateway. Its gateway Service, with the same ClusterIP, and its ext-authz Service stay, so the machine keeps its allowlist and a gateway that has not restarted keeps its address. Turning the flag off renders the own gateway again, and the agent moves back only once that pod is ready, after which its owner gateway no longer lists it.
+// TEST_SCENARIO: once its owner gateway serves an agent, the agent's own gateway objects are removed and its policies admit only the owner gateway. Its gateway Service, with the same ClusterIP, stays, so the machine keeps its allowlist; no per-agent ext-authz Service is written any more, and the sweep retires the one an earlier release left once no gateway pod can dial it. Turning the flag off renders the own gateway again, and the agent moves back only once that pod is ready, after which its owner gateway no longer lists it.
 func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, agent := servedVMReconciler(t)
@@ -1550,8 +1550,6 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	rules := policy.Object["spec"].(map[string]interface{})["rules"].([]interface{})
 	require.Len(t, rules, 1, "only the owner gateway is admitted")
 	assert.Contains(t, rules[0], "when")
-	_, err = r.client.CoreV1().Services("default").Get(ctx, r.config.ExtAuthzServiceName("my-agent"), metav1.GetOptions{})
-	assert.NoError(t, err)
 
 	r.config.VM.Gateway.PerOwner = false
 	require.NoError(t, r.Reconcile(ctx, agent))
