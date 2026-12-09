@@ -29,7 +29,7 @@ A request goes through these steps:
 5. Any other server name passes through as plain TCP, checked on its name alone.
    The gateway dials the site only after the check allows it, so a denied request never reaches the site.
 
-Whatever chain forwards it, the gateway pod's egress NetworkPolicy bounds where the dial may land ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
+Whatever chain forwards it, the gateway pod's NetworkPolicy bounds where the dial may land ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
 
 ### How long a held request waits
 
