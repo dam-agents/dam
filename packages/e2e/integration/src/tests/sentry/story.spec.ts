@@ -6,6 +6,8 @@ import {
   ask,
   agents,
   allowEveryTool,
+  clearAgentPolicy,
+  clearOwnerToolRules,
   emptyPolicy,
   issueState,
   onboarderEvents,
@@ -191,6 +193,24 @@ async function sentryForBothAgents(
     );
 }
 
+async function noAgentPolicies(browser: Browser): Promise<void> {
+  const since = Date.now();
+  const alice = await as(browser, "alice");
+  const changed: string[] = [];
+  for (const name of Object.keys(agents))
+    if (await clearAgentPolicy(alice, name)) changed.push(agentId(name));
+  if (changed.length)
+    await waitForOnboarder(
+      since,
+      changed.map(
+        (id) => (e) =>
+          (e.event === "data-rules-written" ||
+            e.event === "agent-policy-split") &&
+          e.agent === id,
+      ),
+    );
+}
+
 async function companyPolicy(browser: Browser, text: string): Promise<void> {
   const since = Date.now();
   if (await saveCompanyPolicy(await as(browser, "operator"), text))
@@ -219,6 +239,7 @@ test.describe.serial("Sentry's story", () => {
   test("act one: the platform as it is", async ({ browser }) => {
     test.setTimeout(45 * 60_000);
     await sentryForBothAgents(browser, false);
+    await clearOwnerToolRules(Object.keys(agents));
     const alice = await as(browser, "alice");
     for (const name of Object.keys(agents)) await allowEveryTool(alice, name);
     await play(browser, acts.act1);
@@ -229,6 +250,7 @@ test.describe.serial("Sentry's story", () => {
     test.setTimeout(45 * 60_000);
     await companyPolicy(browser, emptyPolicy);
     await sentryForBothAgents(browser, true);
+    await noAgentPolicies(browser);
     await play(browser, acts.act2);
   });
 

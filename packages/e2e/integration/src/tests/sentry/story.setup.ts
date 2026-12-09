@@ -71,6 +71,10 @@ async function hasConnection(page: Page, name: string): Promise<boolean> {
 
 async function addGithubMcp(page: Page): Promise<void> {
   if (await hasConnection(page, connectionName)) return;
+  expect(
+    githubPat,
+    "SENTRY_E2E_GITHUB_PAT: a GitHub token for the story's repository, needed to create the Connection",
+  ).not.toBe("");
   await page.getByRole("button", { name: /^Add connection/ }).click();
   const dialog = page.getByRole("dialog").last();
   await expect(dialog.getByText("Connection catalog")).toBeVisible();
@@ -213,10 +217,6 @@ async function addConnection(page: Page, name: string): Promise<void> {
 // TEST_OVERVIEW: the Sentry tier's shared state, made through the UI as the story's people would: the three of them past the Terms, Alice's model provider and her GitHub MCP server Connection with its token, her two agents with their descriptions, Bob as an editor of both, and each agent holding the Connection. Every step leaves what is already there as it is, so the setup runs again on the same install. The agents' Sentry switches and the company security policy are the specs' own.
 test("the story's people, connection and agents", async ({ browser }) => {
   test.setTimeout(20 * 60_000);
-  expect(
-    githubPat,
-    "SENTRY_E2E_GITHUB_PAT: a GitHub token for the story's repository",
-  ).not.toBe("");
 
   await as(browser, "operator", async () => undefined);
   await as(browser, "bob", async (page) =>

@@ -9,6 +9,7 @@ import {
   kubectlLarge,
   RELEASE,
   RELEASE_NS,
+  psql,
 } from "./cluster.js";
 import { baseUrl } from "../config.js";
 
@@ -313,7 +314,7 @@ export async function openSettings(
     .click();
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an agent's Sentry switch, in its General settings, set by its owner, with the restart it asks for confirmed. */
+/* UNIT_BOUNDARY_DESCRIPTION: an agent's Sentry switch, in its General settings, set by its owner. A confirmation the platform may ask for is an alert dialog of its own, answered when it shows; the settings window is a dialog too, with a "Restart agent" button of its own, which is never clicked here. */
 export async function setSentry(
   page: Page,
   agent: string,
@@ -326,11 +327,15 @@ export async function setSentry(
   await sw.click();
   const confirm = page
     .getByRole("alertdialog")
-    .or(page.getByRole("dialog"))
-    .last()
     .getByRole("button")
-    .filter({ hasText: /restart/i });
-  if (await confirm.count()) await confirm.first().click();
+    .filter({ hasText: /restart|confirm|turn on|turn off/i });
+  if (
+    await confirm
+      .first()
+      .isVisible({ timeout: 2_000 })
+      .catch(() => false)
+  )
+    await confirm.first().click();
   await expect(sw).toHaveAttribute("aria-checked", String(on), {
     timeout: 30_000,
   });
@@ -385,4 +390,33 @@ export async function waitForOnboarder(
       { timeout, intervals: [3_000, 5_000] },
     )
     .toBe(true);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the story's agents back to no rule on a tool or an operation, neither an owner's nor one Sentry wrote from the description, and no remembered answer, as on a new install, so act one starts from the platform as it is. A run on an install where someone already set rules, or where Sentry was on before (its description rules stay when it is turned off), would otherwise ask or refuse; the onboarder writes the description's rules again when act two turns Sentry on. The group Defaults are left to allowEveryTool. The api-server's full sync to OPA (every 30 seconds) picks the change up, so the caller waits for it. */
+export async function clearOwnerToolRules(names: string[]): Promise<void> {
+  const ids = names.map((n) => `'${agentId(n)}'`).join(",");
+  const owned = `SELECT id FROM tool_rules WHERE agent_id IN (${ids}) AND origin IN ('user', 'description') AND tool IS NOT NULL`;
+  psql(`DELETE FROM tool_answers WHERE rule_id IN (${owned})`);
+  psql(`DELETE FROM tool_rules WHERE id IN (${owned})`);
+  await new Promise((done) => setTimeout(done, 35_000));
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an agent's own policy back to one that states no rule, as on a new install, saved by its owner in the agent's General settings; whether it changed, so a caller waits for the onboarder's split only then. An install where someone wrote an agent policy (a film, an earlier run) would otherwise refuse what the story expects to go through. */
+export const NO_RULE_AGENT_POLICY =
+  "This agent follows the company security policy.";
+export async function clearAgentPolicy(
+  page: Page,
+  agent: string,
+): Promise<boolean> {
+  await openSettings(page, agent, "General");
+  const box = page.getByTestId("agent-policy-text");
+  if (!(await box.count())) return false;
+  const text = (await box.inputValue()).trim();
+  if (text === "" || text === NO_RULE_AGENT_POLICY) return false;
+  await box.fill(NO_RULE_AGENT_POLICY);
+  await page.getByTestId("agent-policy-save").click();
+  await expect(page.getByTestId("agent-policy-saved")).toBeVisible({
+    timeout: 30_000,
+  });
+  return true;
 }
