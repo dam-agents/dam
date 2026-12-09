@@ -110,7 +110,7 @@ export function historyLines(steps: readonly Step[]): string[] {
       step.kind === "tool"
         ? toolLine(step)
         : step.role === "user"
-          ? dim(`> ${oneLine(step.text, 200)}`)
+          ? userLine(step.text)
           : step.text.trimEnd(),
     ),
   ];
@@ -128,4 +128,16 @@ export function headerLines(
 
 export function resumeLine(agentRef: string, sessionId: string): string {
   return `Resume this chat with: \x1b[32mdam chat ${agentRef} --resume ${sessionId}\x1b[0m`;
+}
+
+export function undeliveredLine(text: string): string {
+  return warn(`  not delivered: ${oneLine(text, SUMMARY_MAX)}`);
+}
+
+export function resentLine(text: string): string {
+  return dim(`  sending again: ${oneLine(text, SUMMARY_MAX)}`);
+}
+
+export function userLine(text: string): string {
+  return dim(`> ${oneLine(text, 200)}`);
 }

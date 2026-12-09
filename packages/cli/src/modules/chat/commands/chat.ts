@@ -87,6 +87,10 @@ export function buildChatCommand(deps: { chatService: ChatService }): Command {
           process.stderr.write(
             `${dim("The running turn goes on in the agent.")}\n`,
           );
+        if (end.unanswered > 0)
+          process.stderr.write(
+            `${dim(`It waits for ${end.unanswered === 1 ? "an answer" : `${end.unanswered} answers`}; see dam approval list`)}\n`,
+          );
         if (end.sessionId !== null)
           process.stderr.write(`${resumeLine(agentRef, end.sessionId)}\n`);
         process.exit(end.disconnected === null ? 0 : EXIT_RUNTIME_FAILURE);

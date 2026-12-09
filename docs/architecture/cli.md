@@ -88,7 +88,8 @@ A new chat is a regular chat Session, made on its first prompt, so the UI lists 
 The reply streams in, and each tool call shows as one line.
 A permission request on the Session is asked at the prompt; one answered elsewhere leaves the prompt once its tool call moves on.
 Ctrl+C stops a running turn, and Ctrl+C at an empty prompt or Ctrl+D leaves without stopping anything.
-After a dropped connection it reconnects to the same Session.
+A permission request left open then waits for the owner, as any other does.
+After a dropped connection it reconnects to the same Session, shows what the Agent did in between, and sends again a prompt the Agent never received.
 
 ### Headless runs
 

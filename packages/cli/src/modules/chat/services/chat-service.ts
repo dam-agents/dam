@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   platformPromptAcceptedParamsSchema,
+  platformReplayTurnMetaSchema,
+  platformUndeliveredMetaSchema,
   PROMPT_QUEUE_FULL_CODE,
   SessionMode,
   SessionType,
@@ -28,7 +30,13 @@ import {
 } from "../infrastructure/acp-run-connection.js";
 import { acpUrl } from "../infrastructure/acp-session-client.js";
 import type { ChatConsole } from "../infrastructure/chat-console.js";
-import { createStepLog, isFinished } from "../domain/session-steps.js";
+import {
+  catchUp,
+  createStepLog,
+  isFinished,
+  type CatchUp,
+  type StepLog,
+} from "../domain/session-steps.js";
 import {
   chosenOption,
   dim,
@@ -37,7 +45,10 @@ import {
   permissionLines,
   permissionPrompt,
   permissionQuestionOf,
+  resentLine,
   toolLine,
+  undeliveredLine,
+  userLine,
   warn,
   type PermissionQuestion,
 } from "../domain/chat-lines.js";
@@ -91,6 +102,7 @@ export type ChatError =
 export interface ChatEnd {
   sessionId: string | null;
   turnRunning: boolean;
+  unanswered: number;
   disconnected: string | null;
 }
 
@@ -109,6 +121,48 @@ export interface ChatService {
 
 const SYNTHETIC_EGRESS_PREFIX = "_egress:";
 
+const DIAL_MIN_MS = 10_000;
+
+const TURN_UPDATES = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
+
+interface LoadMeta {
+  inFlight: boolean;
+  undelivered: { id: string; text: string }[];
+}
+
+const NO_LOAD_META: LoadMeta = { inFlight: false, undelivered: [] };
+
+function objectOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function loadMetaOf(result: unknown): LoadMeta {
+  const platform = objectOf(objectOf(objectOf(result)?._meta)?.platform);
+  const turn = platformReplayTurnMetaSchema.safeParse(platform?.turn);
+  const undelivered = platformUndeliveredMetaSchema.safeParse(
+    platform?.undelivered ?? [],
+  );
+  return {
+    inFlight: turn.success && turn.data.inFlight,
+    undelivered: undelivered.success
+      ? undelivered.data.map((record) => ({
+          id: record.id,
+          text: record.blocks
+            .flatMap((block) => (block.type === "text" ? [block.text] : []))
+            .join("\n"),
+        }))
+      : [],
+  };
+}
+
 interface PendingPermission {
   rpcId: number | string;
   question: PermissionQuestion;
@@ -124,6 +178,16 @@ function updateKindOf(params: unknown): string | null {
     ?.update;
   return typeof update?.sessionUpdate === "string"
     ? update.sessionUpdate
+    : null;
+}
+
+function userTextOf(params: unknown): string | null {
+  const update = (params as { update?: Record<string, unknown> } | null)
+    ?.update;
+  if (update?.sessionUpdate !== "user_message_chunk") return null;
+  const content = update.content as { type?: unknown; text?: unknown } | null;
+  return content?.type === "text" && typeof content.text === "string"
+    ? content.text
     : null;
 }
 
@@ -149,6 +213,9 @@ function refusalOf(error: JsonRpcError): string {
 const isClosed = (error: JsonRpcError): boolean =>
   error.message === "connection closed";
 
+const isTeardown = (error: JsonRpcError): boolean =>
+  /^(agent (recycled|exited|restarted)|the harness exited)/.test(error.message);
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: `dam chat`, a chat Session with an agent from
  * the person's own terminal, spoken over the agent's ACP relay as the web
@@ -156,12 +223,18 @@ const isClosed = (error: JsonRpcError): boolean =>
  * the person sends prompts, reads the reply as it streams and sees each tool
  * call as one line. A new chat is a regular chat Session, made on the first
  * prompt so leaving at once leaves nothing behind; `--continue` and `--resume`
- * load one and show its last steps. A permission request on this Session is
- * asked at the prompt and answered by number; one answered elsewhere, in the
- * web chat or by `dam approval`, is dropped from the prompt when its tool call
- * moves on. Ctrl+C stops a running turn and leaves only at an empty prompt.
+ * load one and show its last steps and the prompts it never delivered. The
+ * prompt shows only while no turn runs: a turn sent from here, one the load
+ * reports in flight, or one another client started, whose prompt is shown
+ * too, until its `platform/turnEnded`. A permission request on this Session is asked at the
+ * prompt and answered by number; one answered elsewhere, in the web chat or by
+ * `dam approval`, is dropped from the prompt when its tool call moves on.
+ * Leaving answers none of them, so they wait for the owner as any other.
+ * Ctrl+C stops a running turn and leaves only at an empty prompt.
  * A dropped connection is dialled again with backoff and a fresh token, and
- * the Session loaded again; text the agent wrote in between is not repeated.
+ * the Session loaded again; what the agent did in between is shown once,
+ * after what the screen already shows, and a prompt sent from here that the
+ * agent never received is sent again.
  */
 export function createChatService(deps: {
   compatService: CompatService;
@@ -221,22 +294,26 @@ export function createChatService(deps: {
 
       let sessionId = start.value;
       let conn: RunConnection | null = null;
-      let replay: ReturnType<typeof createStepLog> | null = null;
+      let replay: StepLog | null = null;
       let live = createStepLog();
       let running = 0;
+      let remoteTurn = false;
       let leaving = false;
       let reconnecting = false;
       const permissions: PendingPermission[] = [];
       const stalls = new Set<string>();
+      const sentTexts = new Map<string, string>();
+      const unconfirmed = new Set<string>();
       let screen: ChatConsole | null = null;
       let finish: (end: ChatEnd) => void = () => {};
       const ended = new Promise<ChatEnd>((resolve) => {
         finish = resolve;
       });
+      const busy = (): boolean => running > 0 || remoteTurn;
 
       const showPermission = (): void => {
         const head = permissions[0];
-        if (!screen || !head) return;
+        if (!screen || !head || reconnecting) return;
         for (const line of permissionLines(head.question)) screen.line(line);
         screen.prompt(permissionPrompt(head.question));
       };
@@ -244,7 +321,23 @@ export function createChatService(deps: {
       const idlePrompt = (): void => {
         if (!screen || leaving || reconnecting) return;
         if (permissions.length > 0) return showPermission();
-        if (running === 0) screen.prompt();
+        if (!busy()) screen.prompt();
+      };
+
+      const dropAnswered = (params: unknown): void => {
+        const update = objectOf(objectOf(params)?.update);
+        const toolCallId = update?.toolCallId;
+        const status = update?.status;
+        if (typeof toolCallId !== "string" || typeof status !== "string")
+          return;
+        if (status === "pending") return;
+        const answered = permissions.findIndex(
+          (p) => p.question.toolCallId === toolCallId,
+        );
+        if (answered < 0) return;
+        permissions.splice(answered, 1);
+        screen?.line(dim("  the request was answered elsewhere"));
+        if (answered === 0) idlePrompt();
       };
 
       const onUpdate = (params: unknown): void => {
@@ -253,27 +346,28 @@ export function createChatService(deps: {
           return;
         }
         if (!screen) return;
+        const kind = updateKindOf(params);
+        if (kind !== null && TURN_UPDATES.has(kind) && !busy())
+          remoteTurn = true;
+        if (kind === "tool_call_update") dropAnswered(params);
+        const change = live.apply(params);
         const text = agentTextOf(params);
         if (text !== null) {
           screen.write(text);
           return;
         }
-        const kind = updateKindOf(params);
-        if (kind !== "tool_call" && kind !== "tool_call_update") return;
-        const change = live.apply(params);
+        const prompted = userTextOf(params);
+        if (prompted !== null) {
+          if (![...sentTexts.values()].includes(prompted))
+            screen.line(userLine(prompted));
+          return;
+        }
         if (change?.step.kind !== "tool") return;
         const step = change.step;
-        const answered = permissions.findIndex(
-          (p) => p.question.toolCallId === step.toolCallId,
-        );
-        if (answered >= 0 && step.status !== "pending") {
-          permissions.splice(answered, 1);
-          screen.line(dim("  the request was answered elsewhere"));
-          if (answered === 0) idlePrompt();
-        }
         if (change.added) screen.line(toolLine(step), step.toolCallId);
         else if (isFinished(step))
           screen.replace(step.toolCallId, toolLine(step));
+        else screen.redraw(step.toolCallId, toolLine(step));
       };
 
       const onNotification = (method: string, params: unknown): void => {
@@ -282,10 +376,24 @@ export function createChatService(deps: {
           onUpdate(params);
           return;
         }
-        if (method === "platform/promptAccepted" && screen) {
+        if (replay) return;
+        if (method === "platform/turnEnded") {
+          remoteTurn = false;
+          idlePrompt();
+          return;
+        }
+        if (method === "platform/promptAccepted") {
           const parsed = platformPromptAcceptedParamsSchema.safeParse(params);
-          if (parsed.success && parsed.data.queued)
-            screen.line(dim("  queued behind the running turn"));
+          if (!parsed.success) return;
+          if (!unconfirmed.delete(parsed.data.promptId)) return;
+          if (parsed.data.queued && !parsed.data.steered)
+            screen?.line(
+              dim(
+                remoteTurn || running > 1
+                  ? "  queued behind the running turn"
+                  : "  queued until the agent is ready",
+              ),
+            );
         }
       };
 
@@ -301,6 +409,7 @@ export function createChatService(deps: {
           !sid.startsWith(SYNTHETIC_EGRESS_PREFIX) &&
           question !== null
         ) {
+          if (permissions.some((p) => p.rpcId === request.rpcId)) return;
           permissions.push({ rpcId: request.rpcId, question });
           if (permissions.length === 1) showPermission();
           return;
@@ -334,34 +443,146 @@ export function createChatService(deps: {
         return next;
       };
 
+      const dialWithin = (
+        token: string,
+        ms: number,
+      ): Promise<RunConnection | null> =>
+        new Promise((resolve) => {
+          let late = false;
+          const timer = setTimeout(() => {
+            late = true;
+            resolve(null);
+          }, ms);
+          void dial(token).then((next) => {
+            if (late) {
+              next?.close();
+              return;
+            }
+            clearTimeout(timer);
+            resolve(next);
+          });
+        });
+
       const load = async (
         target: RunConnection,
         id: string,
-      ): Promise<JsonRpcError | null> => {
+      ): Promise<
+        | { ok: true; meta: LoadMeta; history: StepLog }
+        | { ok: false; error: JsonRpcError }
+      > => {
+        const history = createStepLog();
+        replay = history;
         const loaded = await target.request("session/load", {
           sessionId: id,
           cwd: ".",
           mcpServers: [],
           _meta: { platform: { tail: true } },
         });
-        return loaded.ok ? null : loaded.error;
+        replay = null;
+        if (!loaded.ok) return { ok: false, error: loaded.error };
+        return { ok: true, meta: loadMetaOf(loaded.result), history };
       };
 
       const leave = (disconnected: string | null = null): void => {
         if (leaving) return;
         leaving = true;
-        for (const p of permissions)
-          conn?.respond(p.rpcId, { outcome: { outcome: "cancelled" } });
+        const unanswered = permissions.length;
         permissions.length = 0;
         conn?.close();
         screen?.close();
-        finish({ sessionId, turnRunning: running > 0, disconnected });
+        finish({
+          sessionId,
+          turnRunning: busy() || unanswered > 0,
+          unanswered,
+          disconnected,
+        });
+      };
+
+      const deliver = async (
+        text: string,
+        retryOf: string | null = null,
+      ): Promise<void> => {
+        const target = conn;
+        if (target === null || reconnecting) {
+          screen?.line(dim("  not connected; the prompt was not sent"));
+          return;
+        }
+        running += 1;
+        const sid = await sessionFor(target);
+        if (sid === null) {
+          running = Math.max(0, running - 1);
+          idlePrompt();
+          return;
+        }
+        const promptId = randomUUID();
+        sentTexts.set(promptId, text);
+        unconfirmed.add(promptId);
+        const outcome = await target.request("session/prompt", {
+          sessionId: sid,
+          prompt: [{ type: "text", text }],
+          _meta: {
+            platform: {
+              promptId,
+              surface: "cli",
+              ...(retryOf !== null && { retryOf }),
+            },
+          },
+        });
+        if (conn !== target) return;
+        running = Math.max(0, running - 1);
+        if (
+          !outcome.ok &&
+          (isClosed(outcome.error) || isTeardown(outcome.error))
+        )
+          return;
+        unconfirmed.delete(promptId);
+        if (!outcome.ok)
+          screen?.line(warn(`The prompt failed: ${refusalOf(outcome.error)}`));
+        idlePrompt();
+      };
+
+      const showMissed = (missed: CatchUp): void => {
+        if (!screen) return;
+        if (!missed.found)
+          screen.line(
+            dim("  some of the chat is not shown here; see dam session show"),
+          );
+        if (missed.grown !== null) screen.write(missed.grown);
+        for (const step of missed.finished)
+          screen.line(toolLine(step), step.toolCallId);
+        const mine = new Set(sentTexts.values());
+        for (const step of missed.after) {
+          if (step.kind === "tool")
+            screen.line(toolLine(step), step.toolCallId);
+          else if (step.role === "agent") screen.write(step.text);
+          else if (!mine.has(step.text)) screen.line(userLine(step.text));
+        }
+      };
+
+      const resendLost = (meta: LoadMeta): void => {
+        const lost: { text: string; retryOf: string | null }[] = [];
+        for (const record of meta.undelivered) {
+          const text = sentTexts.get(record.id);
+          if (text === undefined) continue;
+          unconfirmed.delete(record.id);
+          lost.push({ text, retryOf: record.id });
+        }
+        for (const promptId of unconfirmed) {
+          const text = sentTexts.get(promptId);
+          if (text !== undefined) lost.push({ text, retryOf: null });
+        }
+        unconfirmed.clear();
+        for (const prompt of lost) {
+          screen?.line(resentLine(prompt.text));
+          void deliver(prompt.text, prompt.retryOf);
+        }
       };
 
       const reconnect = async (): Promise<void> => {
         if (leaving || reconnecting) return;
         reconnecting = true;
         running = 0;
+        remoteTurn = false;
         permissions.length = 0;
         screen?.line(warn("Connection lost; reconnecting to the same chat"));
         const backoff = deps.reconnectBackoffMs ?? RECONNECT_BACKOFF_MS;
@@ -375,29 +596,51 @@ export function createChatService(deps: {
           await new Promise((resolve) => setTimeout(resolve, delay));
           if (leaving) return;
           const tok = await deps.tokenProvider.getValidAccessToken(host);
+          if (leaving) return;
           if (!tok.ok) {
             if (tok.error.kind === "refresh-transient") continue;
             leave(`cannot refresh the sign-in: ${tok.error.kind}`);
             return;
           }
-          const next = await dial(tok.value);
+          const next = await dialWithin(
+            tok.value,
+            Math.max(DIAL_MIN_MS, giveUpAt - Date.now()),
+          );
           if (next === null) continue;
+          if (leaving) {
+            next.close();
+            return;
+          }
+          let meta: LoadMeta = NO_LOAD_META;
+          let missed: CatchUp | null = null;
           if (sessionId !== null) {
-            replay = createStepLog();
-            const failed = await load(next, sessionId);
-            replay = null;
-            if (failed !== null && !isClosed(failed)) {
+            permissions.length = 0;
+            const loaded = await load(next, sessionId);
+            if (leaving) {
               next.close();
-              leave(`the chat could not be loaded again: ${failed.message}`);
               return;
             }
-            if (failed !== null) continue;
+            if (!loaded.ok) {
+              next.close();
+              if (isClosed(loaded.error)) continue;
+              leave(
+                `the chat could not be loaded again: ${loaded.error.message}`,
+              );
+              return;
+            }
+            missed = catchUp(live.steps, loaded.history.steps);
+            live = loaded.history;
+            meta = loaded.meta;
+          } else {
+            live = createStepLog();
           }
           conn = next;
-          live = createStepLog();
           watchDrop(next);
+          remoteTurn = meta.inFlight;
           reconnecting = false;
           screen?.line(dim("Reconnected"));
+          if (missed !== null) showMissed(missed);
+          resendLost(meta);
           idlePrompt();
           return;
         }
@@ -450,32 +693,6 @@ export function createChatService(deps: {
         return creating;
       };
 
-      const send = async (text: string): Promise<void> => {
-        const target = conn;
-        if (target === null || reconnecting) {
-          screen?.line(dim("  not connected; the prompt was not sent"));
-          return;
-        }
-        running += 1;
-        const sid = await sessionFor(target);
-        if (sid === null) {
-          running = Math.max(0, running - 1);
-          idlePrompt();
-          return;
-        }
-        const outcome = await target.request("session/prompt", {
-          sessionId: sid,
-          prompt: [{ type: "text", text }],
-          _meta: { platform: { promptId: randomUUID(), surface: "cli" } },
-        });
-        if (conn !== target) return;
-        running = Math.max(0, running - 1);
-        if (!outcome.ok && !isClosed(outcome.error))
-          screen?.line(warn(`The prompt failed: ${refusalOf(outcome.error)}`));
-        if (outcome.ok && running === 0) live = createStepLog();
-        idlePrompt();
-      };
-
       const first = await dial(ctx.value.token);
       if (first === null)
         return err({
@@ -483,22 +700,24 @@ export function createChatService(deps: {
           why: (await deps.whyNotStarted?.(ctx.value)) ?? null,
         });
       if (sessionId !== null) {
-        replay = createStepLog();
-        const failed = await load(first, sessionId);
-        const history = replay.steps;
-        replay = null;
-        if (failed !== null) {
+        const loaded = await load(first, sessionId);
+        if (!loaded.ok) {
           first.close();
           return err({
             kind: "session-failed",
-            reason: `session '${sessionId}' could not be loaded: ${failed.message}`,
+            reason: `session '${sessionId}' could not be loaded: ${loaded.error.message}`,
           });
         }
         conn = first;
+        live = loaded.history;
+        remoteTurn = loaded.meta.inFlight;
         screen = deps.openConsole();
         for (const line of headerLines(input.agentRef, sessionId))
           screen.line(line);
-        for (const line of historyLines(history)) screen.line(line);
+        for (const line of historyLines(loaded.history.steps))
+          screen.line(line);
+        for (const record of loaded.meta.undelivered)
+          screen.line(undeliveredLine(record.text));
       } else {
         conn = first;
         screen = deps.openConsole();
@@ -530,10 +749,10 @@ export function createChatService(deps: {
           idlePrompt();
           return;
         }
-        void send(line);
+        void deliver(line);
       });
       screen.onInterrupt((typing) => {
-        if (permissions.length > 0 || running > 0) {
+        if (permissions.length > 0 || busy()) {
           for (const p of permissions.splice(0))
             conn?.respond(p.rpcId, { outcome: { outcome: "cancelled" } });
           if (sessionId !== null) conn?.notify("session/cancel", { sessionId });
