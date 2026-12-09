@@ -1,6 +1,6 @@
 # VM runner
 
-Last verified: 2026-12-06
+Last verified: 2026-12-09
 
 A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
 There is one runner per owner: the controller creates it for the first Agent, [scales it to zero](vm-runner-scale-to-zero.md) while idle, and removes it with the last.
@@ -94,7 +94,7 @@ A **problem** is named on every Agent whose runner is not ready, and a **warning
 
 ### Runner lifecycle
 
-An Agent's reconcile and the orphan sweep take the same per-owner lock, so they never interleave.
+An Agent's reconcile, its delete and the orphan sweep take the same per-owner lock, so they never interleave.
 The sweep removes a machine only when a fresh read of the owner's Agents and the controller's cache both fail to name it, and only while the Agent Store answers.
 It waits a grace period first, since a read of the fleet can come back empty for a while.
 It removes the runner and its claim only when the owner has no Agent and the runner lists no machine.

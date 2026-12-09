@@ -170,3 +170,34 @@ async fn a_stuck_runtime_delete_is_waited_on_once_and_not_repeated() {
     assert_eq!(h.fake.calls(), ["create m1", "delete m1", "delete m1"]);
     assert!(!h.dir.join("machines/m1").exists());
 }
+
+// TEST_SCENARIO: a PUT can wait inside the runner, behind another start's admission, past the controller's request timeout, and the controller then deletes the machine. The PUT that the delete overtook must store nothing once it gets on: the machine would come back with no Agent naming it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_the_delete_overtook_creates_nothing() {
+    let h = Harness::new("delete-overtakes-put");
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let server = h.server.clone();
+    let holder = std::thread::spawn(move || {
+        let _admitting = locked(&server.admission);
+        held_tx.send(()).unwrap();
+        let _ = release_rx.recv();
+    });
+    held_rx.recv().unwrap();
+    let server = h.server.clone();
+    let put = tokio::task::spawn_blocking(move || server.put("m1", spec(true)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let server = h.server.clone();
+    tokio::task::spawn_blocking(move || server.delete("m1").unwrap())
+        .await
+        .unwrap();
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+
+    put.await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(h.fake.calls(), ["delete m1"]);
+    assert_eq!(h.server.status("m1").state, STATE_ABSENT);
+    assert!(!h.dir.join("machines/m1").exists());
+    h.server.close().await;
+}
