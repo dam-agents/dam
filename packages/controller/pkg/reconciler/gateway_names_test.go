@@ -247,6 +247,33 @@ func TestGatewayNames_OwnerDeleteKeepsAForeignSecretAtTheLegacyName(t *testing.T
 	assert.Equal(t, kept.ResourceVersion, *preconditions.ResourceVersion)
 }
 
+// TEST_SCENARIO: a delete of the labelled legacy files Secret that meets a conflict is retried at what the next read saw, so the sweep that removes the owner's gateway reports the removal complete instead of leaving the Secret behind.
+func TestGatewayNames_ALegacyDeleteRetriesAConflict(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	legacyName := ownerGatewayName("platform", testOwner)
+	legacy := getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = legacyName, ""
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	conflicted := false
+	r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if !conflicted && action.(k8stesting.DeleteAction).GetName() == legacyName {
+			conflicted = true
+			return true, nil, k8serrors.NewConflict(schema.GroupResource{Resource: "secrets"}, legacyName, errors.New("the object was modified"))
+		}
+		return false, nil, nil
+	})
+
+	found, complete := r.deleteOwnerGateway(ctx, testOwner)
+	assert.True(t, conflicted, "the first delete met a conflict")
+	assert.True(t, complete, "the conflict is retried, not reported as unfinished")
+	assert.True(t, found)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err), "the retry deletes the Secret")
+}
+
 // TEST_SCENARIO: an owner whose files exist only under the legacy name, written by an older controller, resumes its repair state from that Secret's annotation, and the new Secret wins once it exists.
 func TestGatewayNames_TheSeedFallsBackToTheLegacyFiles(t *testing.T) {
 	ctx := context.Background()
@@ -485,4 +512,29 @@ func TestGatewayNames_TheFilesGoWithTheOwnerDeployment(t *testing.T) {
 	refs, err = r.ownerGatewayFilesRefs(ctx, testOwner, runner)
 	require.NoError(t, err)
 	assert.Equal(t, runner, refs, "with no Deployment the given reference stays")
+}
+
+// TEST_SCENARIO: a terminating Deployment keeps the files Secret's reference where it is: the fallback to the runner ServiceAccount would take the Deployment's reference away before the garbage collector has found the Secret, so the files would outlive their owner.
+func TestGatewayNames_ATerminatingDeploymentKeepsTheFilesItOwns(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	name := ownerGatewayName("platform", testOwner)
+	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	dep.UID = "dep-uid"
+	_, err = r.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	owned := getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).OwnerReferences
+	require.Len(t, owned, 1)
+	require.Equal(t, "Deployment", owned[0].Kind)
+
+	deleting := metav1.NewTime(time.Now())
+	dep.DeletionTimestamp = &deleting
+	_, err = r.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	assert.Equal(t, owned, getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).OwnerReferences)
 }

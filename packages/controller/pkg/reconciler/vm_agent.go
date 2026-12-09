@@ -531,7 +531,11 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 		}
 		return
 	}
-	r.deleteOwnerGateway(ctx, owner)
+	if _, complete := r.deleteOwnerGateway(ctx, owner); !complete {
+		// UNIT_BOUNDARY_DESCRIPTION: the runner is the only thing that brings the sweep back to this owner, and the legacy files Secret is deleted here and nowhere else, since an owner that loses its last Agent never has one reconcile again to retire it. So the runner goes only once every owner gateway object is confirmed gone: a delete that failed is retried by the next sweep, which the kept runner guarantees.
+		slog.Info("orphan machine GC: runner kept, the owner gateway it left behind is not gone", "owner", owner)
+		return
+	}
 	left, err := runner.client.List(ctx)
 	if err != nil || len(left) > 0 {
 		slog.Info("orphan machine GC: runner kept, it is not empty", "owner", owner, "machines", len(left), "error", err)

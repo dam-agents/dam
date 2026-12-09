@@ -551,14 +551,27 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	return members, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the files Secret goes with the owner gateway's Deployment, so a controller from before the rename that deletes the Deployment and the legacy Secret cannot leave the files and their copied credentials behind. Until the Deployment exists the Secret keeps the runner ServiceAccount's reference, so it is never ownerless; the Deployment is itself owned by that ServiceAccount, so an uninstall still collects the files through it. No blockOwnerDeletion: the controller may not set it on a Deployment. Only a read that finds no Deployment falls back: any other failure returns before the write, so a Secret the Deployment already owns keeps that reference.
+// UNIT_BOUNDARY_DESCRIPTION: the files Secret goes with the owner gateway's Deployment, so a controller from before the rename that deletes the Deployment and the legacy Secret cannot leave the files and their copied credentials behind. Until the Deployment exists the Secret keeps the runner ServiceAccount's reference, so it is never ownerless; the Deployment is itself owned by that ServiceAccount, so an uninstall still collects the files through it. No blockOwnerDeletion: the controller may not set it on a Deployment. Only a read that finds no Deployment falls back: any other failure returns before the write, so a Secret the Deployment already owns keeps that reference. While the Deployment is terminating the references the Secret already has stay too: the owner it names is being collected, and swapping it for the ServiceAccount would take the Deployment's reference away before the garbage collector finds the Secret.
 func (r *AgentReconciler) ownerGatewayFilesRefs(ctx context.Context, owner string, runnerRefs []metav1.OwnerReference) ([]metav1.OwnerReference, error) {
 	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
-	if k8serrors.IsNotFound(err) || (err == nil && (dep.UID == "" || dep.DeletionTimestamp != nil)) {
+	if k8serrors.IsNotFound(err) {
 		return runnerRefs, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("reading the owner gateway's Deployment to own its files: %w", err)
+	}
+	if dep.DeletionTimestamp != nil {
+		files, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, ownerGatewayFilesName(r.config.ReleaseName, owner), metav1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
+			return runnerRefs, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading the owner gateway's files to keep their owner: %w", err)
+		}
+		return files.OwnerReferences, nil
+	}
+	if dep.UID == "" {
+		return runnerRefs, nil
 	}
 	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: dep.Name, UID: dep.UID, Controller: new(true)}}, nil
 }
@@ -811,29 +824,38 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	return found || legacyFound, complete && legacyComplete
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a legacy object is one this controller no longer creates and only ever deletes, so an operator's object may hold its name: it goes only when it still carries the labels the old builder set, and only at the UID and resource version it was read at, so an object that is not ours, or that was written between the read and the delete, stays. A read that found none, or one that is not ours, leaves nothing to delete; a read or a delete that failed holds the deletes open, so the sweep comes back rather than settle over an object that is still there.
+// UNIT_BOUNDARY_DESCRIPTION: a legacy object is one this controller no longer creates and only ever deletes, so an operator's object may hold its name: it goes only when it still carries the labels the old builder set, and only at the UID and resource version it was read at, so an object that is not ours, or that was written between the read and the delete, stays. A conflict means the object changed under the delete — its metadata as much as its content — so it is read once more and the delete is retried at what that read saw, and only the second conflict, or any other failure, is reported as unfinished. A read that found none, or one that is not ours, leaves nothing to delete; a read or a delete that failed holds the deletes open, so the sweep comes back rather than settle over an object that is still there.
 func legacyDelete[T metav1.Object](ctx context.Context, name string, labels map[string]string, get func(context.Context, string, metav1.GetOptions) (T, error), remove func(context.Context, string, metav1.DeleteOptions) error) (found, complete bool) {
-	legacy, err := get(ctx, name, metav1.GetOptions{})
-	if k8serrors.IsNotFound(err) {
-		return false, true
-	}
-	if err != nil {
-		slog.Warn("removing a legacy object", "name", name, "error", err)
-		return false, false
-	}
-	if !equality.Semantic.DeepDerivative(labels, legacy.GetLabels()) {
-		return false, true
-	}
-	uid, resourceVersion := legacy.GetUID(), legacy.GetResourceVersion()
-	preconditions := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}}
-	if err := remove(ctx, name, preconditions); err != nil {
+	for attempt := range 2 {
+		legacy, err := get(ctx, name, metav1.GetOptions{})
 		if k8serrors.IsNotFound(err) {
 			return false, true
 		}
-		slog.Warn("removing a legacy object", "name", name, "error", err)
-		return false, false
+		if err != nil {
+			slog.Warn("removing a legacy object", "name", name, "error", err)
+			return false, false
+		}
+		if !equality.Semantic.DeepDerivative(labels, legacy.GetLabels()) {
+			return false, true
+		}
+		uid, resourceVersion := legacy.GetUID(), legacy.GetResourceVersion()
+		preconditions := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}}
+		err = remove(ctx, name, preconditions)
+		if err == nil {
+			return true, true
+		}
+		if k8serrors.IsNotFound(err) {
+			return false, true
+		}
+		if !k8serrors.IsConflict(err) {
+			slog.Warn("removing a legacy object", "name", name, "error", err)
+			return false, false
+		}
+		if attempt == 1 {
+			slog.Warn("removing a legacy object: it changed under every delete, leaving it to the next pass", "name", name, "error", err)
+		}
 	}
-	return true, true
+	return false, false
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how a gateway's deletes stop. A delete does not stop an issuance cert-manager already started, and that issuance writes the leaf Secret back after the delete; cert-manager gives an issuance ten seconds, so they stop once two passes at least gatewayDeletesQuiet apart find nothing. A queued issuance reading a stale cache can still write later, which no wait bounds, so a stopped cleanup runs one confirming pass every gatewayDeletesRecheck: an object written back is gone within that interval, at one pass per interval instead of one per reconcile.
