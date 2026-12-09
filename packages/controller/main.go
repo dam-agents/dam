@@ -337,21 +337,38 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	}
 	leafSecretFactory, runnerSecretFactory := secretWatch(reconciler.LeafSecretSelector), secretWatch(reconciler.RunnerSecretSelector)
 	leafSecrets, runnerSecrets := leafSecretFactory.Core().V1().Secrets().Informer(), runnerSecretFactory.Core().V1().Secrets().Informer()
-	// UNIT_BOUNDARY_DESCRIPTION: this watch decides from labels alone, and the Secrets it selects are an operator's own, so it lists and watches their metadata only: no value of a Secret no Agent names ever reaches this process.
-	ownedSecretFactory := metadatainformer.NewFilteredSharedInformerFactory(metaClient, 30*time.Second, cfg.Namespace, func(opts *metav1.ListOptions) {
+	// UNIT_BOUNDARY_DESCRIPTION: these watches decide from labels and types alone, and the Secrets they select are an operator's own, so they list and watch metadata only: no value of a Secret no Agent names ever reaches this process. Metadata still carries annotations, and kubectl apply writes a Secret's whole manifest into one, so those are dropped as the other Secret watches drop them.
+	metaSecretWatch := func(tweak func(*metav1.ListOptions)) (metadatainformer.SharedInformerFactory, cache.SharedIndexInformer, error) {
+		factory := metadatainformer.NewFilteredSharedInformerFactory(metaClient, 30*time.Second, cfg.Namespace, tweak)
+		informer := factory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
+		return factory, informer, informer.SetTransform(func(obj interface{}) (interface{}, error) {
+			if m, err := meta.Accessor(obj); err == nil {
+				m.SetAnnotations(nil)
+				m.SetManagedFields(nil)
+			}
+			return obj, nil
+		})
+	}
+	ownedSecretFactory, ownedSecrets, err := metaSecretWatch(func(opts *metav1.ListOptions) {
 		opts.LabelSelector = reconciler.OwnedSecretSelector
 	})
-	ownedSecrets := ownedSecretFactory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
-	// UNIT_BOUNDARY_DESCRIPTION: metadata still carries annotations, and kubectl apply writes a Secret's whole manifest into one, so they are dropped as the other Secret watches drop them.
-	if err := ownedSecrets.SetTransform(func(obj interface{}) (interface{}, error) {
-		if m, err := meta.Accessor(obj); err == nil {
-			m.SetAnnotations(nil)
-			m.SetManagedFields(nil)
-		}
-		return obj, nil
-	}); err != nil {
-		slog.Error("stripping owned Secret metadata", "error", err)
+	if err != nil {
+		slog.Error("watching owned Secrets", "error", err)
 		return
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a pull Secret may be ownerless — the chart's per-template ones and the install's defaults are — so no owner-label watch finds it, and the type that says it holds a registry credential is what selects it. pullauth reads both that shape and the legacy one, and a field selector names one value, so each shape gets a watch of its own.
+	var pullSecretFactories []metadatainformer.SharedInformerFactory
+	var pullSecrets []cache.SharedIndexInformer
+	for _, secretType := range []corev1.SecretType{corev1.SecretTypeDockerConfigJson, corev1.SecretTypeDockercfg} {
+		factory, informer, err := metaSecretWatch(func(opts *metav1.ListOptions) {
+			opts.FieldSelector = "type=" + string(secretType)
+		})
+		if err != nil {
+			slog.Error("watching pull Secrets", "error", err)
+			return
+		}
+		pullSecretFactories = append(pullSecretFactories, factory)
+		pullSecrets = append(pullSecrets, informer)
 	}
 	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
 
@@ -715,30 +732,51 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			}
 		}
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: a Secret that loses its owner label leaves this watch's selector and arrives as a delete, so a revoked secretRef reaches the running agent that named it; one that gains it arrives as an add, and one moved to another owner reaches the agents of both. Its first list is waited for with the other caches, so no reconcile runs before it has listed: every change after that arrives as an event, and an Add in the first list is no change.
-	if _, err := ownedSecrets.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
-		AddFunc: func(obj interface{}, isInInitialList bool) {
-			if !isInInitialList {
-				requeueOwnedSecretHolders(obj)
+	requeuePullSecretHolders := func(obj interface{}) {
+		if m, err := meta.Accessor(obj); err == nil {
+			for _, name := range agentReconciler.PullSecretHolders(m.GetName()) {
+				agentQueue.add(true, name)
 			}
-		},
-		UpdateFunc: func(oldObj, newObj interface{}) {
-			if resourceVersionChanged(oldObj, newObj) {
-				requeueOwnedSecretHolders(newObj)
-				requeueOwnedSecretHolders(oldObj)
-			}
-		},
-		DeleteFunc: func(obj interface{}) {
-			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
-				obj = tombstone.Obj
-			}
-			requeueOwnedSecretHolders(obj)
-		},
-	}); err != nil {
-		slog.Error("watching owned Secrets", "error", err)
+		}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a Secret that leaves a watch's selector — it lost its owner label, or its ref was revoked — arrives as a delete, so the running agents that named it still hear about it; one that enters arrives as an add, and one edited reaches the agents of both the old and the new object. Each list is waited for with the other caches, so no reconcile runs before it has listed: every change after that arrives as an event, and an Add in the first list is no change.
+	addSecretHandler := func(informer cache.SharedIndexInformer, requeue func(interface{}), what string) error {
+		_, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+			AddFunc: func(obj interface{}, isInInitialList bool) {
+				if !isInInitialList {
+					requeue(obj)
+				}
+			},
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if resourceVersionChanged(oldObj, newObj) {
+					requeue(newObj)
+					requeue(oldObj)
+				}
+			},
+			DeleteFunc: func(obj interface{}) {
+				if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+					obj = tombstone.Obj
+				}
+				requeue(obj)
+			},
+		})
+		if err != nil {
+			slog.Error("watching "+what, "error", err)
+		}
+		return err
+	}
+	if err := addSecretHandler(ownedSecrets, requeueOwnedSecretHolders, "owned Secrets"); err != nil {
 		return
 	}
+	for _, informer := range pullSecrets {
+		if err := addSecretHandler(informer, requeuePullSecretHolders, "pull Secrets"); err != nil {
+			return
+		}
+	}
 	ownedSecretFactory.Start(ctx.Done())
+	for _, factory := range pullSecretFactories {
+		factory.Start(ctx.Done())
+	}
 
 	if dynFactory != nil {
 		dynFactory.Start(ctx.Done())
@@ -755,6 +793,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	go statefulSetInformer.RunWithContext(ctx)
 	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, ownedSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
 		configMaps.Informer().HasSynced, agentServices.Informer().HasSynced, agentAccounts.Informer().HasSynced, networkPolicies.Informer().HasSynced, runnerServices.Informer().HasSynced}
+	for _, informer := range pullSecrets {
+		synced = append(synced, informer.HasSynced)
+	}
 	if postgres == nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what
@@ -1362,7 +1403,7 @@ func spreadNames(names []string, queue interface{ AddAfter(string, time.Duration
 	return len(names)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep or already running, reconciling every agent every pass was nearly all of the controller's requests. A settled agent — asleep with nothing left to converge, or running with every check that used to need this pass on a timer of its own: a hand-off or a held roll asks one of the owner's running agents to look again, the pressure watch requeues one itself, a budget change reaches one whose machine should run at once, and an owner's gateway is watched — only repairs what changed without an event, so it is visited one pass in six.
+// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep or already running, reconciling every agent every pass was nearly all of the controller's requests. A settled agent — asleep with nothing left to converge, or running with every check that used to need this pass on a timer of its own: a hand-off or a held roll asks the owner's running agents to look again, the pressure watch requeues one itself, a budget change reaches one whose machine should run at once, and an owner's gateway is watched — only repairs what changed without an event, so it is visited one pass in six.
 const sleeperDriftPasses = 6
 
 // UNIT_BOUNDARY_DESCRIPTION: what a budget change hands names to: the background lane at once, or a delayed add.

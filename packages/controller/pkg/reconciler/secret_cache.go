@@ -2,9 +2,11 @@ package reconciler
 
 import (
 	"context"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/tools/cache"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -39,6 +41,29 @@ func (r *AgentReconciler) SecretHolders(secret metav1.Object) []string {
 			}
 		}
 		names = append(names, name)
+	}
+	return names
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the running agents a change to a pull Secret reaches. A pull Secret may carry no owner label — the chart's per-template ones and the install's defaults do not — and pullSecretUsableBy honours an ownerless Secret for any agent, so the Secret's own labels cannot say whose machine reads it: it is every running agent whose imagePullSecretRef names it, of any owner, so a relabel to another owner still reaches the agents of the owner it left. A name the install lists as a default is read by every running machine, so there every running agent is asked. KNOWN CEILING: every pull Secret event scans the whole agent cache. Pull Secrets change rarely, so that is fine; an index on spec.imagePullSecretRef replaces the scan if one ever changes often.
+func (r *AgentReconciler) PullSecretHolders(name string) []string {
+	if r.agentCache == nil {
+		return nil
+	}
+	installDefault := slices.Contains(r.config.AgentBase.ImagePullSecrets, name)
+	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.Everything())
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, obj := range items {
+		agent, err := FromCacheObject[apiv1.Agent](obj)
+		if err != nil || !r.MachineWanted(agent.Name) {
+			continue
+		}
+		if installDefault || agent.Spec.ImagePullSecretRef == name {
+			names = append(names, agent.Name)
+		}
 	}
 	return names
 }

@@ -173,3 +173,28 @@ func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
 	assert.True(t, selector.Matches(labels.Set(ca.Labels)), "the owned-Secret watch selects the owner gateway's leaf Secret")
 	assert.ElementsMatch(t, []string{"my-agent", "other-agent", "pull-agent"}, r.SecretHolders(ca))
 }
+
+// TEST_SCENARIO: a pull Secret may carry no owner label — the chart's per-template ones and the install's defaults do not — and an ownerless Secret is honoured for any agent, so a change to one cannot be found through its owner: it reaches every running agent whose imagePullSecretRef names it, of any owner, and a name the install lists as a default reaches every running agent. A sleeping agent reads its pull Secret when it wakes, and a running one naming another Secret is left alone.
+func TestAPullSecretChangeReachesEveryRunningAgentThatReadsIt(t *testing.T) {
+	agent := vmAgentCR()
+	agent.Spec.ImagePullSecretRef = "shared-pull"
+	r, _, _ := setupVMReconciler(t, agent)
+	otherOwners := agent.DeepCopy()
+	otherOwners.Name = "other-agent"
+	otherOwners.Labels[envoyOwnerLabel] = "someone-else"
+	otherOwners.Spec.ImagePullSecretRef = "own-pull"
+	asleep := agent.DeepCopy()
+	asleep.Name = "asleep-agent"
+	createAgents(t, r, otherOwners, asleep)
+	startAgentCache(t, r)
+	r.vmRunning.Store("my-agent", true)
+	r.vmRunning.Store("other-agent", true)
+	r.vmRunning.Store("asleep-agent", false)
+
+	assert.Equal(t, []string{"my-agent"}, r.PullSecretHolders("shared-pull"))
+	assert.Equal(t, []string{"other-agent"}, r.PullSecretHolders("own-pull"), "an ownerless pull Secret is honoured for every owner, so another owner's agent naming it is reached too")
+
+	r.config.AgentBase.ImagePullSecrets = []string{"install-pull"}
+	assert.ElementsMatch(t, []string{"my-agent", "other-agent"}, r.PullSecretHolders("install-pull"))
+	assert.Equal(t, []string{"my-agent"}, r.PullSecretHolders("shared-pull"), "a default the Secret is not leaves the answer as it was")
+}
