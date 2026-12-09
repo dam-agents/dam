@@ -39,8 +39,14 @@ Never ask which dependencies to update: handle all.
 
 ## Rules
 
+- **Every flagged version goes.** After the run, no scanner (Dependabot, Mend SCA, Trivy, `pnpm audit`, `cargo audit`, govulncheck, `mise audit`, OSV) flags any version, direct or transitive.
+  Use whatever it takes: drop or replace the dependency, bump it, take the major with its migration, or override the transitive.
+  "Not reachable", "dev only" or "not our code path" is no exemption: the security team reads the scanners' dashboards.
+  Never suppress, ignore or allowlist a finding.
+  Only a version with no fixed release anywhere stays, listed in the PR body with its advisory and why no fix exists.
 - **Direct dependencies only.** Transitives move when their lockfile refreshes.
-  Never override or resolve a transitive to bump it, except for a known vulnerability: bump the direct dependency pulling it in, and add an override only when no release of it fixes it: in `pnpm-workspace.yaml` for npm, in the tool's `overrides.txt` (`packages/agents/<agent>/`, passed by `uvx_args`) for a `pipx:` agent tool.
+  Never override or resolve a transitive to bump it, except for a known vulnerability: bump the direct dependency pulling it in, and add an override when no release of it fixes it: in `pnpm-workspace.yaml` for npm, in the tool's `overrides.txt` (`packages/agents/<agent>/`, passed by `uvx_args`) for a `pipx:` agent tool.
+  In the other ecosystems the override is a `require` of the fixed module in `go.mod`, `cargo update -p <crate> --precise <ver>` in `Cargo.lock`, an entry in the pom's `dependencyManagement`, `[tool.uv] override-dependencies` in `pyproject.toml`, or the fixed pin in `requirements.in`.
   Remove an override once the direct deps resolve at or above its target without it.
 - **7-day release age.** Every ecosystem refuses releases younger than 7 days: pnpm `minimumReleaseAge` (`pnpm-workspace.yaml`), pinact `min_age` (`.pinact.yaml`), the agent images' `minimum_release_age` (`packages/agents/base/rootfs/etc/mise/conf.d/settings.toml`), `--minimum-release-age 7d` on `mise lock` / `mise upgrade`, and `--exclude-newer "7 days"` on every `uv lock` and `uv pip compile`.
   `mise lock` applies its floor to `latest` and ranges only, and Maven has none: check the release date of an exact mise pin or a Maven version by hand.
@@ -135,6 +141,8 @@ gh api --paginate 'repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=10
   -q '.[] | {number, severity: .security_advisory.severity, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, fixed: .security_vulnerability.first_patched_version.identifier, summary: .security_advisory.summary}'
 ```
 
+Record the count of findings per scanner: the PR body shows it before and after the run.
+
 No findings and no alerts → skip to step 4 (sec-only: stop).
 
 ### 2. Group them by fix
@@ -162,7 +170,8 @@ Otherwise apply the ecosystem's Bump column at the lowest fixing release.
 A fix that is a minor or major bump gets the changelog review of step 6.
 Before bumping Keycloak, scan the candidate (`mise x --no-deps -- trivy image quay.io/keycloak/keycloak:<tag>`) to confirm it fixes the findings.
 
-A finding only an upstream release can fix, with the tool already at latest, is blocked upstream: report it, don't suppress it.
+No finding stays because a fix is hard: a major, a migration, a replacement or an override is the fix then.
+A finding with no fixed release anywhere (the dependency, its forks and its replacements all carry it) is blocked upstream: report it, don't suppress it.
 While any stays blocked, the scan issue keeps its `blocked-upstream` label.
 
 #### Trivy findings in images
@@ -271,10 +280,11 @@ A removal that changes behavior or needs more than a small helper goes to the us
   For the agent images: `mise run //packages/agents:oci -- <agent>`; a harness's tools (bob, codex, pi-agent, …) build with `default`.
 - After a major bump of anything the cluster runs (Kubernetes, the mesh, cert-manager, Keycloak, Postgres, MongoDB, Envoy, the controller's client libraries), run the e2e suite.
   Use the `cluster-ops` skill, and the `ccweb` skill in a Claude Code on the web sandbox.
-- For every vulnerability fix, rerun the finding's "Find vulnerable" command and confirm it is gone.
+- Rerun every "Find vulnerable" command of step 1, and rebuild and rescan each image with a finding: every finding not blocked upstream is gone.
 - Run the `doc-drift` skill over the diff.
 
-A bump that can't land is reverted and goes on the blocked list with its reason: its migration is too large for this run (file an issue with the `file-issue` skill after approval), a peer dependency is not ready, the fix is blocked upstream, the release is too young and fixes no known vulnerability, or it regresses a check that has no fix yet.
+A vulnerability fix is never reverted: a large migration, a peer dependency or a failing check is work for this run.
+Any other bump that can't land is reverted and goes on the blocked list with its reason: its migration is too large for this run (file an issue with the `file-issue` skill after approval), a peer dependency is not ready, the fix is blocked upstream, the release is too young and fixes no known vulnerability, or it regresses a check that has no fix yet.
 
 ### 9. Present, then commit
 
@@ -283,7 +293,7 @@ Show the user:
 | Ecosystem | Dependency | From | To (or dropped) | Kind | Fixes | Breaking changes that hit us | Migration done | Features adopted |
 | --------- | ---------- | ---- | --------------- | ---- | ----- | ---------------------------- | -------------- | ---------------- |
 
-plus the blocked list with reasons.
+plus the blocked list with reasons, the findings per scanner before and after, and each finding blocked upstream with its advisory.
 Wait for approval, then commit on a `chore/up-<YYYY-MM-DD>` branch (`chore/up-sec-<YYYY-MM-DD>` in sec-only mode) with `git commit -s`, using Conventional Commits:
 
 - one `fix(deps): …` commit per ecosystem for its vulnerability fixes, naming the advisories it fixes;
@@ -292,4 +302,4 @@ Wait for approval, then commit on a `chore/up-<YYYY-MM-DD>` branch (`chore/up-se
 - one commit per adopted feature;
 - one `refactor(deps): drop <dependency>` commit per removed dependency.
 
-Open one PR with the `pr-open` skill, its body the table and the blocked list, referencing the scan issues with `Refs #N`, not `Closes`: CI closes them once a scan of `main` is clean.
+Open one PR with the `pr-open` skill, its body the table, the blocked list and the before and after counts, referencing the scan issues with `Refs #N`, not `Closes`: CI closes them once a scan of `main` is clean.
