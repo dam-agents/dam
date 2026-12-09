@@ -129,6 +129,21 @@ describe("turn presenter — status arc", () => {
     expect(last.status).toBe("");
   });
 
+  it("shows a wake as the waking status, then clears it at end", async () => {
+    const gw = spyGateway();
+    const p = createTurnPresenter(gw, baseOpts);
+
+    p.setThinking();
+    p.setWaking();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(gw.setStatus.mock.calls.at(-1)![0].status).toBe(
+      "is waking the agent…",
+    );
+
+    await p.clearStatus();
+    expect(gw.setStatus.mock.calls.at(-1)![0].status).toBe("");
+  });
+
   it("does not treat assistant text as status activity", async () => {
     const gw = spyGateway();
     const p = createTurnPresenter(gw, baseOpts);
