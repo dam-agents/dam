@@ -909,7 +909,7 @@ func TestOwnerGateway_OldPodServesItsStreamsBeforeItStops(t *testing.T) {
 	assert.GreaterOrEqual(t, envoy.Lifecycle.PreStop.Sleep.Seconds, int64(20))
 }
 
-// TEST_SCENARIO: once its owner gateway serves an agent, the agent's own gateway objects are removed and its policies admit only the owner gateway. Its gateway Service, with the same ClusterIP, and its ext-authz Service stay, so the machine keeps its allowlist and the api-server keeps knowing the agent. Turning the flag off renders the own gateway again, and the agent moves back only once that pod is ready, after which its owner gateway no longer lists it.
+// TEST_SCENARIO: once its owner gateway serves an agent, the agent's own gateway objects are removed and its policies admit only the owner gateway. Its gateway Service, with the same ClusterIP, and its ext-authz Service stay, so the machine keeps its allowlist and a gateway that has not restarted keeps its address. Turning the flag off renders the own gateway again, and the agent moves back only once that pod is ready, after which its owner gateway no longer lists it.
 func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, agent := servedVMReconciler(t)
@@ -950,11 +950,11 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	assert.Equal(t, ownerGatewayComponent, svc.Spec.Selector["app.kubernetes.io/component"], "the agent stays on its owner gateway until its own gateway is ready")
 	_, err = r.client.AppsV1().StatefulSets(ns).Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err, "the own gateway is rendered again")
-	for _, name := range []string{"my-agent-harness-allow", "my-agent-extauthz-allow"} {
-		policy, err := r.dynamic.Resource(authzPolicyGVR).Namespace("default").Get(ctx, name, metav1.GetOptions{})
-		require.NoError(t, err)
-		assert.Len(t, policy.Object["spec"].(map[string]interface{})["rules"], 2, "%s admits the agent and, while its Service still selects it, the owner gateway", name)
-	}
+	policy, err = r.dynamic.Resource(authzPolicyGVR).Namespace("default").Get(ctx, "my-agent-harness-allow", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Len(t, policy.Object["spec"].(map[string]interface{})["rules"], 2, "the agent and, while its Service still selects it, the owner gateway")
+	_, err = r.dynamic.Resource(authzPolicyGVR).Namespace("default").Get(ctx, "my-agent-extauthz-allow", metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err), "no gateway gets an ext-authz policy: the checks dial the release's own Service")
 
 	markGatewayPodReady(t, r, "my-agent")
 	require.NoError(t, r.Reconcile(ctx, agent))

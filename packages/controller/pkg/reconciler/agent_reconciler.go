@@ -403,26 +403,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		func() error {
 			policy := BuildHarnessAuthorizationPolicy(name, r.config, agent.Namespace, ownerRef)
 			if ownerGatewayOn || onOwnerGateway {
-				admitOwnerGateway(policy, name, r.config.PrincipalFor(ownerGatewayName(r.config.ReleaseName, owner)), true)
+				admitOwnerGateway(policy, name, r.config.PrincipalFor(ownerGatewayName(r.config.ReleaseName, owner)))
 			}
 			if moved {
 				dropOwnPrincipal(policy)
 			}
 			if err := r.applyUnstructured(ctx, authzPolicyGVR, policy); err != nil {
 				return fmt.Errorf("applying harness authz policy: %v", err)
-			}
-			return nil
-		},
-		func() error {
-			policy := BuildExtAuthzAuthorizationPolicy(name, r.config, agent.Namespace, ownerRef)
-			if ownerGatewayOn || onOwnerGateway {
-				admitOwnerGateway(policy, name, r.config.PrincipalFor(ownerGatewayName(r.config.ReleaseName, owner)), false)
-			}
-			if moved {
-				dropOwnPrincipal(policy)
-			}
-			if err := r.applyUnstructured(ctx, authzPolicyGVR, policy); err != nil {
-				return fmt.Errorf("applying ext-authz authz policy: %v", err)
 			}
 			return nil
 		},

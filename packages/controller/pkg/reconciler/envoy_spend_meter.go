@@ -52,7 +52,7 @@ func spendRecordAccessLog(p bootstrapParams) ev {
 				"transport_api_version": "V3",
 				"buffer_size_bytes":     0,
 				"grpc_service": ev{
-					"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+					"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 				},
 			},
 			"additional_response_headers_to_log": []any{

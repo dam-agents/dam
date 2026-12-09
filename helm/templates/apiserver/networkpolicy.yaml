@@ -22,8 +22,8 @@
       synthesised by Istio lives here. The cryptographic per-agent
       check is the per-agent AuthorizationPolicy on the harness path,
       not netpol.
-    - ext-authz (4002) from the agent namespace only — per-agent
-      Services route from gateway pods here. Nothing checks which
+    - ext-authz (4002) from the agent namespace only — the ext-authz
+      Service routes from gateway pods here. Nothing checks which
       agent a caller is: the gateway is trusted to name its own.
     - HBONE (15008) listed alongside each app port so the kernel-level
       netpol sees the right thing for ambient-routed traffic (Istio

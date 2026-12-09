@@ -14,10 +14,12 @@ import (
 )
 
 // TEST_OVERVIEW: The release-namespace sweep. An Agent's ext-authz Service and
-// TEST_OVERVIEW: its two AuthorizationPolicies cannot be owned across namespaces, so a delete
+// TEST_OVERVIEW: its AuthorizationPolicies cannot be owned across namespaces, so a delete
 // TEST_OVERVIEW: that gave up, or an anchor removed out of band, leaves them behind. The sweep
 // TEST_OVERVIEW: removes them only when the Agent's row is gone, only after the same grace a
 // TEST_OVERVIEW: machine and an anchor get, and never for an Agent that is still there.
+// TEST_OVERVIEW: The ext-authz policy belongs to no live Agent any more, so a pass removes one
+// TEST_OVERVIEW: it finds at once, whether its Agent lives or not.
 
 // TEST_SCENARIO: A clean pass over a fleet of healthy Agents lists the fleet once and reads no Agent
 // TEST_SCENARIO: live; the one object whose Agent is gone is the only thing re-read, and only to
@@ -154,4 +156,26 @@ func TestReleaseNsSweepMeasuresTheGraceFromTheLiveRead(t *testing.T) {
 	require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 	_, err = client.CoreV1().Services(r.config.ReleaseNamespace).Get(ctx, r.config.ExtAuthzServiceName("gone-agent"), metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err), "an orphan outlived its grace")
+}
+
+// TEST_SCENARIO: gateways check against the release's own ext-authz Service now, so an install that still holds a per-agent ext-authz policy loses it on the first pass, though its Agent lives on. The harness policy beside it stays: the waypoint still enforces that one.
+func TestReleaseNsSweepRemovesARetiredExtAuthzPolicy(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	r, _ := setupReconciler(t, nil)
+	r.WithAgentBackend(newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace}))
+	createAgents(t, r, agents...)
+	labels := map[string]string{LabelAgent: agents[0].Name}
+	retired := authzPolicy(agents[0].Name+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, labels, nil)
+	kept := authzPolicy(agents[0].Name+"-harness-allow", r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, labels, nil)
+	for _, p := range []*unstructured.Unstructured{retired, kept} {
+		_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Create(ctx, p, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+	_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, retired.GetName(), metav1.GetOptions{})
+	assert.True(t, apierrors.IsNotFound(err), "a retired ext-authz policy outlived the pass")
+	_, err = r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Get(ctx, kept.GetName(), metav1.GetOptions{})
+	require.NoError(t, err, "the live Agent's harness policy went")
 }

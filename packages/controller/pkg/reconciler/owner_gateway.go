@@ -834,7 +834,7 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 	return ok, err
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
+// UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is what a gateway that has not restarted still dials. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
 // UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the seven deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 	if gatewayDeletesSettled(&r.ownGatewayGone, name, r.clockNow()) {

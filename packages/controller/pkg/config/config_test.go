@@ -25,6 +25,7 @@ func TestLoadFromEnv_AllSet(t *testing.T) {
 	assert.Equal(t, "custom-lease", cfg.LeaseName)
 	assert.Equal(t, "controller-0", cfg.PodName)
 	assert.Equal(t, "my-release-extauthz-abc.custom-ns.svc.cluster.local", cfg.ExtAuthzHostFor("abc"))
+	assert.Equal(t, "my-release-extauthz.custom-ns.svc.cluster.local", cfg.ExtAuthzHost())
 }
 
 func TestLoadFromEnv_Defaults(t *testing.T) {
@@ -38,6 +39,7 @@ func TestLoadFromEnv_Defaults(t *testing.T) {
 	assert.Equal(t, "default", cfg.ReleaseNamespace)
 	assert.Equal(t, "platform-controller", cfg.LeaseName)
 	assert.Equal(t, "platform-extauthz-inst-1.default.svc.cluster.local", cfg.ExtAuthzHostFor("inst-1"))
+	assert.Equal(t, "platform-extauthz.default.svc.cluster.local", cfg.ExtAuthzHost())
 	assert.False(t, cfg.OTelEnabled())
 	assert.Equal(t, 2048, cfg.VM.Runner.MachineMemoryMiB)
 }
