@@ -3255,6 +3255,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       if (method === "session/load" && paramsSid) {
         const replayBefore = platformString(frame, "replayBefore");
         const loadToken = platformString(frame, "loadToken") ?? undefined;
+        if (platformOf(frame)?.ownEchoes === true)
+          transcript.wantOwnEchoes(channel);
         if (replayBefore !== null) {
           bootstrap.requestPage(channel, frame.id, paramsSid, replayBefore, {
             loadToken,

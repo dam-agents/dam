@@ -33,6 +33,8 @@ export type AcpUpdate =
 export interface FrameMeta {
   replayFor?: string;
   at?: string;
+  address?: { epoch: string; position: number };
+  ownEcho?: boolean;
   telemetryPromptId?: string;
   model?: string;
   turnId?: string;

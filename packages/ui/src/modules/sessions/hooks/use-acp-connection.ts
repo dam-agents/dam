@@ -1,5 +1,6 @@
 import type { ClientConnection } from "@agentclientprotocol/sdk";
 import {
+  platformCatchUpMetaSchema,
   platformClippedReplayMetaSchema,
   type PlatformContinuedFrom,
   platformContinuedFromSchema,
@@ -28,12 +29,9 @@ import { unstoredSessionPrompts } from "../../acp/errors.js";
 import {
   appendInterruptedNotice,
   appendUndelivered,
-  applyUpdate,
-  dropSuperseded,
   failQueuedOnDisconnect,
   heldStillUndelivered,
   mergeLocalFailures,
-  settleReplay,
 } from "../../acp/session-projection.js";
 import type { AcpUpdate, FrameMeta, UpdateHandler } from "../../acp/types.js";
 import { RECONNECT_DELAYS } from "../../acp/utils.js";
@@ -44,11 +42,13 @@ import { handOverUndelivered } from "../api/acp-session-ops.js";
 import { seedStartedSession } from "../api/queries.js";
 import { settledNextSessionPair } from "../api/session-pair.js";
 import { draftKey } from "../lib/draft-key.js";
+import { projectLines } from "../lib/project-lines.js";
 import {
   type PromptDelivery,
   withDeliveryTracking,
 } from "../lib/prompt-delivery.js";
 import { lastOutputAtOf } from "../lib/quiet-turn.js";
+import { sessionCache } from "../lib/session-cache.js";
 import { pairMeta } from "../lib/session-pair-options.js";
 import { lastReportedCommands } from "../lib/skill-commands.js";
 import {
@@ -398,6 +398,7 @@ export function useAcpConnection(
     const existing = connectionRef.current;
     if (existing && existing.ws.readyState === WebSocket.OPEN) return existing;
     if (!selectedAgent) throw new Error("No agent selected");
+    const agentId = selectedAgent;
     const generation = generationRef.current;
     const handler = makeUpdateHandler();
     const { connection, ws, forksSessions } = await openInitializedConnection(
@@ -413,6 +414,15 @@ export function useAcpConnection(
           collector.updates.push({ update, frame });
           return;
         }
+        if (
+          updateSessionId &&
+          useStore.getState().sessionId === updateSessionId
+        )
+          sessionCache.append(agentId, updateSessionId, {
+            update,
+            frame: frame ?? {},
+          });
+        if (frame?.ownEcho) return;
         handler(update, updateSessionId, frame);
       }),
     );
@@ -434,6 +444,13 @@ export function useAcpConnection(
       const generation = generationRef.current;
       const live = await openConnection();
       const loadToken = crypto.randomUUID();
+      const cacheEpoch = selectedAgent
+        ? sessionCache.epoch(selectedAgent, sid)
+        : 0;
+      const base =
+        replayBefore === undefined && selectedAgent
+          ? sessionCache.whole(selectedAgent, sid)
+          : null;
       const collector = {
         sid,
         token: loadToken,
@@ -450,7 +467,12 @@ export function useAcpConnection(
             platform:
               replayBefore !== undefined
                 ? { replayBefore, loadToken }
-                : { tail: true, loadToken },
+                : {
+                    tail: true,
+                    loadToken,
+                    ownEchoes: true,
+                    ...(base && { since: base.address }),
+                  },
           },
         });
       } finally {
@@ -469,6 +491,9 @@ export function useAcpConnection(
               continuedFrom?: unknown;
               senders?: unknown;
               verdicts?: unknown;
+              address?: unknown;
+              epochChanged?: unknown;
+              gap?: unknown;
             };
           };
         } | null
@@ -524,16 +549,27 @@ export function useAcpConnection(
               ...collector.updates,
             ]
           : collector.updates;
-      const settled = dropSuperseded(
-        settleReplay(
-          updates.reduce<Message[]>(
-            (acc, { update, frame }) => applyUpdate(acc, update, frame),
-            [],
-          ),
-          { turnInFlight: turn.success && turn.data.inFlight },
-        ),
-        superseded.success ? superseded.data : [],
-      );
+      const catchUp = platformCatchUpMetaSchema.safeParse({
+        address: platformMeta?.address,
+        epochChanged: platformMeta?.epochChanged,
+        gap: platformMeta?.gap,
+      });
+      const caughtUp =
+        base !== null &&
+        catchUp.success &&
+        catchUp.data.epochChanged !== true &&
+        catchUp.data.gap !== true;
+      const lines = caughtUp ? [...base.lines, ...updates] : updates;
+      if (selectedAgent && generation === generationRef.current) {
+        if (replayBefore === undefined)
+          sessionCache.replace(selectedAgent, sid, lines, cacheEpoch);
+        else
+          sessionCache.prependPage(selectedAgent, sid, replayBefore, updates);
+      }
+      const settled = projectLines(lines, {
+        turnInFlight: turn.success && turn.data.inFlight,
+        superseded: superseded.success ? superseded.data : [],
+      });
       const localKey = selectedAgent ? draftKey(selectedAgent, sid) : null;
       const recorded = localKey === null ? [] : readUndelivered(localKey);
       const held = heldStillUndelivered(

@@ -189,6 +189,7 @@ export type PlatformCatchUpMeta = z.infer<typeof platformCatchUpMetaSchema>;
 export const platformFrameMetaSchema = z.object({
   at: z.string().datetime({ offset: true }).optional(),
   address: platformLineAddressSchema.optional(),
+  ownEcho: z.boolean().optional(),
   replayFor: z.string().min(1).optional(),
   telemetryPromptId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),

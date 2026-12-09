@@ -191,4 +191,53 @@ describe("catch-up by address", () => {
     const answered = platformOf(back.reply(4)).address as Address;
     expect(answered.position).toBeGreaterThan(held.position);
   });
+
+  // TEST_SCENARIO: a chat that asked for its own echoes gets the echo of the prompt it sent, marked ownEcho and addressed, so it keeps the line its log holds without drawing the prompt twice; one that did not ask gets none.
+  it("sends a chat that asks the echo of its own prompt", async () => {
+    const world = createWorld({ replayLogs: files });
+    openWith(world, []);
+    await files.flush(SID);
+    const asking = viewer(world);
+    asking.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "session/load",
+      params: {
+        sessionId: SID,
+        cwd: ".",
+        _meta: { platform: { tail: true, loadToken: "a", ownEchoes: true } },
+      },
+    });
+    const silent = viewer(world);
+    silent.send(loadSince(3, "b"));
+
+    for (const [client, id] of [
+      [asking, 4],
+      [silent, 5],
+    ] as const)
+      client.send({
+        jsonrpc: "2.0",
+        id,
+        method: "session/prompt",
+        params: {
+          sessionId: SID,
+          prompt: [{ type: "text", text: `from ${String(id)}` }],
+          _meta: { platform: { promptId: `p-${String(id)}`, surface: "ui" } },
+        },
+      });
+
+    const echoes = (client: Client) =>
+      client
+        .saw("session/update")
+        .filter((frame) => JSON.stringify(frame).includes("user_message_chunk"))
+        .map((frame) => JSON.stringify(frame));
+    const own = echoes(asking).filter((f) => f.includes('"from 4"'));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toContain('"ownEcho":true');
+    expect(own[0]).toContain('"address"');
+    expect(echoes(silent).filter((f) => f.includes('"from 5"'))).toEqual([]);
+    expect(echoes(silent).filter((f) => f.includes('"from 4"'))).toHaveLength(
+      1,
+    );
+  });
 });

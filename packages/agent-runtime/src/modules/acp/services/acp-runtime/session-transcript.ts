@@ -96,6 +96,7 @@ export interface SessionTranscript {
     opts?: { replayFor?: string },
   ): void;
   lastAddress(sessionId: string): LineAddress | null;
+  wantOwnEchoes(channel: ClientChannel): void;
   continuesBefore(sessionId: string, before: string): void;
   historyStart(sessionId: string): string | null;
   historyBefore(sessionId: string, cursor: string): string | null;
@@ -248,7 +249,10 @@ function withPlatformMeta(
  * eviction drops the log's start and with it the continuity. When a replay carries a
  * replayFor token, every replayed frame is stamped with it, letting the
  * requesting client tell its replay apart from live fan-out on the same
- * connection. Every live entry is stamped with the wall-clock time it was
+ * connection. The echo of a prompt skips the connection that sent it, which
+ * shows its own copy, unless that connection asked for its own echoes: then
+ * it gets the echo marked ownEcho, to keep the line without drawing it
+ * twice. Every live entry is stamped with the wall-clock time it was
  * appended; a replayed entry keeps whatever time its source supplied and is
  * never given one here. With a files store, every logged line, its inline bytes
  * included, also goes to the session's replay log, which starts over
@@ -564,12 +568,14 @@ export function createSessionTranscript(
     map.set(sessionId, seq);
   }
 
+  const ownEchoChannels = new WeakSet<ClientChannel>();
+
   function fanOut(
     sessionId: string,
     line: string,
     shouldSend: (channel: ClientChannel) => boolean,
     replayed = false,
-  ): void {
+  ): string {
     const entry = appendToLog(sessionId, line, replayed);
     const seq = entry.seq;
     const log = sessionLogs.get(sessionId);
@@ -583,6 +589,7 @@ export function createSessionTranscript(
       if (shouldSend(channel)) channel.send(out);
       setCursor(channel, sessionId, seq);
     }
+    return out;
   }
 
   return {
@@ -600,11 +607,21 @@ export function createSessionTranscript(
 
     appendEcho(sessionId, line, originator) {
       if (!loggable(sessionId)) return;
-      fanOut(
+      const out = fanOut(
         sessionId,
         withPlatformMeta(line, { at: new Date().toISOString() }),
         (channel) => channel !== originator,
       );
+      if (
+        originator !== null &&
+        ownEchoChannels.has(originator) &&
+        originator.isOpen()
+      )
+        originator.send(withPlatformMeta(out, { ownEcho: true }));
+    },
+
+    wantOwnEchoes(channel) {
+      ownEchoChannels.add(channel);
     },
 
     appendReplay(sessionId, line) {

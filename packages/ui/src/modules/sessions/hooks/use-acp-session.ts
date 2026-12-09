@@ -25,7 +25,6 @@ import {
   type SessionListing,
   unstoredSessionPrompts,
 } from "../../acp/errors.js";
-import { framesToMessages } from "../../acp/frames-to-messages.js";
 import {
   appendUndelivered,
   finalizeAllStreaming,
@@ -33,23 +32,16 @@ import {
   hasWorkingReply,
 } from "../../acp/session-projection.js";
 import {
-  untilAgentOperable,
   useAgentRunState,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
-import { askAgainWhenReady } from "../../agents/lib/agent-start.js";
 import { findAgentSession } from "../api/acp-session-ops.js";
 import { acpSessionsKeys } from "../api/keys.js";
-import {
-  fetchSessionHistory,
-  listedSessionRunning,
-  SESSION_HISTORY_TAIL,
-  setSessionRunning,
-} from "../api/queries.js";
+import { listedSessionRunning, setSessionRunning } from "../api/queries.js";
 import { agentHoldFailure } from "../lib/agent-hold.js";
 import { draftKey } from "../lib/draft-key.js";
+import { projectLines } from "../lib/project-lines.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
-import { swapInFresh } from "../lib/reconcile-ids.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
 import { sessionCache } from "../lib/session-cache.js";
 import { readUndelivered } from "../lib/undelivered-store.js";
@@ -117,8 +109,6 @@ function retryCannotHelp(e: unknown): boolean {
     classifyResumeError(e) === "connection"
   );
 }
-
-const CACHE_WRITE_QUIET_MS = 1_000;
 
 export function useAcpSession(
   selectedAgent: string | null,
@@ -211,28 +201,6 @@ export function useAcpSession(
     setMessages((p) => finalizeAllStreaming(p));
   }, [sessionId, messages, runtimeIdle, setMessages]);
 
-  const cacheWrite = useRef<{ flush: () => void } | null>(null);
-  useEffect(() => {
-    cacheWrite.current = null;
-    if (!selectedAgent || !sessionId || loadingSession) return;
-    if (sessionMode === SessionMode.Terminal) return;
-    const epoch = sessionCache.epoch(selectedAgent, sessionId);
-    const flush = () => {
-      sessionCache.write(selectedAgent, sessionId, messages, epoch);
-      if (cacheWrite.current?.flush === flush) cacheWrite.current = null;
-    };
-    const timer = setTimeout(flush, CACHE_WRITE_QUIET_MS);
-    cacheWrite.current = { flush };
-    return () => clearTimeout(timer);
-  }, [selectedAgent, sessionId, sessionMode, messages, loadingSession]);
-  useEffect(
-    () => () => {
-      cacheWrite.current?.flush();
-      cacheWrite.current = null;
-    },
-    [selectedAgent, sessionId],
-  );
-
   useEffect(() => {
     if (!selectedAgent || sessionId !== null) return;
     if (useStore.getState().messages.length > 0) return;
@@ -268,7 +236,13 @@ export function useAcpSession(
         setLoad((current) => (current === started ? null : current));
       setLoad(started);
       const cached = sessionCache.read(selectedAgent, sid);
-      setMessages(cached ?? []);
+      setMessages(
+        cached
+          ? projectLines(cached, {
+              turnInFlight: listedSessionRunning(selectedAgent, sid),
+            })
+          : [],
+      );
       useStore.getState().setQueuedPrompts([]);
       useStore.getState().setRewriting(null);
       useStore.getState().setHarnessForks(false);
@@ -280,38 +254,18 @@ export function useAcpSession(
       useStore.getState().setSessionError(null);
       setSessionId(sid);
 
-      let loaded = false;
-      const hold = agentOperable ? null : untilAgentOperable(selectedAgent);
-      hold?.catch(() => {});
-      if (!cached && (agentOperable || hold)) {
-        askAgainWhenReady(
-          async () => (loaded ? null : fetchSessionHistory(selectedAgent, sid)),
-          () => hold,
-        )
-          .then((frames) => {
-            if (!frames || loaded || useStore.getState().sessionId !== sid)
-              return;
-            const preview = framesToMessages(frames, {
-              tail: SESSION_HISTORY_TAIL,
-              turnInFlight: listedSessionRunning(selectedAgent, sid),
-            });
-            if (preview.length > 0)
-              setMessages(swapInFresh(useStore.getState().messages, preview));
-          })
-          .catch(() => {});
-      }
-
       try {
         const wanted = () => useStore.getState().sessionId === sid;
         const fresh = await retryWhileSessionRuns(
           () => retryWhileGoneAway(() => loadSessionHistory(sid), wanted),
           () => listedSessionRunning(selectedAgent, sid),
           wanted,
-        ).finally(() => {
-          loaded = true;
-        });
+        );
         if (useStore.getState().sessionId !== sid) return;
-        setMessages(swapInFresh(useStore.getState().messages, fresh));
+        const local = useStore
+          .getState()
+          .messages.filter((m) => m.unconfirmed !== undefined || m.queued);
+        setMessages(local.length === 0 ? fresh : [...fresh, ...local]);
 
         try {
           const match = await findAgentSession(selectedAgent, sid);
@@ -346,7 +300,6 @@ export function useAcpSession(
     },
     [
       selectedAgent,
-      agentOperable,
       loadSessionHistory,
       resetConnection,
       setMessages,

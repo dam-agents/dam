@@ -18,10 +18,25 @@ export function frameMetaOf(meta: unknown): FrameMeta {
   if (typeof meta !== "object" || meta === null) return {};
   const platform = (meta as Record<string, unknown>).platform;
   if (typeof platform !== "object" || platform === null) return {};
-  const { replayFor, at, telemetryPromptId, model, turnId, stopReason, block } =
-    platform as Record<string, unknown>;
+  const {
+    replayFor,
+    at,
+    telemetryPromptId,
+    model,
+    turnId,
+    stopReason,
+    block,
+    address,
+    ownEcho,
+  } = platform as Record<string, unknown>;
   const parsedAt = platformFrameMetaSchema.shape.at.safeParse(at);
+  const parsedAddress =
+    platformFrameMetaSchema.shape.address.safeParse(address);
   return {
+    ...(parsedAddress.success && parsedAddress.data !== undefined
+      ? { address: parsedAddress.data }
+      : {}),
+    ...(ownEcho === true ? { ownEcho: true } : {}),
     ...(typeof replayFor === "string" ? { replayFor } : {}),
     ...(parsedAt.success && parsedAt.data !== undefined
       ? { at: parsedAt.data }
