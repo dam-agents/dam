@@ -30,12 +30,20 @@ func (r *AgentReconciler) retireExtAuthzPolicies(ctx context.Context) error {
 	}
 	var errs []error
 	for i := range policies.Items {
-		name := policies.Items[i].GetName()
-		if name != policies.Items[i].GetLabels()[LabelAgent]+retiredExtAuthzPolicySuffix {
+		policy := &policies.Items[i]
+		name := policy.GetName()
+		if name != policy.GetLabels()[LabelAgent]+retiredExtAuthzPolicySuffix {
 			continue
 		}
-		if err := r.deleteReleaseNsObject(ctx, "AuthorizationPolicy", name); err != nil {
-			errs = append(errs, err)
+		uid, version := policy.GetUID(), policy.GetResourceVersion()
+		err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Delete(ctx, name,
+			metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
+		switch {
+		case apierrors.IsNotFound(err) || apierrors.IsConflict(err):
+			// UNIT_BOUNDARY_DESCRIPTION: a policy replaced or changed since the list is not the one judged here; the next pass judges it again.
+			continue
+		case err != nil:
+			errs = append(errs, fmt.Errorf("deleting retired ext-authz AuthorizationPolicy %s: %w", name, err))
 			continue
 		}
 		slog.Info("release-namespace sweep: removed a retired per-agent ext-authz policy", "name", name)

@@ -159,12 +159,12 @@ func TestReleaseNsSweepMeasuresTheGraceFromTheLiveRead(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err), "an orphan outlived its grace")
 }
 
-// TEST_SCENARIO: gateways check against the release's own ext-authz Service now, so an install that still holds a per-agent ext-authz policy loses it on the first pass, though its Agent lives on, in either Agent store. The harness policy beside it stays, as the waypoint still enforces it, and so does a policy the controller did not make: one named for another Agent, or one without the controller's managed-by label.
+// TEST_SCENARIO: gateways check against the release's own ext-authz Service now, so an install that still holds a per-agent ext-authz policy loses it on the first pass, though its Agent lives on, in either Agent store. The harness policy beside it stays, as the waypoint still enforces it, and so does a policy the controller did not make: one whose name is not its Agent's, or one without the controller's managed-by label.
 func TestReleaseNsSweepRemovesARetiredExtAuthzPolicy(t *testing.T) {
 	for _, crd := range []bool{false, true} {
 		t.Run(fmt.Sprintf("crd=%v", crd), func(t *testing.T) {
 			ctx := context.Background()
-			agents := anchorPassAgents(1)
+			agents := anchorPassAgents(2)
 			r, _ := setupReconciler(t, nil)
 			backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
 			backend.writable = crd
@@ -177,7 +177,7 @@ func TestReleaseNsSweepRemovesARetiredExtAuthzPolicy(t *testing.T) {
 			kept := []*unstructured.Unstructured{
 				authzPolicy(agent+"-harness-allow", r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, owned, nil),
 				authzPolicy("audit"+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, owned, nil),
-				authzPolicy("other"+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, map[string]string{LabelAgent: "other"}, nil),
+				authzPolicy(agents[1].Name+retiredExtAuthzPolicySuffix, r.config.ReleaseNamespace, r.config.Namespace, metav1.OwnerReference{}, map[string]string{LabelAgent: agents[1].Name}, nil),
 			}
 			for _, p := range append([]*unstructured.Unstructured{retired}, kept...) {
 				_, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).Create(ctx, p, metav1.CreateOptions{})
