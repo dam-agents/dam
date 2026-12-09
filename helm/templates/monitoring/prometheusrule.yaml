@@ -191,7 +191,7 @@ spec:
     - name: platform-memory
       rules:
         - alert: ContainerMemoryNearLimit
-          expr: max by (namespace, pod, container) (container_memory_rss{namespace="{{ .Release.Namespace }}", container!=""}) / on (namespace, pod, container) max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace="{{ .Release.Namespace }}", resource="memory"}) > {{ $t.memory }}
+          expr: max by (cluster, namespace, pod, container) (container_memory_rss{namespace="{{ .Release.Namespace }}", container!=""}) / on (cluster, namespace, pod, container) max by (cluster, namespace, pod, container) (kube_pod_container_resource_limits{namespace="{{ .Release.Namespace }}", resource="memory"} > 0) > {{ $t.memory | default 0.8 }}
           for: 15m
           labels:
             severity: warning

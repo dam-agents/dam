@@ -219,10 +219,10 @@ istio:
     # key by key: CPU is left out, so it keeps Istio's own 100m / 2. Every
     # replica holds the xDS of every agent's Service and AuthorizationPolicy,
     # ~0.3 MiB per owner, and has reached 0.72 GiB; Istio's 128Mi / 1Gi
-    # OOM-killed it once.
+    # OOM-killed it once. `resources: null` keeps Istio's own.
     resources:
       requests:
-        memory: 512Mi
+        memory: 256Mi
       limits:
         memory: 2Gi
   # Where a kubelet probe of a pod in the mesh arrives from. istio-cni rewrites
@@ -1119,13 +1119,14 @@ clickstack:
             repository: quay.io/dam-agents/clickhouse-keeper
             tag: "26.8.52.10-alpine@sha256:65277cb775d9ab4b6d0f087b9e4df82719bfbc0b70f7f09da2ea19d4c6e9fb5d"
           # The operator's 512Mi / 512Mi left Keeper at 71–86% of its limit,
-          # growing slowly with owners and uptime. CPU is set too, in case the
-          # operator takes this block whole rather than over its own defaults.
+          # growing slowly with owners and uptime. The operator fills in its
+          # CPU defaults only when this block is empty, so they are repeated.
           resources:
             requests:
-              cpu: 100m
+              cpu: 250m
               memory: 512Mi
             limits:
+              cpu: "1"
               memory: 1Gi
     cluster:
       spec:
@@ -2311,11 +2312,13 @@ controller:
   # OTEL_* env for BYO collectors; sampling always comes from the relayed
   # OTEL_TRACES_SAMPLER. With no OTLP endpoint present, gateways emit nothing.
   # Its informer caches grow ~0.7 MiB per owner: 0.88 GiB at ~1,000 owners. Go
-  # keeps GOMAXPROCS at 2 or more, so a CPU limit under 2 throttles it.
+  # keeps GOMAXPROCS at 2 or more, so a CPU limit under 2 throttles it. The
+  # memory request stays at the old limit, so an install that set only a
+  # limit never ends up with a request above it.
   resources:
     requests:
       cpu: 100m
-      memory: 768Mi
+      memory: 256Mi
     limits:
       cpu: "2"
       memory: 2Gi

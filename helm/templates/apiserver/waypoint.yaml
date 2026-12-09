@@ -28,7 +28,7 @@ data:
       template:
         spec:
           enableServiceLinks: false
-          {{- with .Values.istio.waypoint.resources }}
+          {{- with (.Values.istio.waypoint | default dict).resources }}
           containers:
             - name: istio-proxy
               resources:
