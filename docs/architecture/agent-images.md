@@ -1,6 +1,6 @@
 # Agent images
 
-Last verified: 2026-12-02
+Last verified: 2026-12-09
 
 These are the images an agent's machine boots.
 The **default image**, which the default Template boots, carries the agent-runtime, every harness and their tools.
@@ -51,7 +51,7 @@ The default image stacks its layers by how often they change, so a typical deplo
 
 The image is root's, except the paths the agent must write: its home, the mise system config, a workload's Python, the runtime's directory and `/run/platform`.
 The machine boots the image as root, after platform-init has mounted the home and the share ([vm-runner](vm-runner.md)).
-SSH logins as `agent` land as uid 0, and uid 0's home is the agent's `HOME`.
+The `agent` user is uid 0 there, and uid 0's home is the agent's `HOME`.
 
 The entrypoint trusts every CA under `/etc/platform/ca`: the gateway's MITM CA and any extra CAs the install names.
 It builds the trust bundle under `/run` at every boot, never in the image's own trust store, because the root outlives an image ([vm-storage](vm-storage.md)).

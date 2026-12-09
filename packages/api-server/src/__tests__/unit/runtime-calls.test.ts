@@ -29,9 +29,9 @@ describe("what a call into an Agent's runtime needs", () => {
     ).toEqual(new Set(["sessions:manage"]));
   });
 
-  // TEST_SCENARIO: SSH keys, publishing and the platform's own runtime calls are not listed, so they need `terminal:manage`, and a batch that hides one among allowed calls needs it too.
+  // TEST_SCENARIO: skill writes, publishing and the platform's own runtime calls are not listed, so they need `terminal:manage`, and a batch that hides one among allowed calls needs it too.
   it("asks terminal:manage for everything else", () => {
-    expect(runtimePermissionOf("ssh.authorizeKey")).toBe("terminal:manage");
+    expect(runtimePermissionOf("skills.writeLocal")).toBe("terminal:manage");
     expect(runtimePermissionOf("runtime.v1.applyState")).toBe(
       "terminal:manage",
     );
@@ -42,10 +42,12 @@ describe("what a call into an Agent's runtime needs", () => {
     );
   });
 
-  // TEST_SCENARIO: tRPC decodes the URL path before it splits a batch on commas, so "files.x%2Cssh.authorizeKey" would run ssh.authorizeKey. A path with a character a procedure name cannot have is no call, even under a namespace the session screen uses.
+  // TEST_SCENARIO: tRPC decodes the URL path before it splits a batch on commas, so "files.x%2Cskills.writeLocal" would run skills.writeLocal. A path with a character a procedure name cannot have is no call, even under a namespace the session screen uses.
   it("refuses a procedure hidden by an escaped comma", () => {
-    expect(runtimePermissionOf("files.x%2Cssh.authorizeKey")).toBeNull();
+    expect(runtimePermissionOf("files.x%2Cskills.writeLocal")).toBeNull();
     expect(runtimeCallNeeds(["sessions.list%2C"])).toBeNull();
-    expect(runtimeCallNeeds(["sessions.list", "files.x%2Cssh.x"])).toBeNull();
+    expect(
+      runtimeCallNeeds(["sessions.list", "files.x%2Cskills.x"]),
+    ).toBeNull();
   });
 });

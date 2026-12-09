@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -27,6 +27,7 @@ Each hop has its own gate:
   The runner runs as a ServiceAccount with no API roles, no token and no mesh identity.
 - **api-server and controller to machine** pass the runner's ingress policy, which admits nobody else.
   agent-runtime asks for no token on that hop, so the policy is the whole gate.
+- **People to machine** go only through the api-server; no SSH reaches a machine from outside its runner ([Environment Link](environments.md#the-environment-link)).
 - **Gateway to the internet** passes the [egress gate](#the-egress-gate) and the gateway's egress NetworkPolicy.
 - **Gateway to harness** passes the api-server's waypoint.
   A mesh policy there admits the gateway's identity to that Agent's own `/api/agents/<id>/` paths alone.
@@ -34,7 +35,7 @@ Each hop has its own gate:
 - **Gateway to egress check** is not pinned by the mesh: any mesh caller in the agent namespace could name any Agent there, and today only gateways do.
 - **A pod-level deny policy** on the api-server closes a direct bypass of the waypoint.
 - **api-server to the internet** goes out directly, through no gateway.
-  It refreshes OAuth tokens, checks provider keys, calls Slack and Telegram, lists MCP tools, runs [platform web searches](web-search-control.md#platform-search) and reads public GitHub data.
+  It calls OAuth and model providers, Slack, Telegram, MCP servers, [platform web search](web-search-control.md#platform-search) and GitHub.
 
 Workspace contents are outside the trust boundary ([persistence](persistence.md#security)).
 
@@ -64,7 +65,7 @@ The api-server writes every Agent's definition and stamps the label on the Secre
 
 Roles and permissions decide who may do what ([access](access.md)).
 An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its owner does.
-Its connections, network rules, Channel Bindings, settings, environment variables, terminals and SSH stay the owner's alone.
+Its connections, network rules, Channel Bindings, settings, environment variables and terminals stay the owner's alone.
 
 The controller mounts on a gateway only Secrets that carry its owner's label and the api-server's management label, and only those the Agent is granted.
 A Secret with no owner label belongs to no owner and is never mounted.
@@ -96,7 +97,7 @@ The gateway calls a Service of that Agent's own, which tells the api-server whic
 The api-server finds the matching egress rule and allows the request, denies it, or holds it while the owner decides on Home.
 Platform-internal hops pass without a person: the harness, and the artifact store, whose links the api-server signs per object.
 
-An Agent can also propose a rule before it needs one, but only the owner's verdict writes a rule.
+An Agent can also propose a rule before it needs one.
 
 The rules work like this:
 

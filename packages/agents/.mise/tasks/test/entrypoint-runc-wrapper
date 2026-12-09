@@ -22,7 +22,6 @@ writeFileSync(
   join(dir, "agent-entrypoint"),
   readFileSync(entrypoint, "utf8")
     .replaceAll("uid=$(id -u)", "uid=0")
-    .replaceAll("/run/sshd", join(dir, "sshd"))
     .replaceAll("/etc/platform/ca", join(dir, "ca"))
     .replaceAll("/etc/rancher/k3s/config.yaml", join(dir, "k3s-config.yaml"))
     .replaceAll("/var/lib/rancher/k3s", k3s)

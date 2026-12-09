@@ -818,7 +818,7 @@ func TestRenderEnvoyBootstrap_DamChainPinsTheApiServerService(t *testing.T) {
 	}
 	assert.NotContains(t, fmt.Sprint(routes), `/api/messagesX`, "and nothing beyond them")
 
-	// TEST_SCENARIO: `dam run`, `dam chat` and `dam ssh` from inside an Agent open a WebSocket to the install's relays, with the key the gateway puts in the upgrade's header; the chain takes the upgrade, though the DAM Connection's Secret never asked for it.
+	// TEST_SCENARIO: `dam run` and `dam chat` from inside an Agent open a WebSocket to the install's relays, with the key the gateway puts in the upgrade's header; the chain takes the upgrade, though the DAM Connection's Secret never asked for it.
 	assert.Contains(t, toEv(hcmForHost(t, doc, host)["upgrade_configs"]), ev{"upgrade_type": "websocket"})
 
 	leaf := BuildEnvoyLeafCertificate("agent-a", bootstrapTestCfg, configMapOwnerRef(testOwnerCM), []corev1.Secret{dam}, nil)
