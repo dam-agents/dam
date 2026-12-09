@@ -170,13 +170,13 @@ func TestTheAnchorPassReadsTheFleetInOneListPerKind(t *testing.T) {
 		createAgentChildren(t, client, namespace, agent)
 	}
 	certificate := &unstructured.Unstructured{}
-	certificate.SetAPIVersion(certificateGVR.GroupVersion().String())
+	certificate.SetAPIVersion(CertificateGVR.GroupVersion().String())
 	certificate.SetKind("Certificate")
 	certificate.SetName("agent-0-gateway-tls")
 	certificate.SetNamespace(namespace)
 	certificate.SetLabels(map[string]string{LabelAgent: agents[0].Name})
 	certificate.SetOwnerReferences(agentChildRefs(agents[0]))
-	_, err := r.dynamic.Resource(certificateGVR).Namespace(namespace).Create(ctx, certificate, metav1.CreateOptions{})
+	_, err := r.dynamic.Resource(CertificateGVR).Namespace(namespace).Create(ctx, certificate, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	dynamic := r.dynamic.(*dynfake.FakeDynamicClient)
@@ -216,7 +216,7 @@ func TestTheAnchorPassReadsTheFleetInOneListPerKind(t *testing.T) {
 		require.NoError(t, err)
 		assertAnchorOwned(t, "the ServiceAccount of "+agent.Name, account, agent)
 	}
-	adopted, err := r.dynamic.Resource(certificateGVR).Namespace(namespace).Get(ctx, "agent-0-gateway-tls", metav1.GetOptions{})
+	adopted, err := r.dynamic.Resource(CertificateGVR).Namespace(namespace).Get(ctx, "agent-0-gateway-tls", metav1.GetOptions{})
 	require.NoError(t, err)
 	assertAnchorOwned(t, "the adopted Certificate", adopted, agents[0])
 }

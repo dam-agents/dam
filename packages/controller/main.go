@@ -233,6 +233,33 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	).Apps().V1().StatefulSets().Informer()
 
 	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, metaClient, cfg).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
+	// UNIT_BOUNDARY_DESCRIPTION: the small children a steady reconcile only compares — its ServiceAccount, Service and envoy bootstrap ConfigMap are watched as the Agent labels them select, and its owner's runner Service and ServiceAccount as the runner label does. The ConfigMap keeps a digest of each value rather than the rendered YAML. A kind the informer does not hold is read live, so a cluster that lists none of them reconciles exactly as before.
+	childFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			opts.LabelSelector = reconciler.LabelAgent
+		}),
+		stripManagedFields,
+	)
+	agentServices := childFactory.Core().V1().Services()
+	agentAccounts := childFactory.Core().V1().ServiceAccounts()
+	// UNIT_BOUNDARY_DESCRIPTION: a runner's NetworkPolicy carries the runner's own labels rather than its agents', so this informer selects none: every NetworkPolicy in the agent namespace is one this install rendered or this controller wrote — an agent's gateway pair, a runner's, or the image cache's.
+	networkPolicyFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		stripManagedFields,
+	)
+	networkPolicies := networkPolicyFactory.Networking().V1().NetworkPolicies()
+	configMapFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			opts.LabelSelector = reconciler.LabelAgent
+		}),
+		informers.WithTransform(reconciler.DigestConfigMapData),
+	)
+	configMaps := configMapFactory.Core().V1().ConfigMaps()
+	// UNIT_BOUNDARY_DESCRIPTION: a Certificate is the one cached child with two label schemes — an agent leaf is labelled with its Agent, a runner's with its owner — so the informer selects neither and watches the namespace, where every Certificate is this controller's own.
+	certificateFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
+	certificates := certificateFactory.ForResource(reconciler.CertificateGVR)
 	if postgres != nil {
 		agentReconciler.WithAgentBackend(postgres).
 			WithAgentCache(postgres.Lister()).
@@ -259,7 +286,10 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	runnerInformer = runnerFactory.Apps().V1().Deployments().Informer()
 	runnerPods := runnerFactory.Core().V1().Pods()
 	runnerPodInformer = runnerPods.Informer()
-	agentReconciler.WithRunnerCaches(runnerInformer, runnerPods.Lister())
+	runnerServices := runnerFactory.Core().V1().Services()
+	agentReconciler.WithRunnerCaches(runnerInformer, runnerPods.Lister()).
+		WithChildCaches(configMaps.Informer(), agentServices.Informer(), runnerServices.Informer(),
+			agentAccounts.Informer(), networkPolicies.Informer(), certificates.Informer())
 	// UNIT_BOUNDARY_DESCRIPTION: nodes are cluster-scoped, so they take a factory of their own. A not-ready agent's reconcile asks about a node on every retry, and on a lost node those retries add up across the owner's agents. The watch keeps only the name and the Ready condition: the rest of a node object carries every image and attached volume of a shared cluster to answer one question.
 	nodes := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second, informers.WithTransform(func(obj interface{}) (interface{}, error) {
 		if node, ok := obj.(*corev1.Node); ok {
@@ -493,6 +523,47 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		return
 	}
 
+	// UNIT_BOUNDARY_DESCRIPTION: the children the reconciler now compares against a cache would keep a hand edit or a delete unseen until the next drift sweep, so each of their informers puts the Agent back on the queue: the one the LabelAgent names, or, for a runner's Service and Certificate, every agent of the owner it names. A relabel moves a child from one Agent or owner to another, so the Agent that lost it is requeued as well as the one that gained it.
+	childOwners := func(obj interface{}) []string {
+		m, err := meta.Accessor(obj)
+		if err != nil {
+			return nil
+		}
+		if name := m.GetLabels()[reconciler.LabelAgent]; name != "" {
+			return []string{name}
+		}
+		return agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels()))
+	}
+	for _, informer := range []cache.SharedIndexInformer{configMaps.Informer(), agentServices.Informer(), agentAccounts.Informer(), networkPolicies.Informer(), runnerServices.Informer(), certificates.Informer()} {
+		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if !resourceVersionChanged(oldObj, newObj) {
+					return
+				}
+				previous, current := childOwners(oldObj), childOwners(newObj)
+				for _, name := range current {
+					agentQueue.add(false, name)
+				}
+				if !sets.New(previous...).Equal(sets.New(current...)) {
+					for _, name := range previous {
+						agentQueue.add(false, name)
+					}
+				}
+			},
+			DeleteFunc: func(obj interface{}) {
+				if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+					obj = tombstone.Obj
+				}
+				for _, name := range childOwners(obj) {
+					agentQueue.add(false, name)
+				}
+			},
+		}); err != nil {
+			slog.Error("watching a cached child kind", "error", err)
+			return
+		}
+	}
+
 	secretFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
 		informers.WithNamespace(cfg.Namespace),
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
@@ -581,15 +652,20 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	secretFactory.Start(ctx.Done())
 	leafSecretFactory.Start(ctx.Done())
 	runnerSecretFactory.Start(ctx.Done())
+	childFactory.Start(ctx.Done())
+	configMapFactory.Start(ctx.Done())
+	networkPolicyFactory.Start(ctx.Done())
+	certificateFactory.Start(ctx.Done())
 	go statefulSetInformer.RunWithContext(ctx)
-	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced}
+	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
+		configMaps.Informer().HasSynced, agentServices.Informer().HasSynced, agentAccounts.Informer().HasSynced, networkPolicies.Informer().HasSynced, runnerServices.Informer().HasSynced}
 	if postgres == nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what
 		// UNIT_BOUNDARY_DESCRIPTION: makes that true, so it stays in the list on the custom-resource path.
 		synced = append(synced, agentInformer.Informer().HasSynced)
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants.
+	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants. The Certificate watch is left out of the wait for the same reason: an install without cert-manager serves no such resource, and a list that never arrives would hold every reconcile to a cache the install cannot have.
 	health.blockedOn("the informer caches")
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		slog.Error("failed to sync informer caches")

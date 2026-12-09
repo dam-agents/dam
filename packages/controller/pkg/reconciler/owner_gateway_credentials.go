@@ -59,7 +59,7 @@ func (r *AgentReconciler) applyOwnerGatewayFiles(ctx context.Context, desired *c
 		}
 		desired.ResourceVersion = existing.ResourceVersion
 		return desired, true, nil
-	})
+	}, nil)
 	if err != nil {
 		return err
 	}
