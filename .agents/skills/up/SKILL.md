@@ -59,7 +59,8 @@ Never ask which dependencies to update: handle all.
   `latest` stays `latest` and is re-locked.
   A release-line pin (`node = "26"`, `go = "1.27"`, `nodejs:26` in a base tag) moves to a new line only as a major bump.
 - **Move coupled pins together.** Change one only with its partners:
-  - Node: mise `nodejs`, the api-server base `hi/nodejs:<n>`, and the `node_modules_<n>` whiteout in `packages/api-server/.mise/tasks/oci`.
+  - Node: mise `nodejs`, the api-server base `hi/nodejs:<n>`, and the whiteouts in `packages/api-server/.mise/tasks/oci` that remove the base's npm, npx and node-gyp.
+    A base digest or tag can move them (`/usr/lib/node_modules_<n>`, `/usr/lib/node_modules`): list where the new base puts them, for amd64 and arm64, and whiteout every one.
   - Keycloak: `base_image_keycloak`, keycloak-config-cli (`configCliImage` in `helm/values.yaml`, whose tag names the Keycloak line it supports), keycloakify in `packages/keycloak-theme`, and `keycloak.version` in `packages/keycloak-environments/pom.xml`.
   - Envoy: `envoyImage` in `helm/values.yaml`, the controller's default in `packages/controller/pkg/config/config.go`, and its tests.
   - Mirrored images: `.mise/tasks/image/mirror` and their pins in `helm/values.yaml` or `.mise/tasks/cluster/install`.
