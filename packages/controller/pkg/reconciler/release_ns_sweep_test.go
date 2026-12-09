@@ -242,13 +242,14 @@ func perAgentServiceRetired(t *testing.T, r *AgentReconciler, agent string) bool
 type gatewayPodShape struct {
 	labels      map[string]string
 	phase       corev1.PodPhase
+	created     time.Time
 	terminating bool
 }
 
 func createGatewayPodShape(t *testing.T, client *fake.Clientset, name string, shape gatewayPodShape) {
 	t.Helper()
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents", Labels: shape.labels},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents", Labels: shape.labels, CreationTimestamp: metav1.NewTime(shape.created)},
 		Status:     corev1.PodStatus{Phase: shape.phase},
 	}
 	if shape.terminating {
@@ -337,7 +338,7 @@ func TestReleaseNsSweepHoldsBackTheServiceOfTheGatewayPodThatStillHasIt(t *testi
 		"running":     {pod: gatewayPodShape{labels: ownGatewayPodLabels("agent-1")}, holdsBack: true},
 		"pending":     {pod: gatewayPodShape{labels: ownGatewayPodLabels("agent-1"), phase: corev1.PodPending}, holdsBack: true},
 		"terminating": {pod: gatewayPodShape{labels: ownGatewayPodLabels("agent-1"), terminating: true}, holdsBack: true},
-		"shared":      {pod: gatewayPodShape{labels: sharedExtAuthzPodLabels("agent-1")}, holdsBack: false},
+		"shared":      {pod: gatewayPodShape{labels: sharedExtAuthzPodLabels("agent-1"), created: bootstrapBase.Add(2 * time.Hour)}, holdsBack: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agents := anchorPassAgents(2)
@@ -346,6 +347,8 @@ func TestReleaseNsSweepHoldsBackTheServiceOfTheGatewayPodThatStillHasIt(t *testi
 				for _, agent := range agents {
 					legacyExtAuthzService(t, r, agent.Name, "")
 				}
+				_, err := client.CoreV1().ConfigMaps("test-agents").Create(ctx, bootstrapConfigMap("agent-1", bootstrapBase, bootstrapBase.Add(time.Hour)), metav1.CreateOptions{})
+				require.NoError(t, err)
 				createGatewayPodShape(t, client, "agent-1-gateway-0", want.pod)
 
 				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
@@ -771,5 +774,84 @@ func TestReleaseNsSweepHoldsBackAnAgentItCannotPlaceUntilEveryOwnerIsProven(t *t
 		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + 2*time.Minute) }
 		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 		assert.True(t, perAgentServiceRetired(t, r, "agent-unplaced"), "an Agent with no owner outlived every owner being proven")
+	})
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the time every bootstrap fixture is measured from.
+var bootstrapBase = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's envoy bootstrap ConfigMap as the API server keeps it: when it was created, and when a manager last wrote it, which
+// UNIT_BOUNDARY_DESCRIPTION: is the write its bytes last changed at. A zero write means nothing is known beyond its creation.
+func bootstrapConfigMap(agent string, created, written time.Time) *corev1.ConfigMap {
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name:              EnvoyBootstrapName(agent),
+		Namespace:         "test-agents",
+		Labels:            map[string]string{LabelAgent: agent},
+		CreationTimestamp: metav1.NewTime(created),
+	}}
+	if !written.IsZero() {
+		cm.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "platform-controller", Operation: metav1.ManagedFieldsOperationApply, Time: &metav1.Time{Time: written}}}
+	}
+	return cm
+}
+
+// TEST_SCENARIO: a labelled own gateway pod is no proof of what it dials: Envoy reads its bootstrap once, at start, and a write that changes the bytes
+// TEST_SCENARIO: changes the digest its template carries, so the StatefulSet rolls the pod onto them. A pod older than that write is the one a rollback
+// TEST_SCENARIO: leaves behind, restarted under a template the older controller never updated, loading the legacy bytes while the template's digest names
+// TEST_SCENARIO: the current ones. A labelled pod with no bootstrap at all is in that state too, and one that started after the write is not.
+func TestReleaseNsSweepHoldsBackALabelledGatewayPodOlderThanItsBootstrap(t *testing.T) {
+	for name, want := range map[string]struct {
+		bootstrap  *corev1.ConfigMap
+		podCreated time.Time
+		holdsBack  bool
+	}{
+		"pod older than the write": {bootstrap: bootstrapConfigMap("agent-1", bootstrapBase, bootstrapBase.Add(time.Hour)), podCreated: bootstrapBase, holdsBack: true},
+		"pod newer than the write": {bootstrap: bootstrapConfigMap("agent-1", bootstrapBase, bootstrapBase.Add(time.Hour)), podCreated: bootstrapBase.Add(2 * time.Hour)},
+		"no bootstrap":             {podCreated: bootstrapBase, holdsBack: true},
+		"created only, pod older":  {bootstrap: bootstrapConfigMap("agent-1", bootstrapBase, time.Time{}), podCreated: bootstrapBase.Add(-time.Minute), holdsBack: true},
+		"created only, pod newer":  {bootstrap: bootstrapConfigMap("agent-1", bootstrapBase, time.Time{}), podCreated: bootstrapBase.Add(time.Minute)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agents := anchorPassAgents(2)
+			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+				ctx := context.Background()
+				for _, agent := range agents {
+					legacyExtAuthzService(t, r, agent.Name, "")
+				}
+				if want.bootstrap != nil {
+					_, err := client.CoreV1().ConfigMaps("test-agents").Create(ctx, want.bootstrap, metav1.CreateOptions{})
+					require.NoError(t, err)
+				}
+				createGatewayPodShape(t, client, "agent-1-gateway-0", gatewayPodShape{
+					labels: sharedExtAuthzPodLabels("agent-1"), created: want.podCreated,
+				})
+
+				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "a labelled pod was judged wrongly against its bootstrap")
+				assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a Service no gateway holds back outlived the pass")
+			})
+		})
+	}
+}
+
+// TEST_SCENARIO: the bootstraps cannot be read, so nothing proves which bytes a labelled gateway pod started on: the pass retires nothing and reports the
+// TEST_SCENARIO: failure, which the next pass answers with a fresh read.
+func TestReleaseNsSweepRetiresNothingWhenTheBootstrapsCannotBeRead(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, stderrors.New("the API server is not answering")
+		})
+
+		require.Error(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		for _, agent := range agents {
+			assert.False(t, perAgentServiceRetired(t, r, agent.Name), "%s went on a read that failed", agent.Name)
+		}
 	})
 }

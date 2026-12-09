@@ -16,6 +16,7 @@ var (
 	UserBudgetsGVR = apiv1.GroupVersion.WithResource("userbudgets")
 	secretsGVR     = corev1.SchemeGroupVersion.WithResource("secrets")
 	podsGVR        = corev1.SchemeGroupVersion.WithResource("pods")
+	configMapsGVR  = corev1.SchemeGroupVersion.WithResource("configmaps")
 
 	agentGVK = apiv1.GroupVersion.WithKind("Agent")
 )
