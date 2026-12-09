@@ -123,7 +123,12 @@ function setup(
     }),
     templates: unused(),
     secretStore: unused(),
-    fanOut: { project: fanOut, publish: async () => {}, apply: fanOut },
+    fanOut: {
+      project: fanOut,
+      publish: async () => {},
+      relist: async () => {},
+      apply: fanOut,
+    },
     oauthFlow: unused(),
     oauthEngine: unused(),
     githubAppEngine: unused(),

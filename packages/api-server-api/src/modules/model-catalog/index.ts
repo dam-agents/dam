@@ -4,6 +4,7 @@ export type {
   CatalogProvider,
   ModelMetadata,
   ModelPrices,
+  ListingFailure,
   ProviderListingStatus,
 } from "./catalog-entry.js";
 export {

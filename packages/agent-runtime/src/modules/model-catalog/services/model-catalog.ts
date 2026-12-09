@@ -17,6 +17,7 @@ import {
   type CatalogEntry,
   type CatalogProvider,
   type DiscoveredModel,
+  type ListingFailure,
   type ModelDiscovery,
   type PriceTable,
   type ProviderListingStatus,
@@ -30,12 +31,18 @@ import type {
 } from "agent-runtime-api";
 import { openJsonFile } from "../../../core/document-store.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
+import {
+  bareModelName,
+  failedBareListingFor,
+  failedListingFor,
+} from "../domain/listing-failure.js";
 import type { RuntimeEnvState } from "../../runtime-channel/infrastructure/env-state-store.js";
 
 const REFRESH_MS = 30 * 60_000;
 const RETRY_INITIAL_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
 const SPAWN_WAIT_RETRY_MS = 1_000;
+const NUDGE_WINDOW_MS = 2_000;
 const CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface NativeListing {
@@ -120,9 +127,16 @@ export interface ModelCatalog {
   forHarness(harness: string): CatalogEntry[];
   resolve(name: string, harness?: string): CatalogEntry | null;
   view(harness: string): HarnessCatalogView;
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, so a turn on it cannot run; with no model, or a bare one, only a sole provider that could serve the harness. Null when the model is served, nothing is known, another provider could serve it, or the provider is merely unreachable while this boot is still listing. */
+  listingFailureOf(
+    harness: string,
+    model: string | null,
+  ): { displayName: string; failure: ListingFailure } | null;
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: brings the next listing of a failed provider forward, without opening the spawn wait and without multiplying listings when refusals come in a burst: one nudge per window, and the retry delay starts over. */
+  retrySoon(): void;
   refreshForEnvChange(): Promise<void>;
   onChange(listener: () => void): () => void;
   start(): void;
@@ -152,7 +166,10 @@ export function modelCatalogCachePath(agentHome: string): string {
  * per granted provider Connection, which the Model Router routes by, the
  * harness catalogs and the picker are rendered from, and spend is priced by.
  * A listing that fails keeps the Connection's last good list, so a provider
- * outage hides nothing that was known. The list the agent last routed on is
+ * outage hides nothing that was known, and keeps in memory why it failed (a
+ * key the provider rejects, or will not let list) until a listing succeeds;
+ * the disk document keeps no reason, so a restored catalog knows none. The list
+ * the agent last routed on is
  * kept on its home volume as a versioned document whose schema restates these
  * types, so a cache another shape wrote is dropped rather than trusted, and a
  * boot whose env rail is already there restores it for the Connections the env
@@ -229,6 +246,11 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
   };
 
+  const failureOf = (httpStatus: number | undefined): ListingFailure =>
+    httpStatus === 401 || httpStatus === 403
+      ? { kind: "rejected-key", httpStatus }
+      : { kind: "unreachable" };
+
   const listProvider = async (
     layer: RuntimeEnvState["providers"][number],
     previous: CatalogProvider | undefined,
@@ -243,13 +265,16 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
     const outcome = await deps.discover(listing.spec, env);
     if (outcome.status !== "observed") {
+      const httpStatus =
+        "httpStatus" in outcome ? outcome.httpStatus : undefined;
       deps.log(
-        `[model-catalog] ${alias} (${layer.id}): listing ${outcome.status}${previous?.entries.length ? `; keeping ${previous.entries.length} known model(s)` : ""}`,
+        `[model-catalog] ${alias} (${layer.id}): listing ${outcome.status}${httpStatus === undefined ? "" : ` (HTTP ${httpStatus})`}${previous?.entries.length ? `; keeping ${previous.entries.length} known model(s)` : ""}`,
       );
       return {
         ...base,
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
+        listingFailure: failureOf(httpStatus),
         entries: previous?.entries ?? [],
       };
     }
@@ -345,7 +370,9 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
 
   const cacheDocument = (): CatalogCache => ({
     version: 1,
-    providers,
+    providers: providers.map(
+      ({ listingFailure: _failure, ...kept }): CatalogProvider => kept,
+    ),
     native: Object.fromEntries(native),
   });
 
@@ -380,9 +407,10 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: what a reader of the catalog sees, pending
-   * Connections included, because a listener recycles every idle harness: a
-   * first listing that fails changes a pending Connection into the same
-   * unavailable one with no models, and must not take the processes down.
+   * Connections included. The reason a listing failed is in it, so a waiter
+   * hears the first 401 a provider answers even though the status and models
+   * it sees are the same as an unlisted one; a harness reads only models, so
+   * nothing recycles on a failure that leaves them as they were.
    */
   const fingerprint = (): string =>
     JSON.stringify(
@@ -391,6 +419,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         return [
           p.connectionId,
           p.status,
+          p.listingFailure ?? null,
           p.entries.map((e) => [e.name, e.metadata.contextWindow]),
           listing ? [listing.status, listing.ids] : null,
         ];
@@ -502,6 +531,21 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     return started;
   };
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the listing a refusal nudges, at most once per
+   * window, so a person retrying a refused send cannot turn the retry loop
+   * into a flood of listings against a provider that already said no.
+   */
+  let nudgedAt: number | null = null;
+
+  const retrySoon = (): void => {
+    const at = now().getTime();
+    if (nudgedAt !== null && at - nudgedAt < NUDGE_WINDOW_MS) return;
+    nudgedAt = at;
+    retryDelay = retryMs.initial;
+    void run();
+  };
+
   const run = (): Promise<void> => {
     if (inFlight) {
       again = true;
@@ -594,6 +638,34 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         null
       );
     },
+    listingFailureOf: (harness, model) => {
+      const known = withPending();
+      const binding = deps.harnesses[harness];
+      const parsed =
+        model === null
+          ? null
+          : parseQualifiedModel(model, { claudePrefix: true });
+      const eligible =
+        binding === undefined
+          ? []
+          : known.filter((p) => servesHarness(p, harness, binding));
+      const failed =
+        parsed !== null
+          ? failedListingFor(known, parsed.alias, parsed.upstreamId)
+          : eligible.length === 1
+            ? model === null
+              ? (eligible[0] ?? null)
+              : failedBareListingFor(eligible[0], bareModelName(model, binding))
+            : null;
+      const failure = failed?.listingFailure;
+      if (failure === undefined) return null;
+      if (
+        failure.kind === "unreachable" &&
+        (spawnWait !== null || spawnGate !== null)
+      )
+        return null;
+      return { displayName: failed!.displayName, failure };
+    },
     view: (harness): HarnessCatalogView => {
       const binding = deps.harnesses[harness];
       return {
@@ -647,6 +719,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       };
     },
     refresh,
+    retrySoon,
     refreshForEnvChange,
     onChange: (listener) => {
       listeners.add(listener);
@@ -663,6 +736,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       timer = null;
       if (retry) clearTimeout(retry);
       retry = null;
+      nudgedAt = null;
       closeSpawnWait();
     },
   };
