@@ -649,6 +649,15 @@ else
   fi
 
   COMPONENTS=(controller api-server keycloak vm-runner)
+  # Sentry's two images, when the rendered values install it (sentry.enabled),
+  # built here and loaded with the platform's, before the install waits on its
+  # pod. The data check's build needs SENTRY_CLASSIFIER_WEIGHTS.
+  if printf '%s\n' "$RENDERED" | yq -e 'select(.kind == "Deployment" and .metadata.labels."app.kubernetes.io/component" == "sentry")' >/dev/null 2>&1; then
+    COMPONENTS+=(sentry sentry-data-check)
+    if [ -z "${SKIP_IMAGE_BUILD:-}" ] && [ "$CLUSTER_TARGET" != environment ]; then
+      mise run //packages/sentry:oci ::: //packages/sentry:oci-data-check
+    fi
+  fi
   # An Environment pulls each image the registry has for this checkout's
   # source itself, under the local tag the chart runs, rather than this agent
   # pulling it and streaming it over the link; only an image the registry
@@ -673,6 +682,8 @@ else
           case "$c" in
             controller|api-server|vm-runner) task="//packages/$c:oci" ;;
             keycloak) task="//packages/keycloak-theme:oci" ;;
+            sentry) task="//packages/sentry:oci" ;;
+            sentry-data-check) task="//packages/sentry:oci-data-check" ;;
             *) task="//packages/agents:oci" ;;
           esac
           if [ "$task" = //packages/agents:oci ]; then mise run "$task" -- "$c" || return 1; else mise run "$task" || return 1; fi

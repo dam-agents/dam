@@ -208,7 +208,27 @@ const runnerRelease: NamedProject = {
   use: { ...devices["Desktop Chrome"], storageState },
 };
 
-const projects = [...suite, agentMachine, runnerRelease].filter(
+/* UNIT_BOUNDARY_DESCRIPTION: the Sentry tier, only with E2E_SENTRY=1, on an install with Sentry (helm/values-sentry.yaml), a live LLM and a GitHub token: its setup makes the story's agents and Connection through the UI after the shared setup, and its specs run the story's three acts and the written-policy check one at a time, in file order (src/tests/sentry/README.md). Its file names carry no number, so no smoke project's pattern takes them. */
+const sentry: NamedProject[] =
+  process.env.E2E_SENTRY === "1"
+    ? [
+        {
+          name: "sentry-setup",
+          testMatch: /sentry\/.*\.setup\.ts$/,
+          dependencies: ["setup"],
+          use: { ...devices["Desktop Chrome"] },
+        },
+        {
+          name: "sentry",
+          testMatch: /sentry\/.*\.spec\.ts$/,
+          dependencies: ["sentry-setup"],
+          workers: 1,
+          use: { ...devices["Desktop Chrome"] },
+        },
+      ]
+    : [];
+
+const projects = [...suite, agentMachine, runnerRelease, ...sentry].filter(
   ({ name }) => !prEmpty.has(name),
 );
 
