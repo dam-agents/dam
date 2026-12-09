@@ -43,6 +43,7 @@ import {
 } from "../../modules/artifact-library/viewer/renderer.js";
 import { createShareViewerApp } from "../../modules/artifact-library/viewer/viewer-app.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
 
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
@@ -186,6 +187,8 @@ function world(overrides: Partial<World> = {}) {
     contentBaseUrl: "https://content.example.com",
     shareBaseUrl: SHARE,
     bridge,
+    pageData: pageDataStub(),
+    agentState: () => Promise.resolve("live" as const),
     agentFavicon: () => Promise.resolve(null),
   });
   return { w, app };
@@ -363,13 +366,18 @@ describe("a viewer's request on a shared interactive page", () => {
     expect(w.appRequests).toEqual([]);
   });
 
-  it("never relays for a public page", async () => {
+  /**
+   * TEST_SCENARIO: The owner made the page public and kept its viewer list.
+   * Someone on the list who signed in gets the live page, so their requests
+   * are relayed as on a restricted page; the public gets only the snapshot.
+   */
+  it("relays for a public page to a signed-in invited viewer", async () => {
     const { w, app } = world({
       artifact: artifactRow({ visibility: "public" }),
     });
     const res = await call(app, "/a/slug-a/request", getState);
-    expect(res.status).toBe(404);
-    expect(w.appRequests).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(w.appRequests).toHaveLength(1);
   });
 
   it("answers invalid-request for a malformed request", async () => {

@@ -367,7 +367,7 @@ func TestGatewayPodsCarryTheSharedExtAuthzLabel(t *testing.T) {
 	assert.Equal(t, "shared", ss.Spec.Template.Labels[labelExtAuthzShared])
 	assert.NotContains(t, ss.Spec.Selector.MatchLabels, labelExtAuthzShared)
 
-	dep := buildOwnerGatewayDeployment("owner-a", testConfig, nil)
+	dep := buildOwnerGatewayDeployment("owner-a", testConfig, nil, 1)
 	assert.Equal(t, "shared", dep.Spec.Template.Labels[labelExtAuthzShared])
 	assert.NotContains(t, dep.Spec.Selector.MatchLabels, labelExtAuthzShared)
 	assert.NotContains(t, dep.Labels, labelExtAuthzShared)

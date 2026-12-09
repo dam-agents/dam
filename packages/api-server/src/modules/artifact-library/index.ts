@@ -2,6 +2,9 @@ export {
   composeArtifactLibraryForOwner,
   composeShareViewer,
   composeArtifactExpirySweeper,
+  composeArtifactSnapshotSweeper,
+  composePageData,
+  composePageDataReader,
 } from "./compose.js";
 export type { ArtifactLibraryFor } from "./compose.js";
 export { createAgentApiClient } from "./infrastructure/agent-api-client.js";

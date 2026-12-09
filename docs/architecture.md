@@ -91,7 +91,7 @@ Each page is the authoritative, self-contained description of its subsystem.
 - **Channels:** [channels](architecture/channels.md), [channel-turns](architecture/channel-turns.md), [channel-cards](architecture/channel-cards.md), [slack](architecture/slack.md), [slack-home](architecture/slack-home.md), [slack-outbound-reach](architecture/slack-outbound-reach.md), [slack-owner-requests](architecture/slack-owner-requests.md).
 - **Clients:** [cli](architecture/cli.md), [satellites](architecture/satellites.md), [chat-view](architecture/chat-view.md), [chat-forms](architecture/chat-forms.md), [browser-panel](architecture/browser-panel.md), [home-feed](architecture/home-feed.md), [sidebar](architecture/sidebar.md), [public-agent-page](architecture/public-agent-page.md), [getting-started](architecture/getting-started.md), [features](architecture/features.md).
 - **Skills and kits:** [skills](architecture/skills.md), [agent-skills](architecture/agent-skills.md), [starter-kits](architecture/starter-kits.md).
-- **Work products:** [artifact-library](architecture/artifact-library.md), [case-studies](architecture/case-studies.md).
+- **Work products:** [artifact-library](architecture/artifact-library.md), [interactive-pages](architecture/interactive-pages.md), [case-studies](architecture/case-studies.md).
 - **Usage and spend:** [usage-tracking](architecture/usage-tracking.md), [agent-telemetry](architecture/agent-telemetry.md), [metrics](architecture/metrics.md), [spend-limits](architecture/spend-limits.md).
 - **Security practice:** [supply-chain](security/supply-chain.md), [code](security/code.md), [secrets](security/secrets.md), [gaps](security/gaps.md).
 

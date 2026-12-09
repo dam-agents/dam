@@ -4,6 +4,10 @@ import {
   ARTIFACT_TOUCH_MARKER_VERSION,
   ARTIFACT_TITLE_MAX_LENGTH,
   artifactKindSchema,
+  PAGE_DATA_MAX_PIECES,
+  PAGE_DATA_WRITE_MAX_PIECES,
+  pageDataNameSchema,
+  pageDataPrefixSchema,
 } from "api-server-api";
 
 import { toAgentArtifact } from "./agent-artifact.js";
@@ -25,6 +29,19 @@ function touched(
   };
 }
 
+function withPageCheck(
+  result: Record<string, unknown>,
+  artifact: object,
+): Record<string, unknown> {
+  const warnings =
+    "pageWarnings" in artifact && Array.isArray(artifact.pageWarnings)
+      ? artifact.pageWarnings
+      : [];
+  return warnings.length > 0
+    ? { ...result, page_check_warnings: warnings }
+    : result;
+}
+
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
@@ -35,6 +52,43 @@ const iconInput = z
   .describe(
     'Exactly one emoji, e.g. "📈". It marks the artifact in the library and is the favicon of its browser tab. Pick one that tells this artifact apart from the others you published: two artifacts on one subject get different emoji.',
   );
+
+const pieceInput = z.object({
+  name: pageDataNameSchema.describe(
+    'The piece\'s name, like a file path: "sections/intro.md", "data/costs.json", "img/arch.png". The page reads it with platform.data.get(name).',
+  ),
+  content: z
+    .string()
+    .optional()
+    .describe("Inline utf-8 text, such as Markdown, JSON or SVG."),
+  upload_ref: z
+    .string()
+    .optional()
+    .describe(
+      "A completed upload from create_artifact_upload_url, for images, other binary files and big text.",
+    ),
+  content_type: z
+    .string()
+    .optional()
+    .describe("Media type; guessed from the name's extension when omitted."),
+});
+
+const pageDataInput = z
+  .array(pieceInput)
+  .max(PAGE_DATA_WRITE_MAX_PIECES)
+  .optional()
+  .describe(
+    "Page data pieces to publish with the page (interactive pages only), as in set_artifact_data. Everything the page shows when it opens must come from page data or the HTML itself.",
+  );
+
+function pieceInputs(pieces: z.infer<typeof pieceInput>[]) {
+  return pieces.map((p) => ({
+    name: p.name,
+    ...(p.content !== undefined ? { content: p.content } : {}),
+    ...(p.upload_ref !== undefined ? { uploadRef: p.upload_ref } : {}),
+    ...(p.content_type !== undefined ? { contentType: p.content_type } : {}),
+  }));
+}
 
 const folderIdInput = z
   .string()
@@ -84,7 +138,7 @@ export function registerArtifactLibraryTools(
         .boolean()
         .optional()
         .describe(
-          "HTML prompt buttons and state shared with the agent through a server it runs. Set it when the page must act or keep state with you, such as a dashboard whose buttons ask you to do something; a page with no reason to talk to you stays plain. It can never be public; the owner can share it with named people in the app, and their copy can ask you too, each viewer in a Session of their own. Read the platform-artifacts skill first; omit this for ordinary artifacts.",
+          "HTML that reads page data, sends you prompts and shares live state with a server you run. Set it when the page must act or keep state with you, such as a dashboard whose buttons ask you to do something; a page with no reason to talk to you stays plain. You cannot make it public or share it: the owner shares it with named people in the app, whose copy can ask you too, each viewer in a Session of their own, or makes it public, and the public then gets a snapshot of the page and its page data, never the live page. Read the platform-artifacts skill first; omit this for ordinary artifacts.",
         ),
       expires_in_hours: z
         .number()
@@ -103,6 +157,7 @@ export function registerArtifactLibraryTools(
         .describe(
           "Workspace-relative path of the file this content came from (as shown in the file browser), so the artifact records its origin.",
         ),
+      data: pageDataInput,
     },
     ({
       title,
@@ -116,6 +171,7 @@ export function registerArtifactLibraryTools(
       interactive,
       expires_in_hours,
       source_path,
+      data,
     }) =>
       run(async () => {
         const artifact = await lib.create(
@@ -133,8 +189,11 @@ export function registerArtifactLibraryTools(
             sourcePath: source_path,
           },
           { author: "agent", agentId: deps.agentId },
+          ...(data ? [{ pieces: pieceInputs(data) }] : []),
         );
-        return json(touched(toAgentArtifact(artifact)));
+        return json(
+          withPageCheck(touched(toAgentArtifact(artifact)), artifact),
+        );
       }),
   );
 
@@ -275,6 +334,7 @@ export function registerArtifactLibraryTools(
         .describe(
           "Workspace-relative path of the file this revision came from (as shown in the file browser), recorded on the artifact.",
         ),
+      data: pageDataInput,
     },
     ({
       id,
@@ -285,6 +345,7 @@ export function registerArtifactLibraryTools(
       file_name,
       folder_id,
       source_path,
+      data,
     }) =>
       run(async () => {
         const artifact = await lib.update(
@@ -299,15 +360,61 @@ export function registerArtifactLibraryTools(
             sourcePath: source_path,
           },
           { agentId: deps.agentId },
+          ...(data ? [{ pieces: pieceInputs(data) }] : []),
         );
         const publishedVersion =
           content !== undefined || upload_ref !== undefined;
         return json(
-          publishedVersion
-            ? touched(toAgentArtifact(artifact))
-            : toAgentArtifact(artifact),
+          withPageCheck(
+            publishedVersion
+              ? touched(toAgentArtifact(artifact))
+              : toAgentArtifact(artifact),
+            artifact,
+          ),
         );
       }),
+  );
+
+  server.tool(
+    "set_artifact_data",
+    `Publish page data for an interactive HTML artifact you published: named pieces (text, JSON, images, any file) that the page reads with platform.data.get / json / url / list. Everything the page shows when it opens belongs in page data or in the HTML, never only behind your own server: the platform keeps page data while you sleep, and a public snapshot of the page includes it. Writing pieces does not publish a new version; it replaces pieces of the same name and keeps the others. A piece holds at most 10 MB, a page at most 50 MB and ${PAGE_DATA_MAX_PIECES} pieces. Pass text inline as content; for images and big files, PUT the bytes to a create_artifact_upload_url link and pass its upload_ref. One call is one change for the page's snapshot, so write related pieces together. Read the platform-artifacts skill first.`,
+    {
+      id: z.string().min(1),
+      pieces: z.array(pieceInput).min(1).max(PAGE_DATA_WRITE_MAX_PIECES),
+    },
+    ({ id, pieces }) =>
+      run(async () =>
+        json({
+          pieces: await lib.writePageData(id, { pieces: pieceInputs(pieces) }),
+        }),
+      ),
+  );
+
+  server.tool(
+    "delete_artifact_data",
+    'Delete page data pieces of an interactive artifact you published, by name or by name prefix ("chapters/" removes every piece whose name starts with it). The page\'s current version is unchanged.',
+    {
+      id: z.string().min(1),
+      names: z.array(pageDataNameSchema).optional(),
+      prefixes: z.array(pageDataPrefixSchema.min(1)).optional(),
+    },
+    ({ id, names, prefixes }) =>
+      run(async () =>
+        json({
+          pieces: await lib.writePageData(id, {
+            deleteNames: names ?? [],
+            deletePrefixes: prefixes ?? [],
+          }),
+        }),
+      ),
+  );
+
+  server.tool(
+    "list_artifact_data",
+    "List the page data pieces of an interactive artifact you published: name, media type, size and when each was last written.",
+    { id: z.string().min(1), prefix: pageDataPrefixSchema.optional() },
+    ({ id, prefix }) =>
+      run(async () => json({ pieces: await lib.listPageData(id, prefix) })),
   );
 
   server.tool(

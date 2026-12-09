@@ -34,6 +34,7 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
     isLoading: false,
   }),
   useArtifactPreview: () => ({ data: "<p>hi</p>", isLoading: false }),
+  useArtifactPageState: () => ({ data: undefined }),
 }));
 vi.mock("../../modules/artifacts/api/mutations.js", () => ({
   useDeleteArtifact: () => ({

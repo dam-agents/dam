@@ -23,6 +23,10 @@ import {
   folderIdInputSchema,
   folderUpdateInputSchema,
 } from "./schemas.js";
+import {
+  pageDataListInputSchema,
+  pageDataReadInputSchema,
+} from "./page-data.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: whom a new version of an artifact is written by: the Agent whose key makes the call, or the owner. */
 const attributionOf = (access: RequestAccess) => {
@@ -68,6 +72,44 @@ export const artifactLibraryRouter = t.router({
     ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
   ),
 
+  pageData: onAgent({
+    permission: "artifacts:read",
+    input: pageDataListInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) =>
+    ctx.artifactLibrary.listPageData(input.id, input.prefix),
+  ),
+
+  readPiece: onAgent({
+    permission: "artifacts:read",
+    input: pageDataReadInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) =>
+    ctx.artifactLibrary.readPiece(input.id, input.name),
+  ),
+
+  listPieceNames: onAgent({
+    permission: "artifacts:read",
+    input: pageDataListInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) =>
+    ctx.artifactLibrary.listPieceNames(input.id, input.prefix),
+  ),
+
+  pageState: onAgent({
+    permission: "artifacts:read",
+    input: artifactIdInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) => ctx.artifactLibrary.pageState(input.id)),
+
+  snapshotCheck: onAgent({
+    permission: "artifacts:read",
+    input: artifactIdInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) =>
+    ctx.artifactLibrary.getSnapshotCheckHtml(input.id),
+  ),
+
   listVersions: onAgent({
     permission: "artifacts:read",
     input: artifactIdInputSchema,
@@ -101,6 +143,14 @@ export const artifactLibraryRouter = t.router({
     agent: (input) => ({ kind: "artifact", artifactId: input.id }),
   }).mutation(({ ctx, input: { id, ...rest } }) =>
     ctx.artifactLibrary.setSharing(id, rest),
+  ),
+
+  refreshSnapshot: onAgent({
+    permission: "artifacts:manage",
+    input: artifactIdInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).mutation(({ ctx, input }) =>
+    ctx.artifactLibrary.refreshSnapshot(input.id),
   ),
 
   delete: onAgent({
