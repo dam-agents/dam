@@ -56,7 +56,13 @@ const (
 	connectionAddressHeader           = "x-platform-conn"
 )
 
+// UNIT_BOUNDARY_DESCRIPTION: the bootstrap an agent's own gateway mounts. Only a controller that renders gateways dialling the shared ext-authz Service writes this name, so a controller older than that, rolled back to and forward again, never overwrites the config a labelled pod mounts.
 func EnvoyBootstrapName(instanceName string) string {
+	return instanceName + "-gateway-bootstrap"
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the name controllers before the shared ext-authz Service wrote and mounted. It is only ever deleted now.
+func legacyEnvoyBootstrapName(instanceName string) string {
 	return instanceName + "-envoy-bootstrap"
 }
 

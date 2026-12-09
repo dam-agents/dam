@@ -131,7 +131,6 @@ func TestASteadyVMReconcileReadsItsObjectsFromTheCaches(t *testing.T) {
 	assert.Zero(t, reads["dyn get certificates "+EnvoyLeafSecretName("my-agent")], "the agent's leaf Certificate comes from the cache")
 	assert.Zero(t, reads["dyn get certificates "+r.runnerTLSName(testOwner)], "the runner's Certificate comes from the cache")
 	assert.Zero(t, reads["dyn get authorizationpolicies my-agent-harness-allow"], "the harness AuthorizationPolicy comes from the cache")
-	assert.Zero(t, reads["dyn get authorizationpolicies my-agent-extauthz-allow"], "the ext-authz AuthorizationPolicy comes from the cache")
 	assert.Zero(t, reads["get secrets "+EnvoyLeafSecretName("my-agent")], "the machine's MITM CA is served from the key the watch was read for")
 	assert.Zero(t, reads["get secrets "+r.runnerName(testOwner)], "so is the runner's token")
 	assert.Zero(t, reads["get secrets "+r.runnerTLSName(testOwner)], "and the CA the runner is dialled with")
@@ -149,26 +148,21 @@ func startCredentialCache(t *testing.T, r *AgentReconciler) {
 	require.True(t, cache.WaitForCacheSync(t.Context().Done(), secrets.Informer().HasSynced))
 }
 
-// TEST_SCENARIO: an Agent's two AuthorizationPolicies live beside the api-server, in the release namespace, where a delete cannot be cascaded from the Agent and the release-namespace sweep is the only backstop. A policy deleted by hand is repaired by the next reconcile: the watch misses it, the miss is read live and the policy is written again.
+// TEST_SCENARIO: an Agent's harness AuthorizationPolicy lives beside the api-server, in the release namespace, where a delete cannot be cascaded from the Agent and the release-namespace sweep is the only backstop. A policy deleted by hand is repaired by the next reconcile: the watch misses it, the miss is read live and the policy is written again.
 func TestADeletedAuthorizationPolicyIsWrittenAgain(t *testing.T) {
 	ctx := context.Background()
 	r, _, agent := runningVMWithCaches(t)
 	policies := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace)
-	for _, name := range []string{"my-agent-harness-allow", "my-agent-extauthz-allow"} {
-		require.NoError(t, policies.Delete(ctx, name, metav1.DeleteOptions{}))
-	}
+	require.NoError(t, policies.Delete(ctx, "my-agent-harness-allow", metav1.DeleteOptions{}))
 	require.Eventually(t, func() bool {
 		_, harness := r.authzPolicyCache.get(r.config.ReleaseNamespace, "my-agent-harness-allow")
-		_, extAuthz := r.authzPolicyCache.get(r.config.ReleaseNamespace, "my-agent-extauthz-allow")
-		return !harness && !extAuthz
-	}, 5*time.Second, 20*time.Millisecond, "the watch saw the deletes")
+		return !harness
+	}, 5*time.Second, 20*time.Millisecond, "the watch saw the delete")
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
-	for _, name := range []string{"my-agent-harness-allow", "my-agent-extauthz-allow"} {
-		_, err := policies.Get(ctx, name, metav1.GetOptions{})
-		assert.NoError(t, err, "the deleted AuthorizationPolicy %s is written again", name)
-	}
+	_, err := policies.Get(ctx, "my-agent-harness-allow", metav1.GetOptions{})
+	assert.NoError(t, err, "the deleted harness AuthorizationPolicy is written again")
 }
 
 // TEST_SCENARIO: every reconcile listed its owner's credential Secrets live, payloads and all, to render the gateway. The watch the controller already runs on those Secrets answers instead, holding each key with one byte for a value that is set and no credential at all, and the gateway it renders is the one the live list rendered, so moving the read moves no gateway.

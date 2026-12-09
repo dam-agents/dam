@@ -360,3 +360,15 @@ func TestAnAwakeGatewayIsNotWrittenForTheRevisionHistoryLimit(t *testing.T) {
 	awake := getStatefulSet(t, r, desired.Name)
 	assert.Equal(t, int32(10), *awake.Spec.RevisionHistoryLimit)
 }
+
+// TEST_SCENARIO: the pods of every gateway the controller renders now dial the release's one ext-authz Service, and say so in a label, so a sweep can tell them from pods that may still dial an Agent's own ext-authz Service. The label is on the pods only: a StatefulSet's selector cannot change, and an owner gateway's Deployment must keep finding its old pods while it rolls.
+func TestGatewayPodsCarryTheSharedExtAuthzLabel(t *testing.T) {
+	ss := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	assert.Equal(t, "shared", ss.Spec.Template.Labels[labelExtAuthzShared])
+	assert.NotContains(t, ss.Spec.Selector.MatchLabels, labelExtAuthzShared)
+
+	dep := buildOwnerGatewayDeployment("owner-a", testConfig, nil, 1)
+	assert.Equal(t, "shared", dep.Spec.Template.Labels[labelExtAuthzShared])
+	assert.NotContains(t, dep.Spec.Selector.MatchLabels, labelExtAuthzShared)
+	assert.NotContains(t, dep.Labels, labelExtAuthzShared)
+}

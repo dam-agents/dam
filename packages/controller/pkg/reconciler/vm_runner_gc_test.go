@@ -132,6 +132,10 @@ func TestTheSweepKeepsARunnerWhoseDeploymentChangedUnderIt(t *testing.T) {
 	cs := r.client.(*fake.Clientset)
 	var guarded *metav1.Preconditions
 	cs.PrependReactor("delete", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		// TEST_SCENARIO: only the runner's Deployment is answered here, as a cluster that saw it change would; the owner gateway's Deployment has no delete of its own to refuse.
+		if del, ok := action.(k8stesting.DeleteAction); !ok || del.GetName() != r.runnerName(testOwner) {
+			return false, nil, nil
+		}
 		guarded = action.(k8stesting.DeleteAction).GetDeleteOptions().Preconditions
 		return true, nil, k8serrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "deployments"}, r.runnerName(testOwner), nil)
 	})
@@ -144,6 +148,29 @@ func TestTheSweepKeepsARunnerWhoseDeploymentChangedUnderIt(t *testing.T) {
 	assert.True(t, runnerClaimExists(t, r, testOwner), "a refused Deployment delete leaves the claim alone")
 	_, err := r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.NoError(t, err, "and the runner's token")
+}
+
+// TEST_SCENARIO: the runner is what brings the sweep back to an owner whose last Agent is gone, and the legacy files Secret is deleted by no other pass, so a runner removed over an owner gateway object that would not delete would leave that object for good. The runner stays until every one of them is confirmed gone.
+func TestTheSweepKeepsTheRunnerWhileTheOwnersGatewayIsNotGone(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	leaveRunnerUnused(t, r, node)
+
+	files := ownerGatewayFilesName(r.config.ReleaseName, testOwner)
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: files, Namespace: ns, Labels: ownerGatewayLabels(r.config.ReleaseName, testOwner)}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.DeleteAction).GetName() == files {
+			return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, files, stderrors.New("the delete is refused"))
+		}
+		return false, nil, nil
+	})
+
+	r.ReconcileOrphanMachines(ctx)
+
+	assert.True(t, runnerDeploymentExists(t, r, testOwner), "the runner stays while an owner gateway object could not be deleted")
 }
 
 // TEST_SCENARIO: an unused runner with nothing changing under it is still collected, whole.

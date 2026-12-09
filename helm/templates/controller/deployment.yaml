@@ -199,12 +199,14 @@ spec:
               value: {{ .Values.controller.machineDNSImage | quote }}
             - name: ENVOY_PORT
               value: {{ .Values.controller.envoyPort | default 10000 | quote }}
-            # ext-authz uses per-agent Services rendered by the
-            # controller (one Service per agent, AuthorizationPolicy-gated
-            # to the agent's own SA principal). The host is computed at
-            # render time as `<release>-extauthz-<id>.<release-ns>.svc.cluster.local`
-            # from PLATFORM_RELEASE_NAME + PLATFORM_RELEASE_NAMESPACE; no
-            # static EXT_AUTHZ_HOST is needed.
+            # ext-authz checks and spend records go to the release's own
+            # Service, `{{ include "platform.fullname" . }}-extauthz`, rendered
+            # by the chart. The host is computed at render time as
+            # `<release>-extauthz.<release-ns>.svc.cluster.local` from
+            # PLATFORM_RELEASE_NAME + PLATFORM_RELEASE_NAMESPACE, and the gRPC
+            # authority of each check names its Agent as
+            # `<release>-extauthz-<id>`, which is how the api-server tells them
+            # apart; no static EXT_AUTHZ_HOST is needed.
             - name: EXT_AUTHZ_PORT
               value: {{ .Values.apiServer.extAuthzPort | quote }}
             - name: EXT_AUTHZ_HOLD_SECONDS

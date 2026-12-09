@@ -422,11 +422,12 @@ func (r *AgentReconciler) applyHostRunnerEndpoints(ctx context.Context, svc *cor
 
 // UNIT_BOUNDARY_DESCRIPTION: how long a runner that cannot be reached, and whose owner has no Agent of any kind, is kept before the sweep removes it anyway. Only an agent's reconcile creates a runner, so such a runner serves nobody; the grace covers a runner that is merely restarting while its owner's Agents are being recreated. A machine that no Agent claims waits the same grace before the sweep collects it, since a List that reads empty comes and goes, and an Agent's workspace has no backup.
 const (
-	orphanGrace           = 30 * time.Minute
-	orphanAnchorPrefix    = "anchor/"
-	orphanReleasePrefix   = "release/"
-	orphanMachinePrefix   = "machine/"
-	orphanOwnerlessPrefix = "ownerless/"
+	orphanGrace            = 30 * time.Minute
+	orphanAnchorPrefix     = "anchor/"
+	orphanReleasePrefix    = "release/"
+	orphanMachinePrefix    = "machine/"
+	orphanOwnerlessPrefix  = "ownerless/"
+	orphanOwnerFilesPrefix = "owner-files/"
 )
 
 type graceTracker struct {
@@ -531,7 +532,11 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 		}
 		return
 	}
-	r.deleteOwnerGateway(ctx, owner)
+	if _, complete := r.deleteOwnerGateway(ctx, owner); !complete {
+		// UNIT_BOUNDARY_DESCRIPTION: the runner is the only thing that brings the sweep back to this owner, and the legacy files Secret is deleted here and nowhere else, since an owner that loses its last Agent never has one reconcile again to retire it. So the runner goes only once every owner gateway object is confirmed gone: a delete that failed is retried by the next sweep, which the kept runner guarantees.
+		slog.Info("orphan machine GC: runner kept, the owner gateway it left behind is not gone", "owner", owner)
+		return
+	}
 	left, err := runner.client.List(ctx)
 	if err != nil || len(left) > 0 {
 		slog.Info("orphan machine GC: runner kept, it is not empty", "owner", owner, "machines", len(left), "error", err)

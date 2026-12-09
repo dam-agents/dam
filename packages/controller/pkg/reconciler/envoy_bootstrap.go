@@ -41,6 +41,7 @@ type bootstrapParams struct {
 	APIServerHost          string
 	APIServerPort          int
 	HealthPath             string
+	ExtAuthzAuthority      string
 	ExtAuthzHost           string
 	ExtAuthzPort           int
 	ExtAuthzTimeoutSeconds int
@@ -130,7 +131,8 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 		APIServerHost:          cfg.APIServerHost(),
 		APIServerPort:          cfg.APIServerPort,
 		HealthPath:             platformGatewayHealthPath,
-		ExtAuthzHost:           cfg.ExtAuthzHostFor(instanceID),
+		ExtAuthzAuthority:      cfg.ExtAuthzHostFor(instanceID),
+		ExtAuthzHost:           cfg.ExtAuthzHost(),
 		ExtAuthzPort:           cfg.ExtAuthzPort,
 		ExtAuthzTimeoutSeconds: extAuthzTimeoutSeconds,
 		Telemetry:              telemetry,
@@ -1059,7 +1061,7 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 					"failure_mode_allow":    false,
 					"include_tls_session":   true,
 					"grpc_service": ev{
-						"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+						"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 						"timeout":    fmt.Sprintf("%ds", p.ExtAuthzTimeoutSeconds),
 					},
 				},
@@ -1276,7 +1278,7 @@ func extAuthzHTTPFilter(p bootstrapParams) ev {
 			"transport_api_version": "V3",
 			"failure_mode_allow":    false,
 			"grpc_service": ev{
-				"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+				"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 				"timeout":    fmt.Sprintf("%ds", p.ExtAuthzTimeoutSeconds),
 			},
 		},

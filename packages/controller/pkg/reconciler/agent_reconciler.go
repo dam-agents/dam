@@ -138,6 +138,8 @@ type AgentReconciler struct {
 	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing. Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
 	ownGatewayGone   sync.Map
 	ownerGatewayGone sync.Map
+	// UNIT_BOUNDARY_DESCRIPTION: owners whose legacy files Secret is known absent, so a steady reconcile does not read for it again; memory only, so a restart reads once more, and each rollout sweep pass clears it.
+	ownerLegacyFilesGone sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, meta metadata.Interface, cfg *config.Config) *AgentReconciler {
@@ -465,26 +467,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		func() error {
 			policy := BuildHarnessAuthorizationPolicy(name, r.config, agent.Namespace, ownerRef)
 			if ownerGatewayOn || onOwnerGateway {
-				admitOwnerGateway(policy, name, r.config.PrincipalFor(ownerGatewayName(r.config.ReleaseName, owner)), true)
+				admitOwnerGateway(policy, name, r.config.PrincipalFor(ownerGatewayName(r.config.ReleaseName, owner)))
 			}
 			if moved {
 				dropOwnPrincipal(policy)
 			}
 			if err := r.applyUnstructured(ctx, AuthzPolicyGVR, policy); err != nil {
 				return fmt.Errorf("applying harness authz policy: %v", err)
-			}
-			return nil
-		},
-		func() error {
-			policy := BuildExtAuthzAuthorizationPolicy(name, r.config, agent.Namespace, ownerRef)
-			if ownerGatewayOn || onOwnerGateway {
-				admitOwnerGateway(policy, name, r.config.PrincipalFor(ownerGatewayName(r.config.ReleaseName, owner)), false)
-			}
-			if moved {
-				dropOwnPrincipal(policy)
-			}
-			if err := r.applyUnstructured(ctx, AuthzPolicyGVR, policy); err != nil {
-				return fmt.Errorf("applying ext-authz authz policy: %v", err)
 			}
 			return nil
 		},
@@ -550,6 +539,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 				r.deleteOwnGateway(ctx, name)
 			}
 			return nil
+		}
+		if moved {
+			// UNIT_BOUNDARY_DESCRIPTION: the agent moved back off its owner gateway after this reconcile skipped writing its bootstrap, so the digest a StatefulSet would carry names bytes the ConfigMap does not hold, and a pod started from it would read an older bootstrap under a template that says otherwise. The next reconcile writes both.
+			return fmt.Errorf("agent %s: its gateway moved back after the bootstrap write was skipped, requeuing", name)
 		}
 		machineGatewayIP := gatewayIP
 		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
