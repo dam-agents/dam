@@ -32,7 +32,6 @@ import {
   type SpeakerAgent,
   SpeakerRow,
 } from "./chat-message-speaker.js";
-import { NoAnswerNotice } from "./no-answer-notice.js";
 import { PermissionStatusLine } from "./permission-prompt.js";
 import { ProviderFailureCard } from "./provider-failure-card.js";
 import { QuietNotice } from "./quiet-notice.js";
@@ -55,7 +54,6 @@ interface BaseProps {
   continued?: boolean;
   arriving?: boolean;
   isLast: boolean;
-  endedWithoutAnswer?: boolean;
   hasPendingPermission: boolean;
   workingFor?: string;
   pendingNotice?: ReactNode;
@@ -137,7 +135,6 @@ export const ChatMessage = memo(function ChatMessage({
   continued = false,
   arriving = false,
   isLast,
-  endedWithoutAnswer = false,
   timeLabel,
   timeTitle,
   hasPendingPermission,
@@ -331,9 +328,6 @@ export const ChatMessage = memo(function ChatMessage({
         <QuietNotice testId="reply-output-limit-notice">
           Reply stopped at the output limit.
         </QuietNotice>
-      )}
-      {isAssistant && !streaming && endedWithoutAnswer && (
-        <NoAnswerNotice at={message.at} />
       )}
       {error &&
         isAssistant &&

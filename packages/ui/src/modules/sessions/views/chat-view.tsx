@@ -198,7 +198,6 @@ import { dockKey, maximizableView } from "../lib/dock.js";
 import { draftKey } from "../lib/draft-key.js";
 import { EXAMPLE_PROMPTS } from "../lib/example-prompts.js";
 import { newLiveArrivals, noteArrivals } from "../lib/live-arrivals.js";
-import { replyWithoutAnswer } from "../lib/reply-without-answer.js";
 import { sendPreparation } from "../lib/send-preparation.js";
 import { applySettingChanges } from "../lib/session-settings.js";
 import { primaryProfileOf, subagentProfileOf } from "../lib/subagent-choice.js";
@@ -272,7 +271,6 @@ export function ChatView() {
       ),
     [messages, attribution.verdicts],
   );
-  const unanswered = useMemo(() => replyWithoutAnswer(shown), [shown]);
   const now = useNow(60_000);
   const { data: currentSession } = useAgentSession(selectedAgent, sessionId);
   const storedRunStarts = useStore((s) => s.runStarts);
@@ -1060,7 +1058,6 @@ export function ChatView() {
                                 k === members.length - 1 ? actions : undefined
                               }
                               isLast={item.index + k === shown.length - 1}
-                              endedWithoutAnswer={unanswered === m.id}
                               workingFor={workingFor}
                               showModel={runStarts.length > 0}
                               {...timeProps(m.at, now)}

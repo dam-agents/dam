@@ -54,14 +54,6 @@ For the Agent's owner, the card also offers to ask the [assistant](assistant.md#
 That opens the assistant's chat with the failure already in its composer, and sends nothing.
 The assistant's own chat never offers it.
 
-### A turn that ended with no answer
-
-A model can end its turn right after a tool step, with no text, and the harness still reports the turn as done.
-Such a reply shows a quiet notice under its last step, so it does not read as a finished answer.
-Only the latest message of the conversation carries it, once nothing runs and the agent has been quiet for a minute.
-A harness such as Claude Code shows each step of work it started on its own as a separate message.
-Such a step ends on a tool step while the agent goes on, so no earlier message carries the notice.
-
 ## Guarantees
 
 - The view adds no rule of its own: every switch it shows makes the same call as the Agent's settings, under the same permissions.

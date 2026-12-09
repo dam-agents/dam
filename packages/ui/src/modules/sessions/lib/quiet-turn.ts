@@ -42,7 +42,7 @@ export function lastOutputAtOf(
   return last;
 }
 
-export function isOpenTool(part: Message["parts"][number]): boolean {
+function isOpenTool(part: Message["parts"][number]): boolean {
   return (
     part.kind === "tool" &&
     (part.status === "pending" ||
