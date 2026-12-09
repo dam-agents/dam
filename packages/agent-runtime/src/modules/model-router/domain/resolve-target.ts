@@ -27,7 +27,13 @@ export interface ResolveInput {
 
 export type ResolveOutcome =
   | { ok: true; entry: CatalogEntry; publicName: string }
-  | { ok: false; status: 400 | 401 | 404 | 503; reason: string };
+  /* UNIT_BOUNDARY_DESCRIPTION: `bare` is a reason written for the person who owns the key, so the reply carries it without the router's own prefix; every other refusal names the router. */
+  | {
+      ok: false;
+      status: 400 | 401 | 404 | 503;
+      reason: string;
+      bare?: true;
+    };
 
 const serves = (
   p: CatalogProvider,
@@ -100,6 +106,7 @@ export function resolveTarget(input: ResolveInput): ResolveOutcome {
             failed.displayName,
             failed.listingFailure,
           ),
+          bare: true,
         };
       return {
         ok: false,

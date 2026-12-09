@@ -917,7 +917,7 @@ export function createConnectionsService(deps: {
       await relistOnAgents(conn.id);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a model provider's new key reaches the gateway on the next request, but an Agent's model catalog keeps the failed listing's reason until it lists again, which its own retry spaces minutes apart. Each Agent that holds the Connection is told to list now, and a push that fails is only logged: the key is written, and the retry still comes. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a model provider's new key takes effect once the gateway has synced its Secret, seconds later and with no restart, but an Agent's model catalog keeps the failed listing's reason until it lists again, which its own retry spaces minutes apart. Each Agent that holds the Connection is told to list now, and a push that fails is only logged: the key is written, and the retry still comes. */
   async function relistOnAgents(connectionId: string): Promise<void> {
     for (const agentId of await deps.repo.listAgentsForConnection(
       connectionId,
@@ -4594,6 +4594,8 @@ export function createConnectionsService(deps: {
             new Set(owned.map((c) => c.id)),
             "connection.update.fanout_failed",
           );
+          if (providerTypeForTemplateId(keep.templateId) !== null)
+            await relistOnAgents(keep.id);
         }
       },
     );

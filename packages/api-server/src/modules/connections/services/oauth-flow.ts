@@ -1,10 +1,9 @@
 import { ZodError } from "zod";
 import { TRPCError } from "@trpc/server";
-import {
-  providerTypeForTemplateId,
-  type Connection,
-  type ConnectionAuthConfig,
-  type SecretRef,
+import type {
+  Connection,
+  ConnectionAuthConfig,
+  SecretRef,
 } from "api-server-api";
 import type { OAuthEngine } from "../infrastructure/oauth-engine.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
@@ -34,7 +33,6 @@ import {
 } from "./github-children.js";
 import { withoutParentScope } from "../domain/github-parent.js";
 import { recordAccountLabel } from "./account-label.js";
-import { relistConnection } from "./contribution-fanout.js";
 import { createMcpToolList } from "./mcp-tool-list.js";
 import { mcpServerOf, type McpToolLister } from "../domain/tool-access.js";
 import { emit, EventType } from "../../../events.js";
@@ -336,12 +334,6 @@ export function createOAuthFlowService(deps: {
           kind: template?.category === "mcp" ? "mcp" : "oauth_app",
         });
       }
-      if (providerTypeForTemplateId(conn.templateId) !== null)
-        await relistConnection(
-          deps.runtimeMutator,
-          await deps.repo.listAgentsForConnection(conn.id),
-          conn.id,
-        );
 
       const madeFrom = conn.isParent
         ? await deps.repo.listChildren(conn.id)

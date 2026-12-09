@@ -32,24 +32,6 @@ export interface ContributionFanOut {
   relist(agentId: string, connectionId: string): Promise<void>;
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the push behind `relist`, for a caller that
- * holds the Agents of a Connection without a fan-out of its own (an OAuth
- * re-authorization): each Agent gets one event on its next state apply.
- */
-export async function relistConnection(
-  runtimeMutator: RuntimeMutator,
-  agentIds: readonly string[],
-  connectionId: string,
-): Promise<void> {
-  for (const agentId of agentIds) {
-    await runtimeMutator.bump(agentId, [
-      connectionCredentialChangedEvent(agentId, connectionId, new Date()),
-    ]);
-    await runtimeMutator.enqueueAfterCommit(agentId);
-  }
-}
-
 export function createContributionFanOut(deps: {
   port: FanOutPort;
   runtimeMutator: RuntimeMutator;
@@ -107,7 +89,10 @@ export function createContributionFanOut(deps: {
     project,
     publish,
     async relist(agentId: string, connectionId: string): Promise<void> {
-      await relistConnection(deps.runtimeMutator, [agentId], connectionId);
+      await deps.runtimeMutator.bump(agentId, [
+        connectionCredentialChangedEvent(agentId, connectionId, new Date()),
+      ]);
+      await deps.runtimeMutator.enqueueAfterCommit(agentId);
     },
     async apply(input) {
       await project(input);

@@ -658,6 +658,15 @@ describe("the model catalog", () => {
     }
   });
 
+  /** TEST_SCENARIO: Two callers ask for a listing in the same breath, as a
+   * held prompt and a scheduled run do. They join the one pass already
+   * running, so one provider is listed once, not twice. */
+  it("joins the pass already running instead of starting another", async () => {
+    const { catalog, discover } = catalogWith(BOTH, [ibmLayer, cbLayer]);
+    await Promise.all([catalog.refreshOnce(), catalog.refreshOnce()]);
+    expect(discover.calls).toHaveLength(2);
+  });
+
   /** TEST_SCENARIO: A key the provider rejects, one it will not allow to list,
    * and a provider that answers nothing usable are told apart, so a chat can
    * name the fix; the models the provider listed before it failed stay served

@@ -27,11 +27,12 @@ export function failedListingFor(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what a person reads when a turn or a model call
- * stops on a failed listing. A rejected key starts with the hint the app
- * already recognises, so it passes through as written and names where the key
- * is replaced; a denial adds that the key lacks permission to list; an
- * unreachable provider says to try again later. No HTTP codes, and no word
- * from inside the router or its catalog.
+ * stops on a failed listing, and only what that failure justifies. A rejected
+ * key starts with the hint the app already recognises, so it passes through as
+ * written and names where the key is replaced. A 403 is a key the provider
+ * accepts and does not let list, so it asks for the permission alone and never
+ * for a new key; a provider that could not be reached asks for neither. No
+ * HTTP codes, and no word from inside the router or its catalog.
  */
 export function listingFailureMessage(
   displayName: string,
@@ -40,6 +41,6 @@ export function listingFailureMessage(
   if (failure.kind === "unreachable")
     return `${displayName} could not be reached to list its models, so the agent can't answer. Try again in a few minutes.`;
   return failure.httpStatus === 403
-    ? `${AUTH_ERROR_HINT} ${displayName} denied the key permission to list its models — check the key and its permissions in Settings › Providers.`
+    ? `${displayName} denied the key this agent uses permission to list its models, so the agent can't answer. Check the key and its permissions in Settings › Providers.`
     : AUTH_ERROR_HINT;
 }

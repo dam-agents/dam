@@ -425,6 +425,8 @@ describe("the model catalog a boot starts from", () => {
     });
     expect(waking.catalog.providers()[0]!.listingFailure).toBeUndefined();
     expect(waking.catalog.providers()[0]!.entries).toEqual([]);
+    const kept = readFileSync(cachePath, "utf8");
+    expect(kept).not.toContain("listingFailure");
   });
 
   /**

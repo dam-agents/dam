@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  AUTH_ERROR_HINT,
   acpNativeRowId,
   platformPromptAcceptedParamsSchema,
   platformPromptStartedParamsSchema,
@@ -33,15 +34,21 @@ export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the runtime refuses for lack of a model only
  * when no provider the agent holds serves the session, so the CLI adds the
- * command that grants one from here; a provider that could not list its
- * models is a key to replace, which the refusal itself already says.
+ * command that grants one from here. A provider that rejected its key already
+ * carries the hint that names where to replace it, so only that refusal earns
+ * a command; a provider the CLI cannot reach is left to its own advice, since
+ * nothing here can tell whether the key is at fault.
  */
-function noModelHint(error: { data?: unknown }): string {
+function noModelHint(error: { message?: unknown; data?: unknown }): string {
   const reason = (error.data as { platform?: { reason?: unknown } } | undefined)
     ?.platform?.reason;
   if (reason === NO_MODEL_REASON)
     return "\nhint: grant a model provider from `dam connection list` with `dam agent update <agent> --provider <connection>`";
-  return reason === PROVIDER_LISTING_FAILED_REASON
+  const rejectedKey =
+    reason === PROVIDER_LISTING_FAILED_REASON &&
+    typeof error.message === "string" &&
+    error.message.startsWith(AUTH_ERROR_HINT);
+  return rejectedKey
     ? "\nhint: check the provider's key with `dam connection test <connection>` (`dam connection list --providers` names it)"
     : "";
 }

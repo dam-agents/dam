@@ -198,8 +198,10 @@ export function createTriggerSessionDriver(deps: {
           sessionId = res.sessionId;
         }
 
-        if (!(await deps.modelReady(sessionId)))
-          throw new NoSessionModelError();
+        const ready = await deps
+          .modelReady(sessionId)
+          .catch((err: unknown) => asNoSessionModel(err));
+        if (!ready) throw new NoSessionModelError();
 
         const surface = steer
           ? MESSAGE_SURFACE

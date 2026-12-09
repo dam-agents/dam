@@ -224,10 +224,17 @@ function reply(
   status: number,
   dialect: ModelDialect | null,
   message: string,
+  prefixed = true,
 ): void {
   res
     .writeHead(status, { "content-type": "application/json" })
-    .end(errorBody(dialect, `model-router: ${message}`, status));
+    .end(
+      errorBody(
+        dialect,
+        prefixed ? `model-router: ${message}` : message,
+        status,
+      ),
+    );
 }
 
 export const keepHeaders = (
@@ -397,7 +404,13 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
         text: target.reason,
         permanent: true,
       });
-      return reply(res, target.status, dialect, target.reason);
+      return reply(
+        res,
+        target.status,
+        dialect,
+        target.reason,
+        target.bare !== true,
+      );
     }
     const { entry, publicName } = target;
     const layer = deps

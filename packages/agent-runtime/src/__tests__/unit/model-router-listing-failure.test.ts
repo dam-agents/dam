@@ -52,7 +52,7 @@ const provider = (
     template,
     displayName: `${alias} provider`,
     dialects,
-    status: "unavailable",
+    status: listingFailure === undefined ? "listed" : "unavailable",
     listedAt: null,
     ...(listingFailure && { listingFailure }),
     entries: upstreamIds.map((upstreamId): CatalogEntry => ({
@@ -159,7 +159,8 @@ describe("a model whose provider failed its listing", () => {
     const { status, body } = await call("ibm/aws/claude-opus-5-5");
     expect(status).toBe(401);
     expect(body.error?.type).toBe("authentication_error");
-    expect(body.error?.message).toContain(AUTH_ERROR_HINT);
+    expect(body.error?.message?.startsWith(AUTH_ERROR_HINT)).toBe(true);
+    expect(body.error?.message).not.toContain("model-router:");
   });
 
   /** TEST_SCENARIO: The provider denied the key permission to list its models.
@@ -175,7 +176,9 @@ describe("a model whose provider failed its listing", () => {
     try {
       const { status, body } = await call("anthropic/claude-opus-4-8");
       expect(status).toBe(401);
-      expect(body.error?.message).toContain("denied");
+      expect(body.error?.message).toContain("denied the key");
+      expect(body.error?.message).not.toContain(AUTH_ERROR_HINT);
+      expect(body.error?.message).not.toContain("model-router:");
     } finally {
       providers[2] = saved;
     }
@@ -187,6 +190,8 @@ describe("a model whose provider failed its listing", () => {
     const { status, body } = await call("cb/rits/zai-org/glm-5-3");
     expect(status).toBe(503);
     expect(body.error?.message).toContain("could not be reached");
+    expect(body.error?.message).not.toContain(AUTH_ERROR_HINT);
+    expect(body.error?.message).not.toContain("model-router:");
   });
 
   /** TEST_SCENARIO: The model is in the list the provider served before the

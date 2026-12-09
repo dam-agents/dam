@@ -9,9 +9,14 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
-import { serviceHarness } from "../helpers/connections-service.js";
+import {
+  newConnectionsStore,
+  serviceHarness,
+} from "../helpers/connections-service.js";
 
-const templates = createConnectionTemplateRegistry(buildCatalog());
+const templates = createConnectionTemplateRegistry(
+  buildCatalog({}, { curveBenderDeployment: true }),
+);
 
 function harness() {
   const events: { agentId: string; kind: string; payload: unknown }[] = [];
@@ -47,6 +52,65 @@ describe("a replaced connection key", () => {
       payload: { connectionId: id },
     });
     expect(JSON.stringify(events)).not.toContain("new-key");
+  });
+
+  /** TEST_SCENARIO: The subscription token of an Anthropic Connection is
+   * replaced through the same header path as a key, so the Agent lists its
+   * models again from it too. */
+  it("sends the relist for a subscription token", async () => {
+    const { svc, events } = harness();
+    const id = await svc.createFromTemplate({
+      templateId: "anthropic-oauth",
+      name: "subscription",
+      authKind: "header",
+      value: "old-token",
+    });
+    events.length = 0;
+
+    await svc.update(id, { value: "new-token" });
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "connection-credential-changed",
+      payload: { connectionId: id },
+    });
+  });
+
+  /** TEST_SCENARIO: The deployment's own Curve Bender key is rotated outside
+   * the Connections service and reconciled in place. The Secret is rewritten
+   * but the contributions are not, so the push that would follow a change is
+   * not there; the reconcile sends the relist itself. */
+  it("sends the relist when the deployment rotates its own key", async () => {
+    const store = newConnectionsStore();
+    const created = serviceHarness({
+      templates,
+      brandName: "Test",
+      store,
+      curveBenderDeploymentKey: "old-key",
+    });
+    await created.svc.reconcileManagedConnections();
+    const managed = [...store.rows.values()].find(
+      (row) => row.templateId === "curve-bender-deployment",
+    );
+    expect(managed).toBeDefined();
+
+    const events: { agentId: string; kind: string; payload: unknown }[] = [];
+    const rotated = serviceHarness({
+      templates,
+      brandName: "Test",
+      store,
+      curveBenderDeploymentKey: "new-key",
+      fanOutEvent: async (agentId, event) =>
+        void events.push({ agentId, ...event }),
+    });
+    await rotated.svc.reconcileManagedConnections();
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      agentId: "agent-1",
+      kind: "connection-credential-changed",
+      payload: { connectionId: managed!.id },
+    });
   });
 
   /** TEST_SCENARIO: A Connection no model catalog lists (a header credential

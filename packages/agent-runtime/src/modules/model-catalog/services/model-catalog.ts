@@ -31,6 +31,7 @@ import type {
 } from "agent-runtime-api";
 import { openJsonFile } from "../../../core/document-store.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
+import { failedListingFor } from "../domain/listing-failure.js";
 import type { RuntimeEnvState } from "../../runtime-channel/infrastructure/env-state-store.js";
 
 const REFRESH_MS = 30 * 60_000;
@@ -121,6 +122,11 @@ export interface ModelCatalog {
   forHarness(harness: string): CatalogEntry[];
   resolve(name: string, harness?: string): CatalogEntry | null;
   view(harness: string): HarnessCatalogView;
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, or, with no model, the provider that could have served the harness; null when the model is served, nothing failed, or nothing is known. */
+  listingFailureOf(
+    harness: string,
+    model: string | null,
+  ): { displayName: string; failure: ListingFailure } | null;
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
@@ -517,6 +523,28 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     return started;
   };
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: one rebuild pass, shared with the pass already
+   * running, and never a second one: a caller here asked for the catalog as
+   * it is now, not for anything a change during the pass would add. `run`
+   * loops over it so a change that lands mid-pass is answered by one more
+   * pass, and `start` and the retry timer go through that loop.
+   */
+  let pass: Promise<void> | null = null;
+
+  const onePass = (): Promise<void> => {
+    pass ??= (async () => {
+      try {
+        await rebuild();
+      } catch (err) {
+        deps.log(`[model-catalog] rebuild failed: ${(err as Error).message}`);
+      }
+    })().finally(() => {
+      pass = null;
+    });
+    return pass;
+  };
+
   const run = (): Promise<void> => {
     if (inFlight) {
       again = true;
@@ -525,11 +553,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     inFlight = (async () => {
       do {
         again = false;
-        try {
-          await rebuild();
-        } catch (err) {
-          deps.log(`[model-catalog] rebuild failed: ${(err as Error).message}`);
-        }
+        await onePass();
       } while (again);
     })().finally(() => {
       inFlight = null;
@@ -609,6 +633,29 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         null
       );
     },
+    listingFailureOf: (harness, model) => {
+      const known = withPending();
+      const binding = deps.harnesses[harness];
+      const parsed =
+        model === null
+          ? null
+          : parseQualifiedModel(model, { claudePrefix: true });
+      const failed =
+        parsed !== null
+          ? failedListingFor(known, parsed.alias, parsed.upstreamId)
+          : (known.find(
+              (p) =>
+                p.listingFailure !== undefined &&
+                binding !== undefined &&
+                servesHarness(p, harness, binding),
+            ) ?? null);
+      return failed?.listingFailure === undefined
+        ? null
+        : {
+            displayName: failed.displayName,
+            failure: failed.listingFailure,
+          };
+    },
     view: (harness): HarnessCatalogView => {
       const binding = deps.harnesses[harness];
       return {
@@ -662,7 +709,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       };
     },
     refresh,
-    refreshOnce: run,
+    refreshOnce: onePass,
     refreshForEnvChange,
     onChange: (listener) => {
       listeners.add(listener);

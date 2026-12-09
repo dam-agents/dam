@@ -89,7 +89,7 @@ Retries are bounded: once they run out, the event is recorded as failed, the age
 
 ### Re-listing a Connection's models
 
-The owner replaces a model provider's key, and the gateway injects it on the next request.
+The owner replaces a model provider's key, and the gateway injects it once it has synced the Secret, seconds later.
 An agent that already failed to list that provider would wait minutes for its next try, so the api-server sends each agent granted the Connection a `connection-credential-changed` event.
 It names the Connection, carries no part of the credential, and expires after ten minutes.
 The runtime starts a model catalog refresh and settles the event at once, so the delivery never waits for a gateway round trip.

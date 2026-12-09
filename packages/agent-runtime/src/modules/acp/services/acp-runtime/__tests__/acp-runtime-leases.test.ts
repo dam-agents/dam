@@ -38,7 +38,14 @@ import {
   removeKeptCatalogs,
   stateOf,
 } from "../../../../../__tests__/unit/model-catalog-fixture.js";
-import type { ModelCatalog } from "../../../../model-catalog/index.js";
+import {
+  createModelCatalog,
+  VENDORED_PRICE_TABLE,
+  watchHarnessCatalog,
+  type ModelCatalog,
+} from "../../../../model-catalog/index.js";
+import type { ModelDiscovery } from "../../../../runtime-channel/infrastructure/model-discovery.js";
+import { HARNESSES } from "../../../../../__tests__/unit/model-catalog-fixture.js";
 import type { RuntimeEnvState } from "../../../../runtime-channel/infrastructure/env-state-store.js";
 import {
   automaticModelOf,
@@ -109,8 +116,13 @@ function createLeaseWorld(opts: {
   sessionDefaults?: SessionDefaultsStore;
   beforeSpawn?: () => Promise<void>;
   listingFailure?: (
-    model: string,
+    model: string | null,
+    harness: string,
   ) => { displayName: string; failure: ListingFailure } | null;
+  automaticModel?: (
+    harness: string,
+    preferAliases: readonly string[],
+  ) => string | null;
   relistCatalog?: () => Promise<void>;
   log?: (msg: string) => void;
 }) {
@@ -159,6 +171,7 @@ function createLeaseWorld(opts: {
     }),
     ...(opts.sessionDefaults && { sessionDefaults: opts.sessionDefaults }),
     ...(opts.listingFailure && { listingFailure: opts.listingFailure }),
+    ...(opts.automaticModel && { automaticModel: opts.automaticModel }),
     ...(opts.relistCatalog && { relistCatalog: opts.relistCatalog }),
     settingScope: (_harness, id) => SESSION_SETTINGS[id] ?? null,
     settingsError: (_harness, settings) =>
@@ -2451,12 +2464,14 @@ describe("acp-runtime: one harness process per harness", () => {
   /** TEST_SCENARIO: The session's provider rejected its key and the catalog
    * holds nothing for it, so a harness would receive a prompt it can never
    * run: no model call follows, and the chat waits for ever. The prompt is
-   * held for one catalog rebuild, and refused with the rejected-key copy when
-   * the provider still cannot list — the fix the person can make themselves. */
+   * held for one catalog pass, and refused with the rejected-key copy when the
+   * provider still cannot list — the fix the person can make themselves. */
   it("refuses a prompt whose provider failed to list, after one relist", async () => {
     const relists: number[] = [];
     const world = createLeaseWorld({
       providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
       listingFailure: () => ({
         displayName: "IBM LiteLLM",
         failure: { kind: "rejected-key", httpStatus: 401 },
@@ -2482,7 +2497,7 @@ describe("acp-runtime: one harness process per harness", () => {
   });
 
   /** TEST_SCENARIO: The owner replaced the key while the prompt was held. The
-   * one rebuild the hold started lists the model again, so the prompt the
+   * one catalog pass the hold started lists the model again, so the prompt the
    * person already sent is delivered rather than refused. */
   it("delivers the held prompt when the relist recovers", async () => {
     let failed = true;
@@ -2492,6 +2507,8 @@ describe("acp-runtime: one harness process per harness", () => {
     });
     const world = createLeaseWorld({
       providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
       listingFailure: () =>
         failed
           ? {
@@ -2520,5 +2537,386 @@ describe("acp-runtime: one harness process per harness", () => {
 
     expect(client.reply(2)?.error).toBeUndefined();
     expect(promptTextsOf(harness)).toEqual(["hi"]);
+  });
+
+  /** TEST_SCENARIO: The key is replaced and the catalog change lands while a
+   * prompt is held. The change recycles harnesses so they read the new model
+   * list, and a recycle closes the connections of the clients it serves. The
+   * held prompt is replayed inside that change, before the recycle is asked
+   * for, so the person who sent it keeps the connection and the turn runs once
+   * on the process that is there. */
+  it("delivers a held prompt inside the catalog change, before the recycle", async () => {
+    let failing = true;
+    const models = (): string[] => ["aws/claude-opus-5-5"];
+    const catalog = catalogOn({
+      cachePath: keptCatalogPath(),
+      models,
+      state: stateOf(() => [IBM]),
+      status: () => (failing ? "unavailable" : "observed"),
+      httpStatus: () => 401,
+    }).catalog;
+    await catalog.refresh();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      relistCatalog: () => new Promise<void>(() => {}),
+    });
+    watchHarnessCatalog({
+      catalog,
+      harnesses: ["claude-code"],
+      changed: () =>
+        world.router.applyEnvChange({
+          namesChanged: false,
+          base: null,
+          providers: [],
+          harnesses: [{ id: "claude-code", namesChanged: false }],
+        }),
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    const harness = world.harness("claude-code");
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+    expect(client.reply(2)).toBeUndefined();
+
+    failing = false;
+    await catalog.refresh();
+    await settleTicks();
+
+    expect(client.isOpen()).toBe(true);
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual(["hi"]);
+    expect(client.reply(2)?.error).toBeUndefined();
+  });
+
+  /** TEST_SCENARIO: The person pressed Stop before the held prompt could run,
+   * and the key is replaced right after. The cancel is the Session's, so it
+   * takes back what that Session held: the prompt never reaches a harness, the
+   * cancel asks no process that does not exist, and the pass that lands later
+   * runs nothing. */
+  it("drops a held prompt when its session is cancelled", async () => {
+    let failing = true;
+    let finishRelist = (): void => {};
+    const relisting = new Promise<void>((resolve) => {
+      finishRelist = resolve;
+    });
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () =>
+        failing
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      relistCatalog: () => relisting,
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+
+    const harnessesBefore = world.harnessCount("claude-code");
+    client.send({
+      jsonrpc: "2.0",
+      method: "session/cancel",
+      params: { sessionId: "s-1" },
+    });
+    failing = false;
+    finishRelist();
+    await settleTicks();
+
+    expect(world.harnessCount("claude-code")).toBe(harnessesBefore);
+    expect(client.reply(2)).toBeUndefined();
+    const harness = world.harness("claude-code");
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A prompt waits on its provider's failed listing, and the
+   * person sends another while the provider already looks healthy again but
+   * the held pass has not landed. The later prompt queues behind the one
+   * already held, so the harness runs the turns in the order they were typed
+   * rather than the order the catalog happened to recover in. */
+  it("holds a later prompt of the session behind the one already held", async () => {
+    let failing = true;
+    let finishRelist = (): void => {};
+    const relisting = new Promise<void>((resolve) => {
+      finishRelist = resolve;
+    });
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () =>
+        failing
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      relistCatalog: () => relisting,
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    const harness = world.harness("claude-code");
+    client.send(frames.prompt(2, "s-1", "first"));
+    await settleTicks();
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual([]);
+
+    failing = false;
+    client.send(frames.prompt(3, "s-1", "second"));
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual([]);
+
+    finishRelist();
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual(["first"]);
+
+    harness.replyTo("session/prompt", { stopReason: "end_turn" });
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual(["first", "second"]);
+  });
+
+  /** TEST_SCENARIO: The pass a held prompt started takes longer than the wait
+   * the person was promised. The prompt is refused at the bound, and the pass
+   * landing afterwards neither runs it nor answers it a second time. */
+  it("refuses a held prompt when its one pass outlasts the listing wait", async () => {
+    vi.useFakeTimers();
+    let finishRelist = (): void => {};
+    const relisting = new Promise<void>((resolve) => {
+      finishRelist = resolve;
+    });
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "unreachable" },
+      }),
+      relistCatalog: () => relisting,
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "hi"));
+    expect(client.reply(2)).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(client.reply(2)?.error).toMatchObject({
+      message: expect.stringContaining("could not be reached"),
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+
+    finishRelist();
+    await settleTicks();
+    const harness = world.harness("claude-code");
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+    expect(promptTextsOf(harness)).toEqual([]);
+    expect(client.reply(2)?.error).toMatchObject({
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+  });
+
+  /** TEST_SCENARIO: No model is saved and the one provider that could serve
+   * the harness failed to list its models. The run is told what the provider
+   * did, not to connect a provider the agent already holds. */
+  it("names the provider's failure when no model is saved", async () => {
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      automaticModel: () => null,
+      listingFailure: (_model, harness) =>
+        harness === "claude-code"
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 403 },
+            }
+          : null,
+      relistCatalog: async () => {},
+    });
+    world.metadata.store.set("s-1", { mode: "chat", harness: "claude-code" });
+    const client = world.connect();
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+
+    expect(client.reply(2)?.error).toMatchObject({
+      message: expect.stringContaining("denied the key"),
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+  });
+
+  /** TEST_SCENARIO: Taking a message back cuts the conversation but runs no
+   * turn, so it needs no model, even from a provider that cannot list one. */
+  it("forwards a rewrite that submits no prompt while the provider fails", async () => {
+    let relists = 0;
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      automaticModel: () => null,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "rejected-key", httpStatus: 401 },
+      }),
+      relistCatalog: () => {
+        relists += 1;
+        return new Promise<void>(() => {});
+      },
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "platform/rewriteFrom",
+      params: {
+        sessionId: "s-1",
+        mode: "rewind",
+        messageId: "m-1",
+        upToMessageId: null,
+      },
+    });
+    await settleTicks();
+
+    expect(relists).toBe(0);
+    const refusal = client.reply(2)?.error as
+      { data?: { platform?: { reason?: string } } } | undefined;
+    expect(refusal?.data?.platform?.reason).toBeUndefined();
+  });
+
+  /** TEST_SCENARIO: A schedule fires while its provider rejects the key. The
+   * run fails with the provider's own copy instead of reporting a success no
+   * turn ran, and the prompt never reaches a harness that cannot answer. */
+  it("fails a scheduled run with its provider's failure", async () => {
+    const catalog = catalogOn({
+      cachePath: keptCatalogPath(),
+      models: () => ["aws/claude-opus-5-5"],
+      state: stateOf(() => [IBM]),
+      status: () => "unavailable",
+      httpStatus: () => 401,
+    }).catalog;
+    await catalog.refresh();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      modelRequired: true,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      relistCatalog: () => catalog.refreshOnce(),
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+
+    await expect(started).rejects.toThrow(/denied the key|rejected the key/);
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A schedule fires while its provider cannot list, and the
+   * key is replaced before that pass lands. The run waits for the pass, starts
+   * once it lists the model, and runs on it. */
+  it("runs a scheduled run once the pass lists its model again", async () => {
+    const state = { failing: true, hold: null as Promise<void> | null };
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const discover = (async () => {
+      if (state.hold) await state.hold;
+      if (state.failing)
+        return { status: "unavailable" as const, httpStatus: 401 };
+      const entries = [{ id: "aws/claude-opus-5-5", name: "opus" }];
+      return {
+        status: "observed" as const,
+        models: entries.map((e) => ({ value: e.id, name: e.name })),
+        entries,
+        via: "test",
+      };
+    }) as ModelDiscovery;
+    const catalog = createModelCatalog({
+      envState: stateOf(() => [IBM]),
+      envReady: () => true,
+      discover,
+      harnesses: HARNESSES,
+      table: VENDORED_PRICE_TABLE,
+      log: () => {},
+      spawnWaitMs: 10_000,
+    });
+    await catalog.refresh();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      modelRequired: true,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      relistCatalog: () => catalog.refreshOnce(),
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    state.hold = held;
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    expect(promptTextsOf(harness)).toEqual([]);
+
+    state.failing = false;
+    state.hold = null;
+    release();
+    expect((await started).sessionId).toBe("scheduled");
+    harness.replyToSession("session/set_config_option", "scheduled", {});
+    expect(promptTextsOf(harness)).toEqual(["due"]);
   });
 });
