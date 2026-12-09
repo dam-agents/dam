@@ -96,7 +96,7 @@ const bedrockLayer = {
 
 type Listing = Record<
   string,
-  { ids: string[]; info?: Record<string, object> } | "down"
+  { ids: string[]; info?: Record<string, object> } | "down" | { fail: number }
 >;
 
 function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
@@ -111,6 +111,8 @@ function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
     const answer = base ? listing[base] : undefined;
     if (!answer) return { status: "not-configured" as const };
     if (answer === "down") return { status: "unavailable" as const };
+    if ("fail" in answer)
+      return { status: "unavailable" as const, httpStatus: answer.fail };
     const entries = answer.ids.map((id) => ({
       id,
       name: id,
@@ -654,6 +656,43 @@ describe("the model catalog", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /** TEST_SCENARIO: A key the provider rejects, one it will not allow to list,
+   * and a provider that answers nothing usable are told apart, so a chat can
+   * name the fix; the models the provider listed before it failed stay served
+   * meanwhile. The next listing that succeeds forgets the reason. */
+  it("records why a listing failed, keeping the models, and clears it on success", async () => {
+    const listing: Listing = { "https://ibm.example": { ids: ["gpt-5.5"] } };
+    const { catalog } = catalogWith(listing, [ibmLayer]);
+    await catalog.refresh();
+    const ibmOf = () =>
+      catalog.providers().find((p) => p.connectionId === "conn-ibm")!;
+    expect(ibmOf().listingFailure).toBeUndefined();
+
+    listing["https://ibm.example"] = { fail: 401 };
+    await catalog.refreshOnce();
+    expect(ibmOf().listingFailure).toEqual({
+      kind: "rejected-key",
+      httpStatus: 401,
+    });
+    expect(ibmOf().entries.map((e) => e.name)).toEqual(["ibm/gpt-5.5"]);
+
+    listing["https://ibm.example"] = { fail: 403 };
+    await catalog.refreshOnce();
+    expect(ibmOf().listingFailure).toEqual({
+      kind: "rejected-key",
+      httpStatus: 403,
+    });
+
+    listing["https://ibm.example"] = { fail: 503 };
+    await catalog.refreshOnce();
+    expect(ibmOf().listingFailure).toEqual({ kind: "unreachable" });
+
+    listing["https://ibm.example"] = { ids: ["gpt-5.5"] };
+    await catalog.refreshOnce();
+    expect(ibmOf().listingFailure).toBeUndefined();
+    expect(ibmOf().entries.map((e) => e.name)).toEqual(["ibm/gpt-5.5"]);
   });
 });
 

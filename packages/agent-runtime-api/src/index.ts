@@ -27,6 +27,7 @@ export {
   PIN_MODEL_METHOD,
   NO_MODEL_REASON,
   MODEL_REFUSED_BY_HARNESS_REASON,
+  PROVIDER_LISTING_FAILED_REASON,
   CONFIGURE_SESSION_METHOD,
 } from "./modules/sessions/types.js";
 export {
@@ -253,6 +254,7 @@ export {
   invocationCancelEventPayload,
   sessionMessageEventPayload,
   startupItemsEventPayload,
+  connectionCredentialChangedEventPayload,
   workspaceCommandEventPayload,
   agentInstructionsEventPayload,
   workspaceSeedEventPayload,
@@ -283,6 +285,7 @@ export type {
   SessionMessageEventPayload,
   ScheduleResetEventPayload,
   StartupItemsEventPayload,
+  ConnectionCredentialChangedEventPayload,
   WorkspaceSeedEventPayload,
   KitSeedEventPayload,
   HarnessConfigEventPayload,

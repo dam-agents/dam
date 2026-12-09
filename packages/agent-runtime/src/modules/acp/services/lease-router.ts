@@ -26,6 +26,7 @@ import {
   isPlatformSubagentSetting,
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
+  PROVIDER_LISTING_FAILED_REASON,
   sessionTypeSchema,
   sessionDefaultKind,
   sessionSettingsSchema,
@@ -38,10 +39,12 @@ import {
   RUN_ENDED_CAPABILITY,
   SERVES_STEERING_CAPABILITY,
   STEER_METHOD,
+  type ListingFailure,
 } from "api-server-api";
 import type { EnvChange } from "../../runtime-channel/drivers/env-plugin.js";
 import type { KeepPolicy } from "../../processes/index.js";
 import { platformOf, withPlatform } from "../domain/platform-meta.js";
+import { listingFailureMessage } from "../../model-catalog/domain/listing-failure.js";
 
 export interface LeasePair {
   harness: string;
@@ -78,6 +81,12 @@ export interface LeaseRouterDeps {
   ) => Record<string, string> | undefined;
   modelRequired: (harness: string) => boolean;
   modelUsable?: (harness: string, model: string) => boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not name the model among its kept entries; null when the model is served, unknown, or run natively. */
+  listingFailure?: (
+    model: string,
+  ) => { displayName: string; failure: ListingFailure } | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: one model catalog rebuild pass, awaited and shared with a pass already running, which does not hold the next harness spawn as an outside refresh does. */
+  relistCatalog?: () => Promise<void>;
   automaticModel?: (
     harness: string,
     preferAliases: readonly string[],
@@ -150,6 +159,7 @@ interface Attachment {
 const DEFAULT_IDLE_CHECK_MS = 30_000;
 const DEFAULT_LEASE_IDLE_MS = 10 * 60_000;
 const DEFAULT_MODEL_WAIT_MS = 30_000;
+const LISTING_WAIT_MS = 10_000;
 const SWALLOWED_ID_PREFIX = "platform-lease-";
 const ROUTED_ID = /^platform-lease-in-([0-9a-f]+)-(\d+)-(.+)$/s;
 const REWRITE_FROM_METHOD = "platform/rewriteFrom";
@@ -521,8 +531,29 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     };
   }
 
+  function providerListingFailed(failed: {
+    displayName: string;
+    failure: ListingFailure;
+  }): object {
+    return {
+      code: -32001,
+      message: listingFailureMessage(failed.displayName, failed.failure),
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    };
+  }
+
   const missesModel = (choice: SessionChoice): boolean =>
     choice.model === null && deps.modelRequired(choice.harness);
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the provider behind the session's model, when a failed listing leaves it unable to say it serves that model. A model the harness runs natively has no listing behind it, so a failed routed listing of the same Connection never holds it. */
+  const listingFailed = (
+    choice: SessionChoice,
+  ): { displayName: string; failure: ListingFailure } | null => {
+    if (choice.model === null) return null;
+    if (deps.nativeConnectionOf?.(choice.harness, choice.model) != null)
+      return null;
+    return deps.listingFailure?.(choice.model) ?? null;
+  };
 
   function usable(harness: string, model: string | null): boolean {
     if (model === null) return false;
@@ -710,6 +741,37 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     for (const check of [...modelWaitChecks]) check();
   }
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a prompt whose model's provider failed its
+   * last listing is held, not forwarded: a harness with no model sends no
+   * call and answers nothing, so the talk would wait for ever. The hold starts
+   * one catalog rebuild, and ends when that rebuild lands or after its bound,
+   * so the frame is delivered when the model appeared and refused otherwise.
+   * A frame released here routes once more with `retried`, which is what stops
+   * a failed listing from holding the same frame again.
+   */
+  const heldForListing: { real: ClientChannel; data: string }[] = [];
+  let listingWait: ReturnType<typeof setTimeout> | null = null;
+
+  function holdForListing(real: ClientChannel, data: string): void {
+    heldForListing.push({ real, data });
+    if (listingWait !== null) return;
+    listingWait = setTimeout(releaseHeldForListing, LISTING_WAIT_MS);
+    listingWait.unref?.();
+    void (deps.relistCatalog?.() ?? Promise.resolve()).finally(
+      releaseHeldForListing,
+    );
+  }
+
+  function releaseHeldForListing(): void {
+    if (listingWait !== null) {
+      clearTimeout(listingWait);
+      listingWait = null;
+    }
+    for (const held of heldForListing.splice(0))
+      if (attachments.has(held.real)) route(held.real, held.data, true);
+  }
+
   function attemptModel(sessionId: string): boolean {
     const entry = deps.sessionMetadata.get(sessionId);
     if (!entry) return false;
@@ -737,7 +799,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     else runtime.markTurnFailed(sessionId);
   }
 
-  function route(real: ClientChannel, data: string): void {
+  function route(real: ClientChannel, data: string, retried = false): void {
     const attachment = attachments.get(real);
     if (!attachment) return;
     const frame = parseFrame(data) as
@@ -934,6 +996,22 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         deps.log(`dropped a prompt for ${sessionId}: the session has no model`);
         return;
       }
+    }
+    const failedListing = waitsForModel ? listingFailed(choice) : null;
+    if (failedListing !== null) {
+      if (!retried) {
+        holdForListing(real, data);
+        return;
+      }
+      if (method === "session/prompt") markTurnFailed(sessionId);
+      if (isRequest(frame)) {
+        refuse(real, frame.id, providerListingFailed(failedListing));
+        return;
+      }
+      deps.log(
+        `dropped a prompt for ${sessionId}: ${failedListing.displayName} could not list its models`,
+      );
+      return;
     }
     const lease = leaseFor(leasePairOf(choice));
     const v = channelOn(real, lease);

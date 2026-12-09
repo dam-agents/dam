@@ -207,15 +207,16 @@ const FOREIGN_THINKING_SESSIONS = 1000;
  */
 const STAMP_VALUE = /^[\x20-\x7e]{1,128}$/;
 
-function errorBody(dialect: ModelDialect | null, message: string): string {
+function errorBody(
+  dialect: ModelDialect | null,
+  message: string,
+  status: number,
+): string {
+  const type =
+    status === 401 ? "authentication_error" : "invalid_request_error";
   return dialect === "anthropic-messages"
-    ? JSON.stringify({
-        type: "error",
-        error: { type: "invalid_request_error", message },
-      })
-    : JSON.stringify({
-        error: { message, type: "invalid_request_error", code: null },
-      });
+    ? JSON.stringify({ type: "error", error: { type, message } })
+    : JSON.stringify({ error: { message, type, code: null } });
 }
 
 function reply(
@@ -226,7 +227,7 @@ function reply(
 ): void {
   res
     .writeHead(status, { "content-type": "application/json" })
-    .end(errorBody(dialect, `model-router: ${message}`));
+    .end(errorBody(dialect, `model-router: ${message}`, status));
 }
 
 export const keepHeaders = (

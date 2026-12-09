@@ -207,6 +207,7 @@ function makeService(
     fanOut: {
       project: async () => {},
       publish: async () => {},
+      relist: async () => {},
       apply: async () => {},
     },
     oauthFlow: unused(),

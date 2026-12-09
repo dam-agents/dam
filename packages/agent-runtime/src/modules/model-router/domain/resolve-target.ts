@@ -11,6 +11,10 @@ import type {
 } from "../../model-catalog/index.js";
 import { renderName, servesHarness } from "../../model-catalog/index.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
+import {
+  failedListingFor,
+  listingFailureMessage,
+} from "../../model-catalog/domain/listing-failure.js";
 
 export interface ResolveInput {
   model: string;
@@ -23,7 +27,7 @@ export interface ResolveInput {
 
 export type ResolveOutcome =
   | { ok: true; entry: CatalogEntry; publicName: string }
-  | { ok: false; status: 400 | 404; reason: string };
+  | { ok: false; status: 400 | 401 | 404 | 503; reason: string };
 
 const serves = (
   p: CatalogProvider,
@@ -70,6 +74,9 @@ function resolveQualified(
  * single answer: the first pass keeps the first match, so a catalog with two
  * spellings of one id responds as it did before the fallback existed.
  * The entry must serve the request's dialect: the router never translates.
+ * A qualified name its provider failed to list is refused as a rejected key
+ * or an unreachable provider, never as an unknown model: the model may well
+ * be there, and "unknown model" sends a person looking for the wrong thing.
  */
 export function resolveTarget(input: ResolveInput): ResolveOutcome {
   const { model, dialect, harness, providers, sessionModel } = input;
@@ -79,12 +86,27 @@ export function resolveTarget(input: ResolveInput): ResolveOutcome {
   let entry: CatalogEntry | null = null;
   if (parsed) {
     entry = resolveQualified(parsed, providers);
-    if (!entry)
+    if (!entry) {
+      const failed = failedListingFor(
+        providers,
+        parsed.alias,
+        parsed.upstreamId,
+      );
+      if (failed?.listingFailure !== undefined)
+        return {
+          ok: false,
+          status: failed.listingFailure.kind === "rejected-key" ? 401 : 503,
+          reason: listingFailureMessage(
+            failed.displayName,
+            failed.listingFailure,
+          ),
+        };
       return {
         ok: false,
         status: 404,
         reason: `unknown model '${model}' (granted providers: ${known})`,
       };
+    }
   } else {
     const bare =
       claudePrefix && model.startsWith(CLAUDE_MODEL_NAME_PREFIX)

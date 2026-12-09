@@ -1,6 +1,6 @@
 # Harness configuration
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 **Harness configuration** is how an agent's harnesses get their model and settings.
 Each session picks its harness, its model per turn, and settings such as mode and effort; the agent keeps defaults for sessions that pick nothing.
@@ -43,13 +43,9 @@ A saved model whose provider is gone also falls back to the automatic model.
 Only an agent that holds no model provider fails the run, saying to connect one.
 
 Turns the platform starts on its own run on the chat default: kit setup, and the result of a satellite Job or sub-agent that no waiting session takes.
-A session that a client starts with no model, as `dam run` does, gets the chat default filled in by the api-server.
-
 An agent from before per-session defaults has no saved pair.
-After its first `hello` on the Model Router, the api-server converts its old default once, while no model is saved.
-It keeps a model the agent was set to or mostly ran, and a model its starter kit names, where a granted provider lists it.
-Whatever stays open goes to the preferred model list.
-The owner is told on [Home](home-feed.md) when the conversion changed a default, or when an agent has no provider.
+The api-server converts its old default once, after its first `hello`, keeping a model a granted provider lists.
+The owner is told on [Home](home-feed.md) when that changed a default, or when an agent has no provider.
 
 ### The pickers
 
@@ -66,17 +62,15 @@ The person sees and switches the model in the harness's own screen, so a termina
 `agent-runtime` keeps one Model Catalog per agent.
 It lists every granted provider Connection's models under their qualified names, the alias fixed per preset ([connections](connections.md)).
 
-The catalog is rebuilt on every change of the agent's environment and on a timer.
+The catalog is rebuilt on every change of the agent's environment, when a Connection's credential is replaced, and on a timer.
 A failed listing keeps that Connection's last good list, marked unavailable, and never empties another's.
+It also remembers in memory why it failed (a rejected or denied key, or an unreachable provider) until a listing succeeds; a catalog restored from disk remembers none.
 
 A harness reads its model names and context windows only when it starts.
 So a new harness waits a bounded time until every granted Connection has a list.
 A list kept from the previous boot counts, so a wake whose kept lists cover every Connection starts at once.
 
-Each harness sees the models whose provider speaks one of its API dialects.
-Claude Code speaks Messages, Codex Responses, Bob, Copilot and Hermes chat, and Pi all three.
-A Connection must also supply the harness's authentication and endpoint, not just its dialect.
-So a subscription Connection is offered only to Claude Code.
+Each harness sees the models whose provider speaks one of its API dialects and supplies the harness's authentication and endpoint, so a subscription Connection is offered only to Claude Code.
 
 Bedrock is the one **native Connection**.
 The router lists no models for it, and only Claude Code and Pi run on it, in their own Bedrock mode.
@@ -94,7 +88,7 @@ It drops the harness's credential headers and sets the target Connection's place
 The router never holds a secret.
 
 The router books each call to the session it belongs to, from what each harness stamps on its calls.
-It stamps the call with that session for the gateway's spend [meter](spend-limits.md), and never passes on a stamp the harness sent.
+It stamps the call with that session for the gateway's spend [meter](spend-limits.md).
 Booking never picks the model.
 The router retries no failed call, since a second call is a second bill.
 It resends only a call a model refused for content the router can drop, such as an image.
@@ -105,6 +99,10 @@ The router moves such a **side call** to the session's provider, so a session mo
 A turn of the main conversation always runs on the model the session was given.
 
 A session's **subagent model** reaches the harness's own subagents, and a platform sub-agent the session spawns follows the session's platform sub-agent settings ([invocations](invocations.md)).
+
+A prompt or a call naming a model whose provider failed to list is refused, unless that listing held it.
+The refusal names what to fix, a rejected key or an unreachable provider, never an unknown model; the 404 stays for a provider that listed.
+A prompt first waits one rebuild, in case the owner replaced the key.
 
 ### Preferred models
 
@@ -117,7 +115,7 @@ A model matches by family, version and variant, so an older version never stands
 ### The Config panel
 
 The Config panel sets the defaults each carried harness keeps for all its sessions; it shows no model.
-A change fires one `harness-config` event over the [runtime channel](runtime-delivery.md), naming the harness it is for.
+A change fires one `harness-config` event over the [runtime channel](runtime-delivery.md) for that harness.
 `agent-runtime` writes the mapped keys into that harness's own config file once, and never asserts them again.
 So the file stays the owner's to edit, by hand or in the Files panel.
 

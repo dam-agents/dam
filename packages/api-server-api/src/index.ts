@@ -134,6 +134,7 @@ export type {
   ProviderCatalogView,
   ProviderListingSpec,
   ProviderListingStatus,
+  ListingFailure,
 } from "./modules/model-catalog/index.js";
 
 export type {

@@ -13,7 +13,10 @@ import {
   SessionType,
   type PlatformRunResult,
 } from "api-server-api";
-import { NO_MODEL_REASON } from "agent-runtime-api";
+import {
+  NO_MODEL_REASON,
+  PROVIDER_LISTING_FAILED_REASON,
+} from "agent-runtime-api";
 
 import { err, ok, type Result } from "../../../result.js";
 import {
@@ -30,13 +33,16 @@ export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the runtime refuses for lack of a model only
  * when no provider the agent holds serves the session, so the CLI adds the
- * command that grants one from here.
+ * command that grants one from here; a provider that could not list its
+ * models is a key to replace, which the refusal itself already says.
  */
 function noModelHint(error: { data?: unknown }): string {
   const reason = (error.data as { platform?: { reason?: unknown } } | undefined)
     ?.platform?.reason;
-  return reason === NO_MODEL_REASON
-    ? "\nhint: grant a model provider from `dam connection list` with `dam agent update <agent> --provider <connection>`"
+  if (reason === NO_MODEL_REASON)
+    return "\nhint: grant a model provider from `dam connection list` with `dam agent update <agent> --provider <connection>`";
+  return reason === PROVIDER_LISTING_FAILED_REASON
+    ? "\nhint: check the provider's key with `dam connection test <connection>` (`dam connection list --providers` names it)"
     : "";
 }
 

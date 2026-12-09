@@ -1,5 +1,8 @@
 import type { Connection, Contribution } from "api-server-api";
-import type { RuntimeMutator } from "../../runtime-delivery/index.js";
+import {
+  connectionCredentialChangedEvent,
+  type RuntimeMutator,
+} from "../../runtime-delivery/index.js";
 
 export interface FanOutPort {
   setConnectionGrants(agentId: string, connectionIds: string[]): Promise<void>;
@@ -25,6 +28,26 @@ export interface ContributionFanOut {
   apply(input: ContributionFanOutInput): Promise<void>;
   project(input: ContributionFanOutInput): Promise<void>;
   publish(agentId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: tells one Agent that a Connection it holds got a new credential, so its model catalog lists that provider again; nothing of the credential travels. */
+  relist(agentId: string, connectionId: string): Promise<void>;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the push behind `relist`, for a caller that
+ * holds the Agents of a Connection without a fan-out of its own (an OAuth
+ * re-authorization): each Agent gets one event on its next state apply.
+ */
+export async function relistConnection(
+  runtimeMutator: RuntimeMutator,
+  agentIds: readonly string[],
+  connectionId: string,
+): Promise<void> {
+  for (const agentId of agentIds) {
+    await runtimeMutator.bump(agentId, [
+      connectionCredentialChangedEvent(agentId, connectionId, new Date()),
+    ]);
+    await runtimeMutator.enqueueAfterCommit(agentId);
+  }
 }
 
 export function createContributionFanOut(deps: {
@@ -83,6 +106,9 @@ export function createContributionFanOut(deps: {
   return {
     project,
     publish,
+    async relist(agentId: string, connectionId: string): Promise<void> {
+      await relistConnection(deps.runtimeMutator, [agentId], connectionId);
+    },
     async apply(input) {
       await project(input);
       await publish(input.agentId);

@@ -17,6 +17,7 @@ import {
   type CatalogEntry,
   type CatalogProvider,
   type DiscoveredModel,
+  type ListingFailure,
   type ModelDiscovery,
   type PriceTable,
   type ProviderListingStatus,
@@ -123,6 +124,7 @@ export interface ModelCatalog {
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
+  refreshOnce(): Promise<void>;
   refreshForEnvChange(): Promise<void>;
   onChange(listener: () => void): () => void;
   start(): void;
@@ -152,7 +154,10 @@ export function modelCatalogCachePath(agentHome: string): string {
  * per granted provider Connection, which the Model Router routes by, the
  * harness catalogs and the picker are rendered from, and spend is priced by.
  * A listing that fails keeps the Connection's last good list, so a provider
- * outage hides nothing that was known. The list the agent last routed on is
+ * outage hides nothing that was known, and keeps in memory why it failed (a
+ * key the provider rejects, or will not let list) until a listing succeeds;
+ * the disk document keeps no reason, so a restored catalog knows none. The list
+ * the agent last routed on is
  * kept on its home volume as a versioned document whose schema restates these
  * types, so a cache another shape wrote is dropped rather than trusted, and a
  * boot whose env rail is already there restores it for the Connections the env
@@ -229,6 +234,11 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
   };
 
+  const failureOf = (httpStatus: number | undefined): ListingFailure =>
+    httpStatus === 401 || httpStatus === 403
+      ? { kind: "rejected-key", httpStatus }
+      : { kind: "unreachable" };
+
   const listProvider = async (
     layer: RuntimeEnvState["providers"][number],
     previous: CatalogProvider | undefined,
@@ -243,13 +253,16 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
     const outcome = await deps.discover(listing.spec, env);
     if (outcome.status !== "observed") {
+      const httpStatus =
+        "httpStatus" in outcome ? outcome.httpStatus : undefined;
       deps.log(
-        `[model-catalog] ${alias} (${layer.id}): listing ${outcome.status}${previous?.entries.length ? `; keeping ${previous.entries.length} known model(s)` : ""}`,
+        `[model-catalog] ${alias} (${layer.id}): listing ${outcome.status}${httpStatus === undefined ? "" : ` (HTTP ${httpStatus})`}${previous?.entries.length ? `; keeping ${previous.entries.length} known model(s)` : ""}`,
       );
       return {
         ...base,
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
+        listingFailure: failureOf(httpStatus),
         entries: previous?.entries ?? [],
       };
     }
@@ -345,7 +358,9 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
 
   const cacheDocument = (): CatalogCache => ({
     version: 1,
-    providers,
+    providers: providers.map(
+      ({ listingFailure: _failure, ...kept }): CatalogProvider => kept,
+    ),
     native: Object.fromEntries(native),
   });
 
@@ -647,6 +662,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       };
     },
     refresh,
+    refreshOnce: run,
     refreshForEnvChange,
     onChange: (listener) => {
       listeners.add(listener);

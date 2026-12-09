@@ -1,0 +1,209 @@
+/**
+ * TEST_OVERVIEW: a model whose provider could not list its models is not an
+ * unknown model. The Model Router answers 401 with the rejected-key copy when
+ * the provider rejected the key, 503 with the unreachable copy when it could
+ * not be reached, and keeps a model the provider listed before the failure
+ * routable — so a chat says what to fix instead of "unknown model", and a
+ * stale listing never takes a model away.
+ */
+import { createServer, type Server } from "node:http";
+import { once } from "node:events";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AUTH_ERROR_HINT } from "api-server-api";
+import type {
+  CatalogEntry,
+  CatalogProvider,
+  ModelMetadata,
+} from "../../modules/model-catalog/index.js";
+import { forHarness } from "../../modules/model-catalog/index.js";
+import {
+  composeModelRouter,
+  HARNESS_HEADER,
+  type ModelRouter,
+} from "../../modules/model-router/index.js";
+import type { ModelRouterBinding } from "../../modules/runtime-channel/manifest.js";
+
+const metadata: ModelMetadata = {
+  contextWindow: null,
+  maxOutputTokens: null,
+  reasoning: null,
+  vision: null,
+  cacheControl: null,
+  thinkingFormat: null,
+  prices: null,
+  source: { limits: "none", prices: "none" },
+};
+
+const provider = (
+  alias: "ibm" | "cb" | "anthropic",
+  upstreamIds: readonly string[],
+  listingFailure?: CatalogProvider["listingFailure"],
+): CatalogProvider => {
+  const template =
+    alias === "ibm"
+      ? "ibm-litellm"
+      : alias === "cb"
+        ? "curve-bender"
+        : "anthropic";
+  const dialects = ["anthropic-messages"] as const;
+  return {
+    alias,
+    connectionId: `conn-${alias}`,
+    template,
+    displayName: `${alias} provider`,
+    dialects,
+    status: "unavailable",
+    listedAt: null,
+    ...(listingFailure && { listingFailure }),
+    entries: upstreamIds.map((upstreamId): CatalogEntry => ({
+      name: `${alias}/${upstreamId}`,
+      alias,
+      connectionId: `conn-${alias}`,
+      template,
+      upstreamId,
+      dialects,
+      metadata,
+    })),
+  };
+};
+
+let upstream: Server;
+let upstreamBase: string;
+let router: ModelRouter;
+const forwarded: string[] = [];
+
+const providers = [
+  provider("ibm", ["gpt-5.5"], { kind: "rejected-key", httpStatus: 401 }),
+  provider("cb", [], { kind: "unreachable" }),
+  provider("anthropic", ["claude-opus-4-8"]),
+];
+const HARNESSES: Record<string, ModelRouterBinding> = {
+  "claude-code": { dialects: ["anthropic-messages"] },
+};
+
+beforeAll(async () => {
+  upstream = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+      model?: string;
+    };
+    forwarded.push(String(body.model));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ id: "m1", type: "message", content: [] }));
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const addr = upstream.address();
+  upstreamBase = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+
+  router = composeModelRouter({
+    leaseEnv: () => ({}),
+    catalog: {
+      providers: () => providers,
+      forHarness: (harness) =>
+        forHarness(
+          providers.flatMap((p) => p.entries),
+          harness,
+          HARNESSES[harness],
+        ),
+    },
+    envState: () => ({
+      env: {},
+      harnesses: [],
+      providers: [
+        {
+          id: "conn-ibm",
+          template: "ibm-litellm",
+          env: {
+            OPENAI_BASE_URL: upstreamBase,
+            OPENAI_API_KEY: "platform:conn:conn-ibm",
+          },
+        },
+      ],
+    }),
+    harnesses: HARNESSES,
+    defaultHarness: "claude-code",
+    port: 0,
+    log: () => {},
+  });
+  await router.listen();
+});
+
+afterAll(async () => {
+  await router.close();
+  upstream.close();
+});
+
+async function call(model: string): Promise<{
+  status: number;
+  body: { error?: { type?: string; message?: string } };
+}> {
+  const res = await fetch(`${router.baseUrl}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [HARNESS_HEADER]: "claude-code",
+    },
+    body: JSON.stringify({ model, max_tokens: 8, messages: [] }),
+  });
+  return { status: res.status, body: (await res.json()) as never };
+}
+
+describe("a model whose provider failed its listing", () => {
+  /** TEST_SCENARIO: The provider rejected its key, and the model the chat
+   * names is not in the list it served before. The call is refused as a
+   * rejected key, not as an unknown model, so the chat shows where to replace
+   * the key. */
+  it("answers 401 with the rejected-key copy", async () => {
+    const { status, body } = await call("ibm/aws/claude-opus-5-5");
+    expect(status).toBe(401);
+    expect(body.error?.type).toBe("authentication_error");
+    expect(body.error?.message).toContain(AUTH_ERROR_HINT);
+  });
+
+  /** TEST_SCENARIO: The provider denied the key permission to list its models.
+   * The refusal says so, so the owner checks the key's permissions rather than
+   * replacing a key that works. */
+  it("names the denial when the provider answered 403", async () => {
+    const denied = provider("anthropic", [], {
+      kind: "rejected-key",
+      httpStatus: 403,
+    });
+    const saved = providers[2]!;
+    providers[2] = denied;
+    try {
+      const { status, body } = await call("anthropic/claude-opus-4-8");
+      expect(status).toBe(401);
+      expect(body.error?.message).toContain("denied");
+    } finally {
+      providers[2] = saved;
+    }
+  });
+
+  /** TEST_SCENARIO: The provider could not be reached at all, so the call is
+   * refused as unavailable rather than unknown; it may work in a minute. */
+  it("answers 503 with the unreachable copy", async () => {
+    const { status, body } = await call("cb/rits/zai-org/glm-5-3");
+    expect(status).toBe(503);
+    expect(body.error?.message).toContain("could not be reached");
+  });
+
+  /** TEST_SCENARIO: The model is in the list the provider served before the
+   * failure, so it stays routable: the provider may still serve it, and the
+   * upstream's own answer decides. */
+  it("still routes a model the provider listed before the failure", async () => {
+    forwarded.length = 0;
+    const { status } = await call("ibm/gpt-5.5");
+    expect(status).toBe(200);
+    expect(forwarded).toEqual(["gpt-5.5"]);
+  });
+
+  /** TEST_SCENARIO: A provider that listed and does not name the model is an
+   * authoritative miss, which stays a 404: another provider is not guessed. */
+  it("keeps 404 for a model a listed provider does not serve", async () => {
+    const { status, body } = await call("anthropic/claude-opus-9");
+    expect(status).toBe(404);
+    expect(body.error?.message).toContain("unknown model");
+  });
+});

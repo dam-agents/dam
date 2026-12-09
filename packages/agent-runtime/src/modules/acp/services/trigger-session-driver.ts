@@ -1,6 +1,7 @@
 import {
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
+  PROVIDER_LISTING_FAILED_REASON,
   type SessionDefaultKind,
 } from "agent-runtime-api";
 import { createInProcessCaller } from "../infrastructure/in-process-request.js";
@@ -51,17 +52,26 @@ export class SessionModelError extends Error {
  * reason does, so a fire that ends without a model says a provider is missing.
  */
 export class NoSessionModelError extends Error {
-  constructor() {
-    super(
-      "not run: this agent has no model provider that serves this session. Connect a model provider on the agent's Providers page",
-    );
+  constructor(
+    message = "not run: this agent has no model provider that serves this session. Connect a model provider on the agent's Providers page",
+  ) {
+    super(message);
     this.name = "NoSessionModelError";
   }
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a run the runtime refuses for lack of a model is
+ * refused for good: nothing about the next attempt changes the provider's
+ * listing, so a scheduled or invocation run reports the refusal as its
+ * failure instead of waiting for a turn that never starts. A provider that
+ * could not list says so in its own words, which are what a person reads.
+ */
 function asNoSessionModel(err: unknown): never {
   const reason = platformReason(err);
   if (reason === NO_MODEL_REASON) throw new NoSessionModelError();
+  if (reason === PROVIDER_LISTING_FAILED_REASON)
+    throw new NoSessionModelError(`not run: ${(err as Error).message}`);
   throw err;
 }
 

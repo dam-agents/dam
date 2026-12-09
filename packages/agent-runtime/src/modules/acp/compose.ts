@@ -68,6 +68,7 @@ import {
 import type { KeepPolicy } from "../processes/index.js";
 import type { ModelCatalog } from "../model-catalog/index.js";
 import { automaticModelOf, modelUsableOn } from "./domain/catalog-model.js";
+import { failedListingFor } from "../model-catalog/domain/listing-failure.js";
 import {
   createTriggerSessionDriver,
   type TriggerSessionDriver,
@@ -419,6 +420,22 @@ export function composeAcp(opts: ComposeAcpOptions): {
     modelRequired: opts.modelRequired,
     modelUsable: (harness, model) =>
       modelUsableOn(opts.catalog, harness, model, opts.providerAliases()),
+    listingFailure: (model) => {
+      const parsed = parseQualifiedModel(model, { claudePrefix: true });
+      if (!parsed) return null;
+      const provider = failedListingFor(
+        opts.catalog.providers(),
+        parsed.alias,
+        parsed.upstreamId,
+      );
+      return provider?.listingFailure === undefined
+        ? null
+        : {
+            displayName: provider.displayName,
+            failure: provider.listingFailure,
+          };
+    },
+    relistCatalog: () => opts.catalog.refreshOnce(),
     automaticModel: (harness, preferAliases) =>
       automaticModelOf(
         opts.catalog,
