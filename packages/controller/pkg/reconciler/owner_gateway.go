@@ -169,6 +169,7 @@ func buildOwnerGatewayDeployment(owner string, cfg *config.Config, ownerRefs []m
 					AutomountServiceAccountToken:  &falseVal,
 					EnableServiceLinks:            &falseVal,
 					TerminationGracePeriodSeconds: &grace,
+					TopologySpreadConstraints:     gatewaySpread(),
 					Containers:                    []corev1.Container{envoy, dns},
 					Volumes: []corev1.Volume{
 						{Name: ownerGatewayFilesVolume, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name}}},
