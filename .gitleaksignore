@@ -1,0 +1,24 @@
+# Findings of gitleaks in the history of main as it was when check:secrets was
+# added. Each one was reviewed: test fixtures, example values of a contract,
+# identifiers in a minified bundle. None is a credential.
+# A new false finding takes a `gitleaks:allow` comment on its line instead.
+0cce8e3595ec4e2563cfaaf277b3759ea6d640c9:packages/vm-runner/contract/usage-capability.json:generic-api-key:2
+3040c4b18d7b693508554d6c07220829f2e46a95:packages/api-server/src/modules/connections/compose.ts:generic-api-key:78
+4dc97a98853cd8d9a1ba96848d26e967fd138642:packages/api-server/src/__tests__/helpers/test-cluster-cert.ts:private-key:23
+5dadd77586e84b8faa160167db68b23bac395667:packages/controller/pkg/vmrunner/server_test.go:generic-api-key:628
+614edf231a83722cf9efe6558f4c5de61f63c719:packages/api-server/src/__tests__/unit/cluster-ca-probe.test.ts:private-key:29
+876c73fb75ed6015e514c2180c8ea1e148e8d4e0:packages/api-server/src/__tests__/unit/satellite-file-transfer.test.ts:generic-api-key:34
+9a2c3220cd347027fb375c3e6db7e89bcac5105d:packages/vm-runner/contract/seed-capability.json:generic-api-key:2
+9ab70fad0500621a1178a0cc20bd0145e34d82b0:packages/api-server/src/__tests__/unit/kb-shares-service.test.ts:generic-api-key:27
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:generic-api-key:31
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:generic-api-key:35
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:generic-api-key:48
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:generic-api-key:70
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:generic-api-key:87
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:generic-api-key:88
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:jwt:73
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:jwt:75
+b8d4a766030e17b12938bb706e1cddd265d7d909:packages/api-server/src/__tests__/unit/sensitive-query.test.ts:private-key:91
+bc2fbee982ffd7823316962fbaae38feaa9f1c3f:packages/controller/pkg/vmrunner/console_test.go:generic-api-key:135
+bc2fbee982ffd7823316962fbaae38feaa9f1c3f:packages/controller/pkg/vmrunner/console_test.go:generic-api-key:138
+f2c2c46c4efe7397e689d95899339d8f0970caed:packages/api-server/src/modules/connections/compose.ts:generic-api-key:71

@@ -61,8 +61,13 @@ auto = true
 "go:sigs.k8s.io/controller-tools/cmd/controller-gen" = "0.23.0"
 "go:sigs.k8s.io/crdify" = "latest"
 "npm:json-schema-to-typescript" = "latest"
+# IBM's fork of detect-secrets, which check:secrets-baseline runs. It is
+# released neither to PyPI nor as a tag, so the version is a commit of its
+# master branch, which check:secrets would read as a key without the marker.
+"pipx:IBM/detect-secrets" = "f4b775c5c7adcebba29eb6d8bd3f641181ee4bfe" # gitleaks:allow
 crane = "latest"
 gh = "latest"
+gitleaks = "latest"
 go = "1.27"
 gum = "latest"
 helm = "latest"
