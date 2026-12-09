@@ -118,8 +118,11 @@ A permission request the agent sends with nobody watching is reported to the api
 ## Sessions from the removed terminal
 
 No Session runs in a terminal device: the platform offers no terminal and no shell into the machine.
-A Session an earlier web terminal left behind lists as a chat.
-Loading it replays what its harness kept, where the harness's ACP adapter can load its own sessions; a shell Session has nothing to replay.
+At start, the runtime turns each Session an earlier web terminal left behind into a chat, once.
+One whose harness took the Session id keeps it.
+One whose harness chose its own id, named in a pin file or a log's first line, moves to that id, where the harness loads it.
+A shell, or a Session with no conversation to load, retires like a deleted Session.
+A moved Session's old id finds nothing, and its earlier spend stays under that id.
 
 ## Guarantees
 

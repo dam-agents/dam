@@ -38,5 +38,5 @@ If accepted, this record supersedes ADR-146's statement that the owner's web ter
 
 - **Easier:** no endpoint in the runtime spawns a process for a person; the PTY's native dependency, its reaper, its liveness sweep and its relay with their own wake and supersede rules are gone.
 - **Harder:** a person cannot drive a harness's own TUI, its slash commands and screens, or run a command on the machine directly; they ask the agent instead, and each such command is the agent's own tool call, kept in its transcript.
-- **Harder:** `dam chat` shows text and one line per tool call, with no images, attachments or model switching yet, and old terminal Sessions replay only on harnesses whose ACP adapter loads their own sessions.
+- **Harder:** `dam chat` shows text and one line per tool call, with no images, attachments or model switching yet, and a one-time move at runtime start turns old terminal Sessions into chats: one that sat under an id of the harness's own changes its id, keeping its earlier spend under the old one, and a shell or one with no conversation to load retires.
 - **Committed-to:** any interactive way into the machine, a terminal included, needs a new ADR that supersedes this one.
