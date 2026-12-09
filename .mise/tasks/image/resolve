@@ -109,7 +109,9 @@ is_workload() { case " $WORKLOADS " in *" $1 "*) ;; *) return 1 ;; esac; }
 # Where a component's :oci task writes its image tar.
 tar_path() {
   local d=packages/keycloak-theme
-  [ "$1" = keycloak ] || for d in "packages/$1" "packages/agents/$1" "packages/e2e/agents/$1"; do [ -d "$d" ] && break; done
+  # Sentry's data check is the Sentry package's second image.
+  [ "$1" != sentry-data-check ] || d=packages/sentry
+  [ "$1" = keycloak ] || [ "$1" = sentry-data-check ] || for d in "packages/$1" "packages/agents/$1" "packages/e2e/agents/$1"; do [ -d "$d" ] && break; done
   echo "$d/dist/oci/$1.tar"
 }
 
@@ -147,6 +149,11 @@ own_paths() {
     # doesn't roll the Keycloak pod.
     keycloak) echo "packages/keycloak-theme packages/keycloak-environments packages/dev-config pnpm-lock.yaml .mise/tasks/image/pack .mise/config.toml" ;;
     default) echo "$MISE_IMAGE_PATHS packages/agents/default $(for h in $HARNESSES; do printf ' packages/agents/%s' "$h"; done)" ;;
+    # Sentry's two images, the onboarder's and the data check's: the Python
+    # package, whose uv.lock pins sentry and every other dependency, packed by
+    # image:pack onto the Python base the root config pins. The data check's
+    # weights are an input of the build, not a source of this repository.
+    sentry|sentry-data-check) echo "packages/sentry $PACK_TOOLING" ;;
     *) echo "unknown component: $1" >&2; return 1 ;;
   esac
 }
@@ -155,7 +162,7 @@ base_of() {
   if is_workload "$1"; then echo "default"; return; fi
   case "$1" in
     mock) echo "default" ;;
-    controller|api-server|keycloak|vm-runner|default) echo "" ;;
+    controller|api-server|keycloak|vm-runner|default|sentry|sentry-data-check) echo "" ;;
     *) echo "unknown component: $1" >&2; return 1 ;;
   esac
 }
@@ -257,6 +264,9 @@ self_check() {
   has "$(effective_paths api-server)" pnpm-lock.yaml
   has "$(effective_paths api-server)" packages/db
   has "$(effective_paths api-server)" .mise/tasks/image/pack
+  chk "$(tar_path sentry)" "packages/sentry/dist/oci/sentry.tar"
+  chk "$(tar_path sentry-data-check)" "packages/sentry/dist/oci/sentry-data-check.tar"
+  has "$(effective_paths sentry-data-check)" packages/sentry
   chk "$(base_of vm-runner)" ""
   has "$(effective_paths keycloak)" packages/keycloak-theme
   has "$(effective_paths keycloak)" .mise/config.toml

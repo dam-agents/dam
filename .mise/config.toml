@@ -42,6 +42,11 @@ base_image_controller = "registry.access.redhat.com/hi/core-runtime:latest@sha25
 # newer upstream release.
 base_image_keycloak = "quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43"
 base_image_debian = "mirror.gcr.io/library/debian:trixie-slim"
+# Sentry's two images (//packages/sentry:oci, :oci-data-check), whose site
+# packages are installed for this Python version. The pin is the 3.12.16
+# build of 2026-12-01T02:05Z (3.12.16-1796090752); the newer builds of the tag
+# were still under the 7-day floor.
+base_image_python = "registry.access.redhat.com/hi/python:3.12@sha256:aae7408e1b9943915b4ca8af41eb2bcd5fd5a7fa077b4e7f90a33f2a31ecb799"
 
 [deps.pnpm]
 auto = true
