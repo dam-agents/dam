@@ -565,7 +565,13 @@ func (r *AgentReconciler) refreshOwnerGatewayCredentials(ctx context.Context, ow
 		if pods.Items[i].DeletionTimestamp != nil {
 			continue
 		}
-		wait, err := r.nudgeCredentialSync(ctx, &pods.Items[i], hash, now)
+		// UNIT_BOUNDARY_DESCRIPTION: an owner gateway pod often starts in the same second an agent joins it, so the Secret it mounted can predate the files that agent's listener needs: a pod with no revision yet is synced like a changed one, and only once it is ready, since a sync asked for while its containers are still being created was lost and the listener waited for the kubelet's periodic sync.
+		fresh := pods.Items[i].Annotations[annGatewayCredentialsRev] == ""
+		if fresh && !isPodReady(pods.Items[i]) {
+			recheck = max(recheck, ownerGatewayPodStartRecheck)
+			continue
+		}
+		wait, err := r.nudgeCredentialSync(ctx, &pods.Items[i], hash, now, false)
 		if err != nil {
 			slog.Warn("owner gateway: asking the kubelet to refresh credentials failed; the periodic refresh still applies", "owner", owner, "pod", pods.Items[i].Name, "error", err)
 		}
@@ -962,6 +968,8 @@ func gatewayDeletesSettled(marks *sync.Map, key string, now time.Time) bool {
 const (
 	annOwnerGatewayServed = "agent-platform.ai/owner-gateway"
 	ownerListenerRecheck  = 2 * time.Second
+	// UNIT_BOUNDARY_DESCRIPTION: how soon a render comes back to a starting owner gateway pod to ask the kubelet for the files it mounted too early.
+	ownerGatewayPodStartRecheck = time.Second
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: reconciles an agent's gateway Service from one live read: creates it when absent, keeps its ClusterIP in place, and brings its selector, ports, owner reference and owner-gateway annotations to the desired state in a single write. A Service served by its owner gateway keeps selecting that pod on its own slot until the flag is off or the owner is refused and the agent's own gateway pod is ready again, or the agent is recorded asleep — nothing to serve, so it moves back and its wake uses its own gateway normally — when the move back keeps the slot and owner and clears the served and desired-up marks in that same write. A Service still selecting the owner gateway without the served mark records its owner (and recoverable slot) in the same write that replaces the selector, so no reader sees the own-gateway selector without the reservation.

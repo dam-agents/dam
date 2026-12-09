@@ -382,6 +382,39 @@ func TestOwnerGateway_ACredentialChangeSyncsItsPodTwice(t *testing.T) {
 	assert.Equal(t, "rotated", ownerPod().Annotations[annGatewayCredentialsRev], "a pod going away is not synced")
 }
 
+// TEST_SCENARIO: an owner gateway pod that starts as an agent joins can mount the Secret before that agent's files are in it, so a pod with no revision yet is not taken to have mounted the current one: while it starts it is left alone and asked about again soon, since a sync asked for during its container start was lost; once ready it is synced twice like a changed revision.
+func TestOwnerGateway_AStartingPodIsSyncedOnceReady(t *testing.T) {
+	r, _, _ := servedVMReconciler(t)
+	ctx, ns := context.Background(), "test-agents"
+	pod, err := r.client.CoreV1().Pods(ns).Get(ctx, "owner-gw-1", metav1.GetOptions{})
+	require.NoError(t, err)
+	delete(pod.Annotations, annGatewayCredentialsRev)
+	delete(pod.Annotations, annGatewayCredentialsResync)
+	pod.Status.Conditions = nil
+	_, err = r.client.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	requeued := &requeueLog{}
+	r.WithRequeue(t.Context(), requeued.add)
+	ownerPod := func() *corev1.Pod {
+		pod, err := r.client.CoreV1().Pods(ns).Get(ctx, "owner-gw-1", metav1.GetOptions{})
+		require.NoError(t, err)
+		return pod
+	}
+	now := time.Date(2026, 12, 9, 11, 15, 0, 0, time.UTC)
+
+	r.refreshOwnerGatewayCredentials(ctx, testOwner, "joined", []string{"my-agent"}, now)
+	assert.Empty(t, ownerPod().Annotations[annGatewayCredentialsRev], "a pod still starting is not synced")
+	assert.Equal(t, []time.Duration{ownerGatewayPodStartRecheck}, requeued.all(), "an agent comes back once it may have started")
+
+	started := ownerPod()
+	started.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	_, err = r.client.CoreV1().Pods(ns).Update(ctx, started, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	r.refreshOwnerGatewayCredentials(ctx, testOwner, "joined", []string{"my-agent"}, now.Add(time.Second))
+	assert.Equal(t, "joined", ownerPod().Annotations[annGatewayCredentialsRev])
+	assert.NotEqual(t, "joined", ownerPod().Annotations[annGatewayCredentialsResync], "the second sync is still due: the pod may have mounted an older Secret")
+}
+
 // TEST_SCENARIO: the failure of the vm lane was two volumes. Envoy read the file naming a new signing credential while the Secret that holds it had not been projected yet, built the provider, and the provider never read its file again; the listener was accepted, so the health path answered the current revision and nothing the controller reads said the agent was unsigned. The owner gateway's files and the connections' credentials are therefore one Secret mounted as one volume, which the kubelet flips once: a listener that names a credential and the credential itself become visible together, and no provider is built in the gap.
 func TestOwnerGateway_ItsFilesAndItsCredentialsAreOneVolume(t *testing.T) {
 	agent := vmAgentCR()
