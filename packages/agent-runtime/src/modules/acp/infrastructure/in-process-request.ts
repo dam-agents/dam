@@ -43,15 +43,14 @@ export class InProcessRequestError extends Error {
 
 export interface InProcessCaller {
   request<T>(method: string, params: unknown): Promise<T>;
-  notify(method: string, params: unknown): void;
-  // UNIT_BOUNDARY_DESCRIPTION: a notify that settles once the runtime sends a frame `accepted` matches, and fails on an error answer, on the connection closing first, or after `timeoutMs`; the answer at the end of the work counts as accepted.
+  // UNIT_BOUNDARY_DESCRIPTION: a request whose answer comes only at the end of the work, which settles once the runtime sends a frame `accepted` matches, and fails on an error answer, on the connection closing first, or after `timeoutMs`; the answer at the end of the work counts as accepted.
   notifyUntil(
     method: string,
     params: unknown,
     accepted: (frame: object) => boolean,
     timeoutMs: number,
   ): Promise<void>;
-  // UNIT_BOUNDARY_DESCRIPTION: a JSON-RPC notification, with no id, for a method the protocol defines as one (session/cancel); notify carries an id, which the runtime schedules as a request.
+  // UNIT_BOUNDARY_DESCRIPTION: a JSON-RPC notification, with no id, for a method the protocol defines as one (session/cancel); notifyUntil carries an id, which the runtime schedules as a request.
   signal(method: string, params: unknown): void;
   close(): void;
 }
@@ -144,10 +143,6 @@ export function createInProcessCaller(
         });
         sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
       });
-    },
-    notify(method: string, params: unknown) {
-      const id = nextId++;
-      sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     },
     notifyUntil(method, params, accepted, timeoutMs) {
       return new Promise<void>((resolve, reject) => {

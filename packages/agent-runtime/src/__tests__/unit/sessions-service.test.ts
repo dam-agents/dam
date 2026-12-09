@@ -194,7 +194,6 @@ describe("adoptHarnessTitle", () => {
           sessions: [{ sessionId: "term", title: "fix the login\nmore" }],
         } as T;
       },
-      notify: () => {},
       notifyUntil: async () => {},
       signal: () => {},
       close: () => {},
