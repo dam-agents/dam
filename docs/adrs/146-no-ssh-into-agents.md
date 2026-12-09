@@ -14,8 +14,12 @@ summary: Remove dam ssh, the api-server's SSH relay and the agent's per-connecti
 
 ## Context
 
-`dam ssh` gave a person a real SSH session into an autonomous agent's machine: a login shell, file copy, port forwards and editor remote sessions, tunnelled over a WebSocket through the api-server.
-A security review asked that an autonomous agent sandbox carry no SSH access, because it mixes a cloud coding environment into an autonomous agent runtime.
+`dam ssh` gave a person a real SSH session into an autonomous agent's machine, tunnelled over a WebSocket through the api-server.
+Beyond a shell, the agent's `sshd` allowed TCP forwarding and agent forwarding.
+A remote forward gave the sandbox a path to the person's own machine and every network it reaches, past the agent's gateway, so no egress rule, approval or audit applied to that traffic.
+Agent forwarding let code in the sandbox use the person's own SSH keys while the session was open, so the agent could act with a credential the platform never gave it.
+Both break the rules the sandbox rests on: the gateway is the machine's only network hop, and the agent never holds an upstream credential.
+A security review asked that an autonomous agent sandbox carry no SSH access.
 
 ## Decision
 
@@ -37,8 +41,8 @@ Restoring SSH from outside, in any form, needs a new ADR that supersedes this on
 
 ## Alternatives Considered
 
-- **Keep `dam ssh` for the owner only** — the review objects to SSH into the sandbox as such, and the owner was already its only user.
-- **Remove the web terminal too** — the review's concern is SSH from a person's own machine; the terminal stays owner-only behind `terminal:manage`.
+- **Keep `dam ssh` with forwarding turned off** — the review objects to SSH into the sandbox as such, and a shell alone is what the web terminal already gives the owner.
+- **Remove the web terminal too** — not decided here: the terminal carries only a terminal's input and output, with no channel past the gateway and no forwarded credential; whether interactive access as such must go is a separate decision.
 - **Remove the Environment Link as well** — it is the only way an agent reaches its Environments and sub-agents, and no outside party can dial it.
 
 ## Consequences
