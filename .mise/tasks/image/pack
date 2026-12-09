@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-#MISE description="Write an image tar for the host's arch: a directory's tree as one layer on a base image"
+#MISE description="Pack a directory tree on a base image for the target arch (default: host)"
 #MISE hide=true
 #MISE dir="{{cwd}}"
 # /// script
@@ -28,6 +28,7 @@ p.add_argument("base", help="Base image reference, pinned by digest, or a local 
 p.add_argument("root", help="Directory whose tree becomes the layer, at / or --at")
 p.add_argument("tar", help="Image tar to write, or with --layout the OCI layout directory")
 p.add_argument("tag", help="Tag the tar carries")
+p.add_argument("--arch", choices=("amd64", "arm64"), help="Target architecture of a cross-compiled payload (default: the host)")
 p.add_argument("--entrypoint", help="The image's ENTRYPOINT, its words separated by commas; it clears the base's CMD")
 p.add_argument("--cmd", help="The image's CMD, its words separated by commas")
 p.add_argument("--workdir")
@@ -43,7 +44,7 @@ p.add_argument("--root-layer", action="append", default=[], help="A directory wh
 p.add_argument("--layer", action="append", default=[], help="A further layer over <root>'s, as <uid:gid>=<image dir>=<dir>: <dir>'s tree at <image dir>, every entry owned by <uid:gid>, with no entries for <image dir> or its parents")
 args = p.parse_args()
 
-arch = {"aarch64": "arm64", "x86_64": "amd64"}.get(platform.machine(), platform.machine())
+arch = args.arch or {"aarch64": "arm64", "x86_64": "amd64"}.get(platform.machine(), platform.machine())
 cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "platform-image-pack"
 cache.mkdir(parents=True, exist_ok=True)
 # In the cache, so the base's blobs are hard links rather than copies.
@@ -155,6 +156,8 @@ try:
     if manifest.get("mediaType") != "application/vnd.oci.image.manifest.v1+json":
         raise SystemExit(f"image:pack: {args.base} is not an OCI image manifest")
     config = json.loads(blob(manifest["config"]["digest"]).read_text())
+    if args.arch and (config["architecture"], config["os"]) != (arch, "linux"):
+        raise SystemExit(f"image:pack: {args.base} is not a linux/{arch} base")
     config["rootfs"]["diff_ids"] += [l["digest"] for l in layers]
     config["history"] = config.get("history", []) + [{"created_by": "image:pack"} for _ in layers]
     c = config.setdefault("config", {})
