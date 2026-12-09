@@ -178,25 +178,32 @@ func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 	assert.NotContains(t, node.specs, "my-agent", "the start that crossed the delete left the machine up")
 }
 
-// TEST_SCENARIO: the cleanup read the Agent gone and then waited for the owner's lock, while an Agent was created again under the name. The machine of that name is the new Agent's by the time the cleanup gets the lock, so it is left alone.
-func TestADeleteThatWaitedForTheLockLeavesANewAgentsMachine(t *testing.T) {
-	ctx := context.Background()
-	agent := vmAgentCR()
-	r, node, _ := setupVMReconciler(t, agent)
-	require.NoError(t, r.Reconcile(ctx, agent))
-	uid := deleteAgentCR(t, r, "my-agent")
-	lock := r.ownerLock(testOwner)
-	lock.Lock()
-	deleted := make(chan error, 1)
-	go func() { deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid) }()
-	time.Sleep(100 * time.Millisecond)
-	recreated := vmAgentCR()
-	recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
-	createAgents(t, r, recreated)
-	lock.Unlock()
+// TEST_SCENARIO: the cleanup read the Agent gone and then waited for the owner's lock, while an Agent was created again under the name. When the same owner took it, the machine of that name on this runner is the new Agent's by the time the cleanup gets the lock, so it is left alone. When another owner took it, the new Agent's machine is on that owner's runner, and the old one here is still deleted.
+func TestADeleteThatWaitedForTheLockLeavesOnlyANewAgentsMachine(t *testing.T) {
+	for _, tc := range []struct {
+		owner   string
+		deleted []string
+	}{{testOwner, nil}, {"owner-b", []string{"my-agent"}}} {
+		t.Run(tc.owner, func(t *testing.T) {
+			ctx := context.Background()
+			agent := vmAgentCR()
+			r, node, _ := setupVMReconciler(t, agent)
+			require.NoError(t, r.Reconcile(ctx, agent))
+			uid := deleteAgentCR(t, r, "my-agent")
+			lock := r.ownerLock(testOwner)
+			lock.Lock()
+			deleted := make(chan error, 1)
+			go func() { deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid) }()
+			time.Sleep(100 * time.Millisecond)
+			recreated := vmAgentCR()
+			recreated.UID, recreated.Labels = "agent-uid-2", map[string]string{envoyOwnerLabel: tc.owner}
+			createAgents(t, r, recreated)
+			lock.Unlock()
 
-	require.NoError(t, <-deleted)
-	assert.Empty(t, node.deleted, "the cleanup deleted the machine of the Agent created since")
+			require.NoError(t, <-deleted)
+			assert.Equal(t, tc.deleted, node.deleted)
+		})
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the controller keeps in memory for one Agent incarnation: its running machine, a start held on an unreadable grant, and a start's memory grace.

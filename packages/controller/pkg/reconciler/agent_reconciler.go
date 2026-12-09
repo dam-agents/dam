@@ -931,10 +931,12 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	if err := r.deletePVCs(ctx, name); err != nil {
 		slog.Warn("deleted agent cleanup: PVCs remain", "agent", name, "error", err)
 	}
-	err = r.deleteMachine(ctx, name, owner, func(ctx context.Context) error {
+	// UNIT_BOUNDARY_DESCRIPTION: an Agent of another owner holds its machine on another runner, so it takes the name only on the one runner a host install has.
+	err = r.deleteMachine(ctx, name, owner, func(ctx context.Context, runnerOwner string) error {
 		switch live, err := r.backend.Get(ctx, name); {
-		case err == nil:
+		case err == nil && (r.config.VM.Runner.HostAddress != "" || AgentOwner(live.GetLabels()) == runnerOwner):
 			return fmt.Errorf("%w: %s", errNameTaken, live.GetUID())
+		case err == nil:
 		case !errors.IsNotFound(err):
 			return fmt.Errorf("reading the deleted agent: %w", err)
 		}

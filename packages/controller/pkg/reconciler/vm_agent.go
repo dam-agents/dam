@@ -668,23 +668,18 @@ func (r *AgentReconciler) cachedOwnerAgents(ctx context.Context, owner string) i
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an agent's machine lives on its owner's runner, so a delete that knows the owner goes to that runner alone, and an owner with no runner has no machine to delete. The runner's Deployment is read first, so an owner who never had a runner is not reported as an unreachable one. A delete with no owner, from an Agent whose labels the informer never saw, is offered to every runner, each of which ignores a machine it does not have. Anything a targeted delete misses, such as a machine left on a runner the Agent's owner label no longer names, is collected by the orphan sweep.
-// UNIT_BOUNDARY_DESCRIPTION: `nameFree`, when given, is asked under the owner's lock whether the name is still free: an Agent created again under it may have started its machine while this delete waited for the lock, and that machine is not this delete's.
-func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string, nameFree func(context.Context) error) error {
+// UNIT_BOUNDARY_DESCRIPTION: `nameFree`, when given, is asked under a runner's owner's lock whether the name is still free on that runner: an Agent created again under it may have started its machine there while this delete waited for the lock, and that machine is not this delete's. It answers errNameTaken for such a runner.
+func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string, nameFree func(ctx context.Context, runnerOwner string) error) error {
 	if owner == "" && r.config.VM.Runner.HostAddress == "" {
-		if nameFree != nil {
-			if err := nameFree(ctx); err != nil {
-				return err
-			}
-		}
 		r.unwatchMachine(name)
-		return r.deleteMachineEverywhere(ctx, name)
+		return r.deleteMachineEverywhere(ctx, name, nameFree)
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the whole delete holds the owner's lock, which a reconcile holds while it ensures the machine, so a start that read the Agent before the delete either lands first and is removed here, or reads the Agent gone under the lock and sends nothing.
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
 	if nameFree != nil {
-		if err := nameFree(ctx); err != nil {
+		if err := nameFree(ctx, owner); err != nil {
 			return err
 		}
 	}
@@ -715,7 +710,7 @@ func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string,
 	return nil
 }
 
-func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name string) error {
+func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name string, nameFree func(ctx context.Context, runnerOwner string) error) error {
 	runners, err := r.knownRunners(ctx)
 	if err != nil {
 		return fmt.Errorf("listing VM runners: %w", err)
@@ -727,9 +722,15 @@ func (r *AgentReconciler) deleteMachineEverywhere(ctx context.Context, name stri
 		}
 		lock := r.ownerLock(runner.owner)
 		lock.Lock()
-		err := runner.client.Delete(ctx, name)
+		var err error
+		if nameFree != nil {
+			err = nameFree(ctx, runner.owner)
+		}
+		if err == nil {
+			err = runner.client.Delete(ctx, name)
+		}
 		lock.Unlock()
-		if err != nil {
+		if err != nil && !errors.Is(err, errNameTaken) {
 			errs = append(errs, fmt.Errorf("owner %s: %w", runner.owner, err))
 		}
 	}
