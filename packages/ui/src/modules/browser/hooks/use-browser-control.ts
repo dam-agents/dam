@@ -44,8 +44,7 @@ type Client = ReturnType<typeof agentTrpc>;
  * to report tabs reports none, and is sent no tab. A select or close shows at
  * once, and one the runtime refuses falls back to the tabs it last reported.
  * After a new tab, an address or toolbar action acts on the new tab, never on
- * the one shown before (tab-target). `confirmedTab` is the tab the runtime
- * last reported in front, which a select shown at once reaches only later. An address the chat asks to show goes to
+ * the one shown before (tab-target). An address the chat asks to show goes to
  * the tab that already shows it, else a blank tab in front, else a new tab
  * (planShow), decided from the tabs the runtime reports once its browser is
  * ready: while it starts, the runtime drops tab actions, and would then bring
@@ -65,7 +64,6 @@ export function useBrowserControl(agentId: string) {
   const [error, setError] = useState<string | null>(null);
   const [watchKey, setWatchKey] = useState(0);
   const [connects, setConnects] = useState(0);
-  const [confirmedTab, setConfirmedTab] = useState<string | null>(null);
   const live = useRef(false);
   const pendingUrl = useRef<string | null>(null);
   const pendingShow = useRef<{ url: string; reload: boolean } | null>(null);
@@ -190,7 +188,6 @@ export function useBrowserControl(agentId: string) {
             if (url) run((client) => client.browser.navigate.mutate({ url }));
           }
           reported.current = parsed.data;
-          setConfirmedTab(parsed.data.activeTab ?? null);
           tabTarget.reported(parsed.data.activeTab);
           setSnapshot(parsed.data);
           const asked = pendingShow.current;
@@ -220,7 +217,6 @@ export function useBrowserControl(agentId: string) {
     page: snapshot.page ?? NO_PAGE,
     tabs: snapshot.tabs,
     activeTab: snapshot.activeTab ?? null,
-    confirmedTab,
     error,
     navigate,
     reload: () => onShownTab((client, i) => client.browser.reload.mutate(i)),
