@@ -1097,13 +1097,13 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
 		}},
 		{"Secret", EnvoyLeafSecretName(name), func() error { return r.deleteSecret(ctx, EnvoyLeafSecretName(name), opts) }},
+		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 		{"NetworkPolicy", name + "-gateway-ingress", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-ingress", opts)
 		}},
 		{"NetworkPolicy", name + "-gateway-egress", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
 		}},
-		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 	} {
 		if del.kind == "NetworkPolicy" && (!podGone || !complete) {
 			complete = false
@@ -1770,7 +1770,7 @@ func (r *AgentReconciler) rollOwnerGateways(ctx context.Context) {
 		slog.Warn("owner gateway rollout: listing owner gateways failed", "error", err)
 		return
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: a teardown that waits for its pods leaves the owner gateway's NetworkPolicies after its Deployment, and after a restart, or once no agent is on that gateway any more, nothing else names the owner, so its policies name it here. Under the owner's lock a live read confirms the Deployment is gone, since a render writes the policies before the Deployment; an owner with no Agent left loses the rest of its gateway, and one with Agents is rendered as their reconcile would, which removes a gateway none is on and writes back one that is still wanted.
+	// UNIT_BOUNDARY_DESCRIPTION: a teardown that waits for its pods leaves the owner gateway's NetworkPolicies after its Deployment, and after a restart, or once no agent is on that gateway any more, nothing else names the owner, so its policies name it here. Under the owner's lock a live read confirms the Deployment is gone, since a render writes the policies before the Deployment; an owner with no vm Agent left loses the rest of its gateway, and one with vm Agents is rendered as their reconcile would, which removes a gateway none is on and writes back one that is still wanted.
 	owners := map[string]bool{}
 	if policies, err := r.client.NetworkingV1().NetworkPolicies(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent}); err != nil {
 		slog.Warn("owner gateway rollout: listing owner gateway policies failed", "error", err)
@@ -1790,7 +1790,9 @@ func (r *AgentReconciler) rollOwnerGateways(ctx context.Context) {
 		if _, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{}); k8serrors.IsNotFound(err) {
 			if owned, err := r.ownerAgents(ctx, owner, true); err != nil {
 				slog.Warn("owner gateway rollout: listing the agents of an owner whose gateway is being removed failed", "owner", owner, "error", err)
-			} else if slices.ContainsFunc(owned, func(a *apiv1.Agent) bool { return a.DeletionTimestamp == nil }) {
+			} else if slices.ContainsFunc(owned, func(a *apiv1.Agent) bool {
+				return a.DeletionTimestamp == nil && (!r.specFromCustomResources() || a.Spec.IsVM())
+			}) {
 				if _, err := r.ensureOwnerGateway(ctx, owner); err != nil {
 					slog.Warn("owner gateway rollout: applying an owner gateway failed", "owner", owner, "error", err)
 				}
