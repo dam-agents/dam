@@ -48,6 +48,7 @@ export function createPlatformSearchHold(
         agentId: input.agentId,
         identity,
         query: shownQuery(input.query),
+        wholeQuery: input.query,
         key: `query:${createHash("sha256").update(input.query).digest("hex")}`,
         via,
         sessionId: input.sessionId,
@@ -77,7 +78,10 @@ export function createPlatformSearchHold(
         },
       });
       return outcome.kind === "refuse"
-        ? { ...outcome, text: platformSearchRefusalText(outcome.reason) }
+        ? {
+            ...outcome,
+            text: platformSearchRefusalText(outcome.reason, outcome.flagged),
+          }
         : outcome;
     },
   };

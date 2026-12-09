@@ -419,6 +419,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
     modelRequired: opts.modelRequired,
     modelUsable: (harness, model) =>
       modelUsableOn(opts.catalog, harness, model, opts.providerAliases()),
+    listingFailure: (model, harness) =>
+      opts.catalog.listingFailureOf(harness, model),
+    retrySoon: () => opts.catalog.retrySoon(),
     automaticModel: (harness, preferAliases) =>
       automaticModelOf(
         opts.catalog,

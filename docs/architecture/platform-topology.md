@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-05
+Last verified: 2026-12-09
 
 DAM runs as a few long-lived parts on Kubernetes.
 The `controller` turns the fleet's record into running parts.
@@ -64,7 +64,7 @@ A subscription starts with a hint to re-read everything, so a reconnect heals by
 `agent-runtime` is the platform's process inside each machine.
 It:
 
-- serves ACP chat sessions to several clients at once, with the harness as its subprocess, plus terminal sessions and the SSH transport behind `dam ssh`;
+- serves ACP chat sessions to several clients at once, with the harness as its subprocess, plus terminal sessions;
 - runs the [browser panel](browser-panel.md)'s display and browser;
 - holds the agent side of the [runtime channel](runtime-delivery.md): `hello` on boot and wake, then the state the api-server delivers;
 - serves a tRPC surface for files, the session list and the live panels' watches, and streams file imports and uploads to disk;

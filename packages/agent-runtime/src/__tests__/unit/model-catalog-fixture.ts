@@ -71,7 +71,11 @@ export const stateOf =
 
 export function discoveryOf(
   models: () => string[],
-  opts: { held?: boolean; status?: () => "observed" | "unavailable" } = {},
+  opts: {
+    held?: boolean;
+    status?: () => "observed" | "unavailable";
+    httpStatus?: () => number | undefined;
+  } = {},
 ): { discover: ModelDiscovery; release: () => void } {
   let release = (): void => {};
   const gate = new Promise<void>((resolve) => {
@@ -80,7 +84,12 @@ export function discoveryOf(
   const discover = (async () => {
     if (opts.held) await gate;
     if (opts.status?.() === "unavailable")
-      return { status: "unavailable" as const };
+      return {
+        status: "unavailable" as const,
+        ...(opts.httpStatus?.() !== undefined && {
+          httpStatus: opts.httpStatus(),
+        }),
+      };
     const entries = models().map((id) => ({ id, name: id }));
     return {
       status: "observed" as const,
@@ -98,11 +107,13 @@ export function catalogOn(opts: {
   state: () => RuntimeEnvState;
   held?: boolean;
   status?: () => "observed" | "unavailable";
+  httpStatus?: () => number | undefined;
   now?: () => Date;
 }): { catalog: ModelCatalog; release: () => void } {
   const { discover, release } = discoveryOf(opts.models, {
     ...(opts.held !== undefined && { held: opts.held }),
     ...(opts.status !== undefined && { status: opts.status }),
+    ...(opts.httpStatus !== undefined && { httpStatus: opts.httpStatus }),
   });
   const catalog = createModelCatalog({
     envState: opts.state,

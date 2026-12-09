@@ -95,7 +95,7 @@ A stopped machine keeps a zero grant, written once; its start looks again before
 
 ### Refusals
 
-Past 90% used, the runner creates and grows no machine and restores no seed.
+Past 90% used, the runner creates and grows no machine.
 Past 95%, where guests' writes fail, it boots a machine only while no other is up, since more could drain the reserve.
 So an owner whose agents sleep can wake one to clean up.
 Each refusal says how full the storage is and how to free it.

@@ -210,6 +210,88 @@ mod tests {
         );
     }
 
+    // TEST_SCENARIO: one directory reached through a bind mount is the same directory, which is how the runner proves a machine boots its cache entry behind another mount by device and inode rather than by the path in front of it. A unit test cannot mount, so this test runs itself again inside `unshare` and skips on a host that allows no user and mount namespace. The inner run also holds that the mount point is no symlink and that an unrelated directory is a different one, so the check cannot pass on two plain paths.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_reached_through_a_bind_mount_is_the_same_directory() {
+        const NAME: &str =
+            "files::tests::a_directory_reached_through_a_bind_mount_is_the_same_directory";
+        const INNER: &str = "VM_RUNNER_BIND_MOUNT_INNER";
+        const SOURCE: &str = "VM_RUNNER_BIND_MOUNT_SOURCE";
+        const TARGET: &str = "VM_RUNNER_BIND_MOUNT_TARGET";
+        const CHECKED: &str = "bind mount checked";
+        if std::env::var_os(INNER).is_some() {
+            let named = |name: &str| {
+                PathBuf::from(
+                    std::env::var_os(name).expect("the inner run is told both directories"),
+                )
+            };
+            let (source, target) = (named(SOURCE), named(TARGET));
+            assert!(
+                same_dir(&source, &target),
+                "{source:?} and {target:?} are no one directory through the bind mount"
+            );
+            assert!(
+                !fs::symlink_metadata(&target)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{target:?} is a symlink, so the mount proved nothing"
+            );
+            let unrelated = TempDir::new("bind-unrelated");
+            assert!(
+                !same_dir(&source, unrelated.path()),
+                "{source:?} is taken for a directory beside it"
+            );
+            println!("{CHECKED}");
+            return;
+        }
+        let source = TempDir::new("bind-source");
+        let target = TempDir::new("bind-target");
+        fs::write(source.path().join("kept"), b"kept").unwrap();
+        match std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "true"])
+            .output()
+        {
+            Ok(probe) if !probe.status.success() => {
+                eprintln!(
+                    "skipping {NAME}: this host allows no user and mount namespace to bind mount in: {}",
+                    String::from_utf8_lossy(&probe.stderr).trim()
+                );
+                return;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("skipping {NAME}: no unshare to bind mount with: {e}");
+                return;
+            }
+        }
+        let mounted = std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(format!(
+                "export {SOURCE}=\"$1\" {TARGET}=\"$2\"; mount --bind \"$1\" \"$2\" && exec \"$0\" --exact {NAME} --nocapture"
+            ))
+            .arg(std::env::current_exe().unwrap())
+            .arg(source.path())
+            .arg(target.path())
+            .env(INNER, "1")
+            .output()
+            .unwrap();
+        let shown = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&mounted.stdout),
+            String::from_utf8_lossy(&mounted.stderr)
+        );
+        assert!(
+            mounted.status.success(),
+            "{NAME} failed in a mount namespace of its own: {shown}"
+        );
+        assert!(
+            shown.contains("1 passed") && shown.contains(CHECKED),
+            "the inner run did not run exactly {NAME} through its checks: {shown}"
+        );
+    }
+
     // TEST_SCENARIO: a scratch tree and a credential directory must each be a directory nobody else has. Two calls with one prefix get two directories, and each is created with the mode asked for.
     #[test]
     fn every_unique_directory_is_a_new_one() {

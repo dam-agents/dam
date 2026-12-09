@@ -126,13 +126,11 @@ async fn a_machine_that_cannot_grow_is_booted_again_whole() {
 // TEST_SCENARIO: the RAM a grow asks for is what most often kills the machine asking, and one kill says nothing about whether the machine can grow. So a start whose grow ended with a killed VMM fails with that death named and the OOM count it made spent, and the machine is neither booted again at its full size right after the kill nor recorded as one that cannot grow. The next ensure retries it, which boots it small and grows it again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grow_whose_vmm_was_killed_is_not_booted_again_whole() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-grow-killed-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
+    let cgroup = crate::testdir::TempDir::new("grow-killed-cgroup");
     counted(&cgroup, 0);
     let h = Harness::with("grow-killed", |config| {
         config.boot_mib = 1024;
-        config.cgroup_dir = Some(cgroup.clone());
+        config.cgroup_dir = Some(cgroup.path().to_path_buf());
     });
     // TEST_SCENARIO: the kernel counts the grow's victim, and this runner last read a count of zero, so the failed start has the one kill to name its death with.
     counted(&cgroup, 1);
@@ -399,6 +397,10 @@ async fn a_wake_fails_clearly_when_its_entry_lost_its_record() {
     assert!(
         woken.message.contains("launch record"),
         "the wake did not name the record its entry lost: {woken:?}"
+    );
+    assert!(
+        woken.message.contains("pinned to a different digest"),
+        "the wake did not say what to do about the entry it cannot boot: {woken:?}"
     );
     assert_eq!(
         h.crane_log("digest") + h.crane_log("export"),

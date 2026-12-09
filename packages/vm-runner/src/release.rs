@@ -452,23 +452,13 @@ pub fn verify(dir: &Path, named: &str) -> anyhow::Result<()> {
 pub fn relabel(path: &Path, context: &str) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::ffi::OsStrExt;
-        let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-        // SAFETY: both names are NUL-terminated and live for the call, and the value pointer and length describe one live byte slice.
-        let rc = unsafe {
-            libc::lsetxattr(
-                path.as_ptr(),
-                c"security.selinux".as_ptr(),
-                context.as_ptr().cast(),
-                context.len(),
-                0,
-            )
-        };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        }
+        let flags = rustix::fs::XattrFlags::empty();
+        Ok(rustix::fs::lsetxattr(
+            path,
+            "security.selinux",
+            context.as_bytes(),
+            flags,
+        )?)
     }
     #[cfg(not(target_os = "linux"))]
     {

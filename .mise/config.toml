@@ -103,9 +103,13 @@ zizmor = "1.33.1"
 # `mbx setup` writes, declared in the project instead of a developer's config,
 # so nothing touches the global mise config or rust-analyzer's settings.
 # `MBX_DISABLE=1 cargo …` bypasses it for one command.
+# SOURCE_DATE_EPOCH is fixed for cargo alone: the cc crate reruns a build
+# script when it changes, and CI sets it to each commit's time to date images,
+# so every C-building crate (ring, zstd-sys, libsqlite3-sys) missed the cache
+# on every commit. 1980-01-01, the earliest date a zip archive can hold.
 [wrappers.cargo]
 command = "mbx"
-env = { MBX_CARGO_SHIM_MODE = "1" }
+env = { MBX_CARGO_SHIM_MODE = "1", SOURCE_DATE_EPOCH = "315532800" }
 
 # The Mend CLI, which only security.yml's mend job runs. lazy keeps it
 # out of every `mise install`: a full install skips it, and the job installs it
@@ -134,6 +138,10 @@ lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]
 task.disable_spec_from_run_scripts = true
 # Bound for the local task-artifact store: least recently used entries go first once it grows past 5GiB.
 task.cache_max_size = "5GiB"
+# The aqua package downloads Maven from archive.apache.org, which timed out an
+# arm64 release build six times in four minutes. Maven Central publishes the
+# same archive, and mise still checks it against mise.lock's checksum.
+url_replacements = { "regex:^https://archive\\.apache\\.org/dist/maven/maven-3/([^/]+)/binaries/(apache-maven-[^/]+-bin\\.tar\\.gz)$" = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$1/$2" }
 
 [task_templates."ts:check:tsc"]
 description = "TypeScript type-checks"

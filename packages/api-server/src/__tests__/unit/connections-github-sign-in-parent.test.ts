@@ -356,6 +356,7 @@ function makeService(
     fanOut: {
       project: async (input) => void fannedOut.push(input.agentId),
       publish: async () => {},
+      relist: async () => {},
       apply: async (input) => void fannedOut.push(input.agentId),
     },
     oauthFlow: unused(),

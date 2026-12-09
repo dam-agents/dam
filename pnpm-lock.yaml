@@ -247,6 +247,9 @@ importers:
       '@trpc/server':
         specifier: ^11.31.0
         version: 11.31.0(@types/express@5.0.6)(@types/ws@8.18.2)(typescript@6.0.3)
+      acorn:
+        specifier: ^8.19.0
+        version: 8.19.0
       age-encryption:
         specifier: ^0.3.1
         version: 0.3.1

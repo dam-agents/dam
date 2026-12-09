@@ -1,13 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { NO_MODEL_REASON } from "agent-runtime-api";
 import type { ClientChannel } from "../../modules/acp/infrastructure/client-channel.js";
 import type { AcpRuntime } from "../../modules/acp/services/acp-runtime/acp-runtime.js";
 import {
   createTriggerSessionDriver,
   NoSessionModelError,
+  PromptRefusedError,
 } from "../../modules/acp/services/trigger-session-driver.js";
 
-function fakeRuntime(opts: { refuses?: string; reason?: string } = {}): {
+function fakeRuntime(
+  opts: {
+    refuses?: string;
+    reason?: string;
+    closes?: string;
+    closesAfterResume?: boolean;
+    acceptsAs?: string;
+  } = {},
+): {
   runtime: AcpRuntime;
   sent: any[];
 } {
@@ -31,6 +40,21 @@ function fakeRuntime(opts: { refuses?: string; reason?: string } = {}): {
               },
             }),
           );
+        } else if (frame.method === opts.closes) {
+          channel.close(1011, "agent process is not running");
+        } else if (frame.method === "session/prompt") {
+          channel.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "platform/promptAccepted",
+              params: {
+                sessionId: frame.params.sessionId,
+                promptId:
+                  opts.acceptsAs ?? frame.params._meta.platform.promptId,
+                queued: false,
+              },
+            }),
+          );
         } else if (frame.method === "initialize") {
           channel.send(
             JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
@@ -43,6 +67,8 @@ function fakeRuntime(opts: { refuses?: string; reason?: string } = {}): {
           channel.send(
             JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
           );
+          if (opts.closesAfterResume)
+            channel.close(1011, "agent recycled for env change");
         } else if (frame.method === "session/new") {
           channel.send(
             JSON.stringify({
@@ -376,5 +402,67 @@ describe("createTriggerSessionDriver", () => {
       .filter((f) => f.method === "session/prompt")
       .map((f) => f.params._meta?.platform?.surface);
     expect(surfaces).toEqual(["message", "schedule"]);
+  });
+  /** TEST_SCENARIO: A run has started only once the runtime takes its
+   * prompt: a refusal of the prompt itself, or a process that cannot start,
+   * fails the run with the runtime's reason instead of reporting a run that
+   * never takes a turn. */
+  it("fails a run whose prompt the runtime refuses or cannot take", async () => {
+    const refused = fakeRuntime({ refuses: "session/prompt" });
+    await expect(
+      createTriggerSessionDriver({
+        acpRuntime: refused.runtime,
+        modelReady: async () => true,
+        modelMissing: () => false,
+      }).start({ task: "due", resumeSessionId: "s0", unattended: true }),
+    ).rejects.toBeInstanceOf(NoSessionModelError);
+
+    const full = fakeRuntime({ refuses: "session/prompt", reason: "full" });
+    await expect(
+      createTriggerSessionDriver({
+        acpRuntime: full.runtime,
+        modelReady: async () => true,
+        modelMissing: () => false,
+      }).start({ task: "due", resumeSessionId: "s0", unattended: true }),
+    ).rejects.toBeInstanceOf(PromptRefusedError);
+
+    const closed = fakeRuntime({ closes: "session/prompt" });
+    await expect(
+      createTriggerSessionDriver({
+        acpRuntime: closed.runtime,
+        modelReady: async () => true,
+        modelMissing: () => false,
+      }).start({ task: "due", resumeSessionId: "s0", unattended: true }),
+    ).rejects.toThrow(/agent process is not running/);
+
+    const recycled = fakeRuntime({ closesAfterResume: true });
+    await expect(
+      createTriggerSessionDriver({
+        acpRuntime: recycled.runtime,
+        modelReady: async () => true,
+        modelMissing: () => false,
+      }).start({ task: "due", resumeSessionId: "s0", unattended: true }),
+    ).rejects.toThrow(/agent recycled for env change/);
+    expect(recycled.sent.map((f) => f.method)).not.toContain("session/prompt");
+  });
+
+  /** TEST_SCENARIO: Only the acceptance of the run's own prompt starts it;
+   * a prompt that is never taken fails the run at the bound instead of
+   * holding the fire for ever. */
+  it("fails a run whose prompt is never taken", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime } = fakeRuntime({ acceptsAs: "someone-else" });
+      const started = createTriggerSessionDriver({
+        acpRuntime: runtime,
+        modelReady: async () => true,
+        modelMissing: () => false,
+      }).start({ task: "due", resumeSessionId: "s0", unattended: true });
+      const outcome = expect(started).rejects.toThrow(/did not take it/);
+      await vi.advanceTimersByTimeAsync(50_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

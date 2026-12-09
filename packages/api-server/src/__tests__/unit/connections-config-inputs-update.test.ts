@@ -60,6 +60,7 @@ function makeService() {
     fanOut: {
       project: async ({ agentId }) => void fannedOut.push(agentId),
       publish: async () => {},
+      relist: async () => {},
       apply: async ({ agentId }) => void fannedOut.push(agentId),
     },
     oauthFlow: unused(),

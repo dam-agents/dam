@@ -57,7 +57,7 @@ So `harness-chat` always preloads [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-
 It wraps Bob's reads of that one file to drop `platform-outbound`, and its writes (and renames or copies onto the file) to put the entry back from the file on disk, so a `bob mcp add` from a chat session never loses it.
 Bob's watch on the file is untouched, so a Connection's MCP entry written mid-process still reloads.
 `bob chat` runs without the preload and reads the whole file, so terminal sessions keep the platform tools and, like every harness's terminal, name no session.
-One visible side effect: Bob's own `read_file` tool, in a chat session, shows `mcp.json` without the platform entry, while `cat`, the terminal and SSH show the whole file.
+One visible side effect: Bob's own `read_file` tool, in a chat session, shows `mcp.json` without the platform entry, while `cat` and the terminal show the whole file.
 The preload takes its own `--import` out of `NODE_OPTIONS` only once the process reads the file, so a parent that merely starts the real Bob still hands it down, and it writes one line to stderr the first time it reads the file and finds nothing to hide, since the only other symptom would be anonymous platform calls.
 The Bob preloads share [`bob-preload-lib.mjs`](rootfs/usr/local/lib/bob-preload-lib.mjs): the path an fs call names, the file read/write/move interception, and the `NODE_OPTIONS` cleanup.
 
@@ -165,7 +165,7 @@ Writes to `~/.bob` and commands Bob's own safety check flags stay protected on b
 
 The posture never reaches the file.
 In what Bob writes back, to the file or to its `settings.json.bak` backup, each group whose value is still the one the preload laid over gets the file's own entries back, or none, while every other change Bob saves, a group a person changes in the TUI included, lands as written.
-A `bob` started by hand, over SSH for example, runs without the preload and reads the file as it is.
+A `bob` started by hand, in a terminal shell for example, runs without the preload and reads the file as it is.
 The preload comes after [`bob-settings-file.mjs`](rootfs/usr/local/lib/bob-settings-file.mjs) in `harness-chat`, so it works on the path Bob names whether or not the process has a settings copy of its own.
 `mise run //packages/agents:test:bob-outside-workspace` checks the posture, the write-back and both harness scripts; `mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the preload names, so a bump checks the protected rule and the group list again.
 
@@ -205,7 +205,7 @@ Two consequences worth knowing:
 
 - **A change lands on the next harness start — which the apply now brings about.** Neither surface re-reads the file mid-session, so the platform recycles the harness after writing the panel event: idle, right away; mid-turn, once the work drains.
   A session in flight keeps the posture it started with and is closed by the recycle, so the pick applies without waiting for something else to restart Bob.
-- **The file stays yours.** A panel value is never reconciled away, so a hand-edit through the Files panel or SSH survives — including one to the `platform` section.
+- **The file stays yours.** A panel value is never reconciled away, so a hand-edit through the Files panel or a terminal survives — including one to the `platform` section.
 
 ### Where the Model list comes from
 
@@ -222,7 +222,6 @@ A listing that cannot be read keeps that Connection's last known list and never 
 
 These ride on the secret's `envMappings`, so every agent granted the Bob secret inherits them automatically — no per-agent re-entry.
 A routed Connection's env stays out of a harness process, so the manifest names the five settings in `modelRouter.connectionEnv`, and the runtime lays them under the agent's own env of the Bob processes it starts, the chat process and the web terminal alike; a change on the provider recycles the chat process the way any env change does, and reaches a terminal when it is next opened.
-An SSH shell keeps the env it always had, the first provider's whole layer, so a `bob chat` started by hand follows that provider rather than these settings.
 
 | Env var                   | Translated to                                    | Effect                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -258,7 +257,7 @@ Less common toggles, not surfaced on the provider card.
 | `BOB_TELEMETRY_*`  | The platform's export rail, not free-form: `BOB_TELEMETRY_PROVIDER`, `_URL`, `_SERVICE_PATH` and `_AGENT_OPS_ENABLED` are set for the agent when the telemetry backend is enabled, pointing Bob's OTLP exporter at the platform collector through the ordinary gateway egress. Overriding them by hand redirects the agent's spend telemetry, so leave them to the rail. Bob also reads the standard `OTEL_EXPORTER_OTLP_*` variables: a set endpoint among them overrides the provider and also sends a copy of the export to IBM's own endpoint, so those stay unset as well. The exporter ignores `HTTPS_PROXY`, so on the platform the export does not reach the collector today. |
 
 Telemetry has no env switch.
-Bob reads `telemetry.enabled` from `~/.bob/settings/settings.json`, and the bootstrap keeps whatever that section already holds apart from asserting `excludePayload`, so setting it to `false` by hand (Files panel or SSH) survives every restart.
+Bob reads `telemetry.enabled` from `~/.bob/settings/settings.json`, and the bootstrap keeps whatever that section already holds apart from asserting `excludePayload`, so setting it to `false` by hand (Files panel or terminal) survives every restart.
 
 Gone, and silently ignored if an old agent still sets them: `BOBSHELL_HIDE_ENVS`, `BOB_SHELL_PRE_CHECK_AUTO_APPROVED`, `BOB_SHELL_SYSTEM_MD` (custom instructions now ride the `.bob/rules/` directory — the image links the platform instructions there), `BOB_RESUME_MAX_MESSAGES` and `BOB_SHIM_TRACE` (both belonged to the bridge — resume is native and there are no shim frames to trace).
 

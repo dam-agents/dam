@@ -18,6 +18,8 @@ import type {
 import { createArtifactLibraryService } from "../../modules/artifact-library/services/artifact-library-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { renderTextKindInner } from "../../modules/artifact-library/viewer/renderer.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
+import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 function faviconHref(html: string): string | null {
   const match = html.match(/<link rel="icon" href="([^"]*)"\/>/);
@@ -140,6 +142,8 @@ function serviceOver(rows: ArtifactRow[]) {
     put: () => Promise.resolve(),
   } as unknown as ArtifactService;
   return createArtifactLibraryService({
+    pageData: pageDataStub(),
+    scanPage: scanPageScripts,
     repo,
     artifacts,
     owner: "o1",

@@ -1,3 +1,4 @@
+import type { SensitiveDataKind } from "api-server-api";
 import { match } from "ts-pattern";
 import { createHash } from "node:crypto";
 import { securityLog } from "../../../core/security-log.js";
@@ -72,7 +73,7 @@ function sha256(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the step of the ext_authz gate that holds web searches for an agent with web search control on. It reads the whole body of each model call and finds a Messages call that declares a native web search tool; the agent's web search rule answers it; otherwise the shared hold decision refuses it at once (a channel turn nobody attends, a released Slack turn, or a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a retry of the same search joins and an approve once given after its client left still lets through once; a held retry that joins an approval a refused search filed makes it wait again. A refused search is answered as a failed search, so the agent keeps working. On an install with a search key (`platformSearch`) no search is held here: a Messages search is answered as a failed search that names the platform's own search tool, whatever the rule says. Every other call passes on to the gate's other checks.
+// UNIT_BOUNDARY_DESCRIPTION: the step of the ext_authz gate that holds web searches for an agent with web search control on. It reads the whole body of each model call and finds a Messages call that declares a native web search tool; the agent's web search rule answers it, unless the query the call shows looks like it holds personal data or a secret, which always waits for the owner; otherwise the shared hold decision refuses it at once (a channel turn nobody attends, a released Slack turn, or a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a retry of the same search joins and an approve once given after its client left still lets through once; a held retry that joins an approval a refused search filed makes it wait again. A refused search is answered as a failed search, so the agent keeps working. On an install with a search key (`platformSearch`) no search is held here: a Messages search is answered as a failed search that names the platform's own search tool, whatever the rule says. Every other call passes on to the gate's other checks.
 export function createWebSearchGate(
   deps: CreateWebSearchGateDeps,
 ): WebSearchGate {
@@ -157,6 +158,7 @@ export function createWebSearchGate(
         agentId: input.agentId,
         identity: input.identity,
         query,
+        wholeQuery: request.query,
         key:
           request.query !== null
             ? `query:${sha256(request.query)}`
@@ -171,6 +173,7 @@ export function createWebSearchGate(
       });
       const refuse = (
         reason: WebSearchRefusalReason,
+        flagged?: readonly SensitiveDataKind[],
       ): WebSearchGateOutcome => ({
         pass: false,
         response: refusedWebSearch({
@@ -179,13 +182,16 @@ export function createWebSearchGate(
           model: request.model,
           query,
           reason,
+          ...(flagged ? { flagged } : {}),
         }),
       });
       return match(outcome)
         .with({ kind: "allow" }, ({ released }): WebSearchGateOutcome =>
           released ? { pass: true, released: true } : PASS,
         )
-        .with({ kind: "refuse" }, ({ reason }) => refuse(reason))
+        .with({ kind: "refuse" }, ({ reason, flagged }) =>
+          refuse(reason, flagged),
+        )
         .with({ kind: "waiting" }, () => refuse("denied"))
         .exhaustive();
     },

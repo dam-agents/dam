@@ -1,5 +1,8 @@
 import type { Connection, Contribution } from "api-server-api";
-import type { RuntimeMutator } from "../../runtime-delivery/index.js";
+import {
+  connectionCredentialChangedEvent,
+  type RuntimeMutator,
+} from "../../runtime-delivery/index.js";
 
 export interface FanOutPort {
   setConnectionGrants(agentId: string, connectionIds: string[]): Promise<void>;
@@ -25,6 +28,8 @@ export interface ContributionFanOut {
   apply(input: ContributionFanOutInput): Promise<void>;
   project(input: ContributionFanOutInput): Promise<void>;
   publish(agentId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: tells one Agent that a Connection it holds got a new credential, so its model catalog lists that provider again; nothing of the credential travels. */
+  relist(agentId: string, connectionId: string): Promise<void>;
 }
 
 export function createContributionFanOut(deps: {
@@ -83,6 +88,12 @@ export function createContributionFanOut(deps: {
   return {
     project,
     publish,
+    async relist(agentId: string, connectionId: string): Promise<void> {
+      await deps.runtimeMutator.bump(agentId, [
+        connectionCredentialChangedEvent(agentId, connectionId, new Date()),
+      ]);
+      await deps.runtimeMutator.enqueueAfterCommit(agentId);
+    },
     async apply(input) {
       await project(input);
       await publish(input.agentId);

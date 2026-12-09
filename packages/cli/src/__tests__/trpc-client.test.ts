@@ -178,9 +178,7 @@ describe("shared trpc-client adapter", () => {
       fetch: refused,
     });
 
-    await expect(
-      trpc.ssh.authorizeKey.mutate({ publicKey: "ssh-ed25519 AAAA" }),
-    ).rejects.toThrow(
+    await expect(trpc.files.listDirs.query({ paths: [""] })).rejects.toThrow(
       "the agent is unavailable: your VM agents' memory is full",
     );
   });

@@ -312,6 +312,7 @@ export function createApprovalsService(
       )
         return NOT_ACTIONABLE;
       if (row.payload.kind === "web_search") {
+        if (row.payload.flagged) return NOT_ACTIONABLE;
         return writeWebSearchRuleAndResolve(deps, row, "allow");
       }
       if (
@@ -397,6 +398,7 @@ export function createApprovalsService(
         return declineProposal(deps, row);
       }
       if (row.payload.kind === "web_search") {
+        if (row.payload.flagged) return NOT_ACTIONABLE;
         return writeWebSearchRuleAndResolve(deps, row, "deny");
       }
       if (row.type === "ext_authz" && row.payload.kind === "ext_authz") {

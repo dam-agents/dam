@@ -1174,10 +1174,8 @@ mod tests {
     // TEST_SCENARIO: an operator's command runs in the env the image's entrypoint got, as a container's exec does: a tool the image installs off the default PATH is found by name, and its variables are set, with the request's own env over them. What failed without it was `vm-runner exec <machine> -- sh -c 'agent-browser ...'`, which found no agent-browser.
     #[test]
     fn an_exec_runs_in_the_launch_records_env() {
-        let dir =
-            std::env::temp_dir().join(format!("platform-init-exec-env-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = tempfile::tempdir().unwrap();
+        let dir = owned.path();
         // UNIT_BOUNDARY_DESCRIPTION: the tool is created by a `cp` child, so this process never holds a descriptor on the inode that is executed: Linux fails an exec with ETXTBSY while any process holds the file open for writing, and a fork on another test thread copies such a descriptor into a child that keeps it until it execs.
         let staged = dir.join(".image-tool");
         let tool = dir.join("image-tool");
@@ -1242,7 +1240,6 @@ mod tests {
                 String::from_utf8_lossy(&stderr)
             );
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // TEST_SCENARIO: the host checks a ping's capabilities before it asks for a quiesced stop or for RAM to be onlined; without them it refuses the stop and leaves the VMM running, or never grows the machine.
@@ -1264,12 +1261,8 @@ mod tests {
     // TEST_SCENARIO: openrc's shutdown is the supervisor's child and runs each service's stop in turn, and a stop that kills everything but the init at the end of the workload's grace ends it mid-run: a service whose stop had not come round writes nothing, which is what a hibernating agent saw of a slow docker stop ahead of its own service. The kill is therefore a decision of the stop's own state, taken under the lock that starts the shutdown: a shutdown may still start, so the stop gives it its own window, or the kill has gone, so a shutdown is never spawned at all. A shutdown that hangs is cut short, the progress frames settle back to one a second after the kill, and the wait returns on its own bound without the supervisor. The shutdown here is a real child in a group of its own that writes a marker once it reaches its service's stop, as a stop_post does, and the stop signals that group as it signals every other process.
     #[test]
     fn a_stop_lets_the_openrc_shutdown_finish_before_it_kills() {
-        let dir = std::env::temp_dir().join(format!(
-            "platform-init-shutdown-stop-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = tempfile::tempdir().unwrap();
+        let dir = owned.path();
         use std::sync::atomic::{AtomicUsize, Ordering};
         static RUNS: AtomicUsize = AtomicUsize::new(0);
         // UNIT_BOUNDARY_DESCRIPTION: one whole stop, as the supervisor and the protocol thread run it together. `services_take` is how long the shutdown's service takes to reach its stop, `late` starts the shutdown only after the kill has gone, and `finishes` says whether a supervisor that got its shutdown reports the stop done. The result is what the stop did: when it killed, whether a shutdown was spawned, whether the marker is there, how many progress frames it wrote, and how long it waited.

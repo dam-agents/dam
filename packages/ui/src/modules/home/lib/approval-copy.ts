@@ -1,5 +1,6 @@
 import {
   type ApprovalView,
+  flaggedQueryNote,
   type McpToolCallPayload,
   type SpendLimitPayload,
   type SpendLimitScope,
@@ -209,6 +210,34 @@ export function approvalDetail(
 export const SLACK_POST_ONCE_NOTE =
   "The agent is not connected to this conversation. If you choose Post, the message is posted there once, as the agent, with a line that says you approved it.";
 
+export interface DetailSegment {
+  text: string;
+  flagged: boolean;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the detail line of a web search whose query was flagged, cut into parts so the card can mark the text that looks like personal data or a secret. The parts joined give exactly `approvalDetail`. Null for every other approval, and for a flagged search whose finds all lie past the shown part of the query.
+export function flaggedDetailSegments(
+  approval: ApprovalView,
+): DetailSegment[] | null {
+  const payload = approval.payload;
+  if (payload.kind !== "web_search" || payload.query === null) return null;
+  const spans = payload.flagged?.spans ?? [];
+  if (spans.length === 0) return null;
+  const detail = approvalDetail(approval);
+  const segments: DetailSegment[] = [];
+  let at = 0;
+  for (const span of spans) {
+    if (span.start < at || span.end > payload.query.length) continue;
+    if (span.start > at)
+      segments.push({ text: detail.slice(at, span.start), flagged: false });
+    segments.push({ text: detail.slice(span.start, span.end), flagged: true });
+    at = span.end;
+  }
+  if (at < detail.length)
+    segments.push({ text: detail.slice(at), flagged: false });
+  return segments;
+}
+
 export const MCP_TOOL_CALL_ONCE_NOTE =
   "Your answer counts for this call only. The agent's next call asks again.";
 
@@ -233,8 +262,14 @@ export function childRulesGroupCopy(
 export function approvalReason(approval: ApprovalView): string | null {
   return match(approval.payload)
     .with({ kind: "egress_proposal" }, (payload) => payload.reason)
-    .with({ kind: "web_search", platform: true }, () => null)
-    .with({ kind: "web_search" }, () => WEB_SEARCH_FOLLOW_UP_NOTE)
+    .with({ kind: "web_search", platform: true }, (payload) =>
+      payload.flagged ? flaggedQueryNote(payload.flagged.kinds) : null,
+    )
+    .with({ kind: "web_search" }, (payload) =>
+      payload.flagged
+        ? `${flaggedQueryNote(payload.flagged.kinds)} ${WEB_SEARCH_FOLLOW_UP_NOTE}`
+        : WEB_SEARCH_FOLLOW_UP_NOTE,
+    )
     .with({ kind: "mcp_tool_call" }, () => MCP_TOOL_CALL_ONCE_NOTE)
     .with({ kind: "slack_post" }, () => SLACK_POST_ONCE_NOTE)
     .otherwise(() => null);

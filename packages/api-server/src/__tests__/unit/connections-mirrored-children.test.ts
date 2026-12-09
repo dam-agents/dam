@@ -79,6 +79,7 @@ function setup(
     fanOut: {
       project: vi.fn(async () => {}),
       publish: vi.fn(onPublish),
+      relist: async () => {},
       apply: vi.fn(async () => {}),
     },
     oauthFlow: unused(),

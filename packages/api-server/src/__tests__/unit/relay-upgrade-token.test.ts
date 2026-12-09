@@ -1,5 +1,5 @@
 import { KEY_PERMISSIONS } from "api-server-api";
-// TEST_OVERVIEW: A relay upgrade carries its credential in `Authorization: Bearer` or in the `token` query parameter, and the header wins. The CLI inside an Agent holds only a placeholder, which it sends in both places; the Agent's gateway puts the real key in the header alone, so the relay must read the header to admit `dam run`, `dam chat` and `dam ssh` from there. A browser cannot set the header and keeps working on the query parameter.
+// TEST_OVERVIEW: A relay upgrade carries its credential in `Authorization: Bearer` or in the `token` query parameter, and the header wins. The CLI inside an Agent holds only a placeholder, which it sends in both places; the Agent's gateway puts the real key in the header alone, so the relay must read the header to admit `dam run` and `dam chat` from there. A browser cannot set the header and keeps working on the query parameter.
 import { describe, expect, it } from "vitest";
 import type { IncomingMessage } from "node:http";
 import {

@@ -42,7 +42,7 @@ The chat harness drives `nous` per `AGENTS.md`:
 ### Kept while it runs; resume-on-restart
 
 The agent launches every campaign as kept background work (`platform-keep`), which holds the machine awake until the campaign exits ([agent-processes](../../../docs/architecture/agent-processes.md#keeping-work)); after that it sleeps on the install's idle timeout like any agent.
-A background `nous run` runs to completion on its own; no one needs to keep a terminal or SSH session open.
+A background `nous run` runs to completion on its own; no one needs to keep a terminal open.
 Should the machine stop for another reason (image upgrade, node eviction, OOM, crash), artifacts persist on `$HOME`, so the agent **resumes on the next turn** (`nous resume --auto-approve`) when it finds a dead `run.pid` whose campaign isn't `DONE`.
 
 ### Progress to Slack/Telegram — the channel bridge
@@ -55,14 +55,14 @@ Needs a channel bound to the agent; delivery is best-effort.
 
 Each summary is itself an OpenAI-format LLM call (`OPENAI_BASE_URL`).
 Under LiteLLM that hits the proxy's intercept CA and a model-id `403`, so the image extends the base model-gateway shim through its hook directory ([`model-gateway.d/nous.sh`](./rootfs/usr/local/lib/model-gateway.d/nous.sh)): after the base repoints `ANTHROPIC_BASE_URL` at the in-pod gateway, it does the same for `OPENAI_BASE_URL` when that is unset or a LiteLLM endpoint.
-It's sourced by the chat/terminal harness and the SSH login profile, so the whole shell env — and everything `nous` spawns — carries the gateway URL (a deliberately-distinct OpenAI endpoint is left alone).
+It's sourced by the chat/terminal harness and the login profile, so the whole shell env — and everything `nous` spawns — carries the gateway URL (a deliberately-distinct OpenAI endpoint is left alone).
 
 ## Harness modes
 
 | Mode         | Entrypoint                                 | Behavior                                                                                                                                                                                                              |
 | ------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **chat**     | inherited claude-code (`claude-agent-acp`) | Claude Code with `nous` installed, the `nous` skill, and the Nous-oriented `AGENTS.md` — chat "run a campaign on …" and Claude drives the `nous` CLI (auto-approve, background, resume-on-restart). The primary path. |
-| **terminal** | inherited claude-code                      | The Claude Code TUI in a terminal (same harness as the base image). For a hands-on shell, use **SSH** — it drops into a plain login shell with `nous` on `PATH`.                                                      |
+| **terminal** | inherited claude-code                      | The Claude Code TUI in a terminal (same harness as the base image). For a hands-on shell, pick **Shell** in the web terminal menu: a plain login shell with `nous` on `PATH`.                                         |
 
 ## Build
 

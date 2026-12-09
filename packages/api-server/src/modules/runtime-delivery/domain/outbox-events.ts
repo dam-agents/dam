@@ -8,6 +8,7 @@ import type {
 import type { RuntimeMutator } from "../services/runtime-mutator.js";
 
 const OUTBOX_EVENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const RELIST_EVENT_TTL_MS = 10 * 60 * 1000;
 
 type OutboxEvent = Parameters<RuntimeMutator["bump"]>[1][number];
 
@@ -17,12 +18,13 @@ export function workspaceEvent(
   agentId: string,
   payload: OutboxEvent["payload"],
   at: Date,
+  ttlMs = OUTBOX_EVENT_TTL_MS,
 ): OutboxEvent {
   return {
     id: `${idPrefix}:${agentId}:${at.getTime()}`,
     kind,
     payload,
-    expiresAt: new Date(at.getTime() + OUTBOX_EVENT_TTL_MS),
+    expiresAt: new Date(at.getTime() + ttlMs),
   };
 }
 
@@ -46,6 +48,26 @@ export const workspaceCommandEvent = (
   at: Date,
 ): OutboxEvent =>
   workspaceEvent("workspace-command", idPrefix, agentId, { command }, at);
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a Connection's credential was replaced, so the
+ * runtime lists that provider's models again instead of waiting out its retry.
+ * It names the Connection and no secret, and expires after minutes because a
+ * rebuilt catalog makes it moot.
+ */
+export const connectionCredentialChangedEvent = (
+  agentId: string,
+  connectionId: string,
+  at: Date,
+): OutboxEvent =>
+  workspaceEvent(
+    "connection-credential-changed",
+    `connection-credential-changed:${connectionId}`,
+    agentId,
+    { connectionId },
+    at,
+    RELIST_EVENT_TTL_MS,
+  );
 
 export const startupItemsEvent = (
   agentId: string,

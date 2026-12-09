@@ -32,7 +32,7 @@ func newFakeDynamic(objects ...runtime.Object) *dynfake.FakeDynamicClient {
 	scheme := runtime.NewScheme()
 	gvrToListKind := map[schema.GroupVersionResource]string{
 		authzPolicyListGVR: "AuthorizationPolicyList",
-		certificateGVR:     "CertificateList",
+		CertificateGVR:     "CertificateList",
 		AgentsGVR:          "AgentList",
 		UserBudgetsGVR:     "UserBudgetList",
 	}
@@ -397,7 +397,8 @@ func TestEnsureLeafSecretOwnerReference_AddsOwnerRef(t *testing.T) {
 	}
 	r, client := setupReconciler(t, agent, secret)
 
-	require.NoError(t, r.ensureSecretOwnerReference(context.Background(), EnvoyLeafSecretName("my-agent"), nil, agentOwnerRef(agent)))
+	_, err := r.ensureSecretOwnerReference(context.Background(), EnvoyLeafSecretName("my-agent"), nil, agentOwnerRef(agent))
+	require.NoError(t, err)
 
 	got, err := client.CoreV1().Secrets("test-agents").Get(context.Background(), "my-agent-envoy-tls", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -420,7 +421,8 @@ func TestEnsureLeafSecretOwnerReference_Idempotent(t *testing.T) {
 	}
 	r, client := setupReconciler(t, agent, secret)
 
-	require.NoError(t, r.ensureSecretOwnerReference(context.Background(), EnvoyLeafSecretName("my-agent"), nil, agentOwnerRef(agent)))
+	_, err := r.ensureSecretOwnerReference(context.Background(), EnvoyLeafSecretName("my-agent"), nil, agentOwnerRef(agent))
+	require.NoError(t, err)
 
 	got, err := client.CoreV1().Secrets("test-agents").Get(context.Background(), "my-agent-envoy-tls", metav1.GetOptions{})
 	require.NoError(t, err)
@@ -604,8 +606,10 @@ func TestReconcileOrphanLeafSecretsInCRDModeReadsEachCandidateLive(t *testing.T)
 	assert.NoError(t, err, "a live Agent's leaf Secret must be retained")
 }
 
+// TEST_SCENARIO: a leaf cert-manager has not issued yet is reported missing rather than as a stamp already in place, so the caller does not keep using a copy it holds: a stamp that read the Secret live and found it gone is the only thing that can tell a caller its copy is stale.
 func TestEnsureLeafSecretOwnerReference_NoSecretYetIsNoop(t *testing.T) {
 	agent := agentCR()
 	r, _ := setupReconciler(t, agent)
-	assert.NoError(t, r.ensureSecretOwnerReference(context.Background(), EnvoyLeafSecretName("my-agent"), nil, agentOwnerRef(agent)))
+	_, err := r.ensureSecretOwnerReference(context.Background(), EnvoyLeafSecretName("my-agent"), nil, agentOwnerRef(agent))
+	assert.True(t, errors.IsNotFound(err), "a leaf that is not there yet is reported as missing")
 }

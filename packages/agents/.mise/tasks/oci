@@ -588,11 +588,10 @@ build_apt_base() {
   # entrypoint replaces them, and a machine's /run tmpfs hides them; an
   # update-ca-certificates hook links the path again. uid 0's
   # home is the agent's, so OpenSSH keeps root's keys and known hosts in the
-  # home on a machine, where the agent is root. The host keys
-  # openssh-server's postinst generated would be every image's. Every image
-  # already shares one machine id, so it is one that follows the package list.
-  # openrc's runlevels start empty: the services Debian enables there (ssh,
-  # cgroups, procps) are the platform's to start, or platform-init's to set up.
+  # home on a machine, where the agent is root. Every image shares one machine
+  # id, so it is one that follows the package list.
+  # openrc's runlevels start empty: the services Debian enables there (cgroups,
+  # procps) are the platform's to start, or platform-init's to set up.
   # OpenRC alone comes from forky, through base/apt's pin, for its user
   # services; the pin stays in the image so an update keeps it.
   ${sudo[@]+"${sudo[@]}"} unshare --mount --propagation private sh -euc '
@@ -608,7 +607,7 @@ build_apt_base() {
     cp "$5/openrc-forky" "$r/etc/apt/preferences.d/openrc-forky"
     chroot "$r" env SOURCE_DATE_EPOCH="$epoch" sh -euc "apt-get update -q && apt-get install -qy --no-install-recommends $packages && apt-get clean" </dev/null
     umount -R "$r/dev" "$r/proc" "$r/sys"
-    rm -rf "$r"/var/lib/apt/lists/* "$r/usr/sbin/policy-rc.d" "$r"/etc/ssh/ssh_host_* \
+    rm -rf "$r"/var/lib/apt/lists/* "$r/usr/sbin/policy-rc.d" \
       "$r"/var/log/*.log "$r"/var/log/apt/* "$r"/var/cache/ldconfig/aux-cache "$r"/var/cache/debconf/*-old
     find "$r/etc/runlevels" -mindepth 2 -delete
     for f in etc/machine-id var/lib/dbus/machine-id; do [ ! -e "$r/$f" ] || echo "$machine_id" > "$r/$f"; done

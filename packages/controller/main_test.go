@@ -49,6 +49,28 @@ func TestResourceVersionChanged_NonObjectFailsOpen(t *testing.T) {
 	assert.True(t, resourceVersionChanged(agentObj("a", "100"), "not-an-object"))
 }
 
+// TEST_SCENARIO: a settled hibernated agent sits out five drift passes of six, and the sleepers are spread over the passes rather than all visited on one, while every other agent is visited on every pass.
+func TestTheDriftPassVisitsASleeperEverySixthPass(t *testing.T) {
+	var names []string
+	for i := range 60 {
+		names = append(names, fmt.Sprintf("agent-%d", i))
+	}
+	asleep := func(name string) bool { return name != "agent-0" }
+	visits := map[string]int{}
+	for pass := 1; pass <= sleeperDriftPasses; pass++ {
+		due := driftDue(names, pass, asleep)
+		assert.Contains(t, due, "agent-0", "an agent that is not settled asleep was skipped")
+		assert.Less(t, len(due), 30, "the sleepers were not spread over the passes")
+		for _, name := range due {
+			visits[name]++
+		}
+	}
+	assert.Equal(t, sleeperDriftPasses, visits["agent-0"])
+	for _, name := range names[1:] {
+		assert.Equal(t, 1, visits[name], "%s was not visited exactly once in %d passes", name, sleeperDriftPasses)
+	}
+}
+
 // TEST_SCENARIO: the sweep must still re-check every agent, but not by handing the worker all of them at once — a queue that deep is what an agent someone is waiting for ends up behind. The count in the queue right after the sweep is the whole point: every agent arrives, only not yet.
 func TestTheDriftSweepReachesEveryAgentWithoutFloodingTheQueue(t *testing.T) {
 	store := cache.NewStore(cache.MetaNamespaceKeyFunc)

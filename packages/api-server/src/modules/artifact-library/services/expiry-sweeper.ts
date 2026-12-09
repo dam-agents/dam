@@ -40,6 +40,7 @@ export function createArtifactExpirySweeper(deps: {
             ...new Set([
               deleted.artifact.storageRef,
               ...deleted.versions.map((v) => v.storageRef),
+              ...deleted.dataRefs,
             ]),
           ].map((ref) => deps.artifacts.delete(ref)),
         );

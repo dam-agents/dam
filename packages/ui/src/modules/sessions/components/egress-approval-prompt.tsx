@@ -9,6 +9,7 @@ import { useAgent } from "../../agents/api/queries.js";
 import { OwnerConnectionsNote } from "../../agents/components/owner-connections-note.js";
 import { useApprovalsForAgent } from "../../approvals/api/queries.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
+import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
 import { ChildRuleRows } from "../../approvals/components/child-rule-rows.js";
 import {
   type ToolCallAnswer,
@@ -23,7 +24,6 @@ import {
 } from "../../approvals/lib/group-approvals.js";
 import { egressApprovalsWaiting } from "../../approvals/lib/waiting-egress.js";
 import {
-  approvalDetail,
   approvalPromptTitle,
   approvalReason,
   childRulesGroupCopy,
@@ -142,7 +142,7 @@ function EgressApprovalCard({
         </div>
       ) : (
         <div className="pl-4 font-mono text-sm text-muted-foreground break-all">
-          {approvalDetail(approval)}
+          <ApprovalDetailText approval={approval} />
           {group.length > 1 && (
             <span className="font-sans"> · {group.length} requests</span>
           )}

@@ -36,6 +36,7 @@
     "@slack/bolt": "^5.1.0",
     "@trpc/client": "^11.31.0",
     "@trpc/server": "^11.31.0",
+    "acorn": "^8.19.0",
     "age-encryption": "^0.3.1",
     "agent-runtime-api": "workspace:*",
     "ajv": "^8.17.1",

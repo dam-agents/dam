@@ -11,17 +11,16 @@ use tokio_util::task::TaskTracker;
 
 use crate::api::{
     CpuUsage, MachineSpec, MachineStatus, MachineUsage, MemoryUsage, RunnerImageCache,
-    RunnerPressure, RunnerUsage, SeedResult, State, StorageUsage, REASON_AWAITING_ALLOCATION,
-    REASON_BOOT_FAILED, REASON_COPYING_DISK, REASON_HOME_FULL, REASON_OOM_KILLED,
-    REASON_OUT_OF_CAPACITY, REASON_SECCOMP_KILLED, REASON_STORAGE_FULL, STATE_RUNNING,
+    RunnerPressure, RunnerUsage, State, StorageUsage, REASON_AWAITING_ALLOCATION,
+    REASON_BOOT_FAILED, REASON_HOME_FULL, REASON_OOM_KILLED, REASON_OUT_OF_CAPACITY,
+    REASON_SECCOMP_KILLED, REASON_STORAGE_FULL, STATE_RUNNING,
 };
 use crate::cache::{self, pinned_digest};
-use crate::capability::Verified;
 use crate::capacity::Capacity;
 use crate::console::{
     home_full, kernel_since, room_full, with_console, SLOW_BOOT, SLOW_BOOT_AFTER,
 };
-use crate::fetch::{failure_reason, seed_missing, unusable};
+use crate::fetch::{failure_reason, unusable};
 use crate::forward::{healthy, Forwarder, Listen, LOOPBACK_OFFSET};
 use crate::imagecache::{Images, Resolved, ROOTFS_DIR};
 use crate::launch::{read_launch, ImageLaunch};
@@ -32,7 +31,7 @@ use crate::plan::{
     admissible, gateway_port_admissible, quiet_limit, reads_ready, step, Action, Health,
 };
 use crate::runtime::{ended, redact, Ended, ImageTree, Machine, Runtime, Update};
-use crate::share::{self, write_share, SeedFile, SHARE_DIR};
+use crate::share::{self, write_share, SHARE_DIR};
 use crate::state::{
     self, is_image_ref, is_machine_id, machine_dir, read_spec, write_spec, IMAGE_DIGEST_FILE,
 };
@@ -62,7 +61,7 @@ pub const STOP_ON_CLOSE: Duration = Duration::from_secs(40);
 // UNIT_BOUNDARY_DESCRIPTION: how long a delete waits for the action in flight on its machine. The delete cancels that action's fetch first, so the wait covers only a VMM call. It stays under the controller's twenty-second request timeout: a delete still waiting then answers 503, and the controller asks again on its next reconcile.
 pub const DELETE_WAIT: Duration = Duration::from_secs(15);
 
-// UNIT_BOUNDARY_DESCRIPTION: the longest the runner waits on one start, stop or delete call into the runtime. None of them can be interrupted, and a VMM stuck in the kernel can hold one forever, which would hold the machine's worker, and every delete of it, with it. Past this the call is reported failed and left to finish on its own thread; the runtime's own lock on the machine keeps the next call from running beside it, and a delete waits for it only DELETE_WAIT, as for any call in flight, rather than queue behind it on that lock. The longest legitimate call is a start that boots small and grows: the guest may take smolvm's 180 s to answer, putting the added RAM online 130 s and plugging it RAM_PLUG_WAIT, and a grow that fails then stops the guest, at most platform-init's 15 s for the workload and smolvm's 120 s for the flush, and boots it again whole, up to 180 s more; that is about 11 min, which 12 min covers. A seed's restore runs after the guest answers, so no call waits on it.
+// UNIT_BOUNDARY_DESCRIPTION: the longest the runner waits on one start, stop or delete call into the runtime. None of them can be interrupted, and a VMM stuck in the kernel can hold one forever, which would hold the machine's worker, and every delete of it, with it. Past this the call is reported failed and left to finish on its own thread; the runtime's own lock on the machine keeps the next call from running beside it, and a delete waits for it only DELETE_WAIT, as for any call in flight, rather than queue behind it on that lock. The longest legitimate call is a start that boots small and grows: the guest may take smolvm's 180 s to answer, putting the added RAM online 130 s and plugging it RAM_PLUG_WAIT, and a grow that fails then stops the guest, at most platform-init's 15 s for the workload and smolvm's 120 s for the flush, and boots it again whole, up to 180 s more; that is about 11 min, which 12 min covers.
 pub const RUNTIME_CALL_LIMIT: Duration = Duration::from_secs(12 * 60);
 
 // UNIT_BOUNDARY_DESCRIPTION: how often the runner names the digests its machines boot to the image cache again. Well inside HOLD_LEASE, so one missed refresh never lets a hold lapse.
@@ -99,11 +98,10 @@ struct Failed {
     reason: &'static str,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a boot the runner waits on until its guest first answers: when it was asked, by which action, the seed its spec expected the home to come from, and the stuck-boot note once the prober writes one. The prober refreshes the note once per SLOW_BOOT_AFTER and not on every probe, because each new message is a new status version and a status write on the Agent.
+// UNIT_BOUNDARY_DESCRIPTION: a boot the runner waits on until its guest first answers: when it was asked, by which action, and the stuck-boot note once the prober writes one. The prober refreshes the note once per SLOW_BOOT_AFTER and not on every probe, because each new message is a new status version and a status write on the Agent.
 struct Boot {
     at: Instant,
     action: Action,
-    seed: Option<String>,
     note: Option<(String, Instant, Option<&'static str>)>,
 }
 
@@ -121,7 +119,7 @@ struct Seen {
     error: Option<String>,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the runner knows about one machine beyond its files. `asked` counts the specs stored in `desired`, so a worker can tell that a newer one arrived while its action ran. `seeding` is set while a seed is uploaded into the machine's share, and no worker starts while it is. `version` changes whenever the status this entry reports changes, which is what a waiting status read answers on. `looked` counts every change to `seen`, so a probe that ran while something newer was recorded drops its older answer. `secrets` holds every env value this machine was given, because a guest that prints its environment puts them on the console, and the console outlives a spec change. `cancel` is the machine's own child of the runner's lifetime, cancelled by a delete so the action in flight stops waiting on its fetch. `acting_mib` is the memory of the spec the action in flight runs with, which a newer spec stored behind it does not change. `resident_mib` is what the prober last measured the running machine's VMM holding, kept beside `seen` rather than in it, so a figure that moves at every probe does not move the status version and wake every waiting read. `resident_stale` is whether the last probe of the machine could not read that figure or the machine's state, which admission counts at least at the warm-up floor while it stands, because a figure from before the failure is not what the machine holds now. `warming_since` is when the machine's last boot began, which admission counts it at the warm-up floor for WARMUP after. `deletes` counts the delete calls in progress, and `deleting` stays set after one gave up waiting, and while any runtime call it waited on still runs, so the worker still takes no further action and no ensure clears it. `calls` is held by every start, stop or delete call into the runtime until that call returns, also after the runner gave up waiting for it, so it counts one more holder per call still running. `gave_up` is when the runner last restarted the machine for going quiet, which holds its next such restart back. `killed` is the signal that took the machine's VMM down, which the status reports until the guest answers again. `restarts` counts those restarts since the controller last asked the machine stopped: the controller publishes no count for a hibernated Agent, so one kept across the stop would read after the wake as a crash the user never had. `unpublished` is whether the machine's port has no listener, which the prober retries at REPUBLISH_PROBE.
+// UNIT_BOUNDARY_DESCRIPTION: what the runner knows about one machine beyond its files. `asked` counts the specs stored in `desired`, so a worker can tell that a newer one arrived while its action ran. `version` changes whenever the status this entry reports changes, which is what a waiting status read answers on. `looked` counts every change to `seen`, so a probe that ran while something newer was recorded drops its older answer. `secrets` holds every env value this machine was given, because a guest that prints its environment puts them on the console, and the console outlives a spec change. `cancel` is the machine's own child of the runner's lifetime, cancelled by a delete so the action in flight stops waiting on its fetch. `acting_mib` is the memory of the spec the action in flight runs with, which a newer spec stored behind it does not change. `resident_mib` is what the prober last measured the running machine's VMM holding, kept beside `seen` rather than in it, so a figure that moves at every probe does not move the status version and wake every waiting read. `resident_stale` is whether the last probe of the machine could not read that figure or the machine's state, which admission counts at least at the warm-up floor while it stands, because a figure from before the failure is not what the machine holds now. `warming_since` is when the machine's last boot began, which admission counts it at the warm-up floor for WARMUP after. `deletes` counts the delete calls in progress, and `deleting` stays set after one gave up waiting, and while any runtime call it waited on still runs, so the worker still takes no further action and no ensure clears it. `calls` is held by every start, stop or delete call into the runtime until that call returns, also after the runner gave up waiting for it, so it counts one more holder per call still running. `gave_up` is when the runner last restarted the machine for going quiet, which holds its next such restart back. `killed` is the signal that took the machine's VMM down, which the status reports until the guest answers again. `restarts` counts those restarts since the controller last asked the machine stopped: the controller publishes no count for a hibernated Agent, so one kept across the stop would read after the wake as a crash the user never had. `unpublished` is whether the machine's port has no listener, which the prober retries at REPUBLISH_PROBE.
 #[derive(Default)]
 struct MachineEntry {
     desired: Option<MachineSpec>,
@@ -131,7 +129,6 @@ struct MachineEntry {
     action_since: Option<Instant>,
     converging: bool,
     deleting: bool,
-    seeding: bool,
     failure: Option<Failed>,
     killed: Option<Killed>,
     health: Health,
@@ -158,6 +155,8 @@ struct MachineEntry {
     deletes: u32,
     calls: Arc<()>,
     unpublished: bool,
+    // UNIT_BOUNDARY_DESCRIPTION: which life of the machine id this entry is, set by the first PUT that finds it unborn. A delete removes the entry, so a PUT that began before the delete finds another life, or none, when it comes to store its spec, and stores nothing: the controller deleted the machine after that PUT was sent, and creating it again would leave a machine no Agent names.
+    born: u64,
 }
 
 impl MachineEntry {
@@ -210,6 +209,8 @@ struct Pressure {
 struct Machines {
     closed: bool,
     entries: HashMap<String, MachineEntry>,
+    // UNIT_BOUNDARY_DESCRIPTION: the last `MachineEntry::born` handed out.
+    born: u64,
     pressure: Pressure,
     cpu: crate::cgroup::Window,
 }
@@ -439,34 +440,6 @@ impl Rejected {
     fn internal(message: impl Into<String>) -> Self {
         Self {
             status: 500,
-            message: message.into(),
-        }
-    }
-
-    fn not_found(message: impl Into<String>) -> Self {
-        Self {
-            status: 404,
-            message: message.into(),
-        }
-    }
-
-    fn conflict(message: impl Into<String>) -> Self {
-        Self {
-            status: 409,
-            message: message.into(),
-        }
-    }
-
-    fn insufficient_storage(message: impl Into<String>) -> Self {
-        Self {
-            status: 507,
-            message: message.into(),
-        }
-    }
-
-    fn too_large(message: impl Into<String>) -> Self {
-        Self {
-            status: 413,
             message: message.into(),
         }
     }
@@ -1129,7 +1102,7 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: takes the controller's desired spec for one machine and answers with its status. The spec replaces any spec not yet acted on. When the machine needs work and no worker is converging it, one is started and the answer reports its first action as the state. A spec that would boot a machine the runner's memory cannot hold is refused here and not stored, so nothing is created for it. While a seed is being uploaded the spec is stored and no worker is started, because a guest booted then would read half a seed; the controller's next ensure after the upload starts it.
+    // UNIT_BOUNDARY_DESCRIPTION: takes the controller's desired spec for one machine and answers with its status. The spec replaces any spec not yet acted on. When the machine needs work and no worker is converging it, one is started and the answer reports its first action as the state. A spec that would boot a machine the runner's memory cannot hold is refused here and not stored, so nothing is created for it.
     pub fn put(
         self: &Arc<Self>,
         id: &str,
@@ -1138,9 +1111,14 @@ impl Server {
         check_id(id)?;
         admissible(&spec).map_err(Rejected::bad_request)?;
         gateway_port_admissible(&spec, &self.config.ports).map_err(Rejected::bad_request)?;
-        {
-            let mut machines = locked(&self.machines);
+        let born = {
+            let mut guard = locked(&self.machines);
+            let machines = &mut *guard;
             let entry = machines.entries.entry(id.to_string()).or_default();
+            if entry.born == 0 {
+                machines.born += 1;
+                entry.born = machines.born;
+            }
             if !spec.running && entry.restarts != 0 {
                 entry.restarts = 0;
                 self.bump(entry);
@@ -1155,7 +1133,8 @@ impl Server {
                     known.push(value.clone());
                 }
             }
-        }
+            entry.born
+        };
         loop {
             if !self.converging(id) && !self.seen_lately(id) {
                 self.observe(id, true);
@@ -1186,7 +1165,10 @@ impl Server {
             if machines.closed {
                 return Err(shutting_down());
             }
-            let entry = machines.entries.entry(id.to_string()).or_default();
+            let Some(entry) = machines.entries.get_mut(id).filter(|e| e.born == born) else {
+                drop(machines);
+                return Ok(self.status(id));
+            };
             if entry.deleting {
                 if entry.converging || entry.deletes > 0 || Arc::strong_count(&entry.calls) > 1 {
                     return Ok(status);
@@ -1199,7 +1181,7 @@ impl Server {
             }
             entry.desired = Some(spec);
             entry.asked += 1;
-            if entry.converging || entry.seeding {
+            if entry.converging {
                 return Ok(status);
             }
             let Some(action) = action else {
@@ -1368,88 +1350,6 @@ impl Server {
             }
             _ => Ok(()),
         }
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: takes the right to write a machine's seed. Only a machine that exists and is stopped with nothing in flight is seeded, because the seed is read by the guest's first boot and a machine that is booting could read it half-written. The claim is held until the returned upload is committed or dropped, and no worker starts meanwhile. The machine's disk size bounds the seed: a home larger than the disk it is restored onto could never fit there. An upload let in by a seed capability rather than the token is held to more, checked under the same claim: see `capability_may_seed`.
-    pub fn claim_seed(
-        self: &Arc<Self>,
-        id: &str,
-        capability: Option<Verified>,
-    ) -> Result<Seeding, Rejected> {
-        check_id(id)?;
-        let spec = read_spec(&self.config.state_dir, id)
-            .ok_or_else(|| Rejected::not_found(format!("machine {id} does not exist")))?;
-        if let Some(full) = self.storage_critical() {
-            return Err(Rejected::insufficient_storage(full.refusal()));
-        }
-        let desired = {
-            let mut machines = locked(&self.machines);
-            let closed = machines.closed;
-            let entry = machines.entries.entry(id.to_string()).or_default();
-            if closed || entry.converging || entry.deleting || entry.seeding {
-                return Err(Rejected::conflict(format!(
-                    "machine {id} is busy; a seed is written only to a stopped machine with nothing in flight"
-                )));
-            }
-            entry.seeding = true;
-            entry.desired.clone()
-        };
-        let mut seeding = Seeding {
-            server: self.clone(),
-            id: id.to_string(),
-            limit: u64::try_from(spec.storage_gib).unwrap_or(0) << 30,
-            file: None,
-            capability: None,
-        };
-        match self.runtime.state(id) {
-            Ok(State::Stopped) => {}
-            Ok(state) => {
-                return Err(Rejected::conflict(format!(
-                    "machine {id} is {state}; a seed is written only to a stopped machine"
-                )))
-            }
-            Err(e) => return Err(Rejected::internal(format!("{e:#}"))),
-        }
-        let dir = state::require_machine_dir(&self.config.state_dir, id)
-            .map_err(|e| Rejected::bad_request(e.to_string()))?;
-        let share = dir.join(SHARE_DIR);
-        if let Some(verified) = capability {
-            let latest = desired.as_ref().unwrap_or(&spec);
-            if let Err(refused) = capability_may_seed(id, latest, &dir, &verified) {
-                tracing::warn!(
-                    target: "security",
-                    event = "seed.deny",
-                    machine = %id,
-                    capability = %verified.fingerprint,
-                    reason = %refused.message,
-                    "a seed capability was refused"
-                );
-                return Err(refused);
-            }
-            seeding.capability = Some(verified);
-        }
-        seeding.file = Some(
-            SeedFile::create(&share)
-                .map_err(|e| Rejected::internal(format!("staging the seed: {e}")))?,
-        );
-        Ok(seeding)
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: removes the seed a machine has booted from and, when no upload holds the claim, whatever a runner killed mid-upload staged beside it. The check and the removal share one critical section, so a claim taken meanwhile cannot have its fresh staged file removed under it.
-    pub fn remove_seed(&self, id: &str) -> Result<(), Rejected> {
-        check_id(id)?;
-        let dir = state::require_machine_dir(&self.config.state_dir, id)
-            .map_err(|e| Rejected::bad_request(e.to_string()))?;
-        let share = dir.join(SHARE_DIR);
-        {
-            let machines = locked(&self.machines);
-            if !machines.entries.get(id).is_some_and(|e| e.seeding) {
-                share::remove_staged_seed(&share).map_err(|e| Rejected::internal(e.to_string()))?;
-            }
-        }
-        share::remove_seed(&share)
-            .and_then(|()| share::forget_seed_digest(&dir))
-            .map_err(|e| Rejected::internal(e.to_string()))
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: runs one start, stop or delete call into the runtime through `bounded`, holding the machine's `calls` until the call itself returns rather than until the runner stops waiting for it.
@@ -1730,7 +1630,6 @@ impl Server {
         if !spec.running {
             return Ok(());
         }
-        self.seed_ready(id, spec)?;
         self.start_machine(id, Action::Create, spec, digest.as_deref())
     }
 
@@ -1742,7 +1641,6 @@ impl Server {
         auths: &[String],
         action: Action,
     ) -> anyhow::Result<()> {
-        self.seed_ready(id, spec)?;
         write_share(
             &self.config.state_dir,
             id,
@@ -1798,7 +1696,7 @@ impl Server {
                     }
                     Ok(None) => {
                         return Err(crate::fetch::unusable(format!(
-                            "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
+                            "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried; to recover, select an image pinned to a different digest. Do not remove this shared cache entry while any VM may be using it.",
                             entry_dir.join(ROOTFS_DIR).display()
                         )));
                     }
@@ -1884,7 +1782,7 @@ impl Server {
                     match self.runtime.image_tree(id)? {
                         Some(ImageTree::Incomplete { tree, .. }) => {
                             return Err(crate::fetch::unusable(format!(
-                                "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried",
+                                "the machine's image cache holds no launch record beside {}, so the entry is not whole; the machine is not booted on it and the wake is retried; to recover, select an image pinned to a different digest. Do not remove this shared cache entry while any VM may be using it.",
                                 tree.display()
                             )));
                         }
@@ -1961,47 +1859,6 @@ impl Server {
             self.metrics.unhealthy_restart();
         }
         self.stop_machine(id)
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: a machine whose spec expects a seed starts only while its share holds exactly that seed, or once its home is known to have come from it. A runner claim lost or recreated, a node that crashed before the upload was durable, or an operator can each take the seed away, and a machine started then would have platform-init refuse the boot at best. Refusing here, under a reason of its own, is what tells the controller to copy the home again rather than wait on a boot that can never succeed. A disk that already holds some other home is refused the same way, since that home is not the one the migration brought. The seed is compared by the digest its upload was answered with and by its size, not read again.
-    fn seed_ready(&self, id: &str, spec: &MachineSpec) -> anyhow::Result<()> {
-        let Some(expected) = &spec.expect_seed else {
-            return Ok(());
-        };
-        let dir = state::require_machine_dir(&self.config.state_dir, id)?;
-        let share = dir.join(SHARE_DIR);
-        let from = share::seeded_from(&share);
-        if from == expected.sha256 {
-            return Ok(());
-        }
-        let wanted = format!(
-            "this machine's home is to be restored from seed {} of {} bytes",
-            expected.sha256, expected.bytes
-        );
-        if share::seeded(&share) {
-            let held = if from.is_empty() {
-                "a home that came from no seed".to_string()
-            } else {
-                format!("a home restored from seed {from}")
-            };
-            return Err(seed_missing(format!(
-                "{wanted}, but its disk already holds {held}; it is not started"
-            )));
-        }
-        let size = fs::metadata(share.join(share::SEED_FILE)).map(|m| m.len());
-        match (size, share::seed_digest(&dir)) {
-            (Ok(size), Some(stored)) if stored == *expected && size == expected.bytes => Ok(()),
-            (Err(_), _) => Err(seed_missing(format!(
-                "{wanted}, and the runner holds no seed for it; it is not started, so it cannot boot the image's home instead"
-            ))),
-            (Ok(_), Some(stored)) => Err(seed_missing(format!(
-                "{wanted}, but the runner holds seed {} of {} bytes; it is not started",
-                stored.sha256, stored.bytes
-            ))),
-            (Ok(_), None) => Err(seed_missing(format!(
-                "{wanted}, but the seed the runner holds has no record of a finished upload; it is not started"
-            ))),
-        }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: whether the tree a machine's record boots is the one a spec names when it names a digest: a machine that recorded a digest, whose tree is that digest's cache entry under this runner's cache root. Nothing else is it — another digest's entry, a staged tree, and a tree shaped like an entry that a staged `rootfs` links to alike — so a reference naming a digest this runner cannot key an entry by, and one whose tree is another entry, are resolved again rather than booted from a tree that was matched by its path alone. The digest in the path is compared before the cache root is looked at, so a tree whose old root this cannot resolve still rules itself out without a lookup.
@@ -2176,7 +2033,6 @@ impl Server {
             entry.boot = Some(Boot {
                 at: Instant::now(),
                 action,
-                seed: spec.expect_seed.as_ref().map(|seed| seed.sha256.clone()),
                 note: None,
             });
         }
@@ -2366,11 +2222,6 @@ impl Server {
         )?;
         let storage = (self.config.measure_storage)().unwrap_or(StorageUse { used: 0, usable: 0 });
         let ids = self.list()?;
-        let seed_bytes = ids
-            .iter()
-            .filter_map(|id| machine_dir(&self.config.state_dir, id))
-            .map(|dir| share::seed_bytes(&dir.join(SHARE_DIR)))
-            .sum();
         let machines = ids
             .into_iter()
             .map(|id| {
@@ -2420,7 +2271,6 @@ impl Server {
             storage: StorageUsage {
                 used_bytes: storage.used,
                 usable_bytes: storage.usable,
-                seed_bytes,
             },
             memory: MemoryUsage {
                 limit_mib: self.memory_limit_mib(),
@@ -2436,15 +2286,9 @@ impl Server {
         (self.config.measure_storage)().filter(StorageUse::critical)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: whether bringing a machine to its spec writes much to the claim: a new machine's disk, or a first boot that restores a seed into its home before the guest is held to any room. A start or restart of an existing home writes only its logs and what its guest does, so a critical claim still lets it through. An image is fetched onto the node's disk, not the claim.
+    // UNIT_BOUNDARY_DESCRIPTION: whether bringing a machine to its spec writes much to the claim: a new machine's disk. A start or restart of an existing home writes only its logs and what its guest does, so a critical claim still lets it through. An image is fetched onto the node's disk, not the claim.
     fn writes_much(&self, id: &str, action: Option<Action>) -> bool {
-        read_spec(&self.config.state_dir, id).is_none()
-            || action == Some(Action::Create)
-            || machine_dir(&self.config.state_dir, id)
-                .map(|dir| dir.join(SHARE_DIR))
-                .is_some_and(|share| {
-                    !share::seeded(&share) && share.join(share::SEED_FILE).exists()
-                })
+        read_spec(&self.config.state_dir, id).is_none() || action == Some(Action::Create)
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: whether a machine other than `id` may be writing to the claim, which on a full claim refuses the boot of `id`: one machine booting writes little, so an owner whose agents all sleep can still open one to clean it up, while a second could drain the reserve. Asked under the admission lock, which put and a worker's next action both hold until they record the boot they admit, so two boots cannot both find none up. A machine counts while any action or runtime call of its is in flight, a stop included, since its guest writes until the VMM is gone, and while its last state read is anything but stopped or absent. A machine with no state read of its own, as one left running by the runner before this one, is asked of the runtime. A listing of the machines that fails is no evidence that none is up.
@@ -2822,11 +2666,7 @@ impl Server {
         let share = machine_dir(&self.config.state_dir, id).map(|dir| dir.join(SHARE_DIR));
         let seeded = share.as_deref().is_some_and(share::seeded);
         locked(&self.machines).entries.get(id).is_some_and(|e| {
-            let limit = if copies_disk(e) {
-                crate::plan::COPYING_RESTART
-            } else {
-                quiet_limit(foreign, e.boot.is_none(), e.gave_up.map(|at| at.elapsed()))
-            };
+            let limit = quiet_limit(foreign, e.boot.is_none(), e.gave_up.map(|at| at.elapsed()));
             let health = Health {
                 ever_ready: e.health.ever_ready || seeded,
                 ..e.health
@@ -2886,13 +2726,13 @@ impl Server {
     fn record(&self, id: &str, seen: Seen, guard: Option<u64>) {
         // UNIT_BOUNDARY_DESCRIPTION: written before the lock is taken, so a stalled disk holds up only this machine, and before the answer marks it ready, so a status that reads ready reads the record.
         if seen.ready {
-            let ending = locked(&self.machines)
+            let answered = locked(&self.machines)
                 .entries
                 .get(id)
                 .filter(|e| guard.is_none_or(|looked| looked == e.looked))
-                .and_then(|e| e.boot.as_ref().map(|boot| boot.seed.clone()));
-            if let Some(seed) = ending {
-                self.record_seeded(id, seed.as_deref());
+                .is_some_and(|e| e.boot.is_some());
+            if answered {
+                self.record_seeded(id);
             }
         }
         let mut machines = locked(&self.machines);
@@ -2935,15 +2775,15 @@ impl Server {
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: a guest that answers has booted past platform-init, which starts the image only once the agent's home is on the disk. So the first answer of a boot is when the runner records, in the machine's share, that its disk holds a home; from then on platform-init refuses a boot that finds it gone. When the boot expected a seed, the record names it: platform-init starts the image only once the home came from exactly that seed, so the answer proves which seed the home holds, and that is what the status reports as the seed the home came from. Both are learned from the answer rather than read off the disk, because the host does not parse a filesystem a guest has had root on. A record that cannot be written is logged, and the next boot's answer tries again.
-    fn record_seeded(&self, id: &str, from: Option<&str>) {
+    // UNIT_BOUNDARY_DESCRIPTION: a guest that answers has booted past platform-init, which starts the image only once the agent's home is on the disk. So the first answer of a boot is when the runner records, in the machine's share, that its disk holds a home; from then on platform-init refuses a boot that finds it gone. It is learned from the answer rather than read off the disk, because the host does not parse a filesystem a guest has had root on. A record that cannot be written is logged, and the next boot's answer tries again.
+    fn record_seeded(&self, id: &str) {
         let Some(share) =
             state::machine_dir(&self.config.state_dir, id).map(|dir| dir.join(SHARE_DIR))
         else {
             return;
         };
         if share.is_dir() && !share::seeded(&share) {
-            if let Err(e) = share::record_seeded(&share, from) {
+            if let Err(e) = share::record_seeded(&share) {
                 tracing::warn!(machine = %id, error = %format!("{e:#}"), "could not record that the machine's disk holds a home");
             }
         }
@@ -3214,15 +3054,6 @@ impl Server {
             .and_then(|e| e.boot.as_ref())
             .and_then(|boot| boot.note.as_ref())
             .filter(|_| failed.is_none() && !status.ready && reads_ready(state));
-        // UNIT_BOUNDARY_DESCRIPTION: a boot copying a disk is the reason the machine is not up yet, and the controller exempts that boot from its not-ready bound and holds it past its idle cap, so a kill from before it does not explain it: the copy reads over the kill until the guest answers.
-        let copying = failed.is_none()
-            && !status.ready
-            && reads_ready(state)
-            && entry.is_some_and(copies_disk);
-        if copying {
-            status.reason = REASON_COPYING_DISK.into();
-            status.message = COPYING_DISK.into();
-        }
         if let Some((note, _, reason)) = note {
             if let Some(reason) = reason {
                 status.reason = reason.to_string();
@@ -3233,31 +3064,17 @@ impl Server {
                 format!("{}; {note}", status.message)
             };
         }
-        // UNIT_BOUNDARY_DESCRIPTION: what took the machine's VMM down is said until the guest answers again, through the boot that follows it: a machine the kernel killed for memory, or one its seccomp filter killed, is not a machine that flapped for no reason. A failure of the machine's own, such as a boot that failed, wins over it, and so does a boot that copies a disk.
+        // UNIT_BOUNDARY_DESCRIPTION: what took the machine's VMM down is said until the guest answers again, through the boot that follows it: a machine the kernel killed for memory, or one its seccomp filter killed, is not a machine that flapped for no reason. A failure of the machine's own, such as a boot that failed, wins over it.
         if let Some(killed) = entry.and_then(|e| e.killed.as_ref()) {
-            if failed.is_none() && !copying {
+            if failed.is_none() {
                 status.reason = killed.reason.to_string();
                 status.message = killed.message.clone();
             }
         }
         drop(machines);
-        // UNIT_BOUNDARY_DESCRIPTION: read after the lock is let go, so a stalled disk holds up only this read. A guest's first answer writes the seeded record before it marks the machine ready, so a status that read ready above reads the record from that answer.
-        let dir = machine_dir(&self.config.state_dir, id);
-        status.home_seeded_from = dir
-            .as_ref()
-            .map(|dir| share::seeded_from(&dir.join(SHARE_DIR)))
-            .unwrap_or_default();
         (state, status)
     }
 }
-
-// UNIT_BOUNDARY_DESCRIPTION: whether the boot the runner waits on copies a disk before its guest first answers: its spec expects a migration's seed, which platform-init restores before it starts the image. Such a boot is held up to plan::COPYING_RESTART and reported as REASON_COPYING_DISK, so neither the runner nor the controller takes its silence for a failed start.
-fn copies_disk(entry: &MachineEntry) -> bool {
-    entry.boot.as_ref().is_some_and(|boot| boot.seed.is_some())
-}
-
-const COPYING_DISK: &str =
-    "the guest is copying its disk before it starts the agent; a large home can take hours";
 
 // UNIT_BOUNDARY_DESCRIPTION: the VM runtime that could not grow the machine, kept beside its spec. While it names this runner's runtime, the machine boots whole: a guest that cannot grow would otherwise pay a small boot and a failed grow on every start. A runner release with another runtime tries the grow again. It goes with the machine on delete.
 pub const BOOT_WHOLE_FILE: &str = "boot-whole";
@@ -3305,159 +3122,6 @@ fn boot_and_grow(
     }
     tracing::warn!(machine = id, error = %format!("{e:#}"), pid, signal, boot_mib = boot, memory_mib = size, "a signal killed the machine's VMM while it grew; it is not booted again whole, and its next start grows it again");
     Err(e.context(crate::runtime::VmmKilled { pid, signal }))
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: what a seed capability may seed, beyond the machine it is signed for. The machine must be marked as created for a migration in the latest spec the runner holds for it, so a capability never reaches a machine that is not being migrated. Its disk must hold no home yet — no guest has answered from it — so a capability never replaces a home. A seed already stored but not yet booted from may be replaced: an attempt can store its seed and still fail, its answer lost, and only the next Job's fresh capability can then finish the copy, since the controller removes a seed only once the guest has booted from it. The controller moves past the copy only after a Job succeeds, and drops the migration mark then, so no capability reaches a seed it has accepted. And the capability must not have been spent: each one seeds once, recorded on the runner's claim beside the machine, where it outlives a runner restart.
-fn capability_may_seed(
-    id: &str,
-    latest: &MachineSpec,
-    dir: &std::path::Path,
-    capability: &Verified,
-) -> Result<(), Rejected> {
-    let share = dir.join(SHARE_DIR);
-    if latest.migration.is_none() {
-        return Err(Rejected::conflict(format!(
-            "machine {id} is not being migrated; a seed capability seeds only a machine created for a migration"
-        )));
-    }
-    if share::seeded(&share) {
-        return Err(Rejected::conflict(format!(
-            "machine {id} already holds a home; a seed capability does not replace one"
-        )));
-    }
-    if spent_capabilities(dir).contains(&capability.nonce) {
-        return Err(Rejected::conflict(format!(
-            "this seed capability was already used on machine {id}; each seeds once"
-        )));
-    }
-    Ok(())
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the nonces of the seed capabilities a machine was seeded with, one per line, in its state directory rather than its share, since nothing in the guest has a reason to read them. It goes with the machine on delete.
-pub const SPENT_CAPABILITIES_FILE: &str = "seed-capabilities";
-
-fn spent_capabilities(dir: &std::path::Path) -> Vec<String> {
-    fs::read_to_string(dir.join(SPENT_CAPABILITIES_FILE))
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect()
-}
-
-fn spend_capability(dir: &std::path::Path, nonce: &str) -> std::io::Result<()> {
-    let mut spent = spent_capabilities(dir);
-    spent.push(nonce.to_string());
-    crate::files::write(
-        &dir.join(SPENT_CAPABILITIES_FILE),
-        format!("{}\n", spent.join("\n")).as_bytes(),
-        state::SPEC_MODE,
-    )
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: how often, in bytes written, a seed upload looks at the claim's room. A look is a statvfs, cheap but not free at every chunk of a many-GiB home; the claim can pass the line by at most this much before the upload stops.
-const SEED_ROOM_CHECK: u64 = 64 << 20;
-
-// UNIT_BOUNDARY_DESCRIPTION: a seed write the claim had no room for is the owner's storage being full, and is reported as such, with the ways to free it, rather than as the runner's own failure.
-fn seed_write_refused(step: &str, e: &std::io::Error) -> Rejected {
-    if matches!(e.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT)) {
-        return Rejected::insufficient_storage(format!(
-            "{step} the seed: {e}. Your VM agents' shared storage is full. To free space, delete a VM agent you no longer need or files from this agent's home, or request more storage."
-        ));
-    }
-    Rejected::internal(format!("{step} the seed: {e}"))
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: one seed upload, holding its machine's seed claim. Every chunk is counted against the machine's disk size before it is written. A commit renames the seed into the share unless the machine was deleted meanwhile; dropped uncommitted, the staged file is removed. Either way the claim is released, so the machine can be booted. `capability` is the seed capability that let the upload in, when the token did not.
-pub struct Seeding {
-    server: Arc<Server>,
-    id: String,
-    limit: u64,
-    file: Option<SeedFile>,
-    capability: Option<Verified>,
-}
-
-impl Seeding {
-    pub fn write(&mut self, chunk: &[u8]) -> Result<(), Rejected> {
-        let file = self
-            .file
-            .as_mut()
-            .ok_or_else(|| Rejected::internal("the seed was not staged"))?;
-        let (before, after) = (
-            file.bytes(),
-            file.bytes().saturating_add(chunk.len() as u64),
-        );
-        if after > self.limit {
-            return Err(Rejected::too_large(format!(
-                "the seed is larger than machine {}'s {} byte disk",
-                self.id, self.limit
-            )));
-        }
-        if before / SEED_ROOM_CHECK != after / SEED_ROOM_CHECK {
-            if let Some(refusal) =
-                (self.server.config.measure_storage)().and_then(|claim| claim.seed_refusal(after))
-            {
-                return Err(Rejected::insufficient_storage(refusal));
-            }
-        }
-        file.write(chunk)
-            .map_err(|e| seed_write_refused("writing", &e))
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: a capability is spent before the seed is stored, so it never seeds twice even when storing fails; the retry then takes the fresh capability the controller mints for its next Job. Every stored seed goes on the security trail with its size, digest and what let it in, naming a capability only by its fingerprint.
-    pub fn commit(mut self) -> Result<SeedResult, Rejected> {
-        let file = self
-            .file
-            .take()
-            .ok_or_else(|| Rejected::internal("the seed was not staged"))?;
-        let deleting = locked(&self.server.machines)
-            .entries
-            .get(&self.id)
-            .is_none_or(|e| e.deleting);
-        if deleting {
-            return Err(Rejected::conflict(format!(
-                "machine {} was deleted while its seed was uploaded",
-                self.id
-            )));
-        }
-        let dir = state::require_machine_dir(&self.server.config.state_dir, &self.id)
-            .map_err(|e| Rejected::bad_request(e.to_string()))?;
-        if let Some(capability) = &self.capability {
-            spend_capability(&dir, &capability.nonce)
-                .map_err(|e| Rejected::internal(format!("recording the seed capability: {e}")))?;
-        }
-        share::forget_seed_digest(&dir)
-            .map_err(|e| Rejected::internal(format!("replacing the seed's record: {e}")))?;
-        let stored = file
-            .commit()
-            .map_err(|e| seed_write_refused("storing", &e))?;
-        share::record_seed_digest(&dir, &stored)
-            .map_err(|e| Rejected::internal(format!("recording the seed: {e:#}")))?;
-        let (authority, fingerprint, expires) = match &self.capability {
-            Some(c) => ("capability", c.fingerprint.as_str(), c.expires),
-            None => ("token", "", 0),
-        };
-        tracing::info!(
-            target: "security",
-            event = "seed.accept",
-            machine = %self.id,
-            bytes = stored.bytes,
-            sha256 = %stored.sha256,
-            authority,
-            capability = fingerprint,
-            expires,
-            "a seed was stored"
-        );
-        Ok(stored)
-    }
-}
-
-impl Drop for Seeding {
-    fn drop(&mut self) {
-        drop(self.file.take());
-        if let Some(entry) = locked(&self.server.machines).entries.get_mut(&self.id) {
-            entry.seeding = false;
-        }
-    }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: how often a bounded wait looks at its token.

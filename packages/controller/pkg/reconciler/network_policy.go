@@ -11,7 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
@@ -222,14 +221,15 @@ func exceptMetadata(cidr string) ([]string, bool) {
 	return except, false
 }
 
-func applyNetworkPolicy(ctx context.Context, client kubernetes.Interface, desired *networkingv1.NetworkPolicy) error {
-	_, err := applyResource(ctx, client.NetworkingV1().NetworkPolicies(desired.Namespace), desired.Name, desired, func(existing *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, bool, error) {
+func (r *AgentReconciler) applyNetworkPolicy(ctx context.Context, desired *networkingv1.NetworkPolicy) error {
+	cached := r.networkPolicyCache.view(desired.Namespace)
+	_, err := applyResource(ctx, r.client.NetworkingV1().NetworkPolicies(desired.Namespace), desired.Name, desired, func(existing *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, bool, error) {
 		if equality.Semantic.DeepEqual(existing.Spec, desired.Spec) && objectMetaCurrent(existing.ObjectMeta, desired.ObjectMeta) {
 			return nil, false, nil
 		}
 		desired.ResourceVersion = existing.ResourceVersion
 		return desired, true, nil
-	})
+	}, cached)
 	if err != nil {
 		return fmt.Errorf("applying NetworkPolicy %s: %w", desired.Name, err)
 	}

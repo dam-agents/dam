@@ -1615,6 +1615,52 @@ export const libraryArtifactViewers = pgTable(
   (table) => [primaryKey({ columns: [table.artifactId, table.email] })],
 );
 
+export const libraryArtifactPieces = pgTable(
+  "library_artifact_pieces",
+  {
+    artifactId: text("artifact_id")
+      .notNull()
+      .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    storageRef: text("storage_ref").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.artifactId, table.name] })],
+);
+
+export const libraryArtifactSnapshots = pgTable("library_artifact_snapshots", {
+  artifactId: text("artifact_id")
+    .primaryKey()
+    .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  storageRef: text("storage_ref").notNull(),
+  pieces: jsonb("pieces").notNull(),
+  takenAt: timestamp("taken_at", { withTimezone: true }).notNull(),
+});
+
+export const libraryArtifactSnapshotsDue = pgTable(
+  "library_artifact_snapshots_due",
+  {
+    artifactId: text("artifact_id")
+      .primaryKey()
+      .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+    firstChangeAt: timestamp("first_change_at", {
+      withTimezone: true,
+    }).notNull(),
+    lastChangeAt: timestamp("last_change_at", {
+      withTimezone: true,
+    }).notNull(),
+  },
+  (table) => [
+    index("library_artifact_snapshots_due_first_idx").on(table.firstChangeAt),
+    index("library_artifact_snapshots_due_last_idx").on(table.lastChangeAt),
+  ],
+);
+
 export const invocations = pgTable(
   "invocations",
   {

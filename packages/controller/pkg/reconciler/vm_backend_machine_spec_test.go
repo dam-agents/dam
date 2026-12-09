@@ -330,6 +330,41 @@ func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: the controller remembers what it last wrote to the usage Secret without keeping any of the credential: the token by its Secret's identity and version. A reconcile with the same token writes nothing, and a token written again — a new version — puts its new capability in the usage Secret, and nothing remembered holds the capability.
+func TestARotatedTokenRewritesTheUsageCapability(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	r.client.(*fake.Clientset).ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, a := range r.client.(*fake.Clientset).Actions() {
+		if a.GetResource().Resource == "secrets" && (a.GetVerb() == "update" || a.GetVerb() == "create") {
+			t.Fatalf("an unchanged token rewrote a Secret: %v", a)
+		}
+	}
+
+	token, err := secrets.Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	token.Data["token"], token.ResourceVersion = []byte("rotated-token"), "2"
+	_, err = secrets.Update(ctx, token, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	r.runnerMu.Lock()
+	delete(r.runners, testOwner)
+	r.runnerMu.Unlock()
+	// UNIT_BOUNDARY_DESCRIPTION: the fake runner accepts only the first token, so the machine's ensure is refused after the usage Secret was written.
+	_ = r.Reconcile(ctx, agent)
+
+	usage, err := secrets.Get(ctx, r.runnerUsageName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, vmrunner.MintUsageCapability("rotated-token"), string(usage.Data["capability"]))
+	last, ok := r.usageSecrets.Load(testOwner)
+	require.True(t, ok)
+	assert.NotContains(t, fmt.Sprintf("%+v", last), string(usage.Data["capability"]), "what is remembered holds no capability")
+	assert.NotContains(t, fmt.Sprintf("%+v", last), "rotated-token", "what is remembered holds no token")
+}
+
 // TEST_SCENARIO: a usage Secret written before the runner's labels is still the runner's, by the label the api-server selects it by. A write that changes its data stamps the rest of the runner's labels with it, so the platform's capability never sits in a Secret a secretRef would accept.
 func TestTheUsageSecretTakesTheRunnersLabelsWithItsData(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, vmAgentCR())

@@ -23,11 +23,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/yaml"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -195,9 +197,9 @@ func newFakeMetadata(client *fake.Clientset, dyn *dynfake.FakeDynamicClient) *me
 			if client != nil {
 				return client.Tracker(), networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"), nil
 			}
-		case certificateGVR:
+		case CertificateGVR:
 			if dyn != nil {
-				return dyn.Tracker(), certificateGVR.GroupVersion().WithKind("Certificate"), nil
+				return dyn.Tracker(), CertificateGVR.GroupVersion().WithKind("Certificate"), nil
 			}
 		}
 		return nil, schema.GroupVersionKind{}, fmt.Errorf("fake metadata: unsupported resource %v", gvr)
@@ -589,4 +591,14 @@ func agentRestartStatus(t *testing.T, r *AgentReconciler, name string) (int64, s
 	restarts, _, _ := unstructured.NestedInt64(u.Object, "status", "agentPodRestarts")
 	reason, _, _ := unstructured.NestedString(u.Object, "status", "agentPodRestartReason")
 	return restarts, reason
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent informer main.go runs on the custom resources, wired into the reconciler.
+func startAgentCache(t *testing.T, r *AgentReconciler) {
+	t.Helper()
+	factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, "test-agents", nil)
+	agents := factory.ForResource(AgentsGVR)
+	r.WithAgentCache(agents.Lister()).WithAgentCacheSynced(agents.Informer().HasSynced)
+	factory.Start(t.Context().Done())
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), agents.Informer().HasSynced))
 }

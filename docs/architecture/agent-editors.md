@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -18,7 +18,7 @@ They manage its schedules, skills, artifacts, chat forms and Environments, read 
 
 What changes what the Agent holds, or who can reach it, stays with the owner.
 That covers its name and deletion, its connections and credential injection, its network rules and network approvals, and its Channel Bindings.
-Its Editor List, Environment members, settings, environment variables, terminals and SSH, spend limits and skill publishing stay with the owner too.
+Its Editor List, Environment members, settings, environment variables, terminals, spend limits and skill publishing stay with the owner too.
 An editor who chats makes the Agent act with everything its owner gave it, so naming an editor trusts them with that.
 
 ### The Editor List
@@ -43,7 +43,7 @@ A schedule an editor makes then fires as the owner's schedules do, on the owner'
 
 The agent proxies admit whoever holds the permission each socket needs ([access](access.md)).
 The chat, the runtime's own calls and the browser stream need `sessions:manage`, which an editor holds.
-The terminal and SSH need `terminal:manage`, which only the owner holds.
+The terminal needs `terminal:manage`, which only the owner holds.
 A session is full access to the Agent's machine anyway, so the side panels give an editor nothing more.
 Read state stays the owner's: only the owner's view marks a session seen ([home feed](home-feed.md)).
 
@@ -84,7 +84,7 @@ When an editor loses access while the Agent is open, the page goes home and says
 - Only a verified email from a sign-in matches an Editor List; no API key ever does.
 - No role on an Agent reads exactly like an Agent that does not exist.
 - An editor never changes what the Agent holds or who can reach it, and never sees a secret of the owner's connections.
-- Only the owner changes the Editor List, deletes the Agent, opens a terminal or SSH, or changes its settings.
+- Only the owner changes the Editor List, deletes the Agent, opens a terminal, or changes its settings.
 - Only the relay writes a Sender, and attribution never depends on the Agent being shared now.
 - Every change of the list, every change an editor makes and every refusal is an audit record naming the editor and the owner ([logging](logging.md)).
 

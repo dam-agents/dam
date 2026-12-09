@@ -69,8 +69,7 @@ async fn an_undated_record_does_not_name_a_live_vmms_death() {
 // TEST_SCENARIO: a claim the production writer made, whose name carries the runner that made it, is adopted by the runner that replaces it once that runner is gone. The name is built by the writer here, not hand-written, so a shape production never emits cannot make this pass.
 #[test]
 fn a_claim_the_writer_made_is_recoverable_by_the_next_runner() {
-    let dir = std::env::temp_dir().join(format!("vmr-claim-writer-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = crate::testdir::TempDir::new("claim-writer");
     let exits = dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&exits).unwrap();
     fs::write(exits.join("4242"), "7\n9").unwrap();
@@ -128,8 +127,7 @@ async fn an_adopted_vmm_is_not_named_by_its_predecessors_record() {
         "an adopted VMM was named by a record of another process"
     );
     // TEST_SCENARIO: the adopted VMM dies, and the loader has not published its record yet.
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     let ended = vmm.wait().expect("the VMM is waited on");
     next.fake.keep_signal(pid, ended.signal().unwrap());
     next.server.reap_killed();
@@ -143,9 +141,7 @@ async fn an_adopted_vmm_is_not_named_by_its_predecessors_record() {
 // TEST_SCENARIO: a predecessor's record is claimed while the machine's own VMM runs, and the loader publishes the machine's real death under the freed name before the claim is read. What the reader decides about is the file the claim moved, never the name, so a death that arrives meanwhile is neither read as the predecessor's nor deleted with it.
 #[test]
 fn a_newer_death_survives_the_claim_that_takes_its_predecessor() {
-    let dir = std::env::temp_dir().join(format!("vmr-record-stale-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testdir::TempDir::new("record-stale");
     let exits = dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&exits).unwrap();
     // TEST_SCENARIO: the predecessor's death, claimed by a reader that is about to decide about it. The signal is this platform's, so the record says what the assertion reads back on either.
@@ -166,7 +162,6 @@ fn a_newer_death_survives_the_claim_that_takes_its_predecessor() {
         "9\n9",
         "the machine's own death was deleted with its predecessor's claim"
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // TEST_SCENARIO: the loader has reaped the VMM a machine ran and left a record under its pid, and by then the kernel has given that number to a replacement, whose start time the record does not name. A pid is a number, not an identity, so the record must not be read as the replacement's death: what it named would be reported as this machine's, as a filter kill or an OOM kill, for a machine that is running.
@@ -206,9 +201,7 @@ async fn a_record_of_the_incarnation_before_is_not_the_replacements_death() {
 // TEST_SCENARIO: an incomplete record has been claimed, and the loader publishes a whole one under that name before the claim is put back. The restore must not replace the newer death with the older incomplete file.
 #[test]
 fn restoring_an_incomplete_record_never_replaces_a_newer_one() {
-    let dir = std::env::temp_dir().join(format!("vmr-record-restore-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = crate::testdir::TempDir::new("record-restore");
     let published = dir.join("4242");
     let claimed = dir.join(".4242.claim");
     fs::write(&claimed, "").unwrap();
@@ -267,12 +260,8 @@ async fn a_live_pid_does_not_read_the_record_of_the_incarnation_before_it() {
 // TEST_SCENARIO: the count a runner starts from is the one the runner before it last read, since a kill counted in the handoff window belongs to a machine the loader still records; a count below that is a cgroup the kernel recreated, which starts afresh rather than waiting for a figure it may never reach.
 #[test]
 fn a_starting_runner_begins_at_the_count_the_one_before_it_read() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-before-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    let state = std::env::temp_dir().join(format!("vmr-state-before-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&state);
-    fs::create_dir_all(&state).unwrap();
+    let cgroup = crate::testdir::TempDir::new("cgroup-before");
+    let state = crate::testdir::TempDir::new("state-before");
     counted(&cgroup, 3);
     let before = |state: &Path, cgroup: &Path| oom_kills_seen_before(state, Some(cgroup));
     assert_eq!(before(&state, &cgroup), 3, "a first start");
@@ -298,8 +287,7 @@ async fn a_recycled_pid_is_neither_reaped_nor_reported() {
     let pid = i32::try_from(other.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     h.fake.recycle(pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..3 {
         h.server.reap_killed();
         std::thread::sleep(Duration::from_millis(5));
@@ -329,8 +317,7 @@ async fn a_death_the_loader_recorded_is_named_after_a_handoff() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     let started = smolvm::process::process_start_time(pid).expect("a start time of its own");
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGSYS) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::SYS);
     let _ = vmm.wait();
     let records = h.server.config.state_dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&records).unwrap();
@@ -385,8 +372,7 @@ async fn a_record_read_before_it_is_whole_names_no_clean_exit() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     let started = smolvm::process::process_start_time(pid).expect("a start time of its own");
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGSYS) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::SYS);
     let _ = vmm.wait();
     let records = h.server.config.state_dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&records).unwrap();

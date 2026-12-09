@@ -11,9 +11,9 @@ publish = false
 # bindings for the calls that stay raw — fork(2), the signal setup,
 # sigtimedwait(2), statvfs(2), statfs(2), swapon(2), dup3(2), write(2),
 # ioctl(2), mount_setattr(2) — safe wrappers from nix and rustix where an
-# equivalent exists, and the tar reader for a migrated agent's seed. The runner
-# links the library half too, for the guest contract in guest.rs, so the two
-# sides of the share read their paths from one file.
+# equivalent exists. The runner links the library half too, for the guest
+# contract in guest.rs, so the two sides of the share read their paths from one
+# file.
 [dependencies]
 libc = "0.2"
 # Safe wrappers for the syscalls where nix's signature is equivalent: mounts,
@@ -24,15 +24,6 @@ nix = { version = "0.32", features = ["feature", "fs", "hostname", "mount", "res
 # setxattr(2), the controlling terminal and window size, and wait(2) with its
 # raw status word. Already in the lock by way of the runner.
 rustix = { version = "1.1", features = ["fs", "linux_4_11", "mount", "process", "stdio", "termios"] }
-# Reads the seed a migrated agent's home is restored from. Pure Rust, and
-# already in the lock by way of the runner; without its default xattr feature
-# it adds nothing beyond libc and filetime, and this binary restores no xattrs.
-tar = { version = "0.4", default-features = false }
-# Hashes the seed as it is unpacked, so the home is restored only from the seed
-# the runner was told to expect. Pure Rust, and already in the lock by way of
-# the runner, as is hex, which spells the digest.
-sha2 = "0.11"
-hex = "0.4"
 # platform-runc edits a container's OCI spec, which is JSON; the contract
 # fixture tests read it too. Already in the lock by way of the runner.
 serde_json = "1"
@@ -67,6 +58,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 fuser = "0.19"
 reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
 base64 = "0.23"
+
+[dev-dependencies]
+# Each test's directory, removed when the test ends. Already in the lock by way
+# of the runner, so this adds a dependency edge and no crate.
+tempfile = "3"
 
 [lints.clippy]
 all = "deny"

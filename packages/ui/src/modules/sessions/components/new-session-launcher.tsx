@@ -1,4 +1,4 @@
-import { Code, Launch, Terminal } from "@carbon/icons-react";
+import { Launch, Terminal } from "@carbon/icons-react";
 import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { getBrand } from "@/brand";
@@ -16,9 +16,7 @@ import type { BindMessenger } from "../../sandboxes/components/channels/messenge
 import { cliAgentRef } from "../../sandboxes/lib/cli-agent-ref.js";
 import { TerminalHarnessMenu } from "./terminal-harness-menu.js";
 
-type LocalTarget = "terminal" | "ide";
-
-// UNIT_BOUNDARY_DESCRIPTION: the cards an empty chat offers for starting a session somewhere other than this chat: a web terminal here, the agent from a local terminal or editor, or a Slack channel or Telegram chat. The local ones show the CLI command to copy; the messengers show how to bind the agent. Each card shows only to a person who holds the permission it needs on the agent: terminal:manage for the terminals and editors, channels:manage for the messengers.
+// UNIT_BOUNDARY_DESCRIPTION: the cards an empty chat offers for starting a session somewhere other than this chat: a web terminal here, the agent from a local terminal, or a Slack channel or Telegram chat. The local one shows the CLI command to copy; the messengers show how to bind the agent. Each card shows only to a person who holds the permission it needs on the agent: terminal:manage for the terminals, channels:manage for the messengers.
 export function NewSessionOptions({
   agent,
   onNewTerminal,
@@ -26,7 +24,7 @@ export function NewSessionOptions({
   agent: AgentView;
   onNewTerminal: () => void;
 }) {
-  const [local, setLocal] = useState<LocalTarget | null>(null);
+  const [local, setLocal] = useState(false);
   const [messenger, setMessenger] = useState<BindMessenger | null>(null);
   const agentsData = useAgents().data;
   const available = agentsData?.availableChannels ?? {};
@@ -53,15 +51,9 @@ export function NewSessionOptions({
             </TerminalHarnessMenu>
             <LauncherTile
               icon={<Terminal size={18} />}
-              title="CLI and SSH"
-              description="Use the agent from your own terminal or over SSH"
-              onClick={() => setLocal("terminal")}
-            />
-            <LauncherTile
-              icon={<Code size={18} />}
-              title="VS Code and Zed"
-              description="Open workspace in your local editor"
-              onClick={() => setLocal("ide")}
+              title="CLI"
+              description="Use the agent from your own terminal"
+              onClick={() => setLocal(true)}
             />
           </>
         )}
@@ -84,10 +76,9 @@ export function NewSessionOptions({
       </div>
       {local && (
         <LocalCommandDialog
-          target={local}
           agentName={agent.name}
           agentRef={ref}
-          onClose={() => setLocal(null)}
+          onClose={() => setLocal(false)}
         />
       )}
       {messenger && (
@@ -101,12 +92,10 @@ export function NewSessionOptions({
 }
 
 function LocalCommandDialog({
-  target,
   agentName,
   agentRef,
   onClose,
 }: {
-  target: LocalTarget;
   agentName: string;
   agentRef: string;
   onClose: () => void;
@@ -117,28 +106,14 @@ function LocalCommandDialog({
   return (
     <Modal size="sm" onClose={onClose}>
       <DialogHeader
-        title={
-          target === "terminal" ? "Open in Terminal" : "Open in VS Code or Zed"
-        }
+        title="Open in Terminal"
         onClose={onClose}
         subtitle={
-          target === "terminal" ? (
-            <>
-              <code className="font-mono">{cli} chat</code> connects your
-              terminal to{" "}
-              <strong className="text-foreground">{agentName}</strong>
-              's interactive TUI;{" "}
-              <code className="font-mono">{cli} ssh connect</code> opens a
-              shell.
-            </>
-          ) : (
-            <>
-              <code className="font-mono">{cli} ssh connect</code> launches your
-              editor against{" "}
-              <strong className="text-foreground">{agentName}</strong>'s
-              workspace over SSH.
-            </>
-          )
+          <>
+            <code className="font-mono">{cli} chat</code> connects your terminal
+            to <strong className="text-foreground">{agentName}</strong>
+            's interactive TUI.
+          </>
         }
       />
       <DialogBody className="flex flex-col gap-3">
@@ -159,33 +134,10 @@ function LocalCommandDialog({
             <>Install the {brand.name} CLI and log in.</>
           )}
         </p>
-        {target === "terminal" ? (
-          <>
-            <span className="text-sm font-medium text-foreground">
-              Open the agent TUI
-            </span>
-            <CopyableCommand command={`${cli} chat ${agentRef}`} />
-            <span className="mt-1 text-sm font-medium text-foreground">
-              SSH to the agent
-            </span>
-            <CopyableCommand command={`${cli} ssh connect ${agentRef}`} />
-          </>
-        ) : (
-          <>
-            <span className="text-sm font-medium text-foreground">
-              Open in VS Code
-            </span>
-            <CopyableCommand
-              command={`${cli} ssh connect -x code ${agentRef}`}
-            />
-            <span className="mt-1 text-sm font-medium text-foreground">
-              Open in Zed
-            </span>
-            <CopyableCommand
-              command={`${cli} ssh connect -x zed ${agentRef}`}
-            />
-          </>
-        )}
+        <span className="text-sm font-medium text-foreground">
+          Open the agent TUI
+        </span>
+        <CopyableCommand command={`${cli} chat ${agentRef}`} />
       </DialogBody>
     </Modal>
   );

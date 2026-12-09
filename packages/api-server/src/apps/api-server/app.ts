@@ -19,7 +19,6 @@ import type { Authenticated } from "api-server-api";
 import { httpEnforcement } from "./access/http-enforce.js";
 import { createFileUploadProxy } from "./agent-proxies/file-upload-proxy.js";
 import { createImportProxy } from "./agent-proxies/import-proxy.js";
-import { createSshRelay } from "./agent-proxies/ssh-relay.js";
 import {
   createBrowserStreamRelay,
   requiresConnectionAddress,
@@ -180,11 +179,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     deps.sessionPresence,
     deps.redisBus,
   );
-  const sshRelay = createSshRelay(
-    config.namespace,
-    deps.agentsRepo,
-    deps.sessionPresence,
-  );
   const browserStreamRelay = createBrowserStreamRelay(
     config.namespace,
     deps.agentsRepo,
@@ -208,12 +202,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
       relayAdmission,
       terminalRelay,
       "terminal",
-      "terminal:manage",
-    ),
-    "/api/agents/:id/ssh": relayRoute(
-      relayAdmission,
-      sshRelay,
-      "ssh",
       "terminal:manage",
     ),
     "/api/public/browser-stream/:id/api/websockets": relayRoute(
@@ -248,7 +236,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
       accessChanges.close();
       acpRelay.close();
       terminalRelay.close();
-      sshRelay.close();
       browserStreamRelay.close();
       agentTrpcRelay.close();
     },

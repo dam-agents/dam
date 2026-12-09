@@ -20,6 +20,18 @@ import {
 } from "./domain/share-session.js";
 import type { AgentApiClient } from "./infrastructure/agent-api-client.js";
 import { createArtifactLibraryRepository } from "./infrastructure/artifact-library-repository.js";
+import { createPageDataRepository } from "./infrastructure/page-data-repository.js";
+import { scanPageScripts } from "./infrastructure/page-script-scanner.js";
+import {
+  createPageDataReader,
+  createPageDataService,
+  type PageDataReader,
+  type PageDataService,
+} from "./services/page-data-service.js";
+import {
+  createArtifactSnapshotSweeper,
+  type ArtifactSnapshotSweeper,
+} from "./services/snapshot-sweeper.js";
 import {
   createArtifactPromptChoices,
   createArtifactPromptPair,
@@ -73,6 +85,7 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   agentApi: AgentApiClient;
   prompts: ViewerPromptDelivery;
   validateChoice?: ArtifactLibraryDeps["validateChoice"];
+  agentState?: ArtifactLibraryDeps["agentState"];
 }
 
 export type ArtifactLibraryFor = (
@@ -102,10 +115,51 @@ export function composeArtifactLibraryForOwner(
       ensureReady: opts.ensureReady,
       agentApi: opts.agentApi,
       prompts: opts.prompts,
+      pageData: composePageData({
+        db: opts.db,
+        artifacts: opts.artifacts,
+        owner: opts.owner,
+      }),
+      scanPage: scanPageScripts,
+      ...(opts.agentState ? { agentState: opts.agentState } : {}),
       promptChoices: createArtifactPromptChoices(opts.db),
       ...(opts.validateChoice ? { validateChoice: opts.validateChoice } : {}),
     }),
   };
+}
+
+export function composePageData(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+  owner: string;
+}): PageDataService {
+  return createPageDataService({
+    repo: createPageDataRepository(opts.db),
+    artifacts: opts.artifacts,
+    owner: opts.owner,
+  });
+}
+
+export function composePageDataReader(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+}): PageDataReader {
+  return createPageDataReader({
+    repo: createPageDataRepository(opts.db),
+    artifacts: opts.artifacts,
+  });
+}
+
+export function composeArtifactSnapshotSweeper(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+  batchSize: number;
+}): ArtifactSnapshotSweeper {
+  return createArtifactSnapshotSweeper({
+    repo: createPageDataRepository(opts.db),
+    artifacts: opts.artifacts,
+    batchSize: opts.batchSize,
+  });
 }
 
 export function composeShareViewer(opts: {

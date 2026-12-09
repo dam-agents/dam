@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
+use nix::unistd::{sysconf, SysconfVar};
 use smolvm::agent::fork::{control_socket_cmd, control_socket_path};
 use smolvm::agent::{
     state_probe, vm_data_dir, AgentClient, AgentManager, HostMount, PortMapping, VmResources,
@@ -577,8 +578,7 @@ fn cpu_usec(proc_root: &Path, pid: i32) -> Option<u64> {
         .split_whitespace()
         .skip(11);
     let ticks = fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?;
-    // SAFETY: sysconf only reads a configuration value.
-    let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    let per_second = u64::try_from(sysconf(SysconfVar::CLK_TCK).ok()??).ok()?;
     (per_second > 0).then(|| ticks * 1_000_000 / per_second)
 }
 
@@ -1130,7 +1130,8 @@ mod tests {
         let tree = home.path.join("images/quay.io_x_vm_1/rootfs");
         fs::create_dir_all(&share).unwrap();
         fs::create_dir_all(&tree).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
 
@@ -1343,7 +1344,8 @@ mod tests {
         let launch_file = entry.join(crate::launch::LAUNCH_FILE);
         let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
         fs::write(&launch_file, &declared).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1446,7 +1448,8 @@ mod tests {
         fs::create_dir_all(&tree).unwrap();
         let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
         fs::write(entry.join(crate::launch::LAUNCH_FILE), &declared).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), images.clone()).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, images.clone()).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1502,7 +1505,8 @@ mod tests {
         let declared = format!(r#"{{"env":["{ROOT_GENERATION_ENV}=default-1"]}}"#);
         let launch_file = entry.join(crate::launch::LAUNCH_FILE);
         fs::write(&launch_file, &declared).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, images).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1553,7 +1557,8 @@ mod tests {
         let launch_file = entry.join(crate::launch::LAUNCH_FILE);
         fs::write(&launch_file, r#"{"env":[]}"#).unwrap();
 
-        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, images).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1603,7 +1608,8 @@ mod tests {
         fs::create_dir_all(&tree).unwrap();
         let launch_file = entry.join(crate::launch::LAUNCH_FILE);
         fs::write(&launch_file, r#"{"env":[]}"#).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, images).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1678,7 +1684,8 @@ mod tests {
         fs::create_dir_all(&share).unwrap();
         fs::create_dir_all(&tree).unwrap();
         fs::write(staged.join("origin.json"), r#"{"built":"here"}"#).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1724,7 +1731,8 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink(&target, staged.join(crate::imagecache::ROOTFS_DIR)).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, images).unwrap();
         smolvm
             .create(
                 "m1",
@@ -1753,7 +1761,8 @@ mod tests {
         let home = Home::new("loopback");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let looped = MachineSpec {
             allow_cidrs: Vec::new(),
             gateway_host_port: 30100,
@@ -1831,7 +1840,8 @@ mod tests {
         let home = Home::new("nested");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let mut smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let mut smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         smolvm.nested = true;
         let plain = MachineSpec {
             gateway_host_port: 30100,
@@ -1887,7 +1897,8 @@ mod tests {
         let home = Home::new("open");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let launch = launch();
         smolvm
             .create(
@@ -1920,7 +1931,8 @@ mod tests {
         let home = Home::new("dns");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = MachineSpec {
             gateway_host_port: 30100,
             ..spec()
@@ -1964,7 +1976,8 @@ mod tests {
         let home = Home::new("resolver");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let named = MachineSpec {
             guest_resolver: "10.96.0.7".into(),
             ..spec()
@@ -2049,7 +2062,8 @@ mod tests {
         fs::create_dir_all(&next).unwrap();
         let stall = entry.join(crate::launch::LAUNCH_FILE);
         fs::write(&stall, r#"{"env":["OLD=1"]}"#).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), images).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, images).unwrap();
         let applied = spec();
         let launch = launch();
         smolvm
@@ -2102,7 +2116,8 @@ mod tests {
         let home = Home::new("raw");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         smolvm
@@ -2154,7 +2169,8 @@ mod tests {
             &home.path.join(".smolvm/storage-template.ext4"),
             b"TEMPLATE",
         );
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         for id in ["used", "fresh"] {
@@ -2204,32 +2220,26 @@ mod tests {
         assert_eq!(&magic, b"_BHRfS_M");
     }
 
-    fn test_template() -> PathBuf {
-        static TEMPLATE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        TEMPLATE
-            .get_or_init(|| {
-                use std::os::unix::fs::FileExt;
-                let dir = std::env::temp_dir()
-                    .join(format!("vm-runner-btrfs-template-{}", std::process::id()));
-                fs::create_dir_all(&dir).unwrap();
-                let image = dir.join("template");
-                let file = fs::File::create(&image).unwrap();
-                file.set_len(256 << 20).unwrap();
-                for at in BTRFS_SUPERBLOCKS {
-                    file.write_all_at(b"TEMPLATEFSIDXXXX", at + 32).unwrap();
-                    file.write_all_at(b"_BHRfS_M", at + 64).unwrap();
-                }
-                let template = dir.join(BTRFS_TEMPLATE);
-                assert!(std::process::Command::new("zstd")
-                    .args(["-q", "-f", "-o"])
-                    .arg(&template)
-                    .arg(&image)
-                    .status()
-                    .expect("the tests need zstd")
-                    .success());
-                template
-            })
-            .clone()
+    // UNIT_BOUNDARY_DESCRIPTION: the btrfs disk template a machine's disk is expanded from, with the directory it sits in, which the test holds so the template goes when the test does: the image is zeros but for two superblocks, so compressing it costs less than a boot.
+    fn test_template() -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::FileExt;
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("template");
+        let file = fs::File::create(&image).unwrap();
+        file.set_len(256 << 20).unwrap();
+        for at in BTRFS_SUPERBLOCKS {
+            file.write_all_at(b"TEMPLATEFSIDXXXX", at + 32).unwrap();
+            file.write_all_at(b"_BHRfS_M", at + 64).unwrap();
+        }
+        let template = dir.path().join(BTRFS_TEMPLATE);
+        assert!(std::process::Command::new("zstd")
+            .args(["-q", "-f", "-o"])
+            .arg(&template)
+            .arg(&image)
+            .status()
+            .expect("the tests need zstd")
+            .success());
+        (dir, template)
     }
 
     // TEST_SCENARIO: a new machine's disk is the btrfs template expanded over a sparse file at its full size, marked formatted so smolvm never copies its ext4 template over it, under a UUID of its own: both superblock copies take it, and keep the template's as the metadata UUID. A template that cannot be expanded fails the create rather than leaving a disk smolvm would format, and the next create starts again on no disk.
@@ -2247,7 +2257,8 @@ mod tests {
         };
 
         fs::create_dir_all(vm_data_dir("m1")).unwrap();
-        raw_storage_disk("m1", 20, &test_template()).unwrap();
+        let (_dir, template) = test_template();
+        raw_storage_disk("m1", 20, &template).unwrap();
         let disk = storage_disk_path("m1");
         assert_eq!(&at(&disk, 0x10040)[..8], b"_BHRfS_M");
         assert!(
@@ -2274,7 +2285,7 @@ mod tests {
         }
 
         fs::create_dir_all(vm_data_dir("m3")).unwrap();
-        raw_storage_disk("m3", 20, &test_template()).unwrap();
+        raw_storage_disk("m3", 20, &template).unwrap();
         assert_ne!(
             at(&storage_disk_path("m3"), 0x10000 + 32),
             fsid,
@@ -2389,7 +2400,8 @@ mod tests {
         let home = Home::new("update");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let applied = spec();
         let launch = launch();
         smolvm
@@ -2445,7 +2457,8 @@ mod tests {
         let home = Home::new("grow-unknown");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let created = spec();
         let launch = launch();
         smolvm
@@ -2484,7 +2497,8 @@ mod tests {
     #[test]
     fn a_failed_create_does_not_repeat_the_agents_secrets() {
         let home = Home::new("redact");
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let mut spec = spec();
         spec.env.insert("TOKEN".into(), "hunter22".into());
         spec.cpus = 0;
@@ -2518,7 +2532,8 @@ mod tests {
         let home = Home::new("zombie");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         smolvm
@@ -2578,7 +2593,8 @@ mod tests {
         let home = Home::new("unconfirmed");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         smolvm
@@ -2636,7 +2652,8 @@ mod tests {
         let home = Home::new("delete");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         smolvm.delete("never-created").unwrap();
 
         let spec = spec();
@@ -2664,7 +2681,8 @@ mod tests {
         let home = Home::new("leftover");
         let share = home.path.join("share");
         fs::create_dir_all(&share).unwrap();
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let spec = spec();
         let launch = launch();
         let machine = Machine {
@@ -2702,7 +2720,8 @@ mod tests {
         for dir in [&share, &old_tree, &new_tree] {
             fs::create_dir_all(dir).unwrap();
         }
-        let smolvm = Smolvm::open(false, test_template(), home.path.join("images")).unwrap();
+        let (_dir, template) = test_template();
+        let smolvm = Smolvm::open(false, template, home.path.join("images")).unwrap();
         let old = spec();
         let old_launch = launch();
         smolvm
@@ -2850,8 +2869,7 @@ mod tests {
             "42 (vm (runner) x) S 1 2 3 4 5 6 7 8 9 10 300 200 0 0 20 0 1 0\n",
         )
         .unwrap();
-        // SAFETY: sysconf only reads a configuration value.
-        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+        let hz = sysconf(SysconfVar::CLK_TCK).unwrap().unwrap() as u64;
         assert_eq!(cpu_usec(proc_root.path(), 42), Some(500 * 1_000_000 / hz));
         assert_eq!(cpu_usec(proc_root.path(), 7), None);
 

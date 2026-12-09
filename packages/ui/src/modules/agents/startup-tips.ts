@@ -8,7 +8,6 @@ export function startupTips(sandbox: string): readonly string[] {
     `Open a local terminal with the ${name} CLI: \`${short} chat ${sandbox}\``,
     "Approvals are enforced outside the sandbox, so a compromised agent cannot approve itself.",
     "Connect an agent to Slack or Telegram, then talk to it there. Config › Channels.",
-    `Open this agent in VS Code: \`${short} ssh connect -x code ${sandbox}\``,
     "Run an agent on a schedule to handle routine tasks. Config › Schedules.",
     "Choose the trusted defaults network preset to stop an agent reaching untrusted domains.",
     "Bring your local CLAUDE.md, .claude/, and skills straight into a cloud sandbox.",
