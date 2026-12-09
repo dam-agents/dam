@@ -146,7 +146,7 @@ func (r *AgentReconciler) liveAgent(ctx context.Context, read *apiv1.Agent) (*un
 	return live, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and nothing has woken it since, which is what a pass checks under the owner's lock before it records the agent up from an earlier read: the stamp parses, no activity is newer than it, nothing asks the Agent to run — its own timeout, which is the live one, an attached session, background work or a hard stop — and no parked Invocation target waits on room. Its machine stays stopped whatever its record says: the record a reclaim leaves up is only one whose write failed after the machine stopped.
+// UNIT_BOUNDARY_DESCRIPTION: whether the live Agent reads as one a reclaim put to sleep and nothing has woken: the stamp parses, no activity is newer than it, nothing asks the Agent to run — its own timeout, which is the live one, an attached session, background work or a hard stop — and no parked Invocation target waits on room.
 func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool {
 	annotations := live.GetAnnotations()
 	stamp, err := time.Parse(time.RFC3339, annotations[annReclaimedAt])
@@ -162,4 +162,19 @@ func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool 
 	}
 	conds := readIdleConditions(live)
 	return !parkedTargetWaits(annotations, conds.readyReason, conds.podReadyReason)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up from an earlier read. A stamp this pass did not read is the reclaim that landed during it. The stamp it did read is one whose machine and record were already settled, so the record decides: up, something woke the Agent since — a timeout that kept it awake and was then put back included — and down, the pass read the record before the reclaim took it down.
+func (r *AgentReconciler) reclaimHolds(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured) (bool, error) {
+	if !r.reclaimedAsleep(live) {
+		return false, nil
+	}
+	if live.GetAnnotations()[annReclaimedAt] != read.Annotations[annReclaimedAt] {
+		return true, nil
+	}
+	up, err := r.gatewayDesiredUp(ctx, read.Name)
+	if err != nil {
+		return false, err
+	}
+	return !up, nil
 }

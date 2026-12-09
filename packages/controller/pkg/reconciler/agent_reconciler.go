@@ -556,7 +556,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			}
 			return nil
 		}
-		// UNIT_BOUNDARY_DESCRIPTION: a reclaim stamps the agent and scales its gateway to zero under the owner's lock, so a gateway scaled up for this pass's read of the agent is written under it too: an Agent a reclaim put to sleep and nothing woke is the pass's answer, and the gateway stays down.
+		// UNIT_BOUNDARY_DESCRIPTION: a reclaim stamps the agent and scales its gateway to zero under the owner's lock, so a gateway scaled up for this pass's read of the agent is written under it too: an Agent a reclaim holds down is the pass's answer, and the gateway stays down.
 		unlock := func() {}
 		if running {
 			lock := r.ownerLock(owner)
@@ -571,7 +571,12 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 				unlock()
 				return r.setError(ctx, name, fmt.Sprintf("re-reading the agent before scaling its gateway up: %v", err))
 			}
-			running = !r.reclaimedAsleep(live)
+			holds, err := r.reclaimHolds(ctx, agent, live)
+			if err != nil {
+				unlock()
+				return r.setError(ctx, name, fmt.Sprintf("reading whether a reclaim holds the agent before scaling its gateway up: %v", err))
+			}
+			running = !holds
 		}
 		machineGatewayIP := gatewayIP
 		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))

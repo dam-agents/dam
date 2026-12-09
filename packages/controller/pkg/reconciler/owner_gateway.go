@@ -779,13 +779,17 @@ func (r *AgentReconciler) scaleOwnerGateway(ctx context.Context, owner string, r
 	})
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written. It answers false and writes nothing for an Agent a reclaim put to sleep and nothing woke, which a pass that read the Agent earlier must not record up.
+// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written. It answers false and writes nothing for an Agent a reclaim holds down, which a pass that read the Agent earlier must not record up.
 func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner string, agent *apiv1.Agent) (bool, error) {
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
 	live, err := r.liveAgent(ctx, agent)
-	if err != nil || r.reclaimedAsleep(live) {
+	if err != nil {
+		return false, err
+	}
+	holds, err := r.reclaimHolds(ctx, agent, live)
+	if err != nil || holds {
 		return false, err
 	}
 	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, agent.Name, true); err != nil {
@@ -1678,13 +1682,16 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner string
 	if err != nil {
 		return false, nil
 	}
-	asleep := r.reclaimedAsleep(live)
-	awake := running && !asleep
+	held, err := r.reclaimHolds(ctx, agent, live)
+	if err != nil {
+		return false, nil
+	}
+	awake := running && !held
 	if !awake {
 		if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
 			return false, nil
 		}
-		awake = awake && !asleep
+		awake = awake && !held
 	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})

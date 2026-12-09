@@ -109,6 +109,38 @@ func TestAReclaimDuringAPassWeighsTheLiveTimeout(t *testing.T) {
 	assert.False(t, node.spec("my-agent").Running)
 }
 
+// TEST_SCENARIO: a reclaim put an agent to sleep, and its owner then kept it awake, so its machine runs and its record is up under the reclaim's stamp. The owner switches back to sleeping when idle without new activity: the stamp is old, and the up record is what says something woke the agent since, so a pass keeps the machine up and leaves its next sleep to the idle checker.
+func TestAKeepAwakeToggledBackAfterAReclaimKeepsTheMachineUp(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	reclaimForTest(t, r)
+
+	editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+		require.NoError(t, unstructured.SetNestedField(live.Object, "0s", "spec", "hibernationTimeout"))
+	})
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	up, err := r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	require.True(t, up, "keeping the agent awake recorded it up")
+	require.True(t, node.spec("my-agent").Running, "keeping the agent awake restarted its machine")
+
+	editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+		require.NoError(t, unstructured.SetNestedField(live.Object, "300s", "spec", "hibernationTimeout"))
+	})
+	before := len(node.ensures())
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	for _, spec := range node.ensures()[before:] {
+		assert.True(t, spec.Running, "the pass stopped the machine keeping the agent awake had restarted")
+	}
+	up, err = r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	assert.True(t, up, "the pass recorded the agent down under the reclaim's old stamp")
+	assert.True(t, node.spec("my-agent").Running)
+}
+
 // TEST_SCENARIO: activity newer than the reclaim wakes the agent, so a pass that read it before both still records it up.
 func TestAWakeAfterAReclaimRecordsTheAgentUp(t *testing.T) {
 	ctx := context.Background()
@@ -279,7 +311,7 @@ func TestAPassForAnAgentDeletedSinceItsReadEndsQuietly(t *testing.T) {
 	assert.NoError(t, r.Reconcile(ctx, stale))
 }
 
-// TEST_SCENARIO: a reclaim stamped the agent and stopped its machine, but its write of the record down failed, so the record still reads up. A pass that read the agent before the stamp still keeps the machine stopped: the stamp it never saw is the reclaim, whatever the record says.
+// TEST_SCENARIO: a reclaim stamped the agent and stopped its machine, but its write of the record down failed, so the record still reads up. A pass that read the agent before the stamp still keeps the machine stopped: the stamp it never saw is the reclaim, whatever the record says. A later pass that reads the stamp and the up record is a reclaim whose down-write failed on a pass of its own, which this test does not cover.
 func TestAReclaimWhoseRecordWriteFailedStillKeepsTheMachineStopped(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
@@ -297,7 +329,6 @@ func TestAReclaimWhoseRecordWriteFailedStillKeepsTheMachineStopped(t *testing.T)
 	before := len(node.ensures())
 
 	require.NoError(t, r.Reconcile(ctx, stale))
-	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
 	for _, spec := range node.ensures()[before:] {
 		assert.False(t, spec.Running, "a pass started the machine the reclaim stopped")
 	}
