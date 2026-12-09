@@ -113,11 +113,11 @@ type AgentSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="environmentOf cannot change"
 	EnvironmentOf string `json:"environmentOf,omitempty"`
 
-	// LinkFrom names the one Agent that may open the agent-to-agent link into
-	// this one's machine: an Environment's owning Agent, or a sub-agent's
-	// driver. Set at create, never changed; the guest reads it as
-	// PLATFORM_LINK_FROM. An Environment created before the field accepts from
-	// its EnvironmentOf.
+	// LinkFrom names the Agent that launched this one: an Environment's owning
+	// Agent, or the driver of a sub-agent made through an Invocation. Set at
+	// create, never changed; the machine carries it as PLATFORM_LINK_FROM. It
+	// admits no link: a link between machines opens only on a ticket the
+	// api-server gives after its access decision.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="linkFrom cannot change"
 	LinkFrom string `json:"linkFrom,omitempty"`

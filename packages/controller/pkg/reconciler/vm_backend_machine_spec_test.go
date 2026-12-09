@@ -308,7 +308,7 @@ func TestAnExistingMachineTakesTheOwnersPoolWithoutProbing(t *testing.T) {
 	assert.Zero(t, node.statusReads, "no status probe is needed before sizing the disk to the pool")
 }
 
-// TEST_SCENARIO: the api-server reads an owner's runner with what the usage Secret holds: the runner's URL, the CA its certificate chains to, and a usage capability. It must never hold the token, which drives every route of the machine API, nor the runner's TLS key.
+// TEST_SCENARIO: the api-server reaches an owner's runner with what the usage Secret holds: the runner's URL, the CA its certificate chains to, a usage capability and a ticket key. It must never hold the token, which drives every route of the machine API, nor the runner's TLS key.
 func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -324,13 +324,14 @@ func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	assert.Equal(t, testOwner, usage.Labels[envoyOwnerLabel])
 	assert.Equal(t, vmrunner.MintUsageCapability(string(token.Data["token"])), string(usage.Data["capability"]))
 	assert.Equal(t, fmt.Sprintf("https://%s:%d", r.runnerHost(testOwner), vmRunnerPort), string(usage.Data["url"]))
-	assert.ElementsMatch(t, []string{"url", "ca.crt", "capability"}, slices.Collect(maps.Keys(usage.Data)))
+	assert.Equal(t, vmrunner.MintTicketKey(string(token.Data["token"])), string(usage.Data["ticketKey"]))
+	assert.ElementsMatch(t, []string{"url", "ca.crt", "capability", "ticketKey"}, slices.Collect(maps.Keys(usage.Data)))
 	for _, v := range usage.Data {
 		assert.NotContains(t, string(v), string(token.Data["token"]))
 	}
 }
 
-// TEST_SCENARIO: the controller remembers what it last wrote to the usage Secret without keeping any of the credential: the token by its Secret's identity and version. A reconcile with the same token writes nothing, and a token written again — a new version — puts its new capability in the usage Secret, and nothing remembered holds the capability.
+// TEST_SCENARIO: the controller remembers what it last wrote to the usage Secret without keeping any of the credential: the token by its Secret's identity and version. A reconcile with the same token writes nothing, and a token written again — a new version — puts its new capability and its new ticket key in the usage Secret, and nothing remembered holds the capability.
 func TestARotatedTokenRewritesTheUsageCapability(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -359,6 +360,7 @@ func TestARotatedTokenRewritesTheUsageCapability(t *testing.T) {
 	usage, err := secrets.Get(ctx, r.runnerUsageName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, vmrunner.MintUsageCapability("rotated-token"), string(usage.Data["capability"]))
+	assert.Equal(t, vmrunner.MintTicketKey("rotated-token"), string(usage.Data["ticketKey"]))
 	last, ok := r.usageSecrets.Load(testOwner)
 	require.True(t, ok)
 	assert.NotContains(t, fmt.Sprintf("%+v", last), string(usage.Data["capability"]), "what is remembered holds no capability")

@@ -77,8 +77,8 @@ Its NetworkPolicy admits callers only from the api-server, the controller and th
 ### The Environment Link
 
 The runner joins machines over vsock, with nothing through the pod network.
-An owning agent opens SSH into its [Environment](environments.md), and a driver into its own [sub-agent](invocations.md).
-The runner connects only in that direction, so nothing in the child reaches back.
+It joins two only on a link ticket from the api-server ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
+It accepts a ticket once, signed with its ticket key, and only from the machine the ticket names.
 
 ### Admission and placement
 

@@ -29,6 +29,7 @@ import {
   agentSetEnvInputSchema,
   agentSetWhisperInputSchema,
   agentSetWebSearchControlInputSchema,
+  agentLinkTicketInputSchema,
   agentSleepInputSchema,
   agentSetDisabledInputSchema,
   agentUpgradeInputSchema,
@@ -278,6 +279,32 @@ export const agentsRouter = t.router({
     const res = await ctx.agents.setDisabled(input.id, input.disabled);
     if (res.ok) return toAgentView(res.value);
     throw new TRPCError({ code: "NOT_FOUND" });
+  }),
+
+  // UNIT_BOUNDARY_DESCRIPTION: the one way a link between machines opens: an Agent asks, with its own key, for a ticket into the machine of an Agent it may open a terminal in. The decision is the terminal's, `terminal:manage` on the target. The dialing machine and the key in the ticket are the Agent and the key authentication proved for this call, never an input, so no caller can ask for a ticket another machine could use. A person's credential gets none: a person has no machine to dial from, and reaches an Agent's terminal through the api-server.
+  linkTicket: onAgent({
+    permission: "terminal:manage",
+    input: agentLinkTicketInputSchema,
+    agent: (input) => agentRef(input.id),
+  }).mutation(async ({ ctx, input }) => {
+    const { principal, credential } = ctx.caller;
+    if (principal.kind !== "agent" || credential.kind !== "agentKey")
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only an agent opens a link into another agent's machine, with its own key.",
+      });
+    const res = await ctx.machineLinks.ticket({
+      dialer: principal.id,
+      target: input.id,
+      key: credential.id,
+    });
+    if (res.ok) return res.value;
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "This agent's machines have no runner that opens links yet. Try again once the agent has started.",
+    });
   }),
 
   sleep: onAgent({

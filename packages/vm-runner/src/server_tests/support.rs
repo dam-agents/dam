@@ -424,6 +424,7 @@ impl Harness {
             runtime: None,
             cgroup_dir: None,
             measure_storage: Arc::new(|| None),
+            ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
         };
         tune(&mut config);
         in_process_cache(&mut config, &dir);
@@ -471,6 +472,7 @@ impl Harness {
             runtime: None,
             cgroup_dir: None,
             measure_storage: Arc::new(|| None),
+            ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
         };
         tune(&mut config);
         in_process_cache(&mut config, &self.dir);

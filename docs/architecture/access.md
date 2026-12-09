@@ -105,6 +105,7 @@ A call into an Agent's own runtime needs `sessions:manage`, and each runtime pro
 A runtime procedure the server does not list needs `terminal:manage`, the permission for full control of the Agent's machine.
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
+A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
 The [Environment gate](environments.md) asks the same decision for `environments:read` on the Owning Agent, so the owner and the Agent's editors open its Environments by their role.
 
 ### Not found and forbidden

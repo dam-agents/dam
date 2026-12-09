@@ -14,6 +14,7 @@ function serviceReturning(states: AgentView["state"][]): AgentService {
     restart: vi.fn(),
     setDisabled: vi.fn(),
     sleep: vi.fn(),
+    linkTicket: vi.fn(),
     wake: vi.fn(),
     updateIdentity: vi.fn(),
     unlockedCharacters: vi.fn(),

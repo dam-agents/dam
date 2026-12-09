@@ -262,6 +262,9 @@ dam agent delete tester --yes
 - A sub-agent's model calls count toward its parent's spend limit.
 - A parent drives its sub-agent's work as its own: `dam run tester -p "Run the tests"` hands it a prompt and prints its answer, `dam session list tester` and `dam session show tester <session-id>` read what it answered anyone, `dam file get` and `dam file put` read and write its files, and `dam agent sleep`, `wake` and `restart` stop and start it.
   A sub-agent starts on its parent's tool approval, copied when it was made, as every session that picks none does.
+- When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
+  Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
+  The platform refuses a ticket into any machine that is not your sub-agent's or your Environment's.
 - Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
 
 ### Starter kits

@@ -5,6 +5,7 @@ import {
   deleteApiKeyRevocation,
   deleteApiKeyRevocationsForConnection,
   findActiveApiKeyByHash,
+  findActiveApiKeyById,
   insertApiKey,
   insertApiKeyRevocation,
   isApiKeyNamedByAConnection,
@@ -18,7 +19,9 @@ import {
 } from "./infrastructure/api-keys-repository.js";
 import {
   createApiKeyValidator,
+  createLiveApiKeyById,
   type ApiKeyValidator,
+  type LiveApiKeyById,
 } from "./services/api-key-validator.js";
 import { createApiKeysService } from "./services/api-keys-service.js";
 import { createAgentKeysCleanup } from "./services/agent-keys-cleanup.js";
@@ -48,6 +51,7 @@ export function composeApiKeysModule(deps: {
   ownerDirectory: OwnerDirectoryPort;
 }): {
   validator: ApiKeyValidator;
+  liveKeyById: LiveApiKeyById;
   verifyOwnerActive: (sub: string) => Promise<OwnerActiveState>;
   createService: (perRequest: {
     ownerSub: string;
@@ -80,6 +84,7 @@ export function composeApiKeysModule(deps: {
 
   return {
     validator,
+    liveKeyById: createLiveApiKeyById(findActiveApiKeyById(db)),
     verifyOwnerActive: createOwnerActiveProbe({
       directory: deps.ownerDirectory,
     }),

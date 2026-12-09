@@ -64,20 +64,47 @@ function holderOf(row: ApiKeyRow): ValidatedApiKey["holder"] {
   return { kind: "agent", agentId: row.agentId, scopes: agentKeyScopesOf(row) };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a stored key is live now, and what it then proves: the one reading of a key's row, for a token shown at a request and for a key named by its id alike. */
+function liveKeyOf(
+  row: ApiKeyRow | null,
+): Result<ValidatedApiKey, ApiKeyValidationFailure> {
+  if (!row) return err("unknown");
+  if (row.revokedAt) return err("revoked");
+  if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
+    return err("expired");
+  }
+  return ok({ id: row.id, ownerSub: row.ownerSub, holder: holderOf(row) });
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A key named by its id, as authentication would
+ * read it now, or null once it is revoked, expired or gone. For what the
+ * platform keeps open on a key's decision after the request that showed the
+ * token has ended, so it can be decided again with the same key and no token
+ * is kept.
+ */
+export type LiveApiKeyById = (id: string) => Promise<ValidatedApiKey | null>;
+
+export function createLiveApiKeyById(
+  findById: (id: string) => Promise<ApiKeyRow | null>,
+): LiveApiKeyById {
+  return async (id) => {
+    const live = liveKeyOf(await findById(id));
+    return live.ok ? live.value : null;
+  };
+}
+
 export function createApiKeyValidator(
   deps: ApiKeyValidatorDeps,
 ): ApiKeyValidator {
   return async (token) => {
     const hash = deps.hashToken(token);
     const row = await deps.findByHash(hash);
-    if (!row) return err("unknown");
-    if (row.revokedAt) return err("revoked");
-    if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
-      return err("expired");
-    }
+    const live = liveKeyOf(row);
+    if (!live.ok || !row) return live;
 
     void deps.touchLastUsed(row.id).catch(() => {});
 
-    return ok({ id: row.id, ownerSub: row.ownerSub, holder: holderOf(row) });
+    return live;
   };
 }

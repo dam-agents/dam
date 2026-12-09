@@ -55,6 +55,7 @@ async fn a_hand_off_leaves_every_machine_running_for_the_next_runner() {
             runtime: None,
             cgroup_dir: None,
             measure_storage: Arc::new(|| None),
+            ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
         },
         h.fake.clone(),
     )
@@ -90,6 +91,7 @@ async fn a_guest_quiet_across_a_hand_off_is_restarted_by_the_next_runner() {
         runtime: None,
         cgroup_dir: None,
         measure_storage: Arc::new(|| None),
+        ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
     });
     next.server.put("m1", spec(true)).unwrap();
     next.settle("m1").await;

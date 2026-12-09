@@ -30,8 +30,11 @@ import {
   selfAuthenticated,
 } from "./agent-proxies/upgrade.js";
 import { createAccessChanges } from "./agent-proxies/access-changes.js";
+import { createLinkStanding } from "./agent-proxies/link-standing.js";
 import type { ApiServerDeps, ApiVariables } from "./deps.js";
 import { getLogger } from "../../core/logger.js";
+import { events$, EventType } from "../../events.js";
+import { composeMachineLinkWatch } from "../../modules/machine-links/index.js";
 import { mountRoutes } from "./routes/index.js";
 import { createUiRoutes } from "./routes/ui.js";
 import { createApiContextFactory } from "./trpc/context.js";
@@ -154,6 +157,8 @@ export function startApiServerApp(deps: ApiServerDeps) {
     composeApiContext,
   });
   const accessChanges = createAccessChanges({ bus: deps.redisBus });
+  const ownerMayAct = async (sub: string) =>
+    (await deps.apiKeysModule.verifyOwnerActive(sub)) !== "inactive";
   const relayAdmission = createRelayAdmission({
     authenticate,
     decide: enforcement.decide,
@@ -161,9 +166,27 @@ export function startApiServerApp(deps: ApiServerDeps) {
     accessChanges,
     isTermsAccepted: deps.isTermsAccepted,
     surfaceAttribution: deps.surfaceAttribution,
-    ownerMayAct: async (sub) =>
-      (await deps.apiKeysModule.verifyOwnerActive(sub)) !== "inactive",
+    ownerMayAct,
   });
+  const linkWatch = composeMachineLinkWatch({
+    k8s: deps.k8sClient,
+    stillAllowed: createLinkStanding({
+      liveKey: deps.apiKeysModule.liveKeyById,
+      decide: enforcement.decide,
+      ownerMayAct,
+    }),
+    keyRevoked: (onRevoked) => {
+      const watched = events$().subscribe((event) => {
+        if (
+          event.type === EventType.ApiKeyChanged &&
+          event.action === "revoked"
+        )
+          onRevoked();
+      });
+      return () => watched.unsubscribe();
+    },
+  });
+  const stopLinkWatch = linkWatch.start();
   const acpRelay = createAcpRelay(
     config.namespace,
     deps.agentsRepo,
@@ -221,6 +244,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
     trpcWs,
     closeRelays() {
       accessChanges.close();
+      stopLinkWatch();
       acpRelay.close();
       browserStreamRelay.close();
       agentTrpcRelay.close();

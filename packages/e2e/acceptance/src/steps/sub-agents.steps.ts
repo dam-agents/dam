@@ -3,7 +3,8 @@ import { createBdd } from "playwright-bdd";
 
 import { test } from "../fixtures.js";
 import type { Persona } from "../people.js";
-import { idOf, onThePlatform } from "../scripted.js";
+import { readAgentFile } from "../files.js";
+import { idOf, inTheMachineOf, onThePlatform } from "../scripted.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -161,6 +162,58 @@ Given(
         `session show ${id} "$(dam session list ${id} | tail -n 1 | cut -d ' ' -f 1)"`,
       );
     }),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent enters another agent's machine and writes a file in its home. The file's name and text are unique to the run, so a warm agent's file from an earlier run is never read as this one's. */
+Given(
+  "{string} writes {string} to {string} in {string} on the platform when it answers",
+  async (
+    { setup, world },
+    agent: string,
+    text: string,
+    file: string,
+    other: string,
+  ) =>
+    setup.script(agent, (self) =>
+      inTheMachineOf(
+        idOf(world, other, agent, self),
+        `printf %s ${world.unique(text)} > ${world.unique(file)}`,
+      ),
+    ),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent's owner reads the file in the agent's home. The write happens while the scripted agent answers, so the read waits for it. */
+Then(
+  "{string} has a file {string} that reads {string}",
+  async ({ person, world }, agent: string, file: string, text: string) => {
+    const record = world.agent(agent);
+    const owner = await person(record.owner);
+    await expect
+      .poll(
+        async () => {
+          const read = await readAgentFile(
+            owner,
+            record.id,
+            world.unique(file),
+          );
+          world.note({ step: "file read", agent, file, read });
+          return read.content;
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(world.unique(text));
+  },
+);
+
+Then(
+  "{string} has no file {string}",
+  async ({ person, world }, agent: string, file: string) => {
+    const record = world.agent(agent);
+    const owner = await person(record.owner);
+    const read = await readAgentFile(owner, record.id, world.unique(file));
+    world.note({ step: "file read", agent, file, read });
+    expect(read).toEqual({ code: "NOT_FOUND" });
+  },
 );
 
 Given(

@@ -69,7 +69,7 @@ When the work is a command whose output you need (a test suite, an eval, a bench
 With a prompt, the sub-agent runs it to completion unattended, reports one result matching the JSON Schema you give, and is then removed. It cannot ask you anything, so the prompt must let it finish on its own; a decision that is your owner's to make it puts to the owner itself, who answers it in your chat (await_subagents then lists it under needsOwnerAnswer, and you carry on). It runs on one of your model providers that its harness runs on (list_harnesses shows which, or what is missing); it holds your connections unless you pass connections. The user may set this session's platform sub-agents to a harness, model, mode or config option: those then bind, and the result names them. A setup step that fails fails the sub-agent at once with the reason.${kept ? KEPT_SPAWN_SENTENCES : ""} Returns the sub-agent id at once; call await_subagents with it to get the result. Do not retry this call blindly after an error: a duplicate call is a second sub-agent.`;
 
 const KEPT_SPAWN_SENTENCES =
-  " With neither prompt nor script it boots a clean slate that runs nothing: enter it with ssh sub-<id>, copy files in and out with scp, then start work with run_subagent. With keep it outlives its result, asleep, so you can enter it or run in it again (run_subagent), several runs at once too; without, it is removed after its result.";
+  " With neither prompt nor script it boots a clean slate that runs nothing until you start work in it with run_subagent. With keep it outlives its result, asleep, so you can run in it again (run_subagent), several runs at once too; without, it is removed after its result.";
 
 const KEPT_AWAIT_SENTENCE =
   " Pass a sub-agent id for its latest run, or a run id from run_subagent for that run; a kept sub-agent's result also names its run and the session it ran in, which run_subagent can continue.";
@@ -196,7 +196,7 @@ const idleTimeoutShape = z
   .string()
   .optional()
   .describe(
-    'How long it may sit idle before its machine sleeps, as minutes, hours or days ("15m", "2h"); the install\'s default otherwise. It wakes again for a run or ssh sub-<id>. A kept sub-agent always sleeps when idle.',
+    'How long it may sit idle before its machine sleeps, as minutes, hours or days ("15m", "2h"); the install\'s default otherwise. It wakes again for a run. A kept sub-agent always sleeps when idle.',
   );
 
 // UNIT_BOUNDARY_DESCRIPTION: the spawn options that keep a sub-agent or give it egress of its own, offered only to an owner with the Environments feature, which kept sub-agents are part of.
@@ -205,7 +205,7 @@ const keptSpawnInput = {
     'Whose egress rules decide its requests: "parent" (the default), yours, live; "open" or {"open": [rules]}, rules of its own that you set (update_subagent_egress), with no prompt to the user and anything else denied, except that a wildcard host (* or *.example.com), and a rule that lets through a request your own rules do not allow (its host, port, method or path) unless your owner lets your sub-agents and Environments have network access of their own, wait for your owner\'s approval, and the answer names them; or {"scoped": [hosts] or "all"}, a copy of your rules for those hosts that only the user can widen.',
   ),
   keep: spawnShape.keep.describe(
-    "Keep it after its result: it sleeps with its disk instead of being removed, so you can enter it again over ssh sub-<id> or run more work in it, until keepForMs (a day by default, at most as long as an Environment lives). Without keep it is removed once it reports.",
+    "Keep it after its result: it sleeps with its disk instead of being removed, so you can run more work in it, until keepForMs (a day by default, at most as long as an Environment lives). Without keep it is removed once it reports.",
   ),
   keepForMs: spawnShape.keepForMs.describe(
     "With keep, how long it is kept after its result, in milliseconds.",
@@ -1039,7 +1039,7 @@ function registerKeptTools(
   const { ops } = deps;
   server.tool(
     "run_subagent",
-    'Start a run in a sub-agent you spawned with no task (a clean slate), or one you spawned with keep: a prompt (with schema) for a model turn, or a script, in the same machine with the files you put there (ssh sub-<id>, scp). A kept sub-agent takes several runs at once, as you run several sessions. A prompt continues the conversation of its latest prompt run by default, so it remembers that work; pass session "new" for a fresh conversation beside it, or the session an earlier result named to continue that one. A session takes one run at a time. Returns the run id; get the result with await_subagents and that run id. Without keep, the sub-agent is removed after this run\'s result.',
+    'Start a run in a sub-agent you spawned with no task (a clean slate), or one you spawned with keep: a prompt (with schema) for a model turn, or a script, in the same machine, with the files its earlier runs left there. A kept sub-agent takes several runs at once, as you run several sessions. A prompt continues the conversation of its latest prompt run by default, so it remembers that work; pass session "new" for a fresh conversation beside it, or the session an earlier result named to continue that one. A session takes one run at a time. Returns the run id; get the result with await_subagents and that run id. Without keep, the sub-agent is removed after this run\'s result.',
     {
       id: z.string().min(1).describe("The sub-agent's id."),
       prompt: z
@@ -1125,7 +1125,7 @@ function registerKeptTools(
 
   server.tool(
     "wake_subagent",
-    "Wake a sleeping sub-agent of yours so you can enter it over SSH. `ssh sub-<id>` does this itself; this is for a script that waits on it some other way.",
+    "Wake a sleeping sub-agent of yours ahead of a run. A run wakes it by itself; this is for a script that wants it up first.",
     { id: z.string().min(1).describe("The sub-agent's id.") },
     ({ id }) =>
       run(async () => {
