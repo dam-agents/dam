@@ -75,7 +75,7 @@ It does not separate the Sessions of one Agent from each other.
 They share the Agent's machine, so a process there can read the tokens of all its Sessions.
 It can also ask the Agent's harness route for the token of any reference it knows.
 So this attributes calls correctly for an Agent that behaves, and it is not a boundary between Sessions of one Agent.
-The company security policy's rules read the people.
+The rules of the company security policy and of the agent policy read the people.
 
 ## Guarantees
 
@@ -87,4 +87,5 @@ The company security policy's rules read the people.
 ## Related
 
 - [agent-editors](agent-editors.md): the relay's record of who did what in each Session.
+- [policy-decisions](policy-decisions.md): the rules that read the people's roles.
 - [tool-access](tool-access.md): the tool rules and the gate that decides a call.
