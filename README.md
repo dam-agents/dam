@@ -174,6 +174,7 @@ Two installs do not serialise against each other: install the default install be
 `cargo` in this repository runs through [mr boxington](https://mr-boxington.jdx.dev/), which keeps compiled crates in a content-addressed store and restores what another checkout or worktree already built.
 A second checkout builds the VM runner in about half the time, and CI shares the same cache through GitHub Actions.
 The tool and the `cargo` wrapper are declared in [`.mise/config.toml`](.mise/config.toml), so they are active in this repository alone and nothing changes in your global mise or editor configuration.
+The wrapper also gives `cargo` a fixed `SOURCE_DATE_EPOCH`: CI sets it to each commit's time, and the `cc` crate tells Cargo to rerun a C build script when it changes, so those crates would miss the cache on every commit.
 
 The store collects as it fills, up to 60 GiB.
 Set a different budget with `MBX_GC_MAX_TOTAL_SIZE` in a `mise.local.toml`, run one command without the cache with `MBX_DISABLE=1 cargo …`, and read what the cache saved with `mbx stats`.

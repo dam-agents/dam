@@ -103,9 +103,13 @@ zizmor = "1.33.1"
 # `mbx setup` writes, declared in the project instead of a developer's config,
 # so nothing touches the global mise config or rust-analyzer's settings.
 # `MBX_DISABLE=1 cargo …` bypasses it for one command.
+# SOURCE_DATE_EPOCH is fixed for cargo alone: the cc crate reruns a build
+# script when it changes, and CI sets it to each commit's time to date images,
+# so every C-building crate (ring, zstd-sys, libsqlite3-sys) missed the cache
+# on every commit. 1980-01-01, the earliest date a zip archive can hold.
 [wrappers.cargo]
 command = "mbx"
-env = { MBX_CARGO_SHIM_MODE = "1" }
+env = { MBX_CARGO_SHIM_MODE = "1", SOURCE_DATE_EPOCH = "315532800" }
 
 # The Mend CLI, which only security.yml's mend job runs. lazy keeps it
 # out of every `mise install`: a full install skips it, and the job installs it
