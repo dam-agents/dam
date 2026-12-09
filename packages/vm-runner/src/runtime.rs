@@ -288,6 +288,7 @@ pub fn orphan_pids(proc_root: &Path, vm_dir: &Path) -> anyhow::Result<Orphans> {
                 .file_name()
                 .to_str()
                 .and_then(|name| name.parse::<i32>().ok())
+                .filter(|&pid| pid > 0)
             else {
                 continue;
             };
@@ -562,8 +563,7 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: this user's processes in the kernel's table, which the kernel itself keeps apart by uid: a process of another user is no VMM of this machine, and asking the kernel for this user's alone means no scan ever needs to read the owner of a pid one at a time. A listing that failed is an error, and so is one that holds no pid at all, since this user always has at least the runner itself and an empty listing would say nothing of this user runs.
     fn table() -> anyhow::Result<Vec<i32>> {
-        // SAFETY: geteuid takes no pointers and cannot fail.
-        let uid = unsafe { libc::geteuid() };
+        let uid = rustix::process::geteuid().as_raw();
         // SAFETY: a null buffer asks only for the number of bytes a listing takes.
         let hint =
             count(unsafe { libc::proc_listpids(PROC_UID_ONLY, uid, std::ptr::null_mut(), 0) })?;
@@ -693,12 +693,12 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: whether a process is still one a scan has to look into, asked in a way no sandbox denies: a signal of zero is answered for every process, where the kernel's process information is not. A process that has exited but not been reaped — a zombie — is not one: it has released its threads and with them every file and port, and the kernel describes it no more. A pid the kernel refuses to describe for any other reason is still a process that is there, since nothing has shown it is not. Nothing here reaps, since a scan of the host sees children of its own process that belong to somebody else.
     fn busy(pid: i32) -> bool {
-        // SAFETY: kill(2) with signal 0 takes no pointers and only checks for the process.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+        if let Some(Err(e)) =
+            rustix::process::Pid::from_raw(pid).map(rustix::process::test_kill_process)
+        {
+            return e != rustix::io::Errno::SRCH;
         }
-        // SAFETY: proc_bsdinfo is plain data, and the call writes at most its size.
-        let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+        let mut info = libc::proc_bsdinfo::default();
         let size = i32::try_from(mem::size_of::<libc::proc_bsdinfo>()).unwrap_or(i32::MAX);
         // SAFETY: `info` is a valid proc_bsdinfo of `size` bytes.
         let read = unsafe {
@@ -745,8 +745,7 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: a process's resident memory in bytes and its user plus system CPU time in microseconds, which Linux reads from /proc. The kernel counts CPU in Mach time units, nanoseconds on Intel and timebase ticks on Apple silicon, so it is scaled by the timebase.
     pub fn task_usage(pid: i32) -> Option<(u64, u64)> {
-        // SAFETY: proc_taskinfo is plain data, and the call writes at most its size.
-        let mut info: libc::proc_taskinfo = unsafe { mem::zeroed() };
+        let mut info = libc::proc_taskinfo::default();
         let size = i32::try_from(mem::size_of::<libc::proc_taskinfo>()).ok()?;
         // SAFETY: `info` is a valid proc_taskinfo of `size` bytes.
         let read = unsafe {
@@ -776,16 +775,18 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: a process is gone, or a zombie, which on a Mac has already released its threads and with them every file and port. A process that is the runner's own child and has exited is reaped here first: smolvm on a Mac reads any pid that still answers a signal as a live VMM, so an unreaped one would fail the stop that follows its kill. The kernel answers no process info for a zombie, so a reap is also how a child zombie is told apart from a live child.
     pub fn exited(pid: i32) -> bool {
-        // SAFETY: WNOHANG never blocks; a live child returns 0, and a pid that is not our child returns ECHILD.
-        if unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == pid {
+        let Some(id) = rustix::process::Pid::from_raw(pid) else {
+            return false;
+        };
+        if let Ok(Some(_)) =
+            rustix::process::waitpid(Some(id), rustix::process::WaitOptions::NOHANG)
+        {
             return true;
         }
-        // SAFETY: kill(2) with signal 0 only checks for the process.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if let Err(e) = rustix::process::test_kill_process(id) {
+            return e == rustix::io::Errno::SRCH;
         }
-        // SAFETY: proc_bsdinfo is plain data, and the call writes at most its size.
-        let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+        let mut info = libc::proc_bsdinfo::default();
         let size = i32::try_from(mem::size_of::<libc::proc_bsdinfo>()).unwrap_or(i32::MAX);
         // SAFETY: `info` is a valid proc_bsdinfo of `size` bytes.
         let read = unsafe {
@@ -825,10 +826,9 @@ fn kill_named(named: &[Orphan], needle: &str) {
     for orphan in named {
         #[cfg(target_os = "macos")]
         darwin::end(orphan, needle);
-        // SAFETY: kill(2) takes no pointers; a pid that has already exited returns ESRCH, which is ignored.
         #[cfg(not(target_os = "macos"))]
-        unsafe {
-            libc::kill(orphan.pid, libc::SIGKILL);
+        if let Some(pid) = rustix::process::Pid::from_raw(orphan.pid) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -863,16 +863,17 @@ pub enum Ended {
 
 // UNIT_BOUNDARY_DESCRIPTION: what waitpid(2) says of a pid: `Running` covers both a live process and one this process never was the parent of, which the caller tells apart by the record the loader leaves.
 pub fn ended(pid: i32) -> Ended {
-    let mut status = 0;
-    // SAFETY: WNOHANG never blocks, and the kernel writes at most the status word at `status`.
-    if unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } != pid {
+    let nohang = rustix::process::WaitOptions::NOHANG;
+    let Some(Ok(Some((_, status)))) =
+        (pid > 0).then(|| rustix::process::waitpid(rustix::process::Pid::from_raw(pid), nohang))
+    else {
         return Ended::Running;
-    }
+    };
     // UNIT_BOUNDARY_DESCRIPTION: the status word goes to one reader, and a boot still waiting on this VMM is another: a reap here takes the word from smolvm's own wait for the same pid, which would then call the launch failed with nothing saying why it was. The signal is kept where that wait reads it, so whichever of the two reaps, the kill is still named.
-    smolvm::process::note_exit_signal(pid, status);
-    match libc::WIFSIGNALED(status) {
-        true => Ended::Signalled(libc::WTERMSIG(status)),
-        false => Ended::Exited,
+    smolvm::process::note_exit_signal(pid, status.as_raw());
+    match status.terminating_signal() {
+        Some(signal) => Ended::Signalled(signal),
+        None => Ended::Exited,
     }
 }
 
@@ -981,6 +982,7 @@ pub fn timed<T>(
 mod tests {
     use super::*;
     use crate::testdir::TempDir;
+    use rustix::process::{Pid, Signal};
     #[cfg(not(target_os = "macos"))]
     use std::path::PathBuf;
 
@@ -1038,8 +1040,7 @@ mod tests {
             smolvm::process::peek_exit_signal(pid).is_none(),
             "a live child has no signal to keep"
         );
-        // SAFETY: kill(2) takes plain integers and touches no memory here.
-        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+        rustix::process::kill_process(Pid::from_child(&vmm), Signal::KILL).unwrap();
         // UNIT_BOUNDARY_DESCRIPTION: a signal is delivered a moment after the call, so the read below repeats until the child has ended.
         let deadline = Instant::now() + Duration::from_secs(5);
         while !matches!(ended(pid), Ended::Signalled(_)) && Instant::now() < deadline {
@@ -2057,8 +2058,7 @@ mod tests {
             .unwrap();
         let pid = i32::try_from(child.id()).unwrap();
         assert!(matches!(ended(pid), Ended::Running), "a running VMM exited");
-        // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-        unsafe { libc::kill(pid, libc::SIGSYS) };
+        let _ = rustix::process::kill_process(Pid::from_child(&child), Signal::SYS);
         let deadline = Instant::now() + Duration::from_secs(5);
         let signal = loop {
             if let Ended::Signalled(signal) = ended(pid) {

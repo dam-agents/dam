@@ -1302,21 +1302,13 @@ fn written(e: io::Error, what: &str) -> anyhow::Error {
 #[cfg(not(target_os = "linux"))]
 fn sync_filesystem(path: &Path) -> io::Result<()> {
     fs::File::open(path)?;
-    // SAFETY: sync takes no arguments and cannot fail.
-    unsafe { libc::sync() };
+    rustix::fs::sync();
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 fn sync_filesystem(path: &Path) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let dir = fs::File::open(path)?;
-    // SAFETY: syncfs takes a file descriptor and no pointers, and `dir` keeps it open for the call.
-    if unsafe { libc::syncfs(dir.as_raw_fd()) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    Ok(rustix::fs::syncfs(fs::File::open(path)?)?)
 }
 
 fn sync_dir(path: &Path) -> io::Result<()> {

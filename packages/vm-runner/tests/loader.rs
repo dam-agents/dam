@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+use rustix::process::{kill_process, Pid, Signal};
 use vm_runner::api::{RunnerRelease, HELD_FAILED, HELD_REBOOT, HELD_RUNTIME, HELD_UNSTAGED};
 use vm_runner::release::{self, FILES, LOADER, MANIFEST, REBOOT_ID, RUNNER, RUNTIME_ID};
 
@@ -174,8 +175,7 @@ impl Pod {
     }
 
     fn terminate(&mut self) -> std::process::ExitStatus {
-        // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-        unsafe { libc::kill(i32::try_from(self.loader.id()).unwrap(), libc::SIGTERM) };
+        let _ = kill_process(Pid::from_child(&self.loader), Signal::TERM);
         self.loader.wait().unwrap()
     }
 
@@ -410,8 +410,10 @@ fn a_machine_a_hand_off_orphaned_is_the_loaders_to_reap() {
     );
 
     // TEST_SCENARIO: the machine dies while no runner it belongs to is watching, and the signal is where the next runner reads it.
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(machine.parse().unwrap(), libc::SIGSYS) };
+    let _ = kill_process(
+        Pid::from_raw(machine.parse().unwrap()).unwrap(),
+        Signal::SYS,
+    );
     let record = dir
         .join("state")
         .join(vm_runner::state::EXIT_RECORDS)
@@ -981,9 +983,7 @@ fn a_stop_in_the_window_before_the_exec_is_not_lost() {
     let runner = lines(&dir.join("runner-pids"))[0].clone();
     wait_for("the hand-off to runner:2's loader", || !alive(&runner));
     std::thread::sleep(Duration::from_millis(250));
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(i32::try_from(pod.loader.id()).unwrap(), libc::SIGTERM) };
-    let exited = pod.loader.wait().unwrap();
+    let exited = pod.terminate();
     let loaders = lines(&dir.join("loaders"));
     assert_eq!(
         loaders.len(),
@@ -1016,9 +1016,7 @@ fn a_stop_after_the_last_look_is_taken_by_the_loader_that_follows() {
     let runner = lines(&dir.join("runner-pids"))[0].clone();
     wait_for("the hand-off to runner:2's loader", || !alive(&runner));
     std::thread::sleep(Duration::from_millis(500));
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(i32::try_from(pod.loader.id()).unwrap(), libc::SIGTERM) };
-    let exited = pod.loader.wait().unwrap();
+    let exited = pod.terminate();
     assert!(exited.success(), "the loader exited with {exited}");
     let loaders = lines(&dir.join("loaders"));
     assert_eq!(
@@ -1055,9 +1053,7 @@ fn a_stop_during_the_check_keeps_the_runner_the_pod_has() {
     wait_for("the release's loader to begin its check", || {
         !lines(&dir.join("loaders")).is_empty()
     });
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(i32::try_from(pod.loader.id()).unwrap(), libc::SIGTERM) };
-    let exited = pod.loader.wait().unwrap();
+    let exited = pod.terminate();
     let loaders = lines(&dir.join("loaders"));
     assert_eq!(
         loaders.len(),

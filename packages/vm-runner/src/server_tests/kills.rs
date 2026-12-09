@@ -25,8 +25,10 @@ async fn a_machine_whose_vmm_the_kernel_killed_says_which_kill_it_was() {
         let mut vmm = stand_in_vmm();
         let pid = i32::try_from(vmm.id()).unwrap();
         h.fake.set_vmm(id, pid);
-        // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-        unsafe { libc::kill(pid, signal) };
+        let _ = kill_process(
+            Pid::from_raw(pid).unwrap(),
+            Signal::from_named_raw(signal).unwrap(),
+        );
         let deadline = Instant::now() + ACTION_DEADLINE;
         let status = loop {
             h.server.reap_killed();
@@ -93,8 +95,7 @@ async fn a_vmm_the_runner_is_stopping_is_not_a_kill_to_report() {
     h.fake.set_vmm("m1", pid);
     *locked(&h.fake.stop_delay) = Duration::from_millis(500);
     h.server.put("m1", spec(false)).unwrap();
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..5 {
         h.server.reap_killed();
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -149,8 +150,7 @@ async fn a_restarts_stop_is_not_a_kill_to_report() {
     let mut next = spec(true);
     next.revision = "r2".into();
     h.server.put("m1", next).unwrap();
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..10 {
         h.server.reap_killed();
         assert_ne!(
@@ -177,9 +177,7 @@ async fn a_kill_a_runtime_call_still_holds_is_not_reported_before_it_returns() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     let held = h.machine("m1", |e| e.calls.clone());
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    let killed = unsafe { libc::kill(pid, libc::SIGKILL) };
-    assert_eq!(killed, 0, "the VMM was not signalled");
+    kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL).expect("the VMM was not signalled");
     // UNIT_BOUNDARY_DESCRIPTION: a signal is delivered a moment after the call, so the death is waited for before the ticks: the ticks then prove what holds the kill, not whether it had landed.
     wait_ended_without_reaping(pid);
     for _ in 0..5 {
@@ -259,8 +257,7 @@ async fn a_sigkill_the_cgroup_did_not_count_is_not_a_memory_kill() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..10 {
         h.server.reap_killed();
         std::thread::sleep(Duration::from_millis(10));
@@ -369,8 +366,7 @@ async fn a_kill_during_a_boot_outlives_the_sweep_that_would_have_erased_it() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     // TEST_SCENARIO: the sweep's own read, which erases the status on every host: the runtime reaps the child and keeps only the signal, so the reaper's ticks find no status left to read.
     // UNIT_BOUNDARY_DESCRIPTION: a signal is delivered a moment after the call, so the reap repeats until the kernel has run the child.
     let deadline = Instant::now() + ACTION_DEADLINE;
@@ -474,11 +470,8 @@ async fn one_counted_oom_names_one_machine_not_every_sigkill_beside_it() {
     h.fake.set_vmm("m1", one);
     h.fake.set_vmm("m2", two);
     counted(1);
-    // SAFETY: kill(2) takes no pointers, and both pids are this test's own children.
-    unsafe {
-        libc::kill(one, libc::SIGKILL);
-        libc::kill(two, libc::SIGKILL);
-    }
+    let _ = kill_process(Pid::from_raw(one).unwrap(), Signal::KILL);
+    let _ = kill_process(Pid::from_raw(two).unwrap(), Signal::KILL);
     let deadline = Instant::now() + ACTION_DEADLINE;
     while h.server.status("m1").reason.is_empty() && h.server.status("m2").reason.is_empty() {
         assert!(Instant::now() < deadline, "neither kill was reported");
@@ -542,8 +535,7 @@ async fn a_kill_the_runtime_reaped_itself_is_still_named() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGSYS) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::SYS);
     let ended = vmm.wait().expect("the VMM is waited on");
     // TEST_SCENARIO: what the runtime's sweep keeps instead of the status word it read.
     h.fake.keep_signal(pid, ended.signal().unwrap());

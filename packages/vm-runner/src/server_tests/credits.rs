@@ -166,8 +166,7 @@ async fn a_replacement_at_a_reported_pid_is_still_reported() {
     let mut first = stand_in_vmm();
     let pid = i32::try_from(first.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     let ended = first.wait().expect("the VMM is waited on");
     h.fake.keep_signal(pid, ended.signal().unwrap());
     h.server.reap_killed();
@@ -186,8 +185,7 @@ async fn a_replacement_at_a_reported_pid_is_still_reported() {
     let mut replacement = stand_in_vmm();
     let replacement_pid = i32::try_from(replacement.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(replacement_pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(replacement_pid).unwrap(), Signal::KILL);
     let ended = replacement.wait().expect("the VMM is waited on");
     h.fake.keep_signal(pid, ended.signal().unwrap());
     counted(&cgroup, 1);
@@ -342,8 +340,7 @@ async fn a_claimed_record_from_before_this_vmm_is_not_its_death() {
     assert!(smolvm::process::is_alive(pid));
 
     // TEST_SCENARIO: the replacement dies inside the moment between the liveness check and the claim, and its own record has not been published.
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     assert_eq!(
         vmm.wait().expect("the VMM is waited on").signal(),
         Some(libc::SIGKILL)
@@ -372,8 +369,7 @@ async fn a_reaped_vmm_is_judged_against_the_identity_its_runtime_recorded() {
     let records = h.server.config.state_dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&records).unwrap();
     // TEST_SCENARIO: the loader reaps the VMM, and a predecessor's record is what lies under its pid: nothing answers for the dead process's identity any more.
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     let _ = vmm.wait();
     assert_eq!(
         smolvm::process::process_start_time(pid),
@@ -713,8 +709,7 @@ async fn a_credit_past_its_window_is_dropped_rather_than_spent() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     h.server.reap_killed();
     let status = h.server.status("m1");
     assert!(status.reason.is_empty(), "{status:?}");

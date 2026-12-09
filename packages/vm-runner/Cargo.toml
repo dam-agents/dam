@@ -32,9 +32,15 @@ axum = "0.8"
 # library, beside the ring the runner installs.
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 clap = { version = "4", features = ["derive"] }
-# kill(2) for a VMM that outlived its stop. Already in the lock by way of
-# smolvm, so this adds an edge and no crate.
+# The loader's signal masks and the macOS process table, which no safe wrapper
+# covers. Already in the lock by way of smolvm, so this adds an edge and no crate.
 libc = "0.2"
+# sysconf(3): rustix reads the clock tick rate from the aux vector itself and
+# panics where it cannot. Already in the lock, so this adds an edge and no crate.
+nix = { version = "0.32", features = ["feature"] }
+# Safe wrappers for signals, waits, statvfs(3), syncs and xattrs. Already in
+# the lock by way of platform-init, so this adds an edge and no crate.
+rustix = { version = "1.1", features = ["fs", "process"] }
 # The TLS stack axum-server serves over, with ring as its one crypto backend:
 # smolvm.patch takes aws-lc out of smolvm's axum-server too. The runner still
 # installs ring explicitly. Already in the lock by way of smolvm.

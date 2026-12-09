@@ -127,8 +127,7 @@ async fn an_adopted_vmm_is_not_named_by_its_predecessors_record() {
         "an adopted VMM was named by a record of another process"
     );
     // TEST_SCENARIO: the adopted VMM dies, and the loader has not published its record yet.
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     let ended = vmm.wait().expect("the VMM is waited on");
     next.fake.keep_signal(pid, ended.signal().unwrap());
     next.server.reap_killed();
@@ -288,8 +287,7 @@ async fn a_recycled_pid_is_neither_reaped_nor_reported() {
     let pid = i32::try_from(other.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     h.fake.recycle(pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..3 {
         h.server.reap_killed();
         std::thread::sleep(Duration::from_millis(5));
@@ -319,8 +317,7 @@ async fn a_death_the_loader_recorded_is_named_after_a_handoff() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     let started = smolvm::process::process_start_time(pid).expect("a start time of its own");
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGSYS) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::SYS);
     let _ = vmm.wait();
     let records = h.server.config.state_dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&records).unwrap();
@@ -375,8 +372,7 @@ async fn a_record_read_before_it_is_whole_names_no_clean_exit() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     let started = smolvm::process::process_start_time(pid).expect("a start time of its own");
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGSYS) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::SYS);
     let _ = vmm.wait();
     let records = h.server.config.state_dir.join(crate::state::EXIT_RECORDS);
     fs::create_dir_all(&records).unwrap();

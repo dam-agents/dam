@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use rustix::process::{Pid, Signal};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::process::Command;
 use tokio::signal::unix::{signal, SignalKind};
@@ -797,18 +798,16 @@ fn reap_children(runner: i32, exits: &Path) -> Option<ExitStatus> {
         }
         // UNIT_BOUNDARY_DESCRIPTION: the start time is read from the child while it is still a zombie, since the reap below is what takes its last readable trace away, and the record has to say which process it names.
         let start = smolvm::process::process_start_time(pid);
-        let mut status = 0;
-        // SAFETY: the child is this process's own and reaping it here is what the record above is about.
-        let reaped = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
-        if reaped != pid {
+        let nohang = rustix::process::WaitOptions::NOHANG;
+        let Ok(Some((_, status))) = rustix::process::waitpid(Pid::from_raw(pid), nohang) else {
             continue;
-        }
+        };
         if pid == runner {
-            runner_status = Some(ExitStatus::from_raw(status));
+            runner_status = Some(ExitStatus::from_raw(status.as_raw()));
             continue;
         }
-        if libc::WIFSIGNALED(status) {
-            if let Err(e) = record_exit(exits, pid, start, libc::WTERMSIG(status)) {
+        if let Some(signal) = status.terminating_signal() {
+            if let Err(e) = record_exit(exits, pid, start, signal) {
                 tracing::warn!(pid, error = %e, "recording a machine's VMM exit for the next runner");
             }
         }
@@ -838,13 +837,14 @@ fn exit_records(args: &[String]) -> PathBuf {
     PathBuf::from(state).join(vm_runner::state::EXIT_RECORDS)
 }
 
-fn signal_child(pid: i32, signal: i32) {
-    // SAFETY: kill(2) takes plain integers and touches no memory of this process.
-    unsafe { libc::kill(pid, signal) };
+fn signal_child(pid: i32, signal: Signal) {
+    if let Some(pid) = Pid::from_raw(pid) {
+        let _ = rustix::process::kill_process(pid, signal);
+    }
 }
 
 async fn hand_off(pid: i32, exits: &Path) {
-    signal_child(pid, libc::SIGUSR1);
+    signal_child(pid, Signal::USR1);
     let deadline = Instant::now() + HAND_OFF_WAIT;
     while Instant::now() < deadline {
         if reap_children(pid, exits).is_some() {
@@ -855,7 +855,7 @@ async fn hand_off(pid: i32, exits: &Path) {
     tracing::warn!(
         "the runner did not close within the hand-off window; killing it, its machines stay up"
     );
-    signal_child(pid, libc::SIGKILL);
+    signal_child(pid, Signal::KILL);
     while reap_children(pid, exits).is_none() {
         tokio::time::sleep(CATCH_POLL).await;
     }
@@ -864,10 +864,9 @@ async fn hand_off(pid: i32, exits: &Path) {
 // UNIT_BOUNDARY_DESCRIPTION: makes this loader the process the kernel hands a machine to when the runner that booted it goes away. The pod's init is catatonit, which inherits every orphan and reaps it without a word: the VMM's signal is the one fact about how a machine went down that nothing else records, and it would be gone before the loader could read it. A kernel that refuses leaves the pod's init to reap them, which is said on the console. Linux only, since the loader runs only in a Linux pod.
 fn become_the_reaper_of_every_machine() {
     #[cfg(target_os = "linux")]
-    // SAFETY: prctl(2) with PR_SET_CHILD_SUBREAPER takes a flag and no pointers.
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+    if let Err(e) = rustix::process::set_child_subreaper(Some(Pid::INIT)) {
         tracing::warn!(
-            error = %std::io::Error::last_os_error(),
+            error = %e,
             "could not become the subreaper of this pod's machines; a VMM that outlives its runner is reaped by the pod's init, which records no signal"
         );
     }
@@ -881,7 +880,7 @@ async fn stop(pid: i32, exits: &Path) -> anyhow::Result<i32> {
         }
         tokio::time::sleep(CATCH_POLL).await;
     }
-    signal_child(pid, libc::SIGTERM);
+    signal_child(pid, Signal::TERM);
     loop {
         if let Some(exited) = reap_children(pid, exits) {
             return Ok(exit_code(exited));
@@ -924,8 +923,7 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = i32::try_from(vmm.id()).unwrap();
-        // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-        unsafe { libc::kill(pid, libc::SIGSYS) };
+        let _ = rustix::process::kill_process(Pid::from_child(&vmm), Signal::SYS);
         let deadline = Instant::now() + Duration::from_secs(5);
         while !exits.join(pid.to_string()).exists() {
             assert!(Instant::now() < deadline, "the loader never reaped the VMM");
@@ -1088,8 +1086,7 @@ mod tests {
     #[test]
     fn a_failed_handover_write_retracts_any_published_handover() {
         use std::os::unix::fs::PermissionsExt;
-        // SAFETY: geteuid(2) takes no pointers and has no failure mode.
-        if unsafe { libc::geteuid() } == 0 {
+        if rustix::process::geteuid().is_root() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

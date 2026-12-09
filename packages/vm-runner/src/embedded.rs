@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
+use nix::unistd::{sysconf, SysconfVar};
 use smolvm::agent::fork::{control_socket_cmd, control_socket_path};
 use smolvm::agent::{
     state_probe, vm_data_dir, AgentClient, AgentManager, HostMount, PortMapping, VmResources,
@@ -577,8 +578,7 @@ fn cpu_usec(proc_root: &Path, pid: i32) -> Option<u64> {
         .split_whitespace()
         .skip(11);
     let ticks = fields.next()?.parse::<u64>().ok()? + fields.next()?.parse::<u64>().ok()?;
-    // SAFETY: sysconf only reads a configuration value.
-    let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    let per_second = u64::try_from(sysconf(SysconfVar::CLK_TCK).ok()??).ok()?;
     (per_second > 0).then(|| ticks * 1_000_000 / per_second)
 }
 
@@ -2869,8 +2869,7 @@ mod tests {
             "42 (vm (runner) x) S 1 2 3 4 5 6 7 8 9 10 300 200 0 0 20 0 1 0\n",
         )
         .unwrap();
-        // SAFETY: sysconf only reads a configuration value.
-        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+        let hz = sysconf(SysconfVar::CLK_TCK).unwrap().unwrap() as u64;
         assert_eq!(cpu_usec(proc_root.path(), 42), Some(500 * 1_000_000 / hz));
         assert_eq!(cpu_usec(proc_root.path(), 7), None);
 
