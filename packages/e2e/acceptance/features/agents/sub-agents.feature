@@ -7,7 +7,7 @@ Feature: An agent's sub-agents
   # A Rule that is skipped as well as marked @wip waits for a later
   # implementation pull request: its steps need calls that land with it.
   # What a parent gives a sub-agent, and what the owner gives it beyond its
-  # parent, is a spec of its own (#7248).
+  # parent, is in giving.feature.
 
   Rule: An agent makes sub-agents, one level deep
 
