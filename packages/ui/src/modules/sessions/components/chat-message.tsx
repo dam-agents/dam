@@ -32,6 +32,7 @@ import {
   type SpeakerAgent,
   SpeakerRow,
 } from "./chat-message-speaker.js";
+import { NoAnswerNotice } from "./no-answer-notice.js";
 import { PermissionStatusLine } from "./permission-prompt.js";
 import { ProviderFailureCard } from "./provider-failure-card.js";
 import { QuietNotice } from "./quiet-notice.js";
@@ -332,9 +333,7 @@ export const ChatMessage = memo(function ChatMessage({
         </QuietNotice>
       )}
       {isAssistant && !streaming && endedWithoutAnswer && (
-        <QuietNotice testId="reply-no-answer-notice">
-          The agent ended its turn after this step, with no answer.
-        </QuietNotice>
+        <NoAnswerNotice at={message.at} />
       )}
       {error &&
         isAssistant &&

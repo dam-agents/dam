@@ -1,16 +1,19 @@
-// TEST_OVERVIEW: The last reply of a turn that ended after a tool step with no text says so; an answered, running, stopped, failed or cut reply does not, and neither does a reply a sent message closed while its turn went on.
+// TEST_OVERVIEW: Only the latest message of a thread, once nothing runs and the agent has been quiet a minute, says it ended after a tool step with no answer; the steps of a cycle the agent goes on with, answered, running, stopped, failed or cut replies, and earlier messages do not.
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
 import { ChatMessage } from "../../modules/sessions/components/chat-message.js";
-import { repliesWithoutAnswer } from "../../modules/sessions/lib/replies-without-answer.js";
+import {
+  noAnswerDue,
+  replyWithoutAnswer,
+} from "../../modules/sessions/lib/reply-without-answer.js";
 import type { Message } from "../../types.js";
 
 vi.hoisted(() => vi.stubGlobal("window", new EventTarget()));
 vi.mock("../../store.js", () => ({
   useStore: (select: (store: unknown) => unknown) =>
-    select({ sessionId: null, pendingPermissions: [] }),
+    select({ sessionId: null, pendingPermissions: [], lastOutputAt: null }),
 }));
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
@@ -23,6 +26,8 @@ const step = {
   status: "completed",
   toolKind: "execute",
 } as const;
+const running = { ...step, status: "in_progress" } as const;
+const lead = { kind: "text", text: "Listing the files." } as const;
 const answer = { kind: "text", text: "Done." } as const;
 const thought = { kind: "thought", text: "That is all." } as const;
 
@@ -40,53 +45,91 @@ const prompt = (id: string): Message => ({
   parts: [{ kind: "text", text: "List the files." }],
   streaming: false,
 });
-const marked = (...messages: Message[]) => [...repliesWithoutAnswer(messages)];
 
-it("marks a finished reply whose last step is a tool call with no answer after it", () => {
-  expect(marked(prompt("p"), reply({ parts: [answer, step] }))).toEqual([
-    "reply",
-  ]);
-  expect(marked(reply({ parts: [step, thought] }))).toEqual(["reply"]);
+it("marks the latest reply whose last step is a finished tool call with no answer after it", () => {
+  expect(
+    replyWithoutAnswer([prompt("p"), reply({ parts: [lead, step] })]),
+  ).toBe("reply");
+  expect(replyWithoutAnswer([reply({ parts: [step, thought] })])).toBe("reply");
 });
 
 it.each<[string, Partial<Message>]>([
   ["answered after the step", { parts: [step, answer] }],
-  ["still running", { streaming: true }],
+  ["still streaming", { streaming: true }],
+  ["queued", { queued: true }],
+  ["with its step still running", { parts: [lead, running] }],
   ["stopped by the user", { stopped: true }],
   ["cut at the output limit", { stoppedAtOutputLimit: true }],
   ["failed", { error: { message: "Model request failed: overloaded" } }],
   ["with no tool step", { parts: [] }],
 ])("leaves a reply %s unmarked", (_case, message) => {
-  expect(marked(reply(message))).toEqual([]);
+  expect(replyWithoutAnswer([reply(message)])).toBeNull();
 });
 
-it("marks only the last reply of a turn that a sent message split", () => {
-  const above = reply({ id: "above" });
-  const steer = prompt("steer");
-  expect(marked(above, steer, reply({ id: "below", streaming: true }))).toEqual(
-    [],
+it("leaves the steps of a cycle unmarked, each its own message, and marks none while one still runs", () => {
+  // TEST_SCENARIO: Claude Code woken by a background task: each model call is its own turn and message, with text before its tool step.
+  const steps = [1, 2, 3].map((n) =>
+    reply({
+      id: `step-${String(n)}`,
+      turnId: `turn-${String(n)}`,
+      parts: [lead, step],
+    }),
   );
-  expect(marked(above, steer, reply({ id: "below", parts: [answer] }))).toEqual(
-    [],
-  );
-  expect(marked(above, steer, reply({ id: "below" }))).toEqual(["below"]);
-});
-
-it("keeps the mark on an earlier turn once the next one starts", () => {
+  expect(replyWithoutAnswer(steps)).toBe("step-3");
   expect(
-    marked(
+    replyWithoutAnswer([
+      ...steps,
+      reply({ id: "step-4", turnId: "turn-4", parts: [lead, running] }),
+    ]),
+  ).toBeNull();
+  expect(
+    replyWithoutAnswer([
+      ...steps,
+      reply({ id: "step-4", turnId: "turn-4", parts: [lead], streaming: true }),
+    ]),
+  ).toBeNull();
+  expect(
+    replyWithoutAnswer([
+      ...steps,
+      reply({ id: "answer", turnId: "turn-4", parts: [answer] }),
+    ]),
+  ).toBeNull();
+});
+
+it("never marks an earlier message once the thread goes on", () => {
+  expect(
+    replyWithoutAnswer([reply({ id: "first" }), prompt("next")]),
+  ).toBeNull();
+  expect(
+    replyWithoutAnswer([
       reply({ id: "first" }),
       prompt("next"),
       reply({ id: "second", turnId: "turn-2", parts: [answer] }),
-    ),
-  ).toEqual(["first"]);
+    ]),
+  ).toBeNull();
+  expect(
+    replyWithoutAnswer([
+      reply({ id: "first" }),
+      reply({ id: "notice", parts: [answer], notice: true }),
+    ]),
+  ).toBe("first");
 });
 
-it("shows the notice under a reply the thread marked", () => {
-  const html = (endedWithoutAnswer: boolean) =>
+it("waits a quiet minute after the agent's last output before it says so", () => {
+  const now = new Date("2026-12-09T10:01:00Z");
+  expect(noAnswerDue(["2026-12-09T10:00:30Z"], now)).toBe(false);
+  expect(noAnswerDue(["2026-12-09T10:00:00Z"], now)).toBe(true);
+  expect(
+    noAnswerDue(["2026-12-09T09:00:00Z", "2026-12-09T10:00:30Z"], now),
+  ).toBe(false);
+  expect(noAnswerDue([null, undefined], now)).toBe(true);
+});
+
+it("shows the notice under a reply the thread marked once the agent is quiet", () => {
+  const html = (endedWithoutAnswer: boolean, at?: string) =>
     renderToStaticMarkup(
       createElement(ChatMessage, {
-        message: reply({}),
+        message: reply({ ...(at !== undefined && { at }) }),
         endedWithoutAnswer,
         isLast: true,
         hasPendingPermission: false,
@@ -95,6 +138,8 @@ it("shows the notice under a reply the thread marked", () => {
         onDelete: vi.fn(),
       }),
     );
-  expect(html(true)).toContain('data-testid="reply-no-answer-notice"');
-  expect(html(false)).not.toContain('data-testid="reply-no-answer-notice"');
+  const notice = 'data-testid="reply-no-answer-notice"';
+  expect(html(true, "2026-12-09T09:00:00Z")).toContain(notice);
+  expect(html(true, new Date().toISOString())).not.toContain(notice);
+  expect(html(false)).not.toContain(notice);
 });

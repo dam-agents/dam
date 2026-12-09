@@ -1,6 +1,6 @@
 # Chat view
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 The **chat view** is where a person works with an Agent in the browser.
 It holds the conversation, the composer under it, a header with the agent menu, and a thin strip across the top with the notifications bell.
@@ -57,8 +57,10 @@ The assistant's own chat never offers it.
 ### A turn that ended with no answer
 
 A model can end its turn right after a tool step, with no text, and the harness still reports the turn as done.
-The last reply of such a turn shows a quiet notice under its last step, so it does not read as a finished answer.
-A message sent into a running turn closes the reply above it while the turn goes on, so only a turn's last reply can carry the notice.
+Such a reply shows a quiet notice under its last step, so it does not read as a finished answer.
+Only the latest message of the conversation carries it, once nothing runs and the agent has been quiet for a minute.
+A harness such as Claude Code shows each step of work it started on its own as a separate message.
+Such a step ends on a tool step while the agent goes on, so no earlier message carries the notice.
 
 ## Guarantees
 
