@@ -175,6 +175,7 @@ func TestRemovingARunnerForgetsWhatTheControllerKeptForTheOwner(t *testing.T) {
 		"resizeRefused": &r.resizeRefused, "steppedSince": &r.steppedSince, "claimNotices": &r.claimNotices,
 		"runnerCapacity": &r.runnerCapacity, "runnerUnavailable": &r.runnerUnavailable, "nodeLostNotices": &r.nodeLostNotices,
 		"ownerGatewayRefused": &r.ownerGatewayRefused, "ownerGatewayOffers": &r.ownerGatewayOffers, "ownerGatewayGone": &r.ownerGatewayGone,
+		"ownerGatewayTeardown": &r.ownerGatewayTeardown,
 	}
 	byOwnerPrefix := map[string]*sync.Map{"poolLevels": &r.poolLevels, "resizeNotices": &r.resizeNotices}
 	others := []string{"owner-2", testOwner + "-b"}
@@ -921,6 +922,12 @@ func TestAnUnreachableRunnerOfNoAgentIsRemovedAfterTheGrace(t *testing.T) {
 	assert.True(t, runnerClaimExists(t, r, testOwner), "the runner is kept through the grace")
 
 	r.orphans.since.Store(orphanOwnerlessPrefix+testOwner, time.Now().Add(-orphanGrace-time.Minute))
+	_, err := r.client.CoreV1().Pods("test-agents").Create(ctx, ownerGatewayPod("10.0.0.9"), metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.ReconcileOrphanMachines(ctx)
+	assert.True(t, runnerDeploymentExists(t, r, testOwner), "the runner waits for the owner gateway's removal")
+
+	require.NoError(t, r.client.CoreV1().Pods("test-agents").Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
 	r.ReconcileOrphanMachines(ctx)
 	assert.False(t, runnerDeploymentExists(t, r, testOwner))
 	require.True(t, runnerClaimExists(t, r, testOwner), "a claim nobody could see into is never deleted")
@@ -1165,7 +1172,9 @@ func TestTheSweepKeepsTheRunnerUntilTheOwnerGatewayIsGone(t *testing.T) {
 	r, node, _ := setupVMReconciler(t, agent)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	leaveRunnerUnused(t, r, node)
-	_, err := r.client.CoreV1().Pods("test-agents").Create(ctx, ownerGatewayPod("10.0.0.9"), metav1.CreateOptions{})
+	terminating, deleted := ownerGatewayPod("10.0.0.9"), metav1.Now()
+	terminating.DeletionTimestamp = &deleted
+	_, err := r.client.CoreV1().Pods("test-agents").Create(ctx, terminating, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	r.ReconcileOrphanMachines(ctx)

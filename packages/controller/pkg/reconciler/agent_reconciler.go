@@ -138,6 +138,8 @@ type AgentReconciler struct {
 	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing. Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
 	ownGatewayGone   sync.Map
 	ownerGatewayGone sync.Map
+	// UNIT_BOUNDARY_DESCRIPTION: owners whose owner gateway teardown waits for its pods, so an agent's reconcile runs it again with the flag off, when no agent is on that gateway any more to ask for it.
+	ownerGatewayTeardown sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, meta metadata.Interface, cfg *config.Config) *AgentReconciler {
@@ -504,7 +506,8 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	if err != nil {
 		return r.setError(ctx, name, err.Error())
 	}
-	if onOwnerGateway && !r.config.VM.Gateway.PerOwner {
+	_, tearingDown := r.ownerGatewayTeardown.Load(owner)
+	if (onOwnerGateway || tearingDown) && !r.config.VM.Gateway.PerOwner {
 		lock := r.ownerLock(owner)
 		lock.Lock()
 		_, err := r.ensureOwnerGateway(ctx, owner)

@@ -1565,6 +1565,19 @@ func TestOwnerGateway_MigrationRemovesTheOwnGatewayAndRollsBack(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err), "an owner gateway no agent is left on is removed with its copy of the credentials")
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
+
+	// TEST_SCENARIO: the owner gateway's pod is still there, so its NetworkPolicies stay; with no agent on that gateway any more, the agent's next reconcile still finishes its removal once the pod is gone.
+	ownerPolicies := []string{ownerGatewayName("platform", testOwner) + "-ingress", ownerGatewayName("platform", testOwner) + "-gateway-egress"}
+	for _, policy := range ownerPolicies {
+		_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, policy, metav1.GetOptions{})
+		require.NoError(t, err, "%s stays while the owner gateway pod is there", policy)
+	}
+	require.NoError(t, r.client.CoreV1().Pods(ns).Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, policy := range ownerPolicies {
+		_, err := r.client.NetworkingV1().NetworkPolicies(ns).Get(ctx, policy, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err), "%s goes once the pod is gone", policy)
+	}
 }
 
 // TEST_SCENARIO: an owner whose configuration outgrows one ConfigMap after its agents moved is refused: its moved agents get their own gateways back and move back once those are ready, the same way as with the flag off, and the owner gateway goes once none is left on it, rather than serving them a configuration that no longer changes.
@@ -2964,7 +2977,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayPoliciesGoAfterItsPod(t *testing.T) 
 	}
 }
 
-// TEST_SCENARIO: an owner gateway's removal deletes its NetworkPolicies only once no pod of it is left, and reports itself incomplete until then; a Deployment delete that fails leaves the policies too.
+// TEST_SCENARIO: an owner gateway's removal deletes its NetworkPolicies only once no pod of it, and no ReplicaSet that could start one, is left, and reports itself incomplete until then; a Deployment delete that fails leaves the policies too.
 func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
@@ -2995,13 +3008,22 @@ func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	assert.Equal(t, 2, policiesLeft(), "a failed Deployment delete keeps the policies")
 
 	failing = false
-	_, err := r.client.CoreV1().Pods(ns).Create(ctx, ownerGatewayPod("10.0.0.9"), metav1.CreateOptions{})
+	terminating, deleted := ownerGatewayPod("10.0.0.9"), metav1.Now()
+	terminating.DeletionTimestamp = &deleted
+	_, err := r.client.CoreV1().Pods(ns).Create(ctx, terminating, metav1.CreateOptions{})
 	require.NoError(t, err)
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
 	assert.False(t, complete, "a pod is still terminating")
 	assert.Equal(t, 2, policiesLeft(), "the policies stay while a pod is left")
 
 	require.NoError(t, r.client.CoreV1().Pods(ns).Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
+	_, err = r.client.AppsV1().ReplicaSets(ns).Create(ctx, &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "owner-gw", Namespace: ns, Labels: terminating.Labels}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, complete = r.deleteOwnerGateway(ctx, testOwner)
+	assert.False(t, complete, "the ReplicaSet the garbage collector has not removed yet can still start a pod")
+	assert.Equal(t, 2, policiesLeft())
+
+	require.NoError(t, r.client.AppsV1().ReplicaSets(ns).Delete(ctx, "owner-gw", metav1.DeleteOptions{}))
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
 	assert.True(t, complete)
 	assert.Zero(t, policiesLeft(), "the policies go once no pod is left")

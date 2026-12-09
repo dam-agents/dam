@@ -1209,7 +1209,7 @@ func (r *AgentReconciler) deleteRunner(ctx context.Context, owner string, keepCl
 	r.usageSecrets.Delete(owner)
 	r.runnerWakes.Delete(owner)
 	for _, kept := range []*sync.Map{&r.vmPools, &r.waitRaises, &r.grantProbes, &r.noNodeResize, &r.resizeRefused, &r.steppedSince, &r.claimNotices,
-		&r.runnerCapacity, &r.runnerUnavailable, &r.nodeLostNotices, &r.ownerGatewayRefused, &r.ownerGatewayOffers, &r.ownerGatewayGone} {
+		&r.runnerCapacity, &r.runnerUnavailable, &r.nodeLostNotices, &r.ownerGatewayRefused, &r.ownerGatewayOffers, &r.ownerGatewayGone, &r.ownerGatewayTeardown} {
 		kept.Delete(owner)
 	}
 	for _, kept := range []*sync.Map{&r.poolLevels, &r.resizeNotices} {

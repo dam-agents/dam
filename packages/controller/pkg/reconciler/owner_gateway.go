@@ -502,8 +502,13 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		if !gatewayDeletesSettled(&r.ownerGatewayGone, owner, r.clockNow()) {
 			found, complete := r.deleteOwnerGateway(ctx, owner)
 			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, r.clockNow())
-			if !complete && len(vmNames) > 0 && r.requeue != nil {
-				r.requeue(vmNames[0], gatewayPodGoneRecheck)
+			if complete {
+				r.ownerGatewayTeardown.Delete(owner)
+			} else {
+				r.ownerGatewayTeardown.Store(owner, true)
+				if len(vmNames) > 0 && r.requeue != nil {
+					r.requeue(vmNames[0], gatewayPodGoneRecheck)
+				}
 			}
 		}
 		return nil, nil
@@ -925,8 +930,11 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 		}
 		err := del.remove()
 		if del.kind == "Deployment" && (err == nil || k8serrors.IsNotFound(err)) {
-			pods, listErr := r.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + envoyOwnerLabel + "=" + owner})
-			podsGone = listErr == nil && len(pods.Items) == 0
+			// UNIT_BOUNDARY_DESCRIPTION: a ReplicaSet outlives its background-deleted Deployment and can still start a pod, so the pods count as gone only once their ReplicaSets are.
+			sel := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + envoyOwnerLabel + "=" + owner}
+			sets, setsErr := r.client.AppsV1().ReplicaSets(ns).List(ctx, sel)
+			pods, podsErr := r.client.CoreV1().Pods(ns).List(ctx, sel)
+			podsGone = setsErr == nil && podsErr == nil && len(sets.Items) == 0 && len(pods.Items) == 0
 		}
 		if err == nil || k8serrors.IsNotFound(err) {
 			r.forgotChild(ns, del.kind, del.name)
