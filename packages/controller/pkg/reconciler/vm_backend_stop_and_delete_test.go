@@ -465,8 +465,8 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 		"the machine whose Agent belongs to another owner is collected, and this owner's own machine is left alone")
 }
 
-// TEST_SCENARIO: the drift pass visits a settled hibernated agent only every sixth pass, so only an agent this controller's own reconcile put to sleep counts as settled: one not reconciled since the controller started, or one whose machine should run, is visited every pass, as is one whose last reconcile failed, since some of a running agent's checks have no other timer.
-func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettledAsleep(t *testing.T) {
+// TEST_SCENARIO: the drift pass visits a settled agent only every sixth pass, so only an agent this controller's own reconcile put to sleep counts as settled asleep: one not reconciled since the controller started is visited every pass, as is one whose last reconcile failed.
+func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettled(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	hibernateTheAgent(t, agent)
@@ -474,17 +474,32 @@ func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettledAsleep(t *testing.T) {
 	scaleGateway(t, r, 0)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent})
 	startAgentCache(t, r)
-	assert.False(t, r.SettledAsleep("my-agent"), "an agent not reconciled yet is not settled")
+	assert.False(t, r.Settled("my-agent"), "an agent not reconciled yet is not settled")
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.Equal(t, apiv1.ReasonHibernated, requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason)
-	assert.Eventually(t, func() bool { return r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool { return r.Settled("my-agent") }, 5*time.Second, 10*time.Millisecond)
 	require.Error(t, r.setError(ctx, "my-agent", "a wake failed before it decided anything"))
-	assert.Eventually(t, func() bool { return !r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond, "an agent whose last reconcile failed is visited every pass")
+	assert.Eventually(t, func() bool { return !r.Settled("my-agent") }, 5*time.Second, 10*time.Millisecond, "an agent whose last reconcile failed is visited every pass")
+}
 
-	awake := vmAgentCR()
-	r, _, _ = setupVMReconciler(t, awake)
+// TEST_SCENARIO: a running agent is settled once its own reconcile wrote it ready, since every check that used to need the drift pass now has a timer of its own; while its machine boots or fails it reads not-ready and is visited every pass.
+func TestARunningAgentIsSettledOnlyOnceItReadsReady(t *testing.T) {
+	ready := vmAgentCR()
+	ready.Name = "running-ready"
+	ready.Status.Conditions = []metav1.Condition{
+		{Type: apiv1.ConditionReconciled, Status: metav1.ConditionTrue, Reason: "Reconciled"},
+		{Type: apiv1.ConditionReady, Status: metav1.ConditionTrue, Reason: "AllPodsReady"},
+	}
+	booting := ready.DeepCopy()
+	booting.Name = "running-booting"
+	booting.Status.Conditions[1] = metav1.Condition{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: "PodsNotReady"}
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	createAgents(t, r, ready, booting)
 	startAgentCache(t, r)
-	require.NoError(t, r.Reconcile(ctx, awake))
-	assert.Never(t, func() bool { return r.SettledAsleep("my-agent") }, 200*time.Millisecond, 10*time.Millisecond, "an agent whose machine should run is visited every pass")
+	r.vmRunning.Store("running-ready", true)
+	r.vmRunning.Store("running-booting", true)
+
+	assert.True(t, r.Settled("running-ready"), "a running agent that reads ready has nothing left to converge")
+	assert.False(t, r.Settled("running-booting"), "a running agent still booting or failing is visited every pass")
 }
