@@ -156,7 +156,7 @@ func (r *AgentReconciler) deleteByAnchor(ctx context.Context, name string) error
 	if err := r.deletePVCs(ctx, name); err != nil {
 		return err
 	}
-	if err := r.deleteMachine(ctx, name, owner); err != nil {
+	if err := r.deleteMachine(ctx, name, owner, nil); err != nil {
 		return err
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: The preconditions make the delete the one made from the anchor this pass

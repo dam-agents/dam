@@ -444,13 +444,13 @@ func TestDeletingAMachineWakesTheScaledDownRunnerAndAsksToRetry(t *testing.T) {
 	require.Contains(t, node.specs, "my-agent")
 	scaleRunnerToZero(t, r)
 
-	err := r.deleteMachine(ctx, "my-agent", testOwner)
+	err := r.deleteMachine(ctx, "my-agent", testOwner, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "scaled to zero")
 	assert.Empty(t, node.deleted, "the machine was deleted from a runner that is not there")
 	assert.Equal(t, int32(1), runnerReplicas(t, r), "the runner a machine must be deleted from is starting")
 
-	require.NoError(t, r.deleteMachine(ctx, "my-agent", testOwner))
+	require.NoError(t, r.deleteMachine(ctx, "my-agent", testOwner, nil))
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }
 

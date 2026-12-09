@@ -155,6 +155,8 @@ struct MachineEntry {
     deletes: u32,
     calls: Arc<()>,
     unpublished: bool,
+    // UNIT_BOUNDARY_DESCRIPTION: which life of the machine id this entry is, set by the first PUT that finds it unborn. A delete removes the entry, so a PUT that began before the delete finds another life, or none, when it comes to store its spec, and stores nothing: the controller deleted the machine after that PUT was sent, and creating it again would leave a machine no Agent names.
+    born: u64,
 }
 
 impl MachineEntry {
@@ -207,6 +209,8 @@ struct Pressure {
 struct Machines {
     closed: bool,
     entries: HashMap<String, MachineEntry>,
+    // UNIT_BOUNDARY_DESCRIPTION: the last `MachineEntry::born` handed out.
+    born: u64,
     pressure: Pressure,
     cpu: crate::cgroup::Window,
 }
@@ -1107,9 +1111,14 @@ impl Server {
         check_id(id)?;
         admissible(&spec).map_err(Rejected::bad_request)?;
         gateway_port_admissible(&spec, &self.config.ports).map_err(Rejected::bad_request)?;
-        {
-            let mut machines = locked(&self.machines);
+        let born = {
+            let mut guard = locked(&self.machines);
+            let machines = &mut *guard;
             let entry = machines.entries.entry(id.to_string()).or_default();
+            if entry.born == 0 {
+                machines.born += 1;
+                entry.born = machines.born;
+            }
             if !spec.running && entry.restarts != 0 {
                 entry.restarts = 0;
                 self.bump(entry);
@@ -1124,7 +1133,8 @@ impl Server {
                     known.push(value.clone());
                 }
             }
-        }
+            entry.born
+        };
         loop {
             if !self.converging(id) && !self.seen_lately(id) {
                 self.observe(id, true);
@@ -1155,7 +1165,10 @@ impl Server {
             if machines.closed {
                 return Err(shutting_down());
             }
-            let entry = machines.entries.entry(id.to_string()).or_default();
+            let Some(entry) = machines.entries.get_mut(id).filter(|e| e.born == born) else {
+                drop(machines);
+                return Ok(self.status(id));
+            };
             if entry.deleting {
                 if entry.converging || entry.deletes > 0 || Arc::strong_count(&entry.calls) > 1 {
                     return Ok(status);

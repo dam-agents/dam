@@ -103,13 +103,13 @@ func TestAStartThatReadTheAgentBeforeItsDeleteCreatesNoMachine(t *testing.T) {
 	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent")))
 	require.Equal(t, []string{"my-agent"}, node.deleted)
 
-	_ = r.Reconcile(ctx, agent)
+	require.NoError(t, r.Reconcile(ctx, agent), "a pass for a deleted Agent ends quietly")
 	assert.NotContains(t, node.specs, "my-agent", "the start recreated the deleted Agent's machine")
 
 	recreated := vmAgentCR()
 	recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
 	createAgents(t, r, recreated)
-	_ = r.Reconcile(ctx, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.NotContains(t, node.specs, "my-agent", "a start for the deleted Agent ran under the name of the one created since")
 	require.NoError(t, r.Reconcile(ctx, recreated))
 	assert.Contains(t, node.specs, "my-agent", "the Agent created since under the name starts")
@@ -121,10 +121,16 @@ type hookedBackend struct {
 	armed func() bool
 	fired atomic.Bool
 	after func()
+	// UNIT_BOUNDARY_DESCRIPTION: closed at the first read made while the hook runs, which is the delete's own read of the Agent.
+	read     chan struct{}
+	readOnce atomic.Bool
 }
 
 func (b *hookedBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
 	u, err := b.AgentBackend.Get(ctx, name)
+	if b.fired.Load() && b.read != nil && b.readOnce.CompareAndSwap(false, true) {
+		close(b.read)
+	}
 	if b.armed() && b.fired.CompareAndSwap(false, true) {
 		b.after()
 	}
@@ -143,8 +149,8 @@ func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	deleted := make(chan error, 1)
-	r.backend = &hookedBackend{AgentBackend: r.backend, armed: leafRead.Load, after: func() {
+	deleted, read := make(chan error, 1), make(chan struct{})
+	hooked := &hookedBackend{AgentBackend: r.backend, armed: leafRead.Load, read: read, after: func() {
 		go func() {
 			cli := r.dynamic.Resource(AgentsGVR).Namespace("test-agents")
 			if err := cli.Delete(ctx, "my-agent", metav1.DeleteOptions{}); err != nil {
@@ -153,13 +159,44 @@ func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 			}
 			deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), agent.UID)
 		}()
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-read:
+		case <-time.After(5 * time.Second):
+		}
+		time.Sleep(100 * time.Millisecond)
 	}}
+	r.backend = hooked
 
 	_ = r.Reconcile(ctx, agent)
-	require.NoError(t, <-deleted)
+	select {
+	case err := <-deleted:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delete never ran or never returned")
+	}
 	require.NotEmpty(t, node.ensures(), "the start reached the runner before the delete")
 	assert.NotContains(t, node.specs, "my-agent", "the start that crossed the delete left the machine up")
+}
+
+// TEST_SCENARIO: the cleanup read the Agent gone and then waited for the owner's lock, while an Agent was created again under the name. The machine of that name is the new Agent's by the time the cleanup gets the lock, so it is left alone.
+func TestADeleteThatWaitedForTheLockLeavesANewAgentsMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	uid := deleteAgentCR(t, r, "my-agent")
+	lock := r.ownerLock(testOwner)
+	lock.Lock()
+	deleted := make(chan error, 1)
+	go func() { deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), uid) }()
+	time.Sleep(100 * time.Millisecond)
+	recreated := vmAgentCR()
+	recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
+	createAgents(t, r, recreated)
+	lock.Unlock()
+
+	require.NoError(t, <-deleted)
+	assert.Empty(t, node.deleted, "the cleanup deleted the machine of the Agent created since")
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the controller keeps in memory for one Agent incarnation: its running machine, a start held on an unreadable grant, and a start's memory grace.

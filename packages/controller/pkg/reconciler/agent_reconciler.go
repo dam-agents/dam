@@ -904,6 +904,9 @@ func (r *AgentReconciler) ensureSecretOwnerReference(ctx context.Context, secret
 	})
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: an Agent was created under the deleted Agent's name while its cleanup ran, and owns the machine of that name now.
+var errNameTaken = stderrors.New("the name belongs to an agent created since")
+
 // UNIT_BOUNDARY_DESCRIPTION: cleans up after a deleted Agent. It runs on the controller's delete queue rather than in the informer's handler, because removing a vm agent's machine is a call to its owner's runner that can take seconds or fail outright; an error asks the queue to try again later, and every step is safe to repeat. The Agent is read live first, because a queued cleanup can run three quarters of an hour after the delete: a name that another Agent holds now is left alone, with its machine, home and objects, and one the same Agent still holds waits for the queue.
 func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid types.UID) error {
 	if r.anchors {
@@ -928,7 +931,20 @@ func (r *AgentReconciler) Delete(ctx context.Context, name, owner string, uid ty
 	if err := r.deletePVCs(ctx, name); err != nil {
 		slog.Warn("deleted agent cleanup: PVCs remain", "agent", name, "error", err)
 	}
-	if err := r.deleteMachine(ctx, name, owner); err != nil {
+	err = r.deleteMachine(ctx, name, owner, func(ctx context.Context) error {
+		switch live, err := r.backend.Get(ctx, name); {
+		case err == nil:
+			return fmt.Errorf("%w: %s", errNameTaken, live.GetUID())
+		case !errors.IsNotFound(err):
+			return fmt.Errorf("reading the deleted agent: %w", err)
+		}
+		return nil
+	})
+	if stderrors.Is(err, errNameTaken) {
+		slog.Info("deleted agent cleanup: the name was taken by an agent created since, its machine is left alone", "agent", name, "uid", uid, "error", err)
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	r.forgetAgent(name)

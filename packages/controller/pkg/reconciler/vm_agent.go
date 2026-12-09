@@ -668,8 +668,14 @@ func (r *AgentReconciler) cachedOwnerAgents(ctx context.Context, owner string) i
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an agent's machine lives on its owner's runner, so a delete that knows the owner goes to that runner alone, and an owner with no runner has no machine to delete. The runner's Deployment is read first, so an owner who never had a runner is not reported as an unreachable one. A delete with no owner, from an Agent whose labels the informer never saw, is offered to every runner, each of which ignores a machine it does not have. Anything a targeted delete misses, such as a machine left on a runner the Agent's owner label no longer names, is collected by the orphan sweep.
-func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string) error {
+// UNIT_BOUNDARY_DESCRIPTION: `nameFree`, when given, is asked under the owner's lock whether the name is still free: an Agent created again under it may have started its machine while this delete waited for the lock, and that machine is not this delete's.
+func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string, nameFree func(context.Context) error) error {
 	if owner == "" && r.config.VM.Runner.HostAddress == "" {
+		if nameFree != nil {
+			if err := nameFree(ctx); err != nil {
+				return err
+			}
+		}
 		r.unwatchMachine(name)
 		return r.deleteMachineEverywhere(ctx, name)
 	}
@@ -677,6 +683,11 @@ func (r *AgentReconciler) deleteMachine(ctx context.Context, name, owner string)
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
+	if nameFree != nil {
+		if err := nameFree(ctx); err != nil {
+			return err
+		}
+	}
 	r.unwatchMachine(name)
 	if r.config.VM.Runner.HostAddress == "" {
 		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, r.runnerName(owner), metav1.GetOptions{})
