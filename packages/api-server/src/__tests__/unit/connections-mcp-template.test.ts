@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Connection, SecretRef } from "api-server-api";
 import { buildConnection } from "../../modules/connections/domain/build-connection.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
@@ -29,8 +30,16 @@ function mcpOAuthTemplate() {
   return t;
 }
 
+beforeEach(() => {
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+});
+
 afterEach(() => {
   configureOutboundTransport();
+  configureOutboundTargets({ allowPrivateTargets: false });
 });
 
 describe("custom-mcp-none build", () => {

@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createCredentialProbe } from "../../modules/connections/infrastructure/credential-probe.js";
 import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 
 /**
  * TEST_OVERVIEW: a GitHub personal access token is checked against the user
@@ -30,8 +31,16 @@ const probe = (host = "github.com", value = "ghp_token") =>
   createCredentialProbe().probe("github-user", { host }, value);
 
 describe("GitHub token check", () => {
+  beforeEach(() => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+  });
+
   afterEach(() => {
     configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   // TEST_SCENARIO: a classic token GitHub accepts passes, and the check names the login, the expiry and the scopes so the user sees that they pasted the right token.
