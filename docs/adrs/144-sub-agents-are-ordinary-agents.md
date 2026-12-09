@@ -5,15 +5,15 @@ status: accepted
 supersedes:
 subsystem: agent-lifecycle
 tags: [access, iam, sub-agents, cli, invocations]
-summary: A sub-agent is an ordinary Agent whose parent, recorded when it is made, never changes; an Agent makes, drives, enters and deletes its own sub-agents, up to a limit, with the dam CLI and its own key; agents:manage is checked on what holds an Agent, the account or the parent; only a person disables, enables or answers an approval; Invocations, their tools, SDKs and endpoints are removed.
+summary: A sub-agent is an ordinary Agent whose parent, recorded when it is made, never changes; an Agent makes, drives, enters and deletes its own sub-agents, up to a limit, with the dam CLI and its own key; agents:manage is checked on what holds an Agent, the account or the parent; only a person disables or enables an Agent; a link between machines opens only with the decision's answer; Invocations, their tools, SDKs and endpoints are removed.
 ---
 
 # ADR-144: Sub-agents are ordinary Agents, made and driven with the dam CLI
 
 **Date:** 2026-12-08 **Status:** Accepted **Owner:** @jezekra1
 
-**Amends:** ADR-141 — the role `editor` on an Agent reaches its sub-agents; ADR-142 — where `agents:manage` is checked, that the `agent` role includes it, and a permission of its own for disabling and enabling; ADR-143 — an Agent may get machines, within a limit.
-The rest of all three stands.
+**Amends:** ADR-141 — the role `editor` on an Agent reaches its sub-agents; ADR-142 — where `agents:manage` is checked, that the `agent` role includes it, and a permission of its own for disabling and enabling; ADR-143 — an Agent may get machines, within a limit; ADR-132 and ADR-146 — the link between machines opens only with the access decision's answer.
+The rest of all five stands.
 
 ## Context
 
@@ -57,23 +57,28 @@ Invocations, their tools, their SDKs and their endpoints are removed, with no re
 - **Only a person disables and enables an Agent.**
   Taking an Agent out of service and putting it back is a permission of its own, `availability:manage`, which the owner and editors hold and no role of an Agent includes.
   So no Agent enables a sub-agent a person disabled.
-- **Only a person answers an approval.**
-  A parent that gives a sub-agent work never answers its tool approvals; they wait for a person, as its network approvals do.
+- **What binds a parent is what the platform enforces outside the machine**: network rules and their approvals, Connections, spend and every platform call.
+  Only a person answers a network approval.
+- **A sub-agent's tool approval binds its own model, never its parent.**
+  It starts as a copy of its parent's.
+  The setting is kept inside the sub-agent's machine, whose files the parent may write, so it is no bound on the parent: what a parent does there runs as its own tool calls, under its own tool approval.
 - **An editor of an Agent is an editor of its sub-agents.**
   The role `editor` on an Agent reaches its sub-agents: an editor sees them, talks to them, and makes and deletes them, with no terminal, Connections or network, as on the Agent.
 - **The owner makes sub-agents too**, through the same call: `agents:manage` on the parent, which the owner's role reaches.
 - **Every Agent holding the platform's Connection as itself may make sub-agents.**
   That Connection is the owner's switch until the owner can narrow the Agent's key (ADR-143).
 - **Entering a sub-agent is one decision.**
-  `dam ssh` reaches a sub-agent directly when both machines run on the same node, and through the api-server otherwise.
-  Either way the connection opens only with the decision's answer for that one connection, `terminal:manage` on the sub-agent, and ends when the answer changes.
-  No link between machines admits an Agent on its own say.
+  A parent enters its sub-agent's machine through the link between machines, the only way into a machine from another.
+  The link opens only with a ticket the api-server gives for that one link, after it allows `terminal:manage` on the sub-agent with the parent's own key; the runner, which alone joins two machines, checks the ticket.
+  The api-server decides every open link again each minute and whenever access changes, and has the runner close one it no longer allows.
+  No link between machines admits an Agent on its own say, an Environment's included.
 - **Deleting a parent deletes its sub-agents.**
 - **A sub-agent makes no Environment**, so nothing an Agent makes has a machine below it.
 - **What goes with Invocations:** results checked against a schema, a sub-agent's questions to the owner, a result delivered as a new turn that wakes the parent, script runs, and the copy of a sub-agent's conversation to its parent.
   A parent reads a sub-agent's answer from `dam run` or from its sessions.
   A report tool can be added later on this model.
 - **Environments stay** until they are redesigned as sub-agents with a link from outside.
+  Every access decision already reads an Environment as a sub-agent of the Agent it belongs to.
   The pieces they share with Invocations move to them before Invocations go.
 
 ## Consequences
@@ -84,7 +89,8 @@ Invocations, their tools, their SDKs and their endpoints are removed, with no re
 - **Harder:** an Agent that fanned work out with the Driver SDK now calls the CLI; it gets no schema-checked result, and no turn wakes it when a sub-agent finishes.
 - **Harder:** until a parent can give Connections, a sub-agent an Agent makes reaches a model and the platform only; the owner gives it anything more.
 - **Harder:** every model call of a sub-agent is checked against two limits, its own and its parent's.
-- **Harder:** work a parent hands to a sub-agent set to ask before tools waits for a person.
+- **Harder:** work a parent hands to a sub-agent set to ask before tools waits for a person, yet the setting does not bind the parent, which may change the sub-agent's files.
+- **Harder:** a link between machines stays open while no api-server can reach its runner to close it.
 - **Harder:** text an Agent reads can make it create sub-agents, up to the limit, without asking the owner, until the owner can narrow its key.
 - **Harder:** a sub-agent cannot outlive its parent; to keep it, the owner keeps the parent.
 - **Harder:** one more permission name; a stored key that may stop and start an Agent is given the new one once, so it keeps disabling and enabling.
@@ -103,5 +109,6 @@ Invocations, their tools, their SDKs and their endpoints are removed, with no re
 - **The owner's full create call for sub-agents** — it sets environment variables, network presets, Connections and disk, none of which an Agent may change on itself.
 - **Starting and stopping left as one permission with disabling** — a parent that may wake its sub-agent could then undo a person's disable.
 - **Copying network rules one at a time now** — the most specific rule wins, so a copied allow without the parent's narrower deny reaches more than the parent.
-- **A parent answering its sub-agent's tool approvals** — the approval asks a person; an Agent answering it removes the person.
+- **A permission of its own for answering tool approvals** — a parent that writes its sub-agent's files can change its harness settings anyway, so the permission would promise what the machine cannot keep.
+- **A link that expires after a few minutes instead of being closed** — every long session would reconnect, and a changed answer would still wait for the expiry.
 - **Let the machine link keep its own rule** — two policies for one act, one of them outside the access decision.
