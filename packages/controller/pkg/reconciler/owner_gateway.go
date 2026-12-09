@@ -683,11 +683,11 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	opts := metav1.DeleteOptions{}
 	for _, del := range []func() error{
 		func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) },
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) },
+		func() error { return r.deleteSecret(ctx, name, opts) },
 		func() error {
 			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts)
 		},
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts) },
+		func() error { return r.deleteSecret(ctx, name+ownerGatewayLeafSuffix, opts) },
 		func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) },
 		func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts) },
 		func() error {
@@ -848,7 +848,7 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		func() error {
 			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
 		},
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, EnvoyLeafSecretName(name), opts) },
+		func() error { return r.deleteSecret(ctx, EnvoyLeafSecretName(name), opts) },
 		func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-ingress", opts)
 		},

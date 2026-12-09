@@ -667,10 +667,19 @@ func startCaches(t *testing.T, r *AgentReconciler) {
 	agents, runners := selected(LabelAgent), selected("app.kubernetes.io/component="+vmRunnerComponent)
 	pods, statefulSets := agents.Core().V1().Pods(), agents.Apps().V1().StatefulSets().Informer()
 	deployments, runnerPods := runners.Apps().V1().Deployments().Informer(), runners.Core().V1().Pods()
+	secrets := func(selector string) informers.SharedInformerFactory {
+		return informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace("test-agents"),
+			informers.WithTweakListOptions(func(opts *metav1.ListOptions) { opts.LabelSelector = selector }),
+			informers.WithTransform(StripAgentSecret))
+	}
+	leafSecrets, runnerSecrets := secrets(LeafSecretSelector).Core().V1().Secrets(), secrets(RunnerSecretSelector).Core().V1().Secrets()
 	r.WithPodCache(pods.Lister()).WithStatefulSetCache(statefulSets).WithRunnerCaches(deployments, runnerPods.Lister())
+	r.WithSecretCaches(leafSecrets.Informer(), runnerSecrets.Informer())
 	agents.Start(t.Context().Done())
 	runners.Start(t.Context().Done())
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), pods.Informer().HasSynced, statefulSets.HasSynced, deployments.HasSynced, runnerPods.Informer().HasSynced))
+	go leafSecrets.Informer().RunWithContext(t.Context())
+	go runnerSecrets.Informer().RunWithContext(t.Context())
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), pods.Informer().HasSynced, statefulSets.HasSynced, deployments.HasSynced, runnerPods.Informer().HasSynced, leafSecrets.Informer().HasSynced, runnerSecrets.Informer().HasSynced))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an informer that is never started, so a test puts in it exactly the stale view it needs.

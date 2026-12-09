@@ -277,6 +277,21 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	nodeInformer = nodes.Informer()
 	agentReconciler.WithNodeCache(nodes.Lister(), nodeInformer.HasSynced)
 
+	// UNIT_BOUNDARY_DESCRIPTION: a steady reconcile of a running machine read the agent's leaf Secret, its owner's runner token and the runner's certificate live, one key of each. These two watches hold their metadata alone — no payload enters this process — and their selectors are the labels those Secrets carry: cert-manager copies the leaf label from the Certificate, and every object of a runner carries the runner component.
+	// UNIT_BOUNDARY_DESCRIPTION: they are created and wired before the sweeps, the delete worker and the workers start, because a reconcile reading these fields while they were being assigned is a data race, and the delete worker starts first on the store path. A watch answers nothing until it has listed, so a reconcile that runs before they start reads live, as it did before them.
+	secretWatch := func(selector string) informers.SharedInformerFactory {
+		return informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+			informers.WithNamespace(cfg.Namespace),
+			informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+				opts.LabelSelector = selector
+			}),
+			informers.WithTransform(reconciler.StripAgentSecret),
+		)
+	}
+	leafSecretFactory, runnerSecretFactory := secretWatch(reconciler.LeafSecretSelector), secretWatch(reconciler.RunnerSecretSelector)
+	leafSecrets, runnerSecrets := leafSecretFactory.Core().V1().Secrets().Informer(), runnerSecretFactory.Core().V1().Secrets().Informer()
+	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
+
 	idleChecker := reconciler.NewIdleChecker(client, dynClient, cfg).WithMachineHalt(agentReconciler.HaltMachine).WithOwnerLock(agentReconciler.OwnerLock)
 	if postgres != nil {
 		idleChecker.WithAgentBackend(postgres)
@@ -518,13 +533,56 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	})
 	agentReconciler.WithCredentialCache(secretInformer.Lister())
 
+	requeueSecretHolders := func(obj interface{}) {
+		m, err := meta.Accessor(obj)
+		if err != nil {
+			return
+		}
+		if agent := m.GetLabels()[reconciler.LabelAgent]; agent != "" {
+			agentQueue.add(false, agent)
+		}
+		for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
+			agentQueue.add(false, name)
+		}
+	}
+	for _, informer := range []cache.SharedIndexInformer{leafSecrets, runnerSecrets} {
+		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+			// UNIT_BOUNDARY_DESCRIPTION: a reconcile decides from these caches, so a Secret written or removed reconciles what it serves: the agent its leaf is named for, and every agent of the owner whose runner Secrets changed.
+			AddFunc: func(obj interface{}, isInInitialList bool) {
+				if !isInInitialList {
+					requeueSecretHolders(obj)
+				}
+			},
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if resourceVersionChanged(oldObj, newObj) {
+					requeueSecretHolders(newObj)
+				}
+			},
+			DeleteFunc: func(obj interface{}) {
+				if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+					obj = tombstone.Obj
+				}
+				// UNIT_BOUNDARY_DESCRIPTION: the watch has dropped the Secret, so nothing remembered of it can be served: without this, a runner token whose owner and agents are all gone would sit in memory for as long as this process runs.
+				if m, err := meta.Accessor(obj); err == nil {
+					agentReconciler.ForgetSecret(m.GetName())
+				}
+				requeueSecretHolders(obj)
+			},
+		}); err != nil {
+			slog.Error("watching VM Secrets", "error", err)
+			return
+		}
+	}
+
 	if dynFactory != nil {
 		dynFactory.Start(ctx.Done())
 	}
 	podFactory.Start(ctx.Done())
 	secretFactory.Start(ctx.Done())
+	leafSecretFactory.Start(ctx.Done())
+	runnerSecretFactory.Start(ctx.Done())
 	go statefulSetInformer.RunWithContext(ctx)
-	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced}
+	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced}
 	if postgres == nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what

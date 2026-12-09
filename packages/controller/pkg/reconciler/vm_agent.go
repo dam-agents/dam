@@ -68,8 +68,8 @@ var errMachineStopping = errors.New("the machine is still stopping")
 // UNIT_BOUNDARY_DESCRIPTION: the Agent was deleted, or replaced by one of the same name, after this pass read it: the delete queue owns its machine now, and the pass ends without touching it.
 var errAgentDeleted = errors.New("the agent was deleted after this pass read it")
 
-// UNIT_BOUNDARY_DESCRIPTION: ensures the Agent's machine on its owner's runner and points the Agent's Service at it, so the api-server dials a machine exactly as it dialled a pod.
-func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Agent, ownerRef metav1.OwnerReference, gatewayIP string, running bool) (vmrunner.MachineStatus, bool, string, error) {
+// UNIT_BOUNDARY_DESCRIPTION: ensures the Agent's machine on its owner's runner and points the Agent's Service at it, so the api-server dials a machine exactly as it dialled a pod. `leaf` is the leaf Secret this pass's owner stamp read live, or nil when it read none.
+func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Agent, ownerRef metav1.OwnerReference, gatewayIP string, running bool, leaf *corev1.Secret) (vmrunner.MachineStatus, bool, string, error) {
 	name, spec := agent.Name, &agent.Spec
 	owner := agent.Labels[envoyOwnerLabel]
 	if owner == "" {
@@ -109,7 +109,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	var (
 		runner                   *vmrunner.Client
 		ready                    bool
-		sec, leaf                *corev1.Secret
+		sec                      *corev1.Secret
 		pullAuths                []string
 		secErr, leafErr, pullErr error
 	)
@@ -118,10 +118,7 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		func() error { runner, ready, err = r.ensureRunner(ctx, owner, up); return nil },
 		func() error { sec, secErr = r.ownedSecretRef(ctx, agent); return nil },
 		func() error {
-			leaf, leafErr = r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(name), metav1.GetOptions{})
-			if k8serrors.IsNotFound(leafErr) {
-				leaf, leafErr = r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner)+ownerGatewayLeafSuffix, metav1.GetOptions{})
-			}
+			leaf, leafErr = r.envoyLeafSecret(ctx, name, owner, leaf)
 			return nil
 		},
 		func() error {
@@ -1205,6 +1202,26 @@ func resolveVMDiskGiB(spec *apiv1.AgentSpec, defaults config.HarnessTemplateDefa
 		}
 	}
 	return max(int((quantity.Value()+(1<<30)-1)>>30), 1), nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the MITM CA a machine's leaf Secret carries, of which every reconcile of a running machine read that Secret live; the watch answers while it still holds the version the CA was read at. `known` is the Secret this pass already read live — the owner stamp's read, which may be newer than the watch — and it answers first: reading the same Secret twice in one pass is one read too many, and the older of the two is the wrong CA. The owner gateway's own leaf is selected by no watch, so it is read live as before, and a leaf issued before the label existed is found by the same read and never remembered.
+func (r *AgentReconciler) envoyLeafSecret(ctx context.Context, agent, owner string, known *corev1.Secret) (*corev1.Secret, error) {
+	if known != nil {
+		return known, nil
+	}
+	if sec, ok := r.cachedSecretKey(EnvoyLeafSecretName(agent), "ca.crt"); ok {
+		return sec, nil
+	}
+	sec, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, EnvoyLeafSecretName(agent), metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		r.forgetSecretKey(EnvoyLeafSecretName(agent))
+		return r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner)+ownerGatewayLeafSuffix, metav1.GetOptions{})
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.rememberSecretKey(sec, "ca.crt")
+	return sec, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a machine trusts, as the one ca.crt its share carries: the gateway's MITM CA, then the extra CAs the install names. The entrypoint trusts every certificate in it, and the runtime wrapper hands all of them to the containers the machine runs.
