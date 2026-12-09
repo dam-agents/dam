@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,6 +92,74 @@ func TestADeleteNeverRemovesWhatAnAgentCreatedSinceOwns(t *testing.T) {
 
 	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), "agent-uid"))
 	assert.Empty(t, node.deleted, "the machine of the Agent created since is left alone")
+}
+
+// TEST_SCENARIO: a reconcile reads the Agent when it is dequeued, so one that read it before the delete can reach the runner after the delete queue removed the machine. Its start must not create the machine again: nothing would delete it before the orphan sweep, half an hour later. Nor may it start one under the name once another Agent holds it, while that Agent's own start still goes through.
+func TestAStartThatReadTheAgentBeforeItsDeleteCreatesNoMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent")))
+	require.Equal(t, []string{"my-agent"}, node.deleted)
+
+	_ = r.Reconcile(ctx, agent)
+	assert.NotContains(t, node.specs, "my-agent", "the start recreated the deleted Agent's machine")
+
+	recreated := vmAgentCR()
+	recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
+	createAgents(t, r, recreated)
+	_ = r.Reconcile(ctx, agent)
+	assert.NotContains(t, node.specs, "my-agent", "a start for the deleted Agent ran under the name of the one created since")
+	require.NoError(t, r.Reconcile(ctx, recreated))
+	assert.Contains(t, node.specs, "my-agent", "the Agent created since under the name starts")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent store that runs a hook once, after the first read that follows `armed`, so a test can act right after a reconcile has read the Agent live. Reads made while the hook runs, the delete's own among them, pass straight through.
+type hookedBackend struct {
+	AgentBackend
+	armed func() bool
+	fired atomic.Bool
+	after func()
+}
+
+func (b *hookedBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	u, err := b.AgentBackend.Get(ctx, name)
+	if b.armed() && b.fired.CompareAndSwap(false, true) {
+		b.after()
+	}
+	return u, err
+}
+
+// TEST_SCENARIO: the Agent is deleted after the reconcile building its start read it live, and the delete queue's cleanup runs before that start reaches the runner. The cleanup waits for the start, then removes the machine it made, so nothing is left running.
+func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	var leafRead atomic.Bool
+	r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() == EnvoyLeafSecretName("my-agent") {
+			leafRead.Store(true)
+		}
+		return false, nil, nil
+	})
+	deleted := make(chan error, 1)
+	r.backend = &hookedBackend{AgentBackend: r.backend, armed: leafRead.Load, after: func() {
+		go func() {
+			cli := r.dynamic.Resource(AgentsGVR).Namespace("test-agents")
+			if err := cli.Delete(ctx, "my-agent", metav1.DeleteOptions{}); err != nil {
+				deleted <- err
+				return
+			}
+			deleted <- r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), agent.UID)
+		}()
+		time.Sleep(200 * time.Millisecond)
+	}}
+
+	_ = r.Reconcile(ctx, agent)
+	require.NoError(t, <-deleted)
+	require.NotEmpty(t, node.ensures(), "the start reached the runner before the delete")
+	assert.NotContains(t, node.specs, "my-agent", "the start that crossed the delete left the machine up")
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the controller keeps in memory for one Agent incarnation: its running machine, a start held on an unreadable grant, and a start's memory grace.

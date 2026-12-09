@@ -539,6 +539,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		pairAtRest = !machineRuns
 	}
 	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns)
+	if stderrors.Is(err, errAgentDeleted) {
+		return nil
+	}
 	if stderrors.Is(err, errLeafSecretPending) || stderrors.Is(err, errRunnerTLSPending) {
 		r.publishCertificateWait(ctx, agent, err)
 		return fmt.Errorf("agent %s: %w, requeuing", name, err)
