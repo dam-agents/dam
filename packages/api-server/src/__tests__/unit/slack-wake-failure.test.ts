@@ -27,13 +27,14 @@ function wakeError(
 function harness(
   ensureReady: AgentsService["ensureReady"],
   patienceMs = 60_000,
+  sendPrompt: AcpClient["sendPrompt"] = async () => "the answer",
 ) {
   const gw = createFakeSlackGateway();
   const events: DomainEvent[] = [];
   const acp: AcpClient = {
     steer: async () => "unsupported" as const,
     listSessions: async () => [],
-    sendPrompt: async () => "the answer",
+    sendPrompt,
     triggerSession: () => Promise.reject(new Error("unused")),
     turnStatus: async () => "unknown" as const,
   };
@@ -103,27 +104,33 @@ function harness(
 }
 
 describe("slack wake-failure surfacing", () => {
-  it("cold wake: posts the waking ephemeral once and then answers", async () => {
+  it("cold wake: posts no notice, clears the working status, and answers", async () => {
     const h = harness(async (_id, opts) => {
       opts?.onWaking?.();
     });
     await h.mention();
 
-    const ephemerals = h.gw
-      .readOutbound()
-      .filter((r) => r.kind === "ephemeral");
-    expect(
-      ephemerals.filter((r) => r.text.includes("Waking the agent")),
-    ).toHaveLength(1);
+    const out = h.gw.readOutbound();
+    expect(out.filter((r) => r.kind === "ephemeral")).toHaveLength(0);
+    const statuses = out.flatMap((r) =>
+      r.kind === "status" ? [r.status] : [],
+    );
+    expect(statuses.length).toBeGreaterThan(0);
+    expect(statuses.at(-1)).toBe("");
     expect((h.turnEvents().at(-1) as { outcome: string }).outcome).toBe(
       "success",
     );
   });
 
   it("a refused ephemeral names its code and nothing of Slack's text", async () => {
-    const h = harness(async (_id, opts) => {
-      opts?.onWaking?.();
-    });
+    const h = harness(
+      async () => {},
+      undefined,
+      async (_prompt, opts) => {
+        await opts.onImagesDropped?.();
+        return "the answer";
+      },
+    );
     h.gw.postEphemeral = async () => {
       throw Object.assign(new Error("An API error occurred: provider-marker"), {
         data: { error: "channel_not_found" },
@@ -176,10 +183,9 @@ describe("slack wake-failure surfacing", () => {
     expect(calls).toBe(2);
     const joined = h.texts().join("\n");
     expect(joined).toContain("still starting");
-    const wakingNotices = h.gw
-      .readOutbound()
-      .filter((r) => r.kind === "ephemeral" && r.text.includes("Waking"));
-    expect(wakingNotices).toHaveLength(1);
+    expect(
+      h.gw.readOutbound().filter((r) => r.kind === "ephemeral"),
+    ).toHaveLength(0);
     expect((h.turnEvents()[0] as { outcome: string }).outcome).toBe("success");
   });
 
