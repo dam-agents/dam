@@ -2977,7 +2977,7 @@ func TestOwnerGateway_AMovedAgentsOwnGatewayPoliciesGoAfterItsPod(t *testing.T) 
 	}
 }
 
-// TEST_SCENARIO: an owner gateway's removal deletes its NetworkPolicies only once no pod of it, and no ReplicaSet that could start one, is left, and reports itself incomplete until then; a Deployment delete that fails leaves the policies too.
+// TEST_SCENARIO: an owner gateway's removal deletes its NetworkPolicies only once no pod of it, and no ReplicaSet that could start one, is left, and every other delete is confirmed, and reports itself incomplete until then.
 func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
@@ -3024,16 +3024,29 @@ func TestOwnerGateway_RemovalDeletesPoliciesAfterThePods(t *testing.T) {
 	assert.Equal(t, 2, policiesLeft())
 
 	require.NoError(t, r.client.AppsV1().ReplicaSets(ns).Delete(ctx, "owner-gw", metav1.DeleteOptions{}))
+	secretFails := true
+	r.client.(*fake.Clientset).PrependReactor("delete", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if secretFails {
+			return true, nil, errors.New("apiserver unavailable")
+		}
+		return false, nil, nil
+	})
+	_, complete = r.deleteOwnerGateway(ctx, testOwner)
+	assert.False(t, complete)
+	assert.Equal(t, 2, policiesLeft(), "a failed delete keeps the policies, which name the owner for the next pass")
+
+	secretFails = false
 	_, complete = r.deleteOwnerGateway(ctx, testOwner)
 	assert.True(t, complete)
 	assert.Zero(t, policiesLeft(), "the policies go once no pod is left")
 }
 
-// TEST_SCENARIO: after a restart nothing in memory says an owner gateway teardown was waiting for its pod: its NetworkPolicies, left without a Deployment, name the owner to the rollout sweep, which keeps them while the pod terminates, removes them once it is gone, and never writes the gateway back.
+// TEST_SCENARIO: the owner's last agent is deleted while its owner gateway teardown waits for the pod, and nothing in memory survives a restart: the NetworkPolicies, left without a Deployment, name the owner to the rollout sweep, which keeps them while the pod terminates, removes them once it is gone, and never writes the gateway back.
 func TestOwnerGateway_TheRolloutSweepFinishesATeardownFromItsPolicies(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
 	r.config.VM.Gateway.PerOwner = true
+	deleteAgent(t, r, "my-agent")
 	name := ownerGatewayName(r.config.ReleaseName, testOwner)
 	policies := []string{name + "-ingress", name + "-gateway-egress"}
 	for _, policy := range policies {
