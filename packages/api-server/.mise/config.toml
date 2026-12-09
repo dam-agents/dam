@@ -53,6 +53,14 @@ set -euo pipefail
 pnpm exec tsx scripts/grant-set-check.ts
 '''
 
+[tasks."test:connection-rules"]
+description = "Check the network rules a Connection brings, and the ones kept out, against a real PostgreSQL"
+run = '''
+set -euo pipefail
+: "${CONNECTION_RULES_DATABASE_URL:?point it at a disposable database with the migrations applied}"
+pnpm exec tsx scripts/connection-rules-check.ts
+'''
+
 [tasks."test:agent-parents"]
 description = "Check the table of sub-agents' parents and its guard against a real PostgreSQL"
 run = '''

@@ -55,6 +55,23 @@ describe("the access every procedure declares", () => {
     });
   });
 
+  // TEST_SCENARIO: an Agent holds `connections:manage` on its sub-agents, so every procedure that asks for it is listed here. The two that write an Agent's set of Connections go through the one write that holds a gift to what its giver holds. The third only picks, among the Connections an Agent already holds, the one it uses first. A new procedure that asks for it fails here until a person has read what it would let an Agent give.
+  it("asks for connections:manage in three procedures only, each decided on the Agent it changes", () => {
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "connections:manage",
+          )
+          .map(([path, { access }]) => [path, access?.on]),
+      ),
+    ).toEqual({
+      "connections.setAgentConnections": "agent",
+      "connections.updateAgentConnections": "agent",
+      "connections.setPreferredConnection": "agent",
+    });
+  });
+
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.
   it("never lets a read permission change anything", () => {
     const changingReads = procedures.filter(

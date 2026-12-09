@@ -87,7 +87,7 @@ The service decides the rest from the parent:
 - it starts with its parent's web search control and its parent's tool approval.
 
 A harness or a model that no provider of the parent runs is refused, and nothing is made.
-Only the owner gives a sub-agent more than that, through the call that part already has.
+Its parent or the owner gives it more ([giving](giving.md)).
 
 What a sub-agent holds is a copy, taken when it is made.
 A later change to its parent's Connections, scopes, web search control or tool approval does not reach it.
@@ -139,5 +139,6 @@ A record younger than fifteen minutes is left alone, because its sub-agent may s
 - [access](access.md): roles, permissions and the enforcement point.
 - [agent-lifecycle](agent-lifecycle.md): create and delete of any Agent.
 - [agent-editors](agent-editors.md): what an editor may do.
+- [giving](giving.md): what a parent gives.
 - [cli](cli.md): `dam agent create --parent`, `dam agent list`, `dam run`, `dam agent sleep`, `dam agent wake` and `dam agent link-ticket`.
 - [vm-runner](vm-runner.md): the runner that checks a ticket and joins the two machines.

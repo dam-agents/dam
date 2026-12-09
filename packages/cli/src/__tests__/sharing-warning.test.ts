@@ -201,13 +201,9 @@ describe("commands that share an Agent's grants", () => {
       access: SHARED_WITH_ANA,
       channels: [slack("C0456", { kind: "channel", name: "eng" })],
     });
-    const setAgentConnections = vi.fn(async () => ok(undefined));
     const stdout = await run(
       buildGrantCommand({
-        ...deps(
-          { list: async () => ok([GITHUB]), setAgentConnections },
-          agentLookup(agent),
-        ),
+        ...deps({ list: async () => ok([GITHUB]) }, agentLookup(agent)),
         createSharingService: sharing({
           telegramChats: [{ title: "Ops", direct: false }],
         }),

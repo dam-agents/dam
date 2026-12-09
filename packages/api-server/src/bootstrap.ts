@@ -98,6 +98,7 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  storedParentOf,
   launchParentOf,
   nearestOwnEgress,
   childEgressGrants,
@@ -474,7 +475,10 @@ import { sweepManagedConnections } from "./modules/connections/sagas/managed-con
 import { grantPlatformDefaults } from "./modules/connections/sagas/platform-default-grants.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { composeFeaturesForOwner } from "./modules/features/index.js";
-import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
+import {
+  composeGiverReach,
+  createConnectionRulesSyncAdapter,
+} from "./modules/egress-rules/compose.js";
 import {
   createAgentArtifactsSweeper,
   tableAgentCleanup,
@@ -1410,6 +1414,11 @@ export async function bootstrap() {
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       launchParentOf: launchParentOf(db),
+      giving: {
+        by: { kind: "user", id: ownerId },
+        parentOf: storedParentOf(db),
+        reaches: composeGiverReach(db),
+      },
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
       githubAppEngine: connectionsBoot.githubAppEngine,

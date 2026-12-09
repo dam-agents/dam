@@ -1,3 +1,4 @@
+import type { Giving } from "./domain/giving.js";
 import type { Db } from "db";
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
@@ -425,6 +426,8 @@ export function composeConnectionsForOwner(opts: {
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, for the rule that a key may pass a channel-limited Connection down its launch chain. */
   launchParentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: who gives in this request, and what holds a gift to what its giver holds. */
+  giving: Giving;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
   const derivedKeys = listDerivedKeys(opts.db);
@@ -474,6 +477,7 @@ export function composeConnectionsForOwner(opts: {
       : {}),
     parentOf: opts.parentOf,
     launchParentOf: opts.launchParentOf,
+    giving: opts.giving,
     templates: opts.templates,
     repo,
     secretStore: opts.secretStore,

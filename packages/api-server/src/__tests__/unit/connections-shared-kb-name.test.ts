@@ -17,6 +17,7 @@ import {
   noConnectionsParent,
   type StoredSecret,
   unused,
+  ownerGiving,
 } from "../helpers/connections-service.js";
 
 /**
@@ -109,6 +110,7 @@ function makeService(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
+    giving: ownerGiving(OWNER),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo,
     secretStore,

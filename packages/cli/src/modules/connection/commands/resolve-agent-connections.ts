@@ -40,16 +40,29 @@ export function readAgentConnectionIds(
   );
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: what grant and revoke need before they read the refs they were given — the host, the Agent, the tRPC client and every connection on the instance — resolved and exited on the same way in both, so each differs only in how it reads a ref and what it sends. */
+/* UNIT_BOUNDARY_DESCRIPTION: where the connections a ref is read among came from: every connection of the account, or the ones one Agent holds, when the caller may not list the account's. */
+export type ConnectionsAmong =
+  { kind: "account" } | { kind: "agent"; agentId: string };
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether the server refused the call itself, as it refuses an Agent's key the list of its owner's connections, and not a session that ran out or a server that did not answer. */
+export function refusedByServer(
+  error: TransportError | AuthRequiredError,
+): boolean {
+  return error.kind === "transport" && error.serverCode === "FORBIDDEN";
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: what grant and revoke need before they read the refs they were given — the host, the Agent, the tRPC client and the connections a ref may name — resolved and exited on the same way in both, so each differs only in how it reads a ref and what it sends. A ref is read among every connection of the account. A caller the server refuses that list, such as an Agent's own key, reads it among the connections one Agent holds instead: for `giver`, the parent of the sub-agent named, which is the only Agent that may give it one; for `holder`, the Agent named. A refused caller with no such Agent to read gets the server's refusal. */
 export async function resolveAgentConnections(
   deps: ConnectionCommandDeps,
   ref: string,
   server: string | undefined,
+  standIn: "giver" | "holder",
 ): Promise<{
   host: string;
   agent: AgentView;
   trpc: TrpcClient;
   connections: readonly ConnectionView[];
+  among: ConnectionsAmong;
 }> {
   const host = await resolveActiveHost(deps, server);
   const agent = await resolveAgentOrExit(
@@ -59,6 +72,26 @@ export async function resolveAgentConnections(
   );
   const trpc = deps.buildTrpc(host);
   const allRes = await trpcCall(() => trpc.connections.list.query());
-  exitOnServiceError(allRes, host);
-  return { host, agent, trpc, connections: allRes.value };
+  if (allRes.ok)
+    return {
+      host,
+      agent,
+      trpc,
+      connections: allRes.value,
+      among: { kind: "account" },
+    };
+  const agentId = standIn === "giver" ? (agent.parentId ?? null) : agent.id;
+  if (agentId === null || !refusedByServer(allRes.error))
+    exitOnServiceError(allRes, host);
+  const held = await readAgentGrants(trpc, agentId!);
+  exitOnServiceError(held, host);
+  return {
+    host,
+    agent,
+    trpc,
+    connections: held.value.flatMap((g) =>
+      g.connection ? [g.connection] : [],
+    ),
+    among: { kind: "agent", agentId: agentId! },
+  };
 }

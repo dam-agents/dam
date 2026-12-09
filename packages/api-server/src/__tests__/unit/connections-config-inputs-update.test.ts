@@ -11,6 +11,7 @@ import {
   fakeMcpToolLister,
   noConnectionsParent,
   unused,
+  ownerGiving,
 } from "../helpers/connections-service.js";
 
 /**
@@ -35,6 +36,7 @@ function makeService() {
     slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     ownerId: "owner",
+    giving: ownerGiving(),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo: unused<ConnectionsRepository>({
       insert: async (c) => void rows.set(c.id, c),
