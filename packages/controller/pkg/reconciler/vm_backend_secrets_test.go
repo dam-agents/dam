@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes/fake"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -157,6 +158,13 @@ func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
 	secret := &metav1.ObjectMeta{Name: "my-env", Labels: map[string]string{envoyOwnerLabel: testOwner}}
 	assert.Equal(t, []string{"my-agent"}, r.SecretHolders(secret))
 
-	secret.Name, secret.Labels["app.kubernetes.io/component"] = ownerGatewayName("platform", testOwner), ownerGatewayComponent
-	assert.ElementsMatch(t, []string{"my-agent", "other-agent"}, r.SecretHolders(secret))
+	selector, err := labels.Parse(OwnedSecretSelector)
+	require.NoError(t, err)
+	assert.True(t, selector.Matches(labels.Set(secret.Labels)), "the owned-Secret watch selects a secretRef labelled with its owner")
+
+	// TEST_SCENARIO: a served machine's MITM CA comes from the owner gateway's leaf Secret, labelled by cert-manager from the leaf Certificate's template; that Secret is in the watch's selection and reaches every running agent of the owner.
+	leaf := buildOwnerLeafCertificate(testOwner, r.config, nil, nil)
+	ca := &metav1.ObjectMeta{Name: leaf.Spec.SecretName, Labels: leaf.Spec.SecretTemplate.Labels}
+	assert.True(t, selector.Matches(labels.Set(ca.Labels)), "the owned-Secret watch selects the owner gateway's leaf Secret")
+	assert.ElementsMatch(t, []string{"my-agent", "other-agent"}, r.SecretHolders(ca))
 }
