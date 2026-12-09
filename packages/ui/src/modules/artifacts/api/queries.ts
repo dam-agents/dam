@@ -65,6 +65,13 @@ export function useArtifactPreview(id: string | null, version?: number) {
   });
 }
 
+export function useArtifactPageState(id: string | null) {
+  return useQuery({
+    ...trpc.artifactLibrary.pageState.queryOptions(id ? { id } : skipToken),
+    refetchInterval: 30_000,
+  });
+}
+
 export function useArtifactPromptChoice(id: string | null) {
   return useQuery({
     ...trpc.artifactLibrary.promptChoice.queryOptions(id ? { id } : skipToken),

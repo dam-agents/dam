@@ -97,7 +97,7 @@ export function buildShareCommand(deps: TrpcCommandDeps): Command {
     .option("--json", "emit the artifact's sharing as JSON")
     .addHelpText(
       "after",
-      "\nA restricted artifact stays restricted here: only the web app's Share dialog makes it private or public.\nAn interactive page's viewers can send its agent prompts, so you add them in the web app's Share dialog; here you can only remove them.\n" +
+      "\nA restricted artifact stays restricted here: only the web app's Share dialog makes it private or public.\nAn interactive page's viewers can send its agent prompts, so you add them in the web app's Share dialog; here you can only remove them.\nOnly the Share dialog makes an interactive page public, and anyone with the link then gets a snapshot of it, never the live page.\n" +
         "\nExamples:\n" +
         "  dam artifact share 3f2a9c --add ada@example.com --add bob@example.com\n" +
         "  dam artifact share 3f2a9c --remove bob@example.com\n" +

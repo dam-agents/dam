@@ -1,0 +1,224 @@
+// TEST_OVERVIEW: The publish check of an interactive page. A public snapshot of
+// TEST_OVERVIEW: the page has its HTML and its page data and no agent, so the
+// TEST_OVERVIEW: check refuses a version whose snapshot would break for sure and
+// TEST_OVERVIEW: warns about agent calls while the page loads, which work live
+// TEST_OVERVIEW: and stay empty in the snapshot. It reads the page's scripts and
+// TEST_OVERVIEW: inline handlers and never runs them.
+import { describe, expect, it } from "vitest";
+
+import { checkInteractivePage } from "../../modules/artifact-library/domain/page-check.js";
+import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
+
+const PIECES = [
+  "toc.json",
+  "sections/intro.md",
+  "chapters/one.md",
+  "report.md",
+];
+
+function verdict(html: string, pieces: readonly string[] = PIECES) {
+  const result = checkInteractivePage(scanPageScripts(html), pieces);
+  return {
+    verdict:
+      result.blocking.length > 0
+        ? "block"
+        : result.warnings.length > 0
+          ? "warn"
+          : "pass",
+    messages: [...result.blocking, ...result.warnings].map((f) => f.message),
+  };
+}
+
+const page = (script: string, body = "") =>
+  `<!doctype html><html><head></head><body>${body}<script>${script}</script></body></html>`;
+
+describe("the publish check — pages whose snapshot works", () => {
+  it.each<[string, string]>([
+    [
+      "reads its sections by literal name",
+      page(
+        `platform.data.get("sections/intro.md").then((t) => { document.body.textContent = t; });`,
+      ),
+    ],
+    [
+      "builds chapter names at runtime under a published prefix",
+      page(
+        `platform.data.json("toc.json").then((toc) => toc.forEach((c) => platform.data.get("chapters/" + c.id + ".md")));`,
+      ),
+    ],
+    [
+      "saves and asks the agent only on a click",
+      page(
+        `platform.data.get("report.md");
+         document.getElementById("s").onclick = () => platform.request({ method: "PUT", path: "/notes", body: "x" });
+         document.getElementById("p").addEventListener("click", () => platform.sendPrompt("Refresh"));`,
+        `<button id="s"></button><button id="p"></button>`,
+      ),
+    ],
+    [
+      "has only prompt buttons in inline handlers",
+      `<button onclick="platform.sendPrompt('Apply')">Apply</button>`,
+    ],
+    [
+      "checks for the bridge before using it",
+      page(
+        `if (typeof platform !== "undefined" && platform.live) platform.data.get("report.md");`,
+      ),
+    ],
+    [
+      "has an object key named platform",
+      page(`const os = { platform: "linux" }; platform.data.get("report.md");`),
+    ],
+    [
+      "checks for the bridge on the right of a guard",
+      page(
+        `if (typeof window !== "undefined" && window.platform) platform.data.get("report.md");`,
+      ),
+    ],
+    [
+      "reads from the agent only after a person types",
+      page(
+        `platform.data.get("report.md");
+         document.getElementById("q").addEventListener("input", (e) => platform.request({ method: "GET", path: "/search?q=" + e.target.value }));`,
+      ),
+    ],
+  ])("passes a page that %s", (_name, html) => {
+    expect(verdict(html).verdict).toBe("pass");
+  });
+});
+
+describe("the publish check — pages it refuses", () => {
+  /**
+   * TEST_SCENARIO: A page written the way pages were before page data loads
+   * everything from the agent's server when it opens. Its public snapshot
+   * would be empty, so the version is refused with a message that says how
+   * to move the content into page data.
+   */
+  it("refuses a page that loads from the agent and reads no page data", () => {
+    const { verdict: v, messages } = verdict(
+      page(
+        `platform.request({ method: "GET", path: "/state" }).then((r) => render(r.body));`,
+      ),
+    );
+    expect(v).toBe("block");
+    expect(messages[0]).toMatch(/reads no page data/);
+    expect(messages[0]).toMatch(/platform\.data\.get/);
+  });
+
+  it("refuses a read disguised as POST while the page loads", () => {
+    expect(
+      verdict(
+        page(
+          `platform.request({ method: "POST", path: "/query", body: "{}" });`,
+        ),
+      ).verdict,
+    ).toBe("block");
+  });
+
+  it("refuses a page that names page data nobody published", () => {
+    const { verdict: v, messages } = verdict(
+      page(`platform.data.get("figures/q3.json");`),
+    );
+    expect(v).toBe("block");
+    expect(messages[0]).toMatch(/"figures\/q3\.json", which is not published/);
+  });
+
+  it("refuses runtime names under a prefix that holds no piece", () => {
+    expect(
+      verdict(
+        page(`const id = location.hash; platform.data.get("appendix/" + id);`),
+      ).verdict,
+    ).toBe("block");
+  });
+
+  /**
+   * TEST_SCENARIO: A page reaches the bridge in a way the check cannot follow:
+   * under a computed global name, through a renamed window, stored in a
+   * variable, or as a function value. The check could not see what such a
+   * page asks, so it refuses it and says to call platform.… directly.
+   */
+  it.each<[string, string]>([
+    [
+      "a computed global name",
+      `const api = window["plat" + "form"]; api.request({ method: "GET", path: "/" });`,
+    ],
+    [
+      "a renamed window",
+      `!function (w) { w.platform.request({ method: "GET", path: "/r" }); }(window);`,
+    ],
+    [
+      "the bridge stored in a variable",
+      `const p = platform; p.data.get("report.md");`,
+    ],
+    [
+      "a bridge function used as a value",
+      `const send = platform.sendPrompt; send("x");`,
+    ],
+    [
+      "a computed bridge function",
+      `platform["req" + "uest"]({ method: "GET", path: "/" });`,
+    ],
+  ])("refuses %s", (_name, script) => {
+    const { verdict: v, messages } = verdict(page(script));
+    expect(v).toBe("block");
+    expect(messages.join(" ")).toMatch(/Call the bridge directly/);
+  });
+
+  /**
+   * TEST_SCENARIO: Browsers end a script at "</script" followed by anything up
+   * to ">". A page that closes its script that way must still be read, or the
+   * check would miss everything the script does.
+   */
+  it("reads a script whose end tag carries more than whitespace", () => {
+    expect(
+      verdict(`<script>platform.data.get("figures/q3.json");</script\t\n bar>`)
+        .verdict,
+    ).toBe("block");
+  });
+
+  it("still refuses the bridge passed in shorthand", () => {
+    expect(verdict(page(`send({ platform });`)).verdict).toBe("block");
+  });
+
+  it("refuses a script it cannot read", () => {
+    expect(verdict(page(`platform.data.get("report.md"`)).verdict).toBe(
+      "block",
+    );
+  });
+});
+
+describe("the publish check — warnings", () => {
+  /**
+   * TEST_SCENARIO: A page shows its content from page data and adds a live
+   * extra from the agent while it loads. Live, that works; in the snapshot
+   * that part stays empty. The version is published with a warning that
+   * names the call.
+   */
+  it("warns about a live extra loaded while the page opens", () => {
+    const { verdict: v, messages } = verdict(
+      page(
+        `platform.data.json("toc.json");
+         setTimeout(() => platform.request({ method: "GET", path: "/status" }), 5000);`,
+      ),
+    );
+    expect(v).toBe("warn");
+    expect(messages[0]).toMatch(/GET \/status/);
+  });
+
+  it("warns about a script it loads from the web", () => {
+    const { verdict: v } = verdict(
+      `<script src="https://cdn.example.com/lib.js"></script>` +
+        page(`platform.data.get("report.md");`),
+    );
+    expect(v).toBe("warn");
+  });
+
+  it("ignores JSON and other data blocks", () => {
+    expect(
+      verdict(
+        `<script type="application/json">{ "not": platform }</script>` +
+          page(`platform.data.get("report.md");`),
+      ).verdict,
+    ).toBe("pass");
+  });
+});
