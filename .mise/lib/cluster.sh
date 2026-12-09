@@ -263,7 +263,9 @@ install_url() {
 traefik_entrypoint_port() {
   local fixed="${1:-}" insecure="${2:-}" values json port used p i
   for i in $(seq 1 20); do
-    json="$(kubectl -n kube-system get helmchartconfig traefik -o json 2>/dev/null)" || json=""
+    # A failed read is retried, never taken for a missing config: a write from it
+    # would drop every other install's port, and the provision's own values.
+    json="$(kubectl -n kube-system get helmchartconfig traefik --ignore-not-found -o json 2>/dev/null)" || { sleep 1; continue; }
     values=""
     [ -z "$json" ] || values="$(printf '%s' "$json" | jq -r '.spec.valuesContent // ""')"
     port="$(traefik_values_port "$values" "$CLUSTER_INSTALL")"
@@ -292,7 +294,7 @@ traefik_entrypoint_port() {
     fi
     values="$(traefik_values_set "$values" "$CLUSTER_INSTALL" "$port" "$insecure")" || return 1
     if [ -z "$json" ]; then
-      kubectl apply -f - >/dev/null <<YAML || continue
+      kubectl create -f - >/dev/null <<YAML || continue
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
