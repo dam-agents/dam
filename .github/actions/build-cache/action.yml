@@ -64,14 +64,15 @@ runs:
         GO_HASH: ${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
         PNPM_HASH: ${{ hashFiles('pnpm-lock.yaml') }}
         PNPM_VERIFIED_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
+        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'packages/keycloak-theme/vite.config.ts', 'mise.lock') }}
         RUST_RELEASE_HASH: ${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
         VM_RUNNER_DEPS_HASH: ${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
       run: |
         set -euo pipefail
         # The theme build's Maven project comes from keycloakify, which pins
-        # its plugins, so a new keycloakify is a new Maven entry.
-        keycloakify="$(sed -n 's/^  keycloakify@\([0-9][^:(]*\):$/\1/p' pnpm-lock.yaml | head -n 1)"
+        # its plugins, and from the theme's vite config: a change to either
+        # is a new Maven entry.
+        keycloakify="$(awk '/^  packages\/keycloak-theme:$/ {t = 1} t && /^      keycloakify:$/ {k = 1} k && /^        version:/ {sub(/\(.*/, "", $2); print $2; exit}' pnpm-lock.yaml)"
         [ -n "$keycloakify" ] || { echo "::error::pnpm-lock.yaml resolves no keycloakify"; exit 1; }
         {
           echo "go=go-${CACHE_OS}-check-test-${GO_HASH}"
