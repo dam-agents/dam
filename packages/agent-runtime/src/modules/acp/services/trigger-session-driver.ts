@@ -1,10 +1,14 @@
+import { randomUUID } from "node:crypto";
 import {
   NO_MODEL_REASON,
   PIN_MODEL_METHOD,
   PROVIDER_LISTING_FAILED_REASON,
   type SessionDefaultKind,
 } from "agent-runtime-api";
-import { createInProcessCaller } from "../infrastructure/in-process-request.js";
+import {
+  createInProcessCaller,
+  InProcessRequestError,
+} from "../infrastructure/in-process-request.js";
 import type { PlatformSessionMeta } from "../infrastructure/session-metadata-store.js";
 import { PROVIDER_REMOVED_REASON } from "./lease-router.js";
 import {
@@ -32,6 +36,8 @@ export interface TriggerSessionDriver {
 
 const CANCEL_WAIT_MS = 60_000;
 const CANCEL_POLL_MS = 500;
+// UNIT_BOUNDARY_DESCRIPTION: longer than the router holds a prompt for a model, plus a cold process's boot work and warm start, so their own refusals arrive first; shorter than the api-server's 60 s wait for the event.
+const ACCEPT_WAIT_MS = 50_000;
 
 export class SessionModelError extends Error {
   constructor(
@@ -42,6 +48,18 @@ export class SessionModelError extends Error {
       `the harness would not run this session on model "${model}": ${cause}`,
     );
     this.name = "SessionModelError";
+  }
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a prompt the runtime answered with a refusal,
+ * such as a full queue, was never taken, so the run reports it as its failure
+ * instead of being delivered again into the same refusal.
+ */
+export class PromptRefusedError extends Error {
+  constructor(cause: string) {
+    super(`not run: ${cause}`);
+    this.name = "PromptRefusedError";
   }
 }
 
@@ -208,18 +226,54 @@ export function createTriggerSessionDriver(deps: {
           : unattended
             ? SCHEDULE_SURFACE
             : null;
-        caller.notify("session/prompt", {
-          sessionId,
-          prompt: [{ type: "text", text: task }],
-          ...((surface || invocationRun) && {
-            _meta: {
-              platform: {
-                ...(surface && { surface }),
-                ...(invocationRun && { invocationRun }),
+        /**
+         * UNIT_BOUNDARY_DESCRIPTION: a run has started once the runtime takes
+         * its prompt, which on a process that is still starting is later than
+         * the send; closing the connection before then would drop the prompt.
+         */
+        const promptId = randomUUID();
+        await caller
+          .notifyUntil(
+            "session/prompt",
+            {
+              sessionId,
+              prompt: [{ type: "text", text: task }],
+              _meta: {
+                platform: {
+                  promptId,
+                  ...(surface && { surface }),
+                  ...(invocationRun && { invocationRun }),
+                },
               },
             },
-          }),
-        });
+            (frame) => {
+              const { method, params } = frame as {
+                method?: unknown;
+                params?: { sessionId?: unknown; promptId?: unknown };
+              };
+              return (
+                method === "platform/promptAccepted" &&
+                params?.sessionId === sessionId &&
+                params.promptId === promptId
+              );
+            },
+            ACCEPT_WAIT_MS,
+          )
+          .catch((err: unknown) => {
+            // UNIT_BOUNDARY_DESCRIPTION: a closed connection or the bound carries no JSON-RPC code; those stay retryable, since the prompt was dropped with the connection.
+            if (
+              !(err instanceof InProcessRequestError) ||
+              err.code === undefined
+            )
+              throw err;
+            if (
+              [NO_MODEL_REASON, PROVIDER_LISTING_FAILED_REASON].includes(
+                platformReason(err) as string,
+              )
+            )
+              asNoSessionModel(err);
+            throw new PromptRefusedError(err.message);
+          });
 
         return { sessionId };
       } finally {

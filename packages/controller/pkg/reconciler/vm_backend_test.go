@@ -22,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -666,11 +667,27 @@ func startCaches(t *testing.T, r *AgentReconciler) {
 	}
 	agents, runners := selected(LabelAgent), selected("app.kubernetes.io/component="+vmRunnerComponent)
 	pods, statefulSets := agents.Core().V1().Pods(), agents.Apps().V1().StatefulSets().Informer()
+	services, accounts := agents.Core().V1().Services(), agents.Core().V1().ServiceAccounts()
+	policiesFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace("test-agents"))
+	policies := policiesFactory.Networking().V1().NetworkPolicies()
 	deployments, runnerPods := runners.Apps().V1().Deployments().Informer(), runners.Core().V1().Pods()
-	r.WithPodCache(pods.Lister()).WithStatefulSetCache(statefulSets).WithRunnerCaches(deployments, runnerPods.Lister())
+	runnerServices := runners.Core().V1().Services()
+	configMapsFactory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace("test-agents"),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) { opts.LabelSelector = LabelAgent }),
+		informers.WithTransform(DigestConfigMapData))
+	configMaps := configMapsFactory.Core().V1().ConfigMaps()
+	certificatesFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, "test-agents", nil)
+	certificates := certificatesFactory.ForResource(CertificateGVR)
+	r.WithPodCache(pods.Lister()).WithStatefulSetCache(statefulSets).WithRunnerCaches(deployments, runnerPods.Lister()).
+		WithChildCaches(configMaps.Informer(), services.Informer(), runnerServices.Informer(), accounts.Informer(), policies.Informer(), certificates.Informer())
 	agents.Start(t.Context().Done())
 	runners.Start(t.Context().Done())
-	require.True(t, cache.WaitForCacheSync(t.Context().Done(), pods.Informer().HasSynced, statefulSets.HasSynced, deployments.HasSynced, runnerPods.Informer().HasSynced))
+	configMapsFactory.Start(t.Context().Done())
+	policiesFactory.Start(t.Context().Done())
+	certificatesFactory.Start(t.Context().Done())
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), pods.Informer().HasSynced, statefulSets.HasSynced, deployments.HasSynced, runnerPods.Informer().HasSynced,
+		services.Informer().HasSynced, accounts.Informer().HasSynced, policies.Informer().HasSynced, configMaps.Informer().HasSynced,
+		runnerServices.Informer().HasSynced, certificates.Informer().HasSynced))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an informer that is never started, so a test puts in it exactly the stale view it needs.
