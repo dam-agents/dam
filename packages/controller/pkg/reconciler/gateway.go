@@ -71,13 +71,7 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 		EnableServiceLinks:            &falseVal,
 		Containers:                    containers,
 		Volumes:                       volumes,
-		// UNIT_BOUNDARY_DESCRIPTION: every gateway pod of the install counts toward the spread, since each agent's StatefulSet holds one pod and a spread over its own pods would spread nothing. It only prefers a node with fewer gateways: a wake never waits for a node that keeps the spread even, and a node that cannot start pods takes fewer of them.
-		TopologySpreadConstraints: []corev1.TopologySpreadConstraint{{
-			MaxSkew:           1,
-			TopologyKey:       corev1.LabelHostname,
-			WhenUnsatisfiable: corev1.ScheduleAnyway,
-			LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{LabelRole: RoleGateway}},
-		}},
+		TopologySpreadConstraints:     gatewaySpread(),
 	}
 
 	return &appsv1.StatefulSet{
@@ -208,4 +202,14 @@ func sameServicePorts(have, want []corev1.ServicePort) bool {
 		}
 	}
 	return true
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every gateway pod of the install, an agent's own or an owner's, counts toward the spread, since each gateway holds one pod and a spread over its own pods would spread nothing. It only prefers a node with fewer gateways: a wake never waits for a node that keeps the spread even, and a node that cannot start pods takes fewer of them.
+func gatewaySpread() []corev1.TopologySpreadConstraint {
+	return []corev1.TopologySpreadConstraint{{
+		MaxSkew:           1,
+		TopologyKey:       corev1.LabelHostname,
+		WhenUnsatisfiable: corev1.ScheduleAnyway,
+		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{LabelRole: RoleGateway}},
+	}}
 }
