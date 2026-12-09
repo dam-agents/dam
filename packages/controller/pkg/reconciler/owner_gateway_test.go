@@ -2120,16 +2120,23 @@ func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T
 	render()
 	files := getSecret(t, r, ownerGatewayName("platform", testOwner))
 	r.ownerGatewayBudget = secretSize(files) + ownerGatewayHeadroom - 1
+	set := r.ownerGatewayOffersFor(testOwner)
+	owe := func() {
+		set.mu.Lock()
+		set.agents["aa-agent"] = &ownerGatewayRepair{Arrived: 2, Repaired: 1, Keys: ownerGatewayKeyDigest([]string{"platform-conn-two.aws-credentials"})}
+		set.mu.Unlock()
+	}
+	owe()
 	now = now.Add(time.Minute)
 	requeued = nil
 	render()
 	require.False(t, r.ownerGatewayOn(testOwner))
-	assert.NotContains(t, requeued, "aa-agent after 5s", "the refusal changes the owner's credentials, and the sync's follow-up goes to an agent the gateway still renders")
+	for _, q := range requeued {
+		assert.NotContains(t, q, "aa-agent", "the refusing pass probed aa-agent for the wide render it then discarded, and requeues it for nothing")
+	}
+	assert.Contains(t, requeued, "my-agent after 5s", "the refusal changes the owner's credentials, and the sync's follow-up goes to an agent the gateway still renders")
 
-	set := r.ownerGatewayOffersFor(testOwner)
-	set.mu.Lock()
-	set.agents["aa-agent"] = &ownerGatewayRepair{Arrived: 2, Repaired: 1, Keys: ownerGatewayKeyDigest([]string{"platform-conn-two.aws-credentials"})}
-	set.mu.Unlock()
+	owe()
 	requeued = nil
 	for range 5 {
 		now = now.Add(3 * time.Second)
@@ -2138,6 +2145,19 @@ func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T
 	for _, q := range requeued {
 		assert.NotContains(t, q, "aa-agent", "the refused owner does not render aa-agent, so nothing on it is awaited")
 	}
+
+	// TEST_SCENARIO: an agent the refused owner still serves keeps its recheck: with a second pod no receipt is taken, so its debt is asked again.
+	surging := ownerGatewayPod("10.42.0.10")
+	surging.Name = "owner-gw-2"
+	_, err := r.client.CoreV1().Pods(ns).Create(ctx, surging, metav1.CreateOptions{})
+	require.NoError(t, err)
+	set.mu.Lock()
+	set.agents["my-agent"].Arrived = set.agents["my-agent"].Repaired + 1
+	set.mu.Unlock()
+	requeued = nil
+	now = now.Add(3 * time.Second)
+	render()
+	assert.Contains(t, requeued, fmt.Sprintf("my-agent after %s", ownerListenerRecheck))
 }
 
 // TEST_SCENARIO: reconciling an unchanged gateway Service reads it once and writes nothing; when a concurrent write races between read and update, the conflict retry re-reads and recomputes from the newer live Service rather than applying a decision made against the older version.
