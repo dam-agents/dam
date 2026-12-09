@@ -182,17 +182,23 @@ func (r *AgentReconciler) MachineWanted(name string) bool {
 	return ok && running.(bool)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the owner-level checks — the hand-off, the held roll, the pressure watch — run inside a reconcile of any of the owner's agents, so one running agent back on the queue runs them all. A check that has something to see to asks for that agent rather than waiting for the drift pass, which a settled running agent now sits out.
+// UNIT_BOUNDARY_DESCRIPTION: the owner-level checks — the hand-off, the held roll, the pressure watch — run inside a reconcile of any of the owner's agents, so one agent back on the queue runs them all. A check that has something to see to asks for that agent rather than waiting for the drift pass, which a settled agent sits out. A running agent is preferred; an owner whose agents all went to sleep meanwhile still has its check run, through any of them.
 func (r *AgentReconciler) recheckOwner(owner string, after time.Duration) {
 	if r.requeue == nil {
 		return
 	}
-	for _, name := range r.OwnerAgentNames(owner) {
+	names := r.OwnerAgentNames(owner)
+	if len(names) == 0 {
+		return
+	}
+	pick := names[0]
+	for _, name := range names {
 		if r.MachineWanted(name) {
-			r.requeue(name, after)
-			return
+			pick = name
+			break
 		}
 	}
+	r.requeue(pick, after)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run is the decision its own last reconcile made, which this controller keeps in memory. Only an agent not reconciled since the controller started is read from the cluster, by its gateway, which is scaled up exactly when its machine should run.

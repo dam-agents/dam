@@ -380,16 +380,6 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		orphanSweep()
 		every(ctx, reconciler.OwnerSweepInterval, orphanSweep)
 	}()
-	rolloutSweep := func() {
-		sctx, finish := telemetry.StartPass(ctx, "runner rollout sweep")
-		agentReconciler.ReconcileRunnerRollout(sctx)
-		finish(nil)
-	}
-	go func() {
-		rolloutSweep()
-		every(ctx, 10*time.Minute, rolloutSweep)
-	}()
-
 	var agentLister cache.GenericNamespaceLister
 	if postgres != nil {
 		agentLister = postgres.Lister().ByNamespace(cfg.Namespace)
@@ -407,6 +397,16 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 		agentQueue.AddAfter(name, after)
 	})
+	// UNIT_BOUNDARY_DESCRIPTION: the rollout sweep starts only once the reconciler can requeue, since a roll or hand-off it finds waiting asks one of the owner's agents to look again.
+	rolloutSweep := func() {
+		sctx, finish := telemetry.StartPass(ctx, "runner rollout sweep")
+		agentReconciler.ReconcileRunnerRollout(sctx)
+		finish(nil)
+	}
+	go func() {
+		rolloutSweep()
+		every(ctx, 10*time.Minute, rolloutSweep)
+	}()
 
 	if postgres != nil {
 		go postgres.Run(ctx, func(event store.Notify) {
@@ -515,11 +515,13 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		return
 	}
 	runnerFactory.Start(ctx.Done())
-	// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's Deployment status is where a crash-looping gateway pod shows, and a readiness change reaches its owner's agents only through this watch. The initial list is skipped: every Agent is reconciling at startup anyway.
+	// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's Deployment status is where a crash-looping gateway pod shows, and a readiness change reaches its owner's agents only through this watch. Only the agents whose machine should run are handed over, in the background lane: a sleeping agent has no traffic on the gateway, and a flapping gateway must not queue its owner's sleepers ahead of a wake. The initial list is skipped: every Agent is reconciling at startup anyway.
 	requeueGatewayOwner := func(obj interface{}) {
 		if m, err := meta.Accessor(obj); err == nil {
 			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
-				agentQueue.add(false, name)
+				if agentReconciler.MachineWanted(name) {
+					agentQueue.add(true, name)
+				}
 			}
 		}
 	}

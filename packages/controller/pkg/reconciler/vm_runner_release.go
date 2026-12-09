@@ -36,6 +36,9 @@ const (
 	// UNIT_BOUNDARY_DESCRIPTION: how often the sweep asks a runner with nothing running whether it took its release yet. The loader reads the release it is named every second.
 	runnerHandoffFollowPoll = time.Second
 
+	// UNIT_BOUNDARY_DESCRIPTION: how often an owner whose release or changed pod waits for a free place in the roll asks again. During a fleet-wide roll most owners wait, so this keeps the five minutes the drift pass gave them rather than a minute each.
+	runnerPlaceRecheck = 5 * time.Minute
+
 	// UNIT_BOUNDARY_DESCRIPTION: a release the node's stager has not staged yet is no fault of the release, and a chart upgrade stages it on every node at once, each after its own image pull. While the runner reports it not staged, the hand-off's start moves up to now, at most this often, so the settle timeout counts from about when the release reached the node rather than from when it was named. A stager that never stages it keeps the hand-off waiting, and its place, without a stall.
 	runnerHandoffUnstagedRestart = time.Minute
 
@@ -75,6 +78,10 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	_, free, err := r.runnerRollPlace(ctx, owner, dep.Name, handoffWaitsForPlace, true)
 	r.runnerRollMu.Unlock()
 	if err != nil || !free {
+		// UNIT_BOUNDARY_DESCRIPTION: a place freed by another runner requeues only that runner's owner, so a release waiting for one asks again on the drift pass's old cadence.
+		if err == nil {
+			r.recheckOwner(owner, runnerPlaceRecheck)
+		}
 		return err
 	}
 	ready, _ := r.readyMachines(ctx, owner)

@@ -1312,8 +1312,10 @@ func TestRecheckOwnerAsksOneOfTheOwnersRunningAgents(t *testing.T) {
 	r.WithRequeue(t.Context(), func(name string, after time.Duration) { requeues = append(requeues, requeue{name, after}) })
 
 	r.recheckOwner(testOwner, vmHealthPoll)
-	assert.Empty(t, requeues, "no agent of the owner is reconciled as running yet")
+	require.Len(t, requeues, 1, "an owner with no running agent still has its check run, through any of its agents")
+	assert.Equal(t, vmHealthPoll, requeues[0].after)
 
+	requeues = nil
 	r.vmRunning.Store("my-agent", false)
 	r.vmRunning.Store("another-agent", true)
 	r.recheckOwner(testOwner, vmHealthPoll)

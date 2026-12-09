@@ -153,6 +153,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if err != nil || !free {
 		if !free {
 			r.forgetRunnerCacheOutage(ctx, existing)
+			r.recheckOwner(owner, runnerPlaceRecheck)
 		}
 		return false, err
 	}

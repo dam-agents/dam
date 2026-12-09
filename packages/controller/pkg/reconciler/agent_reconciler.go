@@ -862,6 +862,9 @@ func (r *AgentReconciler) publishGatewayTurnedReady(ctx context.Context, agent *
 	})
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: how often a served agent's owner-gateway listener is probed while it answers: the drift pass's old cadence for a running agent.
+const ownerListenerHealthRecheck = 5 * time.Minute
+
 func (r *AgentReconciler) gatewayReadiness(ctx context.Context, agent *apiv1.Agent) (bool, string, string) {
 	if r.ownerGatewayOn(agent.Labels[envoyOwnerLabel]) {
 		if svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(agent.Name), metav1.GetOptions{}); err == nil && svc.Annotations[annOwnerGatewayServed] == "true" {
@@ -877,6 +880,10 @@ func (r *AgentReconciler) gatewayReadiness(ctx context.Context, agent *apiv1.Age
 			// UNIT_BOUNDARY_DESCRIPTION: a listener that answers the current revision still leaves the provider unbuilt if its credential file arrived late, and the repair for it cannot be made while a rollout has two pods; reporting ready here would hide the one case where traffic is unsigned on a gateway that looks healthy.
 			if r.ownerGatewayOwesThisRepair(agent.Labels[envoyOwnerLabel], agent.Name) {
 				return false, apiv1.ReasonOwnerGatewayListenerStale, "the owner gateway has not loaded this agent's credentials yet"
+			}
+			// UNIT_BOUNDARY_DESCRIPTION: one listener can stop answering while the gateway pod, and so its Deployment, stays ready, and only this probe sees it, so a served agent probes again on its own timer rather than on the drift pass, which a settled running agent sits out.
+			if r.requeue != nil {
+				r.requeue(agent.Name, ownerListenerHealthRecheck)
 			}
 			return true, "", ""
 		}
