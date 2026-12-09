@@ -185,6 +185,7 @@ export const runtimeManifestSchema = z.object({
 
   terminalSessionPins: z.string().min(1).optional(),
   terminalSessionsUnlinked: z.boolean().optional(),
+  terminalSessionLogs: z.string().min(1).optional(),
 
   sessionLoadTimeoutSeconds: z.number().int().positive().max(600).optional(),
 

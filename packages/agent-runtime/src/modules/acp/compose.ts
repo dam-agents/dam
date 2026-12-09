@@ -157,6 +157,7 @@ export interface HarnessRuntime extends SessionHarness {
   };
   terminalSessionPins?: string;
   terminalSessionsUnlinked?: boolean;
+  terminalSessionLogs?: string;
   sessionModel: boolean;
   initialize?: Record<string, unknown>;
   harnessState?: HarnessStateDialect;
@@ -335,6 +336,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
   settleTerminalSessions({
     store: sessionMetadata,
     pinsDirOf: (harness) => opts.harnesses[harness]?.terminalSessionPins,
+    logsDirOf: (harness) => opts.harnesses[harness]?.terminalSessionLogs,
     unlinked: (harness) =>
       opts.harnesses[harness]?.terminalSessionsUnlinked === true,
     log: opts.log,

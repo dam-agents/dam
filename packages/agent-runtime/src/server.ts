@@ -525,6 +525,12 @@ const {
           ...(manifest.terminalSessionsUnlinked && {
             terminalSessionsUnlinked: true,
           }),
+          ...(manifest.terminalSessionLogs && {
+            terminalSessionLogs: expandHome(
+              manifest.terminalSessionLogs,
+              homeDir,
+            ),
+          }),
           sessionModel: sessionModelOf(manifest),
           ...(manifest.modelRouter?.sessionModel && {
             sessionModelFrame: {
