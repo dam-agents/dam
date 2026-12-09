@@ -76,7 +76,7 @@ func TestEachOwnerGetsTheirOwnRunner(t *testing.T) {
 	secretB := getSecret(t, r, b)
 	assert.NotEqual(t, secretA.Data["token"], secretB.Data["token"], "a runner's token is its own")
 	for _, owner := range []string{"owner-a", "owner-b"} {
-		cert, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(owner), metav1.GetOptions{})
+		cert, err := r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(owner), metav1.GetOptions{})
 		require.NoError(t, err, "each runner asks cert-manager for a certificate of its own")
 		hosts, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames")
 		assert.Equal(t, []string{r.runnerHost(owner)}, hosts)
@@ -85,7 +85,7 @@ func TestEachOwnerGetsTheirOwnRunner(t *testing.T) {
 	r.deleteRunner(ctx, "owner-a", false)
 	_, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, a, metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "an owner with no vm agents keeps no runner")
-	_, err = r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName("owner-a"), metav1.GetOptions{})
+	_, err = r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName("owner-a"), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "nor a certificate for one")
 	_, err = r.client.AppsV1().Deployments("test-agents").Get(ctx, b, metav1.GetOptions{})
 	require.NoError(t, err, "and the other owner's runner is untouched")
@@ -133,7 +133,7 @@ func TestRunnerObjectsAreOwnedByTheRunnerServiceAccount(t *testing.T) {
 	owners := map[string][]metav1.OwnerReference{}
 	owners["secret"] = getSecret(t, r, name).OwnerReferences
 	owners["tls secret"] = getSecret(t, r, r.runnerTLSName(testOwner)).OwnerReferences
-	cert, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
+	cert, err := r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err)
 	owners["certificate"] = cert.GetOwnerReferences()
 	pvc, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Get(ctx, name, metav1.GetOptions{})

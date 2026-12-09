@@ -53,6 +53,6 @@ func TestVMBackendWaitsForTheRunnerCertificate(t *testing.T) {
 	err := r.Reconcile(context.Background(), agent)
 	require.ErrorIs(t, err, errRunnerTLSPending)
 	assert.Empty(t, node.specs)
-	_, err = r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(context.Background(), r.runnerTLSName(testOwner), metav1.GetOptions{})
+	_, err = r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(context.Background(), r.runnerTLSName(testOwner), metav1.GetOptions{})
 	require.NoError(t, err, "the certificate is asked for on the same pass")
 }

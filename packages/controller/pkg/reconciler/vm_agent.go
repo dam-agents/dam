@@ -381,6 +381,7 @@ func (r *AgentReconciler) applyVMAgentService(ctx context.Context, name, owner s
 		}
 	}
 
+	cached := r.agentServiceCache.view(r.config.Namespace)
 	_, err := applyResource(ctx, r.client.CoreV1().Services(r.config.Namespace), name, desired, func(existing *corev1.Service) (*corev1.Service, bool, error) {
 		if maps.Equal(existing.Spec.Selector, desired.Spec.Selector) && len(desired.Spec.Ports) == len(existing.Spec.Ports) && equality.Semantic.DeepDerivative(desired.Spec.Ports, existing.Spec.Ports) {
 			return nil, false, nil
@@ -388,7 +389,7 @@ func (r *AgentReconciler) applyVMAgentService(ctx context.Context, name, owner s
 		existing.Spec.Selector = desired.Spec.Selector
 		existing.Spec.Ports = desired.Spec.Ports
 		return existing, true, nil
-	})
+	}, cached)
 	return err
 }
 
@@ -418,7 +419,7 @@ func (r *AgentReconciler) applyHostRunnerEndpoints(ctx context.Context, svc *cor
 		}
 		existing.Endpoints, existing.Ports = desired.Endpoints, desired.Ports
 		return existing, true, nil
-	})
+	}, nil)
 	return err
 }
 
