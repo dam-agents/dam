@@ -46,7 +46,9 @@ type Client = ReturnType<typeof agentTrpc>;
  * After a new tab, an address or toolbar action acts on the new tab, never on
  * the one shown before (tab-target). An address the chat asks to show goes to
  * the tab that already shows it, else a blank tab in front, else a new tab
- * (planShow), decided from the tabs the runtime reports. An address asked for before the watch is live is sent once it is, as
+ * (planShow), decided from the tabs the runtime reports once its browser is
+ * ready: while it starts, the runtime drops tab actions, and would then bring
+ * back the tab Chromium had in front. An address asked for before the watch is live is sent once it is, as
  * the agent may still be waking. `connects` counts each time the watch
  * goes live, which the stream page uses to check its token. An agent that does
  * not offer the panel is told apart from one that cannot be reached, and is
@@ -160,7 +162,7 @@ export function useBrowserControl(agentId: string) {
 
   const show = useCallback((url: string, reload: boolean) => {
     const current = reported.current;
-    if (!live.current || !current) {
+    if (!live.current || current?.state !== "ready") {
       pendingShow.current = { url, reload };
       return;
     }
@@ -189,8 +191,10 @@ export function useBrowserControl(agentId: string) {
           tabTarget.reported(parsed.data.activeTab);
           setSnapshot(parsed.data);
           const asked = pendingShow.current;
-          pendingShow.current = null;
-          if (asked) applyShow.current(parsed.data, asked.url, asked.reload);
+          if (asked && parsed.data.state === "ready") {
+            pendingShow.current = null;
+            applyShow.current(parsed.data, asked.url, asked.reload);
+          }
         },
         onError: (e) => {
           live.current = false;
