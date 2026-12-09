@@ -149,6 +149,7 @@ import {
   type PromptQueueStore,
 } from "../prompt-queue-store.js";
 import {
+  promptStateIn,
   waitingFromLog,
   type WaitingPrompt,
 } from "../../domain/queue-records.js";
@@ -1613,8 +1614,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   /**
    * UNIT_BOUNDARY_DESCRIPTION: after a restart the agent's queue is empty and
    * the log holds what waited. The first time a Session is filled after it,
-   * its whole Replay Log is read for queue records, since a prompt may have
-   * waited behind more output than the fill brings into memory; the prompts
+   * its whole Replay Log is scanned for queue records, keeping no other line,
+   * since a prompt may have waited behind more output than the fill brings
+   * into memory; the prompts
    * the log leaves waiting, and that are not queued or running already, are
    * queued again with no sender, in the order they were queued, and run as
    * their turns come. Their records are already in the log, so none is
@@ -1629,7 +1631,15 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return;
     }
     const whole = deps.replayLogs?.hasFile(sessionId)
-      ? deps.replayLogs.readAll(sessionId).catch(() => null)
+      ? deps.replayLogs
+          .readAfter(sessionId, 0, {
+            maxLines: Number.MAX_SAFE_INTEGER,
+            maxBytes: Number.MAX_SAFE_INTEGER,
+            keep: (line) =>
+              line.includes("platform/queueRecord") ||
+              line.includes("user_message_chunk"),
+          })
+          .catch(() => null)
       : Promise.resolve(null);
     void whole.then((read) => {
       const lines = read
@@ -2964,23 +2974,17 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   /**
    * UNIT_BOUNDARY_DESCRIPTION: a chat resends a prompt it has no confirmation
    * for, after a reload, with the same prompt id. A prompt id this runtime
-   * already holds, waiting, running, held for its Session's load, or written
-   * to the Session's log, is answered as a duplicate and never runs twice.
+   * already holds, waiting, running, held for its Session's load, or waiting
+   * or started in the Session's log, is answered as a duplicate and never
+   * runs twice; one the log says was removed, refused or undelivered is new.
    */
   function promptAlreadyHere(sessionId: string, promptId: string): boolean {
     if (heldPromptIds.has(`${sessionId}:${promptId}`)) return true;
     if (promptScheduler.activeTurnId(sessionId) === promptId) return true;
     if (queueStore.entries(sessionId).some((e) => e.promptId === promptId))
       return true;
-    const quoted = `"${promptId}"`;
-    return transcript
-      .lines(sessionId)
-      .frames.some(
-        (line) =>
-          line.includes(quoted) &&
-          (line.includes("platform/queueRecord") ||
-            line.includes("user_message_chunk")),
-      );
+    const state = promptStateIn(transcript.lines(sessionId).frames, promptId);
+    return state === "waiting" || state === "started";
   }
 
   function holdPromptUntilReady(
@@ -2993,25 +2997,26 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const promptId = platformString(parseFrame(data), "promptId");
     const held = promptId === null ? null : `${sessionId}:${promptId}`;
     if (held !== null) heldPromptIds.add(held);
-    controller.whenReady(sessionId, () => {
-      if (held !== null) heldPromptIds.delete(held);
-      handleClientMessage(channel, data);
-    });
+    controller.whenReady(
+      sessionId,
+      () => {
+        if (held !== null) heldPromptIds.delete(held);
+        handleClientMessage(channel, data);
+      },
+      (message) => {
+        if (held !== null) heldPromptIds.delete(held);
+        sendToChannel(
+          channel,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message },
+          }),
+        );
+      },
+    );
     if (controller.stateOf(sessionId) !== "unknown") return;
-    bootstrap.fill(sessionId, (loaded) => {
-      if (loaded) return;
-      sendToChannel(
-        channel,
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32000,
-            message: "the session could not be loaded; try again shortly",
-          },
-        }),
-      );
-    });
+    bootstrap.fill(sessionId, () => {});
   }
 
   function handleClientMessage(channel: ClientChannel, data: string): void {

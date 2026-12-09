@@ -288,7 +288,6 @@ function AgentSessionList({
         })}
       onRename={() => sessionActions.rename(s)}
       onDelete={() => void sessionActions.delete(s)}
-      {...(s.mode !== SessionMode.Terminal && {})}
       {...(sessionActions.exportTimeline && {
         onExportTimeline: () => sessionActions.exportTimeline?.(s),
       })}

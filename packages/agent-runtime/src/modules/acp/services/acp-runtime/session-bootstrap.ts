@@ -346,7 +346,9 @@ export function createSessionBootstrap(
    * follows, so the client gets exactly what follows its last line. A read
    * that fails, that finds another epoch, or that would pass 16 MB answers
    * with the newest tail instead and says `gap`, since that tail does not
-   * continue the client's copy.
+   * continue the client's copy; so does one whose memory lost its oldest
+   * lines while the file was read. A Session that left memory meanwhile is
+   * loaded again and then caught up the same way.
    */
   function catchUpFromFile(
     channel: ClientChannel,
@@ -367,17 +369,29 @@ export function createSessionBootstrap(
       .catch(() => null)
       .then((read) => {
         if (!channel.isOpen()) return;
+        if (!deps.transcript.metadataOf(sessionId).cached) {
+          park(sessionId, {
+            kind: "load",
+            channel,
+            originalId,
+            tail: true,
+            loadToken,
+            since,
+          });
+          return;
+        }
         const bytes = (read?.lines ?? []).reduce(
           (sum, { line }) => sum + Buffer.byteLength(line) + 1,
           0,
         );
+        const start = deps.transcript.firstPosition(sessionId);
         if (
           read === null ||
           read.epoch !== since.epoch ||
           bytes >= SINCE_READ_BYTES ||
-          !deps.transcript.metadataOf(sessionId).cached
+          start === null ||
+          start > until
         ) {
-          if (!deps.transcript.metadataOf(sessionId).cached) return;
           const clip = deps.transcript.catchUp(channel, sessionId, {
             tail: true,
             replayFor: loadToken,

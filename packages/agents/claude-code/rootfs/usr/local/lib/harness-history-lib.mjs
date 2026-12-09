@@ -264,7 +264,11 @@ async function messagesOfEntries(sdk, sessionId, entries) {
  */
 export async function loadHistory(input) {
   if (typeof input === "object" && input !== null)
-    return historyAfter(String(input.sessionId), String(input.after));
+    return historyAfter(
+      String(input.sessionId),
+      String(input.after),
+      input.cutOff === true,
+    );
   const sessionId = input;
   const { agent, sdk } = await modulesPromise;
 
@@ -322,12 +326,13 @@ async function entriesSince(path, fromMs) {
   }
 }
 
-async function historyAfter(sessionId, after) {
+async function historyAfter(sessionId, after, cutOff = false) {
   const afterMs = Date.parse(after);
   if (!SESSION_ID.test(sessionId) || !Number.isFinite(afterMs)) return [];
   const path = await transcriptPath(sessionId);
   if (!path) return [];
-  if ((await stat(path)).mtimeMs <= afterMs + NEWER_BY_MS) return [];
+  const slack = cutOff ? 0 : NEWER_BY_MS;
+  if ((await stat(path)).mtimeMs <= afterMs + slack) return [];
   const { agent, sdk } = await modulesPromise;
   const entries = await entriesSince(path, afterMs - CONTEXT_MS);
   const messages = await messagesOfEntries(sdk, sessionId, entries);

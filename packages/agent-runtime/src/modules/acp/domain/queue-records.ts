@@ -87,3 +87,33 @@ export function waitingFromLog(lines: readonly string[]): WaitingPrompt[] {
   }
   return [...waiting.values()];
 }
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what a Session's log says of one prompt id: still
+ * waiting (queued or edited), started (its user message entered the
+ * conversation), or gone (removed, refused or undelivered). A prompt sent
+ * again under an id that is waiting or started is a duplicate; one sent again
+ * after it was gone is new.
+ */
+export function promptStateIn(
+  lines: readonly string[],
+  promptId: string,
+): "waiting" | "started" | "gone" | null {
+  const quoted = `"${promptId}"`;
+  let state: "waiting" | "started" | "gone" | null = null;
+  for (const line of lines) {
+    if (!line.includes(quoted)) continue;
+    if (line.includes('"user_message_chunk"')) {
+      if (parsed(line)?.params?.update?.messageId === promptId)
+        state = "started";
+      continue;
+    }
+    const frame = parsed(line);
+    if (frame?.method !== "platform/queueRecord") continue;
+    if (frame.params?.promptId !== promptId || state === "started") continue;
+    const recorded = frame.params.state;
+    state =
+      recorded === "removed" || recorded === "undelivered" ? "gone" : "waiting";
+  }
+  return state;
+}

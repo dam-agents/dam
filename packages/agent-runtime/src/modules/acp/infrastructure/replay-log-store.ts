@@ -95,7 +95,10 @@ export interface ReplayLogs {
   readAfter(
     sessionId: string,
     position: number,
-    limits: ReplayReadLimits & { until?: number },
+    limits: ReplayReadLimits & {
+      until?: number;
+      keep?: (line: string) => boolean;
+    },
   ): Promise<ReplayRead | null>;
 }
 
@@ -333,7 +336,10 @@ export function createReplayLogStore(opts: {
   async function readForwards(
     sessionId: string,
     after: number,
-    limits: ReplayReadLimits & { until?: number },
+    limits: ReplayReadLimits & {
+      until?: number;
+      keep?: (line: string) => boolean;
+    },
   ): Promise<ReplayRead | null> {
     const path = pathOf(sessionId);
     if (!path) return null;
@@ -372,11 +378,11 @@ export function createReplayLogStore(opts: {
           if (buf[i] !== 0x0a) continue;
           if (skipping) skipping = false;
           else {
-            lines.push({
-              position: carryAt + start,
-              line: buf.subarray(start, i).toString("utf8"),
-            });
-            lineBytes += i + 1 - start;
+            const line = buf.subarray(start, i).toString("utf8");
+            if (limits.keep === undefined || limits.keep(line)) {
+              lines.push({ position: carryAt + start, line });
+              lineBytes += i + 1 - start;
+            }
           }
           start = i + 1;
         }

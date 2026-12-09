@@ -96,6 +96,7 @@ export interface SessionTranscript {
     opts?: { replayFor?: string },
   ): void;
   lastAddress(sessionId: string): LineAddress | null;
+  firstPosition(sessionId: string): number | null;
   wantOwnEchoes(channel: ClientChannel): void;
   continuesBefore(sessionId: string, before: string): void;
   historyStart(sessionId: string): string | null;
@@ -772,6 +773,13 @@ export function createSessionTranscript(
           }),
         );
       }
+    },
+
+    firstPosition(sessionId) {
+      const first = sessionLogs
+        .get(sessionId)
+        ?.entries.find((entry) => entry.filePos !== undefined);
+      return first?.filePos ?? null;
     },
 
     lastAddress(sessionId) {

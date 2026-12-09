@@ -72,6 +72,27 @@ describe("a Session the runtime does not hold", () => {
     expect(promptTextsOf(world.harness())).toEqual([]);
   });
 
+  // TEST_SCENARIO: two prompts arrive for a Session not in memory, the second while the first's load runs; the load fails, and each prompt is answered with the reason, none left waiting for good.
+  it("refuses every prompt that waited for a load that failed", () => {
+    const world = createWorld();
+    const client = world.connect();
+    client.send(frames.initialize(1));
+    world.harness().replyTo("initialize", {
+      agentCapabilities: { loadSession: true },
+    });
+
+    client.send(frames.prompt(2, SID, "first"));
+    client.send(frames.prompt(3, SID, "second"));
+    world.harness().refuseTo("session/load", {
+      code: -32002,
+      message: "no such session",
+    });
+
+    expect(client.reply(2)).toMatchObject({ error: { code: -32000 } });
+    expect(client.reply(3)).toMatchObject({ error: { code: -32000 } });
+    expect(promptTextsOf(world.harness())).toEqual([]);
+  });
+
   // TEST_SCENARIO: the harness sends a frame for a Session no load brought in; it is dropped with a warning, and the Session has no log.
   it("drops a harness frame for a Session not in memory", () => {
     const logs: string[] = [];

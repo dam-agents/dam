@@ -130,8 +130,8 @@ try {
   utimesSync(transcript, end, end);
 
   const { loadHistory } = await import(lib);
-  const texts = async (after) =>
-    (await loadHistory({ sessionId, after }))
+  const texts = async (after, cutOff = false) =>
+    (await loadHistory({ sessionId, after, ...(cutOff && { cutOff: true }) }))
       .map((line) => JSON.parse(line).params.update)
       .filter(
         (u) =>
@@ -156,6 +156,14 @@ try {
     await texts(new Date(at - 30_000).toISOString()),
     [],
     "a log in sync gets nothing",
+  );
+
+  // TEST_SCENARIO: the Replay Log ended mid-turn, written seconds before the transcript's last change, as a crash leaves the two; asked for a cut-off log, the reader looks with no slack and returns what followed the log's last write.
+  const cutAt = new Date(at - 30_000).toISOString();
+  const cutOffAnswer = await texts(cutAt, true);
+  assert.ok(
+    cutOffAnswer.length > 0 && cutOffAnswer.at(-1) === "answer 9",
+    "a cut-off log gets what followed its last write, however close the times",
   );
 
   // TEST_SCENARIO: a tool call started before the log's last write and finished after it; the answer carries its completion, so the chat does not show the tool as still running.

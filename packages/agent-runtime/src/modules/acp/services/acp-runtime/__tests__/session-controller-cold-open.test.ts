@@ -143,6 +143,35 @@ describe("the cold-open check", () => {
     expect(logs.join("\n")).toContain("rebuilding it once from the harness");
   });
 
+  // TEST_SCENARIO: the crash cut a turn and the image's reader fails to answer; the file is not served as if it were whole, and the Session is rebuilt once from the harness.
+  it("rebuilds a cut-off turn when the reader fails", async () => {
+    await crashMidTurn();
+    const { after } = reopen({
+      fetch: () => Promise.resolve(null),
+      missingAfter: () => Promise.resolve(null),
+    });
+
+    await vi.waitFor(() =>
+      expect(after.harness().received("session/load")).toHaveLength(1),
+    );
+    expect(logs.join("\n")).toContain("the harness history could not be read");
+  });
+
+  // TEST_SCENARIO: the crash cut a turn; the reader is asked with no time slack, since a crash stops the file and the harness history within seconds of each other.
+  it("asks the reader without slack for a cut-off log", async () => {
+    await crashMidTurn();
+    const asked: unknown[] = [];
+    reopen({
+      fetch: () => Promise.resolve(null),
+      missingAfter: (_sessionId, _after, opts) => {
+        asked.push(opts);
+        return Promise.resolve([]);
+      },
+    });
+
+    await vi.waitFor(() => expect(asked).toEqual([{ cutOff: true }]));
+  });
+
   // TEST_SCENARIO: the Session was idle when the runtime stopped, its last turn ended; the file is served as it is, with no harness load and no rebuild.
   it("serves a log that ended between turns as it is", async () => {
     const before = createWorld({ replayLogs: files });

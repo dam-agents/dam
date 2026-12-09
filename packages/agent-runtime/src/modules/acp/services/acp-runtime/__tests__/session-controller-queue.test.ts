@@ -222,4 +222,25 @@ describe("the Session Controller's prompt queue", () => {
     });
     expect(promptTextsOf(world.harness())).toEqual(["first", "second"]);
   });
+
+  // TEST_SCENARIO: a prompt was removed from the queue, and the chat later sends it again under the same id, as a reload does with a send it had no answer for; the log says it is gone, so the resend is a new prompt and runs.
+  it("runs a prompt sent again after it was removed", () => {
+    const world = createWorld();
+    const client = openSession(world);
+    client.send(prompt(3, "first", "p-1"));
+    client.send(prompt(4, "second", "p-2"));
+    client.send({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "platform/removeQueued",
+      params: { sessionId: SID, promptId: "p-2" },
+    });
+    client.send(prompt(6, "second", "p-2"));
+
+    expect(client.reply(6)).toBeUndefined();
+    world.harness().replyToSession("session/prompt", SID, {
+      stopReason: "end_turn",
+    });
+    expect(promptTextsOf(world.harness())).toEqual(["first", "second"]);
+  });
 });
