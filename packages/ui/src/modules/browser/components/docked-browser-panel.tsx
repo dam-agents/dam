@@ -88,11 +88,11 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
   }, [editing]);
   const showsHost = !editing && shownUrl !== "";
 
-  const { navigate } = stream;
+  const { show } = stream;
   useEffect(() => {
     const request = takeOpenRequest();
-    if (request) navigate(request.url);
-  }, [openRequestId, takeOpenRequest, navigate]);
+    if (request) show(request.url, request.reload);
+  }, [openRequestId, takeOpenRequest, show]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

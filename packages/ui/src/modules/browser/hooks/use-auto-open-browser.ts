@@ -46,7 +46,7 @@ export function useOpenBrowser() {
   return useCallback(
     async (agentId: string, url?: string) => {
       if (!(await confirmDiscard())) return;
-      setOpenBrowser(agentId, url);
+      setOpenBrowser(agentId, url, { reload: true });
     },
     [confirmDiscard, setOpenBrowser],
   );
