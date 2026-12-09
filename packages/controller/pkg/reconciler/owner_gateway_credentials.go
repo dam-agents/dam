@@ -19,6 +19,11 @@ func ownerGatewayName(release, owner string) string {
 	return fmt.Sprintf("%s-gateway-%s", release, runnerSuffix(owner))
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the Secret the owner gateway's pods mount. Only a controller that renders gateways dialling the shared ext-authz Service writes this name; the owner gateway's own name was the files Secret of controllers before it and survives only as a mirror until no pod mounts it.
+func ownerGatewayFilesName(release, owner string) string {
+	return ownerGatewayName(release, owner) + "-files"
+}
+
 func ownerGatewayLabels(release, owner string) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/component": ownerGatewayComponent,

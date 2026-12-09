@@ -134,6 +134,8 @@ type AgentReconciler struct {
 	// UNIT_BOUNDARY_DESCRIPTION: what is confirmed deleted, so the deletes are not sent again on every reconcile: an agent's own gateway once it moved (by agent) and a refused owner's owner gateway (by owner), each as when its deletes started finding nothing. Each holds at most one entry per agent or owner, cleared when what it names can be written again and when an agent of that owner is deleted.
 	ownGatewayGone   sync.Map
 	ownerGatewayGone sync.Map
+	// UNIT_BOUNDARY_DESCRIPTION: owners whose legacy files Secret is known absent, so a steady reconcile does not read for it again; memory only, so a restart reads once more.
+	ownerLegacyFilesGone sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, meta metadata.Interface, cfg *config.Config) *AgentReconciler {
