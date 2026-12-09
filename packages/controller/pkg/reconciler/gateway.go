@@ -138,8 +138,12 @@ func BuildGatewayService(agentName string, cfg *config.Config, ownerRef metav1.O
 
 // UNIT_BOUNDARY_DESCRIPTION: Envoy reads the bootstrap from --config-path once, at start, so a changed one reaches the pod only through a restart. The template carries a digest of the bytes the ConfigMap holds, which are the rendered static configuration and none of the mounted Secret files Envoy watches.
 func stampBootstrapRev(ss *appsv1.StatefulSet, bootstrap *corev1.ConfigMap) {
+	ss.Spec.Template.Annotations[annGatewayBootstrapRev] = bootstrapRev(bootstrap)
+}
+
+func bootstrapRev(bootstrap *corev1.ConfigMap) string {
 	sum := sha256.Sum256([]byte(bootstrap.Data["envoy.yaml"]))
-	ss.Spec.Template.Annotations[annGatewayBootstrapRev] = hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:8])
 }
 
 func gatewayCredentialsRev(secrets []corev1.Secret) string {

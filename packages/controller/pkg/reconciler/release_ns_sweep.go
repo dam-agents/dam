@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: an AuthorizationPolicy this release rendered for an Agent's ext-authz Service
@@ -49,8 +50,8 @@ const extAuthzServiceManagedBy = "app.kubernetes.io/managed-by"
 // UNIT_BOUNDARY_DESCRIPTION: workloads that make gateways, the pods that exist, and an owner gateway's own cluster file each say what is
 // UNIT_BOUNDARY_DESCRIPTION: dialled, and any one of them naming the per-agent host holds its Agent's Service back. A pod counts whether it is
 // UNIT_BOUNDARY_DESCRIPTION: starting, serving or terminating, and a template counts while it lacks the shared label, so a pod made after it was
-// UNIT_BOUNDARY_DESCRIPTION: read is still caught. A labelled pod is asked about its bootstrap too, since one that started before the bytes its ConfigMap
-// UNIT_BOUNDARY_DESCRIPTION: holds now was written read the bytes before them.
+// UNIT_BOUNDARY_DESCRIPTION: read is still caught. A labelled pod is asked about its bootstrap too: its ConfigMap must dial the shared host, hash to the digest
+// UNIT_BOUNDARY_DESCRIPTION: the pod's template carries, and be older by a whole second than the pod.
 // UNIT_BOUNDARY_DESCRIPTION: the holds are per owner wherever a gateway serves an owner: an owner gateway renders every machine of its owner, so
 // UNIT_BOUNDARY_DESCRIPTION: an Agent whose owner cannot be read waits with every owner whose files are not proven. A read that fails retires
 // UNIT_BOUNDARY_DESCRIPTION: nothing this pass, and the next pass is ten minutes later.
@@ -87,10 +88,11 @@ func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: the pods are read last, after everything that makes them and after the files they mount: an old StatefulSet,
-	// UNIT_BOUNDARY_DESCRIPTION: Deployment or ReplicaSet that starts a pod during this pass is caught by its template above, a pod it started before
-	// UNIT_BOUNDARY_DESCRIPTION: this read is in the list below, and a bootstrap written after a pod started makes that pod older than its bytes, so
-	// UNIT_BOUNDARY_DESCRIPTION: neither order of those events slips past the gate.
+	// UNIT_BOUNDARY_DESCRIPTION: the pods are read after everything that makes them and after the files they mount: an old StatefulSet,
+	// UNIT_BOUNDARY_DESCRIPTION: Deployment or ReplicaSet that starts a pod during this pass is caught by its template above, and a pod it started before
+	// UNIT_BOUNDARY_DESCRIPTION: this read is in the list below. The ConfigMaps of the labelled pods in that list are read live right after it, because
+	// UNIT_BOUNDARY_DESCRIPTION: they are about pods already seen: a pod that reads them later reads the same bytes or newer ones, and a write between
+	// UNIT_BOUNDARY_DESCRIPTION: the two reads changes the write time the listed ConfigMap carried, which holds the Agent back.
 	if err := r.gatewayPodHolds(ctx, candidates, bootstrapWrites, proven, held); err != nil {
 		return err
 	}
@@ -211,8 +213,8 @@ func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates c
 
 // UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the gateway pods that exist, read after everything that makes them. A pod
 // UNIT_BOUNDARY_DESCRIPTION: without the shared label may still dial its Agent's own ext-authz Service, whether it is starting, serving or
-// UNIT_BOUNDARY_DESCRIPTION: terminating; a labelled one holds back its Agent too when it started before the bootstrap its ConfigMap holds now, as
-// UNIT_BOUNDARY_DESCRIPTION: readCurrentBootstrap tells. An owner gateway's pod holds back every Service of its owner, since an owner gateway
+// UNIT_BOUNDARY_DESCRIPTION: terminating; a labelled one holds back its Agent too unless its ConfigMap proves what it started on, as
+// UNIT_BOUNDARY_DESCRIPTION: bootstrapProvesPod tells. An owner gateway's pod holds back every Service of its owner, since an owner gateway
 // UNIT_BOUNDARY_DESCRIPTION: renders every machine of that owner, and a labelled one is no proof either: it reads its files again on the kubelet's
 // UNIT_BOUNDARY_DESCRIPTION: sync, so it holds its owner's Services back until those files are proven, and an owner whose files cannot be read at
 // UNIT_BOUNDARY_DESCRIPTION: all stays held while a pod of it lives.
@@ -221,6 +223,7 @@ func (r *AgentReconciler) gatewayPodHolds(ctx context.Context, candidates candid
 	if err != nil {
 		return fmt.Errorf("listing gateway pods: %w", err)
 	}
+	liveBootstraps := map[string]*corev1.ConfigMap{}
 	for i := range pods {
 		pod := &pods[i]
 		owner := pod.Labels[envoyOwnerLabel]
@@ -237,22 +240,48 @@ func (r *AgentReconciler) gatewayPodHolds(ctx context.Context, candidates candid
 		if !candidates.all[agent] {
 			continue
 		}
-		// UNIT_BOUNDARY_DESCRIPTION: Envoy reads its bootstrap once, at start, and never again, and a write that changes the bytes changes the digest
-		// UNIT_BOUNDARY_DESCRIPTION: the template carries, so the StatefulSet rolls the pod onto them. A labelled pod older than that write can only have
-		// UNIT_BOUNDARY_DESCRIPTION: read the bytes before it: the pod a rollback leaves behind, restarted under a template the older controller never got
-		// UNIT_BOUNDARY_DESCRIPTION: to update, which loads the legacy bytes while the template's digest names the current ones. A labelled pod with no
-		// UNIT_BOUNDARY_DESCRIPTION: ConfigMap of its own is in that state too, since nothing then says what it read.
+		// UNIT_BOUNDARY_DESCRIPTION: Envoy reads its bootstrap once, at start, and a pod's start time says nothing of what was written: a rollback
+		// UNIT_BOUNDARY_DESCRIPTION: writes the legacy bytes and a still-labelled StatefulSet starts a pod on them before a roll forward repairs them. So a
+		// UNIT_BOUNDARY_DESCRIPTION: labelled pod counts only when it started in a later second than the last write of its ConfigMap, and that ConfigMap
+		// UNIT_BOUNDARY_DESCRIPTION: now dials the shared host and hashes to the digest the pod's template carries. A pod with no ConfigMap, or one whose
+		// UNIT_BOUNDARY_DESCRIPTION: write time no manager recorded, is proven by nothing.
 		written, found := bootstrapWrites[agent]
-		if pod.Labels[labelExtAuthzShared] != "shared" || !found || pod.CreationTimestamp.Time.Before(written) {
+		if pod.Labels[labelExtAuthzShared] != "shared" || !found || pod.CreationTimestamp.Unix() <= written.Unix() {
+			held[agent] = pod.Name
+			continue
+		}
+		cm, seen := liveBootstraps[agent]
+		if !seen {
+			cm, err = r.client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, EnvoyBootstrapName(agent), metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				cm, err = nil, nil
+			}
+			if err != nil {
+				return fmt.Errorf("reading the envoy bootstrap of %s: %w", agent, err)
+			}
+			liveBootstraps[agent] = cm
+		}
+		if !r.bootstrapProvesPod(cm, written, pod.Annotations[annGatewayBootstrapRev]) {
 			held[agent] = pod.Name
 		}
 	}
 	return nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: when each Agent's envoy bootstrap was last written, from the managed fields of its ConfigMap and none of its bytes: a pod
-// UNIT_BOUNDARY_DESCRIPTION: on a template that names the current digest has read them, and one older than this write has not. A ConfigMap no manager
-// UNIT_BOUNDARY_DESCRIPTION: wrote since it was created carries its creation alone, which is also when it was written.
+// UNIT_BOUNDARY_DESCRIPTION: when a manager last wrote an object, from its managed fields, and whether any manager recorded a time at all: an object
+// UNIT_BOUNDARY_DESCRIPTION: with none says nothing of when its bytes changed, and its creation is not a stand-in.
+func lastManagedWrite(fields []metav1.ManagedFieldsEntry) (time.Time, bool) {
+	var written time.Time
+	for _, manager := range fields {
+		if manager.Time != nil && manager.Time.Time.After(written) {
+			written = manager.Time.Time
+		}
+	}
+	return written, !written.IsZero()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: when each Agent's envoy bootstrap was last written, from the managed fields of its ConfigMap and none of its bytes. An
+// UNIT_BOUNDARY_DESCRIPTION: Agent whose ConfigMap no manager timestamped is left out.
 func (r *AgentReconciler) envoyBootstrapWrites(ctx context.Context) (map[string]time.Time, error) {
 	listed, err := r.meta.Resource(configMapsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil {
@@ -265,15 +294,68 @@ func (r *AgentReconciler) envoyBootstrapWrites(ctx context.Context) (map[string]
 		if agent == "" || cm.Name != EnvoyBootstrapName(agent) {
 			continue
 		}
-		written := cm.CreationTimestamp.Time
-		for _, manager := range cm.ManagedFields {
-			if manager.Time != nil && manager.Time.Time.After(written) {
-				written = manager.Time.Time
-			}
+		if written, ok := lastManagedWrite(cm.ManagedFields); ok {
+			writes[agent] = written
 		}
-		writes[agent] = written
 	}
 	return writes, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a live bootstrap ConfigMap is evidence for a labelled pod: it was not written again since the listed write the pod
+// UNIT_BOUNDARY_DESCRIPTION: was judged against, its ext-authz clusters dial the shared host and no per-agent one, and its bytes hash to the digest the
+// UNIT_BOUNDARY_DESCRIPTION: pod's template carries, so the pod started on these bytes and not on others.
+func (r *AgentReconciler) bootstrapProvesPod(cm *corev1.ConfigMap, listedWrite time.Time, podRev string) bool {
+	if cm == nil || podRev == "" || podRev != bootstrapRev(cm) {
+		return false
+	}
+	if written, ok := lastManagedWrite(cm.ManagedFields); !ok || !written.Equal(listedWrite) {
+		return false
+	}
+	return bootstrapDialsOnly(cm.Data["envoy.yaml"], r.config.ExtAuthzHost())
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether every ext-authz cluster of a rendered bootstrap dials the given host. A bootstrap that does not parse, or has no
+// UNIT_BOUNDARY_DESCRIPTION: such cluster, proves nothing. The listener names the per-agent host as the gRPC authority on purpose, so only the cluster
+// UNIT_BOUNDARY_DESCRIPTION: addresses are asked.
+func bootstrapDialsOnly(envoyYAML, host string) bool {
+	var file struct {
+		StaticResources struct {
+			Clusters []struct {
+				Name           string `json:"name"`
+				LoadAssignment struct {
+					Endpoints []struct {
+						LBEndpoints []struct {
+							Endpoint struct {
+								Address struct {
+									SocketAddress struct {
+										Address string `json:"address"`
+									} `json:"socket_address"`
+								} `json:"address"`
+							} `json:"endpoint"`
+						} `json:"lb_endpoints"`
+					} `json:"endpoints"`
+				} `json:"load_assignment"`
+			} `json:"clusters"`
+		} `json:"static_resources"`
+	}
+	if sigsyaml.Unmarshal([]byte(envoyYAML), &file) != nil {
+		return false
+	}
+	dials := 0
+	for _, cluster := range file.StaticResources.Clusters {
+		if !strings.HasPrefix(cluster.Name, "ext_authz_cluster") {
+			continue
+		}
+		for _, endpoint := range cluster.LoadAssignment.Endpoints {
+			for _, lb := range endpoint.LBEndpoints {
+				if lb.Endpoint.Address.SocketAddress.Address != host {
+					return false
+				}
+				dials++
+			}
+		}
+	}
+	return dials > 0
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the owners whose files were proven this pass: the ones whose Agents may be retired, and the ones whose pods stop
