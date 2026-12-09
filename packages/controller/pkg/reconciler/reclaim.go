@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -130,4 +132,54 @@ func reclaimEligible(peer *apiv1.Agent, idleTimeout time.Duration, now time.Time
 		return time.Time{}, false
 	}
 	return last, true
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent as it is now, for a pass that decided from an earlier read and is about to act on it under the owner's lock, the lock a reclaim stops a machine and records it down under. An Agent deleted or replaced since the read answers errAgentDeleted.
+func (r *AgentReconciler) liveAgent(ctx context.Context, read *apiv1.Agent) (*unstructured.Unstructured, error) {
+	live, err := r.backend.Get(ctx, read.Name)
+	if k8serrors.IsNotFound(err) || err == nil && live.GetUID() != read.UID {
+		return nil, errAgentDeleted
+	}
+	if err != nil {
+		return nil, fmt.Errorf("re-reading the agent: %w", err)
+	}
+	return live, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the live Agent reads as one a reclaim put to sleep and nothing has woken: the stamp parses, no activity is newer than it, nothing asks the Agent to run — its own timeout, which is the live one, an attached session, background work or a hard stop — and no parked Invocation target waits on room.
+func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool {
+	annotations := live.GetAnnotations()
+	stamp, err := time.Parse(time.RFC3339, annotations[annReclaimedAt])
+	if err != nil {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339, annotations[annLastActivity])
+	if err != nil || last.After(stamp) {
+		return false
+	}
+	if shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) {
+		return false
+	}
+	conds := readIdleConditions(live)
+	return !parkedTargetWaits(annotations, conds.readyReason, conds.podReadyReason)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up. A reclaim only takes an agent idle past a floor, so only a stamp newer than the activity the pass read is one that landed during it. A pass that decided to run on the stamp it read is not overruled by the record; any other pass reads the record, which is down when it read the record before the reclaim took it down and up when something woke the Agent since.
+func (r *AgentReconciler) reclaimHolds(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured, fromRead bool) (bool, error) {
+	if !r.reclaimedAsleep(live) {
+		return false, nil
+	}
+	stamp, stampErr := time.Parse(time.RFC3339, live.GetAnnotations()[annReclaimedAt])
+	last, lastErr := time.Parse(time.RFC3339, read.Annotations[annLastActivity])
+	if stampErr == nil && live.GetAnnotations()[annReclaimedAt] != read.Annotations[annReclaimedAt] && (lastErr != nil || stamp.After(last)) {
+		return true, nil
+	}
+	if fromRead {
+		return false, nil
+	}
+	up, err := r.gatewayDesiredUp(ctx, read.Name)
+	if err != nil {
+		return false, err
+	}
+	return !up, nil
 }

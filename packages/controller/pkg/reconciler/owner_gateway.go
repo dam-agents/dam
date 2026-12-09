@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -773,18 +774,26 @@ func (r *AgentReconciler) scaleOwnerGateway(ctx context.Context, owner string, r
 	})
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written.
-func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner, name string) error {
+// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written. It answers false and writes nothing for an Agent a reclaim holds down, which a pass that read the Agent earlier must not record up.
+func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner string, agent *apiv1.Agent) (bool, error) {
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, name, true); err != nil {
-		return err
+	live, err := r.liveAgent(ctx, agent)
+	if err != nil {
+		return false, err
+	}
+	holds, err := r.reclaimHolds(ctx, agent, live, true)
+	if err != nil || holds {
+		return false, err
+	}
+	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, agent.Name, true); err != nil {
+		return false, err
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a gateway taken to zero by a park or a stop has had no render at zero, so it still holds the repairs and answers of the pod that is gone; they are settled before the replica rises, since no render after it sees the gateway at zero, and a woken agent must not wait for a repair its fresh pod does not need. An owner whose state is not read yet keeps its debts, which the first answer of the new pod settles.
 	atZero, err := r.ownerGatewayAtZero(ctx, owner)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if atZero {
 		r.seedOwnerGatewayOffers(ctx, owner)
@@ -794,7 +803,7 @@ func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner, name stri
 			r.settleOwnerGatewayOffers(owner, nil, known)
 		}
 	}
-	return r.scaleOwnerGateway(ctx, owner, 1)
+	return true, r.scaleOwnerGateway(ctx, owner, 1)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: every agent the owner's repair state names, with a repair entry or an offer.
@@ -1624,33 +1633,34 @@ func (r *AgentReconciler) ownerGatewayProbe() *http.Client {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an agent moves to its owner gateway from its own pass and from nowhere else, so no pass of a sibling or of the rollout sweep can race the agent's own: the workqueue serializes one agent's passes, and a move made inside its own pass cannot record a desired-up another pass is about to write. The move renders the owner gateway first, under the same lock: this pass's own copy of the render runs before the pass knows it, so a move that trusted it would take the agent onto a listener whose files were never written, or onto an owner this same pass refused. It happens only after that render succeeded and kept the owner on, and only once that pod serves the agent's current listener, probed at the pod's own address because its Service still selects the agent's own gateway pod, and only while the owner gateway asks for a replica: nothing moves onto a pod on its way out. The move rewrites only the Service's selector and target ports, keeps its ClusterIP and so changes no machine spec, and is marked on the Service, so every later reconcile renders the moved form. Readiness after the move is probed through the Service. An asleep agent not being moved stays on a gateway of its own until its own pass moves it, while the owner gateway pod runs for a sibling.
-func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner, name string, running bool) bool {
+func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner string, agent *apiv1.Agent, running bool) (bool, error) {
+	name := agent.Name
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
 	members, err := r.ensureOwnerGateway(ctx, owner)
 	if err != nil {
 		slog.Info("owner gateway: its files were not applied, so no agent moves onto it this pass", "owner", owner, "agent", name, "error", err)
-		return false
+		return false, nil
 	}
 	if _, ok := members[name]; !ok || !r.ownerGatewayOn(owner) {
-		return false
+		return false, nil
 	}
 	svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
 	if err != nil {
-		return false
+		return false, nil
 	}
 	slot, err := strconv.Atoi(svc.Annotations[annOwnerGatewaySlot])
 	if err != nil {
-		return false
+		return false, nil
 	}
 	deployment, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
 	if err != nil || ownerGatewayReplicas(deployment) < 1 {
-		return false
+		return false, nil
 	}
 	pods, err := r.client.CoreV1().Pods(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + envoyOwnerLabel + "=" + owner})
 	if err != nil {
-		return false
+		return false, nil
 	}
 	podIP := ""
 	for _, p := range pods.Items {
@@ -1659,17 +1669,33 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner, name 
 		}
 	}
 	if podIP == "" {
-		return false
+		return false, nil
 	}
 	if ok, _ := r.ownerListenerCurrent(ctx, name, podIP, ownerGatewayProxyPort(slot)); !ok {
-		return false
+		return false, nil
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the move records the agent up when this pass has it running, the wake its reconcile would record, and otherwise carries over whether its own gateway was up, since its reconcile records only a wake: a moved agent with no record would read as asleep, and a turn running past the idle timeout would lose its machine. The own gateway is read here, under the same lock, so the count it carries is the one its Service would have had.
-	awake := running
+	// UNIT_BOUNDARY_DESCRIPTION: the Agent is read again under the lock, so a reclaim or a sleep since the pass read it is carried over as the agent being down rather than as this pass's wake, and the up count of a reclaimed own gateway whose scale-down failed is not.
+	live, err := r.liveAgent(ctx, agent)
+	if errors.Is(err, errAgentDeleted) {
+		return false, err
+	}
+	if err != nil {
+		return false, nil
+	}
+	held, err := r.reclaimHolds(ctx, agent, live, true)
+	if err != nil {
+		return false, nil
+	}
+	awake := running && !held
 	if !awake {
 		if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
-			return false
+			return false, nil
 		}
+		if held, err = r.reclaimHolds(ctx, agent, live, false); err != nil {
+			return false, nil
+		}
+		awake = awake && !held
 	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
@@ -1683,10 +1709,10 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner, name 
 		return err
 	}); err != nil {
 		slog.Warn("owner gateway: moving the agent's Service failed; it keeps its own gateway", "agent", name, "owner", owner, "error", err)
-		return false
+		return false, nil
 	}
 	slog.Info("owner gateway: the agent's Service now selects its owner gateway", "agent", name, "owner", owner, "slot", slot)
-	return true
+	return true, nil
 }
 
 const annDesiredUp = "agent-platform.ai/desired-up"
