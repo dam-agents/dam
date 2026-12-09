@@ -15,11 +15,11 @@ const (
 	LeafSecretSelector = labelEnvoyLeaf
 	// UNIT_BOUNDARY_DESCRIPTION: the label every object of an owner's runner carries, its token and its serving certificate included, so this selector finds the runner's Secrets and nothing else.
 	RunnerSecretSelector = "app.kubernetes.io/component=" + vmRunnerComponent
-	// UNIT_BOUNDARY_DESCRIPTION: the Secrets an owner's running machines and gateway read that no other watch holds: an Agent's secretRef, which is honoured only when it carries its owner's label, and the owner gateway's own. The api-server's credentials and the runner's Secrets have watches of their own.
+	// UNIT_BOUNDARY_DESCRIPTION: the Secrets an owner's running machines and gateway read that no other watch holds: an Agent's secretRef, which is honoured only when it carries its owner's label, its imagePullSecretRef, which an owner's own registry credential fills, and the owner gateway's own. The api-server's credentials and the runner's Secrets have watches of their own.
 	OwnedSecretSelector = envoyOwnerLabel + ",!" + envoyManagedByLabel + ",app.kubernetes.io/component!=" + vmRunnerComponent
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: the running agents a change to one of the owner's Secrets reaches, so a rotated or revoked Secret reaches a running machine on its own event rather than on the drift pass, which a settled running agent sits out: every running agent of the owner for the owner gateway's Secrets, and for any other Secret the running agents whose secretRef names it. A sleeping agent reads its Secrets when it wakes.
+// UNIT_BOUNDARY_DESCRIPTION: the running agents a change to one of the owner's Secrets reaches, so a rotated or revoked Secret reaches a running machine on its own event rather than on the drift pass, which a settled running agent sits out: every running agent of the owner for the owner gateway's Secrets, and for any other Secret the running agents whose secretRef or imagePullSecretRef names it. A sleeping agent reads its Secrets when it wakes.
 func (r *AgentReconciler) SecretHolders(secret metav1.Object) []string {
 	labels := secret.GetLabels()
 	gateway := labels["app.kubernetes.io/component"] == ownerGatewayComponent
@@ -34,7 +34,7 @@ func (r *AgentReconciler) SecretHolders(secret metav1.Object) []string {
 				continue
 			}
 			agent, err := FromCacheObject[apiv1.Agent](obj)
-			if err != nil || agent.Spec.SecretRef != secret.GetName() {
+			if err != nil || (agent.Spec.SecretRef != secret.GetName() && agent.Spec.ImagePullSecretRef != secret.GetName()) {
 				continue
 			}
 		}

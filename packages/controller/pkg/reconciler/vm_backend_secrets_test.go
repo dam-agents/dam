@@ -139,7 +139,7 @@ func TestASleepingVMAgentWithScaledDownRunnerStillRefusesUnownedSecretRef(t *tes
 	assert.Equal(t, "ReconcileError", reconciled.Reason)
 }
 
-// TEST_SCENARIO: a settled running agent sits out most drift passes, so a change to the Secret its secretRef names reaches it through the owned-Secret watch instead: the running agents that name the Secret are handed over, a sleeping one and one naming another Secret are not, and an owner gateway's Secret reaches every running agent of its owner.
+// TEST_SCENARIO: a settled running agent sits out most drift passes, so a change to the Secret its secretRef or imagePullSecretRef names reaches it through the owned-Secret watch instead: the running agents that name the Secret are handed over, a sleeping one and one naming another Secret are not, and an owner gateway's Secret reaches every running agent of its owner.
 func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
 	agent := vmAgentCR()
 	agent.Spec.SecretRef = "my-env"
@@ -149,14 +149,19 @@ func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
 	other := agent.DeepCopy()
 	other.Name = "other-agent"
 	other.Spec.SecretRef = "other-env"
-	createAgents(t, r, asleep, other)
+	pull := agent.DeepCopy()
+	pull.Name = "pull-agent"
+	pull.Spec.SecretRef = ""
+	pull.Spec.ImagePullSecretRef = "my-env"
+	createAgents(t, r, asleep, other, pull)
 	startAgentCache(t, r)
 	r.vmRunning.Store("my-agent", true)
 	r.vmRunning.Store("asleep-agent", false)
 	r.vmRunning.Store("other-agent", true)
+	r.vmRunning.Store("pull-agent", true)
 
 	secret := &metav1.ObjectMeta{Name: "my-env", Labels: map[string]string{envoyOwnerLabel: testOwner}}
-	assert.Equal(t, []string{"my-agent"}, r.SecretHolders(secret))
+	assert.ElementsMatch(t, []string{"my-agent", "pull-agent"}, r.SecretHolders(secret))
 
 	selector, err := labels.Parse(OwnedSecretSelector)
 	require.NoError(t, err)
@@ -166,5 +171,5 @@ func TestASecretChangeReachesTheRunningAgentsThatReadIt(t *testing.T) {
 	leaf := buildOwnerLeafCertificate(testOwner, r.config, nil, nil)
 	ca := &metav1.ObjectMeta{Name: leaf.Spec.SecretName, Labels: leaf.Spec.SecretTemplate.Labels}
 	assert.True(t, selector.Matches(labels.Set(ca.Labels)), "the owned-Secret watch selects the owner gateway's leaf Secret")
-	assert.ElementsMatch(t, []string{"my-agent", "other-agent"}, r.SecretHolders(ca))
+	assert.ElementsMatch(t, []string{"my-agent", "other-agent", "pull-agent"}, r.SecretHolders(ca))
 }

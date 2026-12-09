@@ -404,7 +404,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		agentLister = agentInformer.Lister().ByNamespace(cfg.Namespace)
 	}
 	agentQueue := newShardedAgentQueue(agentLister)
-	// UNIT_BOUNDARY_DESCRIPTION: a budget change names no Agent, and what it changes — a runner's claim grown to a raised storage limit — is applied by any reconcile of the owner's agents, which may all be asleep or settled. So a change is coalesced into one flag, and the half-minute tick hands every Agent to the queue, spread over the drift interval like the drift pass does.
+	// UNIT_BOUNDARY_DESCRIPTION: a budget change names no Agent, and what it changes — a runner's claim grown to a raised storage limit — is applied by any reconcile of the owner's agents, which may all be asleep or settled. So a change is coalesced into one flag, and the half-minute tick hands the agents whose machine should run to the queue at once, and spreads the rest over the drift interval.
 	var budgetChanged atomic.Bool
 	defer agentQueue.ShutDown()
 	agentReconciler.WithRequeue(ctx, func(name string, after time.Duration) {
@@ -786,13 +786,13 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		if !budgetChanged.Swap(false) {
 			return
 		}
-		var n int
+		var names []string
 		if postgres != nil {
-			n = spreadNames(postgres.Names(), agentQueue, driftInterval)
+			names = postgres.Names()
 		} else {
-			n = spreadNames(storeNames(agentInformer.Informer().GetStore()), agentQueue, driftInterval)
+			names = storeNames(agentInformer.Informer().GetStore())
 		}
-		slog.DebugContext(ctx, "budget change enqueued agents", "count", n, "over", driftInterval)
+		slog.DebugContext(ctx, "budget change enqueued agents", "count", enqueueBudgetChange(names, agentQueue, agentReconciler.MachineWanted, driftInterval), "over", driftInterval)
 	})
 	go every(ctx, 30*time.Second, func() {
 		parked := agentReconciler.ParkedForRetry()
@@ -1362,8 +1362,30 @@ func spreadNames(names []string, queue interface{ AddAfter(string, time.Duration
 	return len(names)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep or already running, reconciling every agent every pass was nearly all of the controller's requests. A settled agent — asleep with nothing left to converge, or running with every check that used to need this pass on a timer of its own: a hand-off or a held roll asks one of the owner's running agents to look again, the pressure watch requeues one itself, a budget change is handed to the queue on its own tick, and an owner's gateway is watched — only repairs what changed without an event, so it is visited one pass in six.
+// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep or already running, reconciling every agent every pass was nearly all of the controller's requests. A settled agent — asleep with nothing left to converge, or running with every check that used to need this pass on a timer of its own: a hand-off or a held roll asks one of the owner's running agents to look again, the pressure watch requeues one itself, a budget change reaches one whose machine should run at once, and an owner's gateway is watched — only repairs what changed without an event, so it is visited one pass in six.
 const sleeperDriftPasses = 6
+
+// UNIT_BOUNDARY_DESCRIPTION: what a budget change hands names to: the background lane at once, or a delayed add.
+type budgetQueue interface {
+	add(bool, string)
+	AddAfter(string, time.Duration)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a budget change handed to the queue: the agents whose machine should run go at once, because the spread reaches its last agent later than the drift pass a running machine was sure of rounding the change on, and the rest — asleep, or with nothing left to converge — take their turn in the spread.
+func enqueueBudgetChange(names []string, queue budgetQueue, wanted func(string) bool, over time.Duration) int {
+	var now, rest []string
+	for _, name := range names {
+		if wanted(name) {
+			now = append(now, name)
+		} else {
+			rest = append(rest, name)
+		}
+	}
+	for _, name := range now {
+		queue.add(true, name)
+	}
+	return len(now) + spreadNames(rest, queue, over)
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: the agents a drift pass visits: every agent that is not settled, and of those that are, the sixth whose name hashes to this pass, so the settled agents spread evenly over the passes.
 func driftDue(names []string, pass int, settled func(string) bool) []string {

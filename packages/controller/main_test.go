@@ -71,6 +71,23 @@ func TestTheDriftPassVisitsASettledAgentEverySixthPass(t *testing.T) {
 	}
 }
 
+// TEST_SCENARIO: a budget change reaches the agents whose machine should run at once, because the spread would hand the last of them the change later than the drift pass a running machine was sure of, and the rest — asleep, or with nothing left to converge — take their turn in the spread.
+func TestABudgetChangeIsHandedToTheRunningAgentsAtOnce(t *testing.T) {
+	queue := &spyQueue{}
+	n := enqueueBudgetChange([]string{"up", "asleep", "booting", "other"}, queue, func(name string) bool { return name == "up" || name == "booting" }, time.Minute)
+
+	assert.Equal(t, 4, n)
+	assert.Equal(t, []string{"up", "booting"}, queue.now)
+	assert.Equal(t, []string{"asleep", "other"}, queue.later)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a queue that remembers which names it was handed now and which after a delay, without running anything.
+type spyQueue struct{ now, later []string }
+
+func (q *spyQueue) add(_ bool, name string) { q.now = append(q.now, name) }
+
+func (q *spyQueue) AddAfter(name string, _ time.Duration) { q.later = append(q.later, name) }
+
 // TEST_SCENARIO: the sweep must still re-check every agent, but not by handing the worker all of them at once — a queue that deep is what an agent someone is waiting for ends up behind. The count in the queue right after the sweep is the whole point: every agent arrives, only not yet.
 func TestTheDriftSweepReachesEveryAgentWithoutFloodingTheQueue(t *testing.T) {
 	store := cache.NewStore(cache.MetaNamespaceKeyFunc)
