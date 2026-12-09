@@ -134,6 +134,8 @@ func (r *AgentReconciler) scaleDownIdleRunner(ctx context.Context, owner string,
 var reclaimSpaceJobGVR = schema.GroupVersionResource{Group: "csiaddons.openshift.io", Version: "v1alpha1", Resource: "reclaimspacejobs"}
 
 const (
+	// UNIT_BOUNDARY_DESCRIPTION: how often the orphan sweep visits every owner's runner, which is also when an idle runner's scale-down is found due.
+	OwnerSweepInterval = 10 * time.Minute
 	// UNIT_BOUNDARY_DESCRIPTION: how often a scale-down that waits for its trim looks again. A trim of a claim whose machines are stopped takes seconds.
 	runnerTrimPoll = 15 * time.Second
 	// UNIT_BOUNDARY_DESCRIPTION: the longest a scale-down waits for its trim, csi-addons' own default retry deadline. A trim that has not finished by then does not keep the pod up.

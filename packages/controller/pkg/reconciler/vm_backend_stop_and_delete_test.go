@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
@@ -462,4 +463,28 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 
 	assert.Equal(t, []string{"someone-elses"}, node.deleted,
 		"the machine whose Agent belongs to another owner is collected, and this owner's own machine is left alone")
+}
+
+// TEST_SCENARIO: the drift pass visits a settled hibernated agent only every sixth pass, so only an agent this controller's own reconcile put to sleep counts as settled: one not reconciled since the controller started, or one whose machine should run, is visited every pass, as is one whose last reconcile failed, since some of a running agent's checks have no other timer.
+func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettledAsleep(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	hibernateTheAgent(t, agent)
+	r, node, _ := setupVMReconciler(t, agent)
+	scaleGateway(t, r, 0)
+	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent})
+	startAgentCache(t, r)
+	assert.False(t, r.SettledAsleep("my-agent"), "an agent not reconciled yet is not settled")
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, apiv1.ReasonHibernated, requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason)
+	assert.Eventually(t, func() bool { return r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond)
+	require.Error(t, r.setError(ctx, "my-agent", "a wake failed before it decided anything"))
+	assert.Eventually(t, func() bool { return !r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond, "an agent whose last reconcile failed is visited every pass")
+
+	awake := vmAgentCR()
+	r, _, _ = setupVMReconciler(t, awake)
+	startAgentCache(t, r)
+	require.NoError(t, r.Reconcile(ctx, awake))
+	assert.Never(t, func() bool { return r.SettledAsleep("my-agent") }, 200*time.Millisecond, 10*time.Millisecond, "an agent whose machine should run is visited every pass")
 }

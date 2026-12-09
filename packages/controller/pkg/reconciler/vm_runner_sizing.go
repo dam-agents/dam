@@ -155,6 +155,23 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string, skipInv
 	return agents, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: an agent whose last reconcile on this controller decided its machine should not run, whose status says it is hibernated, and whose last reconcile succeeded. One this controller has not reconciled yet, one on its way down, and one whose reconcile failed — a wake that failed before it decided anything leaves the decision before it — are not: only a reconcile that went through settles it.
+func (r *AgentReconciler) SettledAsleep(name string) bool {
+	if running, ok := r.vmRunning.Load(name); !ok || running.(bool) || r.agentCache == nil {
+		return false
+	}
+	obj, err := r.agentCache.ByNamespace(r.config.Namespace).Get(name)
+	if err != nil {
+		return false
+	}
+	agent, err := FromCacheObject[apiv1.Agent](obj)
+	if err != nil || !apimeta.IsStatusConditionTrue(agent.Status.Conditions, apiv1.ConditionReconciled) {
+		return false
+	}
+	ready := apimeta.FindStatusCondition(agent.Status.Conditions, apiv1.ConditionReady)
+	return ready != nil && ready.Reason == apiv1.ReasonHibernated
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run, as its own last reconcile decided. The queue that wakes an owner's agents when their runner changes reads it to send the waking agent's start before the hibernated agents' stops; an agent this process has not reconciled yet is not one of those, and it is read from the cluster by its gateway instead (peerShouldRun).
 func (r *AgentReconciler) MachineWanted(name string) bool {
 	running, ok := r.vmRunning.Load(name)

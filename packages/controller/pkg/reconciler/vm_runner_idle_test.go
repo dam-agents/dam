@@ -177,6 +177,32 @@ func TestTheSweepLooksAgainWhenItsTrimIsDue(t *testing.T) {
 	assert.Equal(t, int32(1), runnerReplicas(t, r))
 }
 
+// TEST_SCENARIO: an owner whose idle time runs out between two sweeps has its runner looked at again when it does, through one of its vm agents, rather than up to a whole sweep later: the drift pass visits a hibernated agent too seldom to stand in for the timer. An Agent still on the container backend sorts first here, and its reconcile is refused before it reaches the runner, so the timer is never set on it.
+func TestTheSweepLooksAgainWhenTheIdleTimeRunsOut(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	agent.Annotations[annLastActivity] = time.Now().Add(-48*time.Hour + 3*time.Minute).UTC().Format(time.RFC3339)
+	r, _, _ := setupVMReconciler(t, agent)
+	r.config.VM.Runner.IdleScaleDown = config.Duration(48 * time.Hour)
+	legacy := agentCR()
+	legacy.Name, legacy.UID, legacy.Spec.Backend = "a-container-agent", "legacy-uid", nil
+	legacy.Labels = map[string]string{envoyOwnerLabel: testOwner}
+	createAgents(t, r, legacy)
+	type requeue struct {
+		name  string
+		after time.Duration
+	}
+	var requeues []requeue
+	r.WithRequeue(t.Context(), func(name string, after time.Duration) { requeues = append(requeues, requeue{name, after}) })
+
+	r.ReconcileOrphanMachines(ctx)
+
+	require.Len(t, requeues, 1, "the sweep set no timer for the scale-down due before the next sweep")
+	assert.Equal(t, "my-agent", requeues[0].name)
+	assert.InDelta(t, 3*time.Minute, requeues[0].after, float64(5*time.Second))
+	assert.Equal(t, int32(1), runnerReplicas(t, r))
+}
+
 // TEST_SCENARIO: a trim job left from an earlier idle spell must be removed before a new trim starts. A removal the controller is refused, or one that has not ended within runnerTrimWait, would otherwise keep the pod up forever, so the runner scales down untrimmed.
 func TestAnOldTrimThatCannotBeRemovedDoesNotHoldTheRunner(t *testing.T) {
 	for _, tc := range []struct {

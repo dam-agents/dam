@@ -317,7 +317,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	}
 	go func() {
 		orphanSweep()
-		every(ctx, 10*time.Minute, orphanSweep)
+		every(ctx, reconciler.OwnerSweepInterval, orphanSweep)
 	}()
 	rolloutSweep := func() {
 		sctx, finish := telemetry.StartPass(ctx, "runner rollout sweep")
@@ -336,6 +336,8 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		agentLister = agentInformer.Lister().ByNamespace(cfg.Namespace)
 	}
 	agentQueue := newShardedAgentQueue(agentLister)
+	// UNIT_BOUNDARY_DESCRIPTION: a budget change names no Agent, and what it changes — a runner's claim grown to a raised storage limit — is applied by any reconcile of the owner's agents, which may all be asleep. So the drift pass after one visits every agent, as every pass did before sleepers sat passes out.
+	var budgetChanged atomic.Bool
 	defer agentQueue.ShutDown()
 	agentReconciler.WithRequeue(ctx, func(name string, after time.Duration) {
 		if after == 0 {
@@ -350,6 +352,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			switch {
 			case event.Table == "user_budgets":
 				agentReconciler.ForgetVMPools()
+				budgetChanged.Store(true)
 			case event.Delete:
 				deleteQueue.Add(deletedAgent{name: event.Name})
 			// UNIT_BOUNDARY_DESCRIPTION: a feed notification on the definition is always urgent, so a background one on it is the store's relist handing over the fleet.
@@ -407,6 +410,22 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			},
 		})
 		go runDeleteWorker(ctx, agentReconciler, deleteQueue)
+		budgetMoved := func() {
+			agentReconciler.ForgetVMPools()
+			budgetChanged.Store(true)
+		}
+		if _, err := budgetInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: func(interface{}) { budgetMoved() },
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if resourceVersionChanged(oldObj, newObj) {
+					budgetMoved()
+				}
+			},
+			DeleteFunc: func(interface{}) { budgetMoved() },
+		}); err != nil {
+			slog.Error("watching user budgets", "error", err)
+			return
+		}
 	}
 
 	requeueOwner := func(obj interface{}, isInInitialList bool) {
@@ -517,12 +536,18 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	slog.Info("informer caches synced")
 
 	const driftInterval = 5 * time.Minute
+	driftPass := 0
 	go every(ctx, driftInterval, func() {
 		var n int
+		driftPass++
+		settledAsleep := agentReconciler.SettledAsleep
+		if budgetChanged.Swap(false) {
+			settledAsleep = func(string) bool { return false }
+		}
 		if postgres != nil {
-			n = spreadNames(postgres.Names(), agentQueue, driftInterval)
+			n = spreadNames(driftDue(postgres.Names(), driftPass, settledAsleep), agentQueue, driftInterval)
 		} else {
-			n = spreadNames(storeNames(agentInformer.Informer().GetStore()), agentQueue, driftInterval)
+			n = spreadNames(driftDue(storeNames(agentInformer.Informer().GetStore()), driftPass, settledAsleep), agentQueue, driftInterval)
 		}
 		slog.DebugContext(ctx, "drift sweep enqueued agents", "count", n, "over", driftInterval)
 	})
@@ -1092,6 +1117,22 @@ func spreadNames(names []string, queue interface{ AddAfter(string, time.Duration
 		queue.AddAfter(name, time.Duration(i)*over/time.Duration(len(names)))
 	}
 	return len(names)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled hibernated agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep, reconciling every agent every pass was nearly all of the controller's requests. A sleeping agent has nothing time-bound left to converge, so its pass only repairs what changed without an event; a running one is still visited every pass, since a few of its checks have no other timer.
+const sleeperDriftPasses = 6
+
+// UNIT_BOUNDARY_DESCRIPTION: the agents a drift pass visits: every agent that is not settled asleep, and of those that are, the sixth whose name hashes to this pass, so the sleepers spread evenly over the passes.
+func driftDue(names []string, pass int, settledAsleep func(string) bool) []string {
+	due := names[:0:0]
+	for _, name := range names {
+		h := fnv.New32a()
+		h.Write([]byte(name))
+		if !settledAsleep(name) || int(h.Sum32()%sleeperDriftPasses) == pass%sleeperDriftPasses {
+			due = append(due, name)
+		}
+	}
+	return due
 }
 
 func every(ctx context.Context, interval time.Duration, fn func()) {
