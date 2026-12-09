@@ -1,10 +1,27 @@
 import {
   AUTH_ERROR_HINT,
+  CLAUDE_MODEL_NAME_PREFIX,
   type CatalogEntry,
   type CatalogProvider,
   type ListingFailure,
   type ProviderAlias,
 } from "api-server-api";
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a bare model name as the harness means it:
+ * Claude Code sends its picker's names under a `claude/` prefix, which its
+ * binding declares, and the Model Router and the catalog both strip it before
+ * matching a kept list, so neither refuses a name the other serves.
+ */
+export function bareModelName(
+  model: string,
+  binding: { namePrefix?: string } | undefined,
+): string {
+  return binding?.namePrefix === CLAUDE_MODEL_NAME_PREFIX &&
+    model.startsWith(CLAUDE_MODEL_NAME_PREFIX)
+    ? model.slice(CLAUDE_MODEL_NAME_PREFIX.length)
+    : model;
+}
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the entries a provider's kept list answers to a

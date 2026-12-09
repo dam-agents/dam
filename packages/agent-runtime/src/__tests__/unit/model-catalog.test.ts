@@ -767,6 +767,30 @@ describe("the model catalog", () => {
     ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
   });
 
+  /** TEST_SCENARIO: Claude Code sends its picker's names under its `claude/`
+   * prefix, and the Model Router strips it before matching a kept list. The
+   * catalog strips it the same way, so a bare tier the failed provider still
+   * holds under its deployment prefix is not refused. */
+  it("strips Claude Code's prefix before matching a bare name", async () => {
+    const listing: Listing = {
+      "https://ibm.example": { ids: ["aws/claude-haiku-4-5"] },
+    };
+    const { catalog } = catalogWith(listing, [ibmLayer]);
+    await catalog.refresh();
+    listing["https://ibm.example"] = { fail: 401 };
+    await catalog.refresh();
+
+    expect(
+      catalog.listingFailureOf("claude-code", "claude/claude-haiku-4-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "claude-haiku-4-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "claude/claude-haiku-4-0"),
+    ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+  });
+
   /** TEST_SCENARIO: A key the provider rejects, one it will not allow to list,
    * and a provider that answers nothing usable are told apart, so a chat can
    * name the fix; the models the provider listed before it failed stay served

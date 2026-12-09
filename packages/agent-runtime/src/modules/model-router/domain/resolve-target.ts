@@ -12,6 +12,7 @@ import type {
 import { renderName, servesHarness } from "../../model-catalog/index.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
 import {
+  bareModelName,
   failedBareListingFor,
   failedListingFor,
   listsBare,
@@ -113,10 +114,7 @@ export function resolveTarget(input: ResolveInput): ResolveOutcome {
       };
     }
   } else {
-    const bare =
-      claudePrefix && model.startsWith(CLAUDE_MODEL_NAME_PREFIX)
-        ? model.slice(CLAUDE_MODEL_NAME_PREFIX.length)
-        : model;
+    const bare = bareModelName(model, harness);
     const eligible = providers.filter((p) =>
       serves(p, input.harnessName, harness),
     );

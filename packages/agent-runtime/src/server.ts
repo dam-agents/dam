@@ -662,6 +662,8 @@ const {
     scheduleRunReport.turnOutcome(sessionId, end);
   },
   onResultAccepted: (sessionId) => invocationWatch.resultAccepted(sessionId),
+  onListingRefused: (sessionId, refusal) =>
+    invocationWatch.modelError(sessionId, refusal),
   sessionRepositories: changes.repositoriesOf,
   onPrompt: browser.start,
   beforeFirstPrompt: async (sessionId) => {

@@ -124,6 +124,10 @@ function createLeaseWorld(opts: {
     preferAliases: readonly string[],
   ) => string | null;
   retrySoon?: () => void;
+  onListingRefused?: (
+    sessionId: string,
+    refusal: { status: number; text: string; permanent: boolean },
+  ) => void;
   log?: (msg: string) => void;
 }) {
   let providers = opts.providers;
@@ -173,6 +177,9 @@ function createLeaseWorld(opts: {
     ...(opts.listingFailure && { listingFailure: opts.listingFailure }),
     ...(opts.automaticModel && { automaticModel: opts.automaticModel }),
     ...(opts.retrySoon && { retrySoon: opts.retrySoon }),
+    ...(opts.onListingRefused && {
+      onListingRefused: opts.onListingRefused,
+    }),
     settingScope: (_harness, id) => SESSION_SETTINGS[id] ?? null,
     settingsError: (_harness, settings) =>
       Object.keys(settings).some((id) => !SESSION_SETTINGS[id])
@@ -2733,6 +2740,108 @@ describe("acp-runtime: one harness process per harness", () => {
 
     await expect(started).rejects.toThrow(/rejected the key/);
     expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A model-less run waits for a model, and the default that
+   * arrives names a granted provider whose key is now rejected. The run's
+   * preflight judges the model that default settled, exactly as its prompt
+   * would, so it fails with the provider's copy instead of reporting a success
+   * the refused prompt never ran. */
+  it("fails a waiting run whose new default names a rejected provider", async () => {
+    let model: string | null = null;
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      sessionDefaults: {
+        get: () => ({
+          chat: { harness: "claude-code", provider: null, model: null },
+          channel: null,
+          scheduled: { harness: "claude-code", provider: null, model },
+        }),
+        revision: () => 1,
+        set: () => {},
+      },
+      listingFailure: (chosen) =>
+        chosen !== null
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    const outcome = started.then(
+      () => "resolved",
+      (err: Error) => err.message,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    await settleTicks();
+
+    model = "ibm/aws/claude-opus-5-5";
+    world.router.receiveDefaults(world.router.defaults()!);
+    await settleTicks();
+
+    expect(await outcome).toContain("rejected the key");
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A turn is refused because its provider rejected the key.
+   * The platform is told the same way it is told about a refused model call,
+   * so a run it started fails with the reason instead of waiting for a turn
+   * nothing will ever answer. */
+  it("tells the platform when a turn is refused for a failed listing", async () => {
+    const refusals: {
+      sessionId: string;
+      status: number;
+      text: string;
+      permanent: boolean;
+    }[] = [];
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "rejected-key", httpStatus: 401 },
+      }),
+      retrySoon: () => {},
+      onListingRefused: (sessionId, refusal) =>
+        void refusals.push({ sessionId, ...refusal }),
+    });
+    world.metadata.store.set("s-1", {
+      type: "invocation",
+      mode: "chat",
+      harness: "claude-code",
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    const client = world.connect();
+    client.send(frames.prompt(2, "s-1", "hi"));
+
+    expect(refusals).toHaveLength(1);
+    expect(refusals[0]).toMatchObject({
+      sessionId: "s-1",
+      status: 401,
+      permanent: true,
+    });
+    expect(refusals[0]?.text.startsWith(AUTH_ERROR_HINT)).toBe(true);
   });
 
   /** TEST_SCENARIO: A run waits for the agent's only provider to list, and it

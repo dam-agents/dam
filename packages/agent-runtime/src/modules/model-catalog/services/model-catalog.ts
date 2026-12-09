@@ -32,6 +32,7 @@ import type {
 import { openJsonFile } from "../../../core/document-store.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
 import {
+  bareModelName,
   failedBareListingFor,
   failedListingFor,
 } from "../domain/listing-failure.js";
@@ -654,7 +655,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
           : eligible.length === 1
             ? model === null
               ? (eligible[0] ?? null)
-              : failedBareListingFor(eligible[0], model)
+              : failedBareListingFor(eligible[0], bareModelName(model, binding))
             : null;
       const failure = failed?.listingFailure;
       if (failure === undefined) return null;
