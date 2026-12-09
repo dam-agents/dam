@@ -1,5 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import type { LibraryArtifact } from "api-server-api";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Controller } from "react-hook-form";
 
 import { getBrand } from "@/brand";
@@ -12,10 +13,13 @@ import {
 import { Callout } from "@/components/ui/callout";
 import { CopyField } from "@/components/ui/copy-field";
 
+import { trpc } from "../../../trpc.js";
+import { useRefreshSnapshot } from "../api/mutations.js";
 import { useShareForm } from "../hooks/use-share-form.js";
 import { PUBLIC_SHARE_TITLE, publicShareMessage } from "../lib/public-share.js";
 import { toastCopyOutcome } from "../lib/share-link.js";
 import { ShareVisibilityChoice } from "./share-visibility-choice.js";
+import { SnapshotCheck } from "./snapshot-check.js";
 import { ViewerListEditor } from "./viewer-list-editor.js";
 
 interface Props {
@@ -23,10 +27,7 @@ interface Props {
   onClose: () => void;
 }
 
-const INTERACTIVE_UNAVAILABLE = {
-  public:
-    "For your security, only people you invite can use interactive artifacts. Their buttons run actions through your agent and your accounts.",
-};
+const SNAPSHOT_SHARE_TITLE = "Share a snapshot with anyone who has the link?";
 
 export function ShareDialog({ artifact, onClose }: Props) {
   const { form, shareUrl, needsPublicConfirm, submit, isPending } =
@@ -38,6 +39,22 @@ export function ShareDialog({ artifact, onClose }: Props) {
   const hasLink = visibility !== "private" && shareUrl !== null;
   const hasPendingViewer =
     visibility === "restricted" && draftEmail.trim().length > 0;
+  const snapshotShare = artifact.interactive;
+  const [checked, setChecked] = useState(false);
+  const onChecked = useCallback(() => setChecked(true), []);
+  const refreshSnapshot = useRefreshSnapshot();
+  const { mutate: refresh } = refreshSnapshot;
+  const pageData = useQuery(
+    trpc.artifactLibrary.pageData.queryOptions(
+      { id: artifact.id },
+      { enabled: artifact.interactive && visibility === "public" },
+    ),
+  );
+  const publicPieces = pageData.data?.length ?? 0;
+  useEffect(() => {
+    if (artifact.interactive && artifact.visibility === "public")
+      refresh({ id: artifact.id });
+  }, [artifact.id, artifact.interactive, artifact.visibility, refresh]);
 
   const onSave = () => {
     if (hasPendingViewer) return;
@@ -63,6 +80,9 @@ export function ShareDialog({ artifact, onClose }: Props) {
 
   return (
     <Modal
+      {...(confirmShown && snapshotShare
+        ? { widthClass: "w-[min(1200px,92vw)]" }
+        : {})}
       onClose={
         isPending
           ? undefined
@@ -74,21 +94,30 @@ export function ShareDialog({ artifact, onClose }: Props) {
       {confirmShown ? (
         <>
           <DialogHeader
-            title={PUBLIC_SHARE_TITLE}
+            title={snapshotShare ? SNAPSHOT_SHARE_TITLE : PUBLIC_SHARE_TITLE}
             onClose={() => setConfirmingPublic(false)}
             closeDisabled={isPending}
             divided={false}
           />
           <DialogBody className="pt-0">
-            <p className="text-sm text-muted-foreground">
-              {publicShareMessage(getBrand().vendor)}
-            </p>
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                {publicShareMessage(getBrand().vendor)}
+              </p>
+              {snapshotShare && (
+                <SnapshotCheck
+                  artifactId={artifact.id}
+                  onFinished={onChecked}
+                />
+              )}
+            </div>
           </DialogBody>
           <DialogActions
             onCancel={() => setConfirmingPublic(false)}
             label="Share publicly"
             pendingLabel="Sharing…"
             pending={isPending}
+            disabled={snapshotShare && !checked}
             cancelDisabled={isPending}
             onSubmit={() => {
               setConfirmingPublic(false);
@@ -113,9 +142,6 @@ export function ShareDialog({ artifact, onClose }: Props) {
                     value={field.value}
                     onChange={field.onChange}
                     disabled={isPending}
-                    unavailable={
-                      artifact.interactive ? INTERACTIVE_UNAVAILABLE : undefined
-                    }
                   />
                 )}
               />
@@ -131,6 +157,18 @@ export function ShareDialog({ artifact, onClose }: Props) {
                   change your agent&apos;s data, and its buttons send your agent
                   prompts. Your agent acts on them under your account and sees
                   their email.
+                </Callout>
+              )}
+              {artifact.interactive && visibility === "public" && (
+                <Callout tone="info" size="sm" role="note" className="text-xs">
+                  Anyone with the link sees a snapshot: the page and its content
+                  as of its last update, without your agent. Nothing they do
+                  reaches your agent. People on your viewer list who sign in
+                  still get the live page.
+                  {publicPieces === 1 &&
+                    " Its one piece of page data becomes public too, even if the page does not show it."}
+                  {publicPieces > 1 &&
+                    ` All ${publicPieces} pieces of the page's data become public too, including any the page does not show.`}
                 </Callout>
               )}
               {hasPendingViewer && (

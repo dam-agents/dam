@@ -32,7 +32,7 @@ export interface ViewerPromptDelivery {
   }): Promise<ViewerPromptOutcome>;
 }
 
-export type ViewerCallKind = "request" | "prompt";
+export type ViewerCallKind = "request" | "prompt" | "data";
 
 export interface ShareBridgeService {
   request(

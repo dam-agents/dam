@@ -50,10 +50,19 @@ describe("artifact callback eligibility", () => {
     ).toBe(true);
   });
 
+  it("keeps the owner's callbacks after the page is made public", () => {
+    expect(
+      canSendArtifactChatPrompt(
+        { ...artifact, visibility: "public" },
+        "agent",
+        2,
+      ),
+    ).toBe(true);
+  });
+
   it.each<Partial<LibraryArtifact>>([
     { interactive: false },
     { kind: "jsx" },
-    { visibility: "public" },
     { agentId: null },
     { agentId: "another-agent" },
   ])("refuses an ineligible artifact: %j", (patch) => {
@@ -70,10 +79,13 @@ describe("artifact callback eligibility", () => {
 });
 
 describe("calling the publishing agent's API", () => {
-  it("allows the latest private or restricted interactive HTML with no chat open", () => {
+  it("allows the latest interactive HTML of any visibility with no chat open", () => {
     expect(canUseArtifactAgentApi(artifact, 2)).toBe(true);
     expect(
       canUseArtifactAgentApi({ ...artifact, visibility: "restricted" }, 2),
+    ).toBe(true);
+    expect(
+      canUseArtifactAgentApi({ ...artifact, visibility: "public" }, 2),
     ).toBe(true);
   });
 
@@ -85,7 +97,6 @@ describe("calling the publishing agent's API", () => {
   it.each<Partial<LibraryArtifact>>([
     { interactive: false },
     { kind: "jsx" },
-    { visibility: "public" },
     { agentId: null },
   ])("refuses an ineligible artifact: %j", (patch) => {
     expect(canUseArtifactAgentApi({ ...artifact, ...patch }, 2)).toBe(false);
@@ -103,12 +114,14 @@ describe("starting a session from an artifact outside a chat", () => {
     expect(
       canStartArtifactSession({ ...artifact, visibility: "restricted" }, 2),
     ).toBe(true);
+    expect(
+      canStartArtifactSession({ ...artifact, visibility: "public" }, 2),
+    ).toBe(true);
   });
 
   it.each<Partial<LibraryArtifact>>([
     { interactive: false },
     { kind: "jsx" },
-    { visibility: "public" },
     { agentId: null },
   ])("refuses an ineligible artifact: %j", (patch) => {
     expect(canStartArtifactSession({ ...artifact, ...patch }, 2)).toBe(false);

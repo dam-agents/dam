@@ -82,7 +82,7 @@ func TestGatewayNames_TheMoveLeavesAForeignConfigMapAtTheLegacyBootstrapName(t *
 
 // TEST_SCENARIO: the owner gateway's Deployment mounts its files, and the resolver's one file, from the Secret under the new name and from no other.
 func TestGatewayNames_TheOwnerDeploymentMountsTheNewFilesName(t *testing.T) {
-	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil)
+	dep := buildOwnerGatewayDeployment(testOwner, testConfig, nil, 1)
 	files := ownerGatewayFilesName(testConfig.ReleaseName, testOwner)
 	require.NotEqual(t, files, ownerGatewayName(testConfig.ReleaseName, testOwner))
 	var mounted []string
@@ -119,7 +119,7 @@ func TestGatewayNames_TheLegacyFilesFollowTheNewOnesUntilTheRollSettles(t *testi
 	require.NoError(t, err)
 	r.ownerLegacyFilesGone.Delete(testOwner)
 	r.config.VM.Runner.Rollout.MaxConcurrent = 1
-	other := buildOwnerGatewayDeployment("owner-b", r.config, nil)
+	other := buildOwnerGatewayDeployment("owner-b", r.config, nil, 1)
 	other.Annotations = map[string]string{annRunnerRolledAt: time.Now().UTC().Format(time.RFC3339)}
 	_, err = r.client.AppsV1().Deployments(ns).Create(ctx, other, metav1.CreateOptions{})
 	require.NoError(t, err)
@@ -403,7 +403,7 @@ func TestGatewayNames_TheOrphanFilesSweepKeepsFilesOfAnOwnerThatCameBack(t *test
 					appeared = true
 					switch arrival {
 					case "deployment":
-						_, err := r.client.AppsV1().Deployments(ns).Create(ctx, buildOwnerGatewayDeployment(testOwner, r.config, nil), metav1.CreateOptions{})
+						_, err := r.client.AppsV1().Deployments(ns).Create(ctx, buildOwnerGatewayDeployment(testOwner, r.config, nil, 1), metav1.CreateOptions{})
 						require.NoError(t, err)
 					case "agent":
 						agent := vmAgentCR()
@@ -448,7 +448,7 @@ func TestGatewayNames_TheOrphanFilesGraceRestartsWithTheOwnersReturn(t *testing.
 				r.client.(*fake.Clientset).PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
 					if !seen && action.(k8stesting.GetAction).GetName() == legacyName {
 						seen = true
-						return true, buildOwnerGatewayDeployment(testOwner, r.config, nil), nil
+						return true, buildOwnerGatewayDeployment(testOwner, r.config, nil, 1), nil
 					}
 					return false, nil, nil
 				})
@@ -491,7 +491,7 @@ func TestGatewayNames_TheSweepEndsTheGraceOfAnOwnerWhoseGatewayItSees(t *testing
 	key := orphanOwnerFilesPrefix + testOwner
 	r.orphans.since.Store(key, time.Now().Add(-orphanGrace-time.Minute))
 
-	r.retireOrphanOwnerFiles(context.Background(), []appsv1.Deployment{*buildOwnerGatewayDeployment(testOwner, r.config, nil)})
+	r.retireOrphanOwnerFiles(context.Background(), []appsv1.Deployment{*buildOwnerGatewayDeployment(testOwner, r.config, nil, 1)})
 
 	_, held := r.orphans.since.Load(key)
 	assert.False(t, held, "the grace ends once the owner's gateway is seen")

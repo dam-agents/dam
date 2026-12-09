@@ -121,11 +121,9 @@ describe("Artifact prompt — no chat docked", () => {
 describe("Artifact prompt — who may not start a session", () => {
   /**
    * TEST_SCENARIO: Only the owner's interactive html page that an agent
-   * published may start a Session, and never a public one. Nothing is
-   * delivered for any other page.
+   * published may start a Session. Nothing is delivered for any other page.
    */
   it.each<[string, PublishOptions]>([
-    ["shared by public link", { visibility: "public" }],
     ["not interactive", { interactive: false }],
     ["not an html page", { kind: "markdown" }],
     ["uploaded by the user", { by: null }],

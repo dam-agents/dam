@@ -92,6 +92,13 @@
       "when": 1796742725877,
       "tag": "0012_grant_channel_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796811680145,
+      "tag": "0013_artifact_page_data",
+      "breakpoints": true
     }
   ]
 }

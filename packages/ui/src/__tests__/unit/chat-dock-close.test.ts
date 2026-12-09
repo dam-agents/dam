@@ -38,6 +38,7 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
   useArtifactVersions: () => ({ data: [] }),
   useArtifactContent: () => ({ data: undefined, isLoading: false }),
   useArtifactPreview: () => ({ data: "<p>hi</p>", isLoading: false }),
+  useArtifactPageState: () => ({ data: undefined }),
 }));
 vi.mock("../../modules/artifacts/api/mutations.js", () => ({
   useCreateArtifact: () => ({ mutateAsync: vi.fn(), isPending: false }),
