@@ -31,6 +31,9 @@ func GatewayName(pairKey string) string {
 	return pairKey + "-gateway"
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: marks a gateway pod whose configuration dials the release's one ext-authz Service. The controller sets it on a template only beside configuration that does, so a pod without it may still dial its Agent's own ext-authz Service, and that Service must stay while such a pod lives.
+const labelExtAuthzShared = "agent-platform.ai/extauthz"
+
 func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGatewayIP string, cfg *config.Config, ownerRef metav1.OwnerReference, credentialSecrets []corev1.Secret, l7Hosts []string, choices gatewayChoices) *appsv1.StatefulSet {
 	replicas := int32(1)
 	if hibernated {
@@ -54,7 +57,7 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 	falseVal := false
 	gracePeriod := gatewayTerminationGracePeriod
 
-	podLabels := map[string]string{envoyOwnerLabel: owner}
+	podLabels := map[string]string{envoyOwnerLabel: owner, labelExtAuthzShared: "shared"}
 	for k, v := range labels {
 		podLabels[k] = v
 	}

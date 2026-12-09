@@ -130,6 +130,8 @@ type ownerGatewayMember struct {
 func buildOwnerGatewayDeployment(owner string, cfg *config.Config, ownerRefs []metav1.OwnerReference) *appsv1.Deployment {
 	name := ownerGatewayName(cfg.ReleaseName, owner)
 	labels := ownerGatewayLabels(cfg.ReleaseName, owner)
+	podLabels := ownerGatewayLabels(cfg.ReleaseName, owner)
+	podLabels[labelExtAuthzShared] = "shared"
 	envoy := envoyContainer(name, cfg, nil, nil)
 	envoy.VolumeMounts = []corev1.VolumeMount{
 		{Name: ownerGatewayFilesVolume, MountPath: envoyBootstrapMount, ReadOnly: true},
@@ -164,7 +166,7 @@ func buildOwnerGatewayDeployment(owner string, cfg *config.Config, ownerRefs []m
 				RollingUpdate: &appsv1.RollingUpdateDeployment{MaxSurge: &surge, MaxUnavailable: &unavailable},
 			},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{Labels: podLabels},
 				Spec: corev1.PodSpec{
 					ServiceAccountName:            name,
 					AutomountServiceAccountToken:  &falseVal,
