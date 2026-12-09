@@ -7,6 +7,20 @@ apiServer:
     tag: latest
     pullPolicy: Never
 
+# Sentry's images, when an overlay turns it on (values-sentry.yaml): built by
+# //packages/sentry:oci and :oci-data-check, loaded by `cluster:build -- sentry`.
+sentry:
+  onboarder:
+    image:
+      repository: platform-sentry
+      tag: latest
+      pullPolicy: Never
+  dataCheck:
+    image:
+      repository: platform-sentry-data-check
+      tag: latest
+      pullPolicy: Never
+
 controller:
   image:
     repository: platform-controller

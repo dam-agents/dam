@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+#MISE description="One value installs Sentry, wired to the api-server and Keycloak, with no data governance service; off, the chart renders none of it"
+#MISE sources=["**/*.{yaml,yml,tpl}", "policy/*.rego", "controller-config-keys.json", "charts/*.tgz", ".mise/tasks/check/sentry"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+# Renders the chart with sentry.enabled off and on, and the settings an
+# install changes, and reads the manifests back with yq.
+set -euo pipefail
+COMMON=(--namespace default --set terms.version=test --set terms.text='Test Terms'
+  --set virtualization.runner.resources.limits.memory=8Gi
+  --set virtualization.imageCache.hostPath=/var/lib/platform-images
+  --set virtualization.runner.releaseHostPath=/var/lib/platform-runner-releases)
+ON=(--set sentry.enabled=true --set sentry.llm.existingSecret=sentry-llm)
+failed=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1" >&2; failed=1; }
+expect() { # name, got, want
+  if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: want [$3], got [$2]"; fi
+}
+render() { helm template platform . "${COMMON[@]}" "$@"; }
+q() { yq -N -r "$1" "$2"; }
+
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+
+render > "$dir/off.yaml"
+expect "off: no object of Sentry's" "$(q 'select(.metadata.name | test("sentry")) | .metadata.name' "$dir/off.yaml")" ""
+expect "off: the api-server shows no Sentry switch" \
+  "$(q 'select(.kind == "Deployment" and .metadata.name == "platform-apiserver") | .spec.template.spec.containers[0].env[] | select(.name | test("^SENTRY_")) | .name' "$dir/off.yaml")" ""
+
+render "${ON[@]}" > "$dir/on.yaml"
+expect "on: Sentry's objects" "$(q 'select(.metadata.name | test("sentry")) | .kind + " " + .metadata.namespace + " " + .metadata.name' "$dir/on.yaml" | sort | tr '\n' ';')" \
+  "ConfigMap default platform-sentry-state;Deployment default platform-sentry;NetworkPolicy default platform-sentry-ingress;NetworkPolicy default platform-sentry-postgres-ingress;Role default platform-sentry-state;Role platform-agents platform-sentry-agent-reader;RoleBinding default platform-sentry-state;RoleBinding platform-agents platform-sentry-agent-reader;Secret default platform-sentry-data-check-token;Secret default platform-sentry-keycloak-client;Secret default platform-sentry-postgres;Secret default platform-sentry-service-token;Service default platform-sentry;Service default platform-sentry-postgres;ServiceAccount default platform-sentry;StatefulSet default platform-sentry-postgres;"
+api='select(.kind == "Deployment" and .metadata.name == "platform-apiserver") | .spec.template.spec.containers[0].env[]'
+expect "on: the api-server shows the switch" "$(q "$api | select(.name == \"SENTRY_ENABLED\") | .value" "$dir/on.yaml")" "true"
+expect "on: the api-server checks the service token" "$(q "$api | select(.name == \"SENTRY_SERVICE_TOKEN\") | .valueFrom.secretKeyRef.name" "$dir/on.yaml")" "platform-sentry-service-token"
+expect "on: the gate asks Sentry's data check" "$(q "$api | select(.name == \"SENTRY_DATA_CHECK_URL\") | .value" "$dir/on.yaml")" "http://platform-sentry.default.svc.cluster.local:9191"
+expect "on: with the data check token" "$(q "$api | select(.name == \"SENTRY_DATA_CHECK_TOKEN\") | .valueFrom.secretKeyRef.name" "$dir/on.yaml")" "platform-sentry-data-check-token"
+expect "on: the api-server serves the internal Sentry API" "$(q 'select(.kind == "Service" and .metadata.name == "platform-apiserver") | .spec.ports[] | select(.name == "sentry") | .port' "$dir/on.yaml")" "4003"
+pod='select(.kind == "Deployment" and .metadata.name == "platform-sentry") | .spec.template.spec'
+expect "on: one pod, replaced, never rolled" "$(q 'select(.kind == "Deployment" and .metadata.name == "platform-sentry") | .spec.replicas + " " + .spec.strategy.type' "$dir/on.yaml")" "1 Recreate"
+expect "on: the onboarder, the data check and OPA" "$(q "$pod | .containers[].name" "$dir/on.yaml" | tr '\n' ' ')" "onboarder data-check opa "
+onboarder="$pod | .containers[] | select(.name == \"onboarder\") | .env[]"
+expect "on: the onboarder's settings" "$(q "$onboarder | .name" "$dir/on.yaml" | tr '\n' ' ')" \
+  "SENTRY_API_URL SENTRY_SERVICE_TOKEN_FILE SENTRY_DATABASE_URL_FILE SENTRY_OPA_URL SENTRY_DESTINATION_TYPES SENTRY_AGENT_NAMESPACE SENTRY_STATE_NAMESPACE SENTRY_STATE_CONFIGMAP SENTRY_POLL_SECONDS SENTRY_RETRY_SECONDS SENTRY_HEALTH_PORT KEYCLOAK_URL KEYCLOAK_REALM KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET_FILE LLM_BASE_URL LLM_MODEL LLM_API_KEY LOG_LEVEL "
+expect "on: it writes to the api-server's internal Sentry API" "$(q "$onboarder | select(.name == \"SENTRY_API_URL\") | .value" "$dir/on.yaml")" "http://platform-apiserver.default.svc.cluster.local:4003"
+expect "on: the destination types are configuration" "$(q "$onboarder | select(.name == \"SENTRY_DESTINATION_TYPES\") | .value" "$dir/on.yaml")" \
+  '{"hosts":{"github.com":"github","githubcopilot.com":"github"},"templates":{"github-app":"github","github-pat":"github"}}'
+expect "on: the LLM's key comes from its Secret" "$(q "$onboarder | select(.name == \"LLM_API_KEY\") | .valueFrom.secretKeyRef.name + \"/\" + .valueFrom.secretKeyRef.key" "$dir/on.yaml")" "sentry-llm/LLM_API_KEY"
+check="$pod | .containers[] | select(.name == \"data-check\") | .env[]"
+expect "on: the data check's settings, and no audit receiver" "$(q "$check | .name" "$dir/on.yaml" | tr '\n' ' ')" \
+  "SENTRY_DATA_CHECK_PORT SENTRY_DATA_CHECK_TOKEN_FILE SENTRY_DATABASE_URL_FILE SENTRY_OPA_URL SENTRY_AUDIT_NAMESPACE "
+expect "on: OPA listens on the pod's loopback" "$(q "$pod | .containers[] | select(.name == \"opa\") | .args[2]" "$dir/on.yaml")" "--addr=127.0.0.1:8181"
+expect "on: the data check admits the api-server" "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "platform-sentry-ingress") | .spec.ingress[0].from[0].podSelector.matchLabels."app.kubernetes.io/component"' "$dir/on.yaml")" "apiserver"
+expect "on: Sentry's Postgres admits Sentry's pod" "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "platform-sentry-postgres-ingress") | .spec.ingress[0].from[0].podSelector.matchLabels."app.kubernetes.io/component"' "$dir/on.yaml")" "sentry"
+expect "on: the onboarder reads the Agents and nothing more" "$(q 'select(.kind == "Role" and .metadata.name == "platform-sentry-agent-reader") | .rules[0].verbs | join(",")' "$dir/on.yaml")" "get,list,watch"
+expect "on: and patches its own state alone" "$(q 'select(.kind == "Role" and .metadata.name == "platform-sentry-state") | .rules[0].resourceNames[0] + " " + (.rules[0].verbs | join(","))' "$dir/on.yaml")" "platform-sentry-state get,patch"
+realm="$(q 'select(.kind == "ConfigMap" and .metadata.name == "platform-keycloak-realm") | .data."platform-realm.json"' "$dir/on.yaml")"
+expect "on: the realm import makes Sentry's client" "$(printf '%s' "$realm" | yq -p json -r '.clients[] | select(.clientId == "sentry-policy") | .serviceAccountsEnabled + " " + .secret')" 'true $(env:SENTRY_KEYCLOAK_CLIENT_SECRET)'
+expect "on: whose service account reads the realm" "$(printf '%s' "$realm" | yq -p json -r '.users[] | select(.username == "service-account-sentry-policy") | .clientRoles.realm-management | join(",")')" "view-realm,view-users"
+expect "on: the realm import sets the chart's client secret" "$(q 'select(.kind == "Job" and .metadata.name == "platform-keycloak-provision") | .spec.template.spec.containers[0].env[] | select(.name == "SENTRY_KEYCLOAK_CLIENT_SECRET") | .valueFrom.secretKeyRef.name' "$dir/on.yaml")" "platform-sentry-keycloak-client"
+expect "on: no data governance service is named" "$(q 'select(.metadata.name | test("sentry"))' "$dir/on.yaml" | grep -ci 'data-governance' || true)" "0"
+
+render "${ON[@]}" --set sentry.audit.url=http://receiver.example:4318/v1/traces > "$dir/audit.yaml"
+expect "audit: the receiver is named when set" "$(q "$check | select(.name == \"SENTRY_AUDIT_URL\") | .value" "$dir/audit.yaml")" "http://receiver.example:4318/v1/traces"
+render "${ON[@]}" --set sentry.keycloak.existingSecret=my-client --set sentry.keycloak.existingSecretKey=client-secret > "$dir/kc.yaml"
+expect "existing client secret: the chart makes none" "$(q 'select(.kind == "Secret" and .metadata.name == "platform-sentry-keycloak-client") | .metadata.name' "$dir/kc.yaml")" ""
+expect "existing client secret: the onboarder reads it" "$(q "$onboarder | select(.name == \"KEYCLOAK_CLIENT_SECRET_FILE\") | .value" "$dir/kc.yaml") $(q "$pod | .volumes[] | select(.name == \"keycloak-client\") | .secret.secretName" "$dir/kc.yaml")" \
+  "/var/run/secrets/sentry/keycloak/client-secret my-client"
+render --set apiServer.sentry.enabled=true --set apiServer.sentry.serviceTokenSecret=elsewhere-token \
+  --set apiServer.sentry.dataCheck.url=http://check.elsewhere:9191 --set apiServer.sentry.dataCheck.tokenSecret=elsewhere-check > "$dir/apart.yaml"
+expect "a Sentry installed apart: the api-server is wired by hand" "$(q "$api | select(.name == \"SENTRY_DATA_CHECK_URL\") | .value" "$dir/apart.yaml") $(q 'select(.metadata.name | test("^platform-sentry")) | .metadata.name' "$dir/apart.yaml")" "http://check.elsewhere:9191 "
+
+for refused in 'sentry.llm.existingSecret=' 'agentStore.authority=postgres' 'keycloak.enabled=false'; do
+  if render "${ON[@]}" --set "$refused" >/dev/null 2>&1; then bad "a render with $refused succeeded"; else ok "refused: $refused"; fi
+done
+exit "$failed"

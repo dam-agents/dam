@@ -1,0 +1,262 @@
+{{- if .Values.sentry.enabled }}
+{{- /*
+Sentry's pod: the onboarder, the data check and the OPA that serves the data
+rules, one replica, replaced rather than rolled (two onboarders would each
+decide and write the same rules). The onboarder and the data check share
+sentry's stores in Sentry's Postgres: the onboarder writes the data rules and
+the destination entries there and publishes the composed policy to OPA, and
+the data check reads both again every few seconds and asks the same OPA.
+*/ -}}
+{{- if not .Values.sentry.llm.existingSecret }}
+{{- fail "sentry.llm.existingSecret: name the Secret that holds the LLM Sentry's onboarder decides with" }}
+{{- end }}
+{{- if ne .Values.agentStore.authority "crd" }}
+{{- fail "sentry.enabled: Sentry's onboarder watches the Agent custom resources, so it needs agentStore.authority crd" }}
+{{- end }}
+{{- if and (not .Values.keycloak.enabled) (not .Values.sentry.keycloak.existingSecret) }}
+{{- fail "sentry.keycloak.existingSecret: with a Keycloak of your own, make Sentry's client there and name its secret's Secret" }}
+{{- end }}
+{{- $name := include "platform.sentry.fullname" . }}
+{{- $secrets := "/var/run/secrets/sentry" }}
+{{- $opa := printf "http://127.0.0.1:%v" .Values.sentry.opa.port }}
+{{- if .Values.sentry.orgPolicy }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-org-policy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+data:
+  policy.md: {{ .Values.sentry.orgPolicy | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+spec:
+  type: ClusterIP
+  ports:
+    # The data check, which the api-server's egress gate asks.
+    - port: {{ .Values.sentry.dataCheck.port }}
+      targetPort: data-check
+      protocol: TCP
+      name: data-check
+  selector:
+    app.kubernetes.io/component: sentry
+    app.kubernetes.io/instance: {{ .Release.Name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: sentry
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: sentry
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- include "platform.podAnnotations" (dict "root" $) | nindent 6 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      enableServiceLinks: false
+      {{- include "platform.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: onboarder
+          image: {{ include "platform.sentry.image" (dict "root" $ "image" .Values.sentry.onboarder.image) | quote }}
+          imagePullPolicy: {{ .Values.sentry.onboarder.image.pullPolicy }}
+          env:
+            - name: SENTRY_API_URL
+              value: {{ printf "http://%s.%s.svc.cluster.local:%v" (include "platform.apiserver.fullname" .) .Release.Namespace .Values.apiServer.sentry.port | quote }}
+            - name: SENTRY_SERVICE_TOKEN_FILE
+              value: {{ $secrets }}/service/token
+            - name: SENTRY_DATABASE_URL_FILE
+              value: {{ $secrets }}/postgres/url
+            - name: SENTRY_OPA_URL
+              value: {{ $opa | quote }}
+            - name: SENTRY_DESTINATION_TYPES
+              value: {{ .Values.sentry.destinationTypes | toJson | quote }}
+            - name: SENTRY_AGENT_NAMESPACE
+              value: {{ .Values.agentNamespace | quote }}
+            - name: SENTRY_STATE_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: SENTRY_STATE_CONFIGMAP
+              value: {{ printf "%s-state" $name | quote }}
+            - name: SENTRY_POLL_SECONDS
+              value: {{ .Values.sentry.onboarder.pollSeconds | quote }}
+            - name: SENTRY_RETRY_SECONDS
+              value: {{ .Values.sentry.onboarder.retrySeconds | quote }}
+            - name: SENTRY_HEALTH_PORT
+              value: {{ .Values.sentry.onboarder.healthPort | quote }}
+            {{- if .Values.sentry.orgPolicy }}
+            - name: SENTRY_ORG_POLICY_FILE
+              value: /etc/sentry/org-policy/policy.md
+            {{- end }}
+            # The chart's Keycloak in the cluster, as the api-server reaches it;
+            # another Keycloak at its own address.
+            - name: KEYCLOAK_URL
+              {{- if .Values.keycloak.enabled }}
+              value: {{ printf "http://%s.%s.svc.cluster.local:%v" (include "platform.keycloak.fullname" .) .Release.Namespace .Values.keycloak.port | quote }}
+              {{- else }}
+              value: {{ include "platform.url.keycloak" . | quote }}
+              {{- end }}
+            - name: KEYCLOAK_REALM
+              value: {{ .Values.keycloak.realm | quote }}
+            - name: KEYCLOAK_CLIENT_ID
+              value: {{ .Values.sentry.keycloak.clientId | quote }}
+            - name: KEYCLOAK_CLIENT_SECRET_FILE
+              value: {{ $secrets }}/keycloak/{{ include "platform.sentry.keycloakSecretKey" . }}
+            {{- with .Values.sentry.llm }}
+            - name: LLM_BASE_URL
+              {{- if .baseUrl }}
+              value: {{ .baseUrl | quote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef: {name: {{ .existingSecret | quote }}, key: {{ .keys.baseUrl | quote }}}
+              {{- end }}
+            - name: LLM_MODEL
+              {{- if .model }}
+              value: {{ .model | quote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef: {name: {{ .existingSecret | quote }}, key: {{ .keys.model | quote }}}
+              {{- end }}
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ .existingSecret | quote }}, key: {{ .keys.apiKey | quote }}}
+            {{- end }}
+            - name: LOG_LEVEL
+              value: {{ .Values.sentry.onboarder.logLevel | quote }}
+          ports:
+            - containerPort: {{ .Values.sentry.onboarder.healthPort }}
+              name: health
+          # Ready after its first loop that listed the Agents and reached the
+          # internal Sentry API; alive while the process serves.
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.sentry.onboarder.resources | nindent 12 }}
+          volumeMounts:
+            - {name: service-token, mountPath: {{ $secrets }}/service, readOnly: true}
+            - {name: postgres, mountPath: {{ $secrets }}/postgres, readOnly: true}
+            - {name: keycloak-client, mountPath: {{ $secrets }}/keycloak, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.sentry.orgPolicy }}
+            - {name: org-policy, mountPath: /etc/sentry/org-policy, readOnly: true}
+            {{- end }}
+        - name: data-check
+          image: {{ include "platform.sentry.image" (dict "root" $ "image" .Values.sentry.dataCheck.image) | quote }}
+          imagePullPolicy: {{ .Values.sentry.dataCheck.image.pullPolicy }}
+          env:
+            - name: SENTRY_DATA_CHECK_PORT
+              value: {{ .Values.sentry.dataCheck.port | quote }}
+            - name: SENTRY_DATA_CHECK_TOKEN_FILE
+              value: {{ $secrets }}/data-check/token
+            - name: SENTRY_DATABASE_URL_FILE
+              value: {{ $secrets }}/postgres/url
+            - name: SENTRY_OPA_URL
+              value: {{ $opa | quote }}
+            - name: SENTRY_AUDIT_NAMESPACE
+              value: {{ .Values.agentNamespace | quote }}
+            {{- with .Values.sentry.audit.url }}
+            - name: SENTRY_AUDIT_URL
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            - containerPort: {{ .Values.sentry.dataCheck.port }}
+              name: data-check
+          # It serves once the classifier's model has loaded.
+          startupProbe:
+            httpGet: {path: /healthz, port: data-check}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: data-check}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: data-check}
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.sentry.dataCheck.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data-check-token, mountPath: {{ $secrets }}/data-check, readOnly: true}
+            - {name: postgres, mountPath: {{ $secrets }}/postgres, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        # Serves the composed data rules on the pod's loopback alone. It has no
+        # probe, as the api-server's OPA: a kubelet probe comes from outside
+        # the pod, and the data check answers undecided, so the gate refuses,
+        # while OPA cannot decide. The onboarder publishes the policy again
+        # after OPA restarts.
+        - name: opa
+          image: {{ .Values.sentry.opa.image | default .Values.apiServer.opa.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - run
+            - --server
+            - --addr=127.0.0.1:{{ .Values.sentry.opa.port }}
+            - --diagnostic-addr=127.0.0.1:{{ add .Values.sentry.opa.port 1 }}
+            - --skip-version-check
+            - --log-level=error
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.sentry.opa.resources | nindent 12 }}
+      volumes:
+        - name: service-token
+          secret: {secretName: {{ printf "%s-service-token" $name }}}
+        - name: data-check-token
+          secret: {secretName: {{ printf "%s-data-check-token" $name }}}
+        - name: postgres
+          secret: {secretName: {{ include "platform.sentry.postgres.fullname" . }}}
+        - name: keycloak-client
+          secret: {secretName: {{ include "platform.sentry.keycloakSecretName" . }}}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.sentry.orgPolicy }}
+        - name: org-policy
+          configMap:
+            name: {{ $name }}-org-policy
+        {{- end }}
+{{- end }}

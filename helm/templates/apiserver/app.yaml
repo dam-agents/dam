@@ -21,7 +21,7 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
-    {{- if and .Values.apiServer.sentry.enabled .Values.apiServer.sentry.serviceTokenSecret }}
+    {{- if include "platform.sentry.api" . }}
     # Sentry's in-cluster API, which no ingress routes to.
     - port: {{ .Values.apiServer.sentry.port }}
       targetPort: sentry
@@ -191,7 +191,7 @@ spec:
               name: harness
             - containerPort: {{ .Values.apiServer.extAuthzPort }}
               name: ext-authz
-            {{- if and .Values.apiServer.sentry.enabled .Values.apiServer.sentry.serviceTokenSecret }}
+            {{- if include "platform.sentry.api" . }}
             - containerPort: {{ .Values.apiServer.sentry.port }}
               name: sentry
             {{- end }}
@@ -375,8 +375,8 @@ spec:
             - name: TELEGRAM_BOT_USERNAME
               value: {{ .Values.apiServer.telegramBotName | quote }}
             {{- end }}
+            {{- if include "platform.sentry.switch" . }}
             {{- with .Values.apiServer.sentry }}
-            {{- if .enabled }}
             - name: SENTRY_ENABLED
               value: "true"
             {{- with .name }}
@@ -387,7 +387,8 @@ spec:
             - name: SENTRY_DESCRIPTION
               value: {{ . | quote }}
             {{- end }}
-            {{- with .serviceTokenSecret }}
+            {{- end }}
+            {{- with include "platform.sentry.serviceTokenSecret" . }}
             - name: SENTRY_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -397,21 +398,18 @@ spec:
             - name: SENTRY_PORT
               value: {{ $.Values.apiServer.sentry.port | quote }}
             {{- end }}
-            {{- with .dataCheck }}
-            {{- if .url }}
+            {{- with include "platform.sentry.dataCheckUrl" . }}
             - name: SENTRY_DATA_CHECK_URL
-              value: {{ .url | quote }}
+              value: {{ . | quote }}
             - name: SENTRY_DATA_CHECK_TIMEOUT_MS
-              value: {{ mul (.timeoutSeconds | int) 1000 | quote }}
-            {{- with .tokenSecret }}
+              value: {{ mul ($.Values.apiServer.sentry.dataCheck.timeoutSeconds | int) 1000 | quote }}
+            {{- with include "platform.sentry.dataCheckTokenSecret" $ }}
             - name: SENTRY_DATA_CHECK_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ . | quote }}
                   key: token
                   optional: true
-            {{- end }}
-            {{- end }}
             {{- end }}
             {{- end }}
             {{- end }}

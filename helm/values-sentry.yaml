@@ -1,0 +1,16 @@
+# Sentry on a local install, over values-local.yaml: the overlay the Sentry
+# e2e tier runs on (packages/e2e/integration/src/tests/sentry/README.md).
+#   mise run cluster:install -- --helm-values helm/values-sentry.yaml
+# The LLM Secret is the install's own, made before (the README says how), and
+# never part of a values file.
+sentry:
+  enabled: true
+  llm:
+    existingSecret: sentry-llm
+
+apiServer:
+  sentry:
+    name: Sentry
+    description: >-
+      Fill in this agent's tool rules from its description, apply the company
+      security policy to every call, and check which data each call carries.

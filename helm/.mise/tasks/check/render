@@ -19,6 +19,10 @@ COMMON=(--include-crds --namespace default --set terms.version=test --set terms.
 # release stager — and, with the telemetry backend on, the collector's runner
 # scrape and its RBAC.
 helm template platform . "${COMMON[@]}" --set clickstack.enabled=true | "${KUBECONFORM[@]}" "$@"
+# With Sentry installed: its pod, its Postgres, its Secrets, RBAC and
+# NetworkPolicies, and the api-server and Keycloak wired to it.
+helm template platform . "${COMMON[@]}" --set sentry.enabled=true --set sentry.llm.existingSecret=sentry-llm \
+  | "${KUBECONFORM[@]}" "$@"
 # On OpenShift the runner's, the cache's and the stager's ServiceAccounts take
 # the built-in SCC the install names.
 helm template platform . "${COMMON[@]}" \

@@ -2063,6 +2063,10 @@ apiServer:
   # Agent with Sentry on. Off by default:
   # an owner then sees no Sentry switch
   # on an Agent, and the api-server mounts no `/internal/sentry` API.
+  # `sentry.enabled` (below, top level) installs Sentry with this release and
+  # fills in `enabled`, `serviceTokenSecret`, `dataCheck.url` and
+  # `dataCheck.tokenSecret` for it; set them here only for a Sentry installed
+  # apart from the release.
   sentry:
     # Shows each Agent's Sentry switch, in its General settings.
     enabled: false
@@ -2099,6 +2103,119 @@ apiServer:
       tokenSecret: ""
       # How long the gate waits for a verdict, the check's own wait included.
       timeoutSeconds: 6
+
+# -- Sentry, installed with this release: its onboarder, which fills in each
+# Agent's tool rules from its description and splits the company security
+# policy and each Agent's policy into rules, and its data check, which the
+# egress gate asks about the data each call of an Agent with Sentry on carries
+# (docs/architecture/sentry.md). One pod runs both, beside an OPA that serves
+# the data rules on its loopback, with a small Postgres of its own for the
+# written data rules and the destination entries. The api-server is wired to
+# it (apiServer.sentry above): the switch, the service token, the data check's
+# address and its token. Off by default. Needs the Agent store on the custom
+# resources (agentStore.authority `crd`), which the onboarder watches.
+sentry:
+  enabled: false
+  # A Secret in the release namespace with the LLM the onboarder decides
+  # with: its API key, base URL and model, under the keys below. Required.
+  llm:
+    existingSecret: ""
+    keys:
+      apiKey: LLM_API_KEY
+      baseUrl: LLM_BASE_URL
+      model: LLM_MODEL
+    # Set either to use it instead of the Secret's key.
+    baseUrl: ""
+    model: ""
+  # What type of destination each Connection's host is, for the destination
+  # catalogue the data rules match on: by the Connection's Template id, else
+  # by the domain its host is under. A host neither names has no type. A
+  # custom MCP server Connection names no service, so its type comes from its
+  # domain.
+  destinationTypes:
+    templates:
+      github-pat: github
+      github-app: github
+    hosts:
+      githubcopilot.com: github
+      github.com: github
+  # More organisation policy text for the Rules Builder, after its built-in
+  # description policy. Empty: none. This is not the company security
+  # policy, which an Operator writes on the Operator page.
+  orgPolicy: ""
+  # The confidential Keycloak client whose service account reads the realm's
+  # roles, which the company security policy names. With the chart's
+  # Keycloak (keycloak.enabled) the realm import makes it, with a secret the
+  # chart generates and keeps. With another Keycloak, make the client there
+  # (service account on, realm-management view-realm and view-users, the
+  # kc-admin-api scope) and name its secret's Secret here.
+  keycloak:
+    clientId: sentry-policy
+    existingSecret: ""
+    existingSecretKey: secret
+  onboarder:
+    image:
+      repository: quay.io/dam-agents/sentry
+      tag: ""
+      pullPolicy: IfNotPresent
+    # The pause between two loops, and how long a failed onboarding, split or
+    # write waits before it is tried again.
+    pollSeconds: 5
+    retrySeconds: 60
+    healthPort: 8080
+    logLevel: INFO
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+  dataCheck:
+    image:
+      repository: quay.io/dam-agents/sentry-data-check
+      tag: ""
+      pullPolicy: IfNotPresent
+    port: 9191
+    # The classifier's model loads once, at start; the check is ready after.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 1Gi
+      limits:
+        memory: 3Gi
+  # The OPA that serves the composed data rules, on the pod's loopback; the
+  # onboarder publishes them, and again whenever OPA restarts. Empty image:
+  # apiServer.opa.image.
+  opa:
+    image: ""
+    port: 8181
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 256Mi
+  # Sentry's own Postgres, for the written data rules and the destination
+  # entries. Empty image: postgres.image.
+  postgres:
+    image: ""
+    storage: 1Gi
+    storageClass: ""
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  # An OTLP/HTTP traces endpoint, such as Sentry's data governance receiver,
+  # that is sent a span of each call the data check decided, without
+  # waiting: nothing it does changes a decision. Empty: none is sent.
+  audit:
+    url: ""
+  # Ingress to the data check from the api-server alone, and to Sentry's
+  # Postgres from the Sentry pod alone.
+  networkPolicy:
+    enabled: true
 
 # -- Where Agents and user budgets are authoritative.
 #

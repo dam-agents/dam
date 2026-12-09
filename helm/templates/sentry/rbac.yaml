@@ -1,0 +1,96 @@
+{{- if .Values.sentry.enabled }}
+{{- /*
+The onboarder watches the Agent resources of the agent namespace (read only)
+and keeps its own state in one ConfigMap of the release namespace, which the
+chart makes empty once and then carries whatever the onboarder last wrote, so
+an upgrade does not clear it and no Agent is onboarded again. It is kept on
+uninstall, so a reinstall decides nothing again.
+*/ -}}
+{{- $name := include "platform.sentry.fullname" . }}
+{{- $state := printf "%s-state" $name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-agent-reader
+  namespace: {{ .Values.agentNamespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+rules:
+  - apiGroups: ["agent-platform.ai"]
+    resources: ["agents"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-agent-reader
+  namespace: {{ .Values.agentNamespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-agent-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $state | quote }}]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-state
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- $held := lookup "v1" "ConfigMap" .Release.Namespace $state }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $state }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+  annotations:
+    helm.sh/resource-policy: keep
+{{- if and $held $held.data }}
+data:
+  {{- toYaml $held.data | nindent 2 }}
+{{- end }}
+{{- end }}

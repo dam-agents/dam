@@ -50,6 +50,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "platform.keycloak.secrets.fullname" . }}
                   key: PLATFORM_API_CLIENT_SECRET
+            {{- if .Values.sentry.enabled }}
+            - name: SENTRY_KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "platform.sentry.keycloakSecretName" . }}
+                  key: {{ include "platform.sentry.keycloakSecretKey" . }}
+            {{- end }}
           volumeMounts:
             - name: realm-config
               mountPath: /config
