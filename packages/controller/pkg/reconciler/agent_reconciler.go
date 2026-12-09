@@ -606,7 +606,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	runnerAccepted := lastReady != nil && !parkedLast
 	gatewayUp := running && !hardStop && runnerAccepted && !served
 	if gatewayUp {
-		if err := applyGateway(); err != nil {
+		if err := applyGateway(); stderrors.Is(err, errAgentDeleted) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		if running {
@@ -644,9 +646,13 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		}
 		pairAtRest = !machineRuns
 	}
-	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, machineRuns, leafRead)
+	asked := machineRuns
+	machine, runnerReached, secretRefused, err = r.reconcileVMAgent(ctx, agent, ownerRef, gatewayIP, &machineRuns, leafRead)
 	if stderrors.Is(err, errAgentDeleted) {
 		return nil
+	}
+	if asked && !machineRuns {
+		running, pairAtRest = false, true
 	}
 	if stderrors.Is(err, errLeafSecretPending) || stderrors.Is(err, errRunnerTLSPending) {
 		r.publishCertificateWait(ctx, agent, err)
@@ -775,7 +781,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 
 	// UNIT_BOUNDARY_DESCRIPTION: only this agent's own pass moves it onto its owner gateway. The workqueue serializes one agent's passes, so the move cannot race this one, which is what a move from a sibling's pass or from the rollout sweep did: it could record a desired-up the agent's own pass was about to overwrite, or move an agent this pass is parking and record it up. The move renders the owner gateway itself, under its lock, since the render this pass already made runs before the pass knows whether it parks, and a failed one only logs. The slot its Service records is what the move maps, and an agent without one has not been rendered yet, so its next pass comes back to it. The own gateway's objects stay until the next pass reads the Service as moved, so its leaf outlives this pass by one while cert-manager issues the owner gateway's.
 	if !served && ownerGatewayOn && !hardStop && !parked {
-		if r.moveOntoOwnerGateway(ctx, owner, agent, running) {
+		movedOn, err := r.moveOntoOwnerGateway(ctx, owner, agent, running)
+		if err != nil {
+			return nil
+		}
+		if movedOn {
 			served = true
 			timer.mark("ownerGatewayMove")
 		} else if running && r.requeue != nil {
@@ -783,7 +793,9 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		}
 	}
 	if !gatewayUp || !running || served {
-		if err := applyGateway(); err != nil {
+		if err := applyGateway(); stderrors.Is(err, errAgentDeleted) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 	}

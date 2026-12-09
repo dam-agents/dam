@@ -143,14 +143,23 @@ func (r *AgentReconciler) reclaimedSinceRead(ctx context.Context, read *apiv1.Ag
 	if err != nil {
 		return false, err
 	}
-	return r.reclaimedSince(read, live), nil
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the timeout is the live one, since an Agent moved from never sleeping to a finite timeout since the read is reclaimable, and the read's zero would keep it running.
-func (r *AgentReconciler) reclaimedSince(read *apiv1.Agent, live *unstructured.Unstructured) bool {
 	annotations := live.GetAnnotations()
 	if annotations[annReclaimedAt] == read.Annotations[annReclaimedAt] {
-		return false
+		return false, nil
 	}
-	return !shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC())
+	// UNIT_BOUNDARY_DESCRIPTION: the timeout is the live one, since an Agent moved from never sleeping to a finite timeout since the read is reclaimable, and the read's zero would keep it running.
+	return !shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()), nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and nothing woke it since, with its record down. Called under the owner's lock, it covers the pass that read the Agent before the reclaim's stamp and the pass that read the stamp but the record from before the reclaim took it down. A record that is up is a turn the idle check keeps running, and a parked Invocation target keeps asking to run.
+func (r *AgentReconciler) reclaimedAsleep(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured) (bool, error) {
+	annotations := live.GetAnnotations()
+	if annotations[annReclaimedAt] == "" || shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) {
+		return false, nil
+	}
+	if parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady)) {
+		return false, nil
+	}
+	up, err := r.gatewayDesiredUp(ctx, read.Name)
+	return !up, err
 }

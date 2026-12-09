@@ -2,13 +2,18 @@ package reconciler
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
@@ -120,7 +125,7 @@ func TestAWakeAfterAReclaimRecordsTheAgentUp(t *testing.T) {
 	assert.True(t, node.spec("my-agent").Running)
 }
 
-// TEST_SCENARIO: a parked start asks the runner before it records anything, so a reclaim that landed since the pass read the agent is found at the runner call: the pass asks for the machine stopped rather than start one that could be refused and reclaim another agent for it.
+// TEST_SCENARIO: a parked start asks the runner before it records anything, so a reclaim that landed since the pass read the agent is found at the runner call: the pass asks for the machine stopped rather than start one that could be refused and reclaim another agent for it, counts no machine for it, and publishes the agent hibernated rather than the readiness of a start it no longer makes.
 func TestAReclaimBeforeTheRunnerCallAsksForTheMachineStopped(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
@@ -137,6 +142,9 @@ func TestAReclaimBeforeTheRunnerCallAsksForTheMachineStopped(t *testing.T) {
 	for _, spec := range node.ensures()[before:] {
 		assert.False(t, spec.Running, "the pass asked the runner to start the machine the reclaim stopped")
 	}
+	counted, _ := r.vmRunning.Load("my-agent")
+	assert.NotEqual(t, true, counted, "the pass counted the machine the reclaim stopped as running")
+	assert.Equal(t, apiv1.ReasonHibernated, readyCondition(t, r, "my-agent").Reason)
 }
 
 // TEST_SCENARIO: a reclaim can land after the pass asked the runner and before it moves the agent onto its owner gateway. The move carries over the agent's own gateway, which the reclaim took down, rather than record up the pass's stale decision.
@@ -163,11 +171,109 @@ func TestAMoveAfterAReclaimRecordsTheAgentDown(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.scaleOwnerGateway(ctx, testOwner, 1))
 
-	require.True(t, r.moveOntoOwnerGateway(ctx, testOwner, stale, true), "the agent moved onto its owner gateway")
+	movedOn, err := r.moveOntoOwnerGateway(ctx, testOwner, stale, true)
+	require.NoError(t, err)
+	require.True(t, movedOn, "the agent moved onto its owner gateway")
 	up, ok, err := r.servedDesiredUp(ctx, "my-agent")
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.False(t, up)
 	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
 	assert.False(t, node.spec("my-agent").Running)
+}
+
+func reclaimForTest(t *testing.T, r *AgentReconciler) {
+	t.Helper()
+	freed, err := r.hibernateReclaimed(context.Background(), []reclaimCandidate{{name: "my-agent", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+	require.NoError(t, err)
+	require.Equal(t, 1, freed)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent store that runs a hook once, after the first status write that follows `armed`, so a test can land a reclaim between a pass's gateway write and its runner call.
+type statusHookedBackend struct {
+	AgentBackend
+	armed func() bool
+	fired atomic.Bool
+	after func()
+}
+
+func (b *statusHookedBackend) UpdateStatus(ctx context.Context, name string, mutate func(*apiv1.AgentStatus)) error {
+	err := b.AgentBackend.UpdateStatus(ctx, name, mutate)
+	if b.armed() && b.fired.CompareAndSwap(false, true) {
+		b.after()
+	}
+	return err
+}
+
+// TEST_SCENARIO: a reclaim lands after the pass scaled the agent's own gateway up and before its runner call, here right after the pass published the gateway pod ready. The runner call, under the lock the reclaim took, asks for the machine stopped, and the pass publishes the agent hibernated rather than the readiness of the start it no longer makes.
+func TestAReclaimAfterTheGatewayWakeLeavesTheAgentHibernated(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	_, err := r.client.CoreV1().Pods("test-agents").Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: GatewayName("my-agent") + "-0", Namespace: "test-agents"},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	stale := getAgent(t, r, "my-agent")
+	gen := stale.Generation
+	stale.Status.ObservedGeneration = gen
+	stale.Status.Conditions = []metav1.Condition{
+		{Type: apiv1.ConditionAgentPodReady, Status: metav1.ConditionTrue, Reason: "PodReady", ObservedGeneration: gen},
+		{Type: apiv1.ConditionReconciled, Status: metav1.ConditionTrue, Reason: "Reconciled", ObservedGeneration: gen},
+		{Type: apiv1.ConditionGatewayPodReady, Status: metav1.ConditionFalse, Reason: "PodNotReady", ObservedGeneration: gen},
+		{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: "PodsNotReady", ObservedGeneration: gen},
+	}
+	var inPass atomic.Bool
+	r.backend = &statusHookedBackend{AgentBackend: r.backend, armed: inPass.Load, after: func() { reclaimForTest(t, r) }}
+	before := len(node.ensures())
+
+	inPass.Store(true)
+	require.NoError(t, r.Reconcile(ctx, stale))
+	require.True(t, reclaimedAgent(t, r, "my-agent"), "the reclaim landed during the pass")
+	for _, spec := range node.ensures()[before:] {
+		assert.False(t, spec.Running, "the pass asked the runner to start the machine the reclaim stopped")
+	}
+	assert.Equal(t, apiv1.ReasonHibernated, readyCondition(t, r, "my-agent").Reason)
+}
+
+// TEST_SCENARIO: the pass that the reclaim's stamp queued reads the stamp, but reads the agent's gateway record before the reclaim took it down, so it would keep the machine up for a record that is no longer there. The runner call reads the record again under the lock and asks for the machine stopped.
+func TestAPassThatReadTheRecordBeforeTheReclaimStopsTheMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	reclaimForTest(t, r)
+	var stale atomic.Bool
+	stale.Store(true)
+	r.client.(*fake.Clientset).PrependReactor("get", "statefulsets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() != GatewayName("my-agent") || !stale.CompareAndSwap(true, false) {
+			return false, nil, nil
+		}
+		one := int32(1)
+		return true, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: GatewayName("my-agent"), Namespace: "test-agents"}, Spec: appsv1.StatefulSetSpec{Replicas: &one}}, nil
+	})
+	before := len(node.ensures())
+
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	require.False(t, stale.Load(), "the pass read the record from before the reclaim")
+	for _, spec := range node.ensures()[before:] {
+		assert.False(t, spec.Running, "the pass asked the runner to start the machine the reclaim stopped")
+	}
+}
+
+// TEST_SCENARIO: an Agent deleted after the pass read it ends the pass quietly at the gateway's live read, as it does at the runner call.
+func TestAPassForAnAgentDeletedSinceItsReadEndsQuietly(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+	stale := getAgent(t, r, "my-agent")
+	require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+
+	assert.NoError(t, r.Reconcile(ctx, stale))
 }
