@@ -2115,6 +2115,14 @@ func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T
 		_, err := r.ensureOwnerGateway(ctx, testOwner)
 		require.NoError(t, err)
 	}
+	probe := r.ownerProbeClient.Transport.(*http.Transport)
+	dial, probed := probe.DialContext, map[string]int{}
+	probe.DisableKeepAlives = true
+	probe.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		probed[addr]++
+		return dial(ctx, network, addr)
+	}
+	aaListener := net.JoinHostPort("10.42.0.9", strconv.Itoa(ownerGatewayProxyPort(1)))
 
 	r.ownerGatewayBudget = 0
 	render()
@@ -2129,8 +2137,10 @@ func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T
 	owe()
 	now = now.Add(time.Minute)
 	requeued = nil
+	clear(probed)
 	render()
 	require.False(t, r.ownerGatewayOn(testOwner))
+	require.Positive(t, probed[aaListener], "the wide render this pass tries serves aa-agent, so its debt is probed")
 	for _, q := range requeued {
 		assert.NotContains(t, q, "aa-agent", "the refusing pass probed aa-agent for the wide render it then discarded, and requeues it for nothing")
 	}
@@ -2138,6 +2148,7 @@ func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T
 
 	owe()
 	requeued = nil
+	clear(probed)
 	for range 5 {
 		now = now.Add(3 * time.Second)
 		render()
@@ -2145,6 +2156,7 @@ func TestOwnerGateway_ARefusedOwnerNeverWaitsOnAnAgentOffItsGateway(t *testing.T
 	for _, q := range requeued {
 		assert.NotContains(t, q, "aa-agent", "the refused owner does not render aa-agent, so nothing on it is awaited")
 	}
+	assert.Zero(t, probed[aaListener], "while the refusal holds, aa-agent's listener is never asked for")
 
 	// TEST_SCENARIO: an agent the refused owner still serves keeps its recheck: with a second pod no receipt is taken, so its debt is asked again.
 	surging := ownerGatewayPod("10.42.0.10")
