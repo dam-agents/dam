@@ -1,6 +1,7 @@
 import { CONFIGURE_SESSION_METHOD, PIN_MODEL_METHOD } from "agent-runtime-api";
 import {
   type DefaultKind,
+  type PlatformUndeliveredPrompt,
   type PromptBlock,
   SessionMode,
 } from "api-server-api";
@@ -30,6 +31,7 @@ import {
   finalizeAllStreaming,
   hasStreamingAssistant,
   hasWorkingReply,
+  resendOf,
 } from "../../acp/session-projection.js";
 import {
   useAgentRunState,
@@ -44,7 +46,7 @@ import { projectLines } from "../lib/project-lines.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
 import { sessionCache } from "../lib/session-cache.js";
-import { readUndelivered } from "../lib/undelivered-store.js";
+import { readUndelivered, SENDING_REASON } from "../lib/undelivered-store.js";
 import { NO_ATTRIBUTION, type RewriteMode } from "../store/sessions.js";
 import { useAcpConnection } from "./use-acp-connection.js";
 import { type SendPromptOptions, useAcpPrompt } from "./use-acp-prompt.js";
@@ -226,6 +228,9 @@ export function useAcpSession(
     useStore.getState().setSessionError(null);
   }, [resetConnection, setSessionId, setMessages, selectedAgent]);
 
+  const resendRef = useRef<(record: PlatformUndeliveredPrompt) => void>(
+    () => {},
+  );
   const resumeSession = useCallback(
     async (sid: string) => {
       if (!selectedAgent) return;
@@ -266,6 +271,8 @@ export function useAcpSession(
           .getState()
           .messages.filter((m) => m.unconfirmed !== undefined || m.queued);
         setMessages(local.length === 0 ? fresh : [...fresh, ...local]);
+        for (const record of readUndelivered(draftKey(selectedAgent, sid)))
+          if (record.reason === SENDING_REASON) resendRef.current(record);
 
         try {
           const match = await findAgentSession(selectedAgent, sid);
@@ -344,6 +351,12 @@ export function useAcpSession(
     textareaRef,
     delivery,
   });
+  useEffect(() => {
+    resendRef.current = (record) => {
+      const { text, blocks } = resendOf(record);
+      void promptAgent(text, undefined, { blocks, promptId: record.id });
+    };
+  }, [promptAgent]);
 
   const chooseSessionModel = useCallback(
     async (value: string, onPinned?: () => void) => {
@@ -480,18 +493,6 @@ export function useAcpSession(
     },
     [selectedAgent, ensureLive, resumeSession, setMessages],
   );
-
-  const historyReloadRequest = useStore((s) => s.historyReloadRequest);
-  const handledReloadRef = useRef(historyReloadRequest?.seq ?? 0);
-  useEffect(() => {
-    if (!historyReloadRequest || !selectedAgent) return;
-    if (historyReloadRequest.seq <= handledReloadRef.current) return;
-    handledReloadRef.current = historyReloadRequest.seq;
-    if (useStore.getState().sessionId !== historyReloadRequest.sessionId)
-      return;
-    sessionCache.forget(selectedAgent, historyReloadRequest.sessionId);
-    void resumeSession(historyReloadRequest.sessionId);
-  }, [historyReloadRequest, selectedAgent, resumeSession]);
 
   reloadAfterResetRef.current = (sid: string) => {
     if (selectedAgent) sessionCache.forget(selectedAgent, sid);

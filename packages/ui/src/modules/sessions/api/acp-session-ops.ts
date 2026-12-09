@@ -6,7 +6,6 @@ import {
   sessionMatchesQuery,
 } from "agent-runtime-api";
 import {
-  type PlatformUndeliveredPrompt,
   type PromptBlock,
   SessionMode,
   SessionType,
@@ -130,15 +129,6 @@ export async function findAgentSession(
   return sessions[0] ?? null;
 }
 
-export async function reloadAgentSessionHistory(
-  agentId: string,
-  sessionId: string,
-): Promise<void> {
-  await withConnection(agentId, (conn) =>
-    conn.agent.request("platform/reloadHistory", { sessionId }),
-  );
-}
-
 export async function deleteAgentSession(
   agentId: string,
   sessionId: string,
@@ -198,17 +188,6 @@ export async function forgetUndeliveredPrompt(
 ): Promise<void> {
   await withConnection(agentId, (conn) =>
     conn.agent.request("platform/forgetUndelivered", { sessionId, id }),
-  );
-}
-
-export async function handOverUndelivered(
-  agentId: string,
-  sessionId: string,
-  prompts: PlatformUndeliveredPrompt[],
-): Promise<void> {
-  if (prompts.length === 0) return;
-  await withConnection(agentId, (conn) =>
-    conn.agent.request("platform/recordUndelivered", { sessionId, prompts }),
   );
 }
 

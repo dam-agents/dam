@@ -2959,6 +2959,30 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
    * history, so the Replay Log never starts over with only the new turn. A
    * load that fails refuses the prompt.
    */
+  const heldPromptIds = new Set<string>();
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a chat resends a prompt it has no confirmation
+   * for, after a reload, with the same prompt id. A prompt id this runtime
+   * already holds, waiting, running, held for its Session's load, or written
+   * to the Session's log, is answered as a duplicate and never runs twice.
+   */
+  function promptAlreadyHere(sessionId: string, promptId: string): boolean {
+    if (heldPromptIds.has(`${sessionId}:${promptId}`)) return true;
+    if (promptScheduler.activeTurnId(sessionId) === promptId) return true;
+    if (queueStore.entries(sessionId).some((e) => e.promptId === promptId))
+      return true;
+    const quoted = `"${promptId}"`;
+    return transcript
+      .lines(sessionId)
+      .frames.some(
+        (line) =>
+          line.includes(quoted) &&
+          (line.includes("platform/queueRecord") ||
+            line.includes("user_message_chunk")),
+      );
+  }
+
   function holdPromptUntilReady(
     channel: ClientChannel,
     id: JsonRpcId,
@@ -2966,7 +2990,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     data: string,
   ): void {
     engage(channel, sessionId);
-    controller.whenReady(sessionId, () => handleClientMessage(channel, data));
+    const promptId = platformString(parseFrame(data), "promptId");
+    const held = promptId === null ? null : `${sessionId}:${promptId}`;
+    if (held !== null) heldPromptIds.add(held);
+    controller.whenReady(sessionId, () => {
+      if (held !== null) heldPromptIds.delete(held);
+      handleClientMessage(channel, data);
+    });
     if (controller.stateOf(sessionId) !== "unknown") return;
     bootstrap.fill(sessionId, (loaded) => {
       if (loaded) return;
@@ -3048,6 +3078,27 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             );
         }
         answerQueueEdit(channel, frame.id, removed !== null);
+        return;
+      }
+
+      const sentPromptId =
+        method === "session/prompt" ? platformString(frame, "promptId") : null;
+      if (
+        paramsSid &&
+        sentPromptId !== null &&
+        promptAlreadyHere(paramsSid, sentPromptId)
+      ) {
+        deps.log?.(
+          `ignored a prompt sent again for ${paramsSid}: ${sentPromptId} is already here`,
+        );
+        sendToChannel(
+          channel,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            result: { _meta: { platform: { duplicate: true } } },
+          }),
+        );
         return;
       }
 

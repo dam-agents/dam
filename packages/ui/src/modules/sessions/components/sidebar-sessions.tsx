@@ -301,9 +301,7 @@ function AllAgentsSessionRow({
       onResume={onOpen}
       onRename={() => actions.rename(session)}
       onDelete={() => void actions.delete(session)}
-      {...(session.mode !== SessionMode.Terminal && {
-        onReloadHistory: () => actions.reloadHistory(session),
-      })}
+      {...(session.mode !== SessionMode.Terminal && {})}
       {...(actions.exportTimeline && {
         onExportTimeline: () => actions.exportTimeline?.(session),
       })}

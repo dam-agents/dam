@@ -38,7 +38,6 @@ import { RECONNECT_DELAYS } from "../../acp/utils.js";
 import { agentsKeys } from "../../agents/api/queries.js";
 import { isAccessRevokedClose } from "../../agents/lib/access-revoked.js";
 import { readContinuedFrom } from "../../invocations/api/queries.js";
-import { handOverUndelivered } from "../api/acp-session-ops.js";
 import { seedStartedSession } from "../api/queries.js";
 import { settledNextSessionPair } from "../api/session-pair.js";
 import { draftKey } from "../lib/draft-key.js";
@@ -52,9 +51,10 @@ import { sessionCache } from "../lib/session-cache.js";
 import { pairMeta } from "../lib/session-pair-options.js";
 import { lastReportedCommands } from "../lib/skill-commands.js";
 import {
-  clearUndelivered,
+  forgetSending,
   forgetUndelivered,
   readUndelivered,
+  SENDING_REASON,
 } from "../lib/undelivered-store.js";
 
 const REPLAY_IDLE_WINDOW_MS = 3000;
@@ -125,6 +125,22 @@ interface UseAcpConnectionResult {
   retry: () => void;
   reloadOnFreshChannel: () => void;
   reset: () => void;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a send's record waits in the browser until the runtime confirms the prompt, accepted or started, on whichever connection that confirmation arrives; then the record goes, so a reload never sends a confirmed prompt again. */
+function confirmingSends(
+  agentId: string | null,
+  inner: UpdateHandler,
+): UpdateHandler {
+  return (update, sessionId, frame) => {
+    if (
+      agentId !== null &&
+      (update.sessionUpdate === "platform_prompt_accepted" ||
+        update.sessionUpdate === "platform_prompt_started")
+    )
+      forgetSending(draftKey(agentId, sessionId), update.promptId);
+    inner(update, sessionId, frame);
+  };
 }
 
 export function useAcpConnection(
@@ -262,10 +278,13 @@ export function useAcpConnection(
       const handler = makeUpdateHandler();
       const { connection, ws, forksSessions } = await openInitializedConnection(
         selectedAgent,
-        withDeliveryTracking(delivery, (update, updateSessionId, frame) => {
-          if (listening && generation === generationRef.current)
-            handler(update, updateSessionId, frame);
-        }),
+        withDeliveryTracking(
+          delivery,
+          confirmingSends(selectedAgent, (update, updateSessionId, frame) => {
+            if (listening && generation === generationRef.current)
+              handler(update, updateSessionId, frame);
+          }),
+        ),
       );
       ws.addEventListener("close", () => releaseStartSlot(holders));
 
@@ -361,7 +380,10 @@ export function useAcpConnection(
       if (!selectedAgent) throw new Error("No agent selected");
       const { connection, ws } = await openInitializedConnection(
         selectedAgent,
-        withDeliveryTracking(delivery, () => {}),
+        withDeliveryTracking(
+          delivery,
+          confirmingSends(selectedAgent, () => {}),
+        ),
       );
       const close = () => {
         try {
@@ -403,28 +425,31 @@ export function useAcpConnection(
     const handler = makeUpdateHandler();
     const { connection, ws, forksSessions } = await openInitializedConnection(
       selectedAgent,
-      withDeliveryTracking(delivery, (update, updateSessionId, frame) => {
-        if (generation !== generationRef.current) return;
-        const collector = collectorRef.current;
-        if (
-          collector &&
-          updateSessionId === collector.sid &&
-          frame?.replayFor === collector.token
-        ) {
-          collector.updates.push({ update, frame });
-          return;
-        }
-        if (
-          updateSessionId &&
-          useStore.getState().sessionId === updateSessionId
-        )
-          sessionCache.append(agentId, updateSessionId, {
-            update,
-            frame: frame ?? {},
-          });
-        if (frame?.ownEcho) return;
-        handler(update, updateSessionId, frame);
-      }),
+      withDeliveryTracking(
+        delivery,
+        confirmingSends(selectedAgent, (update, updateSessionId, frame) => {
+          if (generation !== generationRef.current) return;
+          const collector = collectorRef.current;
+          if (
+            collector &&
+            updateSessionId === collector.sid &&
+            frame?.replayFor === collector.token
+          ) {
+            collector.updates.push({ update, frame });
+            return;
+          }
+          if (
+            updateSessionId &&
+            useStore.getState().sessionId === updateSessionId
+          )
+            sessionCache.append(agentId, updateSessionId, {
+              update,
+              frame: frame ?? {},
+            });
+          if (frame?.ownEcho) return;
+          handler(update, updateSessionId, frame);
+        }),
+      ),
     );
     if (generation !== generationRef.current) {
       ws.close();
@@ -571,26 +596,26 @@ export function useAcpConnection(
         superseded: superseded.success ? superseded.data : [],
       });
       const localKey = selectedAgent ? draftKey(selectedAgent, sid) : null;
-      const recorded = localKey === null ? [] : readUndelivered(localKey);
+      const recorded =
+        localKey === null || replayBefore !== undefined
+          ? []
+          : readUndelivered(localKey);
+      const known = new Set([
+        ...(queue.success ? queue.data : []).map((q) => q.promptId),
+        ...(undelivered.success ? undelivered.data : []).map((u) => u.id),
+      ]);
       const held = heldStillUndelivered(
         recorded,
         settled,
         superseded.success ? superseded.data : [],
-      );
+      ).filter((r) => !known.has(r.id));
       if (localKey !== null)
         for (const r of recorded)
           if (!held.includes(r)) forgetUndelivered(localKey, r.id);
-      if (selectedAgent && localKey !== null && held.length > 0) {
-        handOverUndelivered(selectedAgent, sid, held)
-          .then(() => {
-            clearUndelivered(localKey);
-          })
-          .catch(() => {});
-      }
       const replayed = appendInterruptedNotice(
         appendUndelivered(settled, [
           ...(undelivered.success ? undelivered.data : []),
-          ...held,
+          ...held.filter((r) => r.reason !== SENDING_REASON),
         ]),
         turn.success ? turn.data : undefined,
       );

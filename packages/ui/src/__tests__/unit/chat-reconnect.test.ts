@@ -861,7 +861,7 @@ it("blocks the chat while the channel is not live", () => {
   );
 });
 
-// TEST_SCENARIO: a chat opening for the first time waits for its channel to open; that is not a drop, so it reads as connecting, never as reconnecting, and a send typed meanwhile is held until the channel is live instead of refused.
+// TEST_SCENARIO: a chat opening for the first time waits for its channel to open; that is not a drop, so it reads as connecting, never as reconnecting, and a send typed meanwhile goes out at once instead of being refused.
 it("waits for a first connection without a reconnect notice", () => {
   fake.connectionState = "idle";
   const el = openChat("running", true);
@@ -874,10 +874,7 @@ it("waits for a first connection without a reconnect notice", () => {
   expect(notice(el)?.textContent).not.toContain("Reconnecting");
   expect(button(el, "Send").disabled).toBe(false);
   act(() => button(el, "Send").click());
-  expect(fake.sendPrompt).not.toHaveBeenCalled();
-  expect(el.textContent).toContain(
-    "Sending as soon as this conversation opens",
-  );
+  expect(fake.sendPrompt).toHaveBeenCalledTimes(1);
   expect(placeholder(el)).not.toContain("Reconnecting");
 });
 
@@ -967,8 +964,8 @@ it("offers a retry after a failed reload", () => {
   expect(fake.retryChannel).toHaveBeenCalledTimes(1);
 });
 
-// TEST_SCENARIO: a new chat of an Agent that cannot be reached holds its prompt until the Agent answers, and a Stop could not cancel it; the send waits in the draft and goes out once the Agent answers.
-it("holds a new chat's send until its Agent answers", () => {
+// TEST_SCENARIO: a new chat of an Agent that cannot be reached sends at once; the send's own path waits for the Agent to answer, and its record keeps it until the runtime confirms it.
+it("sends a new chat's prompt at once while its Agent wakes", () => {
   fake.connectionState = "idle";
   fake.operable = false;
   const el = openChat("running", false);
@@ -981,10 +978,7 @@ it("holds a new chat's send until its Agent answers", () => {
   paint();
   expect(button(el, "Send").disabled).toBe(false);
   act(() => button(el, "Send").click());
-  expect(fake.sendPrompt).not.toHaveBeenCalled();
-  expect(el.textContent).toContain(
-    "Sending as soon as this conversation opens",
-  );
+  expect(fake.sendPrompt).toHaveBeenCalledTimes(1);
 
   fake.operable = true;
   paint();

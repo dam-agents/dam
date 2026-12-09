@@ -503,6 +503,13 @@ export function partsOf(record: { blocks: PromptBlock[] }): MessagePart[] {
   return parts.length > 0 ? parts : [{ kind: "text", text: "" }];
 }
 
+export function resendOf(record: PlatformUndeliveredPrompt): {
+  text: string;
+  blocks: PlatformUndeliveredPrompt["blocks"];
+} {
+  return { text: textOf(record), blocks: record.blocks };
+}
+
 function undeliveredError(record: PlatformUndeliveredPrompt): Message["error"] {
   const reason = record.reason ?? UNDELIVERED_MESSAGE;
   const lost = record.droppedAttachments;

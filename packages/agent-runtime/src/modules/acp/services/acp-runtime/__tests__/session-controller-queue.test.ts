@@ -199,4 +199,27 @@ describe("the Session Controller's prompt queue", () => {
     );
     await restartedFiles.closeAll();
   });
+
+  // TEST_SCENARIO: the chat reloads before it saw the runtime confirm a prompt and sends it again with the same prompt id; the runtime answers the resend as a duplicate, and the prompt runs once.
+  it("runs a prompt sent again with the same id once", () => {
+    const world = createWorld();
+    const client = openSession(world);
+    client.send(prompt(3, "first", "p-1"));
+    client.send(prompt(4, "second", "p-2"));
+    const again = world.connect();
+    again.send(frames.initialize(1));
+    again.send(prompt(5, "second", "p-2"));
+    again.send(prompt(6, "first", "p-1"));
+
+    expect(again.reply(5)).toMatchObject({
+      result: { _meta: { platform: { duplicate: true } } },
+    });
+    expect(again.reply(6)).toMatchObject({
+      result: { _meta: { platform: { duplicate: true } } },
+    });
+    world.harness().replyToSession("session/prompt", SID, {
+      stopReason: "end_turn",
+    });
+    expect(promptTextsOf(world.harness())).toEqual(["first", "second"]);
+  });
 });
