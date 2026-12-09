@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Prints the lib/ directory of the smolvm darwin-arm64 release smolvm.pin names,
+# fetched and extracted on first use. Everything that links smolvm on macOS
+# points LIBKRUN_DIR at it (tasks/host, tasks/test): smolvm's build script links
+# libkrun there, and finds no other copy on a Mac without Homebrew's.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ "$(uname -sm)" = "Darwin arm64" ] || { echo "smolvm.pin names a macOS release for arm64 only, and this is $(uname -sm)" >&2; exit 1; }
+tag="$(sed -n 's/^tag=//p' smolvm.pin)"
+sha="$(sed -n 's/^sha256-darwin-arm64=//p' smolvm.pin)"
+[ -n "$tag" ] && [ -n "$sha" ] || { echo "smolvm.pin names no darwin-arm64 release" >&2; exit 1; }
+release="smolvm-${tag#v}-darwin-arm64"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/platform-vm-runner"
+# Both are keyed by the digest, not the tag: a release re-pushed under the same
+# tag is a pin the digest check must catch, and an extraction under the tag
+# alone would keep linking the library of the release it replaced.
+tarball="$cache/$sha.tar.gz"
+lib="$cache/$sha/lib"
+# tasks/host and tasks/test may both start on a cold cache, so each downloads
+# and extracts into a name of its own and publishes it by a rename, and a run
+# whose extraction finds lib/ already published keeps that one. Two runs that
+# both pass that check in the same instant can still meet at the rename, which
+# nothing guards: a lock around the publication is the upgrade path.
+mkdir -p "$cache"
+if ! echo "$sha  $tarball" | shasum -a 256 -c --quiet - >/dev/null 2>&1; then
+  part="$(mktemp "$cache/.$sha.XXXXXX")"
+  curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+    "https://github.com/smol-machines/smolvm/releases/download/$tag/$release.tar.gz" -o "$part"
+  echo "$sha  $part" | shasum -a 256 -c --quiet - >&2
+  mv "$part" "$tarball"
+fi
+if [ ! -f "$lib/libkrun.dylib" ]; then
+  tree="$(mktemp -d "$cache/.$sha.XXXXXX")"
+  tar -xzf "$tarball" -C "$tree" --strip-components=1 "$release/lib"
+  [ -f "$lib/libkrun.dylib" ] || { rm -rf "$cache/$sha"; mv "$tree" "$cache/$sha"; }
+  rm -rf "$tree"
+fi
+echo "$lib"
