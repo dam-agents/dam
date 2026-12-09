@@ -7,6 +7,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -44,14 +45,14 @@ const extAuthzOwnerFilesSyncWait = 5 * time.Minute
 const extAuthzServiceManagedBy = "app.kubernetes.io/managed-by"
 
 // UNIT_BOUNDARY_DESCRIPTION: the per-agent ext-authz Services an earlier release wrote are retired here, from the sweep that
-// UNIT_BOUNDARY_DESCRIPTION: already runs over the release namespace, and only on evidence a sweeping release can trust: a pod, a
-// UNIT_BOUNDARY_DESCRIPTION: pod template and an owner gateway's own cluster file each say what is dialled, and any one of them
-// UNIT_BOUNDARY_DESCRIPTION: naming the per-agent host holds its Agent's Service back. An unlabelled pod counts while it is pending
-// UNIT_BOUNDARY_DESCRIPTION: or terminating, and the workloads that would create one count too, since a pod made right after a list
-// UNIT_BOUNDARY_DESCRIPTION: would otherwise be past it.
-// UNIT_BOUNDARY_DESCRIPTION: the holds are per owner wherever a gateway serves an owner: an owner gateway renders every machine of
-// UNIT_BOUNDARY_DESCRIPTION: its owner, so an Agent whose owner cannot be read is held back with that owner's. A read that fails
-// UNIT_BOUNDARY_DESCRIPTION: retires nothing this pass, and the next pass is ten minutes later.
+// UNIT_BOUNDARY_DESCRIPTION: already runs over the release namespace, and only on evidence a sweeping release can trust: the pod templates and
+// UNIT_BOUNDARY_DESCRIPTION: workloads that make gateways, the pods that exist, and an owner gateway's own cluster file each say what is
+// UNIT_BOUNDARY_DESCRIPTION: dialled, and any one of them naming the per-agent host holds its Agent's Service back. A pod counts whether it is
+// UNIT_BOUNDARY_DESCRIPTION: starting, serving or terminating, and a template counts while it lacks the shared label, so a pod made after it was
+// UNIT_BOUNDARY_DESCRIPTION: read is still caught.
+// UNIT_BOUNDARY_DESCRIPTION: the holds are per owner wherever a gateway serves an owner: an owner gateway renders every machine of its owner, so
+// UNIT_BOUNDARY_DESCRIPTION: an Agent whose owner cannot be read waits with every owner whose files are not proven. A read that fails retires
+// UNIT_BOUNDARY_DESCRIPTION: nothing this pass, and the next pass is ten minutes later.
 func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 	services, err := r.client.CoreV1().Services(r.config.ReleaseNamespace).List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil {
@@ -74,10 +75,17 @@ func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 		return err
 	}
 	held := map[string]string{}
-	if err := r.gatewayHolds(ctx, candidates, held); err != nil {
+	if err := r.gatewayWorkloadHolds(ctx, candidates, held); err != nil {
 		return err
 	}
-	if err := r.ownerFilesHolds(ctx, candidates, held); err != nil {
+	proven, err := r.ownerFilesHolds(ctx, candidates, held)
+	if err != nil {
+		return err
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the pods are read last, after everything that makes them and after the files they mount: an old StatefulSet,
+	// UNIT_BOUNDARY_DESCRIPTION: Deployment or ReplicaSet that starts a pod during this pass is caught by its template above, and a pod it started
+	// UNIT_BOUNDARY_DESCRIPTION: before this read is in the list below, so neither order of those two events slips past the gate.
+	if err := r.gatewayPodHolds(ctx, candidates, proven, held); err != nil {
 		return err
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: nothing is retired before this controller has run long enough to have rewritten every gateway's files, because a label is what a pod's template says and not what its mounted Secret holds: see extAuthzRetireHold. The pass still lists and says how much waits.
@@ -151,25 +159,11 @@ func (c candidateAgents) holdBack(held map[string]string, owner, by string) {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the gateways themselves: a pod of an Agent's own gateway or of its
-// UNIT_BOUNDARY_DESCRIPTION: owner's, the template of either, and an owner gateway's Deployment, whose pod list says nothing while it
-// UNIT_BOUNDARY_DESCRIPTION: rolls a template an older controller left. A ReplicaSet an owner gateway left scaled to zero creates
-// UNIT_BOUNDARY_DESCRIPTION: nothing and holds nothing back.
-func (r *AgentReconciler) gatewayHolds(ctx context.Context, candidates candidateAgents, held map[string]string) error {
-	pods, err := r.gatewayPodsOnThePerAgentHost(ctx)
-	if err != nil {
-		return err
-	}
-	for i := range pods {
-		pod := &pods[i]
-		if pod.Labels["app.kubernetes.io/component"] == ownerGatewayComponent {
-			candidates.holdBack(held, pod.Labels[envoyOwnerLabel], pod.Name)
-			continue
-		}
-		if agent := cmp.Or(pod.Labels[LabelPair], pod.Labels[LabelAgent]); candidates.all[agent] {
-			held[agent] = pod.Name
-		}
-	}
+// UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the workloads that make gateway pods: an Agent's own StatefulSet and an
+// UNIT_BOUNDARY_DESCRIPTION: owner's Deployment whose pod template lacks the shared label, and a ReplicaSet an owner gateway left with a
+// UNIT_BOUNDARY_DESCRIPTION: replica, or a reported one, that an older template made. A pod made right after a list would be past it, so the
+// UNIT_BOUNDARY_DESCRIPTION: templates are read as well as the pods. A ReplicaSet scaled to zero creates nothing and holds nothing back.
+func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates candidateAgents, held map[string]string) error {
 	statefulSets, err := r.client.AppsV1().StatefulSets(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway})
 	if err != nil {
 		return fmt.Errorf("listing gateway StatefulSets: %w", err)
@@ -209,33 +203,107 @@ func (r *AgentReconciler) gatewayHolds(ctx context.Context, candidates candidate
 	return nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a labelled owner gateway pod reads its files Secret again when the kubelet syncs it, so a Secret an older
-// UNIT_BOUNDARY_DESCRIPTION: controller left dialling per-agent hosts is not repaired by the label alone, and an owner this controller
-// UNIT_BOUNDARY_DESCRIPTION: refuses still mounts it. So the owner's cluster file is read: while it names a per-agent host its Agents
-// UNIT_BOUNDARY_DESCRIPTION: wait, and a clean one waits out the sync before it counts. No Secret is no owner gateway, which holds
-// UNIT_BOUNDARY_DESCRIPTION: nothing.
-func (r *AgentReconciler) ownerFilesHolds(ctx context.Context, candidates candidateAgents, held map[string]string) error {
+// UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the gateway pods that exist, read after everything that makes them. A pod
+// UNIT_BOUNDARY_DESCRIPTION: without the shared label may still dial its Agent's own ext-authz Service, whether it is starting, serving or
+// UNIT_BOUNDARY_DESCRIPTION: terminating, and an owner gateway's pod holds back every Service of its owner, since an owner gateway renders
+// UNIT_BOUNDARY_DESCRIPTION: every machine of that owner. A labelled owner pod is no proof either: it reads its files again on the kubelet's
+// UNIT_BOUNDARY_DESCRIPTION: sync, so it holds its owner's Services back until those files are proven, and an owner whose files cannot be read
+// UNIT_BOUNDARY_DESCRIPTION: at all stays held while a pod of it lives.
+func (r *AgentReconciler) gatewayPodHolds(ctx context.Context, candidates candidateAgents, proven provenOwners, held map[string]string) error {
+	pods, err := r.metadataPods(ctx, LabelRole+"="+RoleGateway)
+	if err != nil {
+		return fmt.Errorf("listing gateway pods: %w", err)
+	}
+	for i := range pods {
+		pod := &pods[i]
+		owner := pod.Labels[envoyOwnerLabel]
+		if pod.Labels["app.kubernetes.io/component"] == ownerGatewayComponent {
+			switch {
+			case pod.Labels[labelExtAuthzShared] != "shared":
+				candidates.holdBack(held, owner, pod.Name)
+			case !proven.has(owner):
+				candidates.holdBack(held, owner, "files of "+owner)
+			}
+			continue
+		}
+		if pod.Labels[labelExtAuthzShared] == "shared" {
+			continue
+		}
+		if agent := cmp.Or(pod.Labels[LabelPair], pod.Labels[LabelAgent]); candidates.all[agent] {
+			held[agent] = pod.Name
+		}
+	}
+	return nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the owners whose files were proven this pass: the ones whose Agents may be retired, and the ones whose pods stop
+// UNIT_BOUNDARY_DESCRIPTION: holding their Agents back.
+type provenOwners map[string]bool
+
+func (p provenOwners) has(owner string) bool { return p[owner] }
+
+// UNIT_BOUNDARY_DESCRIPTION: proves the owners whose files dial the shared ext-authz Service, and holds back those whose files do not or whose
+// UNIT_BOUNDARY_DESCRIPTION: pods are still to read them. Every owner that has such a file is read, and every owner whose Agents have a candidate
+// UNIT_BOUNDARY_DESCRIPTION: too: a file that names a per-agent host proves nothing, and a clean one counts only once the kubelet has had the sync
+// UNIT_BOUNDARY_DESCRIPTION: wait to carry it into the pods. An owner with no file is left out of the reads, since a file that is not there proves
+// UNIT_BOUNDARY_DESCRIPTION: nothing either; a pod of that owner is what holds its Agents back, and a labelled one cannot run without its files.
+func (r *AgentReconciler) ownerFilesHolds(ctx context.Context, candidates candidateAgents, held map[string]string) (provenOwners, error) {
+	files, err := r.ownerGatewayFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
 	perAgentHost := r.config.ReleaseName + "-extauthz-"
+	proven := provenOwners{}
+	owners := make(map[string]bool, len(files)+len(candidates.byOwner))
+	for owner := range files {
+		owners[owner] = true
+	}
 	for owner := range candidates.byOwner {
-		secret, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
+		owners[owner] = true
+	}
+	for _, owner := range slices.Sorted(maps.Keys(owners)) {
+		name := ownerGatewayName(r.config.ReleaseName, owner)
+		secret, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			r.ownerFilesClean.Delete(owner)
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("reading the owner gateway's files of %s: %w", owner, err)
+			return nil, fmt.Errorf("reading the owner gateway's files of %s: %w", owner, err)
 		}
 		if ownerFilesDialPerAgentHost(secret.Data[ownerGatewayCDSKey], perAgentHost) {
 			r.ownerFilesClean.Delete(owner)
-			candidates.holdBack(held, owner, "files "+secret.Name)
+			candidates.holdBack(held, owner, "files "+name)
 			continue
 		}
 		first, seen := r.ownerFilesClean.LoadOrStore(owner, r.clockNow())
 		if !seen || r.clockNow().Sub(first.(time.Time)) < extAuthzOwnerFilesSyncWait {
-			candidates.holdBack(held, owner, "files "+secret.Name)
+			candidates.holdBack(held, owner, "files "+name)
+			continue
+		}
+		proven[owner] = true
+	}
+	return proven, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the owners that have owner gateway files, from the labels and names of their Secrets and none of their contents:
+// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's files are one Secret beside its leaf, and both carry the same labels, so only the one named after
+// UNIT_BOUNDARY_DESCRIPTION: its owner is its files.
+func (r *AgentReconciler) ownerGatewayFiles(ctx context.Context) (map[string]bool, error) {
+	listed, err := r.meta.Resource(secretsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + LabelRole + "=" + RoleGateway,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing owner gateway files: %w", err)
+	}
+	owners := make(map[string]bool, len(listed.Items))
+	for i := range listed.Items {
+		secret := &listed.Items[i]
+		if owner := secret.Labels[envoyOwnerLabel]; owner != "" && secret.Name == ownerGatewayName(r.config.ReleaseName, owner) {
+			owners[owner] = true
 		}
 	}
-	return nil
+	return owners, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an owner gateway's cluster file still names a per-agent ext-authz host, read from the addresses of
@@ -275,14 +343,12 @@ func ownerFilesDialPerAgentHost(cds []byte, perAgentHost string) bool {
 	return false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the gateway pods this release cannot vouch for, as partial objects: the sweep asks about
-// UNIT_BOUNDARY_DESCRIPTION: labels alone, so the pod specs the agent namespace holds stay out of it.
-func (r *AgentReconciler) gatewayPodsOnThePerAgentHost(ctx context.Context) ([]metav1.PartialObjectMetadata, error) {
-	listed, err := r.meta.Resource(podsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: LabelRole + "=" + RoleGateway + "," + labelExtAuthzShared + " notin (shared)",
-	})
+// UNIT_BOUNDARY_DESCRIPTION: gateway pods as partial objects, so the pod specs the agent namespace holds stay out of a pass that asks about labels
+// UNIT_BOUNDARY_DESCRIPTION: alone.
+func (r *AgentReconciler) metadataPods(ctx context.Context, selector string) ([]metav1.PartialObjectMetadata, error) {
+	listed, err := r.meta.Resource(podsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
-		return nil, fmt.Errorf("listing gateway pods without the shared ext-authz label: %w", err)
+		return nil, err
 	}
 	return listed.Items, nil
 }
