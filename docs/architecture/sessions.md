@@ -132,7 +132,6 @@ A moved Session's old id finds nothing, and its earlier spend stays under that i
 - The platform never resends a prompt on its own; recovery is a send the user starts.
 - A model never changes in the middle of a turn, and a prompt never runs on a substitute model the harness refused.
 - An agent reaches only its own Sessions with a Session message, and the platform resolves the sender.
-- A reconnecting terminal never wakes the agent or resets its Session.
 
 ## Related
 

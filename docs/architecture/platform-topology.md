@@ -108,7 +108,7 @@ Nothing outside calls in: the api-server opens its own connections to Slack and 
 
 The edges inside, by who calls:
 
-- **Web app and CLI to api-server:** tRPC, ACP over WebSocket for chat (JSON-RPC 2.0), and terminal frames.
+- **Web app and CLI to api-server:** tRPC, and ACP over WebSocket for chat (JSON-RPC 2.0).
 - **api-server to agent-runtime:** the same streams relayed one hop, the runtime's tRPC surface, file imports and runtime state deliveries.
 - **agent-runtime to api-server:** MCP tool calls, `hello` and knowledge-base publishing, on the harness port through the gateway and the mesh waypoint.
 - **gateway to api-server:** the egress check and the [spend meter](spend-limits.md)'s record of each model call, over gRPC.

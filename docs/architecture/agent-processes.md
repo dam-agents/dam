@@ -48,7 +48,6 @@ The runtime sorts what runs into four kinds, one row per process tree, with its 
 - A **Harness Task** is a reported background job.
   It is matched to its process by the output file the harness names, never by command, so Stop never hits another task's process.
 - A **Detached Process** is one re-parented to the reaper of orphans.
-  Work under an attached terminal is listed only once it detaches.
 - A **Startup Item** is a command the machine starts at every boot ([below](#startup-items)).
 
 A machine runs one chat harness per [Harness Lease](sessions.md), and the runtime reads each the same way.

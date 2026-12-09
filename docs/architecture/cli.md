@@ -143,7 +143,7 @@ There is no telemetry: the CLI sends nothing about the user anywhere else.
 ## Related
 
 - [security-and-credentials](security-and-credentials.md): Keycloak, API keys and the Terms gate.
-- [sessions](sessions.md): Sessions, the relays and terminal reconnects.
+- [sessions](sessions.md): Sessions and the relays.
 - [satellites](satellites.md): the worker the CLI runs.
 - [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [credential-gateway](credential-gateway.md): how a placeholder becomes a credential.
