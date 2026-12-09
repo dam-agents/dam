@@ -108,7 +108,7 @@ func TestAMachinesSecretsAreReadInTwoRounds(t *testing.T) {
 	r.client = slowSecretsClient{r.client.(*fake.Clientset), delay}
 
 	started := time.Now()
-	_, reached, _, err := r.reconcileVMAgent(ctx, agent, agentOwnerRef(agent), "10.96.42.42", true)
+	_, reached, _, err := r.reconcileVMAgent(ctx, agent, agentOwnerRef(agent), "10.96.42.42", true, nil)
 	elapsed := time.Since(started)
 
 	require.NoError(t, err)
