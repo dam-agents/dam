@@ -138,9 +138,9 @@ describe("loadConfig — Connection setup", () => {
           "utf8",
         ),
       ) as { connections?: { outbound?: { allowPrivateTargets?: boolean } } };
-    expect(
-      read("values.yaml").connections?.outbound?.allowPrivateTargets,
-    ).toBe(false);
+    expect(read("values.yaml").connections?.outbound?.allowPrivateTargets).toBe(
+      false,
+    );
     expect(
       read("values-local.yaml").connections?.outbound?.allowPrivateTargets,
     ).toBe(true);
