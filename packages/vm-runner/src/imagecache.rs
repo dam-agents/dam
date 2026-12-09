@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,9 @@ pub struct ImageCache {
     memory: Mutex<Memory>,
     measuring: Mutex<()>,
     fetching: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    // UNIT_BOUNDARY_DESCRIPTION: how many fetches run, against FETCHES, and how many wait for one to end, against FETCH_WAITERS.
+    fetches: Mutex<(usize, usize)>,
+    fetch_ended: Condvar,
     // UNIT_BOUNDARY_DESCRIPTION: the bytes of the trees an eviction has renamed away and not yet deleted, credited only where an eviction plans room: admission counts what the filesystem reports free, so a fetch is refused until a pending deletion has finished and statvfs shows the bytes.
     reclaiming: Arc<AtomicU64>,
     // UNIT_BOUNDARY_DESCRIPTION: how many trees an eviction has renamed away and not yet deleted, for the retry decision: deleting a tree gives back inodes whether or not it frees a block.
@@ -43,6 +46,9 @@ pub struct ImageCache {
     // UNIT_BOUNDARY_DESCRIPTION: where a test stands at the start of a pass that makes room for a fetch, after the pass has read what is pending and before it asks the filesystem, so it can prove a deletion finishing in that window is waited for rather than refused. Nothing installs one in production.
     #[cfg(test)]
     at_pass: Mutex<Option<Box<dyn Fn() + Send>>>,
+    // UNIT_BOUNDARY_DESCRIPTION: how many resolves found their digest's gate taken and waited for it, so a test can tell a caller is waiting on another's fetch rather than about to take the gate itself.
+    #[cfg(test)]
+    gate_waits: AtomicU64,
 }
 
 pub const ROOTFS_DIR: &str = "rootfs";
@@ -61,6 +67,13 @@ pub const PUBLIC_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 
 // UNIT_BOUNDARY_DESCRIPTION: the longest one resolve may take, from the request to the answer: every registry read and probe it makes, and the fetch, share this one deadline. A resolve that waits for another caller's fetch of the same digest waits inside it too, since that fetch started earlier under a deadline of its own. The runner's client waits a little longer than this, so a slow service is told apart from a lost one.
 pub const RESOLVE_DEADLINE: Duration = Duration::from_secs(PULL_TIMEOUT.as_secs() + 5 * 60);
+
+// UNIT_BOUNDARY_DESCRIPTION: the most fetches of different images the service runs at once. Each is a registry stream piped into tar inside the service's one memory limit, 1 GiB by default, so how many run together is bounded on the node whatever number of runners and images ask. A cache hit takes no slot, and neither does a second caller of a digest being fetched that the first fetch serves.
+pub const FETCHES: usize = 4;
+
+// UNIT_BOUNDARY_DESCRIPTION: how long a fetch past FETCHES waits for one to end, never past its own deadline, and how many may wait at once. A burst of new images on a cold node then fetches in turn rather than fail; only a cache that stays busy that long, or more waiters than this, is refused as out of room. A refusal is the last resort because a runner of an earlier release reads it as its owner being out of memory. The waiters are capped because each holds a blocking thread, which the hold renewals share, and its digest's gate.
+pub const FETCH_WAIT: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 60 });
+pub const FETCH_WAITERS: usize = if cfg!(test) { 1 } else { 16 };
 
 // UNIT_BOUNDARY_DESCRIPTION: the most digests one hold may name. A runner names only what its own machines boot, which is a few dozen at most; the cap bounds what one caller can make the service remember.
 pub const HOLDS_PER_CALL: usize = 1024;
@@ -249,6 +262,8 @@ impl ImageCache {
             memory: Mutex::new(Memory::default()),
             measuring: Mutex::new(()),
             fetching: Mutex::new(HashMap::new()),
+            fetches: Mutex::new((0, 0)),
+            fetch_ended: Condvar::new(),
             reclaiming: Arc::default(),
             deletions: Arc::default(),
             deleted: Arc::default(),
@@ -258,6 +273,8 @@ impl ImageCache {
             at_hold: Mutex::new(None),
             #[cfg(test)]
             at_pass: Mutex::new(None),
+            #[cfg(test)]
+            gate_waits: AtomicU64::new(0),
         }
     }
 
@@ -364,7 +381,15 @@ impl ImageCache {
         let pinned = format!("{repo}@{digest}");
         let entry = self.digest_entry(&digest);
         let gate = self.fetch_gate(&digest);
-        let _fetching = locked(&gate);
+        let _fetching = match gate.try_lock() {
+            Ok(held) => held,
+            Err(TryLockError::Poisoned(held)) => held.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                self.gate_waits.fetch_add(1, Ordering::Relaxed);
+                locked(&gate)
+            }
+        };
         let cached = match self.cached(&entry) {
             Ok(cached) => cached,
             Err(e) => {
@@ -399,6 +424,19 @@ impl ImageCache {
                 logged(reference)
             )));
         }
+        let slot = match self.fetch_slot(deadline) {
+            Ok(slot) => slot,
+            Err(why) => {
+                tracing::warn!(
+                    image = pinned.as_str(),
+                    why,
+                    "image cache: refusing to fetch"
+                );
+                return Lookup::failed(cache_full(format!(
+                    "{why}, so {pinned} cannot be fetched there now"
+                )));
+            }
+        };
         let started = Instant::now();
         let prepared = match self.prepare(&pinned, auths, deadline) {
             Ok(prepared) => prepared,
@@ -460,6 +498,7 @@ impl ImageCache {
             freed: room.freed,
             used: room.used,
         };
+        drop(slot);
         let resolved = fetched.map(|launch| {
             self.hold_one(&digest);
             let trim = self.evict(Some(&entry));
@@ -478,6 +517,47 @@ impl ImageCache {
         let mut fetching = locked(&self.fetching);
         fetching.retain(|_, gate| Arc::strong_count(gate) > 1);
         fetching.entry(digest.to_string()).or_default().clone()
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: a slot among FETCHES, waited for up to FETCH_WAIT and never past the deadline, as one of at most FETCH_WAITERS; once either runs out, why not. A free slot on entry is taken without checking the deadline so an idle cache lets the registry call report an image failure; a caller that had to wait checks the deadline before taking a slot, and a waiter whose wait ran out takes a slot that is free by then if its deadline has not passed.
+    fn fetch_slot(&self, deadline: Instant) -> Result<FetchSlot<'_>, String> {
+        let mut fetches = locked(&self.fetches);
+        if fetches.0 < FETCHES {
+            fetches.0 += 1;
+            return Ok(FetchSlot(self));
+        }
+        if fetches.1 >= FETCH_WAITERS {
+            return Err(format!(
+                "the node's image cache is fetching {FETCHES} images, the most it fetches at once, and {FETCH_WAITERS} other fetches already wait for one of them to end"
+            ));
+        }
+        let until = (Instant::now() + FETCH_WAIT).min(deadline);
+        fetches.1 += 1;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                fetches.1 -= 1;
+                return Err(
+                    "the request's deadline passed before the image cache could start its fetch"
+                        .to_string(),
+                );
+            }
+            let Some(left) = until.checked_duration_since(now).filter(|d| !d.is_zero()) else {
+                fetches.1 -= 1;
+                return Err(format!(
+                    "the node's image cache is fetching {FETCHES} images, the most it fetches at once, and no slot came free for this one while it waited"
+                ));
+            };
+            fetches = self
+                .fetch_ended
+                .wait_timeout(fetches, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+            if Instant::now() < deadline && fetches.0 < FETCHES {
+                *fetches = (fetches.0 + 1, fetches.1 - 1);
+                return Ok(FetchSlot(self));
+            }
+        }
     }
 
     fn hold_one(&self, digest: &str) {
@@ -1313,6 +1393,16 @@ fn sync_filesystem(path: &Path) -> io::Result<()> {
 
 fn sync_dir(path: &Path) -> io::Result<()> {
     fs::File::open(path)?.sync_all()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a running fetch's slot among FETCHES, given back when dropped, on every path out of a resolve including a panic. Every waiter is woken, not one: a waiter past its time leaves without taking the slot, and a wake-up it alone took would leave the others asleep beside a free slot.
+struct FetchSlot<'a>(&'a ImageCache);
+
+impl Drop for FetchSlot<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.fetches).0 -= 1;
+        self.0.fetch_ended.notify_all();
+    }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: bytes a fetch in flight has reserved against a node cache's ceiling, given back when it is dropped.
