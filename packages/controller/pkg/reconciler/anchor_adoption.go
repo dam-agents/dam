@@ -123,7 +123,7 @@ func (r *AgentReconciler) childKinds() []childKind {
 		typedChildKind[*networkingv1.NetworkPolicy, *networkingv1.NetworkPolicyList]("NetworkPolicy", r.client.NetworkingV1().NetworkPolicies(namespace)),
 		typedChildKind[*corev1.Secret, *corev1.SecretList]("Secret", r.client.CoreV1().Secrets(namespace)),
 	}
-	for _, gvr := range []schema.GroupVersionResource{CertificateGVR, authzPolicyGVR} {
+	for _, gvr := range []schema.GroupVersionResource{CertificateGVR, AuthzPolicyGVR} {
 		kinds = append(kinds, dynamicChildKind(gvr.Resource, r.dynamic.Resource(gvr).Namespace(namespace)))
 	}
 	return kinds
