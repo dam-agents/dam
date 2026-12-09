@@ -78,21 +78,13 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	// UNIT_BOUNDARY_DESCRIPTION: a reclaim stops the machine and records the agent down under this lock, so a start this pass decided before it landed is turned into a stop here, before the machine is counted, and *runs tells the caller: started, it could be refused and reclaim another agent for room nobody asked for. A reclaimed Agent nothing woke stays stopped. One that no longer asks to run otherwise stays stopped when its record is down too, read again under the lock: the pass read that record outside it, and a record still up is a turn the idle check keeps running.
+	// UNIT_BOUNDARY_DESCRIPTION: a reclaim stops the machine and records the agent down under this lock, so a start this pass decided before it landed is turned into a stop here, before the machine is counted, and *runs tells the caller: started, it could be refused and reclaim another agent for room nobody asked for. A stamp that no newer activity and nothing asking the live Agent to run has cancelled is what says so, whatever the record reads.
 	if *runs {
 		live, err := r.liveAgent(ctx, agent)
 		if err != nil {
 			return vmrunner.MachineStatus{}, false, "", err
 		}
-		stop := reclaimedUnwoken(agent, live)
-		if !stop && !r.wantsToRun(agent, live) {
-			up, err := r.gatewayDesiredUp(ctx, name)
-			if err != nil {
-				return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading whether the agent should run before counting its machine: %w", err)
-			}
-			stop = !up
-		}
-		*runs = !stop
+		*runs = !r.reclaimedAsleep(live)
 	}
 	running := *runs
 	// UNIT_BOUNDARY_DESCRIPTION: the pool is cached and the memory pass reads it again only for owners with something running, so a pool changed while every machine slept would size this start from the old one, and a size reaches a machine only at its next start: the reconcile that starts a machine reads the UserBudget again.

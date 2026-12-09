@@ -35,7 +35,6 @@ func TestAWakeScalesTheGatewayUpBeforeItStartsTheMachine(t *testing.T) {
 		}
 	}
 	agent.Annotations[annLastActivity] = time.Now().UTC().Format(time.RFC3339)
-	setAgentActivity(t, r, "my-agent", 0)
 	agent.Status.Conditions = []metav1.Condition{{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: apiv1.ReasonHibernated}}
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.Equal(t, int32(1), gatewayAtStart, "the gateway is already scaled up when the machine is asked to run")

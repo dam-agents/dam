@@ -779,13 +779,13 @@ func (r *AgentReconciler) scaleOwnerGateway(ctx context.Context, owner string, r
 	})
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written. It answers false and writes nothing for an Agent that no longer asks to run, such as one a reclaim put to sleep after the pass read it.
+// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written. It answers false and writes nothing for an Agent a reclaim put to sleep and nothing woke, which a pass that read the Agent earlier must not record up.
 func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner string, agent *apiv1.Agent) (bool, error) {
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
 	live, err := r.liveAgent(ctx, agent)
-	if err != nil || !r.wantsToRun(agent, live) {
+	if err != nil || r.reclaimedAsleep(live) {
 		return false, err
 	}
 	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, agent.Name, true); err != nil {
@@ -1670,7 +1670,7 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner string
 		return false, nil
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the move records the agent up when this pass has it running, the wake its reconcile would record, and otherwise carries over whether its own gateway was up, since its reconcile records only a wake: a moved agent with no record would read as asleep, and a turn running past the idle timeout would lose its machine. The own gateway is read here, under the same lock, so the count it carries is the one its Service would have had.
-	// UNIT_BOUNDARY_DESCRIPTION: the Agent is read again under the lock, so a reclaim or a sleep since the pass read it is carried over rather than this pass's wake, and the up count of a reclaimed own gateway whose scale-down failed is not.
+	// UNIT_BOUNDARY_DESCRIPTION: the Agent is read again under the lock, so a reclaim or a sleep since the pass read it is carried over as the agent being down rather than as this pass's wake, and the up count of a reclaimed own gateway whose scale-down failed is not.
 	live, err := r.liveAgent(ctx, agent)
 	if errors.Is(err, errAgentDeleted) {
 		return false, err
@@ -1678,12 +1678,13 @@ func (r *AgentReconciler) moveOntoOwnerGateway(ctx context.Context, owner string
 	if err != nil {
 		return false, nil
 	}
-	awake := running && r.wantsToRun(agent, live)
+	asleep := r.reclaimedAsleep(live)
+	awake := running && !asleep
 	if !awake {
 		if awake, err = r.gatewayDesiredUp(ctx, name); err != nil {
 			return false, nil
 		}
-		awake = awake && !reclaimedUnwoken(agent, live)
+		awake = awake && !asleep
 	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		svc, err := r.client.CoreV1().Services(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})

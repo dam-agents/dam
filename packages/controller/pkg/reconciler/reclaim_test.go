@@ -11,6 +11,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -302,34 +303,51 @@ func TestAReclaimWhoseRecordWriteFailedStillKeepsTheMachineStopped(t *testing.T)
 	}
 }
 
-// TEST_SCENARIO: a reclaim puts the agent to sleep after a pass read it, and a sleep request then clears the reclaim's stamp. Nothing woke the agent, so the pass writes no wake over the two and its next pass keeps the machine stopped.
-func TestASleepAfterAReclaimKeepsTheAgentAsleep(t *testing.T) {
-	for name, setup := range map[string]func(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent){
-		"own gateway": func(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent) {
-			agent := vmAgentCR()
-			r, node, _ := setupVMReconciler(t, agent)
-			require.NoError(t, r.Reconcile(context.Background(), agent))
-			return r, node, agent
+// TEST_SCENARIO: a reclaim left its stamp on an Agent that still asks to run — an attached session, or a timeout that never sleeps — so a pass that read it earlier must not read the stamp as a sleep: the runner check keeps the start and the agent is recorded up.
+func TestAReclaimStampOnAnAgentThatStillAsksToRunKeepsItUp(t *testing.T) {
+	for name, still := range map[string]func(*unstructured.Unstructured){
+		"attached session": func(live *unstructured.Unstructured) {
+			ann := live.GetAnnotations()
+			ann[annActiveSession] = "true"
+			live.SetAnnotations(ann)
 		},
-		"owner gateway": servedVMReconciler,
+		"never sleeps": func(live *unstructured.Unstructured) {
+			require.NoError(t, unstructured.SetNestedField(live.Object, "0s", "spec", "hibernationTimeout"))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			r, node, _ := setup(t)
-			setAgentActivity(t, r, "my-agent", 4*time.Minute)
+			agent := vmAgentCR()
+			r, node, _ := setupVMReconciler(t, agent)
 			stale := getAgent(t, r, "my-agent")
-			reclaimForTest(t, r)
-			patchAgentAnn(t, r, "my-agent", map[string]any{annReclaimedAt: nil, annLastActivity: rfc3339Ago(2 * time.Hour)})
-			before := len(node.ensures())
+			editAgent(t, r.dynamic, "my-agent", func(live *unstructured.Unstructured) {
+				still(live)
+				ann := live.GetAnnotations()
+				ann[annLastActivity] = rfc3339Ago(4 * time.Minute)
+				ann[annReclaimedAt] = time.Now().UTC().Format(time.RFC3339)
+				live.SetAnnotations(ann)
+			})
 
 			require.NoError(t, r.Reconcile(ctx, stale))
 			up, err := r.gatewayDesiredUp(ctx, "my-agent")
 			require.NoError(t, err)
-			assert.False(t, up, "the pass recorded the agent up over the reclaim and the sleep")
-			require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
-			for _, spec := range node.ensures()[before:] {
-				assert.False(t, spec.Running, "a pass started the machine the reclaim stopped")
-			}
+			assert.True(t, up, "the pass scaled the gateway down on a stamp the live Agent outlives")
+			assert.True(t, node.spec("my-agent").Running, "the pass stopped a machine its live Agent still asks to keep")
 		})
 	}
+}
+
+// TEST_SCENARIO: nothing reclaimed the agent, but its idle deadline lapsed between the pass's read and its runner call. What an idle deadline asks is the idle checker's to record down, so the start this pass's read admitted still runs and its gateway is recorded up.
+func TestAnIdleDeadlineThatLapsesDuringAPassStillRecordsTheGatewayUp(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	stale := getAgent(t, r, "my-agent")
+	setAgentActivity(t, r, "my-agent", 2*time.Hour)
+
+	require.NoError(t, r.Reconcile(ctx, stale))
+	up, err := r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	assert.True(t, up, "the pass scaled the gateway down on an idle deadline the idle checker owns")
+	assert.True(t, node.spec("my-agent").Running, "the pass stopped the machine its start was admitted for")
 }

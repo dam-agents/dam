@@ -146,15 +146,8 @@ func (r *AgentReconciler) liveAgent(ctx context.Context, read *apiv1.Agent) (*un
 	return live, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the live Agent still asks to run, which a pass checks before it records the agent up from its earlier read: a reclaim, a sleep or a lapse since that read is the answer, and the pass writes no wake over it. The timeout is the live one, since an Agent moved from never sleeping to a finite timeout since the read is reclaimable. A parked Invocation target keeps asking to run.
-func (r *AgentReconciler) wantsToRun(read *apiv1.Agent, live *unstructured.Unstructured) bool {
-	annotations := live.GetAnnotations()
-	return shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) ||
-		parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady))
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and no activity has woken it since. Its machine stays stopped whatever its record says: the record a reclaim leaves up is only one whose write failed after the machine stopped. A parked Invocation target keeps asking to run.
-func reclaimedUnwoken(read *apiv1.Agent, live *unstructured.Unstructured) bool {
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and nothing has woken it since, which is what a pass checks under the owner's lock before it records the agent up from an earlier read: the stamp parses, no activity is newer than it, nothing asks the Agent to run — its own timeout, which is the live one, an attached session, background work or a hard stop — and no parked Invocation target waits on room. Its machine stays stopped whatever its record says: the record a reclaim leaves up is only one whose write failed after the machine stopped.
+func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool {
 	annotations := live.GetAnnotations()
 	stamp, err := time.Parse(time.RFC3339, annotations[annReclaimedAt])
 	if err != nil {
@@ -164,5 +157,9 @@ func reclaimedUnwoken(read *apiv1.Agent, live *unstructured.Unstructured) bool {
 	if err != nil || last.After(stamp) {
 		return false
 	}
-	return !parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady))
+	if shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) {
+		return false
+	}
+	conds := readIdleConditions(live)
+	return !parkedTargetWaits(annotations, conds.readyReason, conds.podReadyReason)
 }
