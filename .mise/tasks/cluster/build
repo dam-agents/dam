@@ -2,7 +2,7 @@
 #MISE description="Rebuild images, load them into k3s and restart what runs them"
 #USAGE flag "--environment <name>" help="Rebuild them for this agent's App of that name"
 #USAGE flag "--name <name>" help="Rebuild for this install (default: this worktree's)"
-#USAGE arg "<component>..." var=#true help="controller, api-server, keycloak, sentry (both of Sentry's images; SENTRY_CLASSIFIER_WEIGHTS names the weights), or agents: every agent image the cluster has deployed"
+#USAGE arg "<component>..." var=#true help="controller, api-server, keycloak, sentry (both of Sentry's images; the weights classifier.pin names, or SENTRY_CLASSIFIER_WEIGHTS's), or agents: every agent image the cluster has deployed"
 set -eo pipefail
 eval "components=($usage_component)"
 

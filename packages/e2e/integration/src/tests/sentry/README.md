@@ -20,15 +20,15 @@ They run against a real LLM, the GitHub MCP server and a GitHub repository, so t
 ```sh
 mise run cluster:kubectl -- -n default create secret generic sentry-llm \
   --from-literal=LLM_BASE_URL=... --from-literal=LLM_MODEL=... --from-literal=LLM_API_KEY=...
-SENTRY_CLASSIFIER_WEIGHTS=<model generation directory> \
-  mise run cluster:install -- --helm-values helm/values-sentry.yaml
+mise run cluster:install -- --helm-values helm/values-sentry.yaml
 E2E_SENTRY=1 SENTRY_E2E_GITHUB_PAT=... SENTRY_E2E_PROVIDER='IBM ETE LiteLLM Proxy' SENTRY_E2E_PROVIDER_KEY=... \
   mise run //packages/e2e/integration:run -- --project=sentry
 ```
 
 The LLM Secret has to exist before the install with Sentry, on a cluster that is up: on a new machine, `mise run cluster:install` without the overlay brings one up first.
 With Sentry in the values, `cluster:install` builds Sentry's two images (`//packages/sentry:oci` and `:oci-data-check`) and loads them with the platform's; `mise run cluster:build -- sentry` rebuilds and reloads them later and restarts the Sentry pod.
-`SENTRY_CLASSIFIER_WEIGHTS` names a directory with the classifier's `config.json` and `model.safetensors`, such as lab-data-governance's `classification/model/20260304` after `git lfs pull`.
+The data check's image carries the classifier's weights that `packages/sentry/classifier.pin` names, fetched at their commit and checked against their digests.
+`SENTRY_CLASSIFIER_WEIGHTS` names a local directory with a `config.json` and `model.safetensors` to take instead, such as lab-data-governance's `classification/model/20260304` after `git lfs pull`.
 `--project=sentry` runs the tier and the setups it depends on, not the smoke suite.
 
 ## What it checks

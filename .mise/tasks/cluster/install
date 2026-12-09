@@ -651,7 +651,8 @@ else
   COMPONENTS=(controller api-server keycloak vm-runner)
   # Sentry's two images, when the rendered values install it (sentry.enabled),
   # built here and loaded with the platform's, before the install waits on its
-  # pod. The data check's build needs SENTRY_CLASSIFIER_WEIGHTS.
+  # pod. The data check's build fetches the weights packages/sentry/classifier.pin
+  # names, or takes the directory SENTRY_CLASSIFIER_WEIGHTS names.
   if printf '%s\n' "$RENDERED" | yq -e 'select(.kind == "Deployment" and .metadata.labels."app.kubernetes.io/component" == "sentry")' >/dev/null 2>&1; then
     COMPONENTS+=(sentry sentry-data-check)
     if [ -z "${SKIP_IMAGE_BUILD:-}" ] && [ "$CLUSTER_TARGET" != environment ]; then
