@@ -1257,3 +1257,17 @@ collector_checksum() {
 base=$(collector_checksum)
 [ "$base" != null ] && [ "$base" != "$(collector_checksum --set clickstack.collector.sendingQueueBytes=1048576)" ] ||
   { echo "the collector's checksum/config follows something other than its configuration" >&2; exit 1; }
+# GOMEMLIMIT is half the collector's memory limit in bytes, whatever unit the
+# limit is written in, and absent without a limit or with one it cannot parse.
+for case in 3Gi=1610612736 1536Mi=805306368 1.5Gi=805306368 2G=1000000000 2e9=1000000000 .5Gi=268435456 2.Gi=1073741824 3221225472=1610612736 +2Gi=null null=null; do
+  got=$(helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set "clickstack.collector.resources.limits.memory=${case%%=*}" \
+    --show-only templates/clickstack/collector.yaml | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "GOMEMLIMIT") | .value // "null"')
+  [ "${got:-null}" = "${case#*=}" ] || { echo "a collector memory limit of ${case%%=*} rendered GOMEMLIMIT ${got:-unset}, not ${case#*=}" >&2; exit 1; }
+done
+# The waypoint's resources reach the istio-proxy container of the Deployment
+# Istio renders, through the Gateway's options ConfigMap.
+[ "$(helm template platform . "${COMMON[@]}" --set istio.waypoint.resources.limits.memory=3Gi --show-only templates/apiserver/waypoint.yaml |
+  yq 'select(.kind == "ConfigMap") | .data.deployment' | yq '.spec.template.spec.containers[] | select(.name == "istio-proxy") | .resources.limits.memory')" = 3Gi ] ||
+  { echo "istio.waypoint.resources does not reach the waypoint's istio-proxy container" >&2; exit 1; }
+helm template platform . "${COMMON[@]}" --set clickstack.enabled=true --set clickstack.collector.resources=null >/dev/null ||
+  { echo "an install that leaves the collector's resources to the namespace defaults fails to render" >&2; exit 1; }
