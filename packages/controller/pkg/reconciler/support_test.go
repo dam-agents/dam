@@ -185,6 +185,10 @@ func newFakeMetadata(client *fake.Clientset, dyn *dynfake.FakeDynamicClient) *me
 			if client != nil {
 				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Secret"), nil
 			}
+		case podsGVR:
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Pod"), nil
+			}
 		case servicesGVR:
 			if client != nil {
 				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Service"), nil
