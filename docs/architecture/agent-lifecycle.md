@@ -95,18 +95,18 @@ Until the checker decides, a machine past its idle timeout keeps running and kee
 
 ### What counts as activity
 
-Four signals keep an Agent awake, each catching what the others miss:
+Four signals keep an Agent awake:
 
 - **agent-runtime's idle flag** reads busy while a turn, an [Autonomous Turn](sessions.md) or queued prompts run, and while a request waits for the user.
   Kept background work, a script sub-agent, an open [Environment Link](environments.md) and a live terminal count too.
   It tracks work, not watchers.
 - **Active session** counts open chat, terminal, SSH and browser connections at the api-server, so a chat merely open keeps the Agent awake.
-- **Last activity** is bumped by relay traffic, an explicit wake and a Schedule fire, and the idle timeout measures from it.
+- **Last activity** is bumped by relay traffic, a wake and a Schedule fire, and the idle timeout measures from it.
   A fire whose Precheck declines puts the previous value back, so a frequent check cannot hold an Agent awake.
 - **The Invocation Pin** holds an Agent that drives a running Invocation, or whose own run as a target waits to start.
 
 Work that nothing reports is the blind spot.
-A job detached with a plain `nohup` survives the user leaving, but no signal sees it, and hibernation kills it mid-job.
+A job detached with a plain `nohup` survives the user leaving, but no signal sees it, so hibernation kills it.
 Work that must outlive a Session is [kept](agent-processes.md#keeping-work), and holds the Agent awake while it runs.
 A running Agent held awake only by kept work shows *Background work* instead of *Idle*.
 
@@ -119,7 +119,7 @@ The clock starts when the Agent turned `Ready`, so a slow first boot is not cut 
 ### Sleep and reclaim
 
 A **Sleep** stops an Agent on request, even under an open Session, and interrupts work by design.
-Until it settles, background traffic such as an open tab cannot wake the Agent; an explicit wake or a Schedule fire can.
+Until it settles, background traffic such as an open tab cannot wake the Agent; a wake or a Schedule fire can.
 The UI offers no Sleep action.
 
 When the budget gate refuses a start, it may hibernate idle, unattended Agents of the same owner early to admit it ([budgets](budgets.md)).
