@@ -117,6 +117,30 @@ provision:
         # The script comes from the pinned release tag on GitHub, not get.k3s.io:
         # it then matches the version it installs, and the provision depends on
         # GitHub alone.
+        # Traefik publishes no web or websecure port: the lane serves on its own
+        # entrypoint (6555), and a hostPort 443 catches connections to every
+        # address of the host, loopback included. On some GitHub-hosted runners an
+        # egress proxy on 127.0.0.2:443 answers for api.github.com, so the
+        # lane's image wait then reached Traefik and never GitHub (issue #6441).
+        # In place before k3s first starts, so the port is never published;
+        # cluster:install takes the file over and keeps these values.
+        mkdir -p /var/lib/rancher/k3s/server/manifests
+        cat > /var/lib/rancher/k3s/server/manifests/traefik-config.yaml << 'EOF'
+      apiVersion: helm.cattle.io/v1
+      kind: HelmChartConfig
+      metadata:
+        name: traefik
+        namespace: kube-system
+      spec:
+        valuesContent: |
+          ports:
+            web:
+              expose:
+                default: false
+            websecure:
+              expose:
+                default: false
+      EOF
         installer=$(mktemp /tmp/k3s-install.XXXXXX)
         attempt=1
         while :; do
@@ -125,6 +149,8 @@ provision:
           fi
           if [ "$attempt" -ge 4 ]; then
             rm -f "$installer"
+            # The next provision installs again only when this directory is gone.
+            rm -rf /var/lib/rancher/k3s
             echo "k3s install failed after $attempt attempts" >&2
             exit 1
           fi

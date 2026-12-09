@@ -142,6 +142,22 @@ while :; do
     state="waiting: jobs API error: $jobs"
   fi
   echo "$(date -u +%H:%M:%S) $state"
+  # Something on this runner, not GitHub, answers for api.github.com (issue
+  # #6441). It does not go away on its own, so five minutes of it end the wait
+  # with what answered instead of the full timeout.
+  case "$state" in
+    *"not api.github.com"*)
+      : "${wrong_cert_since:=$SECONDS}"
+      if [ $((SECONDS - wrong_cert_since)) -ge 300 ]; then
+        echo "FATAL: api.github.com answered with a certificate that is not GitHub's for 5 minutes. Where the name led, and what listens on or redirects port 443 here:" >&2
+        getent ahosts api.github.com >&2 || true
+        sudo -n ss -ltnp 'sport = :443' >&2 || true
+        sudo -n iptables-save -t nat 2>/dev/null | grep -E -- '--dport 443( |$)' >&2 || true
+        exit 1
+      fi
+      ;;
+    *) unset wrong_cert_since ;;
+  esac
   case "$state" in
     ready) break ;;
     failed:*) exit 1 ;;

@@ -789,17 +789,18 @@ fi
 # loopback, where the host-name bridge and cluster:open's forward reach it,
 # and the bridge's X-Forwarded-Proto is what tells Keycloak the browser uses
 # https.
-# A VM provisioned before the entrypoints moved into the cluster's config still
-# has the static `traefik-config.yaml` manifest the lima template used to write,
-# and k3s keeps an Addon for it whose applied content is that one entrypoint. The
-# addon controller re-applies that content at every start, which would reset the
-# merged config and lose every install's port. So: keep the live values, remove
-# the file, the addon and the object's k3s ownership, and put the values back.
+# A static `traefik-config.yaml` k3s manifest comes from the provision: the e2e
+# template's, which keeps Traefik off the host's ports 80 and 443 from its first
+# start, or the one a VM provisioned before the entrypoints moved into the
+# cluster's config still has. k3s keeps an Addon for it, and the addon controller
+# re-applies its content at every start, which would reset the merged config and
+# lose every install's port. So: keep the live values, remove the file, the addon
+# and the object's k3s ownership, and put the values back.
 # The HelmChartConfig the reservation below merges into is then the only writer,
 # and it survives a restart.
 if node_sh test -e /var/lib/rancher/k3s/server/manifests/traefik-config.yaml 2>/dev/null ||
    kubectl -n kube-system get addon traefik-config >/dev/null 2>&1; then
-  echo "Taking the Traefik config away from the k3s manifest an older VM was provisioned with..."
+  echo "Taking the Traefik config over from the k3s manifest the provision wrote..."
   KEPT_PORTS="$(kubectl -n kube-system get helmchartconfig traefik -o jsonpath='{.spec.valuesContent}' 2>/dev/null || true)"
   node_sh rm -f /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
   kubectl -n kube-system delete addon traefik-config --ignore-not-found >/dev/null 2>&1 || true
