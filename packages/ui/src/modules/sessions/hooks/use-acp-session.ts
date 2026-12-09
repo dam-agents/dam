@@ -252,7 +252,9 @@ export function useAcpSession(
             })
           : [],
       );
-      useStore.getState().setQueuedPrompts([]);
+      useStore
+        .getState()
+        .setQueuedPrompts(sessionCache.queueOf(selectedAgent, sid));
       useStore.getState().setRewriting(null);
       useStore.getState().setHarnessForks(false);
       useStore.getState().setSessionSteering(null);

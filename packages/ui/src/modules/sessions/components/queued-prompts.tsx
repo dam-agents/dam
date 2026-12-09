@@ -231,12 +231,17 @@ export function QueuedPrompts({
   const items = useStore((s) => s.queuedPrompts);
   const messages = useStore((s) => s.messages);
   const listed = new Set(items.flatMap((item) => item.promptId ?? []));
+  const inConversation = new Set(messages.map((m) => m.id));
   const pending = messages.filter(
     (m) => m.role === "user" && m.queued === true && !listed.has(m.id),
   );
   return [
     ...items
-      .filter((item) => item.starting !== true)
+      .filter(
+        (item) =>
+          item.starting !== true ||
+          (item.promptId !== null && !inConversation.has(item.promptId)),
+      )
       .map((item, i) => (
         <QueuedPromptItem
           key={item.promptId ?? `queued-${String(i)}`}

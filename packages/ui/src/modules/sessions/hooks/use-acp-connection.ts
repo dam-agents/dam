@@ -32,6 +32,7 @@ import {
   failQueuedOnDisconnect,
   heldStillUndelivered,
   mergeLocalFailures,
+  withWorkingReply,
 } from "../../acp/session-projection.js";
 import type { AcpUpdate, FrameMeta, UpdateHandler } from "../../acp/types.js";
 import { RECONNECT_DELAYS } from "../../acp/utils.js";
@@ -613,10 +614,15 @@ export function useAcpConnection(
         for (const r of recorded)
           if (!held.includes(r)) forgetUndelivered(localKey, r.id);
       const replayed = appendInterruptedNotice(
-        appendUndelivered(settled, [
-          ...(undelivered.success ? undelivered.data : []),
-          ...held.filter((r) => r.reason !== SENDING_REASON),
-        ]),
+        appendUndelivered(
+          replayBefore === undefined
+            ? withWorkingReply(settled, turn.success && turn.data.inFlight)
+            : settled,
+          [
+            ...(undelivered.success ? undelivered.data : []),
+            ...held.filter((r) => r.reason !== SENDING_REASON),
+          ],
+        ),
         turn.success ? turn.data : undefined,
       );
       if (replayBefore === undefined && generation === generationRef.current) {
@@ -625,6 +631,12 @@ export function useAcpConnection(
           .setRunStarts([
             ...new Set([...useStore.getState().runStarts, ...runStarts]),
           ]);
+        if (selectedAgent)
+          sessionCache.keepQueue(
+            selectedAgent,
+            sid,
+            queue.success ? queue.data : [],
+          );
         useStore.getState().setQueuedPrompts(queue.success ? queue.data : []);
         useStore
           .getState()

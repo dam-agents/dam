@@ -1,3 +1,5 @@
+import type { QueuedPrompt } from "api-server-api";
+
 import type { AcpUpdate, FrameMeta } from "../../acp/types.js";
 
 const BYTES_CAP = 20 * 1024 * 1024;
@@ -18,6 +20,7 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+const queues = new Map<string, QueuedPrompt[]>();
 const epochs = new Map<string, number>();
 let totalBytes = 0;
 
@@ -65,7 +68,10 @@ function store(key: string, lines: CachedLine[]): void {
  * memory only: a page reload or a sign-out starts it empty, and nothing of a
  * conversation is written to browser storage. Forgetting a Session moves its
  * epoch on, so a write planned before the forget is refused rather than
- * putting a deleted or reset copy back.
+ * putting a deleted or reset copy back. It also keeps each Session's last
+ * known waiting prompts, from its last load answer or queue change, so a
+ * return shows a prompt that waits at the bottom at once, before the load
+ * answers.
  */
 export const sessionCache = {
   read(agentId: string, sessionId: string): CachedLine[] | null {
@@ -133,14 +139,26 @@ export const sessionCache = {
     store(key, [...page, ...rest]);
   },
 
+  queueOf(agentId: string, sessionId: string): QueuedPrompt[] {
+    return queues.get(keyOf(agentId, sessionId)) ?? [];
+  },
+
+  keepQueue(agentId: string, sessionId: string, items: QueuedPrompt[]): void {
+    const key = keyOf(agentId, sessionId);
+    if (items.length === 0) queues.delete(key);
+    else queues.set(key, items);
+  },
+
   forget(agentId: string, sessionId: string): void {
     const key = keyOf(agentId, sessionId);
     drop(key);
+    queues.delete(key);
     epochs.set(key, (epochs.get(key) ?? 0) + 1);
   },
 
   clear(): void {
     entries.clear();
+    queues.clear();
     totalBytes = 0;
   },
 };

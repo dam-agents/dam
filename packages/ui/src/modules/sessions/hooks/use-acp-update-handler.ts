@@ -7,6 +7,7 @@ import {
 } from "../../acp/session-projection.js";
 import type { AcpUpdate, FrameMeta, UpdateHandler } from "../../acp/types.js";
 import { isOutputFrame } from "../lib/quiet-turn.js";
+import { sessionCache } from "../lib/session-cache.js";
 import { reportedCommandsOf } from "../lib/skill-commands.js";
 
 const MESSAGE_CONTENT_UPDATES: ReadonlySet<AcpUpdate["sessionUpdate"]> =
@@ -81,6 +82,8 @@ export function useAcpUpdateHandler(
       }
 
       if (kind === "platform_queue_changed") {
+        const agentId = useStore.getState().selectedAgent;
+        if (agentId) sessionCache.keepQueue(agentId, sessionId, update.items);
         useStore.getState().setQueuedPrompts(update.items);
         setMessages((prev) => withoutQueuedSends(prev, update.items));
         return;
