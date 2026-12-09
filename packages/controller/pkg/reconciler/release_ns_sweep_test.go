@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
@@ -696,6 +697,131 @@ func TestReleaseNsSweepIgnoresALabelledOwnerGatewayPod(t *testing.T) {
 
 		for _, agent := range agents {
 			assert.True(t, perAgentServiceRetired(t, r, agent.Name), "a labelled owner gateway pod held back %s", agent.Name)
+		}
+	})
+}
+
+// TEST_SCENARIO: a labelled template is no proof while its controller has not observed the generation that wrote it: a pod creation from the previous generation's unlabelled template can still be in flight. An unobserved StatefulSet holds its Agent back and an unobserved owner Deployment holds its owner's Agents back; once observed, they retire.
+func TestReleaseNsSweepHoldsBackAWorkloadWhoseGenerationIsNotObserved(t *testing.T) {
+	for name, want := range map[string]struct {
+		observed  int64
+		holdsBack bool
+	}{
+		"unobserved": {observed: 1, holdsBack: true},
+		"observed":   {observed: 2},
+	} {
+		t.Run("statefulset "+name, func(t *testing.T) {
+			agents := anchorPassAgents(2)
+			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+				ctx := context.Background()
+				for _, agent := range agents {
+					legacyExtAuthzService(t, r, agent.Name, "")
+				}
+				sts := ownGatewayStatefulSet("agent-1")
+				sts.Spec.Template.Labels[labelExtAuthzShared] = "shared"
+				sts.Generation, sts.Status.ObservedGeneration = 2, want.observed
+				_, err := client.AppsV1().StatefulSets("test-agents").Create(ctx, sts, metav1.CreateOptions{})
+				require.NoError(t, err)
+
+				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "a labelled StatefulSet was judged wrongly against its generation")
+				assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a Service no gateway holds back outlived the pass")
+			})
+		})
+		t.Run("deployment "+name, func(t *testing.T) {
+			agents := anchorPassAgents(3)
+			agents[2].Labels = map[string]string{envoyOwnerLabel: "owner-2"}
+			unplaced := anchorPassAgents(1)[0]
+			unplaced.Name, unplaced.UID, unplaced.Labels = "agent-unknown-owner", "uid-agent-unknown-owner", nil
+			sweepOnBothStores(t, append(agents, unplaced), func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+				ctx := context.Background()
+				for _, agent := range append(agents, unplaced) {
+					legacyExtAuthzService(t, r, agent.Name, "")
+				}
+				dep := ownerGatewayDeploymentOnPerAgentHost("owner-1")
+				dep.Spec.Template.Labels = sharedOwnerGatewayLabels("owner-1")
+				dep.Generation, dep.Status.ObservedGeneration = 2, want.observed
+				_, err := client.AppsV1().Deployments("test-agents").Create(ctx, dep, metav1.CreateOptions{})
+				require.NoError(t, err)
+
+				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-0"), "a labelled Deployment was judged wrongly against its generation")
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "a labelled Deployment was judged wrongly against its generation")
+				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-unknown-owner"), "an Agent with no known owner was judged wrongly against the Deployment's generation")
+				assert.True(t, perAgentServiceRetired(t, r, "agent-2"), "another owner's Agent was held back")
+			})
+		})
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the labels of an owner gateway template this release makes: the shared label on the ones the Deployment always had.
+func sharedOwnerGatewayLabels(owner string) map[string]string {
+	return map[string]string{"app.kubernetes.io/component": ownerGatewayComponent, envoyOwnerLabel: owner, labelExtAuthzShared: "shared"}
+}
+
+// TEST_SCENARIO: the legacy bootstrap ConfigMap is deleted with the UID and resource version the list showed, so one changed since is not the one judged: the API server refuses the delete, which skips it without an error, and the next pass judges the new one.
+func TestReleaseNsSweepKeepsALegacyBootstrapChangedSinceTheList(t *testing.T) {
+	agents := anchorPassAgents(1)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		legacyBootstrapConfigMap(t, client, "agent-0")
+		changed := false
+		client.PrependReactor("list", "statefulsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if !changed {
+				changed = true
+				current, err := client.Tracker().Get(configMapsGVR, "test-agents", legacyEnvoyBootstrapName("agent-0"))
+				require.NoError(t, err)
+				cm := current.(*corev1.ConfigMap).DeepCopy()
+				cm.ResourceVersion = "changed"
+				require.NoError(t, client.Tracker().Update(configMapsGVR, cm, "test-agents"))
+			}
+			return false, nil, nil
+		})
+		// UNIT_BOUNDARY_DESCRIPTION: the API server's side of a precondition, which the fake does not enforce.
+		client.PrependReactor("delete", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			current, err := client.Tracker().Get(configMapsGVR, "test-agents", action.(k8stesting.DeleteActionImpl).Name)
+			require.NoError(t, err)
+			if version := action.(k8stesting.DeleteActionImpl).DeleteOptions.Preconditions.ResourceVersion; version == nil || *version != current.(*corev1.ConfigMap).ResourceVersion {
+				return true, nil, apierrors.NewConflict(corev1.Resource("configmaps"), "agent-0-envoy-bootstrap", stderrors.New("resourceVersion changed"))
+			}
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx), "a conflict on the ConfigMap delete was an error")
+		assert.True(t, legacyBootstrapExists(t, client, "agent-0"), "a ConfigMap changed since the list was deleted")
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.False(t, legacyBootstrapExists(t, client, "agent-0"), "the next pass did not judge the changed ConfigMap again")
+	})
+}
+
+// TEST_SCENARIO: an owner's workloads are read parent-first, so a ReplicaSet an older Deployment template makes while the Deployments are being read is in the ReplicaSet read that follows; read the other way round, the pass would see a clean Deployment and no ReplicaSet and retire under a pod that is about to start.
+func TestReleaseNsSweepReadsDeploymentsBeforeTheirReplicaSets(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		dep := ownerGatewayDeploymentOnPerAgentHost("owner-1")
+		dep.Spec.Template.Labels = sharedOwnerGatewayLabels("owner-1")
+		_, err := client.AppsV1().Deployments("test-agents").Create(ctx, dep, metav1.CreateOptions{})
+		require.NoError(t, err)
+		created := false
+		client.PrependReactor("list", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if !created {
+				created = true
+				require.NoError(t, client.Tracker().Create(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}, ownerGatewayReplicaSet("owner-1", 1, 1), "test-agents"))
+			}
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		for _, agent := range agents {
+			assert.False(t, perAgentServiceRetired(t, r, agent.Name), "a ReplicaSet made mid-pass was not seen for %s", agent.Name)
 		}
 	})
 }

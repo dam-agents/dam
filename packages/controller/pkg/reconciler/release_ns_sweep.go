@@ -13,7 +13,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: an AuthorizationPolicy this release rendered for an Agent's ext-authz Service
@@ -71,6 +70,9 @@ func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: what makes pods is read parent-first and the pods last: a StatefulSet, and an owner's Deployment, then its ReplicaSets, then the pods. A pod
+	// UNIT_BOUNDARY_DESCRIPTION: an unlabelled template creates after its parent was read is caught by that template or its unobserved generation, one a ReplicaSet creates
+	// UNIT_BOUNDARY_DESCRIPTION: after the Deployment was read is caught by the ReplicaSet read next, and one created before the pod list is in it.
 	held := map[string]string{}
 	if err := r.gatewayWorkloadHolds(ctx, candidates, held); err != nil {
 		return err
@@ -103,11 +105,13 @@ func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 				retired++
 			}
 		}
-		if uid, ok := legacyBootstraps[agent]; ok {
+		if cm, ok := legacyBootstraps[agent]; ok {
+			uid, version := cm.UID, cm.ResourceVersion
 			err := r.client.CoreV1().ConfigMaps(r.config.Namespace).Delete(ctx, legacyEnvoyBootstrapName(agent),
-				metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
+				metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}})
 			switch {
-			case apierrors.IsNotFound(err):
+			case apierrors.IsNotFound(err) || apierrors.IsConflict(err):
+				// UNIT_BOUNDARY_DESCRIPTION: a ConfigMap replaced or changed since the list is not the one judged here; the next pass judges it again.
 			case err != nil:
 				errs = append(errs, fmt.Errorf("retiring legacy bootstrap ConfigMap of %s: %w", agent, err))
 			default:
@@ -122,18 +126,18 @@ func (r *AgentReconciler) retireExtAuthzServices(ctx context.Context) error {
 	return stderrors.Join(errs...)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the legacy bootstrap ConfigMaps by Agent with their UIDs, read as metadata: only the exact name an earlier release gave an
+// UNIT_BOUNDARY_DESCRIPTION: the legacy bootstrap ConfigMaps by Agent with their UIDs and resource versions, read as metadata: only the exact name an earlier release gave an
 // UNIT_BOUNDARY_DESCRIPTION: Agent's bootstrap is a candidate, since the label is the new one's too.
-func (r *AgentReconciler) legacyBootstrapConfigMaps(ctx context.Context) (map[string]types.UID, error) {
+func (r *AgentReconciler) legacyBootstrapConfigMaps(ctx context.Context) (map[string]metav1.PartialObjectMetadata, error) {
 	listed, err := r.meta.Resource(configMapsGVR).Namespace(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil {
 		return nil, fmt.Errorf("listing legacy bootstrap ConfigMaps: %w", err)
 	}
-	out := map[string]types.UID{}
+	out := map[string]metav1.PartialObjectMetadata{}
 	for i := range listed.Items {
 		cm := &listed.Items[i]
 		if agent := cm.Labels[LabelAgent]; agent != "" && cm.Name == legacyEnvoyBootstrapName(agent) {
-			out[agent] = cm.UID
+			out[agent] = *cm
 		}
 	}
 	return out, nil
@@ -180,9 +184,11 @@ func (c candidateAgents) holdBack(held map[string]string, owner, by string) {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what holds a Service back through the workloads that make gateway pods: an Agent's own StatefulSet and an
-// UNIT_BOUNDARY_DESCRIPTION: owner's Deployment whose pod template lacks the shared label, and a ReplicaSet an owner gateway left with a
-// UNIT_BOUNDARY_DESCRIPTION: replica, or a reported one, that an older template made. A pod made right after a list would be past it, so the
-// UNIT_BOUNDARY_DESCRIPTION: templates are read as well as the pods. A ReplicaSet scaled to zero creates nothing and holds nothing back.
+// UNIT_BOUNDARY_DESCRIPTION: owner's Deployment whose pod template lacks the shared label, or whose controller has not yet observed its latest
+// UNIT_BOUNDARY_DESCRIPTION: generation, since a labelled template may be the one the previous generation's pod creation is still running
+// UNIT_BOUNDARY_DESCRIPTION: ahead of; and a ReplicaSet an owner gateway left with a replica, or a reported one, that an older template made. A pod
+// UNIT_BOUNDARY_DESCRIPTION: made right after a list would be past it, so the templates are read as well as the pods. A ReplicaSet scaled to zero
+// UNIT_BOUNDARY_DESCRIPTION: creates nothing and holds nothing back. The owner workloads are read parent-first, Deployments before ReplicaSets.
 func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates candidateAgents, held map[string]string) error {
 	statefulSets, err := r.client.AppsV1().StatefulSets(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=" + RoleGateway})
 	if err != nil {
@@ -190,7 +196,7 @@ func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates c
 	}
 	for i := range statefulSets.Items {
 		sts := &statefulSets.Items[i]
-		if sts.Spec.Template.Labels[labelExtAuthzShared] == "shared" {
+		if sts.Spec.Template.Labels[labelExtAuthzShared] == "shared" && sts.Status.ObservedGeneration >= sts.Generation {
 			continue
 		}
 		if agent := cmp.Or(sts.Labels[LabelPair], sts.Labels[LabelAgent]); candidates.all[agent] {
@@ -198,6 +204,17 @@ func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates c
 		}
 	}
 	ownerSelector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent}
+	deployments, err := r.client.AppsV1().Deployments(r.config.Namespace).List(ctx, ownerSelector)
+	if err != nil {
+		return fmt.Errorf("listing owner gateways: %w", err)
+	}
+	for i := range deployments.Items {
+		dep := &deployments.Items[i]
+		if dep.Spec.Template.Labels[labelExtAuthzShared] == "shared" && dep.Status.ObservedGeneration >= dep.Generation {
+			continue
+		}
+		candidates.holdBack(held, dep.Labels[envoyOwnerLabel], dep.Name)
+	}
 	replicaSets, err := r.client.AppsV1().ReplicaSets(r.config.Namespace).List(ctx, ownerSelector)
 	if err != nil {
 		return fmt.Errorf("listing owner gateway ReplicaSets: %w", err)
@@ -208,17 +225,6 @@ func (r *AgentReconciler) gatewayWorkloadHolds(ctx context.Context, candidates c
 			continue
 		}
 		candidates.holdBack(held, rs.Labels[envoyOwnerLabel], rs.Name)
-	}
-	deployments, err := r.client.AppsV1().Deployments(r.config.Namespace).List(ctx, ownerSelector)
-	if err != nil {
-		return fmt.Errorf("listing owner gateways: %w", err)
-	}
-	for i := range deployments.Items {
-		dep := &deployments.Items[i]
-		if dep.Spec.Template.Labels[labelExtAuthzShared] == "shared" {
-			continue
-		}
-		candidates.holdBack(held, dep.Labels[envoyOwnerLabel], dep.Name)
 	}
 	return nil
 }
