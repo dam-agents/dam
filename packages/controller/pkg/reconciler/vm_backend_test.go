@@ -678,16 +678,22 @@ func startCaches(t *testing.T, r *AgentReconciler) {
 	configMaps := configMapsFactory.Core().V1().ConfigMaps()
 	certificatesFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, "test-agents", nil)
 	certificates := certificatesFactory.ForResource(CertificateGVR)
+	releasePoliciesFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, r.config.ReleaseNamespace, func(opts *metav1.ListOptions) {
+		opts.LabelSelector = LabelAgent
+	})
+	releasePolicies := releasePoliciesFactory.ForResource(AuthzPolicyGVR)
 	r.WithPodCache(pods.Lister()).WithStatefulSetCache(statefulSets).WithRunnerCaches(deployments, runnerPods.Lister()).
-		WithChildCaches(configMaps.Informer(), services.Informer(), runnerServices.Informer(), accounts.Informer(), policies.Informer(), certificates.Informer())
+		WithChildCaches(configMaps.Informer(), services.Informer(), runnerServices.Informer(), accounts.Informer(), policies.Informer(), certificates.Informer()).
+		WithAuthzPolicyCache(releasePolicies.Informer())
 	agents.Start(t.Context().Done())
 	runners.Start(t.Context().Done())
 	configMapsFactory.Start(t.Context().Done())
 	policiesFactory.Start(t.Context().Done())
 	certificatesFactory.Start(t.Context().Done())
+	releasePoliciesFactory.Start(t.Context().Done())
 	require.True(t, cache.WaitForCacheSync(t.Context().Done(), pods.Informer().HasSynced, statefulSets.HasSynced, deployments.HasSynced, runnerPods.Informer().HasSynced,
 		services.Informer().HasSynced, accounts.Informer().HasSynced, policies.Informer().HasSynced, configMaps.Informer().HasSynced,
-		runnerServices.Informer().HasSynced, certificates.Informer().HasSynced))
+		runnerServices.Informer().HasSynced, certificates.Informer().HasSynced, releasePolicies.Informer().HasSynced))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an informer that is never started, so a test puts in it exactly the stale view it needs.

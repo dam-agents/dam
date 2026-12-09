@@ -53,7 +53,7 @@ func (r *AgentReconciler) ReconcileOrphanReleaseNsResources(ctx context.Context)
 		})
 	}
 
-	policies, err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+	policies, err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 		List(ctx, metav1.ListOptions{LabelSelector: LabelAgent})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("listing per-agent AuthorizationPolicies in the release namespace: %w", err)
@@ -118,10 +118,11 @@ func (r *AgentReconciler) deleteReleaseNsObject(ctx context.Context, kind, name 
 		}
 		return nil
 	default:
-		if err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+		if err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 			Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("deleting per-agent AuthorizationPolicy %s: %w", name, err)
 		}
+		r.forgotChild(r.config.ReleaseNamespace, "AuthorizationPolicy", name)
 		return nil
 	}
 }

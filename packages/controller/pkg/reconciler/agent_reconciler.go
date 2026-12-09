@@ -85,6 +85,7 @@ type AgentReconciler struct {
 	agentAccountCache     *childObjects[*corev1.ServiceAccount]
 	networkPolicyCache    *childObjects[*networkingv1.NetworkPolicy]
 	certificateCache      *childObjects[*unstructured.Unstructured]
+	authzPolicyCache      *childObjects[*unstructured.Unstructured]
 	nodeCache             corelisters.NodeLister
 	nodeCacheSynced       cache.InformerSynced
 	vmRunning             sync.Map
@@ -284,6 +285,12 @@ func (r *AgentReconciler) WithChildCaches(
 	return r
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's two AuthorizationPolicies live in the release namespace beside the api-server, and a steady reconcile compared both against a live read. The release-namespace watch answers that comparison through applyResource's cache-first path, and a policy it does not hold, or holds changed, is read live and written from that read. The watch is not waited for at startup, since an install without Istio serves no such resource. A reconciler built without the cache — the tests — reads live.
+func (r *AgentReconciler) WithAuthzPolicyCache(informer cache.SharedIndexInformer) *AgentReconciler {
+	r.authzPolicyCache = newChildObjects[*unstructured.Unstructured](informer)
+	return r
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a kind this controller deletes itself is told to that kind's cache, by the name the delete used: the informer holds the object until its own delete event arrives, and a create needed in that window — an owner's runner rebuilt, an agent moving back off its owner gateway — would otherwise be skipped as unchanged. A kind that is not cached is left alone, and a Service is forgotten in both Service caches, since the caller names it by kind.
 func (r *AgentReconciler) forgotChild(namespace, kind, name string) {
 	switch kind {
@@ -298,6 +305,8 @@ func (r *AgentReconciler) forgotChild(namespace, kind, name string) {
 		r.runnerServiceCache.forgot(namespace, name)
 	case "ServiceAccount":
 		r.agentAccountCache.forgot(namespace, name)
+	case "AuthorizationPolicy":
+		r.authzPolicyCache.forgot(namespace, name)
 	}
 }
 
@@ -444,7 +453,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			if moved {
 				dropOwnPrincipal(policy)
 			}
-			if err := r.applyUnstructured(ctx, authzPolicyGVR, policy); err != nil {
+			if err := r.applyUnstructured(ctx, AuthzPolicyGVR, policy); err != nil {
 				return fmt.Errorf("applying harness authz policy: %v", err)
 			}
 			return nil
@@ -457,7 +466,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			if moved {
 				dropOwnPrincipal(policy)
 			}
-			if err := r.applyUnstructured(ctx, authzPolicyGVR, policy); err != nil {
+			if err := r.applyUnstructured(ctx, AuthzPolicyGVR, policy); err != nil {
 				return fmt.Errorf("applying ext-authz authz policy: %v", err)
 			}
 			return nil
@@ -1017,10 +1026,12 @@ func (r *AgentReconciler) deleteReleaseNsAgentResources(ctx context.Context, age
 		errs = append(errs, fmt.Errorf("deleting per-agent ext-authz Service %s: %w", svcName, err))
 	}
 	for _, name := range []string{agentName + "-harness-allow", agentName + "-extauthz-allow"} {
-		if err := r.dynamic.Resource(authzPolicyGVR).Namespace(r.config.ReleaseNamespace).
+		if err := r.dynamic.Resource(AuthzPolicyGVR).Namespace(r.config.ReleaseNamespace).
 			Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
 			errs = append(errs, fmt.Errorf("deleting per-agent AuthorizationPolicy %s: %w", name, err))
+			continue
 		}
+		r.forgotChild(r.config.ReleaseNamespace, "AuthorizationPolicy", name)
 	}
 	return stderrors.Join(errs...)
 }
@@ -1314,9 +1325,12 @@ func (r *AgentReconciler) applyCertificate(ctx context.Context, desired *Certifi
 
 func (r *AgentReconciler) applyUnstructured(ctx context.Context, gvr schema.GroupVersionResource, desired *unstructured.Unstructured) error {
 	var cached *cachedChild[*unstructured.Unstructured]
-	// UNIT_BOUNDARY_DESCRIPTION: the AuthorizationPolicies this writes live in the release namespace, which the controller reads without a watch, so only the Certificates — one per agent leaf and one per runner — are served from the cache.
-	if gvr == CertificateGVR {
+	// UNIT_BOUNDARY_DESCRIPTION: a Certificate is served from the agent namespace's watch whatever its labels, and an Agent's two AuthorizationPolicies from the release namespace's, which selects them by the Agent's own label.
+	switch gvr {
+	case CertificateGVR:
 		cached = r.certificateCache.view(desired.GetNamespace())
+	case AuthzPolicyGVR:
+		cached = r.authzPolicyCache.view(desired.GetNamespace())
 	}
 	_, err := applyResource(ctx, unstructuredClient{r.dynamic.Resource(gvr).Namespace(desired.GetNamespace())}, desired.GetName(), desired, func(existing *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
 		if unstructuredCurrent(existing, desired) {
