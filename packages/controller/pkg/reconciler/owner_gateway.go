@@ -779,7 +779,35 @@ func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner, name stri
 	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, name, true); err != nil {
 		return err
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: a gateway taken to zero by a park or a stop has had no render at zero, so it still holds the repairs and answers of the pod that is gone; they are settled before the replica rises, since no render after it sees the gateway at zero, and a woken agent must not wait for a repair its fresh pod does not need. An owner whose state is not read yet keeps its debts, which the first answer of the new pod settles.
+	atZero, err := r.ownerGatewayAtZero(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if atZero {
+		r.seedOwnerGatewayOffers(ctx, owner)
+		if r.ownerGatewaySeeded(owner) {
+			known := r.ownerGatewayKnownAgents(owner)
+			r.settleOwnerGatewayRepairs(owner, known)
+			r.settleOwnerGatewayOffers(owner, nil, known)
+		}
+	}
 	return r.scaleOwnerGateway(ctx, owner, 1)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every agent the owner's repair state names, with a repair entry or an offer.
+func (r *AgentReconciler) ownerGatewayKnownAgents(owner string) []string {
+	set := r.ownerGatewayOffersFor(owner)
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	known := map[string]bool{}
+	for name := range set.agents {
+		known[name] = true
+	}
+	for name := range set.offers {
+		known[name] = true
+	}
+	return slices.Sorted(maps.Keys(known))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: recomputes the replica count in the reconcile that took an agent's pair down, so an owner's last awake agent leaving it takes the gateway with it at once rather than on the next reconcile of a sibling. The agent this pass is taking down (`resting`) counts through its served record alone. The files are left as they are: a sleeping owner's agents render no change while no pod reads them, and the next render writes them anyway.

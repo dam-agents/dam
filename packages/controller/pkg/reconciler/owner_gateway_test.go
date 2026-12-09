@@ -1347,6 +1347,37 @@ func TestOwnerGateway_AtZeroOwesNoRepairAndKeepsNoAnswer(t *testing.T) {
 	assert.True(t, offer.reoffered, "the offer is settled, so a new pod is not asked for files it reads anyway")
 }
 
+// TEST_SCENARIO: a gateway a park or a stop took to zero has had no render at zero, so the wake that scales it up settles what the gone pod owed before the replica rises: no render after it sees the gateway at zero.
+func TestOwnerGateway_AWakeFromZeroSettlesWhatTheGonePodOwed(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	s := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
+	s.Namespace = ns
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, &s, metav1.CreateOptions{})
+	require.NoError(t, err)
+	hold := grantConnectionToAgent(t, r, "cos")
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	set := r.ownerGatewayOffersFor(testOwner)
+	set.mu.Lock()
+	set.agents[hold.Name].Repaired = 0
+	set.mu.Unlock()
+	r.ownerGatewayAnswered.Store(hold.Name, r.ownerGatewayRevisionOf(hold.Name))
+
+	// TEST_SCENARIO: a park takes the gateway to zero without a render, and its pod goes.
+	require.NoError(t, r.scaleOwnerGateway(ctx, testOwner, 0))
+	require.NoError(t, r.client.CoreV1().Pods(ns).Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
+
+	require.NoError(t, r.wakeOwnerGateway(ctx, testOwner, "my-agent"))
+
+	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), *dep.Spec.Replicas, "the wake scales the gateway up")
+	assert.False(t, r.ownerGatewayOwesThisRepair(testOwner, hold.Name), "the fresh pod owes no repair for the gone one")
+	_, answered := r.ownerGatewayAnswered.Load(hold.Name)
+	assert.False(t, answered, "the gone pod's answer is not credited to the new one")
+}
+
 // TEST_SCENARIO: at zero the offers are settled before the plan is made, not only after it is adopted: an offer that was due with its tries spent would otherwise be taken as owed, warned about though no pod is there to load the files, and written again under a new version.
 func TestOwnerGateway_AtZeroSettlesOffersBeforePlanning(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
