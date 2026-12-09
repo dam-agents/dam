@@ -1120,13 +1120,13 @@ clickstack:
             tag: "26.8.52.10-alpine@sha256:65277cb775d9ab4b6d0f087b9e4df82719bfbc0b70f7f09da2ea19d4c6e9fb5d"
           # The operator's 512Mi / 512Mi left Keeper at 71–86% of its limit,
           # growing slowly with owners and uptime. The operator fills in its
-          # CPU defaults only when this block is empty: its 250m request is
-          # repeated, and no CPU limit, which would reject a request above it.
+          # CPU defaults only when this block is empty, so they are repeated.
           resources:
             requests:
               cpu: 250m
               memory: 512Mi
             limits:
+              cpu: "1"
               memory: 1Gi
     cluster:
       spec:
