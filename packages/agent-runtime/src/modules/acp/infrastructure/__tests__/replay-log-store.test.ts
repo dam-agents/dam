@@ -122,6 +122,17 @@ describe("replay log store", () => {
     expect(await store.readTail("v1", PAGE)).toBeNull();
   });
 
+  // TEST_SCENARIO: a file the second version wrote was written by one writer per lease and may have lost lines when a session moved; it reads as absent too, so every session rebuilds its log once under the agent's one transcript.
+  it("reads a file of the second format as absent", async () => {
+    const store = createReplayLogStore({ dir });
+    appendFileSync(
+      join(dir, "v2.jsonl"),
+      `{"v":2,"epoch":"e1","sessionId":"v2"}\n${updateLine(0, "kept")}\n`,
+    );
+    expect(await store.readTail("v2", PAGE)).toBeNull();
+    expect(store.hasFile("v2")).toBe(true);
+  });
+
   // TEST_SCENARIO: a session read from its file under one epoch resumes appending only to that file; one started over meanwhile is dropped, so live lines never extend a file that lacks the history before them.
   it("drops a file that started over since the session was read from it", async () => {
     const store = createReplayLogStore({ dir });

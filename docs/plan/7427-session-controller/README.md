@@ -112,7 +112,7 @@ The schemas live in `packages/api-server-api/src/modules/acp/types.ts`; the runt
 | 01  | One transcript per agent ✅     | Session Transcript and Replay Log one per agent, single writer, positions on enqueue, memory budget         | —          |
 | 02  | Session states ✅               | the two state machines and the event table; only loading creates a log                                      | 01         |
 | 03  | One prompt queue per agent ✅   | scheduler above the leases; prompts logged on acceptance; turn lines; queue rebuilt on restart              | 02         |
-| 04  | Catch-up by address, runtime ✅ | addresses on lines, `since` on `session/load`, format stays 2                                               | 03         |
+| 04  | Catch-up by address, runtime ✅ | addresses on lines, `since` on `session/load`, format version 3                                             | 03         |
 | 05  | Catch-up by address, UI         | cache keeps the address; return, reconnect and reload only append                                           | 04         |
 | 06  | Sends as records                | send records bound to their session; held sends, browser undelivered records and the Reload history item go | 05         |
 | 07  | Cold-open check                 | the turn rule, the cheap check, repair or one rebuild, logged                                               | 04         |

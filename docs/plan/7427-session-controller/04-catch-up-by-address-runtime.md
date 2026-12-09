@@ -25,7 +25,7 @@ Apply `/typescript-engineering`.
 6. Decided while building it:
    - Every load answer carries `address`, the last whole line it sent, so a client that loads without `since` learns where it stands.
    - An address older than memory is caught up by a forward read of the file (`readAfter`) up to where memory starts, then memory; a read that fails, finds another epoch or would pass 16 MB answers with the newest tail and `gap: true`.
-   - The format stays version 2: the new lines (queue records, turn starts) are additive and old readers skip them, so no Session rebuilds from its harness for them; a file written before them has no turn lines, which 07 treats as nothing to check.
+   - The format is version 3: a version 2 file reads as absent, so every Session rebuilds its log once from its harness after this ships, since a version 2 file may have lost lines.
 
 ## Acceptance criteria
 

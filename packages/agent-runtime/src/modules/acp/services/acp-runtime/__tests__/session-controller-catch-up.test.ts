@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createReplayLogStore,
@@ -148,7 +148,7 @@ describe("catch-up by address", () => {
       agentCapabilities: { loadSession: true },
     });
     back.send(loadSince(2, "b", held));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await vi.waitFor(() => expect(back.reply(2)).toBeDefined());
 
     expect(toolIdsOf(back, "b")).toEqual(later);
     expect(platformOf(back.reply(2)).gap).toBeUndefined();

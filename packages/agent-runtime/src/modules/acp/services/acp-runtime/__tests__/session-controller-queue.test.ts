@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createReplayLogStore,
@@ -152,11 +152,14 @@ describe("the Session Controller's prompt queue", () => {
       agentCapabilities: { loadSession: true },
     });
     viewer.send(frames.loadSession(2, SID));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() =>
+      expect(after.harness().received("session/load")).toHaveLength(1),
+    );
     after.harness().replyToSession("session/load", SID, {});
-    await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(promptTextsOf(after.harness())).toEqual(["waiting"]);
+    await vi.waitFor(() =>
+      expect(promptTextsOf(after.harness())).toEqual(["waiting"]),
+    );
     await restartedFiles.closeAll();
   });
 
@@ -183,14 +186,17 @@ describe("the Session Controller's prompt queue", () => {
       agentCapabilities: { loadSession: true },
     });
     viewer.send(frames.loadSession(2, SID));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() =>
+      expect(after.harness().received("session/load")).toHaveLength(1),
+    );
     expect(
       recordsOf(after.runtime.sessionFrames(SID).frames).map(([id]) => id),
     ).not.toContain("p-2");
     after.harness().replyToSession("session/load", SID, {});
-    await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(promptTextsOf(after.harness())).toEqual(["waiting"]);
+    await vi.waitFor(() =>
+      expect(promptTextsOf(after.harness())).toEqual(["waiting"]),
+    );
     await restartedFiles.closeAll();
   });
 });
