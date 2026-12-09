@@ -476,6 +476,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			}
 			return nil
 		}
+		if moved {
+			// UNIT_BOUNDARY_DESCRIPTION: the agent moved back off its owner gateway after this reconcile skipped writing its bootstrap, so the digest a StatefulSet would carry names bytes the ConfigMap does not hold, and a pod started from it would read an older bootstrap under a template that says otherwise. The next reconcile writes both.
+			return fmt.Errorf("agent %s: its gateway moved back after the bootstrap write was skipped, requeuing", name)
+		}
 		machineGatewayIP := gatewayIP
 		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
 		stampRollRev(gatewaySS, rollRev)
