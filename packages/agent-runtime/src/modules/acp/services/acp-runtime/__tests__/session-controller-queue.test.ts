@@ -159,4 +159,38 @@ describe("the Session Controller's prompt queue", () => {
     expect(promptTextsOf(after.harness())).toEqual(["waiting"]);
     await restartedFiles.closeAll();
   });
+
+  // TEST_SCENARIO: the running turn wrote more after the waiting prompt than a fill brings into memory, so the prompt's record lies before the loaded window; after a restart the whole log is read for records, and the prompt still runs.
+  it("restores a prompt whose record lies before the loaded window", async () => {
+    const before = createWorld({ replayLogs: files, logBytesCap: 4096 });
+    const client = openSession(before);
+    client.send(prompt(3, "running", "p-1"));
+    client.send(prompt(4, "waiting", "p-2"));
+    for (let i = 0; i < 20; i++)
+      before
+        .harness()
+        .emit(frames.agentMessage(SID, "x".repeat(500), `m-${String(i)}`));
+    await files.flush(SID, { sync: true });
+
+    const restartedFiles = createReplayLogStore({ dir });
+    const after = createWorld({
+      replayLogs: restartedFiles,
+      logBytesCap: 4096,
+    });
+    const viewer = after.connect();
+    viewer.send(frames.initialize(1));
+    after.harness().replyTo("initialize", {
+      agentCapabilities: { loadSession: true },
+    });
+    viewer.send(frames.loadSession(2, SID));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      recordsOf(after.runtime.sessionFrames(SID).frames).map(([id]) => id),
+    ).not.toContain("p-2");
+    after.harness().replyToSession("session/load", SID, {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(promptTextsOf(after.harness())).toEqual(["waiting"]);
+    await restartedFiles.closeAll();
+  });
 });

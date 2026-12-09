@@ -147,7 +147,10 @@ import {
   createPromptQueueStore,
   type PromptQueueStore,
 } from "../prompt-queue-store.js";
-import { waitingFromLog } from "../../domain/queue-records.js";
+import {
+  waitingFromLog,
+  type WaitingPrompt,
+} from "../../domain/queue-records.js";
 import { MAX_RESUME_ATTEMPTS } from "../interrupted-turn-recovery.js";
 import { platformOf, withPlatform } from "../../domain/platform-meta.js";
 import { verdictOf, withoutAnsweredBy } from "../../domain/attribution.js";
@@ -1604,18 +1607,35 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: after a restart the agent's queue is empty and
-   * the log holds what waited. When a Session is filled again and nothing
-   * waits or runs for it, the prompts its log leaves waiting are queued again
-   * with no sender, in the order they were queued, and run as their turns
-   * come; their records are already in the log, so none is written twice.
+   * the log holds what waited. The first time a Session is filled after it,
+   * its whole Replay Log is read for queue records, since a prompt may have
+   * waited behind more output than the fill brings into memory; the prompts
+   * the log leaves waiting, and that are not queued or running already, are
+   * queued again with no sender, in the order they were queued, and run as
+   * their turns come. Their records are already in the log, so none is
+   * written twice.
    */
   function restoreQueue(sessionId: string): void {
-    if (
-      queueStore.entries(sessionId).length > 0 ||
-      promptScheduler.hasTurnInFlight(sessionId)
-    )
-      return;
-    const waiting = waitingFromLog(transcript.lines(sessionId).frames);
+    if (!queueStore.claimRestore(sessionId)) return;
+    const whole = deps.replayLogs?.hasFile(sessionId)
+      ? deps.replayLogs.readAll(sessionId).catch(() => null)
+      : Promise.resolve(null);
+    void whole.then((read) => {
+      const lines = read
+        ? read.lines.map((entry) => entry.line)
+        : transcript.lines(sessionId).frames;
+      requeue(sessionId, waitingFromLog(lines));
+    });
+  }
+
+  function requeue(sessionId: string, found: WaitingPrompt[]): void {
+    const known = new Set(
+      queueStore.entries(sessionId).map((entry) => entry.promptId),
+    );
+    const running = promptScheduler.activeTurnId(sessionId);
+    const waiting = found.filter(
+      (record) => !known.has(record.promptId) && record.promptId !== running,
+    );
     if (waiting.length === 0) return;
     deps.log?.(
       `restored ${String(waiting.length)} queued prompt(s) for ${sessionId} from its log`,

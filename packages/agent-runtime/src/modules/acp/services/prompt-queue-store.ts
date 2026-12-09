@@ -11,6 +11,7 @@ export type QueueMap = Pick<
 export interface PromptQueueStore {
   view(owns: (sessionId: string) => boolean): QueueMap;
   entries(sessionId: string): readonly PromptSubmission[];
+  claimRestore(sessionId: string): boolean;
 }
 
 /**
@@ -21,10 +22,12 @@ export interface PromptQueueStore {
  * along with nothing handed over: the lease it left no longer sees the
  * queue, and the lease it went to finds it waiting. The scheduler still
  * decides when a prompt starts or steers in; this is only where the prompts
- * wait.
+ * wait. A Session's queue is rebuilt from its log once per runtime, the first
+ * time the Session is filled after a restart.
  */
 export function createPromptQueueStore(): PromptQueueStore {
   const queues = new Map<string, PromptSubmission[]>();
+  const restored = new Set<string>();
 
   function view(owns: (sessionId: string) => boolean): QueueMap {
     const mine = function* (): IterableIterator<[string, PromptSubmission[]]> {
@@ -56,5 +59,10 @@ export function createPromptQueueStore(): PromptQueueStore {
   return {
     view,
     entries: (sessionId) => queues.get(sessionId) ?? [],
+    claimRestore(sessionId) {
+      if (restored.has(sessionId)) return false;
+      restored.add(sessionId);
+      return true;
+    },
   };
 }
