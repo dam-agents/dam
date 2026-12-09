@@ -505,6 +505,8 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	files, leafAgents := current.files, current.leafAgents
 	files.Annotations[annOwnerRegenerated] = plan.regenerated()
+	// UNIT_BOUNDARY_DESCRIPTION: an owner whose files are rendered here is not an orphan, so its grace ends here: an absence that left a key behind would otherwise time this owner's next absence from it.
+	r.orphans.clear(orphanOwnerFilesPrefix + owner)
 	filesRefs, err := r.ownerGatewayFilesRefs(ctx, owner, refs)
 	if err != nil {
 		return nil, err
@@ -1687,6 +1689,8 @@ func (r *AgentReconciler) retireOrphanOwnerFiles(ctx context.Context, gateways [
 		r.retireOwnerFiles(ctx, owner)
 		lock.Unlock()
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: a grace only means something while its candidate is there: a key left behind after the files themselves went would time the next absence from the first one, and delete files that came back at once.
+	r.orphans.prune(orphanOwnerFilesPrefix, func(owner string) bool { return owners[owner] })
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the caller holds the owner's lock. The gateway's Deployment is read again rather than taken from the sweep's list, since a reconcile may have created it after that list, and its presence ends the owner's grace as a live Agent does, so an owner that comes back and leaves again waits the whole grace over. Only an owner with neither, and with no Agent in either store, loses its files, and only after that grace.

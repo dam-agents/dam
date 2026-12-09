@@ -497,6 +497,63 @@ func TestGatewayNames_TheSweepEndsTheGraceOfAnOwnerWhoseGatewayItSees(t *testing
 	assert.False(t, held, "the grace ends once the owner's gateway is seen")
 }
 
+// TEST_SCENARIO: the files a grace times can be collected during it, and their owner stops being a candidate for that pass; when they come back they are timed from that return, not from the absence before it, so nothing is deleted until a full grace has passed since the files were there again.
+func TestGatewayNames_TheOrphanFilesGraceFollowsTheCandidate(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+	legacy := getSecret(t, r, filesName).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = legacyName, ""
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
+	r.rollOwnerGateways(ctx)
+
+	// TEST_SCENARIO: both are collected during the grace, so the pass that follows finds no candidate of this owner at all.
+	now = now.Add(orphanGrace + time.Minute)
+	require.NoError(t, r.client.CoreV1().Secrets(ns).Delete(ctx, filesName, metav1.DeleteOptions{}))
+	require.NoError(t, r.client.CoreV1().Secrets(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+	r.rollOwnerGateways(ctx)
+
+	// TEST_SCENARIO: they come back, and the old absence must not time them: the next pass is already past that grace.
+	now = now.Add(time.Minute)
+	returned := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: filesName, Namespace: ns, Labels: ownerGatewayLabels("platform", testOwner)},
+		Data:       map[string][]byte{"envoy.yaml": []byte("the files that came back")},
+	}
+	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, returned, metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.rollOwnerGateways(ctx)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, filesName, metav1.GetOptions{})
+	require.NoError(t, err, "the returned files are not timed from the absence before them")
+
+	now = now.Add(orphanGrace - time.Minute)
+	r.rollOwnerGateways(ctx)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, filesName, metav1.GetOptions{})
+	require.NoError(t, err, "they wait the full grace from their return")
+	now = now.Add(2 * time.Minute)
+	r.rollOwnerGateways(ctx)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, filesName, metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err), "and then go")
+}
+
+// TEST_SCENARIO: an owner gateway that renders its files is not an orphan, so the grace an earlier absence left behind ends there rather than timing anything later.
+func TestGatewayNames_RenderingTheFilesClearsTheOrphanGrace(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := servedVMReconciler(t)
+	key := orphanOwnerFilesPrefix + testOwner
+	r.orphans.since.Store(key, time.Now().Add(-orphanGrace-time.Minute))
+
+	_, err := r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+
+	_, held := r.orphans.since.Load(key)
+	assert.False(t, held, "the grace ends once the owner's files are rendered")
+}
+
 // TEST_SCENARIO: the sweep is about to delete an ownerless owner's files while a reconcile holds the owner's lock; it waits, and the Agent that reconcile creates is there by the time it reads, so the files stay.
 func TestGatewayNames_TheOrphanFilesSweepWaitsForTheOwnersLock(t *testing.T) {
 	ctx := context.Background()
