@@ -717,7 +717,7 @@ export function ChatView() {
     agentView?.requireConnectionAddress === true && !agentDisabled;
   const sessionsElsewhere =
     agentView === null ||
-    holds(agentView.access, "terminal:manage") ||
+    holds(agentView.access, "sessions:manage") ||
     holds(agentView.access, "channels:manage");
   const changesAvailable =
     useChangesAvailable(selectedAgent, sessionId) && !agentDisabled;
