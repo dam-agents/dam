@@ -277,3 +277,26 @@ func TestAPassForAnAgentDeletedSinceItsReadEndsQuietly(t *testing.T) {
 
 	assert.NoError(t, r.Reconcile(ctx, stale))
 }
+
+// TEST_SCENARIO: a reclaim stamped the agent and stopped its machine, but its write of the record down failed, so the record still reads up. A pass that read the agent before the stamp still keeps the machine stopped: the stamp it never saw is the reclaim, whatever the record says.
+func TestAReclaimWhoseRecordWriteFailedStillKeepsTheMachineStopped(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	setAgentActivity(t, r, "my-agent", 4*time.Minute)
+	stale := getAgent(t, r, "my-agent")
+	live, err := r.backend.Get(ctx, "my-agent")
+	require.NoError(t, err)
+	require.NoError(t, r.stampAnnotation(ctx, "my-agent", annReclaimedAt, time.Now().UTC().Format(time.RFC3339Nano), live.GetResourceVersion()))
+	require.NoError(t, r.HaltMachine(ctx, testOwner, "my-agent"))
+	up, err := r.gatewayDesiredUp(ctx, "my-agent")
+	require.NoError(t, err)
+	require.True(t, up, "the record still reads up")
+	before := len(node.ensures())
+
+	require.NoError(t, r.Reconcile(ctx, stale))
+	for _, spec := range node.ensures()[before:] {
+		assert.False(t, spec.Running, "the pass started the machine the reclaim stopped")
+	}
+}

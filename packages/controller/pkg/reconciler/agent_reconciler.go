@@ -783,6 +783,8 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	if !served && ownerGatewayOn && !hardStop && !parked {
 		movedOn, err := r.moveOntoOwnerGateway(ctx, owner, agent, running)
 		if err != nil {
+			// UNIT_BOUNDARY_DESCRIPTION: an Agent replaced under its name is not this pass's to publish on, the refusal of the one it read included.
+			secretRefused = ""
 			return nil
 		}
 		if movedOn {
@@ -794,6 +796,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	if !gatewayUp || !running || served {
 		if err := applyGateway(); stderrors.Is(err, errAgentDeleted) {
+			secretRefused = ""
 			return nil
 		} else if err != nil {
 			return err

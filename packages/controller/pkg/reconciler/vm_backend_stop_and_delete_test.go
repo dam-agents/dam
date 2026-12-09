@@ -138,6 +138,31 @@ func (b *hookedBackend) Get(ctx context.Context, name string) (*unstructured.Uns
 	return u, err
 }
 
+// TEST_SCENARIO: the Agent is replaced under its name while its start prepares the machine, after the start read it live to count it. The start reads it again right before the runner call, so the old Agent's spec never reaches the runner under the new one's name.
+func TestAReplacementDuringAStartGetsNoOldMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	var leafRead atomic.Bool
+	r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() == EnvoyLeafSecretName("my-agent") {
+			leafRead.Store(true)
+		}
+		return false, nil, nil
+	})
+	var liveReads atomic.Int32
+	r.backend = &hookedBackend{AgentBackend: r.backend, armed: func() bool { return leafRead.Load() && liveReads.Add(1) == 1 }, after: func() {
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		recreated := vmAgentCR()
+		recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
+		createAgents(t, r, recreated)
+	}}
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, int32(2), liveReads.Load(), "the start read the Agent live again after the replacement")
+	assert.NotContains(t, node.specs, "my-agent", "the old Agent's start reached the runner under the new one's name")
+}
+
 // TEST_SCENARIO: the Agent is deleted after the reconcile building its start read it live, and the delete queue's cleanup runs before that start reaches the runner. The cleanup waits for the start, then removes the machine it made, so nothing is left running.
 func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 	ctx := context.Background()
@@ -151,7 +176,10 @@ func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 		return false, nil, nil
 	})
 	deleted, read := make(chan error, 1), make(chan struct{})
-	hooked := &hookedBackend{AgentBackend: r.backend, armed: leafRead.Load, read: read, after: func() {
+	// TEST_SCENARIO: the start reads the Agent live twice under the owner's lock, before it counts the machine and before the runner call; the delete lands after the second.
+	var liveReads atomic.Int32
+	armed := func() bool { return leafRead.Load() && liveReads.Add(1) == 2 }
+	hooked := &hookedBackend{AgentBackend: r.backend, armed: armed, read: read, after: func() {
 		go func() {
 			cli := r.dynamic.Resource(AgentsGVR).Namespace("test-agents")
 			if err := cli.Delete(ctx, "my-agent", metav1.DeleteOptions{}); err != nil {

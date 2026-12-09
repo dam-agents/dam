@@ -151,11 +151,14 @@ func (r *AgentReconciler) reclaimedSinceRead(ctx context.Context, read *apiv1.Ag
 	return !shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()), nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and nothing woke it since, with its record down. Called under the owner's lock, it covers the pass that read the Agent before the reclaim's stamp and the pass that read the stamp but the record from before the reclaim took it down. A record that is up is a turn the idle check keeps running, and a parked Invocation target keeps asking to run.
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and nothing woke it since. Called under the owner's lock. A stamp that moved since the pass read the Agent is a reclaim the pass never saw, whatever the record says, since a reclaim whose machine stopped can still fail to write its record down. A stamp the pass already read counts only with the record down: the pass read that record outside the lock, perhaps before the reclaim took it down, and a record still up is a turn the idle check keeps running. A parked Invocation target keeps asking to run.
 func (r *AgentReconciler) reclaimedAsleep(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured) (bool, error) {
 	annotations := live.GetAnnotations()
 	if annotations[annReclaimedAt] == "" || shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) {
 		return false, nil
+	}
+	if annotations[annReclaimedAt] != read.Annotations[annReclaimedAt] {
+		return true, nil
 	}
 	if parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady)) {
 		return false, nil

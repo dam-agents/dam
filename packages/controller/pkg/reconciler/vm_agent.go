@@ -79,16 +79,14 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	lock.Lock()
 	defer lock.Unlock()
 	// UNIT_BOUNDARY_DESCRIPTION: a reclaim stops the machine and records the agent down under this lock, so a start this pass decided before it landed is turned into a stop here, before the machine is counted, and *runs tells the caller: started, it could be refused and reclaim another agent for room nobody asked for.
-	var live *unstructured.Unstructured
 	if *runs {
-		got, err := r.backend.Get(ctx, name)
-		if k8serrors.IsNotFound(err) || err == nil && got.GetUID() != agent.UID {
+		live, err := r.backend.Get(ctx, name)
+		if k8serrors.IsNotFound(err) || err == nil && live.GetUID() != agent.UID {
 			return vmrunner.MachineStatus{}, false, "", errAgentDeleted
 		}
 		if err != nil {
-			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the agent before ensuring its machine: %w", err)
+			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the agent before counting its machine: %w", err)
 		}
-		live = got
 		asleep, err := r.reclaimedAsleep(ctx, agent, live)
 		if err != nil {
 			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading whether a reclaim put the agent to sleep: %w", err)
@@ -292,12 +290,10 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 		machine = vmrunner.MachineSpec{Running: false}
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: the Agent this pass works from was read when it was queued, and the delete queue removes the machine under this same lock. An ensure that names an image creates a machine the runner does not hold, so one sent for an Agent deleted since would bring back the machine the delete just removed, with nothing to delete it before the orphan sweep. Read under the lock, either the delete comes after this ensure and removes what it made, or it came before and nothing is sent.
-	if live == nil {
-		if got, err := r.backend.Get(ctx, name); k8serrors.IsNotFound(err) || err == nil && got.GetUID() != agent.UID {
-			return vmrunner.MachineStatus{}, false, "", errAgentDeleted
-		} else if err != nil {
-			return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the agent before ensuring its machine: %w", err)
-		}
+	if live, err := r.backend.Get(ctx, name); k8serrors.IsNotFound(err) || err == nil && live.GetUID() != agent.UID {
+		return vmrunner.MachineStatus{}, false, "", errAgentDeleted
+	} else if err != nil {
+		return vmrunner.MachineStatus{}, false, "", fmt.Errorf("reading the agent before ensuring its machine: %w", err)
 	}
 	st, err := runner.Ensure(ctx, name, machine)
 	r.stallRunnerHandoffOnEnsure(ctx, owner, err)
