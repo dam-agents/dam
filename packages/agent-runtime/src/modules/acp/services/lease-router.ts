@@ -88,11 +88,6 @@ export interface LeaseRouterDeps {
   ) => { displayName: string; failure: ListingFailure } | null;
   /* UNIT_BOUNDARY_DESCRIPTION: asks the model catalog to list a failed provider again soon, without opening the spawn wait and without multiplying listings on repeated refusals; the refusal itself never waits for it. */
   retrySoon?: () => void;
-  /* UNIT_BOUNDARY_DESCRIPTION: tells the platform that a turn was refused for a failed listing, as the Model Router tells it about a refused call, so a run the platform started fails with the reason instead of waiting for a turn that never began. */
-  onListingRefused?: (
-    sessionId: string,
-    refusal: { status: number; text: string; permanent: boolean },
-  ) => void;
   automaticModel?: (
     harness: string,
     preferAliases: readonly string[],
@@ -562,14 +557,6 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
   ): void {
     deps.retrySoon?.();
     if (prompt) markTurnFailed(sessionId);
-    deps.onListingRefused?.(sessionId, {
-      status:
-        failed.failure.kind === "rejected-key"
-          ? failed.failure.httpStatus
-          : 503,
-      text: listingFailureMessage(failed.displayName, failed.failure),
-      permanent: true,
-    });
     if (isRequest(frame)) {
       refuse(real, frame.id, providerListingFailed(failed));
       return;

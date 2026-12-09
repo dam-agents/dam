@@ -124,10 +124,6 @@ export interface ComposeAcpOptions {
     end: { stopReason: string | null; error: string | null },
   ) => void;
   onResultAccepted?: (sessionId: string) => void;
-  onListingRefused?: (
-    sessionId: string,
-    refusal: { status: number; text: string; permanent: boolean },
-  ) => void;
   agentRequests: AgentRequestObserver;
   permissionWaitMs?: () => number | undefined;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
@@ -426,9 +422,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
     listingFailure: (model, harness) =>
       opts.catalog.listingFailureOf(harness, model),
     retrySoon: () => opts.catalog.retrySoon(),
-    ...(opts.onListingRefused && {
-      onListingRefused: opts.onListingRefused,
-    }),
     automaticModel: (harness, preferAliases) =>
       automaticModelOf(
         opts.catalog,
