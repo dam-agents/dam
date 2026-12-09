@@ -30,6 +30,7 @@ function makeService(
     restart: vi.fn(async () => ok(undefined)),
     setDisabled: vi.fn(),
     sleep: vi.fn(),
+    linkTicket: vi.fn(),
     wake: vi.fn(),
     updateIdentity: vi.fn(),
     unlockedCharacters: vi.fn(),

@@ -7,6 +7,7 @@ export {
 } from "./compose.js";
 export {
   type ApiKeyValidationFailure,
+  type LiveApiKeyById,
   type ValidatedApiKey,
 } from "./services/api-key-validator.js";
 export type {

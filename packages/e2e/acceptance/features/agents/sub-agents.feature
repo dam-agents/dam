@@ -140,7 +140,6 @@ Feature: An agent's sub-agents
       When Ada sends "Ask builder" to "tester"
       Then the platform refuses "tester"
 
-  @skip @wip
   Rule: A parent enters its sub-agent, and a sub-agent never enters its parent
 
     Example: builder writes a note in tester

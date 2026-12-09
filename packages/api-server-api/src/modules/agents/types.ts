@@ -322,6 +322,26 @@ export type SetAgentDisabledResult =
 export type WakeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: WakeAgentError };
 
+/* UNIT_BOUNDARY_DESCRIPTION: a link ticket: the text a machine shows its VM runner to open one link into the machine the ticket names, and when it stops being good. It opens that one link, once, from the machine of the Agent it was given to. */
+export interface LinkTicket {
+  ticket: string;
+  expiresAt: string;
+}
+
+export type LinkTicketError = { type: "NoRunner" };
+
+export type LinkTicketResult =
+  { ok: true; value: LinkTicket } | { ok: false; error: LinkTicketError };
+
+/* UNIT_BOUNDARY_DESCRIPTION: gives link tickets for the machines of this account. It decides nothing: its caller is the one procedure that was allowed the link, which passes the Agent and the key authentication proved. No runner means the account has no machines to link, or its runner is from before tickets. */
+export interface MachineLinksService {
+  ticket: (link: {
+    dialer: string;
+    target: string;
+    key: string;
+  }) => Promise<LinkTicketResult>;
+}
+
 export type ConnectSlackError =
   | { type: "AgentNotFound" }
   | { type: "ChannelAlreadyBound" }

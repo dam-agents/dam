@@ -203,6 +203,9 @@ export type {
   AgentWithAccess,
   ChildInheritance,
   ChildEgressRuleSeed,
+  LinkTicket,
+  LinkTicketResult,
+  MachineLinksService,
 } from "./modules/agents/types.js";
 export {
   AGENT_ID_RE,

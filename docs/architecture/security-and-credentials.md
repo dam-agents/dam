@@ -27,7 +27,7 @@ Each hop has its own gate:
   The runner runs as a ServiceAccount with no API roles, no token and no mesh identity.
 - **api-server and controller to machine** pass the runner's ingress policy, which admits nobody else.
   agent-runtime asks for no token on that hop, so the policy is the whole gate.
-- **People to machine** go only through the api-server; no SSH reaches a machine from outside its runner ([Environment Link](environments.md#the-environment-link)).
+- **People to machine** go only through the api-server; no SSH reaches a machine from outside its runner ([link ticket](sub-agents.md#entering-a-sub-agents-machine)).
 - **Gateway to the internet** passes the [egress gate](#the-egress-gate) and the gateway's egress NetworkPolicy.
 - **Gateway to harness** passes the api-server's waypoint.
   A mesh policy there admits the gateway's identity to that Agent's own `/api/agents/<id>/` paths alone.

@@ -235,7 +235,7 @@ func (r *AgentReconciler) ensureRunner(ctx context.Context, owner string, up *ru
 
 type runnerUsageWritten struct{ url, ca, tokenUID, tokenVersion string }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the api-server reads an owner's runner with to show their pools and refuse an agent their storage cannot hold: the runner's URL, the CA its certificate chains to, and a usage capability derived from its token, which the runner accepts on its usage read alone. Neither the token, which creates and deletes machines, nor the TLS Secret, which holds the runner's key, is ever given to the api-server. The Secret carries the runner's labels, so the sweep and an uninstall collect it with the runner, and a label of its own the api-server selects it by; it is written again whenever the token or the CA it was built from changes. What was last written is remembered, so a reconcile whose token and CA have not changed reads nothing more. A runner outside the cluster serves every owner, so its one Secret is written for no owner and carries no owner label.
+// UNIT_BOUNDARY_DESCRIPTION: what the api-server reaches an owner's runner with: the runner's URL, the CA its certificate chains to, a usage capability derived from its token, which the runner accepts on its usage read alone, to show the owner's pools and refuse an agent their storage cannot hold, and a ticket key derived from the token under another label, which the api-server signs link tickets with and lists and closes open links by. Neither the token, which creates and deletes machines, nor the TLS Secret, which holds the runner's key, is ever given to the api-server. The Secret carries the runner's labels, so the sweep and an uninstall collect it with the runner, and a label of its own the api-server selects it by; it is written again whenever the token or the CA it was built from changes. What was last written is remembered, so a reconcile whose token and CA have not changed reads nothing more. A runner outside the cluster serves every owner, so its one Secret is written for no owner and carries no owner label.
 func (r *AgentReconciler) applyRunnerUsageSecret(ctx context.Context, owner string, token *corev1.Secret, tls *corev1.Secret, refs []metav1.OwnerReference) error {
 	name, ns := r.runnerUsageName(owner), r.config.Namespace
 	labels := vmRunnerLabels(owner, r.config.ReleaseName)
@@ -247,6 +247,7 @@ func (r *AgentReconciler) applyRunnerUsageSecret(ctx context.Context, owner stri
 		"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(owner), r.runnerPort()),
 		"ca.crt":     tls.Data["ca.crt"],
 		"capability": []byte(vmrunner.MintUsageCapability(string(token.Data["token"]))),
+		"ticketKey":  []byte(vmrunner.MintTicketKey(string(token.Data["token"]))),
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: what was last written is remembered without any of the credential: the token by its Secret's identity and version, which move whenever the token does, and the URL and the CA, which are public, as they are. A token read without a version is never taken as unchanged, so it is written through the compare-and-write path.
 	written := runnerUsageWritten{url: string(data["url"]), ca: string(data["ca.crt"]), tokenUID: string(token.UID), tokenVersion: token.ResourceVersion}

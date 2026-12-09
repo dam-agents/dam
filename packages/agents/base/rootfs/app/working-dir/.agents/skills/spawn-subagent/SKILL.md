@@ -149,7 +149,7 @@ result = d.spawn(
 | `skills`      | External skills to install: `[{"source": <skill source url>, "name": ...}]`.                                                                                                               |
 | `connections` | `"parent"` (default, all of yours, kept in step), `"none"`, or ids of your own copied once.                                                                                                |
 | `egress`      | `"parent"` (default), `"open"` / `{"open": [rules]}`, or `{"scoped": [hosts]}`; see above.                                                                                                 |
-| `keep`        | Keep it after its result, asleep, until `keep_for_ms` (a day by default), to enter or run in it again.                                                                                     |
+| `keep`        | Keep it after its result, asleep, until `keep_for_ms` (a day by default), to run in it again.                                                                                              |
 | `image`       | A custom image to run instead of the harness's default one.                                                                                                                                |
 | `label`       | Names the sub-agent in your script's log lines.                                                                                                                                            |
 | `ttl_ms`      | Deadline, ~1 min..6 h, default ~60 min. See below.                                                                                                                                         |
@@ -244,21 +244,23 @@ The server validates the result against JSON Schema.
 
 ## Work inside a sub-agent
 
-When the work needs files you prepare, or several steps in one machine, spawn a **clean slate** and work in it yourself:
+When the work needs several steps in one machine, spawn a **clean slate** and give it runs:
 
 ```python
 import driver_sdk as d
 
 sub = d.spawn_slate(harness="claude-code", keep=True)   # boots, runs nothing
-# from a shell: scp ./data.csv sub-<id>:  and  ssh sub-<id> 'pip install -r req.txt'
+sub.run_script("pip install -r req.txt")                 # set it up with a command
 out = sub.run_script("python3 analyse.py data.csv")      # a command, on its files
 n = sub.run("How many rows are in ~/data.csv?", d.s("integer"))  # a model run
-# scp sub-<id>:report.html .   then run again, or let it go at its keep expiry
+# run again, or let it go at its keep expiry
 ```
 
-With the tools: `spawn_subagent` with neither prompt nor script, then `ssh sub-<id>` and `scp`, then `run_subagent`, then `await_subagents`.
+With the tools: `spawn_subagent` with neither prompt nor script, then `run_subagent`, then `await_subagents`.
 Without `keep` a sub-agent is removed after its first result; with it, `update_subagent` keeps it longer.
-`ssh sub-<id>` wakes a sleeping one.
+A run wakes a sleeping one.
+You cannot open SSH into a sub-agent spawned this way: `ssh sub-<id>` enters only a sub-agent made with `dam agent create --parent`.
+Give a spawned one its files through a script run, or through an artifact or a repository both can reach.
 Its own Environments go with it when it is removed.
 
 ## Fan-out and compute

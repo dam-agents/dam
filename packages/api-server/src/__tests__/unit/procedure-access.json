@@ -9,6 +9,7 @@
   "agents.disconnectSlack": "mutation channels:manage on agent",
   "agents.get": "query agents:read on agent",
   "agents.leave": "mutation editorship:manage on agent",
+  "agents.linkTicket": "mutation terminal:manage on agent",
   "agents.list": "query agents:read on agents",
   "agents.listTelegramChats": "query telegramChats:read on agent",
   "agents.peekSlackBindFlow": "query channelLinks:manage on account",

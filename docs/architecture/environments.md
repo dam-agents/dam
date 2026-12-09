@@ -1,6 +1,6 @@
 # Environments
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 An **Environment** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 The Agent that creates it is its **Owning Agent**.
@@ -46,14 +46,15 @@ An Environment is launched the same way as a sub-agent ([invocations](invocation
 
 ### The Environment Link
 
-The Owning Agent reaches each of its Environments over SSH, as `ssh env-<name>`, with nothing to set up.
+The Owning Agent reaches each of its Environments over SSH, as `ssh env-<name>`.
 Their VM runner joins the two machines directly, never through the api-server or the pod network.
 This is the **Environment Link**.
 
-The link is one-way.
-Only the Owning Agent's machine can open it, and nothing in an Environment can open a connection back.
-The link itself is the authorization, so there is no key to copy.
-On the Environment, the machine's own init serves SSH on any image, so `scp`, port forwards and streaming an image in work.
+It opens as a link into a [sub-agent](sub-agents.md#entering-a-sub-agents-machine) does, on a one-time ticket given to the Owning Agent's own key.
+An Owning Agent that does not hold the platform's own Connection as itself has no key, and enters no Environment.
+
+The link is one-way: an Environment has no key and no role on its Owning Agent, so it gets no ticket back.
+The Environment's own init serves SSH on any image, so `scp`, port forwards and streaming an image in work.
 The SSH helper wakes a sleeping Environment first, and an open link keeps both machines awake.
 
 ### Network access

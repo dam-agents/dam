@@ -380,6 +380,10 @@ async fn serve(args: Args, token: Arc<http::Token>) -> anyhow::Result<()> {
                     vm_runner::storage::measure(&dirs)
                 })
             },
+            ticket_key: {
+                let token = token.clone();
+                Arc::new(move || token.ticket_key())
+            },
         },
         runtime,
     )?;

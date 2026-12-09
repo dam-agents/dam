@@ -8,6 +8,7 @@ import { buildDisableCommand } from "./commands/disable.js";
 import { buildGetCommand } from "./commands/get.js";
 import { buildListCommand } from "./commands/list.js";
 import { buildKeptCommand } from "./commands/kept.js";
+import { buildLinkTicketCommand } from "./commands/link-ticket.js";
 import { buildModelsCommand } from "./commands/models.js";
 import { buildRestartCommand } from "./commands/restart.js";
 import { buildSleepCommand } from "./commands/sleep.js";
@@ -52,6 +53,7 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
   parent.addCommand(buildRestartCommand(shared));
   parent.addCommand(buildSleepCommand(shared, false));
   parent.addCommand(buildSleepCommand(shared, true));
+  parent.addCommand(buildLinkTicketCommand(shared));
   parent.addCommand(buildDisableCommand(shared, true));
   parent.addCommand(buildDisableCommand(shared, false));
 
