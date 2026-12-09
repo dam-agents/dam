@@ -73,7 +73,10 @@ let router: ModelRouter;
 const forwarded: string[] = [];
 
 const providers = [
-  provider("ibm", ["gpt-5.5"], { kind: "rejected-key", httpStatus: 401 }),
+  provider("ibm", ["gpt-5.5", "aws/claude-sonnet-5"], {
+    kind: "rejected-key",
+    httpStatus: 401,
+  }),
   provider("cb", [], { kind: "unreachable" }),
   provider("anthropic", ["claude-opus-4-8"]),
 ];
@@ -124,6 +127,8 @@ beforeAll(async () => {
     }),
     harnesses: HARNESSES,
     defaultHarness: "claude-code",
+    sessionModelOf: (id) =>
+      id === "s-ibm" ? { model: "ibm/aws/claude-opus-5-5" } : null,
     port: 0,
     log: () => {},
   });
@@ -135,7 +140,10 @@ afterAll(async () => {
   upstream.close();
 });
 
-async function call(model: string): Promise<{
+async function call(
+  model: string,
+  session?: string,
+): Promise<{
   status: number;
   body: { error?: { type?: string; message?: string } };
 }> {
@@ -144,6 +152,7 @@ async function call(model: string): Promise<{
     headers: {
       "content-type": "application/json",
       [HARNESS_HEADER]: "claude-code",
+      ...(session !== undefined && { "x-platform-session": session }),
     },
     body: JSON.stringify({ model, max_tokens: 8, messages: [] }),
   });
@@ -203,6 +212,27 @@ describe("a model whose provider failed its listing", () => {
     const { status } = await call("ibm/gpt-5.5");
     expect(status).toBe(200);
     expect(forwarded).toEqual(["gpt-5.5"]);
+  });
+
+  /** TEST_SCENARIO: The chat names a bare tier the failed provider would have
+   * served, and no kept list holds it. The answer is that provider's failure,
+   * not "no granted provider lists" — the provider is granted and its key is
+   * the problem. */
+  it("refuses a bare model with its failed provider's answer", async () => {
+    const { status, body } = await call("claude-opus-5-5", "s-ibm");
+    expect(status).toBe(401);
+    expect(body.error?.message?.startsWith(AUTH_ERROR_HINT)).toBe(true);
+    expect(body.error?.message).not.toContain("model-router:");
+  });
+
+  /** TEST_SCENARIO: The same bare tier, but the failed provider still holds it
+   * under its deployment prefix. Routing serves it from the kept list, so it
+   * is not refused. */
+  it("routes a bare model its failed provider still holds", async () => {
+    forwarded.length = 0;
+    const { status } = await call("claude-sonnet-5", "s-ibm");
+    expect(status).toBe(200);
+    expect(forwarded).toEqual(["aws/claude-sonnet-5"]);
   });
 
   /** TEST_SCENARIO: A provider that listed and does not name the model is an

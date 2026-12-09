@@ -18,6 +18,7 @@ import {
   lookupPrice,
   normalizeModelKey,
   VENDORED_PRICE_TABLE,
+  watchHarnessCatalog,
 } from "../../modules/model-catalog/index.js";
 import type { ModelDiscovery } from "../../modules/runtime-channel/infrastructure/model-discovery.js";
 import type { RuntimeEnvState } from "../../modules/runtime-channel/infrastructure/env-state-store.js";
@@ -591,22 +592,40 @@ describe("the model catalog", () => {
     expect(ready.catalog.providers()[0]?.status).toBe("listed");
   });
 
-  /** TEST_SCENARIO: A granted provider is shown unavailable with no models
-   * before its first listing, so a first listing that fails changes nothing a
-   * reader sees, and no listener is told: a listener recycles every idle
-   * harness, and a recycle for nothing loses what the process held. A listing
-   * that later lands is a change, and is told. */
-  it("tells no listener when a failed first listing leaves the providers as they were", async () => {
-    const listing: Listing = { "https://ibm.example": "down" };
+  /** TEST_SCENARIO: A provider that has not listed yet shows unavailable with
+   * no models, and its first listing fails with a rejected key. What a harness
+   * reads did not change, so no harness is recycled for it, but a run waiting
+   * for a model hears why the listing failed and fails with the provider's own
+   * copy instead of reporting a missing provider. */
+  it("tells a waiter why a first listing failed, though no harness reads a change", async () => {
+    const listing: Listing = { "https://ibm.example": { fail: 401 } };
     const { catalog } = catalogWith(listing, [ibmLayer]);
     const changed = vi.fn();
     catalog.onChange(changed);
+    const recycled = vi.fn();
+    watchHarnessCatalog({
+      catalog,
+      harnesses: ["claude-code"],
+      changed: recycled,
+    });
+
     await catalog.refresh();
-    expect(catalog.providers()[0]?.status).toBe("unavailable");
-    expect(changed).not.toHaveBeenCalled();
+    expect(catalog.providers()[0]?.listingFailure).toMatchObject({
+      kind: "rejected-key",
+      httpStatus: 401,
+    });
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(recycled).not.toHaveBeenCalled();
+
+    listing["https://ibm.example"] = { fail: 403 };
+    await catalog.refresh();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(recycled).not.toHaveBeenCalled();
+
     listing["https://ibm.example"] = { ids: ["gpt-5.5"] };
     await catalog.refresh();
-    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(3);
+    expect(recycled).toHaveBeenCalledTimes(1);
   });
 
   /** TEST_SCENARIO: Pi's Bedrock profiles were listed, then the region's
@@ -722,6 +741,30 @@ describe("the model catalog", () => {
       displayName: "IBM ETE LiteLLM Proxy",
       failure: { kind: "rejected-key", httpStatus: 401 },
     });
+  });
+
+  /** TEST_SCENARIO: A bare tier name that the failed provider's kept list
+   * serves under its deployment prefix is routed by the Model Router, so it is
+   * not refused either: both decisions read a name the same way. A name
+   * neither form holds is refused with the provider's failure. */
+  it("reads a bare model its kept list serves under a deployment prefix", async () => {
+    const listing: Listing = {
+      "https://ibm.example": { ids: ["aws/claude-sonnet-5", "gpt-5.5"] },
+    };
+    const { catalog } = catalogWith(listing, [ibmLayer]);
+    await catalog.refresh();
+    listing["https://ibm.example"] = { fail: 401 };
+    await catalog.refresh();
+
+    expect(
+      catalog.listingFailureOf("claude-code", "claude-sonnet-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "aws/claude-sonnet-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "claude-sonnet-4"),
+    ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
   });
 
   /** TEST_SCENARIO: A key the provider rejects, one it will not allow to list,

@@ -12,7 +12,10 @@ import type {
 import { renderName, servesHarness } from "../../model-catalog/index.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
 import {
+  failedBareListingFor,
   failedListingFor,
+  listsBare,
+  listsDeployment,
   listingFailureMessage,
 } from "../../model-catalog/domain/listing-failure.js";
 
@@ -41,19 +44,23 @@ const serves = (
   harness: ModelRouterBinding | undefined,
 ) => harness !== undefined && servesHarness(p, harnessName ?? "", harness);
 
-const listsBare = (p: CatalogProvider, bare: string): CatalogEntry[] => {
-  const hit =
-    p.entries.find((e) => e.upstreamId === bare) ??
-    p.entries.find((e) => e.upstreamId.toLowerCase() === bare.toLowerCase());
-  return hit ? [hit] : [];
-};
-
-const listsDeployment = (p: CatalogProvider, bare: string): CatalogEntry[] => {
-  const wanted = bare.toLowerCase();
-  return p.entries.filter(
-    (e) =>
-      (e.upstreamId.split("/").at(-1) ?? e.upstreamId).toLowerCase() === wanted,
-  );
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the refusal for a model whose provider's listing
+ * failed, written for the person who owns the key: the provider's own status
+ * (401 and 403 for a rejected or denied key, 503 when it could not be reached)
+ * so a 403 is never typed as an authentication error, and without the router's
+ * prefix.
+ */
+const listingRefusal = (
+  provider: CatalogProvider,
+): Extract<ResolveOutcome, { ok: false }> => {
+  const failure = provider.listingFailure!;
+  return {
+    ok: false,
+    status: failure.kind === "rejected-key" ? failure.httpStatus : 503,
+    reason: listingFailureMessage(provider.displayName, failure),
+    bare: true,
+  };
 };
 
 function resolveQualified(
@@ -98,19 +105,7 @@ export function resolveTarget(input: ResolveInput): ResolveOutcome {
         parsed.alias,
         parsed.upstreamId,
       );
-      if (failed?.listingFailure !== undefined)
-        return {
-          ok: false,
-          status:
-            failed.listingFailure.kind === "rejected-key"
-              ? failed.listingFailure.httpStatus
-              : 503,
-          reason: listingFailureMessage(
-            failed.displayName,
-            failed.listingFailure,
-          ),
-          bare: true,
-        };
+      if (failed?.listingFailure !== undefined) return listingRefusal(failed);
       return {
         ok: false,
         status: 404,
@@ -151,23 +146,35 @@ export function resolveTarget(input: ResolveInput): ResolveOutcome {
     if (!entry) {
       const ids = (m: { provider: CatalogProvider; entries: CatalogEntry[] }) =>
         m.entries.map((e) => `${m.provider.alias}/${e.upstreamId}`).join(", ");
-      return chosen
-        ? {
-            ok: false,
-            status: 400,
-            reason: `model '${bare}' is served by several ids on '${chosen.provider.alias}' (${ids(chosen)}); name one of them`,
-          }
-        : matches.length > 1
-          ? {
-              ok: false,
-              status: 400,
-              reason: `model '${bare}' is served by several providers (${matches.map(ids).join(", ")}); name one of them`,
-            }
-          : {
-              ok: false,
-              status: 404,
-              reason: `no granted provider lists model '${bare}' for this harness (granted: ${known})`,
-            };
+      if (chosen)
+        return {
+          ok: false,
+          status: 400,
+          reason: `model '${bare}' is served by several ids on '${chosen.provider.alias}' (${ids(chosen)}); name one of them`,
+        };
+      if (matches.length > 1)
+        return {
+          ok: false,
+          status: 400,
+          reason: `model '${bare}' is served by several providers (${matches.map(ids).join(", ")}); name one of them`,
+        };
+      /**
+       * UNIT_BOUNDARY_DESCRIPTION: no kept list names the model, so the
+       * provider that would have answered it decides why: the session's own
+       * provider, or the one provider the harness could run on. Any other
+       * provider's failure says nothing about this name.
+       */
+      const failed =
+        failedBareListingFor(onSession, bare) ??
+        (eligible.length === 1
+          ? failedBareListingFor(eligible[0], bare)
+          : null);
+      if (failed !== null) return listingRefusal(failed);
+      return {
+        ok: false,
+        status: 404,
+        reason: `no granted provider lists model '${bare}' for this harness (granted: ${known})`,
+      };
     }
   }
   if (!entry.dialects.includes(dialect))

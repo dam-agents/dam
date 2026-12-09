@@ -543,6 +543,29 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     };
   }
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a turn on a model whose provider failed to list
+   * is refused at once with what that provider said, and the catalog is nudged
+   * to list again, which the refusal never waits for.
+   */
+  function refuseListing(
+    real: ClientChannel,
+    frame: JsonRpcFrame & Record<string, unknown>,
+    sessionId: string,
+    failed: { displayName: string; failure: ListingFailure },
+    prompt: boolean,
+  ): void {
+    deps.retrySoon?.();
+    if (prompt) markTurnFailed(sessionId);
+    if (isRequest(frame)) {
+      refuse(real, frame.id, providerListingFailed(failed));
+      return;
+    }
+    deps.log(
+      `dropped a prompt for ${sessionId}: ${failed.displayName} could not list its models`,
+    );
+  }
+
   const missesModel = (choice: SessionChoice): boolean =>
     choice.model === null && deps.modelRequired(choice.harness);
 
@@ -971,29 +994,15 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       choice = sessionChoice(sessionId, true);
     }
     if (submits) {
-      /**
-       * UNIT_BOUNDARY_DESCRIPTION: a harness whose provider lists nothing
-       * sends no model call, so a forwarded turn would wait for an answer
-       * nobody makes. A prompt on such a model is refused at once with the
-       * provider's failure, and the catalog is nudged to list again, which no
-       * refusal waits for.
-       */
+      const prompt = method === "session/prompt";
       const failed = listingFailed(choice);
       if (failed !== null) {
-        deps.retrySoon?.();
-        if (method === "session/prompt") markTurnFailed(sessionId);
-        if (isRequest(frame)) {
-          refuse(real, frame.id, providerListingFailed(failed));
-          return;
-        }
-        deps.log(
-          `dropped a prompt for ${sessionId}: ${failed.displayName} could not list its models`,
-        );
+        refuseListing(real, frame, sessionId, failed, prompt);
         return;
       }
       if (unresolved(choice)) {
         if (holdForModel(real, data)) return;
-        if (method === "session/prompt") markTurnFailed(sessionId);
+        if (prompt) markTurnFailed(sessionId);
         if (isRequest(frame)) {
           refuse(real, frame.id, noModel());
           return;
@@ -1320,6 +1329,8 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     modelReady(sessionId) {
       if (deps.sessionMetadata.get(sessionId) === undefined)
         return Promise.resolve(false);
+      /* UNIT_BOUNDARY_DESCRIPTION: a run is preflighted on the model its turn will run on, which takes the Session's followed default first, exactly as the prompt that follows does. */
+      followDefault(sessionId);
       const failed = listingFailed(sessionChoice(sessionId, false));
       if (failed !== null) {
         deps.retrySoon?.();
@@ -1327,11 +1338,23 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       }
       if (attemptModel(sessionId)) return Promise.resolve(true);
       if (modelWaitOver) return Promise.resolve(false);
-      return new Promise<boolean>((resolve) => {
+      return new Promise<boolean>((resolve, reject) => {
         const check = (): void => {
           if (attemptModel(sessionId)) {
             modelWaitChecks.delete(check);
             resolve(true);
+            return;
+          }
+          /**
+           * UNIT_BOUNDARY_DESCRIPTION: a provider that answers a failed
+           * listing while the wait runs decides the run with its own words,
+           * rather than leaving it to the bound and to "connect a provider".
+           */
+          const late = listingFailed(sessionChoice(sessionId, false));
+          if (late !== null) {
+            modelWaitChecks.delete(check);
+            deps.retrySoon?.();
+            reject(providerListingFailed(late));
             return;
           }
           if (!modelWaitOver) return;

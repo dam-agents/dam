@@ -2678,6 +2678,179 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(refusal?.data?.platform?.reason).toBeUndefined();
   });
 
+  /** TEST_SCENARIO: A scheduled Session follows its kind's default, and the
+   * owner moved that default to a provider whose key is now rejected while the
+   * Session still remembers a healthy model. The run's preflight decides on
+   * the model its turn will actually run on, so it fails with the provider's
+   * copy instead of reporting a success the refused prompt never ran. */
+  it("fails a run whose followed default moved to a failed provider", async () => {
+    const world = createLeaseWorld({
+      providers: ["conn-ibm", "conn-cb"],
+      envReady: () => true,
+      modelRequired: true,
+      sessionDefaults: {
+        get: () => ({
+          chat: null,
+          channel: null,
+          scheduled: {
+            harness: "claude-code",
+            provider: null,
+            model: "ibm/aws/claude-opus-5-5",
+          },
+        }),
+        revision: () => 2,
+        set: () => {},
+      },
+      listingFailure: (model) =>
+        model?.startsWith("ibm/")
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+      model: "cb/rits/zai-org/glm-5-3",
+      follows: "scheduled",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+
+    await expect(started).rejects.toThrow(/rejected the key/);
+    expect(promptTextsOf(harness)).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A run waits for the agent's only provider to list, and it
+   * answers a rejected key while the run is waiting. The run hears that answer
+   * as it lands, not at the end of its wait, and fails with the provider's own
+   * copy rather than being told to connect the provider it already holds. */
+  it("fails a waiting run with the provider's answer as it lands", async () => {
+    let httpStatus: number | undefined;
+    const discover = (async () =>
+      httpStatus === undefined
+        ? { status: "unavailable" as const }
+        : {
+            status: "unavailable" as const,
+            httpStatus,
+          }) as ModelDiscovery;
+    const catalog = createModelCatalog({
+      envState: stateOf(() => [IBM]),
+      envReady: () => true,
+      discover,
+      harnesses: HARNESSES,
+      table: VENDORED_PRICE_TABLE,
+      log: () => {},
+      spawnWaitMs: 10_000,
+    });
+    await catalog.refresh();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      modelRequired: true,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    expect(harness.receivedMethods()).not.toContain("session/prompt");
+
+    httpStatus = 401;
+    await catalog.refresh();
+    const outcome = await Promise.race([
+      started.then(
+        () => "resolved",
+        (err: Error) => err.message,
+      ),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("still waiting"), 200),
+      ),
+    ]);
+    expect(outcome).toContain("rejected the key");
+  });
+
+  /** TEST_SCENARIO: A run waits for the agent's only provider to list, and
+   * that provider answers a rejected key before the wait ends, with no listing
+   * change able to tell the waiter. At the end of the wait the run names the
+   * provider's failure, not a provider to connect that it already holds. */
+  it("names the provider's failure when a run's wait for a model ends", async () => {
+    vi.useFakeTimers();
+    let failing = false;
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      modelRequired: true,
+      listingFailure: () =>
+        failing
+          ? {
+              displayName: "IBM LiteLLM",
+              failure: { kind: "rejected-key", httpStatus: 401 },
+            }
+          : null,
+      retrySoon: () => {},
+    });
+    world.metadata.store.set("scheduled", {
+      type: "schedule_cron",
+      harness: "claude-code",
+    });
+    const driver = createTriggerSessionDriver({
+      acpRuntime: world.router,
+      modelMissing: (sessionId) => world.router.modelMissing(sessionId),
+      modelReady: (sessionId) => world.router.modelReady(sessionId),
+    });
+    const started = driver.start({
+      task: "due",
+      resumeSessionId: "scheduled",
+      unattended: true,
+    });
+    const outcome = started.then(
+      () => "resolved",
+      (err: Error) => err.message,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const harness = world.harness("claude-code");
+    harness.replyTo("initialize", {});
+    harness.replyTo("session/load", {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.receivedMethods()).not.toContain("session/prompt");
+
+    failing = true;
+    await vi.advanceTimersByTimeAsync(ENV_WAIT_MS);
+    expect(await outcome).toContain("rejected the key");
+  });
+
   /** TEST_SCENARIO: A schedule fires while its provider rejects the key. The
    * run fails with the provider's own copy before any prompt is sent, instead
    * of reporting a success no turn ran. */

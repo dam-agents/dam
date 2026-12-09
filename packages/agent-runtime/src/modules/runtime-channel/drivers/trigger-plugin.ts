@@ -294,6 +294,7 @@ export function createTriggerPlugin(deps: {
       } catch (err) {
         if (
           err instanceof SessionModelError ||
+          err instanceof NoSessionModelError ||
           err instanceof StartTimeoutError ||
           err instanceof SessionGoneError ||
           attempt >= START_ATTEMPTS

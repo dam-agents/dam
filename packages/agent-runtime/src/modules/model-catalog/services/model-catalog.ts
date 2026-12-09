@@ -31,7 +31,10 @@ import type {
 } from "agent-runtime-api";
 import { openJsonFile } from "../../../core/document-store.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
-import { failedListingFor } from "../domain/listing-failure.js";
+import {
+  failedBareListingFor,
+  failedListingFor,
+} from "../domain/listing-failure.js";
 import type { RuntimeEnvState } from "../../runtime-channel/infrastructure/env-state-store.js";
 
 const REFRESH_MS = 30 * 60_000;
@@ -403,9 +406,10 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: what a reader of the catalog sees, pending
-   * Connections included, because a listener recycles every idle harness: a
-   * first listing that fails changes a pending Connection into the same
-   * unavailable one with no models, and must not take the processes down.
+   * Connections included. The reason a listing failed is in it, so a waiter
+   * hears the first 401 a provider answers even though the status and models
+   * it sees are the same as an unlisted one; a harness reads only models, so
+   * nothing recycles on a failure that leaves them as they were.
    */
   const fingerprint = (): string =>
     JSON.stringify(
@@ -414,6 +418,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         return [
           p.connectionId,
           p.status,
+          p.listingFailure ?? null,
           p.entries.map((e) => [e.name, e.metadata.contextWindow]),
           listing ? [listing.status, listing.ids] : null,
         ];
@@ -649,7 +654,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
           : eligible.length === 1
             ? model === null
               ? (eligible[0] ?? null)
-              : failedListingFor(known, eligible[0]!.alias, model)
+              : failedBareListingFor(eligible[0], model)
             : null;
       const failure = failed?.listingFailure;
       if (failure === undefined) return null;

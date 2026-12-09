@@ -1,9 +1,38 @@
 import {
   AUTH_ERROR_HINT,
+  type CatalogEntry,
   type CatalogProvider,
   type ListingFailure,
   type ProviderAlias,
 } from "api-server-api";
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the entries a provider's kept list answers to a
+ * name exactly, in either case, which is how the Model Router resolves a
+ * qualified name and the first way it resolves a bare one.
+ */
+export const listsBare = (p: CatalogProvider, bare: string): CatalogEntry[] => {
+  const hit =
+    p.entries.find((e) => e.upstreamId === bare) ??
+    p.entries.find((e) => e.upstreamId.toLowerCase() === bare.toLowerCase());
+  return hit ? [hit] : [];
+};
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the entries whose last path segment is a bare
+ * name, which is how the Model Router reads a tier name a provider hosts under
+ * a deployment prefix (`aws/<id>`).
+ */
+export const listsDeployment = (
+  p: CatalogProvider,
+  bare: string,
+): CatalogEntry[] => {
+  const wanted = bare.toLowerCase();
+  return p.entries.filter(
+    (e) =>
+      (e.upstreamId.split("/").at(-1) ?? e.upstreamId).toLowerCase() === wanted,
+  );
+};
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the provider behind a model whose last listing
@@ -21,6 +50,22 @@ export function failedListingFor(
   if (provider?.listingFailure === undefined) return null;
   const wanted = upstreamId.toLowerCase();
   return provider.entries.some((e) => e.upstreamId.toLowerCase() === wanted)
+    ? null
+    : provider;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the same question for a bare name, matched the
+ * two ways the Model Router resolves one, so a name its kept list serves under
+ * a deployment prefix is never refused as missing.
+ */
+export function failedBareListingFor(
+  provider: CatalogProvider | null | undefined,
+  bare: string,
+): CatalogProvider | null {
+  if (provider?.listingFailure === undefined) return null;
+  return listsBare(provider, bare).length > 0 ||
+    listsDeployment(provider, bare).length > 0
     ? null
     : provider;
 }
