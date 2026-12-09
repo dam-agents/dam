@@ -771,18 +771,21 @@ func (r *AgentReconciler) scaleOwnerGateway(ctx context.Context, owner string, r
 	})
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written.
-func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner, name string) error {
+// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since the pod's start is most of a warm wake: the record goes first, so the render that follows the start reads the agent as up, and the replicas after it. Both are written under the owner's lock, the only place replicas are written. It answers false and writes nothing for an agent a reclaim put to sleep after the pass read it.
+func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner string, agent *apiv1.Agent) (bool, error) {
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, name, true); err != nil {
-		return err
+	if reclaimed, err := r.reclaimedSinceRead(ctx, agent); err != nil || reclaimed {
+		return false, err
+	}
+	if err := recordDesiredUp(ctx, r.client, r.config.Namespace, agent.Name, true); err != nil {
+		return false, err
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a gateway taken to zero by a park or a stop has had no render at zero, so it still holds the repairs and answers of the pod that is gone; they are settled before the replica rises, since no render after it sees the gateway at zero, and a woken agent must not wait for a repair its fresh pod does not need. An owner whose state is not read yet keeps its debts, which the first answer of the new pod settles.
 	atZero, err := r.ownerGatewayAtZero(ctx, owner)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if atZero {
 		r.seedOwnerGatewayOffers(ctx, owner)
@@ -792,7 +795,7 @@ func (r *AgentReconciler) wakeOwnerGateway(ctx context.Context, owner, name stri
 			r.settleOwnerGatewayOffers(owner, nil, known)
 		}
 	}
-	return r.scaleOwnerGateway(ctx, owner, 1)
+	return true, r.scaleOwnerGateway(ctx, owner, 1)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: every agent the owner's repair state names, with a repair entry or an offer.

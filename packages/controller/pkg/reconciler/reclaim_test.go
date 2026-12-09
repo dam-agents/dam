@@ -1,10 +1,12 @@
 package reconciler
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -46,6 +48,39 @@ func TestReclaimEligibility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, ok := reclaimEligible(&apiv1.Agent{ObjectMeta: metav1.ObjectMeta{Annotations: tc.annotations}}, tc.timeout, now, reclaimIdleFloor)
 			assert.Equal(t, tc.eligible, ok)
+		})
+	}
+}
+
+// TEST_SCENARIO: a reclaim puts an awake idle agent to sleep after the agent's own reconcile read it, so that pass still reads the agent as one that should run. The pass must not record the agent up again over the reclaim, on its own gateway or on its owner gateway alike, or its next pass reads the record and starts the machine the reclaim stopped.
+func TestAReclaimDuringAPassKeepsTheAgentAsleep(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent){
+		"own gateway": func(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent) {
+			agent := vmAgentCR()
+			r, node, _ := setupVMReconciler(t, agent)
+			require.NoError(t, r.Reconcile(context.Background(), agent))
+			return r, node, agent
+		},
+		"owner gateway": servedVMReconciler,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			r, node, _ := setup(t)
+			setAgentActivity(t, r, "my-agent", 4*time.Minute)
+			stale := getAgent(t, r, "my-agent")
+			require.True(t, node.spec("my-agent").Running)
+
+			freed, err := r.hibernateReclaimed(ctx, []reclaimCandidate{{name: "my-agent", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+			require.NoError(t, err)
+			require.Equal(t, 1, freed)
+
+			require.NoError(t, r.Reconcile(ctx, stale))
+			up, err := r.gatewayDesiredUp(ctx, "my-agent")
+			require.NoError(t, err)
+			assert.False(t, up, "the pass that read the agent before the reclaim recorded it up again")
+
+			require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+			assert.False(t, node.spec("my-agent").Running, "the next pass started the machine the reclaim stopped")
 		})
 	}
 }

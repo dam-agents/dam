@@ -1368,7 +1368,9 @@ func TestOwnerGateway_AWakeFromZeroSettlesWhatTheGonePodOwed(t *testing.T) {
 	require.NoError(t, r.scaleOwnerGateway(ctx, testOwner, 0))
 	require.NoError(t, r.client.CoreV1().Pods(ns).Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
 
-	require.NoError(t, r.wakeOwnerGateway(ctx, testOwner, "my-agent"))
+	woke, err := r.wakeOwnerGateway(ctx, testOwner, getAgent(t, r, "my-agent"))
+	require.NoError(t, err)
+	require.True(t, woke)
 
 	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
 	require.NoError(t, err)

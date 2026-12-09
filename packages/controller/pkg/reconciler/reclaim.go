@@ -131,3 +131,16 @@ func reclaimEligible(peer *apiv1.Agent, idleTimeout time.Duration, now time.Time
 	}
 	return last, true
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the agent to sleep after the pass read it as `read` and nothing has woken it since, read live. A reclaim stamps the agent and records it down under the owner's lock, so a pass that checks this under that lock before recording the agent up never writes over one.
+func (r *AgentReconciler) reclaimedSinceRead(ctx context.Context, read *apiv1.Agent) (bool, error) {
+	live, err := r.backend.Get(ctx, read.Name)
+	if err != nil {
+		return false, err
+	}
+	annotations := live.GetAnnotations()
+	if annotations[annReclaimedAt] == read.Annotations[annReclaimedAt] {
+		return false, nil
+	}
+	return !shouldRun(annotations, effectiveIdleTimeout(read.Spec.HibernationTimeout, r.config.AgentBase), r.clockNow().UTC()), nil
+}

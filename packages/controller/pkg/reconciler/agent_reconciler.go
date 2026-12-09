@@ -542,20 +542,37 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		if served {
 			// UNIT_BOUNDARY_DESCRIPTION: only a wake is recorded here. The record is the replica count an own gateway would carry, and applyStatefulSet never scales that count down for a lapsed idle timeout: the idle checker, which also asks agent-runtime whether a turn is running, records the agent down, and a park, a reclaim and a hard stop record it down through scaleAgentPairToZero. Writing false here would stop a working machine on its activity stamp alone. A wake also scales the owner gateway up, since the pod it serves the agent from may be asleep.
 			if running && !hardStop {
-				if err := r.wakeOwnerGateway(ctx, owner, name); err != nil {
+				woke, err := r.wakeOwnerGateway(ctx, owner, agent)
+				if err != nil {
 					return r.setError(ctx, name, fmt.Sprintf("recording whether the agent should run: %v", err))
 				}
+				running = woke
 			}
 			if moved {
 				r.deleteOwnGateway(ctx, name)
 			}
 			return nil
 		}
+		// UNIT_BOUNDARY_DESCRIPTION: a reclaim stamps the agent and scales its gateway to zero under the owner's lock, so a gateway scaled up for this pass's read of the agent is checked and written under it too: a reclaim that landed since that read is the pass's answer, and the gateway stays down.
+		unlock := func() {}
+		if running {
+			lock := r.ownerLock(owner)
+			lock.Lock()
+			unlock = lock.Unlock
+			reclaimed, err := r.reclaimedSinceRead(ctx, agent)
+			if err != nil {
+				unlock()
+				return r.setError(ctx, name, fmt.Sprintf("re-reading the agent for a reclaim: %v", err))
+			}
+			running = !reclaimed
+		}
 		machineGatewayIP := gatewayIP
 		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
 		stampRollRev(gatewaySS, rollRev)
 		stampBootstrapRev(gatewaySS, bootstrapCM)
-		if err := r.applyStatefulSet(ctx, gatewaySS, running); err != nil {
+		err := r.applyStatefulSet(ctx, gatewaySS, running)
+		unlock()
+		if err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("applying gateway statefulset: %v", err))
 		}
 		if err := r.forceRollStuckPod(ctx, gatewaySS.Namespace, gatewaySS.Name); err != nil {
@@ -585,16 +602,20 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		if err := applyGateway(); err != nil {
 			return err
 		}
-		if err := r.publishGatewayTurnedReady(ctx, agent); err != nil {
-			return fmt.Errorf("agent %s: publishing gateway readiness: %w", name, err)
+		if running {
+			if err := r.publishGatewayTurnedReady(ctx, agent); err != nil {
+				return fmt.Errorf("agent %s: publishing gateway readiness: %w", name, err)
+			}
 		}
 		timer.mark("gatewayReadiness")
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a served agent's wake scales its owner gateway up before the runner call, since that pod's start is most of a warm wake; the readiness publish waits for the runner either way.
 	if served && running && !hardStop && runnerAccepted {
-		if err := r.wakeOwnerGateway(ctx, owner, name); err != nil {
+		woke, err := r.wakeOwnerGateway(ctx, owner, agent)
+		if err != nil {
 			return r.setError(ctx, name, fmt.Sprintf("recording whether the agent should run: %v", err))
 		}
+		running = woke
 	}
 	var machine vmrunner.MachineStatus
 	var runnerReached bool
