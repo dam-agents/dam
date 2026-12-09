@@ -725,7 +725,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 		r.recordParkedRetry(name)
 	}
 
-	// UNIT_BOUNDARY_DESCRIPTION: only this agent's own pass moves it onto its owner gateway. The workqueue serializes one agent's passes, so the move cannot race this one, which is what a move from a sibling's pass or from the rollout sweep did: it could record a desired-up the agent's own pass was about to overwrite, or move an agent this pass is parking and record it up. The slot its Service records is what the move maps, and an agent without one has not been rendered yet, so its next pass comes back to it. The own gateway's objects stay until the next pass reads the Service as moved, so its leaf outlives this pass by one while cert-manager issues the owner gateway's.
+	// UNIT_BOUNDARY_DESCRIPTION: only this agent's own pass moves it onto its owner gateway. The workqueue serializes one agent's passes, so the move cannot race this one, which is what a move from a sibling's pass or from the rollout sweep did: it could record a desired-up the agent's own pass was about to overwrite, or move an agent this pass is parking and record it up. The move renders the owner gateway itself, under its lock, since the render this pass already made runs before the pass knows whether it parks, and a failed one only logs. The slot its Service records is what the move maps, and an agent without one has not been rendered yet, so its next pass comes back to it. The own gateway's objects stay until the next pass reads the Service as moved, so its leaf outlives this pass by one while cert-manager issues the owner gateway's.
 	if !served && ownerGatewayOn && !hardStop && !parked {
 		if r.moveOntoOwnerGateway(ctx, owner, name, running) {
 			served = true

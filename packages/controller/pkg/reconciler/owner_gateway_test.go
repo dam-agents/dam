@@ -1221,6 +1221,66 @@ func TestOwnerGateway_AMovedAgentPastItsIdleTimeoutKeepsItsOwnGatewayUp(t *testi
 	assert.True(t, node.spec("my-agent").Running, "the machine a turn holds stays up")
 }
 
+// TEST_SCENARIO: a render that refuses the owner in the same pass must not leave the agent on its owner gateway, however well the pod it already has answers its listener: the refusal is what says its files no longer change. The sibling it keeps the render small enough to fit is what keeps the gateway applied, so a move is only the refusal away.
+func TestOwnerGateway_ARefusedRenderMovesNobody(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	serveOwnerGateway(t, r)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	svc := getService(t, r, GatewayName("my-agent"))
+	require.Equal(t, "true", svc.Annotations[annOwnerGatewayServed], "the agent is on its owner gateway, whose pod answers its listener")
+
+	// TEST_SCENARIO: a credential the render carries, so the wide render is well past the budget the kept one fits in.
+	s := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
+	s.Namespace = "test-agents"
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, &s, metav1.CreateOptions{})
+	require.NoError(t, err)
+	grantConnectionToAgent(t, r, "cos")
+	ownerSecondAgent(t, r, "agent-b", "10.96.42.43", true)
+	updateService(t, r, GatewayName("agent-b"), func(svc *corev1.Service) { svc.Annotations[annDesiredUp] = "true" })
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	require.True(t, r.ownerGatewayOn(testOwner), "two agents still fit")
+	updateService(t, r, GatewayName("my-agent"), func(svc *corev1.Service) { delete(svc.Annotations, annOwnerGatewayServed) })
+
+	r.ownerGatewayBudget = 38 << 10
+	require.NoError(t, r.Reconcile(ctx, agent))
+	assert.False(t, r.ownerGatewayOn(testOwner), "the render refused the owner in this pass")
+	dep, err := r.client.AppsV1().Deployments("test-agents").Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, int32(1), *dep.Spec.Replicas, "the sibling it keeps still asks for its pod")
+	svc = getService(t, r, GatewayName("my-agent"))
+	assert.Empty(t, svc.Annotations[annOwnerGatewayServed], "a refused render moves nobody onto it")
+}
+
+// TEST_SCENARIO: a pass whose owner files could not be written must not move the agent onto that gateway either: the listener there still answers, but with the last write that succeeded, and the pass would report the agent up on files nobody wrote.
+func TestOwnerGateway_AFailedRenderMovesNobody(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	serveOwnerGateway(t, r)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	updateService(t, r, GatewayName("my-agent"), func(svc *corev1.Service) { delete(svc.Annotations, annOwnerGatewayServed) })
+	// TEST_SCENARIO: a grant lands, so the render this pass makes has files to write, and the write is what fails.
+	s := signingSecret("platform-conn-cos", "cos", "s3.example.cloud")
+	s.Namespace = "test-agents"
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(ctx, &s, metav1.CreateOptions{})
+	require.NoError(t, err)
+	grantConnectionToAgent(t, r, "cos")
+
+	fail := func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("the store is down")
+	}
+	client := r.client.(*fake.Clientset)
+	client.PrependReactor("create", "secrets", fail)
+	client.PrependReactor("update", "secrets", fail)
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	svc := getService(t, r, GatewayName("my-agent"))
+	assert.Empty(t, svc.Annotations[annOwnerGatewayServed], "files that were not written move nobody")
+}
+
 // TEST_SCENARIO: a refusal clears on a pass that renders the owner wide again, and the awake agent waiting to move onto the gateway counts from that same pass: deciding the replicas before the refusal would leave it asleep at zero until an agent reconciled again.
 func TestOwnerGateway_AClearedRefusalCountsItsAwakeAgent(t *testing.T) {
 	ctx := context.Background()
