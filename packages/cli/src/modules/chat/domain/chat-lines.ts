@@ -1,4 +1,5 @@
 import { printable } from "../../shared/printable.js";
+import { shownAgentText, shownUserText } from "./renderer-blocks.js";
 import {
   formatDuration,
   isFinished,
@@ -125,7 +126,7 @@ export function historyLines(steps: readonly Step[]): string[] {
         ? toolLine(step)
         : step.role === "user"
           ? userLine(step.text)
-          : agentText(step.text.trimEnd()),
+          : agentText(shownAgentText(step.text).trimEnd()),
     ),
   ];
 }
@@ -145,13 +146,13 @@ export function resumeLine(agentRef: string, sessionId: string): string {
 }
 
 export function undeliveredLine(text: string): string {
-  return warn(`  not delivered: ${oneLine(text, SUMMARY_MAX)}`);
+  return warn(`  not delivered: ${oneLine(shownUserText(text), SUMMARY_MAX)}`);
 }
 
 export function resentLine(text: string): string {
-  return dim(`  sending again: ${oneLine(text, SUMMARY_MAX)}`);
+  return dim(`  sending again: ${oneLine(shownUserText(text), SUMMARY_MAX)}`);
 }
 
 export function userLine(text: string): string {
-  return dim(`> ${oneLine(text, 200)}`);
+  return dim(`> ${oneLine(shownUserText(text), 200)}`);
 }

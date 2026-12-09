@@ -54,6 +54,10 @@ import {
   type PermissionQuestion,
 } from "../domain/chat-lines.js";
 import {
+  createAgentTextStream,
+  shownAgentText,
+} from "../domain/renderer-blocks.js";
+import {
   RECONNECT_BACKOFF_MS,
   RECONNECT_GIVE_UP_MS,
 } from "../domain/reconnect-backoff.js";
@@ -311,16 +315,23 @@ export function createChatService(deps: {
         finish = resolve;
       });
       const busy = (): boolean => running > 0 || remoteTurn;
+      const reply = createAgentTextStream();
+      const writeReply = (text: string): void => {
+        if (text !== "") screen?.write(agentText(text));
+      };
+      const flushReply = (): void => writeReply(reply.flush());
 
       const showPermission = (): void => {
         const head = permissions[0];
         if (!screen || !head || reconnecting) return;
+        flushReply();
         for (const line of permissionLines(head.question)) screen.line(line);
         screen.prompt(permissionPrompt(head.question));
       };
 
       const idlePrompt = (): void => {
         if (!screen || leaving || reconnecting) return;
+        flushReply();
         if (permissions.length > 0) return showPermission();
         if (!busy()) screen.prompt();
       };
@@ -354,9 +365,10 @@ export function createChatService(deps: {
         const change = live.apply(params);
         const text = agentTextOf(params);
         if (text !== null) {
-          screen.write(agentText(text));
+          writeReply(reply.push(text));
           return;
         }
+        flushReply();
         const prompted = userTextOf(params);
         if (prompted !== null) {
           if (![...sentTexts.values()].includes(prompted))
@@ -544,18 +556,19 @@ export function createChatService(deps: {
 
       const showMissed = (missed: CatchUp): void => {
         if (!screen) return;
+        flushReply();
         if (!missed.found)
           screen.line(
             dim("  some of the chat is not shown here; see dam session show"),
           );
-        if (missed.grown !== null) screen.write(agentText(missed.grown));
+        if (missed.grown !== null) writeReply(shownAgentText(missed.grown));
         for (const step of missed.finished)
           screen.line(toolLine(step), step.toolCallId);
         const mine = new Set(sentTexts.values());
         for (const step of missed.after) {
           if (step.kind === "tool")
             screen.line(toolLine(step), step.toolCallId);
-          else if (step.role === "agent") screen.write(agentText(step.text));
+          else if (step.role === "agent") writeReply(shownAgentText(step.text));
           else if (!mine.has(step.text)) screen.line(userLine(step.text));
         }
       };

@@ -86,6 +86,7 @@ The CLI follows a few conventions across groups:
 It starts nothing on the machine but the Agent's harness, and reaches no shell there.
 A new chat is a regular chat Session, made on its first prompt, so the UI lists it with the other chats and either side can continue it.
 The reply streams in, and each tool call shows as one line.
+A chat form the Agent draws for the web chat shows as one line that points there, and a form's answer as one line too.
 A permission request on the Session is asked at the prompt; one answered elsewhere leaves the prompt once its tool call moves on.
 Ctrl+C stops a running turn, and Ctrl+C at an empty prompt or Ctrl+D leaves without stopping anything.
 A permission request left open then waits for the owner, as any other does.
