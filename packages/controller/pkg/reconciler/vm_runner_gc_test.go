@@ -132,6 +132,9 @@ func TestTheSweepKeepsARunnerWhoseDeploymentChangedUnderIt(t *testing.T) {
 	cs := r.client.(*fake.Clientset)
 	var guarded *metav1.Preconditions
 	cs.PrependReactor("delete", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.DeleteAction).GetName() != r.runnerName(testOwner) {
+			return false, nil, nil
+		}
 		guarded = action.(k8stesting.DeleteAction).GetDeleteOptions().Preconditions
 		return true, nil, k8serrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "deployments"}, r.runnerName(testOwner), nil)
 	})
@@ -1153,4 +1156,22 @@ func TestTheSweepReadsItsOwnersRunnersAtOnce(t *testing.T) {
 	for _, owner := range owners {
 		assert.False(t, runnerDeploymentExists(t, r, owner), "the sweep left an unused runner of an owner it reached")
 	}
+}
+
+// TEST_SCENARIO: the sweep removes an unused owner's runner only after its owner gateway is fully removed: while an owner gateway pod is still terminating the runner stays, and the next sweep finishes both.
+func TestTheSweepKeepsTheRunnerUntilTheOwnerGatewayIsGone(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	require.NoError(t, r.Reconcile(ctx, agent))
+	leaveRunnerUnused(t, r, node)
+	_, err := r.client.CoreV1().Pods("test-agents").Create(ctx, ownerGatewayPod("10.0.0.9"), metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	r.ReconcileOrphanMachines(ctx)
+	assert.True(t, runnerDeploymentExists(t, r, testOwner), "the owner gateway is not gone yet")
+
+	require.NoError(t, r.client.CoreV1().Pods("test-agents").Delete(ctx, "owner-gw-1", metav1.DeleteOptions{}))
+	r.ReconcileOrphanMachines(ctx)
+	assert.False(t, runnerDeploymentExists(t, r, testOwner))
 }

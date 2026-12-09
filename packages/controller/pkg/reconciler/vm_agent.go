@@ -531,7 +531,9 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 		}
 		return
 	}
-	r.deleteOwnerGateway(ctx, owner)
+	if _, complete := r.deleteOwnerGateway(ctx, owner); !complete {
+		return
+	}
 	left, err := runner.client.List(ctx)
 	if err != nil || len(left) > 0 {
 		slog.Info("orphan machine GC: runner kept, it is not empty", "owner", owner, "machines", len(left), "error", err)
