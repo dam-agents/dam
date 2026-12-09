@@ -90,4 +90,5 @@ How the company rules decide a call, with the agent policy's, is under [policy-d
 - [policy-decisions](policy-decisions.md): how the company rules decide a call.
 - [data-check](data-check.md): the policy's rules about which data may leave.
 - [tool-access](tool-access.md): the tool rules the company rules decide beside.
+- [sentry](sentry.md): the extension that splits the policy.
 - [ask-once](ask-once.md): the remembered answers a company rule can still refuse.

@@ -39,7 +39,8 @@ With Sentry in the values, `cluster:install` builds Sentry's two images (`//pack
   - act one, Sentry off and every tool allowed: every request goes through;
   - act two, Sentry on and a company policy with no rule: the agents' descriptions block issue-workbench's close and qa-signoff's relabel;
   - act three, the story's company security policy: Alice is refused the QA sign-off agent, and Bob's sign-off with an email address is refused for its data while the one without goes through.
-- **The written policy** (`written-policy.spec.ts`): "Email addresses must never be posted to GitHub." reaches Sentry's rule store as a rule naming email addresses and GitHub, the GitHub MCP host is a `github` destination from the onboarder's entry alone, and a comment with an email address is refused quoting the sentence, while one without goes through.
+- **The written policy** (`written-policy.spec.ts`): "Email addresses must never be posted to GitHub."
+  reaches Sentry's rule store as a rule naming email addresses and GitHub, the GitHub MCP host is a `github` destination from the onboarder's entry alone, and a comment with an email address is refused quoting the sentence, while one without goes through.
   It saves the story's company policy again at the end.
 
 Each spec reads Sentry's stores through `psql` in Sentry's Postgres pod and the onboarder's log, never writing to either.

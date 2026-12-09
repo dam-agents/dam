@@ -11,7 +11,7 @@ The owner sees them in the tool access dialog and can change any of them, and a 
 ### The Sentry switch
 
 An Agent can have **Sentry** on, a switch in its General settings that an install with Sentry shows, under the name the install gives it.
-Such an install sets Helm `apiServer.sentry.enabled`.
+Such an install sets Helm `sentry.enabled`, or `apiServer.sentry` for a Sentry installed apart.
 Only the Agent's owner turns the switch, and it is off on a new Agent.
 A sub-agent or App has Sentry on while the Agent that launched it has, whether it was made before or after that switch was turned.
 With `apiServer.sentry.enabled` false no Agent has Sentry on, whatever its stored switch says.
@@ -96,4 +96,4 @@ A rule from the description, a copied one, and a person's rule where the descrip
 
 - [tool-access](tool-access.md): the tool rules of a grant, and how the gateway and the policy decide a call.
 - [tool-operations](tool-operations.md): the operations within a tool that the description also decides.
-- [company-security-policy](company-security-policy.md) and [agent-policy](agent-policy.md): the written policies, which Sentry reads through the same API.
+- [sentry](sentry.md): the extension whose onboarder writes these rules.

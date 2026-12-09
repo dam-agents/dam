@@ -10,7 +10,7 @@ The gate asks **Sentry's data check** about them, once the policy allows a call 
 
 Data rules are not stored in the database, not shown in any screen and not sent to the policy.
 The gate asks Sentry's data check about them instead, for an Agent with Sentry on.
-It does so on an install whose Helm `apiServer.sentry.dataCheck.url` names the check.
+It does so on an install with Sentry ([sentry](sentry.md)), or one whose Helm `apiServer.sentry.dataCheck.url` names a check installed apart.
 
 Once the policy allows a call, or before it asks for an approval, the gate sends each tool call of the body to the check.
 It calls `POST /v1/data-check` with the install's data check token as a bearer (Helm `apiServer.sentry.dataCheck.tokenSecret`).
@@ -45,6 +45,7 @@ The question goes to the check's own address only: a redirect is not followed an
 
 ## Related
 
+- [sentry](sentry.md): the extension that answers the data check.
 - [company-security-policy](company-security-policy.md): where the data rules are written.
 - [policy-decisions](policy-decisions.md): the decision that runs before the check.
 - [security-and-credentials](security-and-credentials.md): the egress gate that asks it.

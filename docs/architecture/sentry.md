@@ -1,0 +1,71 @@
+# Sentry
+
+Last verified: 2026-12-09
+
+**Sentry** is an optional extension that fills in the platform's access rules for an Agent and checks the data its tool calls carry.
+One chart value, `sentry.enabled`, installs it with the release.
+It decides each Agent's tool rules from its description, turns the company security policy and each Agent's policy into rules, and answers the egress gate's data check.
+It runs on sentry, the platform-free core of Sentry, and on nothing else of Sentry's.
+
+## How it works
+
+Sentry runs as one pod of the release, beside a small Postgres of its own.
+The pod has three containers: the **onboarder**, the **data check**, and an OPA that serves the data rules on the pod's loopback.
+Both of Sentry's services run on sentry's core, each from its own image: the onboarder's carries the LLM client and the rules builder, the data check's the classifier's model.
+
+### The onboarder
+
+The onboarder watches the Agent resources and works in a loop.
+For each Agent with Sentry on, it reads the Agent's MCP Connections through the api-server's internal Sentry API.
+It decides each tool from the Agent's description with an LLM, and writes the result as tool rules ([tool-access](tool-access.md#rules-from-the-description)).
+
+It splits the company security policy, and each Agent's own policy, into two kinds of rules with one LLM pass per version.
+Rules about who may do what go to the api-server, which decides every call from them.
+Rules about which data may go where stay Sentry's own.
+The onboarder writes them to sentry's rule store in Sentry's Postgres, and publishes the policy they compose to OPA in the same step.
+A write OPA does not take is not kept.
+OPA keeps its policy in memory only, so once a loop the onboarder publishes the stored policy again when OPA does not serve it.
+
+The onboarder also fills the destination catalogue that the data rules match on.
+It writes one entry for each outside host the Agents' Connections call, with the type that the Connection's Template or the host's domain gives (the chart's `sentry.destinationTypes`).
+A written entry is always external and untrusted, and never replaces an operator's.
+
+The onboarder keeps what it decided and split in a ConfigMap, so a restart decides and splits nothing again.
+
+### The data check
+
+Once the platform's policy allows a call of an Agent with Sentry on, or before it asks for an approval, the gate asks the data check about the call ([tool-access](tool-access.md#the-data-check)).
+The data check decides in its own process, with no other service to wait for:
+
+1. It classifies the call's arguments with the model, which finds personal data such as names, email addresses and phone numbers.
+2. It builds the request as the data rules read it: the destination from the catalogue, the Agent, and the people the call is made for.
+   The people count as one, with the roles all of them hold.
+3. It asks OPA, which serves the composed policy, for the decision.
+4. It maps the rules that fired to the policy sentences they came from.
+
+A refusal quotes those sentences and says what the call carries, such as "personal contact details".
+A refusal that no sentence states, from the rules sentry ships before the company policy's are written, is undecided, and so is any call it cannot decide.
+The data check reads the rule store and the catalogue again every few seconds, so a write of the onboarder reaches it without a restart.
+
+### What the chart installs
+
+`sentry.enabled` installs the pod, Sentry's Postgres, the tokens and the Keycloak client's secret.
+It wires the api-server to them: the Agent switch, the service token, the data check's address and its token.
+The realm import makes Sentry's Keycloak client, whose service account reads the realm's roles that the policies name.
+An install brings the Secret with the LLM the onboarder decides with (`sentry.llm.existingSecret`).
+No data governance service is needed; the data check can send a span of each decision to one without waiting (`sentry.audit.url`), and is off by default.
+
+## Guarantees
+
+- Sentry's services reach the platform through the internal Sentry API alone, with the install's service token.
+- A data rule is kept only once OPA serves the policy it composes to.
+- The data check fails closed: a call it cannot decide, and a refusal no policy sentence states, are undecided, and the gate refuses them.
+- A refusal never names how Sentry decided: it quotes the policy and says what the call carries.
+- The data check admits the api-server alone, and Sentry's Postgres admits Sentry's pod alone.
+- Sentry's data rules and destination entries never reach the platform's database.
+
+## Related
+
+- [tool-access](tool-access.md): the tool rules, the company rules and the data check, as the platform enforces them.
+- [agent-editors](agent-editors.md): who sets an Agent's description and policy, and the people a call is made for.
+- [security-and-credentials](security-and-credentials.md): the install's secrets and how they reach a pod.
