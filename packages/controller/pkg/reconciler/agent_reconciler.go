@@ -489,10 +489,11 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return nil
 		},
 		ownGateway(func() error {
-			if err := r.applyNetworkPolicy(ctx, BuildGatewayNetworkPolicy(name, owner, r.config, ownerRef)); err != nil {
+			policy := BuildGatewayNetworkPolicy(name, owner, r.config, ownerRef)
+			if err := r.applyNetworkPolicy(ctx, policy); err != nil {
 				return err
 			}
-			r.deleteLegacyGatewayPolicies(ctx, name, "-gateway-ingress")
+			r.deleteLegacyGatewayPolicies(ctx, name, "-gateway-ingress", policy)
 			return nil
 		}),
 		func() (err error) {

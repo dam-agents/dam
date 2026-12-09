@@ -212,19 +212,31 @@ func legacyGatewayPolicyNames(name, ingressSuffix string) [2]string {
 	return [2]string{name + ingressSuffix, name + "-gateway-egress"}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the merged policy is applied before the two it replaces are removed, since the legacy pair is all a gateway has until the write lands: NetworkPolicy rules only ever add up, so a legacy pair left behind admits and reaches exactly what the merged one does, and removing it first would leave a pod open to nothing at all. Each delete is sent only where the NetworkPolicy cache holds the name, so a settled reconcile sends none; a reconciler built without that cache — the tests — asks live instead. A delete that fails is retried by the next reconcile, and the merged policy alone is correct meanwhile.
-func (r *AgentReconciler) deleteLegacyGatewayPolicies(ctx context.Context, name, ingressSuffix string) {
+// UNIT_BOUNDARY_DESCRIPTION: the merged policy is applied before the two it replaces are removed, and confirmed live before any of them goes, since a cached copy may be one the server has already lost: NetworkPolicy rules only ever add up, so a legacy pair left behind admits and reaches exactly what the merged one does, while removing a legacy policy before the merged one stands leaves the gateway unisolated in that direction. Each delete is sent only where the NetworkPolicy cache holds the name, so a settled reconcile sends no call at all; a reconciler built without that cache — the tests — asks live instead. A delete that fails is retried by the next reconcile, and the merged policy alone is correct meanwhile.
+func (r *AgentReconciler) deleteLegacyGatewayPolicies(ctx context.Context, name, ingressSuffix string, merged *networkingv1.NetworkPolicy) {
 	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
 	policies := r.client.NetworkingV1().NetworkPolicies(ns)
 	cached := r.networkPolicyCache.view(ns)
+	var present []string
 	for _, legacy := range legacyGatewayPolicyNames(name, ingressSuffix) {
 		if cached != nil {
-			if _, present := cached.get(legacy); !present {
+			if _, ok := cached.get(legacy); !ok {
 				continue
 			}
 		} else if _, err := policies.Get(ctx, legacy, metav1.GetOptions{}); err != nil {
 			continue
 		}
+		present = append(present, legacy)
+	}
+	if len(present) == 0 {
+		return
+	}
+	live, err := policies.Get(ctx, merged.Name, metav1.GetOptions{})
+	if err != nil || live.DeletionTimestamp != nil || !equality.Semantic.DeepEqual(live.Spec, merged.Spec) {
+		slog.Warn("keeping a gateway's legacy NetworkPolicies: the merged policy is not confirmed live", "networkpolicy", merged.Name, "error", err)
+		return
+	}
+	for _, legacy := range present {
 		err := policies.Delete(ctx, legacy, opts)
 		if err == nil || k8serrors.IsNotFound(err) {
 			r.forgotChild(ns, "NetworkPolicy", legacy)

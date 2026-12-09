@@ -527,10 +527,11 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		},
 		func() error { return r.ensureOwnerGatewayServiceAccount(ctx, owner, refs) },
 		func() error {
-			if err := r.applyNetworkPolicy(ctx, buildOwnerGatewayPolicy(owner, r.config, refs)); err != nil {
+			policy := buildOwnerGatewayPolicy(owner, r.config, refs)
+			if err := r.applyNetworkPolicy(ctx, policy); err != nil {
 				return err
 			}
-			r.deleteLegacyGatewayPolicies(ctx, name, "-ingress")
+			r.deleteLegacyGatewayPolicies(ctx, name, "-ingress", policy)
 			return nil
 		},
 	)

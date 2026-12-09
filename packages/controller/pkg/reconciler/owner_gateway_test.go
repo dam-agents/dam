@@ -2938,14 +2938,14 @@ func TestTheMergedOwnerGatewayPolicyCarriesBothDirections(t *testing.T) {
 	assert.NotEmpty(t, np.Spec.Egress, "the destinations the owner gateway dials")
 }
 
-// TEST_SCENARIO: an owner gateway still carries the two NetworkPolicies it had before the merge. The merged one must be created before either legacy one goes, since between the two deletes the owner gateway pod would carry no policy at all.
+// TEST_SCENARIO: an owner gateway still carries the two NetworkPolicies it had before the merge. The merged one must be created before either legacy one goes: a legacy policy removed first leaves the owner gateway pod unisolated in its direction.
 func TestTheMergedOwnerGatewayPolicyIsCreatedBeforeTheLegacyOnesGo(t *testing.T) {
 	ctx, ns := context.Background(), "test-agents"
 	r, _, _ := servedVMReconciler(t)
 	client := r.client.(*fake.Clientset)
 	name, merged := ownerGatewayName(r.config.ReleaseName, testOwner), ownerGatewayName(r.config.ReleaseName, testOwner)+"-gateway-policy"
 	require.NoError(t, client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, merged, metav1.DeleteOptions{}))
-	for _, legacy := range legacyGatewayPolicyNames(name, "-ingress") {
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: ns},
 		}, metav1.CreateOptions{})
@@ -2956,7 +2956,7 @@ func TestTheMergedOwnerGatewayPolicyIsCreatedBeforeTheLegacyOnesGo(t *testing.T)
 	_, err := r.ensureOwnerGateway(ctx, testOwner)
 	require.NoError(t, err)
 	assert.True(t, createdBeforeTheNetworkPolicyDeletes(t, client, merged), "the merged policy is created")
-	for _, legacy := range legacyGatewayPolicyNames(name, "-ingress") {
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(ns).Get(ctx, legacy, metav1.GetOptions{})
 		assert.True(t, k8serrors.IsNotFound(err), "%s is removed once the merged policy is applied", legacy)
 	}
@@ -2969,7 +2969,7 @@ func TestAFailedOwnerGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
 	client := r.client.(*fake.Clientset)
 	name := ownerGatewayName(r.config.ReleaseName, testOwner)
 	require.NoError(t, client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-policy", metav1.DeleteOptions{}))
-	for _, legacy := range legacyGatewayPolicyNames(name, "-ingress") {
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: ns},
 		}, metav1.CreateOptions{})
@@ -2987,7 +2987,7 @@ func TestAFailedOwnerGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
 			assert.NotEqual(t, "networkpolicies", del.GetResource().Resource, "no legacy policy is deleted after a failed apply")
 		}
 	}
-	for _, legacy := range legacyGatewayPolicyNames(name, "-ingress") {
+	for _, legacy := range []string{name + "-ingress", name + "-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(ns).Get(ctx, legacy, metav1.GetOptions{})
 		assert.NoError(t, err, "%s stays", legacy)
 	}

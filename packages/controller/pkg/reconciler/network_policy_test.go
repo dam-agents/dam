@@ -161,13 +161,13 @@ func TestTheMergedGatewayPolicyCarriesBothDirections(t *testing.T) {
 		"a gateway no owner names admits every source on the proxy port alone")
 }
 
-// TEST_SCENARIO: an agent's gateway still carries the two NetworkPolicies it had before the merge. The merged one must be created before either legacy one goes, since between the two deletes the gateway pod would carry no policy at all and every pod could reach it.
+// TEST_SCENARIO: an agent's gateway still carries the two NetworkPolicies it had before the merge. The merged one must be created before either legacy one goes: a legacy policy removed first leaves the gateway pod unisolated in its direction, and with both gone any pod could reach it.
 func TestTheMergedGatewayPolicyIsCreatedBeforeTheLegacyOnesGo(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	client := r.client.(*fake.Clientset)
-	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+	for _, legacy := range []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Create(ctx, &networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: r.config.Namespace},
 		}, metav1.CreateOptions{})
@@ -178,7 +178,7 @@ func TestTheMergedGatewayPolicyIsCreatedBeforeTheLegacyOnesGo(t *testing.T) {
 	require.NoError(t, r.Reconcile(ctx, agent))
 	merged := createdBeforeTheNetworkPolicyDeletes(t, client, "my-agent-gateway-policy")
 	assert.True(t, merged, "the merged policy is created")
-	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+	for _, legacy := range []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Get(ctx, legacy, metav1.GetOptions{})
 		assert.True(t, k8serrors.IsNotFound(err), "%s is removed once the merged policy is applied", legacy)
 	}
@@ -190,7 +190,7 @@ func TestAFailedGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	client := r.client.(*fake.Clientset)
-	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+	for _, legacy := range []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Create(ctx, &networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: r.config.Namespace},
 		}, metav1.CreateOptions{})
@@ -207,9 +207,35 @@ func TestAFailedGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
 			assert.NotEqual(t, "networkpolicies", del.GetResource().Resource, "no legacy policy is deleted after a failed apply")
 		}
 	}
-	for _, legacy := range legacyGatewayPolicyNames("my-agent", "-gateway-ingress") {
+	for _, legacy := range []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"} {
 		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Get(ctx, legacy, metav1.GetOptions{})
 		assert.NoError(t, err, "%s stays", legacy)
+	}
+}
+
+// TEST_SCENARIO: the merged policy was written, but the server no longer has it when the legacy pair is about to go — deleted behind a cache that still shows it. Only a merged policy confirmed live lets the legacy pair go.
+func TestAnUnconfirmedGatewayPolicyLeavesTheLegacyOnesInPlace(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	client := r.client.(*fake.Clientset)
+	for _, legacy := range []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"} {
+		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Create(ctx, &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: legacy, Namespace: r.config.Namespace},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	client.PrependReactor("get", "networkpolicies", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.GetAction).GetName() == "my-agent-gateway-policy" {
+			return true, nil, k8serrors.NewNotFound(networkingv1.Resource("networkpolicies"), "my-agent-gateway-policy")
+		}
+		return false, nil, nil
+	})
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, legacy := range []string{"my-agent-gateway-ingress", "my-agent-gateway-egress"} {
+		_, err := client.NetworkingV1().NetworkPolicies(r.config.Namespace).Get(ctx, legacy, metav1.GetOptions{})
+		assert.NoError(t, err, "%s stays while the merged policy is not confirmed live", legacy)
 	}
 }
 
