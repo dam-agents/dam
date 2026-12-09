@@ -22,6 +22,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -503,7 +504,11 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	files, leafAgents := current.files, current.leafAgents
 	files.Annotations[annOwnerRegenerated] = plan.regenerated()
-	files.OwnerReferences = r.ownerGatewayFilesRefs(ctx, owner, refs)
+	filesRefs, err := r.ownerGatewayFilesRefs(ctx, owner, refs)
+	if err != nil {
+		return nil, err
+	}
+	files.OwnerReferences = filesRefs
 	name := ownerGatewayName(r.config.ReleaseName, owner)
 	err = concurrently(
 		func() error {
@@ -546,16 +551,19 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	return members, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the files Secret goes with the owner gateway's Deployment, so a controller from before the rename that deletes the Deployment and the legacy Secret cannot leave the files and their copied credentials behind. Until the Deployment exists the Secret keeps the runner ServiceAccount's reference, so it is never ownerless; the Deployment is itself owned by that ServiceAccount, so an uninstall still collects the files through it. No blockOwnerDeletion: the controller may not set it on a Deployment.
-func (r *AgentReconciler) ownerGatewayFilesRefs(ctx context.Context, owner string, runnerRefs []metav1.OwnerReference) []metav1.OwnerReference {
+// UNIT_BOUNDARY_DESCRIPTION: the files Secret goes with the owner gateway's Deployment, so a controller from before the rename that deletes the Deployment and the legacy Secret cannot leave the files and their copied credentials behind. Until the Deployment exists the Secret keeps the runner ServiceAccount's reference, so it is never ownerless; the Deployment is itself owned by that ServiceAccount, so an uninstall still collects the files through it. No blockOwnerDeletion: the controller may not set it on a Deployment. Only a read that finds no Deployment falls back: any other failure returns before the write, so a Secret the Deployment already owns keeps that reference.
+func (r *AgentReconciler) ownerGatewayFilesRefs(ctx context.Context, owner string, runnerRefs []metav1.OwnerReference) ([]metav1.OwnerReference, error) {
 	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
-	if err != nil || dep.UID == "" || dep.DeletionTimestamp != nil {
-		return runnerRefs
+	if k8serrors.IsNotFound(err) || (err == nil && (dep.UID == "" || dep.DeletionTimestamp != nil)) {
+		return runnerRefs, nil
 	}
-	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: dep.Name, UID: dep.UID, Controller: new(true)}}
+	if err != nil {
+		return nil, fmt.Errorf("reading the owner gateway's Deployment to own its files: %w", err)
+	}
+	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: dep.Name, UID: dep.UID, Controller: new(true)}}, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a pod rolled out before the files moved to their own name still mounts the legacy Secret and reads its credentials from it, so while that Secret exists it is rewritten with the same bytes as the new one, and a revoked grant reaches the old pod even when its roll waits for a place in the roll budget. It is never created: a gateway that has no legacy Secret has no pod that needs one. Once one read finds it absent, no later pass of this controller's run reads again.
+// UNIT_BOUNDARY_DESCRIPTION: a pod rolled out before the files moved to their own name still mounts the legacy Secret and reads its credentials from it, so while that Secret exists it is rewritten with the same bytes as the new one, and a revoked grant reaches the old pod even when its roll waits for a place in the roll budget. It is never created: a gateway that has no legacy Secret has no pod that needs one. Only a Secret that carries the owner gateway's labels is written, so an operator's Secret that happens to hold the legacy name never receives the owner's credentials. Once one read finds it absent, no later pass of this controller's run reads again.
 func (r *AgentReconciler) mirrorLegacyOwnerFiles(ctx context.Context, owner string, files *corev1.Secret) error {
 	if _, gone := r.ownerLegacyFilesGone.Load(owner); gone {
 		return nil
@@ -563,18 +571,21 @@ func (r *AgentReconciler) mirrorLegacyOwnerFiles(ctx context.Context, owner stri
 	legacy := files.DeepCopy()
 	legacy.Name = ownerGatewayName(r.config.ReleaseName, owner)
 	existing, err := r.client.CoreV1().Secrets(legacy.Namespace).Get(ctx, legacy.Name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		r.ownerLegacyFilesGone.Store(owner, true)
+		return nil
+	}
 	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			r.ownerLegacyFilesGone.Store(owner, true)
-			return nil
-		}
 		return fmt.Errorf("reading the owner gateway's legacy files: %w", err)
+	}
+	if !equality.Semantic.DeepDerivative(ownerGatewayLabels(r.config.ReleaseName, owner), existing.Labels) {
+		return nil
 	}
 	legacy.OwnerReferences = existing.OwnerReferences
 	return r.applyOwnerGatewayFiles(ctx, legacy)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: deletes the legacy files Secret once nothing can mount it: the Deployment's template names the new Secret, it has rolled out, and no pod of the owner without the shared ext-authz label is left, a terminating one included, since it still reads its files until it exits. Any read that fails leaves the Secret where it is for the next pass, which the rollout sweep makes whether or not an agent reconciles.
+// UNIT_BOUNDARY_DESCRIPTION: deletes the legacy files Secret once nothing can mount it: the Deployment's template names the new Secret, it has rolled out, and no pod of the owner without the shared ext-authz label is left, a terminating one included, since it still reads its files until it exits. Only the Secret the old builder labelled is deleted, and only at the UID and resource version it was read at, so an operator's Secret under the same name survives. Any read that fails leaves the Secret where it is for the next pass, which the rollout sweep makes whether or not an agent reconciles.
 func (r *AgentReconciler) retireLegacyOwnerFiles(ctx context.Context, owner string) {
 	if _, gone := r.ownerLegacyFilesGone.Load(owner); gone {
 		return
@@ -596,8 +607,23 @@ func (r *AgentReconciler) retireLegacyOwnerFiles(ctx context.Context, owner stri
 	if slices.ContainsFunc(pods.Items, func(p corev1.Pod) bool { return p.Labels[labelExtAuthzShared] == "" }) {
 		return
 	}
-	if err := r.client.CoreV1().Secrets(ns).Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
-		slog.Warn("owner gateway: deleting the legacy files failed", "owner", owner, "error", err)
+	legacy, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		r.ownerLegacyFilesGone.Store(owner, true)
+		return
+	}
+	if err != nil {
+		slog.Warn("owner gateway: reading the legacy files before retiring them failed", "owner", owner, "error", err)
+		return
+	}
+	if !equality.Semantic.DeepDerivative(ownerGatewayLabels(r.config.ReleaseName, owner), legacy.Labels) {
+		return
+	}
+	preconditions := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &legacy.UID, ResourceVersion: &legacy.ResourceVersion}}
+	if err := r.client.CoreV1().Secrets(ns).Delete(ctx, name, preconditions); err != nil {
+		if !k8serrors.IsNotFound(err) && !k8serrors.IsConflict(err) {
+			slog.Warn("owner gateway: deleting the legacy files failed", "owner", owner, "error", err)
+		}
 		return
 	}
 	r.ownerLegacyFilesGone.Store(owner, true)

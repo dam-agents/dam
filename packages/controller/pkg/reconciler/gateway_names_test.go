@@ -225,7 +225,7 @@ func TestGatewayNames_ATemplateThatNamesTheLegacyFilesKeepsThem(t *testing.T) {
 	pod.Labels[labelExtAuthzShared] = "shared"
 	_, err = r.client.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{})
 	require.NoError(t, err)
-	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: legacyName, Namespace: ns}}, metav1.CreateOptions{})
+	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: legacyName, Namespace: ns, Labels: ownerGatewayLabels("platform", testOwner)}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	r.ownerLegacyFilesGone.Delete(testOwner)
 
@@ -241,6 +241,83 @@ func TestGatewayNames_ATemplateThatNamesTheLegacyFilesKeepsThem(t *testing.T) {
 	r.retireLegacyOwnerFiles(ctx, testOwner)
 	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
+}
+
+// TEST_SCENARIO: a failed read of the owner gateway's Deployment writes nothing: the files Secret keeps the Deployment's owner reference it already had, and the reconcile reports the error rather than falling back to the runner ServiceAccount.
+func TestGatewayNames_AFailedDeploymentReadLeavesTheFilesOwnerReferenceAlone(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	name := ownerGatewayName("platform", testOwner)
+	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	dep.UID = "dep-uid"
+	_, err = r.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	before := getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).OwnerReferences
+	require.Len(t, before, 1)
+	require.Equal(t, "Deployment", before[0].Kind)
+
+	r.client.(*fake.Clientset).PrependReactor("get", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("the apiserver is unavailable")
+	})
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.Error(t, err, "the failed read is reported")
+	assert.Equal(t, before, getSecret(t, r, ownerGatewayFilesName("platform", testOwner)).OwnerReferences)
+}
+
+// TEST_SCENARIO: an operator's Secret that reuses the legacy files name carries none of the owner gateway's labels, so it is neither written with the owner's credentials nor deleted. A Secret that carries them, as the old builder's did, is both, and it is deleted with the UID and resource version it was read at.
+func TestGatewayNames_AForeignSecretAtTheLegacyNameIsLeftAlone(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	legacyName, filesName := ownerGatewayName("platform", testOwner), ownerGatewayFilesName("platform", testOwner)
+	foreign := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: legacyName, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": "operator"}},
+		Data:       map[string][]byte{"keep": []byte("me")},
+	}
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, foreign, metav1.CreateOptions{})
+	require.NoError(t, err)
+	r.ownerLegacyFilesGone.Delete(testOwner)
+	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	require.NoError(t, err)
+	dep.Status = appsv1.DeploymentStatus{ObservedGeneration: dep.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1}
+	_, err = r.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	pod, err := r.client.CoreV1().Pods(ns).Get(ctx, "owner-gw-1", metav1.GetOptions{})
+	require.NoError(t, err)
+	pod.Labels[labelExtAuthzShared] = "shared"
+	_, err = r.client.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	_, err = r.ensureOwnerGateway(ctx, testOwner)
+	require.NoError(t, err)
+	r.retireLegacyOwnerFiles(ctx, testOwner)
+	kept, err := r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	require.NoError(t, err, "an operator's Secret under the legacy name is not deleted")
+	assert.Equal(t, foreign.Data, kept.Data, "and it is not written with the owner's credentials")
+
+	// TEST_SCENARIO: the Secret an older controller left carries the labels, so it is mirrored and then retired.
+	kept.Labels = ownerGatewayLabels("platform", testOwner)
+	_, err = r.client.CoreV1().Secrets(ns).Update(ctx, kept, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	files := getSecret(t, r, filesName)
+	require.NoError(t, r.mirrorLegacyOwnerFiles(ctx, testOwner, files))
+	legacy := getSecret(t, r, legacyName)
+	assert.Equal(t, files.Data, legacy.Data)
+	r.retireLegacyOwnerFiles(ctx, testOwner)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	require.True(t, k8serrors.IsNotFound(err), "a labelled legacy Secret is retired")
+
+	var preconditions *metav1.Preconditions
+	for _, action := range r.client.(*fake.Clientset).Actions() {
+		if del, ok := action.(k8stesting.DeleteAction); ok && del.GetResource().Resource == "secrets" && del.GetName() == legacyName {
+			preconditions = del.GetDeleteOptions().Preconditions
+		}
+	}
+	require.NotNil(t, preconditions, "the retire deletes with preconditions")
+	assert.Equal(t, legacy.UID, *preconditions.UID)
+	assert.Equal(t, legacy.ResourceVersion, *preconditions.ResourceVersion)
 }
 
 func revokeGrants(t *testing.T, r *AgentReconciler) {
@@ -346,5 +423,7 @@ func TestGatewayNames_TheFilesGoWithTheOwnerDeployment(t *testing.T) {
 	assert.Equal(t, types.UID("dep-uid"), refs[0].UID)
 
 	runner := []metav1.OwnerReference{{APIVersion: "v1", Kind: "ServiceAccount", Name: "runner", UID: "sa-uid"}}
-	assert.Equal(t, runner, r.ownerGatewayFilesRefs(ctx, testOwner, runner), "with no Deployment the given reference stays")
+	refs, err = r.ownerGatewayFilesRefs(ctx, testOwner, runner)
+	require.NoError(t, err)
+	assert.Equal(t, runner, refs, "with no Deployment the given reference stays")
 }
