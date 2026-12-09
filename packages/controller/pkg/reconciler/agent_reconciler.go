@@ -17,6 +17,7 @@ import (
 	"github.com/go-logr/logr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -78,6 +79,12 @@ type AgentReconciler struct {
 	runnerDeploys         cache.MutationCache
 	runnerPodCache        corelisters.PodLister
 	credentialCache       corelisters.SecretLister
+	configMapCache        *childObjects[*corev1.ConfigMap]
+	agentServiceCache     *childObjects[*corev1.Service]
+	runnerServiceCache    *childObjects[*corev1.Service]
+	agentAccountCache     *childObjects[*corev1.ServiceAccount]
+	networkPolicyCache    *childObjects[*networkingv1.NetworkPolicy]
+	certificateCache      *childObjects[*unstructured.Unstructured]
 	nodeCache             corelisters.NodeLister
 	nodeCacheSynced       cache.InformerSynced
 	vmRunning             sync.Map
@@ -265,6 +272,35 @@ func (r *AgentReconciler) WithCredentialCache(lister corelisters.SecretLister) *
 	return r
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a steady vm agent's reconcile compared its ServiceAccount, its Service, both gateway NetworkPolicies, its leaf Certificate and its envoy bootstrap ConfigMap against a live GET every time, and its owner's runner Service and runner Certificate the same — around ten calls per agent per reconcile, which a fleet multiplies. These informer caches answer that comparison instead, through applyResource's cache-first path: a cached copy that says the object is current costs no call, and anything else is read live, so no write is ever sent from the cache's copy. Each is wrapped so a reconcile reads its own writes, since the programme that decides the next value may run before the informer has seen the last one. A reconciler built without them — the tests — reads every one of these live.
+func (r *AgentReconciler) WithChildCaches(
+	configMaps, agentServices, runnerServices, agentAccounts, networkPolicies, certificates cache.SharedIndexInformer,
+) *AgentReconciler {
+	r.configMapCache = newChildObjects[*corev1.ConfigMap](configMaps)
+	r.agentServiceCache, r.runnerServiceCache = newChildObjects[*corev1.Service](agentServices), newChildObjects[*corev1.Service](runnerServices)
+	r.agentAccountCache = newChildObjects[*corev1.ServiceAccount](agentAccounts)
+	r.networkPolicyCache = newChildObjects[*networkingv1.NetworkPolicy](networkPolicies)
+	r.certificateCache = newChildObjects[*unstructured.Unstructured](certificates)
+	return r
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a kind this controller deletes itself is told to that kind's cache, by the name the delete used: the informer holds the object until its own delete event arrives, and a create needed in that window — an owner's runner rebuilt, an agent moving back off its owner gateway — would otherwise be skipped as unchanged. A kind that is not cached is left alone, and a Service is forgotten in both Service caches, since the caller names it by kind.
+func (r *AgentReconciler) forgotChild(namespace, kind, name string) {
+	switch kind {
+	case "ConfigMap":
+		r.configMapCache.forgot(namespace, name)
+	case "Certificate":
+		r.certificateCache.forgot(namespace, name)
+	case "NetworkPolicy":
+		r.networkPolicyCache.forgot(namespace, name)
+	case "Service":
+		r.agentServiceCache.forgot(namespace, name)
+		r.runnerServiceCache.forgot(namespace, name)
+	case "ServiceAccount":
+		r.agentAccountCache.forgot(namespace, name)
+	}
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a not-ready agent's reconcile asks about a node, and the requeue behind it runs from three seconds to a minute, so on a lost node the ask scales with the number of agents waiting there. The node watch answers instead, as the runner pods' cache does, and its sync decides whether it can answer at all: a watch that has not synced reads as a node that cannot be read, never as a node that is gone. The cache is not waited for at startup, since a cluster without the node read permission must still run everything else. A reconciler built without the cache — the tests — reads nodes live.
 func (r *AgentReconciler) WithNodeCache(lister corelisters.NodeLister, synced cache.InformerSynced) *AgentReconciler {
 	r.nodeCache, r.nodeCacheSynced = lister, synced
@@ -427,10 +463,10 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			return nil
 		},
 		ownGateway(func() error {
-			return applyNetworkPolicy(ctx, r.client, BuildGatewayIngressNetworkPolicy(name, owner, r.config, ownerRef))
+			return r.applyNetworkPolicy(ctx, BuildGatewayIngressNetworkPolicy(name, owner, r.config, ownerRef))
 		}),
 		ownGateway(func() error {
-			return applyNetworkPolicy(ctx, r.client, BuildGatewayEgressNetworkPolicy(name, r.config, ownerRef))
+			return r.applyNetworkPolicy(ctx, BuildGatewayEgressNetworkPolicy(name, r.config, ownerRef))
 		}),
 		func() (err error) {
 			if liveGatewaySvc, err = r.reconcileGatewayService(ctx, BuildGatewayService(name, r.config, ownerRef), owner); err != nil {
@@ -1244,24 +1280,22 @@ func (r *AgentReconciler) forceRollStuckPod(ctx context.Context, namespace, stat
 
 // UNIT_BOUNDARY_DESCRIPTION: creates the Service once and leaves it as it is.
 func (r *AgentReconciler) applyService(ctx context.Context, desired *corev1.Service) error {
-	cli := r.client.CoreV1().Services(desired.Namespace)
-	existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
-	if errors.IsNotFound(err) {
-		_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
-		return err
+	var sync func(existing *corev1.Service) (*corev1.Service, bool, error)
+	if r.anchors && len(desired.OwnerReferences) > 0 {
+		sync = func(existing *corev1.Service) (*corev1.Service, bool, error) {
+			if slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID }) {
+				return nil, false, nil
+			}
+			existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
+			return existing, true, nil
+		}
 	}
-	if err != nil || !r.anchors || len(desired.OwnerReferences) == 0 {
-		return err
-	}
-	if slices.ContainsFunc(existing.OwnerReferences, func(ref metav1.OwnerReference) bool { return ref.UID == desired.OwnerReferences[0].UID }) {
-		return nil
-	}
-	existing.OwnerReferences = adoptOwnerRefs(existing.OwnerReferences, desired.OwnerReferences[0])
-	_, err = cli.Update(ctx, existing, metav1.UpdateOptions{})
+	cached := r.runnerServiceCache.view(desired.Namespace)
+	_, err := applyResource(ctx, r.client.CoreV1().Services(desired.Namespace), desired.Name, desired, sync, cached)
 	return err
 }
 
-var certificateGVR = schema.GroupVersionResource{
+var CertificateGVR = schema.GroupVersionResource{
 	Group:    "cert-manager.io",
 	Version:  "v1",
 	Resource: "certificates",
@@ -1273,19 +1307,24 @@ func (r *AgentReconciler) applyCertificate(ctx context.Context, desired *Certifi
 		return fmt.Errorf("encoding Certificate: %w", err)
 	}
 	desiredU := &unstructured.Unstructured{Object: raw}
-	desiredU.SetAPIVersion(certificateGVR.GroupVersion().String())
+	desiredU.SetAPIVersion(CertificateGVR.GroupVersion().String())
 	desiredU.SetKind("Certificate")
-	return r.applyUnstructured(ctx, certificateGVR, desiredU)
+	return r.applyUnstructured(ctx, CertificateGVR, desiredU)
 }
 
 func (r *AgentReconciler) applyUnstructured(ctx context.Context, gvr schema.GroupVersionResource, desired *unstructured.Unstructured) error {
+	var cached *cachedChild[*unstructured.Unstructured]
+	// UNIT_BOUNDARY_DESCRIPTION: the AuthorizationPolicies this writes live in the release namespace, which the controller reads without a watch, so only the Certificates — one per agent leaf and one per runner — are served from the cache.
+	if gvr == CertificateGVR {
+		cached = r.certificateCache.view(desired.GetNamespace())
+	}
 	_, err := applyResource(ctx, unstructuredClient{r.dynamic.Resource(gvr).Namespace(desired.GetNamespace())}, desired.GetName(), desired, func(existing *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
 		if unstructuredCurrent(existing, desired) {
 			return nil, false, nil
 		}
 		desired.SetResourceVersion(existing.GetResourceVersion())
 		return desired, true, nil
-	})
+	}, cached)
 	return err
 }
 
@@ -1303,6 +1342,25 @@ func unstructuredCurrent(existing, desired *unstructured.Unstructured) bool {
 }
 
 func (r *AgentReconciler) applyConfigMap(ctx context.Context, desired *corev1.ConfigMap) error {
+	// UNIT_BOUNDARY_DESCRIPTION: the cache holds digests, so its copy answers only when every key's digest is the digest of what this reconcile rendered, and what a write records is digested the same way.
+	cached := r.configMapCache.view(desired.Namespace)
+	if cached != nil {
+		lookup := cached.get
+		cached.get = func(name string) (*corev1.ConfigMap, bool) {
+			cm, hit := lookup(name)
+			if !hit || !sameConfigMapData(cm.Data, desired.Data) {
+				return nil, false
+			}
+			existing := cm.DeepCopy()
+			existing.Data = desired.Data
+			return existing, true
+		}
+		cached.wrote = func(cm *corev1.ConfigMap) {
+			digested := cm.DeepCopy()
+			digestConfigMap(digested)
+			r.configMapCache.wrote(digested)
+		}
+	}
 	_, err := applyResource(ctx, r.client.CoreV1().ConfigMaps(desired.Namespace), desired.Name, desired, func(existing *corev1.ConfigMap) (*corev1.ConfigMap, bool, error) {
 		if maps.Equal(existing.Data, desired.Data) && maps.Equal(existing.Labels, desired.Labels) &&
 			equality.Semantic.DeepEqual(existing.OwnerReferences, desired.OwnerReferences) {
@@ -1312,7 +1370,7 @@ func (r *AgentReconciler) applyConfigMap(ctx context.Context, desired *corev1.Co
 		existing.OwnerReferences = desired.OwnerReferences
 		existing.Labels = desired.Labels
 		return existing, true, nil
-	})
+	}, cached)
 	return err
 }
 

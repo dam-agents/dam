@@ -197,9 +197,9 @@ func newFakeMetadata(client *fake.Clientset, dyn *dynfake.FakeDynamicClient) *me
 			if client != nil {
 				return client.Tracker(), networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"), nil
 			}
-		case certificateGVR:
+		case CertificateGVR:
 			if dyn != nil {
-				return dyn.Tracker(), certificateGVR.GroupVersion().WithKind("Certificate"), nil
+				return dyn.Tracker(), CertificateGVR.GroupVersion().WithKind("Certificate"), nil
 			}
 		}
 		return nil, schema.GroupVersionKind{}, fmt.Errorf("fake metadata: unsupported resource %v", gvr)

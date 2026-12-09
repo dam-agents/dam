@@ -263,7 +263,7 @@ func TestWhatADeletedRunnerLeftBehindIsCollected(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err))
 	_, err = r.client.NetworkingV1().NetworkPolicies("test-agents").Get(ctx, r.runnerName(testOwner)+"-ingress", metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
-	_, err = r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
+	_, err = r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err))
 	assert.True(t, runnerClaimExists(t, r, testOwner), "the claim holds every disk of the owner, and this controller never deletes one")
 }
@@ -354,7 +354,7 @@ func TestAListThatFailsSkipsOnlyItsKind(t *testing.T) {
 
 	r.ReconcileOrphanMachines(ctx)
 
-	_, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
+	_, err := r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(ctx, r.runnerTLSName(testOwner), metav1.GetOptions{})
 	assert.NoError(t, err, "the kind whose list failed is skipped")
 	_, err = r.client.CoreV1().Secrets("test-agents").Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the kinds that could be read are still collected")

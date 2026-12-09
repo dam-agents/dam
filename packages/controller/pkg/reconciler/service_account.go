@@ -29,6 +29,7 @@ func BuildServiceAccount(agentName string, cfg *config.Config, ownerRef metav1.O
 
 func (r *AgentReconciler) ensureServiceAccount(ctx context.Context, agentName string, ownerRef metav1.OwnerReference) error {
 	desired := BuildServiceAccount(agentName, r.config, ownerRef)
+	cached := r.agentAccountCache.view(desired.Namespace)
 	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, func(existing *corev1.ServiceAccount) (*corev1.ServiceAccount, bool, error) {
 		changed := false
 		if existing.Labels == nil {
@@ -54,7 +55,7 @@ func (r *AgentReconciler) ensureServiceAccount(ctx context.Context, agentName st
 			changed = true
 		}
 		return existing, changed, nil
-	})
+	}, cached)
 	if err != nil {
 		return fmt.Errorf("applying serviceaccount: %w", err)
 	}

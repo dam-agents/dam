@@ -519,10 +519,10 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		},
 		func() error { return r.ensureOwnerGatewayServiceAccount(ctx, owner, refs) },
 		func() error {
-			return applyNetworkPolicy(ctx, r.client, buildOwnerGatewayIngressPolicy(owner, r.config, refs))
+			return r.applyNetworkPolicy(ctx, buildOwnerGatewayIngressPolicy(owner, r.config, refs))
 		},
 		func() error {
-			return applyNetworkPolicy(ctx, r.client, buildOwnerGatewayEgressPolicy(owner, r.config, refs))
+			return r.applyNetworkPolicy(ctx, buildOwnerGatewayEgressPolicy(owner, r.config, refs))
 		},
 	)
 	if err != nil {
@@ -586,7 +586,7 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 		},
 		AutomountServiceAccountToken: new(false),
 	}
-	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, nil)
+	_, err := applyResource(ctx, r.client.CoreV1().ServiceAccounts(desired.Namespace), desired.Name, desired, nil, nil)
 	return err
 }
 
@@ -681,23 +681,32 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	r.ownerGatewayOffers.Delete(owner)
 	complete = true
 	opts := metav1.DeleteOptions{}
-	for _, del := range []func() error{
-		func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) },
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) },
-		func() error {
-			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts)
-		},
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts) },
-		func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) },
-		func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts) },
-		func() error {
+	for _, del := range []struct {
+		kind   string
+		name   string
+		remove func() error
+	}{
+		{"Deployment", name, func() error { return r.client.AppsV1().Deployments(ns).Delete(ctx, name, opts) }},
+		{"Secret", name, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name, opts) }},
+		{"Certificate", name + ownerGatewayLeafSuffix, func() error {
+			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts)
+		}},
+		{"Secret", name + ownerGatewayLeafSuffix, func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, name+ownerGatewayLeafSuffix, opts) }},
+		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
+		{"NetworkPolicy", name + "-ingress", func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-ingress", opts) }},
+		{"NetworkPolicy", name + "-gateway-egress", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
-		},
+		}},
 	} {
-		switch err := del(); {
-		case err == nil:
+		err := del.remove()
+		if err == nil || k8serrors.IsNotFound(err) {
+			r.forgotChild(ns, del.kind, del.name)
+		}
+		if err == nil {
 			found = true
-		case !k8serrors.IsNotFound(err):
+			continue
+		}
+		if !k8serrors.IsNotFound(err) {
 			slog.Warn("removing an owner gateway", "owner", owner, "error", err)
 			complete = false
 		}
@@ -842,25 +851,34 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 	}
 	found, complete := false, true
 	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
-	for _, del := range []func() error{
-		func() error { return r.client.AppsV1().StatefulSets(ns).Delete(ctx, GatewayName(name), opts) },
-		func() error { return r.client.CoreV1().ConfigMaps(ns).Delete(ctx, EnvoyBootstrapName(name), opts) },
-		func() error {
-			return r.dynamic.Resource(certificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
-		},
-		func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, EnvoyLeafSecretName(name), opts) },
-		func() error {
+	for _, del := range []struct {
+		kind   string
+		name   string
+		remove func() error
+	}{
+		{"StatefulSet", GatewayName(name), func() error { return r.client.AppsV1().StatefulSets(ns).Delete(ctx, GatewayName(name), opts) }},
+		{"ConfigMap", EnvoyBootstrapName(name), func() error { return r.client.CoreV1().ConfigMaps(ns).Delete(ctx, EnvoyBootstrapName(name), opts) }},
+		{"Certificate", EnvoyLeafSecretName(name), func() error {
+			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
+		}},
+		{"Secret", EnvoyLeafSecretName(name), func() error { return r.client.CoreV1().Secrets(ns).Delete(ctx, EnvoyLeafSecretName(name), opts) }},
+		{"NetworkPolicy", name + "-gateway-ingress", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-ingress", opts)
-		},
-		func() error {
+		}},
+		{"NetworkPolicy", name + "-gateway-egress", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-egress", opts)
-		},
-		func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) },
+		}},
+		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 	} {
-		switch err := del(); {
-		case err == nil:
+		err := del.remove()
+		if err == nil || k8serrors.IsNotFound(err) {
+			r.forgotChild(ns, del.kind, del.name)
+		}
+		if err == nil {
 			found = true
-		case !k8serrors.IsNotFound(err):
+			continue
+		}
+		if !k8serrors.IsNotFound(err) {
 			slog.Warn("owner gateway: removing the agent's own gateway", "agent", name, "error", err)
 			complete = false
 		}
