@@ -15,6 +15,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -1321,4 +1322,32 @@ func TestRecheckOwnerAsksOneOfTheOwnersRunningAgents(t *testing.T) {
 	r.recheckOwner(testOwner, vmHealthPoll)
 	require.Len(t, requeues, 1, "one reconcile of a running agent runs every owner-level check")
 	assert.Equal(t, requeue{name: "another-agent", after: vmHealthPoll}, requeues[0])
+}
+
+// TEST_SCENARIO: a pool read that finds the storage limit moved — the memory pass's live read after a budget notification that never arrived — asks one of the owner's agents to reconcile, which grows the claim; a read that finds only the memory moved, or nothing, asks for nothing.
+func TestAStorageLimitSeenMovedRechecksTheOwner(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	startAgentCache(t, r)
+	r.vmRunning.Store("my-agent", true)
+	var requeued []string
+	r.WithRequeue(t.Context(), func(name string, _ time.Duration) { requeued = append(requeued, name) })
+	budget := func(memory, storage string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": apiv1.GroupVersion.String(),
+			"kind":       "UserBudget",
+			"metadata":   map[string]any{"name": "budget-" + testOwner, "namespace": "test-agents"},
+			"spec":       map[string]any{"memory": memory, "storage": storage},
+		}}
+	}
+
+	_, err := r.storeVMPool(testOwner, budget("8Gi", "10Gi"), nil)
+	require.NoError(t, err)
+	assert.Empty(t, requeued, "a first read has nothing to compare with")
+	_, err = r.storeVMPool(testOwner, budget("16Gi", "10Gi"), nil)
+	require.NoError(t, err)
+	assert.Empty(t, requeued, "only the storage limit is applied by a reconcile of the owner's agents")
+	_, err = r.storeVMPool(testOwner, budget("16Gi", "20Gi"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"my-agent"}, requeued)
 }

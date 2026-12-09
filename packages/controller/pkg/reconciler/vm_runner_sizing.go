@@ -182,7 +182,7 @@ func (r *AgentReconciler) MachineWanted(name string) bool {
 	return ok && running.(bool)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the owner-level checks — the hand-off, the held roll, the pressure watch — run inside a reconcile of any of the owner's agents, so one agent back on the queue runs them all. A check that has something to see to asks for that agent rather than waiting for the drift pass, which a settled agent sits out. A running agent is preferred; an owner whose agents all went to sleep meanwhile still has its check run, through any of them.
+// UNIT_BOUNDARY_DESCRIPTION: the owner-level checks — the hand-off, the held roll, the claim's size — run inside a reconcile of any of the owner's agents, so one agent back on the queue runs them all. A check that has something to see to asks for that agent rather than waiting for the drift pass, which a settled agent sits out. A running agent is preferred; an owner whose agents all went to sleep meanwhile still has its check run, through any of them.
 func (r *AgentReconciler) recheckOwner(owner string, after time.Duration) {
 	if r.requeue == nil {
 		return

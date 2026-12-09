@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -74,6 +75,10 @@ func (r *AgentReconciler) storeVMPool(owner string, obj *unstructured.Unstructur
 			return r.lastVMPool(owner, err)
 		}
 		pool = vmPool{memory: b.Spec.Memory, cpu: b.Spec.CPU, storage: b.Spec.Storage, version: obj.GetResourceVersion()}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a storage limit that moved is applied by a reconcile of the owner's agents, and a read that finds it moved — the memory pass's, after a budget notification that never arrived — asks for one, rather than leaving it to the drift pass.
+	if last, ok := r.vmPools.Load(owner); ok && !quantitiesEqual(last.(vmPool).storage, pool.storage) {
+		r.recheckOwner(owner, time.Second)
 	}
 	r.vmPools.Store(owner, pool)
 	return pool, nil
@@ -147,4 +152,11 @@ func (r *AgentReconciler) runnerStorageCeiling(ctx context.Context, owner string
 		return resource.Quantity{}, fmt.Errorf("vm runner storage %q is not a quantity: %w", r.config.VM.Runner.Storage, err)
 	}
 	return ceiling, nil
+}
+
+func quantitiesEqual(a, b *resource.Quantity) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Cmp(*b) == 0
 }

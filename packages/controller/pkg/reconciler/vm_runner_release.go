@@ -36,8 +36,8 @@ const (
 	// UNIT_BOUNDARY_DESCRIPTION: how often the sweep asks a runner with nothing running whether it took its release yet. The loader reads the release it is named every second.
 	runnerHandoffFollowPoll = time.Second
 
-	// UNIT_BOUNDARY_DESCRIPTION: how often an owner whose release or changed pod waits for a free place in the roll asks again. During a fleet-wide roll most owners wait, so this keeps the five minutes the drift pass gave them rather than a minute each.
-	runnerPlaceRecheck = 5 * time.Minute
+	// UNIT_BOUNDARY_DESCRIPTION: how often an owner check that may wait a long time asks again — a release or changed pod waiting for a free place in the roll, a claim that could not be grown. During a fleet-wide roll most owners wait, so this keeps the five minutes the drift pass gave a running agent rather than a minute each.
+	ownerSlowRecheck = 5 * time.Minute
 
 	// UNIT_BOUNDARY_DESCRIPTION: a release the node's stager has not staged yet is no fault of the release, and a chart upgrade stages it on every node at once, each after its own image pull. While the runner reports it not staged, the hand-off's start moves up to now, at most this often, so the settle timeout counts from about when the release reached the node rather than from when it was named. A stager that never stages it keeps the hand-off waiting, and its place, without a stall.
 	runnerHandoffUnstagedRestart = time.Minute
@@ -80,7 +80,7 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	if err != nil || !free {
 		// UNIT_BOUNDARY_DESCRIPTION: a place freed by another runner requeues only that runner's owner, so a release waiting for one asks again on the drift pass's old cadence.
 		if err == nil {
-			r.recheckOwner(owner, runnerPlaceRecheck)
+			r.recheckOwner(owner, ownerSlowRecheck)
 		}
 		return err
 	}
@@ -89,6 +89,9 @@ func (r *AgentReconciler) applyRunnerRelease(ctx context.Context, owner string, 
 	rolling, free, err := r.runnerRollPlace(ctx, owner, dep.Name, handoffWaitsForPlace, true)
 	if err != nil || !free {
 		r.runnerRollMu.Unlock()
+		if err == nil {
+			r.recheckOwner(owner, ownerSlowRecheck)
+		}
 		return err
 	}
 	live, err := r.runnerDeployment(ctx, dep.Name, false)
@@ -334,13 +337,16 @@ func (r *AgentReconciler) stallRunnerHandoff(ctx context.Context, dep *appsv1.De
 	slog.Error("vm runner: the hand-off to a new release is in trouble; the release is halted until a newer one is configured or the stall annotation is removed from the runner's Deployment",
 		"owner", dep.Labels[envoyOwnerLabel], "release", dep.Annotations[annRunnerRelease], "handoffAt", dep.Annotations[annRunnerHandoffAt], "trouble", trouble, "annotation", annRunnerHandoffStalled)
 	telemetry.RunnerHandoffStalled(ctx)
-	delete(dep.Annotations, annRunnerHandoffAt)
-	delete(dep.Annotations, annRunnerHandoffAwaiting)
-	dep.Annotations[annRunnerHandoffStalled] = time.Now().UTC().Format(time.RFC3339)
-	if err := r.updateRunnerDeployment(ctx, dep); err != nil {
+	// UNIT_BOUNDARY_DESCRIPTION: the stall is written from a copy, so a refused write leaves the caller's copy still holding the hand-off, and the caller keeps asking the owner to look again rather than taking it for stalled.
+	stalled := dep.DeepCopy()
+	delete(stalled.Annotations, annRunnerHandoffAt)
+	delete(stalled.Annotations, annRunnerHandoffAwaiting)
+	stalled.Annotations[annRunnerHandoffStalled] = time.Now().UTC().Format(time.RFC3339)
+	if err := r.updateRunnerDeployment(ctx, stalled); err != nil {
 		slog.Warn("vm runner: marking a stalled hand-off", "runner", dep.Name, "error", err)
 		return
 	}
+	*dep = *stalled
 	r.forgetRunnerHandoffUnstaged(dep.Name)
 }
 

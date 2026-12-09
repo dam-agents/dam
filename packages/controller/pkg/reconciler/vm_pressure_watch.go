@@ -9,7 +9,7 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: how long a pressure watch on a runner that does not serve the pressure read waits before it ends, after which it puts one of the owner's running agents back on the queue so a reconcile starts the watch again: a runner handed off to a newer release serves it without a new pod.
+// UNIT_BOUNDARY_DESCRIPTION: how long a pressure watch on a runner that does not serve the pressure read waits before it asks again: a runner handed off to a newer release serves it without a new pod.
 const pressureUnservedBackoff = 10 * time.Minute
 
 // UNIT_BOUNDARY_DESCRIPTION: how long after a reclaim under pressure the owner's runner is not reclaimed for again on its signal. The machines it hibernated take seconds to stop, and until they have, the runner's working set still counts them, so a second signal would hibernate more agents for room already freed.
@@ -21,7 +21,7 @@ const (
 	pressureReconnectMax = 30 * time.Second
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: starts the one pressure watch on the owner's runner, unless it is already running. Only a runner in the cluster with a read pool and a memory limit reports pressure; the host runner admits against a share of the Mac's memory the controller never learns. The watch lives no longer than the reconciler's lifetime, retries a read that failed, and ends on a runner that does not serve the read, after putting one of the owner's running agents back on the queue itself, so the reconcile that follows starts the watch again: a runner handed off to a newer release serves it without a new pod. An owner whose pool cannot be read is left to its next reconcile.
+// UNIT_BOUNDARY_DESCRIPTION: starts the one pressure watch on the owner's runner, unless it is already running. Only a runner in the cluster with a read pool and a memory limit reports pressure; the host runner admits against a share of the Mac's memory the controller never learns. The watch lives no longer than the reconciler's lifetime or the runner, retries a read that failed, and asks a runner that does not serve the read again after pressureUnservedBackoff, rather than ending and waiting for a reconcile the drift pass no longer brings: a runner handed off to a newer release serves it without a new pod. An owner whose pool cannot be read is left to its next reconcile.
 func (r *AgentReconciler) watchRunnerPressure(runner *vmrunner.Client, owner string) {
 	if r.lifetime == nil || r.config.VM.Runner.HostAddress != "" {
 		return
@@ -71,10 +71,7 @@ func (r *AgentReconciler) awaitRunnerPressure(ctx context.Context, w *machineWat
 			case <-ctx.Done():
 			case <-time.After(pressureUnservedBackoff):
 			}
-			if ctx.Err() == nil {
-				r.recheckOwner(owner, pressureReconnect)
-			}
-			return
+			continue
 		}
 		if err != nil {
 			select {

@@ -509,6 +509,7 @@ func (r *AgentReconciler) growRunnerPVC(ctx context.Context, owner string, claim
 			r.claimNotices.Store(owner, size.String())
 			slog.Warn("vm runner: the claim was not grown, the runner keeps the size it has", "owner", owner, "from", current.String(), "to", size.String(), "error", err)
 		}
+		r.recheckOwner(owner, ownerSlowRecheck)
 		return
 	}
 	r.claimNotices.Delete(owner)

@@ -153,7 +153,7 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	if err != nil || !free {
 		if !free {
 			r.forgetRunnerCacheOutage(ctx, existing)
-			r.recheckOwner(owner, runnerPlaceRecheck)
+			r.recheckOwner(owner, ownerSlowRecheck)
 		}
 		return false, err
 	}
@@ -169,6 +169,9 @@ func (r *AgentReconciler) rollRunnerDeploymentFrom(ctx context.Context, owner st
 	defer r.runnerRollMu.Unlock()
 	rolling, free, err := r.runnerRollPlace(ctx, owner, dep.Name, waiting, true)
 	if err != nil || !free {
+		if err == nil {
+			r.recheckOwner(owner, ownerSlowRecheck)
+		}
 		return false, err
 	}
 	dep.Annotations = map[string]string{}

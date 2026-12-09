@@ -32,6 +32,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
@@ -336,8 +337,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	}
 	leafSecretFactory, runnerSecretFactory := secretWatch(reconciler.LeafSecretSelector), secretWatch(reconciler.RunnerSecretSelector)
 	leafSecrets, runnerSecrets := leafSecretFactory.Core().V1().Secrets().Informer(), runnerSecretFactory.Core().V1().Secrets().Informer()
-	ownedSecretFactory := secretWatch(reconciler.OwnedSecretSelector)
-	ownedSecrets := ownedSecretFactory.Core().V1().Secrets().Informer()
+	// UNIT_BOUNDARY_DESCRIPTION: this watch decides from labels alone, and the Secrets it selects are an operator's own, so it lists and watches their metadata only: no value of a Secret no Agent names ever reaches this process.
+	ownedSecretFactory := metadatainformer.NewFilteredSharedInformerFactory(metaClient, 30*time.Second, cfg.Namespace, func(opts *metav1.ListOptions) {
+		opts.LabelSelector = reconciler.OwnedSecretSelector
+	})
+	ownedSecrets := ownedSecretFactory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
 	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
 
 	idleChecker := reconciler.NewIdleChecker(client, dynClient, cfg).WithMachineHalt(agentReconciler.HaltMachine).WithOwnerLock(agentReconciler.OwnerLock)
@@ -700,7 +704,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			}
 		}
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: a Secret that loses its owner label leaves this watch's selector and arrives as a delete, so a revoked secretRef reaches the running agent that named it; one that gains it arrives as an add, and one moved to another owner reaches the agents of both. Its list is not waited for, and nothing reads from it: a reconcile reads these Secrets live, as it always did.
+	// UNIT_BOUNDARY_DESCRIPTION: a Secret that loses its owner label leaves this watch's selector and arrives as a delete, so a revoked secretRef reaches the running agent that named it; one that gains it arrives as an add, and one moved to another owner reaches the agents of both. Its first list is waited for with the other caches, so no reconcile runs before it has listed: every change after that arrives as an event, and an Add in the first list is no change.
 	if _, err := ownedSecrets.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 		AddFunc: func(obj interface{}, isInInitialList bool) {
 			if !isInInitialList {
@@ -738,7 +742,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	certificateFactory.Start(ctx.Done())
 	releasePolicyFactory.Start(ctx.Done())
 	go statefulSetInformer.RunWithContext(ctx)
-	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
+	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, ownedSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
 		configMaps.Informer().HasSynced, agentServices.Informer().HasSynced, agentAccounts.Informer().HasSynced, networkPolicies.Informer().HasSynced, runnerServices.Informer().HasSynced}
 	if postgres == nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
