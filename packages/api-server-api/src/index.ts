@@ -923,6 +923,7 @@ export type {
   SpendLimitPayload,
   McpToolCallPayload,
   SlackPostPayload,
+  WebSearchPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
   HeldPromptEnd,
@@ -932,6 +933,18 @@ export type {
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
 export { describeApprovalPayload } from "./modules/approvals/format.js";
+export {
+  SENSITIVE_DATA_KINDS,
+  flaggedQueryLine,
+  flaggedQueryNote,
+  sensitiveKindName,
+  sensitiveKindsPhrase,
+} from "./modules/approvals/sensitive-data.js";
+export type {
+  FlaggedQuery,
+  SensitiveDataKind,
+  SensitiveSpan,
+} from "./modules/approvals/sensitive-data.js";
 export type {
   SlackMessageCall,
   TemplateToolCall,

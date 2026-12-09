@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 A model provider can run a web search for the model inside a model call.
 That search leaves from the provider's network, so the agent's egress rules never see it or the query the model wrote.
@@ -48,6 +48,7 @@ On an install with no search key, a Codex agent then has no web search, and the 
 ### The hold
 
 For a search, the gate first reads the agent's **web search rule**: one per agent, allow or deny, never keyed on a query, because the agent writes the query.
+An allow rule does not answer a query that looks sensitive: the [query check](web-search-query-check.md) holds it for the owner.
 The rule is stored apart from the agent's egress rules, so no egress rule lets a search through.
 A sub-agent's search asks its driver, as its network requests do.
 
@@ -124,6 +125,7 @@ The spend ledger drops a refused call ([spend-limits](spend-limits.md)).
 
 ## Related
 
+- [web-search-query-check](web-search-query-check.md): the check of a query for personal data and secrets.
 - [credential-gateway](credential-gateway.md): the gateway's model-provider chains.
 - [security-and-credentials](security-and-credentials.md): the approval gate.
 - [slack-owner-requests](slack-owner-requests.md): when a request is held or refused.

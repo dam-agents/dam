@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,7 +38,6 @@ type fakeNode struct {
 	specs       map[string]vmrunner.MachineSpec
 	statuses    map[string]vmrunner.MachineStatus
 	deleted     []string
-	seedGone    []string
 	puts        []vmrunner.MachineSpec
 	version     uint64
 	waits       int
@@ -178,11 +176,6 @@ func newFakeNode(t *testing.T) (*fakeNode, *httptest.Server) {
 			return
 		}
 		id := r.URL.Path[len("/machines/"):]
-		if seeded, ok := strings.CutSuffix(id, "/seed"); ok && r.Method == http.MethodDelete {
-			n.seedGone = append(n.seedGone, seeded)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
 		switch r.Method {
 		case http.MethodPut:
 			if n.refusesEnsures {

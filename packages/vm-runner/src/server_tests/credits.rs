@@ -4,11 +4,8 @@ use super::*;
 // TEST_SCENARIO: a count whose victim this runner never saw, and then nothing: the count does not move and the ticks go on. The credit has to age out on those idle ticks and be written away, or a runner that idles for hours hands it to whoever replaces it as a kill it has just seen.
 #[tokio::test(flavor = "multi_thread")]
 async fn idle_ticks_give_up_on_a_credit_before_a_handoff() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-idle-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
-    let during = cgroup.clone();
+    let cgroup = cgroup("cgroup-idle", 0);
+    let during = cgroup.path().to_path_buf();
     let h = Harness::with("idle-expiry", move |config| {
         config.cgroup_dir = Some(during)
     });
@@ -29,7 +26,7 @@ async fn idle_ticks_give_up_on_a_credit_before_a_handoff() {
     );
 
     let next = h
-        .hand_off(|config| config.cgroup_dir = Some(cgroup.clone()))
+        .hand_off(|config| config.cgroup_dir = Some(cgroup.path().to_path_buf()))
         .await;
     next.server.match_oom_kills();
     assert_eq!(
@@ -94,12 +91,9 @@ async fn an_idle_tick_does_not_write_the_count_it_already_kept() {
 // TEST_SCENARIO: a count whose victim this runner never saw ages out while another machine boots, and an operator then kills a settled machine with the count unchanged. The old unmatched kill must not become spendable on that SIGKILL merely because some action is running.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_machines_boot_does_not_make_an_old_kill_spendable() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-unrelated-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-unrelated", 0);
     let h = Harness::with("unrelated-boot", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -117,10 +111,7 @@ async fn another_machines_boot_does_not_make_an_old_kill_spendable() {
     h.wait_for_call("start m2").await;
     held.recv_timeout(ACTION_DEADLINE)
         .expect("the boot holds until this test lets it go");
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     let status = h.server.status("m1");
     assert_ne!(
@@ -133,12 +124,9 @@ async fn another_machines_boot_does_not_make_an_old_kill_spendable() {
 // TEST_SCENARIO: eight unmatched kills age out while a machine boots, and the kernel then takes a ninth. Protecting a boot's own recovery must not let the old, expired entries hold the cap: the ninth kill is the fresh one, and its victim must still be namable.
 #[tokio::test(flavor = "multi_thread")]
 async fn expired_credits_do_not_hold_the_cap_against_a_fresh_kill() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-cap-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-cap", 0);
     let h = Harness::with("cap-with-a-boot", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -168,13 +156,9 @@ async fn expired_credits_do_not_hold_the_cap_against_a_fresh_kill() {
 // TEST_SCENARIO: a machine is killed by an operator while no count explains it, and the kernel then hands the same pid to the machine's replacement. The replacement's own death, counted by the kernel, has to be named: nothing may be left behind that silences a process merely because it holds the pid of one already reported.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_replacement_at_a_reported_pid_is_still_reported() {
-    let cgroup =
-        std::env::temp_dir().join(format!("vmr-cgroup-replacement-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-replacement", 0);
     let h = Harness::with("replacement-pid", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -243,10 +227,7 @@ async fn a_replacement_does_not_read_the_record_of_the_incarnation_before_it() {
         "",
         "a live machine was read as the death of the one before it"
     );
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     // UNIT_BOUNDARY_DESCRIPTION: this harness reads no cgroup, so a SIGKILL is the kernel's by definition here: what the reason tells apart is a death read from the stale record — a filter kill — from the replacement's own.
     assert_eq!(
@@ -259,13 +240,9 @@ async fn a_replacement_does_not_read_the_record_of_the_incarnation_before_it() {
 // TEST_SCENARIO: m1 is settled and m2 begins a slow boot; the kernel then counts one OOM kill that no machine of this runner died of, and more than the window passes while m2 is still in that same action. An operator `kill -9`s m1 with the count unchanged: the credit the window dropped must not be spendable on m1 merely because m2 is busy, or the machine an operator killed is told it ran out of memory and m2's own failure loses its kill.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_settled_machine_does_not_spend_a_credit_held_for_another_action() {
-    let cgroup =
-        std::env::temp_dir().join(format!("vmr-cgroup-held-credit-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-held-credit", 0);
     let h = Harness::with("held-credit", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -287,10 +264,7 @@ async fn a_settled_machine_does_not_spend_a_credit_held_for_another_action() {
     locked(&h.server.oom).credits = vec![aged];
     h.action_began_at("m2", aged - Duration::from_secs(1));
 
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     let status = h.server.status("m1");
     assert_ne!(
@@ -303,12 +277,9 @@ async fn a_settled_machine_does_not_spend_a_credit_held_for_another_action() {
 // TEST_SCENARIO: a boot is already held when the kernel counts eight unmatched kills, and the window passes with that same action still running. A ninth genuine kill then arrives, and the held eight must not have taken the room it needs: the ninth is a fresh count and its victim has to be namable after the boot ends.
 #[tokio::test(flavor = "multi_thread")]
 async fn eight_held_kills_do_not_drop_the_ninth() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-action-cap-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-action-cap", 0);
     let h = Harness::with("action-cap", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     let (held, release) = h.fake.hold_start();
     h.server.put("m2", spec(true)).unwrap();
@@ -433,12 +404,9 @@ async fn a_reaped_vmm_is_judged_against_the_identity_its_runtime_recorded() {
 // TEST_SCENARIO: an unrelated kill leaves a credit in the pool and it ages out before the next sample. A boot then dies of an operator's SIGKILL, and the credit must not be handed to it: an aged credit belongs to a death this runner never saw, and reviving it would report the operator's kill as memory.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claim_does_not_revive_an_expired_credit() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-claim-expiry-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("claim-expiry", 0);
     let h = Harness::with("claim-expiry", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     counted(&cgroup, 1);
     h.server.reap_killed();
@@ -467,12 +435,9 @@ async fn a_claim_does_not_revive_an_expired_credit() {
 // TEST_SCENARIO: a machine's held kill belongs to that machine. One count is sampled and claimed for m2 through the production claim, and m1's own SIGKILL must not spend it: the credit is m2's, and only m2 can take it.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_machines_held_credit_is_not_spent() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-held-owner-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("held-owner", 0);
     let h = Harness::with("held-owner", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     // TEST_SCENARIO: one count, claimed for m2 by the production claim path, which is what makes the credit m2's.
     counted(&cgroup, 1);
@@ -507,12 +472,9 @@ async fn another_machines_held_credit_is_not_spent() {
 // TEST_SCENARIO: two samples reach the runner while one machine's boot has already seen its VMM die, and both run at once: the count each brings is one victim, so exactly one hold may result and no count may be dropped. Made with the production sample path from both callers, gated inside the runtime so both are past every eligibility check before either takes a credit.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_samples_at_once_do_not_lose_a_counted_kill() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-two-scans-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-two-scans", 0);
     let h = Harness::with("two-scans", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     counted(&cgroup, 2);
     // UNIT_BOUNDARY_DESCRIPTION: two machines each waiting for the kill their own action saw, so both holds depend on assigning from the same count while both samples run: the count is turned into credits once, what a sample finds is only ever spent, and nothing is spent twice.
@@ -544,12 +506,9 @@ async fn two_samples_at_once_do_not_lose_a_counted_kill() {
 // TEST_SCENARIO: a machine is in an operator-requested stop, whose SIGKILL is nobody's memory death, and the kernel separately takes another machine. Only the machine whose own boot or grow saw its VMM die may hold a counted kill, so the stopped machine must not take the count, and the machine the kernel really took must name memory.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_holds_no_kill_belonging_to_another_machine() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-stop-hold-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-stop-hold", 0);
     let h = Harness::with("stop-hold", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     for id in ["m1", "m2"] {
         h.server.put(id, spec(true)).unwrap();
@@ -570,10 +529,7 @@ async fn a_stop_holds_no_kill_belonging_to_another_machine() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m2", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     assert_eq!(
         h.server.status("m2").reason,
@@ -585,12 +541,9 @@ async fn a_stop_holds_no_kill_belonging_to_another_machine() {
 // TEST_SCENARIO: a grow has already seen its machine's VMM die of a SIGKILL and starts the whole-size replacement, and the count that death belongs to is read while that replacement is alive. The hold is made from the death the grow captured, not from anything a scan can see about the pid the machine has now, so the kill is still namable after a recovery longer than a credit's window.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grows_own_kill_outlives_the_recovery_that_replaces_it() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-grow-hold-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-grow-hold", 0);
     let h = Harness::with("grow-hold", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -621,12 +574,9 @@ async fn a_grows_own_kill_outlives_the_recovery_that_replaces_it() {
 // TEST_SCENARIO: an operator `kill -9`s a machine while the cgroup count does not move, so the death is considered and explained on the console alone. The kernel then takes another VMM for memory and the count rises: the death already considered must not be read again and spend that count, or the machine the kernel did take keeps no reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_death_already_considered_does_not_spend_a_later_count() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-considered-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-considered", 0);
     let h = Harness::with("considered-once", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -634,10 +584,7 @@ async fn a_death_already_considered_does_not_spend_a_later_count() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     assert_ne!(
         h.server.status("m1").reason,
@@ -663,11 +610,8 @@ async fn a_death_already_considered_does_not_spend_a_later_count() {
 // TEST_SCENARIO: two kills in one burst, one named before the runner hands off. The other is still owed to a machine, so the runner that replaces this one has to credit it again: a baseline that moves past every sampled kill leaves the second victim unnamed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handoff_keeps_the_other_kill_of_a_burst() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-burst-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
-    let during = cgroup.clone();
+    let cgroup = cgroup("cgroup-burst", 0);
+    let during = cgroup.path().to_path_buf();
     let h = Harness::with("burst-handoff", move |config| {
         config.cgroup_dir = Some(during)
     });
@@ -685,16 +629,13 @@ async fn a_handoff_keeps_the_other_kill_of_a_burst() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     assert_eq!(h.server.status("m1").reason, REASON_OOM_KILLED);
     assert_eq!(locked(&h.server.oom).credits.len(), 1, "one victim left");
 
     let next = h
-        .hand_off(|config| config.cgroup_dir = Some(cgroup.clone()))
+        .hand_off(|config| config.cgroup_dir = Some(cgroup.path().to_path_buf()))
         .await;
     next.server.match_oom_kills();
     assert_eq!(
@@ -707,11 +648,8 @@ async fn a_handoff_keeps_the_other_kill_of_a_burst() {
 // TEST_SCENARIO: a credit for a kill no machine explained ages out, and the runner hands off afterwards. Expiry is this runner saying the victim died where it could not see it, so the runner that replaces it must not read the same count as a fresh kill and spend it on whichever machine an operator kills next.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handoff_does_not_revive_a_credit_that_aged_out() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-revive-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
-    let during = cgroup.clone();
+    let cgroup = cgroup("cgroup-revive", 0);
+    let during = cgroup.path().to_path_buf();
     let h = Harness::with("no-revival", move |config| config.cgroup_dir = Some(during));
     counted(&cgroup, 1);
     h.server.match_oom_kills();
@@ -723,7 +661,7 @@ async fn a_handoff_does_not_revive_a_credit_that_aged_out() {
     );
 
     let next = h
-        .hand_off(|config| config.cgroup_dir = Some(cgroup.clone()))
+        .hand_off(|config| config.cgroup_dir = Some(cgroup.path().to_path_buf()))
         .await;
     next.server.match_oom_kills();
     assert_eq!(
@@ -736,12 +674,9 @@ async fn a_handoff_does_not_revive_a_credit_that_aged_out() {
 // TEST_SCENARIO: an OOM kill is counted at the moment the kernel makes it, which can be before the runner reads its first count — a machine handed over from a runner that ran out of memory itself dies in that window. The count is read when the runner is built, so that kill is still matched to its victim instead of being taken for the starting point.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kill_counted_before_the_runner_began_still_names_its_victim() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-baseline-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-baseline", 0);
     let h = Harness::with("cgroup-baseline", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -752,10 +687,7 @@ async fn a_kill_counted_before_the_runner_began_still_names_its_victim() {
     h.fake.set_vmm("m1", pid);
     // TEST_SCENARIO: the kill lands after the runner read the count it started from and before its first tick, which is the window a machine handed over from a runner that ran out of memory dies in.
     counted(&cgroup, 1);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
 
     h.server.reap_killed();
     let status = h.server.status("m1");
@@ -765,12 +697,9 @@ async fn a_kill_counted_before_the_runner_began_still_names_its_victim() {
 // TEST_SCENARIO: a count the runner never matched to a victim is dropped once it is old: the victim died where no runner saw it, and spending that count on the next SIGKILL it does see would name memory for a machine an operator killed hours later.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_credit_past_its_window_is_dropped_rather_than_spent() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-stale-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-stale", 0);
     let h = Harness::with("cgroup-stale", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -820,12 +749,9 @@ async fn a_tick_that_ran_first_leaves_the_death_to_the_grow_in_flight() {
 // TEST_SCENARIO: a set of credits whose victims this runner never saw has aged out, and the kernel has counted one more kill since. The cap must count the credits that are still live, not the dead ones still in the vector: a full set of expired credits that refuses the kill just counted leaves a machine killed for memory restarting with no reason at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_set_of_aged_credits_does_not_refuse_a_kill_just_counted() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-expired-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-expired", 0);
     let h = Harness::with("cgroup-expired", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -837,10 +763,7 @@ async fn a_full_set_of_aged_credits_does_not_refuse_a_kill_just_counted() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     counted(&cgroup, 1);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    let ended = vmm.wait().expect("the VMM is waited on");
-    h.fake.keep_signal(pid, ended.signal().unwrap());
+    killed_by_the_kernel(&h, &mut vmm);
     h.server.reap_killed();
     let status = h.server.status("m1");
     assert_eq!(status.reason, REASON_OOM_KILLED, "{status:?}");
@@ -849,12 +772,9 @@ async fn a_full_set_of_aged_credits_does_not_refuse_a_kill_just_counted() {
 // TEST_SCENARIO: a boot, a grow and the tick all sample the cgroup's count, and the kernel may answer them in the other order: a sample of one kill that arrives after another worker has already read two must not move the count back, or the next sample counts one of those kills a second time and a machine an operator kills is named as memory.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sample_another_worker_already_passed_credits_nothing() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-race-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-race", 0);
     let h = Harness::with("cgroup-race", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.credit_oom(2);
     h.server.credit_oom(1);
@@ -874,11 +794,8 @@ async fn a_sample_another_worker_already_passed_credits_nothing() {
 // TEST_SCENARIO: the kernel counts an OOM kill between the runner that was reading the count exiting and the next one starting, which is the window a hand-off opens. The count the old runner last read is kept, so the kill is credited to the runner that follows and can be spent on the machine its loader record names — taken as the new runner's starting point, it is spent on nobody.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kill_counted_while_no_runner_was_running_is_credited_to_the_next_one() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-handoff-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
-    let dir = cgroup.clone();
+    let cgroup = cgroup("cgroup-handoff", 0);
+    let dir = cgroup.path().to_path_buf();
     let h = Harness::with("cgroup-handoff", move |config| {
         config.cgroup_dir = Some(dir)
     });
@@ -888,8 +805,8 @@ async fn a_kill_counted_while_no_runner_was_running_is_credited_to_the_next_one(
         "the first runner reads the count"
     );
     // TEST_SCENARIO: the kill lands while no runner is reading the count at all.
-    let during = cgroup.clone();
-    let later = cgroup.clone();
+    let during = cgroup.path().to_path_buf();
+    let later = cgroup.path().to_path_buf();
     let next = h
         .hand_off(move |config| {
             config.cgroup_dir = Some(during);
@@ -912,14 +829,11 @@ async fn a_kill_counted_while_no_runner_was_running_is_credited_to_the_next_one(
 // TEST_SCENARIO: two deaths and one count: nothing on the host says which process the kernel's count was for, so the same two deaths must be blamed the same way on every runner, and a machine's name is the one part of that a hash map's order cannot change. The count goes to the first name, on a fresh map each time.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_count_goes_to_the_first_name_not_to_a_map_order() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-order-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
-    counted(&cgroup, 0);
+    let cgroup = cgroup("cgroup-order", 0);
     let mut named = Vec::new();
     for (round, kills) in [(0, 1), (1, 2), (2, 3)] {
         let h = Harness::with(&format!("cgroup-order-{round}"), |config| {
-            config.cgroup_dir = Some(cgroup.clone())
+            config.cgroup_dir = Some(cgroup.path().to_path_buf())
         });
         for id in ["m1", "m2"] {
             h.server.put(id, spec(true)).unwrap();
@@ -928,10 +842,7 @@ async fn one_count_goes_to_the_first_name_not_to_a_map_order() {
             let mut vmm = stand_in_vmm();
             let pid = i32::try_from(vmm.id()).unwrap();
             h.fake.set_vmm(id, pid);
-            // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-            let ended = vmm.wait().expect("the VMM is waited on");
-            h.fake.keep_signal(pid, ended.signal().unwrap());
+            killed_by_the_kernel(&h, &mut vmm);
         }
         counted(&cgroup, kills);
         h.server.reap_killed();

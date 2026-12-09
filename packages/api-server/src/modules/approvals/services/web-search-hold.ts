@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import type {
+  FlaggedQuery,
+  SensitiveDataKind,
+  SensitiveSpan,
+} from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { RedisBus } from "../../../core/redis-bus.js";
 import {
@@ -6,6 +11,10 @@ import {
   injectChannelOf,
 } from "../infrastructure/acp-frames.js";
 import { emit, EventType } from "../../../events.js";
+import {
+  flaggedQueryOf,
+  MAX_CHECKED_QUERY_LENGTH,
+} from "../domain/sensitive-query.js";
 import type { WebSearchRefusalReason } from "../domain/web-search-refusal.js";
 import {
   type HoldWaiters,
@@ -29,6 +38,11 @@ export interface ScheduledSessions {
   isScheduled(agentId: string, sessionId: string): Promise<boolean>;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: what looks at the query of a web search for personal data and secrets before the search may leave. It gets the whole query and answers with the places it found, as offsets in that query. The platform's own patterns are one inspector; a classifier can be another. An inspector that fails rejects, and the search is then refused, never run unchecked.
+export interface QueryInspector {
+  inspect(query: string): Promise<readonly SensitiveSpan[]>;
+}
+
 export type EgressIdentity = NonNullable<
   Awaited<ReturnType<AgentIdentityResolver["resolve"]>>
 >;
@@ -42,6 +56,7 @@ export interface WebSearchHoldDeps {
   releases?: TurnReleases;
   rules: WebSearchRules;
   sessions: ScheduledSessions;
+  inspector: QueryInspector;
   holdSeconds: number;
   allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
 }
@@ -62,6 +77,7 @@ export interface WebSearchHoldInput {
   agentId: string;
   identity: EgressIdentity;
   query: string | null;
+  wholeQuery: string | null;
   key: string;
   via: string | undefined;
   sessionId: string | null | undefined;
@@ -73,7 +89,11 @@ export interface WebSearchHoldInput {
 
 export type WebSearchHoldOutcome =
   | { readonly kind: "allow"; readonly released: boolean }
-  | { readonly kind: "refuse"; readonly reason: WebSearchRefusalReason }
+  | {
+      readonly kind: "refuse";
+      readonly reason: WebSearchRefusalReason;
+      readonly flagged?: readonly SensitiveDataKind[];
+    }
   | { readonly kind: "waiting" };
 
 const ALLOW: WebSearchHoldOutcome = { kind: "allow", released: false };
@@ -83,29 +103,66 @@ function refuse(reason: WebSearchRefusalReason): WebSearchHoldOutcome {
   return { kind: "refuse", reason };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first; a child in open mode with no rule is refused; a search that names a Connection the Agent holds no grant of is refused, before it uses up an approve once and again before it spends one, since an approve once sends only a request that still holds the Connection; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. A deny once given in that time is read by the next call in the same way, so the owner is not asked again for a search they just denied. One approve once lets one search run: of two calls that waited on the same approval, only the one that spends the answer runs, and the other is answered "waiting" when it is a platform search and its next call asks again, or refused as a failed search that says it did not get the answer when it is a Messages search. A platform search that joins an approval sends no second in-session prompt, while a Messages search does send its prompt again. "waiting" is also the answer when the client that sent the search went away.
+function refuseFlagged(flagged: FlaggedQuery): WebSearchHoldOutcome {
+  return { kind: "refuse", reason: "sensitive", flagged: flagged.kinds };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first, with one exception: a query that the inspector flags as holding personal data or a secret is never allowed by the rule, and goes on to the approve once and the hold below, whose approval records what was found; a deny rule still refuses it, and a query the inspector could not check, or one too long to check, is refused. A child in open mode is refused when it has no rule or its query is flagged; a search that names a Connection the Agent holds no grant of is refused, before it uses up an approve once and again before it spends one, since an approve once sends only a request that still holds the Connection; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. A deny once given in that time is read by the next call in the same way, so the owner is not asked again for a search they just denied. One approve once lets one search run: of two calls that waited on the same approval, only the one that spends the answer runs, and the other is answered "waiting" when it is a platform search and its next call asks again, or refused as a failed search that says it did not get the answer when it is a Messages search. A platform search that joins an approval sends no second in-session prompt, while a Messages search does send its prompt again. "waiting" is also the answer when the client that sent the search went away.
 export async function holdWebSearch(
   deps: WebSearchHoldDeps,
   input: WebSearchHoldInput,
 ): Promise<WebSearchHoldOutcome> {
-  const { identity, query, key, log } = input;
+  const { identity, query, key } = input;
   const queryKnown = query !== null;
 
   const rule = await deps.rules.verdictOf(identity.agentId);
-  if (rule !== null) {
-    log(rule === "allow" ? "info" : "warn", {
-      decision: rule,
+  if (rule === "deny") {
+    input.log("warn", {
+      decision: "deny",
       detail: { basis: "rule", queryKnown },
     });
-    return rule === "allow" ? ALLOW : refuse("rule");
+    return refuse("rule");
+  }
+  if ((input.wholeQuery?.length ?? 0) > MAX_CHECKED_QUERY_LENGTH) {
+    input.log("warn", {
+      decision: "deny",
+      reason: "query-too-long",
+      detail: { queryKnown },
+    });
+    return refuse("too-long");
+  }
+  const spans =
+    input.wholeQuery === null
+      ? []
+      : await deps.inspector.inspect(input.wholeQuery).catch(() => null);
+  if (spans === null) {
+    input.log("warn", {
+      decision: "deny",
+      reason: "query-unchecked",
+      detail: { queryKnown },
+    });
+    return refuse("unchecked");
+  }
+  const flagged = flaggedQueryOf(spans, query?.length ?? 0);
+  const log: WebSearchHoldLog = flagged
+    ? (level, fields) => {
+        input.log(level, {
+          ...fields,
+          detail: { ...fields.detail, flagged: flagged.kinds },
+        });
+      }
+    : input.log;
+  if (rule === "allow" && !flagged) {
+    log("info", { decision: "allow", detail: { basis: "rule", queryKnown } });
+    return ALLOW;
   }
   if (identity.own?.mode === "open") {
     log("warn", {
       decision: "deny",
-      reason: "open-child-unlisted",
+      reason: flagged ? "flagged-open-child" : "open-child-unlisted",
       detail: { queryKnown },
     });
-    return refuse("child");
+    return flagged ? refuseFlagged(flagged) : refuse("child");
   }
 
   const attendee = identity.own?.parentAgentId ?? identity.agentId;
@@ -186,6 +243,7 @@ export async function holdWebSearch(
         query,
         key,
         ...(input.platform ? { platform: true as const } : {}),
+        ...(flagged ? { flagged } : {}),
         ...(input.via ? { viaAgentId: input.via } : {}),
         ...(identity.environment
           ? { viaEnvironment: identity.environment }
@@ -237,7 +295,8 @@ export async function holdWebSearch(
       correlationId: pendingId,
       detail: { basis: "unattended", queryKnown, ...routeDetail },
     });
-    return refuse(routed.basis === "released-turn" ? "released" : "unattended");
+    if (routed.basis === "released-turn") return refuse("released");
+    return flagged ? refuseFlagged(flagged) : refuse("unattended");
   }
 
   if (!input.platform || !existing)
@@ -246,6 +305,7 @@ export async function holdWebSearch(
       buildWebSearchSynthFrame({
         approvalId: pendingId,
         query,
+        flagged: flagged?.kinds ?? null,
       }),
     );
   log("warn", {

@@ -6,6 +6,7 @@ import type {
   approvalStatusSchema,
   approvalTypeSchema,
 } from "./schemas.js";
+import type { FlaggedQuery } from "./sensitive-data.js";
 
 export type ApprovalType = z.infer<typeof approvalTypeSchema>;
 
@@ -91,12 +92,13 @@ export interface EgressProposalPayload {
   widerThanDriver?: true;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a web search that waits for an answer. Without `platform` it is a model call the gateway holds because it declares a native web search tool: `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself, and an allowed call may run more queries that the model writes. With `platform` it is a call of the platform's own search tool: `query` is always known, and an allowed search runs that one query and no other. `key` tells a retry of the same search, which joins this approval, from a different one.
+// UNIT_BOUNDARY_DESCRIPTION: a web search that waits for an answer. Without `platform` it is a model call the gateway holds because it declares a native web search tool: `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself, and an allowed call may run more queries that the model writes. With `platform` it is a call of the platform's own search tool: `query` is always known, and an allowed search runs that one query and no other. `key` tells a retry of the same search, which joins this approval, from a different one. `flagged` is set when the query looks like it holds personal data or a secret: such a search waits for the owner whatever the agent's web search rule says, and it takes only the answers approve once and deny once.
 export interface WebSearchPayload {
   kind: "web_search";
   query: string | null;
   key: string;
   platform?: true;
+  flagged?: FlaggedQuery;
   viaAgentId?: string;
   viaEnvironment?: string;
   forAgentId?: string;

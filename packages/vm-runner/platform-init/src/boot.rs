@@ -6,7 +6,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use nix::fcntl::{fallocate, openat, FallocateFlags, OFlag};
 use nix::mount::{mount as nix_mount, umount2, MntFlags, MsFlags};
@@ -22,9 +22,8 @@ use nix::unistd::{
 use rustix::fs::{AtFlags, Statx, StatxFlags, XattrFlags, CWD};
 use rustix::mount::{MoveMountFlags, OpenTreeFlags};
 use rustix::process::{wait, WaitOptions};
-use sha2::{Digest, Sha256};
 
-use crate::guest::{self, SeedDigest};
+use crate::guest;
 use crate::pool_guard::{
     disk_short, disk_size, eviction_pass, guard_look, guard_note, guest_room, read_grant, room_of,
     ClaimRequest, EvictionKind, EvictionPass, PoolGuard, Room, EVICT_AGES, EVICT_BELOW_PERCENT,
@@ -145,15 +144,11 @@ pub fn run() -> ! {
     vm::serve(machine.launch.env.clone());
     let root = PathBuf::from(guest::DISK_PATH);
     bind_ca();
-    let expected = match expected_seed(Path::new(guest::SEED_EXPECTED_PATH)) {
-        Ok(expected) => expected,
-        Err(e) => fatal!("reading the seed the runner expects: {e}"),
+    let seeded_before = match disk_held_a_home(Path::new(guest::SEEDED_PATH)) {
+        Ok(seeded) => seeded,
+        Err(e) => fatal!("reading the seeded record: {e}"),
     };
-    persist_home(
-        &root,
-        fs::metadata(guest::SEEDED_PATH).is_ok(),
-        expected.as_ref(),
-    );
+    persist_home(&root, seeded_before);
     let mut since = std::time::Instant::now();
     show_boot_log(&root);
     step(&mut since, "the boot log's view");
@@ -2450,17 +2445,11 @@ fn share_mounts() {
     }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the first boot seeds the home from whatever the image ships there, so a home an image baked is the home the agent starts from — or, for an agent moved here from the container backend, from the seed of its old volume the runner put in the share. Every later boot finds the store and mounts it as it is. `seeded_before` is the runner's record that this machine's disk has held a home; a disk that has lost it is refused rather than seeded again.
-fn persist_home(root: &Path, seeded_before: bool, expected: Option<&SeedDigest>) {
+// UNIT_BOUNDARY_DESCRIPTION: the first boot seeds the home from whatever the image ships there, so a home an image baked is the home the agent starts from. Every later boot finds the store and mounts it as it is. `seeded_before` is the runner's record that this machine's disk has held a home; a disk that has lost it is refused rather than seeded again.
+fn persist_home(root: &Path, seeded_before: bool) {
     let path = Path::new(guest::AGENT_HOME);
     let store = guest::agent_store(root);
-    if let Err(e) = prepare_home(
-        path,
-        Path::new(guest::SHARE_SEED_FILE),
-        &store,
-        seeded_before,
-        expected,
-    ) {
+    if let Err(e) = prepare_home(path, &store, seeded_before) {
         fatal!("seeding {} onto the disk: {e}", path.display());
     }
     if let Err(e) = mountpoint(path) {
@@ -2484,89 +2473,22 @@ fn mountpoint(path: &Path) -> io::Result<()> {
     mkdir_all(path)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: seeds the store once, on the boot that finds none. A seed in the share wins over the image's home, because it is the agent's own home from before the move; a store that exists is never touched, even with a seed still in the share, since it already holds everything the agent did since. When the runner expects a seed, the image's home is never the fallback: a store is restored from exactly that seed or the boot fails, and a store that exists boots only if it was restored from that seed. A migration whose seed went missing then fails where it is seen, instead of booting the image's home and being taken for done.
-fn prepare_home(
-    home: &Path,
-    archive: &Path,
-    store: &Path,
-    seeded_before: bool,
-    expected: Option<&SeedDigest>,
-) -> io::Result<()> {
-    let record = seeded_from_path(store);
+// UNIT_BOUNDARY_DESCRIPTION: seeds the store once, on the boot that finds none, from the image's home. A store that exists is never touched, since it already holds everything the agent did since.
+fn prepare_home(home: &Path, store: &Path, seeded_before: bool) -> io::Result<()> {
     if !must_seed(store, seeded_before)? {
-        return match expected {
-            Some(expected) => restored_from(&record, expected),
-            None => Ok(()),
-        };
-    }
-    match fs::metadata(archive) {
-        Ok(info) => {
-            if let Some(expected) = expected.filter(|e| e.bytes != info.len()) {
-                return Err(io::Error::other(format!(
-                    "the seed in the share is {} bytes, but the runner expects seed {} of {} bytes. Refusing to restore the home from it",
-                    info.len(),
-                    expected.sha256,
-                    expected.bytes
-                )));
-            }
-            logf!("seeding {} from {}", home.display(), archive.display());
-            let used = seed_from_archive(archive, home, store, expected, &record)?;
-            logf!("seeded {} from seed {used}", home.display());
-            Ok(())
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => match expected {
-            Some(expected) => Err(io::Error::other(format!(
-                "the runner expects this home to be restored from seed {}, and the share holds no seed. Refusing to seed it from the image instead",
-                expected.sha256
-            ))),
-            None => seed(home, store),
-        },
-        Err(e) => Err(e),
-    }
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the seed the runner put in the share as the one the home must come from, or none when the share names none. A record that is there but cannot be read is an error, because guessing would either boot the image's home or refuse a good one.
-fn expected_seed(path: &Path) -> io::Result<Option<SeedDigest>> {
-    match fs::read_to_string(path) {
-        Ok(text) => SeedDigest::parse(&text).map(Some).ok_or_else(|| {
-            io::Error::other(format!(
-                "{} holds {:?}, which is not a SHA-256 and a byte count",
-                path.display(),
-                text.trim()
-            ))
-        }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: where the disk records the seed its store was restored from: the system store beside the agent store, so the agent's own home cannot hold a file of that name.
-fn seeded_from_path(store: &Path) -> PathBuf {
-    guest::system_store(
-        store.parent().unwrap_or_else(|| Path::new("/")),
-        guest::SEEDED_FROM_FILE,
-    )
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a store that exists while a seed is expected is a boot after the one that restored it — the controller keeps expecting the seed until it has seen the guest answer. It boots only if the disk records that very seed; any other home, the image's included, is not the one the migration brought.
-fn restored_from(record: &Path, expected: &SeedDigest) -> io::Result<()> {
-    let recorded = match fs::read_to_string(record) {
-        Ok(text) => text.trim().to_string(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e),
-    };
-    if recorded == expected.sha256 {
         return Ok(());
     }
-    let from = if recorded.is_empty() {
-        "no seed".to_string()
-    } else {
-        format!("seed {recorded}")
-    };
-    Err(io::Error::other(format!(
-        "the home on the disk was restored from {from}, but the runner expects seed {}. Refusing to boot a home the migration did not bring",
-        expected.sha256
-    )))
+    logf!("seeding {} from the image's home", home.display());
+    seed(home, store)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the runner's record says this machine's disk has held a home. Only its presence is read: an older runner wrote a digest into it. A share the record cannot be read from is not a first boot, so it stops the boot rather than seed a fresh home over one that may still be there.
+fn disk_held_a_home(marker: &Path) -> io::Result<bool> {
+    match fs::metadata(marker) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: smolvm formats a storage disk it cannot mount, and a disk it formatted has no store, exactly like a disk that was never seeded. Seeding that disk would boot the agent on an empty home and report it healthy. When the runner says this disk has held a home before, a missing store is therefore the loss of that home, and the boot stops so the loss is seen.
@@ -2602,30 +2524,6 @@ fn seed(from: &Path, store: &Path) -> io::Result<()> {
     })
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: restores the store from the seed and answers with the seed's SHA-256, hashed as it was read, so the check costs no second pass over a home of many GiB. A seed that is not the one expected fails before its store is renamed into place. The disk's record of the seed is written before that rename too, so no store restored from a seed is ever without it.
-fn seed_from_archive(
-    archive: &Path,
-    home: &Path,
-    store: &Path,
-    expected: Option<&SeedDigest>,
-    record: &Path,
-) -> io::Result<String> {
-    let mut used = String::new();
-    stage(store, |staged| {
-        let read = extract(archive, home, staged)?;
-        if let Some(expected) = expected.filter(|e| **e != read) {
-            return Err(io::Error::other(format!(
-                "the seed in the share has SHA-256 {} and {} bytes, but the runner expects seed {} of {} bytes. Refusing to restore the home from it",
-                read.sha256, read.bytes, expected.sha256, expected.bytes
-            )));
-        }
-        write_record(record, read.sha256.as_bytes())?;
-        used = read.sha256;
-        Ok(())
-    })?;
-    Ok(used)
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: a small file replaced whole: written beside itself, flushed and renamed over, and the directory flushed after the rename, so a boot cut short leaves the old record or the new one, also on a disk with no journal.
 fn write_record(path: &Path, body: &[u8]) -> io::Result<()> {
     let parent = path
@@ -2645,22 +2543,6 @@ fn write_record(path: &Path, body: &[u8]) -> io::Result<()> {
     close(file)?;
     fs::rename(&staged, path)?;
     File::open(parent)?.sync_all()
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the seed's reader, counting and hashing every byte the tar reader takes from it.
-struct Hashing<R> {
-    inner: R,
-    hasher: Sha256,
-    bytes: u64,
-}
-
-impl<R: io::Read> io::Read for Hashing<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.hasher.update(&buf[..n]);
-        self.bytes += n as u64;
-        Ok(n)
-    }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the staged tree is flushed to the disk before the rename, and the directory that holds the store after it, so the store is whole on the disk once it has its name. A store that exists is never seeded again, so a stop before the data reached the disk — on a disk with no journal most of all — would otherwise leave the name over files that were lost, and the next boot would take it as the agent's home. A store an older boot made a link is swapped with the staged tree in one rename and removed after: a boot cut short before the swap finds the link and seeds again, where one that found no store would refuse the disk as a lost home.
@@ -2703,240 +2585,6 @@ fn flush_filesystem(path: &Path) -> io::Result<()> {
     let dir = File::open(path)?;
     // SAFETY: syncfs(2) reads no memory, and `dir` keeps its descriptor open for the call.
     succeeded(unsafe { libc::syncfs(dir.as_raw_fd()) } == 0)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: restores a seed into `to` as copy_tree reproduces an image's home: owner and mode from each entry, the mode set after the entry exists so the umask cannot drop a bit, and symlinks recreated as symlinks and never followed. Times are restored too, since they are part of what an agent's tools read, such as a build that compares them. Directories get their mode and time last, deepest first: a directory's time moves as entries are written into it, and a read-only one would refuse them. A sparse entry gets its holes back (see write_sparse). The seed comes from a volume the agent could write to, so every name is checked before it is used — an absolute name or a `..`, in an entry's name or in a hard link's target, or a path through a symlink the seed itself put there could each write outside the store, and any of them fails the whole seed. A symlink's own target is restored as it was, absolute or not: a home holds absolute links to places inside itself, and nothing here writes through a link, so a target cannot take a write outside the store. Devices and fifos are skipped, as copy_tree skips them. A seed with no entry for the home itself gives the store the owner and mode of the image's home, as seeding from the image would.
-fn extract(archive: &Path, home: &Path, to: &Path) -> io::Result<SeedDigest> {
-    mkdir_all(to)?;
-    let mut dirs: Vec<(PathBuf, u32, u64)> = Vec::new();
-    let mut rooted = false;
-    let mut reader = tar::Archive::new(Hashing {
-        inner: File::open(archive)?,
-        hasher: Sha256::new(),
-        bytes: 0,
-    });
-    for entry in reader.entries()? {
-        let mut entry = entry?;
-        let name = entry.path()?.into_owned();
-        let relative = inside(&name)?;
-        let target = to.join(&relative);
-        let kind = entry.header().entry_type();
-        let header = entry.header();
-        let mode = header.mode()? & 0o7777;
-        let uid = id_of(header.uid()?)?;
-        let gid = id_of(header.gid()?)?;
-        let mtime = header.mtime()?;
-        if relative.as_os_str().is_empty() && !kind.is_dir() {
-            return Err(refused(
-                &name,
-                "names the home itself as something other than a directory",
-            ));
-        }
-        no_symlink_between(to, &relative, &name)?;
-        if let Some(parent) = target.parent() {
-            mkdir_all(parent)?;
-        }
-        match kind {
-            tar::EntryType::Directory => {
-                if relative.as_os_str().is_empty() {
-                    rooted = true;
-                } else {
-                    make_dir(&target)?;
-                }
-                std::os::unix::fs::lchown(&target, Some(uid), Some(gid))?;
-                dirs.push((target, mode, mtime));
-                continue;
-            }
-            tar::EntryType::Regular | tar::EntryType::Continuous | tar::EntryType::GNUSparse => {
-                clear(&target)?;
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&target)?;
-                let written = if kind == tar::EntryType::GNUSparse {
-                    write_sparse(&mut entry, &mut file)
-                } else {
-                    io::copy(&mut entry, &mut file).map(drop)
-                };
-                if let Err(e) = written {
-                    let _ = close(file);
-                    return Err(e);
-                }
-                close(file)?;
-            }
-            tar::EntryType::Symlink => {
-                let link = entry
-                    .link_name()?
-                    .ok_or_else(|| refused(&name, "is a symlink with no target"))?;
-                clear(&target)?;
-                std::os::unix::fs::symlink(link, &target)?;
-            }
-            tar::EntryType::Link => {
-                let link = entry
-                    .link_name()?
-                    .ok_or_else(|| refused(&name, "is a hard link with no target"))?
-                    .into_owned();
-                let linked = inside(&link)?;
-                no_symlink_between(to, &linked, &link)?;
-                clear(&target)?;
-                fs::hard_link(to.join(linked), &target)?;
-                continue;
-            }
-            _ => {
-                logf!(
-                    "WARNING: not seeding {}, which is neither a file, a directory nor a symlink",
-                    name.display()
-                );
-                continue;
-            }
-        }
-        std::os::unix::fs::lchown(&target, Some(uid), Some(gid))?;
-        if kind != tar::EntryType::Symlink {
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
-        }
-        set_mtime(&target, mtime)?;
-    }
-    if !rooted {
-        if let Ok(info) = fs::metadata(home) {
-            std::os::unix::fs::lchown(to, Some(info.uid()), Some(info.gid()))?;
-            dirs.push((to.to_path_buf(), info.mode() & 0o7777, info.mtime() as u64));
-        }
-    }
-    for (dir, mode, mtime) in dirs.iter().rev() {
-        fs::set_permissions(dir, fs::Permissions::from_mode(*mode))?;
-        set_mtime(dir, *mtime)?;
-    }
-    let mut read = reader.into_inner();
-    io::copy(&mut read, &mut io::sink())?;
-    Ok(SeedDigest {
-        sha256: hex::encode(read.hasher.finalize()),
-        bytes: read.bytes,
-    })
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the block a sparse entry is restored in. The tar reader hands over a hole as the zeros it reads as, so each block of zeros is skipped by a seek instead of written, and the length is set at the end so a hole at the end of the file is kept too. A file of 64 MiB with a few bytes of data takes a few blocks of the disk, as it did on its old volume, instead of 64 MiB.
-const SPARSE_BLOCK: usize = 64 << 10;
-
-fn write_sparse(entry: &mut impl io::Read, file: &mut File) -> io::Result<()> {
-    let mut block = vec![0u8; SPARSE_BLOCK];
-    let mut at: u64 = 0;
-    loop {
-        let mut filled = 0;
-        while filled < block.len() {
-            match entry.read(&mut block[filled..]) {
-                Ok(0) => break,
-                Ok(n) => filled += n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
-        if filled == 0 {
-            break;
-        }
-        let chunk = &block[..filled];
-        if chunk.iter().any(|b| *b != 0) {
-            file.seek(SeekFrom::Start(at))?;
-            file.write_all(chunk)?;
-        }
-        at += filled as u64;
-    }
-    file.set_len(at)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a seed's name as a path below the store, or a refusal when it could leave it. `.` components are dropped, so `./.bashrc` and `.bashrc` are one name and `.` is the home itself.
-fn inside(name: &Path) -> io::Result<PathBuf> {
-    let mut relative = PathBuf::new();
-    for part in name.components() {
-        match part {
-            Component::Normal(part) => relative.push(part),
-            Component::CurDir => {}
-            Component::RootDir | Component::ParentDir | Component::Prefix(_) => {
-                return Err(refused(name, "leaves the home"));
-            }
-        }
-    }
-    Ok(relative)
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a symlink the seed itself created is a way out of the store for every later entry named through it, so no directory an entry is written through may be one. Components that do not exist yet are created as directories.
-fn no_symlink_between(to: &Path, relative: &Path, name: &Path) -> io::Result<()> {
-    let mut at = to.to_path_buf();
-    for part in relative.parent().into_iter().flat_map(Path::components) {
-        at.push(part);
-        match fs::symlink_metadata(&at) {
-            Ok(info) if info.file_type().is_symlink() => {
-                return Err(refused(name, "is written through a symlink"));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a later entry of one name replaces an earlier one, as tar itself unpacks, but never a directory: replacing one would drop everything the seed already put in it.
-fn clear(target: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(target) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-        Ok(info) if info.is_dir() => Err(refused(target, "is already a directory")),
-        Ok(_) => fs::remove_file(target),
-    }
-}
-
-fn make_dir(target: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(target) {
-        Ok(info) if info.is_dir() => Ok(()),
-        Ok(_) => {
-            fs::remove_file(target)?;
-            mkdir_all(target)
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => mkdir_all(target),
-        Err(e) => Err(e),
-    }
-}
-
-fn id_of(id: u64) -> io::Result<u32> {
-    u32::try_from(id).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("owner {id} does not fit a uid"),
-        )
-    })
-}
-
-fn refused(name: &Path, why: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("the seed's entry {} {why}", name.display()),
-    )
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: sets an entry's modification time without following it, so a symlink gets its own time and its target keeps its own. The access time is left as it is.
-fn set_mtime(path: &Path, mtime: u64) -> io::Result<()> {
-    let path = cstring(path.as_os_str())?;
-    let times = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
-        libc::timespec {
-            tv_sec: libc::time_t::try_from(mtime).unwrap_or(libc::time_t::MAX),
-            tv_nsec: 0,
-        },
-    ];
-    // SAFETY: the path is a NUL-terminated string that outlives the call, and `times` is the two-element array utimensat(2) reads.
-    let rc = unsafe {
-        libc::utimensat(
-            libc::AT_FDCWD,
-            path.as_ptr(),
-            times.as_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    succeeded(rc == 0)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: ownership and mode are copied, not just content. An image's home belongs to the user its harness runs as, and a tree reproduced as root's would leave that user unable to write its own home. Mode is set after the entry exists rather than at creation, because creation masks it through the umask this process inherited — which would quietly drop the group-write, setgid and sticky bits an image relies on, once, on the only boot that seeds. Sockets, devices and fifos are skipped: they are not state an agent carries across a boot, and reproducing them needs privileges this copy should not assume.
@@ -3514,7 +3162,7 @@ mod tests {
         // TEST_SCENARIO: the stop publishes an empty state, so this test keeps out of the way of the ones that read the published state.
         let _state = crate::locked(&PUBLISHED);
         holds_publication_lock();
-        let disk = TempDir::new("guard-stop");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         let file = pool_guard(&dir).expect("an unnamed file on the disk");
@@ -3540,7 +3188,7 @@ mod tests {
     fn a_look_a_clean_stop_overtook_publishes_nothing() {
         let _serial = crate::locked(&GUARD_TESTS);
         let _state = crate::locked(&PUBLISHED);
-        let disk = TempDir::new("guard-stopped");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         *crate::locked(&POOL_GUARD) =
@@ -3587,7 +3235,7 @@ mod tests {
     fn a_stop_that_recovers_a_poisoned_slot_clears_the_state() {
         let _serial = crate::locked(&GUARD_TESTS);
         let _state = crate::locked(&PUBLISHED);
-        let disk = TempDir::new("guard-poisoned");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         *crate::locked(&POOL_GUARD) =
@@ -3620,7 +3268,7 @@ mod tests {
     // TEST_SCENARIO: the guard's files have no names, so no older platform-init, image or agent can find them, and the filesystem frees them once the guest stops; a disk where they cannot be made boots without a guard.
     #[test]
     fn the_storage_guard_is_unnamed_files_on_the_disk() {
-        let disk = TempDir::new("guard");
+        let disk = tempfile::tempdir().unwrap();
         assert!(guard_dir(disk.path()).is_none());
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
@@ -3642,7 +3290,7 @@ mod tests {
     #[test]
     fn a_smaller_guard_gives_up_its_files() {
         let _serial = crate::locked(&GUARD_TESTS);
-        let disk = TempDir::new("guard-resize");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         let mut guard = Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap();
@@ -3675,7 +3323,7 @@ mod tests {
     #[test]
     fn a_guard_moves_in_whole_files() {
         let _serial = crate::locked(&GUARD_TESTS);
-        let disk = TempDir::new("guard-whole");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         let mut guard = Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap();
@@ -3733,7 +3381,7 @@ mod tests {
         // TEST_SCENARIO: the stop publishes the stopped state, so this test keeps out of the way of the ones that read it.
         let _state = crate::locked(&PUBLISHED);
         holds_publication_lock();
-        let disk = TempDir::new("guard-progress");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         *crate::locked(&POOL_GUARD) =
@@ -3770,7 +3418,7 @@ mod tests {
     #[test]
     fn a_guard_move_reads_each_file_once() {
         let _serial = crate::locked(&GUARD_TESTS);
-        let disk = TempDir::new("guard-reads");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         let mut guard = Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap();
@@ -3807,7 +3455,7 @@ mod tests {
     #[test]
     fn a_growing_guard_never_lifts_its_hold() {
         let _serial = crate::locked(&GUARD_TESTS);
-        let disk = TempDir::new("guard-hold");
+        let disk = tempfile::tempdir().unwrap();
         fs::create_dir_all(disk.path().join(guest::SYSTEM_DIR)).unwrap();
         let dir = guard_dir(disk.path()).expect("the disk's own directory");
         let mut guard = Guard::new(pool_guard(&dir).expect("an unnamed file on the disk")).unwrap();
@@ -4465,7 +4113,7 @@ mod tests {
     // TEST_SCENARIO: a full disk cannot create even the empty work layer a boot needs, so the boot first deletes what earlier boots set aside and the last boot's temporary folders, then tries again; the kept root and the home stay.
     #[test]
     fn a_full_disk_gives_back_only_what_a_boot_discards() {
-        let disk = TempDir::new("free-room");
+        let disk = tempfile::tempdir().unwrap();
         let layers = FreshRoot::on(disk.path());
         let home = disk.path().join("home");
         for dir in [
@@ -4495,7 +4143,7 @@ mod tests {
     // TEST_SCENARIO: the stager's record is the only thing that selects the mapping, so reading it must be exact. An absent file asks for no mapping, one line of two numbers names the owner to map, and anything else asks for nothing rather than a guess. This runs on the ordinary non-root lane, where the selector's behaviour would otherwise go unseen.
     #[test]
     fn only_an_unprivileged_unpack_is_recorded() {
-        let dir = TempDir::new("unpacked-as");
+        let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("unpacked-as");
         assert_eq!(
             unpacked_without_privilege(&marker).unwrap(),
@@ -4522,7 +4170,7 @@ mod tests {
     #[ignore]
     fn a_tree_is_mapped_only_where_the_stager_recorded_an_unprivileged_unpack() {
         use std::os::unix::fs::chown;
-        let dir = TempDir::new("image-owners");
+        let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("image");
         fs::create_dir_all(&image).unwrap();
         fs::write(image.join("f"), b"x").unwrap();
@@ -4602,39 +4250,13 @@ mod tests {
         }
     }
 
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "platform-init-{name}-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            TempDir(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode()
     }
 
     #[test]
     fn seeding_reproduces_the_image_tree() {
-        let image = TempDir::new("image");
+        let image = tempfile::tempdir().unwrap();
         let nested = image.path().join("work").join("nested");
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("file"), b"baked").unwrap();
@@ -4647,7 +4269,7 @@ mod tests {
         )
         .unwrap();
 
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let store = disk.path().join("agent").join("home").join("agent");
         seed(image.path(), &store).unwrap();
 
@@ -4673,7 +4295,7 @@ mod tests {
     // TEST_SCENARIO: an image may ship its home as a link, to the root user's home for example. The store must still be a directory on the disk holding what the link points at, because a store that is a link puts the agent's work on the root an image update discards. The mountpoint is then made a directory in place of the link, and what the link pointed at is left alone.
     #[test]
     fn a_home_the_image_links_elsewhere_is_seeded_and_mounted_as_a_directory() {
-        let image = TempDir::new("image");
+        let image = tempfile::tempdir().unwrap();
         let target = image.path().join("root");
         fs::create_dir(&target).unwrap();
         fs::write(target.join("file"), b"baked").unwrap();
@@ -4681,7 +4303,7 @@ mod tests {
         let home = image.path().join("home");
         std::os::unix::fs::symlink(&target, &home).unwrap();
 
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let store = disk.path().join("agent");
         seed(&home, &store).unwrap();
 
@@ -4701,8 +4323,8 @@ mod tests {
     // TEST_SCENARIO: an image may ship nothing at the agent's home. That is an empty directory on the disk, not a failed boot.
     #[test]
     fn seeding_a_path_the_image_does_not_ship_starts_empty() {
-        let image = TempDir::new("absent");
-        let disk = TempDir::new("disk");
+        let image = tempfile::tempdir().unwrap();
+        let disk = tempfile::tempdir().unwrap();
         let store = disk.path().join("agent").join("data");
         seed(&image.path().join("absent"), &store).unwrap();
 
@@ -4712,10 +4334,10 @@ mod tests {
     // TEST_SCENARIO: seeding happens once, on the boot that finds no store. A store that already holds the agent's work must never be overwritten by the image again — that would discard everything the agent has done since it was created.
     #[test]
     fn seeding_leaves_an_existing_store_alone() {
-        let image = TempDir::new("image");
+        let image = tempfile::tempdir().unwrap();
         fs::write(image.path().join("file"), b"from the image").unwrap();
 
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let store = disk.path().join("agent").join("home").join("agent");
         assert!(needs_seed(&store).unwrap(), "the first boot finds no store");
         seed(image.path(), &store).unwrap();
@@ -4731,13 +4353,13 @@ mod tests {
     // TEST_SCENARIO: a boot cut short halfway through the copy must leave nothing a later boot could mistake for a complete store. The copy is staged beside its destination and renamed into place, so an interrupted seed leaves only the staging directory and the next boot seeds again from the image.
     #[test]
     fn an_interrupted_seed_is_not_mistaken_for_a_store() {
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let store = disk.path().join("agent").join("home").join("agent");
         let staged = with_suffix(&store, ".seeding");
         fs::create_dir_all(&staged).unwrap();
         fs::write(staged.join("half"), b"partial").unwrap();
 
-        let image = TempDir::new("image");
+        let image = tempfile::tempdir().unwrap();
         fs::write(image.path().join("whole"), b"complete").unwrap();
         assert!(
             needs_seed(&store).unwrap(),
@@ -4752,456 +4374,10 @@ mod tests {
         );
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: one entry of a hand-built seed. The name is written into the header raw, as a hostile seed would write it, because the tar writer itself refuses the names these tests need.
-    struct Entry<'a> {
-        name: &'a str,
-        kind: tar::EntryType,
-        mode: u32,
-        link: Option<&'a str>,
-        body: &'a [u8],
-    }
-
-    fn entry<'a>(name: &'a str, kind: tar::EntryType, mode: u32) -> Entry<'a> {
-        Entry {
-            name,
-            kind,
-            mode,
-            link: None,
-            body: b"",
-        }
-    }
-
-    fn owner() -> (u32, u32) {
-        // SAFETY: geteuid(2) and getegid(2) read no memory of this process and cannot fail.
-        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-        if uid == 0 {
-            (1000, 1000)
-        } else {
-            (uid, gid)
-        }
-    }
-
-    fn seed_tar(dir: &Path, entries: &[Entry<'_>]) -> PathBuf {
-        let (uid, gid) = owner();
-        let path = dir.join("seed.tar");
-        let mut builder = tar::Builder::new(File::create(&path).unwrap());
-        for e in entries {
-            let mut header = tar::Header::new_gnu();
-            let name = &mut header.as_old_mut().name;
-            name[..e.name.len()].copy_from_slice(e.name.as_bytes());
-            header.set_entry_type(e.kind);
-            header.set_mode(e.mode);
-            header.set_uid(u64::from(uid));
-            header.set_gid(u64::from(gid));
-            header.set_mtime(1_000_000_000);
-            header.set_size(e.body.len() as u64);
-            if let Some(link) = e.link {
-                header.set_link_name(link).unwrap();
-            }
-            header.set_cksum();
-            builder.append(&header, e.body).unwrap();
-        }
-        builder.finish().unwrap();
-        path
-    }
-
-    // TEST_SCENARIO: an agent moved from the container backend brings its old home as a seed in the share. The first boot restores exactly that home and not the image's: the home's own mode, a private file with its mode, owner and time, an empty directory, a symlink out of the home as the link it is, and a file's second name as the same file. A fifo is not state an agent carries and is skipped, as seeding from the image skips it. Ownership other than this process's own is asserted only when the test runs as root, since only root may give a file away.
-    #[test]
-    fn a_seed_in_the_share_restores_the_old_home_instead_of_the_image() {
-        let share = TempDir::new("share");
-        let archive = seed_tar(
-            share.path(),
-            &[
-                entry("./", tar::EntryType::Directory, 0o750),
-                Entry {
-                    body: b"export A=1\n",
-                    ..entry("./.bashrc", tar::EntryType::Regular, 0o600)
-                },
-                entry("./empty/", tar::EntryType::Directory, 0o700),
-                Entry {
-                    link: Some("/etc/passwd"),
-                    ..entry("./out", tar::EntryType::Symlink, 0o777)
-                },
-                Entry {
-                    link: Some("./.bashrc"),
-                    ..entry("./again", tar::EntryType::Link, 0o600)
-                },
-                entry("./pipe", tar::EntryType::Fifo, 0o644),
-            ],
-        );
-        let image = TempDir::new("image");
-        fs::write(image.path().join("from-the-image"), b"baked").unwrap();
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-
-        prepare_home(image.path(), &archive, &store, false, None).unwrap();
-
-        let bashrc = store.join(".bashrc");
-        assert_eq!(fs::read(&bashrc).unwrap(), b"export A=1\n");
-        assert_eq!(mode(&bashrc) & 0o7777, 0o600);
-        assert_eq!(fs::metadata(&bashrc).unwrap().mtime(), 1_000_000_000);
-        assert_eq!(
-            mode(&store) & 0o7777,
-            0o750,
-            "the home's own mode was not restored"
-        );
-        assert_eq!(mode(&store.join("empty")) & 0o7777, 0o700);
-        assert_eq!(
-            fs::read_link(store.join("out")).unwrap(),
-            Path::new("/etc/passwd")
-        );
-        assert_eq!(
-            fs::metadata(store.join("again")).unwrap().ino(),
-            fs::metadata(&bashrc).unwrap().ino(),
-            "a hard link became a copy"
-        );
-        assert!(!store.join("pipe").exists());
-        assert!(
-            !store.join("from-the-image").exists(),
-            "the image's home was seeded too"
-        );
-        let (uid, gid) = owner();
-        let info = fs::metadata(&bashrc).unwrap();
-        assert_eq!((info.uid(), info.gid()), (uid, gid));
-    }
-
-    // TEST_SCENARIO: the seed is made from a volume the agent could write to, so it is not trusted to stay inside the home. A name that is absolute, one that climbs out with `..`, a hard link to a file outside, and a file written through a symlink the seed planted a moment earlier could each write anywhere in the guest's root. Each fails the whole seed: nothing lands outside, and no store is left for a later boot to mount as though it were complete.
-    #[test]
-    fn a_seed_that_would_write_outside_the_home_is_refused() {
-        let outside = TempDir::new("outside");
-        let escape = outside.path().to_string_lossy().into_owned();
-        let absolute = format!("{escape}/absolute");
-        let cases: Vec<Vec<Entry<'_>>> = vec![
-            vec![Entry {
-                body: b"x",
-                ..entry(&absolute, tar::EntryType::Regular, 0o644)
-            }],
-            vec![Entry {
-                body: b"x",
-                ..entry("./a/../../climbed", tar::EntryType::Regular, 0o644)
-            }],
-            vec![Entry {
-                link: Some("../../etc/passwd"),
-                ..entry("./linked", tar::EntryType::Link, 0o644)
-            }],
-            vec![
-                Entry {
-                    link: Some(&escape),
-                    ..entry("./planted", tar::EntryType::Symlink, 0o777)
-                },
-                Entry {
-                    body: b"x",
-                    ..entry("./planted/through", tar::EntryType::Regular, 0o644)
-                },
-            ],
-        ];
-        for (i, case) in cases.iter().enumerate() {
-            let share = TempDir::new("hostile");
-            let archive = seed_tar(share.path(), case);
-            let disk = TempDir::new("disk");
-            let store = disk.path().join("agent");
-
-            let refused = prepare_home(Path::new("/nonexistent"), &archive, &store, false, None);
-
-            assert!(refused.is_err(), "case {i} was seeded");
-            assert!(!store.exists(), "case {i} left a store behind");
-            assert!(
-                !with_suffix(&store, ".seeding").exists(),
-                "case {i} left its staging"
-            );
-        }
-        assert_eq!(
-            fs::read_dir(outside.path()).unwrap().count(),
-            0,
-            "a seed wrote outside the home"
-        );
-    }
-
-    // TEST_SCENARIO: a sparse file comes in the seed as its data and a map of its holes, and the tar reader hands the holes over as zeros. The restore seeks past them rather than writing them, so a 4 MiB file with one block of data is 4 MiB long, reads back exactly, and takes a few blocks of the disk rather than 4 MiB, and a hole at its end is kept by its length. The digest the runner expects is of the whole tar as uploaded, so it matches only if the unpack hashes the sparse entry's map and data as they are read.
-    #[test]
-    fn a_sparse_file_in_the_seed_is_restored_with_its_holes() {
-        let size: u64 = 4 << 20;
-        let at: u64 = 2 << 20;
-        let data = vec![7u8; 4096];
-        let share = TempDir::new("sparse-share");
-        let archive = share.path().join("seed.tar");
-        let mut builder = tar::Builder::new(File::create(&archive).unwrap());
-        let mut header = tar::Header::new_gnu();
-        header.set_path("sparse").unwrap();
-        header.set_entry_type(tar::EntryType::GNUSparse);
-        header.set_mode(0o644);
-        header.set_mtime(1_000_000_000);
-        let owner = fs::metadata(share.path()).unwrap();
-        header.set_uid(owner.uid().into());
-        header.set_gid(owner.gid().into());
-        header.set_size(data.len() as u64);
-        let gnu = header.as_gnu_mut().unwrap();
-        gnu.set_real_size(size);
-        gnu.sparse[0].set_offset(at);
-        gnu.sparse[0].set_length(data.len() as u64);
-        gnu.sparse[1].set_offset(size);
-        gnu.sparse[1].set_length(0);
-        header.set_cksum();
-        builder.append(&header, data.as_slice()).unwrap();
-        builder.finish().unwrap();
-        drop(builder);
-        let disk = TempDir::new("sparse-disk");
-        let store = disk.path().join("agent");
-
-        let expected = digest_of(&archive);
-        prepare_home(
-            Path::new("/nonexistent"),
-            &archive,
-            &store,
-            false,
-            Some(&expected),
-        )
-        .unwrap();
-
-        let restored = store.join("sparse");
-        let info = fs::metadata(&restored).unwrap();
-        assert_eq!(info.len(), size);
-        assert!(
-            info.blocks() * 512 < 1 << 20,
-            "the holes were written out: {} blocks",
-            info.blocks()
-        );
-        let body = fs::read(&restored).unwrap();
-        assert_eq!(
-            &body[at as usize..at as usize + data.len()],
-            data.as_slice()
-        );
-        assert_eq!(body.iter().filter(|b| **b != 0).count(), data.len());
-    }
-
-    // TEST_SCENARIO: a boot cut short while it restored a seed leaves only the staging directory. The next boot does not take it for a store, and restores the seed again from the start.
-    #[test]
-    fn an_interrupted_seed_from_the_share_is_restored_again() {
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-        let staged = with_suffix(&store, ".seeding");
-        fs::create_dir_all(&staged).unwrap();
-        fs::write(staged.join("half"), b"partial").unwrap();
-        let share = TempDir::new("share");
-        let archive = seed_tar(
-            share.path(),
-            &[Entry {
-                body: b"complete",
-                ..entry("whole", tar::EntryType::Regular, 0o644)
-            }],
-        );
-
-        prepare_home(Path::new("/nonexistent"), &archive, &store, false, None).unwrap();
-
-        assert_eq!(fs::read(store.join("whole")).unwrap(), b"complete");
-        assert!(!store.join("half").exists());
-    }
-
-    // TEST_SCENARIO: the seed is still in the share after the boot that restored it, until the controller removes it. A later boot must mount the store the agent has been writing to, not restore the old home over it.
-    #[test]
-    fn an_existing_store_is_left_alone_even_with_a_seed_in_the_share() {
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-        fs::create_dir_all(&store).unwrap();
-        fs::write(store.join("file"), b"the agent's work").unwrap();
-        let share = TempDir::new("share");
-        let archive = seed_tar(
-            share.path(),
-            &[Entry {
-                body: b"the old home",
-                ..entry("file", tar::EntryType::Regular, 0o644)
-            }],
-        );
-
-        prepare_home(Path::new("/nonexistent"), &archive, &store, false, None).unwrap();
-
-        assert_eq!(fs::read(store.join("file")).unwrap(), b"the agent's work");
-    }
-
-    // TEST_SCENARIO: with no seed in the share the first boot seeds from the image's home, as every machine not moved from a container does.
-    #[test]
-    fn without_a_seed_the_image_home_is_seeded() {
-        let image = TempDir::new("image");
-        fs::write(image.path().join("file"), b"baked").unwrap();
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-
-        prepare_home(
-            image.path(),
-            &disk.path().join("no-seed.tar"),
-            &store,
-            false,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(fs::read(store.join("file")).unwrap(), b"baked");
-    }
-
-    fn digest_of(path: &Path) -> SeedDigest {
-        let body = fs::read(path).unwrap();
-        SeedDigest {
-            sha256: hex::encode(Sha256::digest(&body)),
-            bytes: body.len() as u64,
-        }
-    }
-
-    fn one_file_seed(dir: &Path, body: &'static [u8]) -> PathBuf {
-        seed_tar(
-            dir,
-            &[Entry {
-                body,
-                ..entry("file", tar::EntryType::Regular, 0o644)
-            }],
-        )
-    }
-
-    // TEST_SCENARIO: a migration's seed can go missing before the first boot — a runner claim lost or recreated, a node that crashed before the upload was durable, an operator. When the runner says a seed is expected, a first boot that finds none must not seed the image's home instead: that boot would answer, and the migration would be taken for done with the agent's work left behind. It fails, and leaves no store for a later boot to mount.
-    #[test]
-    fn an_expected_seed_that_is_missing_fails_the_boot_instead_of_seeding_the_image() {
-        let image = TempDir::new("image");
-        fs::write(image.path().join("file"), b"baked").unwrap();
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-        let expected = SeedDigest {
-            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into(),
-            bytes: 4,
-        };
-
-        let refused = prepare_home(
-            image.path(),
-            &disk.path().join("no-seed.tar"),
-            &store,
-            false,
-            Some(&expected),
-        )
-        .unwrap_err()
-        .to_string();
-
-        assert!(refused.contains(&expected.sha256), "{refused}");
-        assert!(!store.exists(), "the image's home was seeded");
-    }
-
-    // TEST_SCENARIO: the seed the runner expects is restored, hashed as it is read, and the disk records which seed it was. A later boot that still expects that seed — the controller has not yet seen the guest answer — mounts the store as it is. One that expects another seed refuses the home, because it is not the one this migration brought.
-    #[test]
-    fn the_expected_seed_is_restored_and_recorded_on_the_disk() {
-        let share = TempDir::new("share");
-        let archive = one_file_seed(share.path(), b"the old home");
-        let expected = digest_of(&archive);
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-
-        prepare_home(
-            Path::new("/nonexistent"),
-            &archive,
-            &store,
-            false,
-            Some(&expected),
-        )
-        .unwrap();
-
-        assert_eq!(fs::read(store.join("file")).unwrap(), b"the old home");
-        let record = disk.path().join("system").join(guest::SEEDED_FROM_FILE);
-        assert_eq!(fs::read_to_string(&record).unwrap(), expected.sha256);
-
-        fs::write(store.join("file"), b"work since").unwrap();
-        prepare_home(
-            Path::new("/nonexistent"),
-            &archive,
-            &store,
-            false,
-            Some(&expected),
-        )
-        .unwrap();
-        assert_eq!(fs::read(store.join("file")).unwrap(), b"work since");
-
-        let other = SeedDigest {
-            sha256: "0".repeat(64),
-            ..expected
-        };
-        assert!(prepare_home(
-            Path::new("/nonexistent"),
-            &archive,
-            &store,
-            false,
-            Some(&other)
-        )
-        .is_err());
-    }
-
-    // TEST_SCENARIO: a seed that is there but not the one expected — changed after the upload, or cut short — is refused whole. The digest is only known once the whole tar is read, so the refusal comes after the unpack, and must still leave neither a store nor a record behind.
-    #[test]
-    fn a_seed_that_is_not_the_one_expected_is_refused() {
-        let share = TempDir::new("share");
-        let archive = one_file_seed(share.path(), b"the old home");
-        let honest = digest_of(&archive);
-        for expected in [
-            SeedDigest {
-                sha256: "0".repeat(64),
-                ..honest.clone()
-            },
-            SeedDigest {
-                bytes: honest.bytes + 1,
-                ..honest.clone()
-            },
-        ] {
-            let disk = TempDir::new("disk");
-            let store = disk.path().join("agent");
-            assert!(prepare_home(
-                Path::new("/nonexistent"),
-                &archive,
-                &store,
-                false,
-                Some(&expected)
-            )
-            .is_err());
-            assert!(!store.exists());
-            assert!(!disk.path().join("system").exists());
-        }
-    }
-
-    // TEST_SCENARIO: a disk whose home came from the image — booted before its seed arrived — must not pass for a migrated one when a seed is expected: it has no record of a seed, so the boot is refused.
-    #[test]
-    fn a_home_from_the_image_is_refused_when_a_seed_is_expected() {
-        let disk = TempDir::new("disk");
-        let store = disk.path().join("agent");
-        fs::create_dir_all(&store).unwrap();
-        let expected = SeedDigest {
-            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into(),
-            bytes: 4,
-        };
-        let refused = prepare_home(
-            Path::new("/nonexistent"),
-            &disk.path().join("seed.tar"),
-            &store,
-            true,
-            Some(&expected),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(refused.contains("no seed"), "{refused}");
-    }
-
-    // TEST_SCENARIO: the share names no expected seed for a machine that was never migrated, and that reads as none; a record the runner wrote that does not parse is an error, so the boot does not guess.
-    #[test]
-    fn the_expected_seed_record_is_read_strictly() {
-        let share = TempDir::new("share");
-        let path = share.path().join("seed-expected");
-        assert_eq!(expected_seed(&path).unwrap(), None);
-        let seed = SeedDigest {
-            sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".into(),
-            bytes: 4,
-        };
-        fs::write(&path, seed.line()).unwrap();
-        assert_eq!(expected_seed(&path).unwrap(), Some(seed));
-        fs::write(&path, "garbage").unwrap();
-        assert!(expected_seed(&path).is_err());
-    }
-
     // TEST_SCENARIO: an image's launch record may name a bare command, which a container runtime resolves against PATH. Refusing one would fail a machine on an entrypoint that works everywhere else.
     #[test]
     fn the_image_entrypoint_is_resolved_like_a_shell_would() {
-        let dir = TempDir::new("path");
+        let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("harness"), b"#!/bin/sh\n").unwrap();
         fs::set_permissions(
             dir.path().join("harness"),
@@ -5232,7 +4408,7 @@ mod tests {
     #[test]
     fn the_image_working_directory_survives_the_pivot() {
         let before = std::env::current_dir().unwrap();
-        let dir = TempDir::new("workdir");
+        let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("app");
         fs::create_dir(&app).unwrap();
 
@@ -5292,7 +4468,7 @@ mod tests {
     // TEST_SCENARIO: the records are read as one trimmed line. A missing or empty record names no image, so a share from an older runner reads as unknown rather than as an image called "". A record that is present but holds no text, or that cannot be read at all, is an error rather than a name.
     #[test]
     fn an_image_record_is_one_line_or_none() {
-        let dir = TempDir::new("record");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("image");
         assert_eq!(image_record(&path).unwrap(), None);
         fs::write(&path, "\n").unwrap();
@@ -5316,9 +4492,9 @@ mod tests {
     // TEST_SCENARIO: a generation record the boot cannot read says nothing about the generation, so the kept root of the last boot is not touched: the boot fails naming the record it could not read, leaving the upper layer and its record where the next boot finds them. The first read is a path under a file, which no reader can open; the second is a record that holds bytes of no text.
     #[test]
     fn an_unreadable_generation_record_leaves_the_kept_root_alone() {
-        let disk = TempDir::new("unreadable-record");
+        let disk = tempfile::tempdir().unwrap();
         let layers = FreshRoot::on(disk.path());
-        let share = TempDir::new("record-share");
+        let share = tempfile::tempdir().unwrap();
         let booting = share.path().join("image");
         fs::write(&booting, b"image-a\n").unwrap();
         fs::create_dir_all(layers.upper.join("usr/local")).unwrap();
@@ -5362,9 +4538,9 @@ mod tests {
     // TEST_SCENARIO: a boot validates both root-generation records before rotating old boot logs or claiming the disk layout, so an unreadable or non-UTF-8 record leaves previous logs and an empty layout mark untouched. Once the records are readable — including absent or whitespace-only records — the boot rotates logs, marks the layout, and returns the generation verdict.
     #[test]
     fn an_unreadable_generation_record_leaves_old_logs_and_layout_alone() {
-        let disk = TempDir::new("unreadable-boot");
+        let disk = tempfile::tempdir().unwrap();
         let layers = FreshRoot::on(disk.path());
-        let share = TempDir::new("boot-share");
+        let share = tempfile::tempdir().unwrap();
         let booting = share.path().join("image");
         fs::write(&booting, b"image-a\n").unwrap();
         fs::create_dir_all(layers.upper.join("usr/local")).unwrap();
@@ -5437,9 +4613,9 @@ mod tests {
     // TEST_SCENARIO: on a rollback to an older platform-init, a disk written by a newer layout may lay out system/rootfs differently (for example with `kept` as a file rather than a directory). Checking layout compatibility read-only before reading either generation record reports the newer-layout refusal instead of a generation-record read error, and writes nothing to the logs or layout marker.
     #[test]
     fn a_newer_layout_fails_before_reading_generation_records() {
-        let disk = TempDir::new("newer-layout-boot");
+        let disk = tempfile::tempdir().unwrap();
         let layers = FreshRoot::on(disk.path());
-        let share = TempDir::new("newer-layout-share");
+        let share = tempfile::tempdir().unwrap();
         let booting = share.path().join("image");
         fs::write(&booting, b"image-a\n").unwrap();
 
@@ -5486,9 +4662,9 @@ mod tests {
     // TEST_SCENARIO: the boot matrix watches the console for the "storage disk mounted" milestone, so it must reach the console before layout or generation-record reads run. Its disk-log copy is written only after validation succeeds and the new boot log is attached.
     #[test]
     fn the_mount_milestone_reaches_the_console_before_validation_and_the_disk_log_after_attach() {
-        let disk = TempDir::new("mount-milestone");
+        let disk = tempfile::tempdir().unwrap();
         let layers = FreshRoot::on(disk.path());
-        let share = TempDir::new("mount-milestone-share");
+        let share = tempfile::tempdir().unwrap();
         let booting = share.path().join("image");
         fs::write(&booting, b"image-a\n").unwrap();
         fs::create_dir_all(&layers.kept).unwrap();
@@ -5531,8 +4707,8 @@ mod tests {
     // TEST_SCENARIO: the last boot's /tmp is moved aside so the boot starts on an empty one, and the background delete reclaims it and a home cache an earlier boot moved aside by name, without following a link and without touching anything else. An empty folder, or none, is left as it is.
     #[test]
     fn a_discarded_folder_is_moved_aside_and_deleted() {
-        let store = TempDir::new("scratch");
-        let target = TempDir::new("target");
+        let store = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
         fs::write(target.path().join("kept"), b"x").unwrap();
         fs::create_dir(store.path().join("tmp")).unwrap();
         std::os::unix::fs::symlink(target.path(), store.path().join("tmp/link")).unwrap();
@@ -5571,7 +4747,7 @@ mod tests {
     // TEST_SCENARIO: a new image boots on an empty upper, and the old one can hold millions of files, which deleted in place hold up the boot for minutes. Clearing renames the kept upper aside with its image record, so nothing under the old names is left to mount, and a later delete takes it away. A root kept for the same image is left as it is, while the work layer is emptied on every boot.
     #[test]
     fn a_new_image_moves_the_old_root_aside_without_deleting_it() {
-        let disk = TempDir::new("fresh-root");
+        let disk = tempfile::tempdir().unwrap();
         let layers = FreshRoot::on(disk.path());
         fs::create_dir_all(layers.upper.join("usr/local")).unwrap();
         fs::write(layers.upper.join("usr/local/tool"), b"x").unwrap();
@@ -5601,9 +4777,9 @@ mod tests {
     // TEST_SCENARIO: a tagged cache in a temporary folder is a cache only for as long as its tool says so, and the tool says so with things it can take back while a pass runs: the mark file can be removed, work can be written into the same directory and the directory can be renamed, between the pass reading the mark and the pass deleting. Nothing the platform can read makes that safe, so no pass serves a temporary folder at all: a boot hands the pass the home's caches and nothing else, whatever mark a directory in /tmp carries. The regression is the review's own scenario run through the boot's own folder list: an old tagged /tmp directory repurposed into a workspace is never listed, never authorized and never deleted, while the caches the pass does serve go.
     #[test]
     fn a_temporary_folder_is_served_by_no_pass_however_a_tool_marks_it() {
-        let home = TempDir::new("evict-tmp-home");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
-        let tmp = TempDir::new("evict-tmp");
+        let tmp = tempfile::tempdir().unwrap();
         let s = fs::canonicalize(tmp.path()).unwrap();
         for dir in [".cache/go-build", ".npm/_cacache"] {
             fs::create_dir_all(h.join(dir)).unwrap();
@@ -5664,7 +4840,7 @@ mod tests {
     // TEST_SCENARIO: the home's XDG cache directory holds user-specific non-essential data and npm's folder holds its documented cache, so a pass deletes their entries, while the agent's own work beside them stays: an untagged entry of the home itself is no candidate, and neither is anything in a temporary folder, which the boot does not hand a pass at all.
     #[test]
     fn a_folder_a_specification_calls_a_cache_is_served_and_no_other() {
-        let home = TempDir::new("evict-declared");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
         fs::create_dir_all(h.join(".cache/huggingface/model")).unwrap();
         fs::write(h.join(".cache/huggingface/model/weights"), b"w").unwrap();
@@ -5700,7 +4876,7 @@ mod tests {
     // TEST_SCENARIO: a scratch folder that is itself a symlink to the agent's work, such as a ~/.cache pointed at a work directory, is not scratch: a pass offers nothing from it, and the work's long-unused file stays. A folder swapped for such a link after the pass opened it is still evicted from where it was opened, and the link's target keeps its file of the same name.
     #[test]
     fn a_scratch_folder_that_is_a_symlink_is_not_followed() {
-        let home = TempDir::new("evict-linked-home");
+        let home = tempfile::tempdir().unwrap();
         let h = home.path();
         fs::create_dir_all(h.join("work")).unwrap();
         fs::write(h.join("work/main.rs"), b"fn main() {}").unwrap();
@@ -5854,7 +5030,7 @@ mod tests {
         if in_mount_namespace("boot::tests::eviction_never_deletes_through_a_mount") {
             return;
         }
-        let home = TempDir::new("evict-mounts");
+        let home = tempfile::tempdir().unwrap();
         let h = home.path();
         for dir in ["work", "notes", ".cache/tool/inner", ".cache/plain", ".npm"] {
             fs::create_dir_all(h.join(dir)).unwrap();
@@ -5916,7 +5092,7 @@ mod tests {
     // TEST_SCENARIO: a tool that locks a file deep in its cache still needs it, so the whole entry holding it stays while the lock is held — a BSD lock or a POSIX one — however long the entry has gone unused, and an unlocked entry beside it goes. Once the lock is released, the entry is offered again. The lock table is the kernel's own, which this test process's locks are in.
     #[test]
     fn an_entry_holding_a_locked_file_is_kept_whole() {
-        let home = TempDir::new("evict-locked");
+        let home = tempfile::tempdir().unwrap();
         let h = home.path();
         for dir in [".cache/tool/sub", ".cache/posix", ".cache/plain"] {
             fs::create_dir_all(h.join(dir)).unwrap();
@@ -5984,7 +5160,7 @@ mod tests {
     // TEST_SCENARIO: a tool that rebuilds from a cache writes it, and one that only reads a cache holds its files open and takes no lock, so neither the entry's times nor the kernel's lock table say it is in use; a pass that trusted them would delete what the tool is reading. What a process holds open in an entry, and the entry a process sits in, keep it out of the pass while a tagged entry beside them goes.
     #[test]
     fn an_entry_a_process_has_open_is_not_offered() {
-        let scratch = TempDir::new("evict-open");
+        let scratch = tempfile::tempdir().unwrap();
         let s = fs::canonicalize(scratch.path()).unwrap();
         for entry in ["checkout/src", "idle"] {
             fs::create_dir_all(s.join(entry)).unwrap();
@@ -6014,7 +5190,7 @@ mod tests {
         );
 
         let reader = File::open(s.join("checkout/src/main.rs")).unwrap();
-        let proc = TempDir::new("evict-open-proc");
+        let proc = tempfile::tempdir().unwrap();
         let open = proc_holding(proc.path(), &[&s.join("checkout/src/main.rs")]).unwrap();
         assert!(
             open.contains(&identity(&s.join("checkout/src/main.rs"))),
@@ -6042,7 +5218,7 @@ mod tests {
         ) {
             return;
         }
-        let scratch = TempDir::new("evict-late-open");
+        let scratch = tempfile::tempdir().unwrap();
         let s = fs::canonicalize(scratch.path()).unwrap();
         for entry in ["checkout/src", "idle"] {
             fs::create_dir_all(s.join(entry)).unwrap();
@@ -6075,7 +5251,7 @@ mod tests {
         );
 
         let reader = File::open(s.join("checkout/src/main.rs")).unwrap();
-        let proc = TempDir::new("evict-late-open-proc");
+        let proc = tempfile::tempdir().unwrap();
         let held = proc_holding(proc.path(), &[&s.join("checkout/src/main.rs")]).unwrap();
         assert!(
             open_authorized(entry("checkout"), &HashSet::new(), &held, later)
@@ -6090,7 +5266,7 @@ mod tests {
             "the entry beside it, which nothing opened, still goes"
         );
         drop(reader);
-        let nothing = TempDir::new("evict-late-open-none");
+        let nothing = tempfile::tempdir().unwrap();
         assert!(
             open_authorized(
                 entry("checkout"),
@@ -6113,7 +5289,7 @@ mod tests {
     // TEST_SCENARIO: a pass authorizes an entry and the name is then given to another tree: the tool renames its old cache aside and moves work into the name the pass listed. What the pass deletes is the tree it authorized and not that name, so the work that arrived keeps every file, and the cache it authorized is emptied where it went.
     #[test]
     fn work_moved_into_a_cache_s_name_after_the_pass_locked_it_is_kept() {
-        let scratch = TempDir::new("evict-swapped-after-lock");
+        let scratch = tempfile::tempdir().unwrap();
         let s = fs::canonicalize(scratch.path()).unwrap();
         fs::create_dir_all(s.join("cache")).unwrap();
         fs::write(s.join("cache/old"), b"a cache file").unwrap();
@@ -6143,7 +5319,7 @@ mod tests {
     // TEST_SCENARIO: an entry listed by a pass can be another tree by the time the pass reaches it: the tool renames its cache aside and work takes its name while the pass walks the entries beside it. What the pass deletes is what the name denotes when it is re-opened and re-judged, so work that arrived there is kept only if the pass can tell it is work — and inside a cache folder it cannot: the folder's own specification says whatever an entry there holds is a cache. This pins that cost where it belongs: the replacement is lost, and the cache that moved aside survives under the name it took.
     #[test]
     fn a_cache_s_name_taken_by_other_work_while_the_pass_runs_is_deleted_with_it() {
-        let home = TempDir::new("evict-swapped-before");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
         fs::create_dir_all(h.join(".cache/cache")).unwrap();
         fs::write(h.join(".cache/cache/old"), b"a cache file").unwrap();
@@ -6183,7 +5359,7 @@ mod tests {
     // TEST_SCENARIO: the race the last step of a delete used to have: it checked that a name still named the emptied entry and then removed the name — two calls, and a tool acting between them could give that name to a directory of its own, which the second call then removed. A directory's name is no longer resolved after the walk at all, so that window does not exist: the production delete empties the entry through the descriptor it validated and leaves the name standing. This drives the real production delete on an ordinary cache entry, with no race to win, and pins the very thing that removes the window — the emptied name is still there afterwards. Reinstating a by-name removal makes this fail.
     #[test]
     fn an_emptied_entry_leaves_its_name_standing() {
-        let home = TempDir::new("evict-last-removal");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
         fs::create_dir_all(h.join(".cache/cache/draft")).unwrap();
         fs::write(h.join(".cache/cache/draft/blob"), b"c").unwrap();
@@ -6223,7 +5399,7 @@ mod tests {
     // TEST_SCENARIO: the file a turn is working in is the one a pass cannot see in time: a reader that starts between the last look at a tree and the delete of it leaves no trace in anything a pass reads, and no snapshot, timestamp or lock closes that window. So the destructive path is not reached for the agent's work at all: an entry outside a cache folder is no candidate of any pass, whatever the reader does and however old the entry is, and a reader that starts inside the window can only cost a cache, which the folder's own specification says is rebuildable.
     #[test]
     fn work_outside_a_cache_folder_survives_a_reader_that_starts_during_validation() {
-        let home = TempDir::new("evict-unmarked");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
         fs::create_dir_all(h.join("work/checkout/src")).unwrap();
         fs::write(h.join("work/checkout/src/main.rs"), b"fn main() {}").unwrap();
@@ -6391,9 +5567,9 @@ mod tests {
         let _state = crate::locked(&PUBLISHED);
         // TEST_SCENARIO: a healthy grant is published first, so the disk this test happens to run on cannot select a pass of its own.
         publish(true, 8 << 30, 0);
-        let home = TempDir::new("evict-claim-home");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
-        let requests = TempDir::new("evict-claim-requests");
+        let requests = tempfile::tempdir().unwrap();
         let at = requests.path().join("short");
         fs::write(&at, "r1 1048576").unwrap();
         let request = claim_request(&at).unwrap();
@@ -6490,7 +5666,7 @@ mod tests {
         ) {
             return;
         }
-        let home = TempDir::new("evict-alias");
+        let home = tempfile::tempdir().unwrap();
         let h = fs::canonicalize(home.path()).unwrap();
         for dir in [".cache/tool", ".cache/plain", "mnt"] {
             fs::create_dir_all(h.join(dir)).unwrap();
@@ -6506,7 +5682,7 @@ mod tests {
             + 2 * EVICT_AGES[0];
 
         let reader = File::open(h.join("mnt/input")).unwrap();
-        let proc = TempDir::new("evict-alias-proc");
+        let proc = tempfile::tempdir().unwrap();
         let open = proc_holding(proc.path(), &[&h.join("mnt/input")]).unwrap();
         let shown: Vec<_> = scratch_entries(&roots, &HashSet::new(), &open, later, EVICT_AGES[3])
             .into_iter()
@@ -6524,7 +5700,7 @@ mod tests {
     // TEST_SCENARIO: a process whose descriptors cannot be read is not evidence that nothing is held: a policy or a permission can hide a live process's files, and a pass that read nothing there would delete what it holds. What a process that exited left is nothing, and is passed over; a table that cannot be listed, and a descriptor whose identity cannot be read, end the scan, so no scratch is evicted on it. The table is the test's own, since the guest's root is refused nothing.
     #[test]
     fn a_scan_that_cannot_read_a_descriptor_fails_closed() {
-        let dir = TempDir::new("proc-scan");
+        let dir = tempfile::tempdir().unwrap();
         let proc = dir.path();
         let task = |pid: &str, tid: &str| {
             let dir = proc.join(pid).join("task").join(tid);
@@ -6573,7 +5749,7 @@ mod tests {
     // TEST_SCENARIO: a read is no clock for eviction: this guest mounts its disk noatime under a root whose overlayfs keeps its own access-time gate, so a file read a minute ago keeps the time its last write left and a pass that judged a cache by its access time would either delete what a tool is reading or keep everything it once offered. A tagged cache read through and closed is offered by the age its write left, and one whose descriptor is still open is not offered at all, which is the only read retention there is.
     #[test]
     fn a_read_is_no_clock_and_a_closed_reader_leaves_only_the_mark() {
-        let scratch = TempDir::new("evict-read");
+        let scratch = tempfile::tempdir().unwrap();
         let s = fs::canonicalize(scratch.path()).unwrap();
         for entry in ["read", "held", "idle"] {
             fs::create_dir_all(s.join(entry)).unwrap();
@@ -6600,7 +5776,7 @@ mod tests {
         let mut head = Vec::new();
         io::Read::read_to_end(&mut File::open(s.join("read/input")).unwrap(), &mut head).unwrap();
         let reader = File::open(s.join("held/input")).unwrap();
-        let proc = TempDir::new("evict-read-proc");
+        let proc = tempfile::tempdir().unwrap();
         let held = proc_holding(proc.path(), &[&s.join("held/input")]).unwrap();
 
         let roots = open_scratch_roots(&[(s.clone(), mount_of(&s))]);
@@ -6635,8 +5811,8 @@ mod tests {
     // TEST_SCENARIO: an evicted entry goes whole, where it stands, and a link goes without its target. An entry a process holds a BSD lock on stays, the way systemd-tmpfiles leaves it, and goes once the lock is released. Nothing of the entry is renamed or left behind: a name a pass made up would be one an agent's own file could wear.
     #[test]
     fn an_entry_is_evicted_whole_where_it_stands_unless_it_is_locked() {
-        let scratch = TempDir::new("evict-one");
-        let target = TempDir::new("evict-one-target");
+        let scratch = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
         fs::write(target.path().join("kept"), b"x").unwrap();
         let s = scratch.path();
         fs::create_dir_all(s.join("mise/installs/acp")).unwrap();
@@ -6764,7 +5940,7 @@ mod tests {
     // TEST_SCENARIO: the layer's /etc and passwd show the image's owners and modes, since the topmost layer that holds a directory sets what the root shows; an image without /etc/passwd gets no layer.
     #[test]
     fn the_accounts_layer_keeps_the_images_modes() {
-        let image = TempDir::new("accounts-image");
+        let image = tempfile::tempdir().unwrap();
         let layer = image.path().join("layer");
         let etc = image.path().join("etc");
         fs::create_dir(&etc).unwrap();
@@ -6797,10 +5973,36 @@ mod tests {
         }
     }
 
+    // TEST_SCENARIO: the record in the share is a presence and nothing more: one that is there says the disk has held a home, whatever it holds, since an older runner wrote a digest into it, and one that is absent is a first boot. A share the record cannot be read from is neither, so the boot stops rather than seed a fresh home over the one that may be there.
+    #[test]
+    fn the_seeded_record_is_read_by_presence_and_a_broken_share_stops_the_boot() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("seeded");
+        assert!(
+            !disk_held_a_home(&marker).unwrap(),
+            "a share without a record was taken for one that held a home"
+        );
+        fs::write(
+            &marker,
+            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        )
+        .unwrap();
+        assert!(
+            disk_held_a_home(&marker).unwrap(),
+            "a record an older runner wrote a digest into was not read as a disk that held a home"
+        );
+        let not_a_directory = dir.path().join("a-file");
+        fs::write(&not_a_directory, b"").unwrap();
+        assert!(
+            disk_held_a_home(&not_a_directory.join("seeded")).is_err(),
+            "a share the record could not be read from was taken for a first boot"
+        );
+    }
+
     // TEST_SCENARIO: smolvm formats a storage disk it cannot mount, which leaves no store, exactly as on a disk that was never seeded. Once the runner has recorded that this disk held a home, a missing store is refused instead of seeded, so the loss fails the boot rather than bringing the agent up on an empty home that looks healthy. A disk the runner has never seen a home on is still seeded, and a store that exists is mounted either way.
     #[test]
     fn a_home_lost_from_a_seeded_disk_is_refused_rather_than_seeded_again() {
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let store = guest::agent_store(disk.path());
 
         assert!(must_seed(&store, false).unwrap(), "a first boot seeds");
@@ -6818,7 +6020,7 @@ mod tests {
     // TEST_SCENARIO: every disk leaves its first boot marked with its layout, and a disk from before the mark existed is marked on its next boot. A disk already marked with its layout boots without being written; one whose mark names an older layout is refused, since its names are not what the mark says.
     #[test]
     fn a_disk_is_marked_with_its_layout_once() {
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let mark = guest::system_store(disk.path(), guest::LAYOUT_FILE);
 
         assert_eq!(
@@ -6846,7 +6048,7 @@ mod tests {
     // TEST_SCENARIO: on a disk with no journal an unclean stop can leave the mark with its name and none of its data, as an empty file or one of zeros. The home under it is intact, so the boot takes it for no mark and marks the disk again, instead of refusing every boot until the agent is deleted.
     #[test]
     fn a_mark_a_crash_emptied_is_taken_for_no_mark() {
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let mark = guest::system_store(disk.path(), guest::LAYOUT_FILE);
         fs::create_dir_all(mark.parent().unwrap()).unwrap();
 
@@ -6867,7 +6069,7 @@ mod tests {
     // TEST_SCENARIO: a runner rolled back past a layout change boots disks that a newer platform-init already moved on, and this one would seed or mount them by names they no longer use. A newer layout fails the boot and says why; so does a mark this platform-init cannot read, rather than being taken for any layout and overwritten.
     #[test]
     fn a_layout_this_platform_init_does_not_know_fails_the_boot() {
-        let disk = TempDir::new("disk");
+        let disk = tempfile::tempdir().unwrap();
         let mark = guest::system_store(disk.path(), guest::LAYOUT_FILE);
         fs::create_dir_all(mark.parent().unwrap()).unwrap();
 
@@ -6890,7 +6092,7 @@ mod tests {
     // TEST_SCENARIO: the boot log of the running boot is bounded. A write that would take it past the cap moves it aside first, so the boot keeps at most two files of the cap each, the newest output is always in the log itself, and the output just before it is in the rotated file.
     #[test]
     fn the_running_boot_log_rotates_at_its_cap() {
-        let dir = TempDir::new("capped");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(BOOT_LOG_NAME);
         let rotated = with_suffix(&path, ROTATED_SUFFIX);
         let mut log = CappedLog::open(&path, 10).unwrap();
@@ -7069,7 +6271,7 @@ mod tests {
     #[test]
     #[ignore = "needs root"]
     fn eviction_offers_files_on_an_overlay_root() {
-        let dir = TempDir::new("evict-overlay");
+        let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         for name in ["lower", "upper", "work", "merged"] {
             fs::create_dir_all(d.join(name)).unwrap();

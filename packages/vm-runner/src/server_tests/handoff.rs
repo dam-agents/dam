@@ -74,32 +74,23 @@ async fn a_guest_quiet_across_a_hand_off_is_restarted_by_the_next_runner() {
     up.store(false, Ordering::SeqCst);
     h.server.hand_off().await;
 
-    let next = Harness {
-        dir: h.dir.clone(),
-        fake: h.fake.clone(),
-        server: Server::start(
-            Config {
-                state_dir: h.dir.join("machines"),
-                image_dir: h.dir.join("images"),
-                images: Some(node_cache_in(&h.dir, 1 << 40)),
-                image_budget: 1 << 40,
-                init: Some(h.dir.join("platform-init")),
-                runc: None,
-                ports: h.base..=h.base + 1,
-                memory_mib: 1 << 20,
-                reserve_mib: 0,
-                headroom_mib: 0,
-                boot_mib: 0,
-                listen: Some(retrying_listen()),
-                runtime: None,
-                cgroup_dir: None,
-                measure_storage: Arc::new(|| None),
-            },
-            h.fake.clone(),
-        )
-        .unwrap(),
-        base: h.base,
-    };
+    let next = h.starting(Config {
+        state_dir: h.dir.join("machines"),
+        image_dir: h.dir.join("images"),
+        images: Some(node_cache_in(&h.dir, 1 << 40)),
+        image_budget: 1 << 40,
+        init: Some(h.dir.join("platform-init")),
+        runc: None,
+        ports: h.base..=h.base + 1,
+        memory_mib: 1 << 20,
+        reserve_mib: 0,
+        headroom_mib: 0,
+        boot_mib: 0,
+        listen: Some(retrying_listen()),
+        runtime: None,
+        cgroup_dir: None,
+        measure_storage: Arc::new(|| None),
+    });
     next.server.put("m1", spec(true)).unwrap();
     next.settle("m1").await;
     next.server.probe("m1");
