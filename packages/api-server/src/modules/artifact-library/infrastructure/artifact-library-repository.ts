@@ -20,6 +20,8 @@ import {
   libraryArtifacts as artifactsTable,
   libraryArtifactVersions as versionsTable,
   libraryArtifactViewers as viewersTable,
+  libraryArtifactPieces as piecesTable,
+  libraryArtifactSnapshots as snapshotsTable,
 } from "db";
 
 export interface ArtifactRow {
@@ -43,6 +45,18 @@ export interface ArtifactRow {
   viewCount: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+function snapshotPieceRefs(pieces: unknown): string[] {
+  if (!Array.isArray(pieces)) return [];
+  return pieces.flatMap((p: unknown) =>
+    p &&
+    typeof p === "object" &&
+    "storageRef" in p &&
+    typeof p.storageRef === "string"
+      ? [p.storageRef]
+      : [],
+  );
 }
 
 export interface FolderRow {
@@ -123,7 +137,11 @@ export interface ArtifactLibraryRepository {
   deleteArtifactWithVersions(
     id: string,
     owner: string,
-  ): Promise<{ artifact: ArtifactRow; versions: VersionRow[] } | null>;
+  ): Promise<{
+    artifact: ArtifactRow;
+    versions: VersionRow[];
+    dataRefs: string[];
+  } | null>;
   incrementViewCount(id: string): Promise<void>;
   attributeVersion(row: {
     artifactId: string;
@@ -380,11 +398,26 @@ export function createArtifactLibraryRepository(
           .delete(versionsTable)
           .where(eq(versionsTable.artifactId, id))
           .returning();
+        const pieces = await tx
+          .delete(piecesTable)
+          .where(eq(piecesTable.artifactId, id))
+          .returning({ storageRef: piecesTable.storageRef });
+        const snapshots = await tx
+          .delete(snapshotsTable)
+          .where(eq(snapshotsTable.artifactId, id))
+          .returning({ pieces: snapshotsTable.pieces });
         const [artifact] = await tx
           .delete(artifactsTable)
           .where(eq(artifactsTable.id, id))
           .returning(artifactColumns);
-        return { artifact: artifact!, versions };
+        return {
+          artifact: artifact!,
+          versions,
+          dataRefs: [
+            ...pieces.map((p) => p.storageRef),
+            ...snapshots.flatMap((s) => snapshotPieceRefs(s.pieces)),
+          ],
+        };
       });
     },
 

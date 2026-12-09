@@ -16,7 +16,7 @@ export type ViewerBridgeDenial =
   | "no-relay-token"
   | "not-html"
   | "not-interactive"
-  | "not-restricted"
+  | "private"
   | "not-agent-published";
 
 export type ViewerBridgeAccess =
@@ -54,8 +54,8 @@ export function viewerBridgeAccess(row: {
 }): ViewerBridgeAccess {
   if (row.kind !== "html") return { allowed: false, denial: "not-html" };
   if (!row.interactive) return { allowed: false, denial: "not-interactive" };
-  if (row.visibility !== "restricted")
-    return { allowed: false, denial: "not-restricted" };
+  if (row.visibility === "private")
+    return { allowed: false, denial: "private" };
   if (row.agentId === null)
     return { allowed: false, denial: "not-agent-published" };
   return { allowed: true, agentId: row.agentId };

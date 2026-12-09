@@ -8,7 +8,8 @@ import {
   artifactIconDataUrl,
 } from "api-server-api";
 
-import { SHARED_BRIDGE_REFUSAL } from "../../modules/artifact-library/viewer/bridge-shim.js";
+import { SNAPSHOT_BRIDGE_REFUSAL } from "../../modules/artifact-library/viewer/bridge-shim.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
 import { createContentApp } from "../../modules/artifact-library/viewer/content-app.js";
 import { createShareAuthRoutes } from "../../modules/artifact-library/viewer/share-auth-routes.js";
 import type { ShareAuthService } from "../../modules/artifact-library/services/share-auth-service.js";
@@ -112,10 +113,16 @@ const unusedBridge: ShareBridgeService = {
   refuse: () => {},
 };
 
+interface PageDeps {
+  agentState?: (agentId: string) => Promise<"live" | "disabled" | "deleted">;
+  pageData?: ReturnType<typeof pageDataStub>;
+}
+
 function appWith(
   viewer: ShareViewerService,
   tokens: Pick<RenderTokenService, "mint"> = renderTokens,
   agentFavicon: AgentFavicon = () => Promise.resolve(null),
+  page: PageDeps = {},
 ) {
   return createShareViewerApp({
     viewer,
@@ -130,14 +137,47 @@ function appWith(
     contentBaseUrl: "https://content.example.com",
     shareBaseUrl: "https://share.example.com",
     bridge: unusedBridge,
+    pageData: page.pageData ?? pageDataStub(),
+    agentState: page.agentState ?? (() => Promise.resolve("live" as const)),
     agentFavicon,
   });
 }
 
-function contentAppWith(viewer: ShareViewerService) {
+const SNAPSHOT_TAKEN_AT = new Date("2026-12-04T10:00:00Z");
+
+function snapshotPageData(
+  pieces: { name: string; storageRef: string }[] = [],
+): ReturnType<typeof pageDataStub> {
+  const stub = pageDataStub();
+  const snapshot = {
+    artifactId: "a1",
+    version: 1,
+    storageRef: "library/owner/a/v1/page.html",
+    pieces: pieces.map((p) => ({
+      ...p,
+      contentType: "image/png",
+      sizeBytes: 3,
+    })),
+    takenAt: SNAPSHOT_TAKEN_AT,
+  };
+  return {
+    ...stub,
+    snapshot: () => Promise.resolve(snapshot),
+    snapshotPieceBytes: () =>
+      Promise.resolve(
+        snapshot.pieces.length > 0
+          ? { content: Buffer.from("png"), contentType: "image/png" }
+          : null,
+      ),
+  };
+}
+
+function contentAppWith(viewer: ShareViewerService, page: PageDeps = {}) {
   return createContentApp({
     viewer,
     renderTokens,
+    pageData: page.pageData ?? snapshotPageData(),
+    agentState: page.agentState ?? (() => Promise.resolve("live" as const)),
     shareBaseUrl: "https://share.example.com",
   });
 }
@@ -522,11 +562,11 @@ describe("content app", () => {
   });
 
   /**
-   * TEST_SCENARIO: An interactive page that is public, which the sharing
-   * rules forbid but an old row could still be, gets the refusing bridge:
-   * its buttons fail at once with a notice and post nothing toward any agent.
+   * TEST_SCENARIO: The owner made an interactive page public. Anyone with the
+   * link gets its snapshot, with the snapshot bridge: its buttons fail at once
+   * with a notice and post nothing toward any agent.
    */
-  it("renders a public interactive page with the refusing bridge", async () => {
+  it("renders a public interactive page as its snapshot", async () => {
     const app = contentAppWith(
       publicViewer({
         resolveArtifact: () =>
@@ -537,7 +577,7 @@ describe("content app", () => {
       }),
     );
     const html = await (await app.request("/a/slug-a?v=1")).text();
-    expect(html).toContain(SHARED_BRIDGE_REFUSAL);
+    expect(html).toContain(SNAPSHOT_BRIDGE_REFUSAL);
     expect(html).not.toContain(ARTIFACT_PROMPT_TYPE);
     expect(html).not.toContain(ARTIFACT_REQUEST_TYPE);
   });
@@ -568,7 +608,7 @@ describe("content app", () => {
     const html = await (await app.request(`/a/slug-a?v=1&t=${token}`)).text();
     expect(html).toContain(ARTIFACT_PROMPT_TYPE);
     expect(html).toContain(ARTIFACT_REQUEST_TYPE);
-    expect(html).not.toContain(SHARED_BRIDGE_REFUSAL);
+    expect(html).not.toContain(SNAPSHOT_BRIDGE_REFUSAL);
   });
 
   it("renders a plain page without any bridge", async () => {
@@ -1071,5 +1111,142 @@ describe("restricted artifacts on the content host", () => {
 
     clock += 61_000;
     expect((await app.request(`/a/slug-a?v=1&t=${token}`)).status).toBe(401);
+  });
+});
+
+describe("interactive pages — the public snapshot and the live page", () => {
+  const owner: ShareSession = {
+    sub: "o1",
+    email: "owner@example.com",
+    emailVerified: true,
+    createdAt: 0,
+  };
+  sessions.set("sid-page-owner", owner);
+  const ownerCookie = {
+    headers: { cookie: "__Host-share_session=sid-page-owner" },
+  };
+  const publicPage = () =>
+    publicViewer({
+      resolveArtifact: () =>
+        Promise.resolve({
+          state: "ok",
+          artifact: artifactRow({ interactive: true }),
+        } satisfies SharedResolution),
+      canView: (artifact, session) =>
+        Promise.resolve(session.sub === artifact.owner ? "allow" : "deny"),
+    });
+  const restrictedPage = () =>
+    fakeViewer({
+      resolveArtifact: () =>
+        Promise.resolve({
+          state: "restricted",
+          artifact: artifactRow({
+            interactive: true,
+            visibility: "restricted",
+          }),
+        } satisfies SharedResolution),
+      canView: (artifact, session) =>
+        Promise.resolve(session.sub === artifact.owner ? "allow" : "deny"),
+    });
+
+  /**
+   * TEST_SCENARIO: Anyone with the public link of an interactive page gets its
+   * snapshot: the share page says it is a snapshot and when it was taken,
+   * offers invited people to sign in for the live page, and carries no relay
+   * token, so nothing from the page can reach the agent.
+   */
+  it("serves the snapshot with its notice to an anonymous visitor", async () => {
+    const res = await appWith(publicPage(), renderTokens, undefined, {
+      pageData: snapshotPageData(),
+    }).request("/a/slug-a");
+    const html = await res.text();
+    expect(res.status).toBe(200);
+    expect(html).toContain("Snapshot · as of");
+    expect(html).toContain("Invited? Sign in for the live page");
+    expect(html).not.toContain("authorization");
+  });
+
+  /**
+   * TEST_SCENARIO: The owner opens the public link while signed in on the
+   * share host. They get the live page, and the header says so, says that
+   * everyone else sees a snapshot, and links to the public view.
+   */
+  it("tells a signed-in owner they see the live page", async () => {
+    const html = await (
+      await appWith(publicPage(), renderTokens, undefined, {
+        pageData: snapshotPageData(),
+      }).request("/a/slug-a", ownerCookie)
+    ).text();
+    expect(html).toContain("Live page · signed in as owner@example.com");
+    expect(html).toContain("View as the public");
+    expect(html).toContain('action="/auth/logout"');
+    const asPublic = await (
+      await appWith(publicPage(), renderTokens, undefined, {
+        pageData: snapshotPageData(),
+      }).request("/a/slug-a?as=public", ownerCookie)
+    ).text();
+    expect(asPublic).toContain("Snapshot · as of");
+  });
+
+  /**
+   * TEST_SCENARIO: The page's agent is disabled. The page is not live for
+   * anyone, so even its owner, signed in on a restricted page, gets the
+   * snapshot, and the notice says why.
+   */
+  it.each(["disabled", "deleted"] as const)(
+    "serves the snapshot to everyone when the agent is %s",
+    async (state) => {
+      const html = await (
+        await appWith(restrictedPage(), renderTokens, undefined, {
+          pageData: snapshotPageData(),
+          agentState: () => Promise.resolve(state),
+        }).request("/a/slug-a", ownerCookie)
+      ).text();
+      expect(html).toContain(`not live · its agent is ${state}`);
+      expect(html).not.toContain("Invited? Sign in");
+      expect(html).not.toContain("authorization");
+    },
+  );
+
+  it("renders the snapshot bridge on the content host when the agent is off", async () => {
+    const token = await renderTokens.mint({ artifactId: "a1", version: 1 });
+    const html = await (
+      await contentAppWith(restrictedPage(), {
+        agentState: () => Promise.resolve("disabled"),
+      }).request(`/a/slug-a?v=1&t=${token}`)
+    ).text();
+    expect(html).toContain(SNAPSHOT_BRIDGE_REFUSAL);
+    expect(html).not.toContain(ARTIFACT_REQUEST_TYPE);
+  });
+
+  /**
+   * TEST_SCENARIO: The public snapshot reads each piece at its own address on
+   * the content host. The piece never changes at that address, so browsers
+   * may keep it forever; it is sandboxed like the raw bytes, so an SVG piece
+   * cannot run as a page.
+   */
+  it("serves a snapshot piece at its address, cached for good and sandboxed", async () => {
+    const app = contentAppWith(publicPage(), {
+      pageData: snapshotPageData([{ name: "img/a.png", storageRef: "k1" }]),
+    });
+    const res = await app.request(
+      "/a/slug-a/p/0123456789abcdef0123456789abcdef/img/a.png",
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("image/png");
+    expect(res.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(res.headers.get("Content-Security-Policy")).toMatch(/^sandbox;/);
+    const html = await (await app.request("/a/slug-a?v=1")).text();
+    expect(html).toContain("window.__platformSnapshotPieces");
+    expect(html).toContain("/a/slug-a/p/");
+  });
+
+  it("serves no pieces of a page that is not shared", async () => {
+    const res = await contentAppWith(fakeViewer({}), {
+      pageData: snapshotPageData([{ name: "img/a.png", storageRef: "k1" }]),
+    }).request("/a/slug-a/p/0123456789abcdef0123456789abcdef/img/a.png");
+    expect(res.status).toBe(404);
   });
 });

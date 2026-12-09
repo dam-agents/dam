@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_CONTENT_TYPE,
@@ -23,6 +23,8 @@ import type {
 import type { AgentApiClient } from "../../modules/artifact-library/infrastructure/agent-api-client.js";
 import type { ViewerPromptDelivery } from "../../modules/artifact-library/services/share-bridge-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
+import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 describe("share-crypto — slugs", () => {
   it("generates unguessable url-safe slugs", () => {
@@ -245,7 +247,11 @@ function fakeRepo(
       );
       if (index === -1) return Promise.resolve(null);
       const [artifact] = artifacts.splice(index, 1);
-      return Promise.resolve({ artifact: artifact!, versions: [] });
+      return Promise.resolve({
+        artifact: artifact!,
+        versions: [],
+        dataRefs: [],
+      });
     },
     incrementViewCount: () => Promise.resolve(),
     advanceVersion: notImplemented,
@@ -444,6 +450,8 @@ describe("library service — getPreviewHtml", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: fakeRepo([row]),
@@ -490,6 +498,8 @@ describe("library service — the kind cannot move", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: {
@@ -562,6 +572,8 @@ describe("library service — createAgentDownloadUrl", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: {
@@ -640,6 +652,8 @@ describe("library service — owner scoping", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: fakeRepo(rows),
@@ -715,6 +729,8 @@ describe("library service — an agent sees only what it published (#6181)", () 
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: scope ? "mcp" : "ui",
       repo: fakeRepo(rows, folders),
@@ -846,6 +862,8 @@ describe("library service — a request reaches only the artifacts of the Agents
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: fakeRepo([
@@ -920,6 +938,7 @@ describe("expiry sweeper", () => {
             createdAt: new Date(),
             author: null,
           })),
+          dataRefs: [],
         });
       },
     };
@@ -975,6 +994,8 @@ describe("restricted sharing permissions", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface,
       repo,
@@ -1205,6 +1226,8 @@ describe("library service — interactive is settled at create", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: {
@@ -1286,7 +1309,7 @@ describe("library service — interactive is settled at create", () => {
   });
 });
 
-describe("library service — an interactive artifact is never public", () => {
+describe("library service — only the owner makes an interactive artifact public", () => {
   async function serviceOver(
     rows: ArtifactRow[],
     surface: import("../../modules/artifact-library/services/artifact-library-service.js").ArtifactSurface = "ui",
@@ -1295,6 +1318,8 @@ describe("library service — an interactive artifact is never public", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface,
       repo,
@@ -1304,15 +1329,44 @@ describe("library service — an interactive artifact is never public", () => {
     });
   }
 
+  /**
+   * TEST_SCENARIO: The owner makes an interactive page public in the Share
+   * dialog. The public link then serves a snapshot of the page, so the
+   * share takes one at once and the link never shows stale content.
+   */
   it.each(["private", "restricted"] as const)(
-    "refuses the public transition from %s and leaves the visibility as it was",
+    "lets the owner make it public from %s and takes a snapshot",
     async (visibility) => {
       const rows = [artifactRow({ interactive: true, visibility })];
-      const service = await serviceOver(rows);
+      const snapshotNow = vi.fn(() => Promise.resolve(null));
+      const { createArtifactLibraryService } =
+        await import("../../modules/artifact-library/services/artifact-library-service.js");
+      const service = createArtifactLibraryService({
+        pageData: { ...pageDataStub(), snapshotNow },
+        scanPage: scanPageScripts,
+        ...idleAgentApiDeps(),
+        surface: "ui",
+        repo: fakeRepo(rows),
+        owner: "o1",
+        shareBaseUrl: "http://share.localhost",
+        artifacts: stubArtifacts(),
+      });
       await expect(
         service.setSharing("a1", { visibility: "public" }),
-      ).rejects.toThrow(/cannot be public/);
-      expect(rows[0]!.visibility).toBe(visibility);
+      ).resolves.toMatchObject({ visibility: "public" });
+      expect(snapshotNow).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["mcp", "cli"] as const)(
+    "keeps %s from making it public",
+    async (surface) => {
+      const rows = [artifactRow({ interactive: true, visibility: "private" })];
+      const service = await serviceOver(rows, surface);
+      await expect(
+        service.setSharing("a1", { visibility: "public" }),
+      ).rejects.toThrow(/in the app's Share dialog/);
+      expect(rows[0]!.visibility).toBe("private");
     },
   );
 

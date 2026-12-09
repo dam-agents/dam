@@ -315,7 +315,9 @@ import {
 } from "./modules/api-keys/index.js";
 import {
   composeArtifactExpirySweeper,
+  composeArtifactSnapshotSweeper,
   composeArtifactLibraryForOwner,
+  composePageDataReader,
   composeShareAuth,
   composeShareRelayTokens,
   composeShareRenderTokens,
@@ -947,6 +949,12 @@ export async function bootstrap() {
     coreRole: config.keycloakInspectorRole,
   };
   const shareViewer = composeShareViewer({ db, artifacts });
+  const pageDataReader = composePageDataReader({ db, artifacts });
+  const pageAgentState = async (agentId: string) => {
+    const agent = await agentsRepo.get(agentId);
+    if (!agent) return "deleted" as const;
+    return agent.disabled === true ? ("disabled" as const) : ("live" as const);
+  };
   const shareRenderTokens = composeShareRenderTokens({ redis: sharedRedis });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
@@ -2124,6 +2132,8 @@ export async function bootstrap() {
             contentBaseUrl: signIn.set.contentBaseUrl,
             shareBaseUrl: signIn.set.shareBaseUrl,
             bridge: shareBridge,
+            pageData: pageDataReader,
+            agentState: pageAgentState,
             agentFavicon,
           }),
           environments:
@@ -2136,6 +2146,8 @@ export async function bootstrap() {
         app: createContentApp({
           viewer: shareViewer,
           renderTokens: shareRenderTokens,
+          pageData: pageDataReader,
+          agentState: pageAgentState,
           shareBaseUrl: signIn.set.shareBaseUrl,
         }),
       },
@@ -2157,6 +2169,7 @@ export async function bootstrap() {
       agentApi: agentApiClient,
       prompts: artifactPrompts,
       validateChoice: opts?.validateChoice,
+      agentState: pageAgentState,
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({
@@ -3081,6 +3094,15 @@ export async function bootstrap() {
   });
   await periodicJobs.register("artifact-expiry-sweep", 60 * 60_000, () =>
     artifactExpirySweeper.tick(),
+  );
+
+  const artifactSnapshotSweeper = composeArtifactSnapshotSweeper({
+    db,
+    artifacts: artifactsModule.service,
+    batchSize: 50,
+  });
+  await periodicJobs.register("artifact-snapshot-sweep", 10_000, () =>
+    artifactSnapshotSweeper.tick(),
   );
 
   const prStateResolver = composePrStateResolver({
