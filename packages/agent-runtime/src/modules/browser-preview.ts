@@ -546,11 +546,30 @@ export function createBrowserPreview(deps: {
     }
   };
 
-  async function selectForAgent(tab: string | null): Promise<void> {
-    if (!tab) return;
-    await exec(["tab", tab]).catch((e: Error) =>
-      deps.log(`tab ${tab}: ${e.message.split("\n")[0]}`),
-    );
+  /* UNIT_BOUNDARY_DESCRIPTION: agent-browser is told the tab the panel brought to the front, so the agent's next command acts on it. Its `tab` command is slow and brings its tab to the front when it ends, so only the latest select is passed on: one a newer select replaced is never run, and when a newer select arrives while one runs, the tab the panel shows is brought back at once over CDP before agent-browser is told the new one. A select answers once agent-browser holds the latest tab. */
+  let agentTabWanted: string | null = null;
+  let agentTabSync: Promise<void> | null = null;
+  function selectForAgent(tab: string | null): Promise<void> {
+    if (!tab) return Promise.resolve();
+    agentTabWanted = tab;
+    agentTabSync ??= (async () => {
+      let told: string | null = null;
+      while (agentTabWanted && agentTabWanted !== told) {
+        const next: string = agentTabWanted;
+        await exec(["tab", next]).catch((e: Error) =>
+          deps.log(`tab ${next}: ${e.message.split("\n")[0]}`),
+        );
+        told = next;
+        const wanted = agentTabWanted;
+        if (wanted !== next && page)
+          await page
+            .select(wanted)
+            .catch((e: Error) => deps.log(`tab ${wanted}: ${e.message}`));
+      }
+    })().finally(() => {
+      agentTabSync = null;
+    });
+    return agentTabSync;
   }
 
   async function navigate(
