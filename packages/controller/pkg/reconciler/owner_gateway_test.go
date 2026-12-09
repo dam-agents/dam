@@ -788,7 +788,8 @@ func TestOwnerGateway_TemplateChangesRollOneOwnerAtATime(t *testing.T) {
 	r, _ := setupReconciler(t, agentCR())
 	r.config.VM = config.VMConfig{Gateway: config.VMGateway{PerOwner: true}, Runner: config.VMRunnerSpec{Rollout: config.VMRunnerRollout{MaxConcurrent: 1}}}
 	for _, owner := range []string{"owner-a", "owner-b"} {
-		require.NoError(t, r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, nil)))
+		_, err := r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, nil))
+		require.NoError(t, err)
 	}
 	image := func(owner string) string {
 		dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName("platform", owner), metav1.GetOptions{})
@@ -822,7 +823,8 @@ func TestOwnerGateway_TemplateChangesRollTheWidthOfTheShare(t *testing.T) {
 	r.config.VM = config.VMConfig{Gateway: config.VMGateway{PerOwner: true}, Runner: config.VMRunnerSpec{Rollout: config.VMRunnerRollout{MaxConcurrent: 1, MaxConcurrentPercent: 50}}}
 	owners := []string{"owner-a", "owner-b", "owner-c", "owner-d"}
 	for _, owner := range owners {
-		require.NoError(t, r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, nil)))
+		_, err := r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, nil))
+		require.NoError(t, err)
 	}
 	r.config.EnvoyImage = "envoy:next"
 	r.rollOwnerGateways(ctx)
@@ -881,7 +883,8 @@ func TestOwnerGateway_AnOlderGatewayTakesTheRevisionHistoryLimitWithoutARoll(t *
 	cs := r.client.(*fake.Clientset)
 	cs.ClearActions()
 
-	require.NoError(t, r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment("owner-a", r.config, nil)))
+	_, err = r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment("owner-a", r.config, nil))
+	require.NoError(t, err)
 
 	after, err := deps.Get(ctx, name, metav1.GetOptions{})
 	require.NoError(t, err)
@@ -1262,7 +1265,8 @@ func TestOwnerGateway_AMidRollGatewayTakesACorrectiveChangeWhenTheFleetShrinks(t
 	r.config.VM = config.VMConfig{Gateway: config.VMGateway{PerOwner: true}, Runner: config.VMRunnerSpec{Rollout: config.VMRunnerRollout{MaxConcurrent: 1, MaxConcurrentPercent: 50}}}
 	owners := []string{"owner-a", "owner-b", "owner-c", "owner-d", "owner-e"}
 	for _, owner := range owners {
-		require.NoError(t, r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, nil)))
+		_, err := r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, nil))
+		require.NoError(t, err)
 	}
 	r.config.EnvoyImage = "envoy:next"
 	r.rollOwnerGateways(ctx)

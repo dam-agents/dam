@@ -274,6 +274,110 @@ func TestGatewayNames_ALegacyDeleteRetriesAConflict(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err), "the retry deletes the Secret")
 }
 
+// TEST_SCENARIO: the pass that creates the owner gateway's Deployment writes its files before the Deployment exists, which leaves them with the runner ServiceAccount's reference until the next pass; the Deployment applied in the same pass hands them the reference that collects them, so no window leaves a copy of the owner's credentials with nothing to remove it.
+func TestGatewayNames_TheFirstPassOwnsTheFilesWithTheirDeployment(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	r.client.(*fake.Clientset).PrependReactor("create", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		dep, ok := action.(k8stesting.CreateAction).GetObject().(*appsv1.Deployment)
+		if ok && dep.Name == ownerGatewayName("platform", testOwner) {
+			dep.UID = "dep-uid"
+		}
+		return false, nil, nil
+	})
+	serveOwnerGateway(t, r)
+	require.NoError(t, r.Reconcile(ctx, agent))
+
+	dep, err := r.client.AppsV1().Deployments(ns).Get(ctx, ownerGatewayName("platform", testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	files := getSecret(t, r, ownerGatewayFilesName("platform", testOwner))
+	require.Len(t, files.OwnerReferences, 1)
+	assert.Equal(t, "Deployment", files.OwnerReferences[0].Kind)
+	assert.Equal(t, dep.UID, files.OwnerReferences[0].UID)
+}
+
+// TEST_SCENARIO: an owner gateway's files outlive their Deployment — a runner collected without the gateway cleanup, or a pass that died before the files were reparented — and no reconcile is left for an owner whose last Agent is gone, so the rollout sweep removes both names once the owner has had no Agent for the grace.
+func TestGatewayNames_TheRolloutSweepRemovesOwnerFilesNothingCollects(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+	legacy := getSecret(t, r, filesName).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = legacyName, ""
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
+
+	r.rollOwnerGateways(ctx)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, filesName, metav1.GetOptions{})
+	require.NoError(t, err, "the files wait the grace")
+	now = now.Add(orphanGrace + time.Minute)
+	r.rollOwnerGateways(ctx)
+
+	for _, name := range []string{filesName, legacyName} {
+		_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		assert.True(t, k8serrors.IsNotFound(err), "%s is removed", name)
+	}
+}
+
+// TEST_SCENARIO: an owner gateway whose Deployment was removed out of band while its owner still has an Agent keeps its files however long the sweep runs: the next reconcile or the Deployment's return collects them, and a sweep that guessed otherwise would delete the credentials of a live owner.
+func TestGatewayNames_TheRolloutSweepKeepsOwnerFilesWhileTheOwnerHasAnAgent(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+	legacy := getSecret(t, r, filesName).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = legacyName, ""
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+
+	r.rollOwnerGateways(ctx)
+	now = now.Add(orphanGrace + time.Minute)
+	r.rollOwnerGateways(ctx)
+
+	for _, name := range []string{filesName, legacyName} {
+		_, err := r.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		assert.NoError(t, err, "%s stays while the owner has an Agent", name)
+	}
+}
+
+// TEST_SCENARIO: an operator's Secret under one of an owner gateway's names carries none of the controller's labels, so the sweep leaves it alone even while it removes its own copy beside it.
+func TestGatewayNames_TheRolloutSweepKeepsAForeignSecretAtTheOwnerFilesName(t *testing.T) {
+	ctx, ns := context.Background(), "test-agents"
+	r, _, _ := servedVMReconciler(t)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	filesName, legacyName := ownerGatewayFilesName("platform", testOwner), ownerGatewayName("platform", testOwner)
+	legacy := getSecret(t, r, filesName).DeepCopy()
+	legacy.Name, legacy.ResourceVersion = legacyName, ""
+	_, err := r.client.CoreV1().Secrets(ns).Create(ctx, legacy, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.client.CoreV1().Secrets(ns).Delete(ctx, filesName, metav1.DeleteOptions{}))
+	foreign := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: filesName, Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": "operator"}},
+		Data:       map[string][]byte{"keep": []byte("me")},
+	}
+	_, err = r.client.CoreV1().Secrets(ns).Create(ctx, foreign, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.client.AppsV1().Deployments(ns).Delete(ctx, legacyName, metav1.DeleteOptions{}))
+	deleteAgent(t, r, "my-agent")
+
+	r.rollOwnerGateways(ctx)
+	now = now.Add(orphanGrace + time.Minute)
+	r.rollOwnerGateways(ctx)
+
+	kept, err := r.client.CoreV1().Secrets(ns).Get(ctx, filesName, metav1.GetOptions{})
+	require.NoError(t, err, "an operator's Secret under the files name survives")
+	assert.Equal(t, foreign.Data, kept.Data)
+	_, err = r.client.CoreV1().Secrets(ns).Get(ctx, legacyName, metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err), "the controller's own legacy files are removed beside it")
+}
+
 // TEST_SCENARIO: an owner whose files exist only under the legacy name, written by an older controller, resumes its repair state from that Secret's annotation, and the new Secret wins once it exists.
 func TestGatewayNames_TheSeedFallsBackToTheLegacyFiles(t *testing.T) {
 	ctx := context.Background()

@@ -422,11 +422,12 @@ func (r *AgentReconciler) applyHostRunnerEndpoints(ctx context.Context, svc *cor
 
 // UNIT_BOUNDARY_DESCRIPTION: how long a runner that cannot be reached, and whose owner has no Agent of any kind, is kept before the sweep removes it anyway. Only an agent's reconcile creates a runner, so such a runner serves nobody; the grace covers a runner that is merely restarting while its owner's Agents are being recreated. A machine that no Agent claims waits the same grace before the sweep collects it, since a List that reads empty comes and goes, and an Agent's workspace has no backup.
 const (
-	orphanGrace           = 30 * time.Minute
-	orphanAnchorPrefix    = "anchor/"
-	orphanReleasePrefix   = "release/"
-	orphanMachinePrefix   = "machine/"
-	orphanOwnerlessPrefix = "ownerless/"
+	orphanGrace            = 30 * time.Minute
+	orphanAnchorPrefix     = "anchor/"
+	orphanReleasePrefix    = "release/"
+	orphanMachinePrefix    = "machine/"
+	orphanOwnerlessPrefix  = "ownerless/"
+	orphanOwnerFilesPrefix = "owner-files/"
 )
 
 type graceTracker struct {

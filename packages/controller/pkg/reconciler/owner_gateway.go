@@ -26,6 +26,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -541,8 +542,18 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	if err != nil {
 		return nil, fmt.Errorf("applying the owner gateway's objects: %w", err)
 	}
-	if err := r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, refs)); err != nil {
+	applied, err := r.applyOwnerGatewayDeployment(ctx, buildOwnerGatewayDeployment(owner, r.config, refs))
+	if err != nil {
 		return nil, fmt.Errorf("applying the owner gateway %s: %w", name, err)
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the pass that creates the Deployment writes the files before it exists, which leaves them with the runner ServiceAccount's reference until the next pass; the Deployment applied here hands them the reference that collects them, in this same pass, except while it is terminating, when the references the Secret already has are what keeps it collectable. The write names the files Secret alone, so the legacy mirror keeps the references it had.
+	if applied != nil && applied.UID != "" && applied.DeletionTimestamp == nil {
+		if depRefs := deploymentOwnerRefs(applied); !equality.Semantic.DeepEqual(files.OwnerReferences, depRefs) {
+			files.OwnerReferences = depRefs
+			if err := r.applyOwnerGatewayFiles(ctx, files); err != nil {
+				return nil, fmt.Errorf("giving the owner gateway's files their Deployment: %w", err)
+			}
+		}
 	}
 	r.retireLegacyOwnerFiles(ctx, owner)
 	if r.ownerGatewayOn(owner) {
@@ -552,6 +563,11 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the files Secret goes with the owner gateway's Deployment, so a controller from before the rename that deletes the Deployment and the legacy Secret cannot leave the files and their copied credentials behind. Until the Deployment exists the Secret keeps the runner ServiceAccount's reference, so it is never ownerless; the Deployment is itself owned by that ServiceAccount, so an uninstall still collects the files through it. No blockOwnerDeletion: the controller may not set it on a Deployment. Only a read that finds no Deployment falls back: any other failure returns before the write, so a Secret the Deployment already owns keeps that reference. While the Deployment is terminating the references the Secret already has stay too: the owner it names is being collected, and swapping it for the ServiceAccount would take the Deployment's reference away before the garbage collector finds the Secret.
+// UNIT_BOUNDARY_DESCRIPTION: the reference the files Secret carries to the Deployment that owns it.
+func deploymentOwnerRefs(dep *appsv1.Deployment) []metav1.OwnerReference {
+	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: dep.Name, UID: dep.UID, Controller: new(true)}}
+}
+
 func (r *AgentReconciler) ownerGatewayFilesRefs(ctx context.Context, owner string, runnerRefs []metav1.OwnerReference) ([]metav1.OwnerReference, error) {
 	dep, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
@@ -573,7 +589,7 @@ func (r *AgentReconciler) ownerGatewayFilesRefs(ctx context.Context, owner strin
 	if dep.UID == "" {
 		return runnerRefs, nil
 	}
-	return []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: dep.Name, UID: dep.UID, Controller: new(true)}}, nil
+	return deploymentOwnerRefs(dep), nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a pod rolled out before the files moved to their own name still mounts the legacy Secret and reads its credentials from it, so while that Secret exists it is rewritten with the same bytes as the new one, and a revoked grant reaches the old pod even when its roll waits for a place in the roll budget. It is never created: a gateway that has no legacy Secret has no pod that needs one. Only a Secret that carries the owner gateway's labels is written, so an operator's Secret that happens to hold the legacy name never receives the owner's credentials. Once one read finds it absent, no later pass of this controller's run reads again.
@@ -697,15 +713,17 @@ func (r *AgentReconciler) ensureOwnerGatewayServiceAccount(ctx context.Context, 
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a template change of an owner gateway (its Envoy or resolver image, the install's trust settings) restarts egress for every running agent of the owner, and one controller release would restart every owner at the same moment. The surge keeps the old pod serving until the new one is ready, so each roll costs the owner its open connections only; and a changed template waits for a place in the same roll budget runner rolls use — the roll's width (`rollout.maxConcurrent`, or `rollout.maxConcurrentPercent` of the install's gateways) mid-roll at once — under the same lock. A gateway is mid-roll from its update until its Deployment has rolled out. Listener, resolver, credential and leaf changes never touch the template, so they never roll. A Deployment never deadlocks on a pod stuck on a superseded template the way a StatefulSet does, so it needs no forced eviction: the old pod keeps serving and the stuck new one is replaced by the next template change.
-func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desired *appsv1.Deployment) error {
+func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desired *appsv1.Deployment) (*appsv1.Deployment, error) {
 	cli := r.client.AppsV1().Deployments(desired.Namespace)
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	var applied *appsv1.Deployment
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		hash := templateHash(desired.Spec.Template, desired.Spec.Strategy)
 		existing, err := cli.Get(ctx, desired.Name, metav1.GetOptions{})
 		if k8serrors.IsNotFound(err) {
 			metav1.SetMetaDataAnnotation(&desired.ObjectMeta, annStatefulSetTemplate, hash)
-			_, err = cli.Create(ctx, desired, metav1.CreateOptions{})
+			created, err := cli.Create(ctx, desired, metav1.CreateOptions{})
 			if err == nil {
+				applied = created
 				slog.Info("owner gateway: created", "deployment", desired.Name)
 			}
 			return err
@@ -713,6 +731,7 @@ func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desir
 		if err != nil {
 			return err
 		}
+		applied = existing
 		if existing.Annotations[annStatefulSetTemplate] == hash {
 			adopted := adoptRevisionHistoryLimit(existing, desired.Spec.RevisionHistoryLimit)
 			settled := existing.Annotations[annRunnerRolledAt] != "" && runnerPodRolledOut(existing)
@@ -747,6 +766,7 @@ func (r *AgentReconciler) applyOwnerGatewayDeployment(ctx context.Context, desir
 		_, err = cli.Update(ctx, existing, metav1.UpdateOptions{})
 		return err
 	})
+	return applied, err
 }
 
 func (r *AgentReconciler) ownerGatewaysMidRoll(ctx context.Context) (rolling []string, total int, err error) {
@@ -781,7 +801,7 @@ func (r *AgentReconciler) ownerGatewayFailure(ctx context.Context, owner string)
 	return "", "", false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each; the legacy files Secret, which this controller no longer creates, is the exception, and legacyDelete deletes it. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
+// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each; the legacy files Secret, which this controller no longer creates, is the exception, and deleteLabelled deletes it. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
 func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) (found, complete bool) {
 	name, ns := ownerGatewayName(r.config.ReleaseName, owner), r.config.Namespace
 	files := ownerGatewayFilesName(r.config.ReleaseName, owner)
@@ -820,19 +840,19 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 	}
 	secrets := r.client.CoreV1().Secrets(ns)
 	r.forgetSecretKey(name)
-	legacyFound, legacyComplete := legacyDelete(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
+	legacyFound, legacyComplete := deleteLabelled(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
 	return found || legacyFound, complete && legacyComplete
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a legacy object is one this controller no longer creates and only ever deletes, so an operator's object may hold its name: it goes only when it still carries the labels the old builder set, and only at the UID and resource version it was read at, so an object that is not ours, or that was written between the read and the delete, stays. A conflict means the object changed under the delete — its metadata as much as its content — so it is read once more and the delete is retried at what that read saw, and only the second conflict, or any other failure, is reported as unfinished. A read that found none, or one that is not ours, leaves nothing to delete; a read or a delete that failed holds the deletes open, so the sweep comes back rather than settle over an object that is still there.
-func legacyDelete[T metav1.Object](ctx context.Context, name string, labels map[string]string, get func(context.Context, string, metav1.GetOptions) (T, error), remove func(context.Context, string, metav1.DeleteOptions) error) (found, complete bool) {
+// UNIT_BOUNDARY_DESCRIPTION: an object this controller owns — one it no longer creates, as the legacy names are, or a copy of the owner's credentials that outlived its Deployment — may share its name with an operator's object, so it goes only when it still carries the labels the controller sets on it, and only at the UID and resource version it was read at: an object that is not ours, or that was written between the read and the delete, stays. A conflict means the object changed under the delete — its metadata as much as its content — so it is read once more and the delete is retried at what that read saw, and only the second conflict, or any other failure, is reported as unfinished. A read that found none, or one that is not ours, leaves nothing to delete; a read or a delete that failed holds the deletes open, so the sweep comes back rather than settle over an object that is still there.
+func deleteLabelled[T metav1.Object](ctx context.Context, name string, labels map[string]string, get func(context.Context, string, metav1.GetOptions) (T, error), remove func(context.Context, string, metav1.DeleteOptions) error) (found, complete bool) {
 	for attempt := range 2 {
 		legacy, err := get(ctx, name, metav1.GetOptions{})
 		if k8serrors.IsNotFound(err) {
 			return false, true
 		}
 		if err != nil {
-			slog.Warn("removing a legacy object", "name", name, "error", err)
+			slog.Warn("removing a labelled object", "name", name, "error", err)
 			return false, false
 		}
 		if !equality.Semantic.DeepDerivative(labels, legacy.GetLabels()) {
@@ -848,11 +868,11 @@ func legacyDelete[T metav1.Object](ctx context.Context, name string, labels map[
 			return false, true
 		}
 		if !k8serrors.IsConflict(err) {
-			slog.Warn("removing a legacy object", "name", name, "error", err)
+			slog.Warn("removing a labelled object", "name", name, "error", err)
 			return false, false
 		}
 		if attempt == 1 {
-			slog.Warn("removing a legacy object: it changed under every delete, leaving it to the next pass", "name", name, "error", err)
+			slog.Warn("removing a labelled object: it changed under every delete, leaving it to the next pass", "name", name, "error", err)
 		}
 	}
 	return false, false
@@ -1028,7 +1048,7 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		}
 	}
 	configMaps := r.client.CoreV1().ConfigMaps(ns)
-	bootstrapFound, bootstrapComplete := legacyDelete(ctx, legacyEnvoyBootstrapName(name), map[string]string{LabelAgent: name}, configMaps.Get, configMaps.Delete)
+	bootstrapFound, bootstrapComplete := deleteLabelled(ctx, legacyEnvoyBootstrapName(name), map[string]string{LabelAgent: name}, configMaps.Get, configMaps.Delete)
 	recordGatewayDeletes(&r.ownGatewayGone, name, found || bootstrapFound, complete && bootstrapComplete, r.clockNow())
 }
 
@@ -1620,6 +1640,69 @@ func (r *AgentReconciler) rollOwnerGateways(ctx context.Context) {
 		lock.Unlock()
 		if err != nil {
 			slog.Warn("owner gateway rollout: applying an owner gateway failed", "owner", owner, "error", err)
+		}
+	}
+	r.retireOrphanOwnerFiles(ctx, list.Items)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's files Secret carries copies of the owner's credentials, and it is written before the Deployment that collects it exists, so a pass that stops between the two leaves it with the runner ServiceAccount's reference; a runner collected without the gateway cleanup — the sweep that removes an unreachable one, or a pass that died — leaves it with the reference to an object that is gone. Nothing else looks for that copy, and an owner whose last Agent is gone has no reconcile left to retire it. So this pass lists the files Secrets by their labels, and removes both names of an owner whose gateway Deployment no longer exists and who has had no Agent in either store for the same grace the other orphan sweeps use, since a runner that is merely restarting reads the same way. It deletes only what still carries the controller's labels, at the UID and resource version it read, so an operator's Secret under either name stays.
+func (r *AgentReconciler) retireOrphanOwnerFiles(ctx context.Context, gateways []appsv1.Deployment) {
+	if err := r.assertStoreAbsorbed(ctx); err != nil {
+		slog.Warn("orphan owner files: skipped, the Agent store is not the absorbed one", "error", err)
+		return
+	}
+	ns := r.config.Namespace
+	listed, err := r.meta.Resource(secretsGVR).Namespace(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent})
+	if err != nil {
+		slog.Warn("orphan owner files: listing Secrets failed", "error", err)
+		return
+	}
+	gated := map[string]bool{}
+	for i := range gateways {
+		if owner := gateways[i].Labels[envoyOwnerLabel]; owner != "" {
+			gated[owner] = true
+		}
+	}
+	owners := map[string]bool{}
+	for i := range listed.Items {
+		owner := listed.Items[i].Labels[envoyOwnerLabel]
+		if owner == "" || gated[owner] {
+			continue
+		}
+		// UNIT_BOUNDARY_DESCRIPTION: the leaf Secret of an owner gateway carries the same labels, so a candidate is one of the two Secrets the gateway's files live under, named for the owner it serves.
+		if name := listed.Items[i].Name; name != ownerGatewayFilesName(r.config.ReleaseName, owner) && name != ownerGatewayName(r.config.ReleaseName, owner) {
+			continue
+		}
+		owners[owner] = true
+	}
+	secrets := r.client.CoreV1().Secrets(ns)
+	for owner := range owners {
+		key := orphanOwnerFilesPrefix + owner
+		agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
+		if err != nil {
+			slog.Warn("orphan owner files: listing an owner's Agents failed", "owner", owner, "error", err)
+			continue
+		}
+		if len(agents) > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
+			r.orphans.clear(key)
+			continue
+		}
+		if _, first, expired := r.orphans.check(key, r.clockNow(), orphanGrace); first || !expired {
+			if first {
+				slog.Info("orphan owner files: an owner's gateway is gone and it has no Agent left; its files are removed if that lasts", "owner", owner, "grace", orphanGrace)
+			}
+			continue
+		}
+		complete := true
+		for _, name := range []string{ownerGatewayFilesName(r.config.ReleaseName, owner), ownerGatewayName(r.config.ReleaseName, owner)} {
+			found, done := deleteLabelled(ctx, name, ownerGatewayLabels(r.config.ReleaseName, owner), secrets.Get, secrets.Delete)
+			complete = complete && done
+			if found {
+				slog.Info("orphan owner files: removed an owner gateway's files nothing collects", "secret", name, "owner", owner)
+			}
+		}
+		if complete {
+			r.orphans.clear(key)
 		}
 	}
 }
