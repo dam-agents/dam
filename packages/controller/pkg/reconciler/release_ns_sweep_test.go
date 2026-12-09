@@ -4,7 +4,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
-	"strings"
+	"maps"
 	"testing"
 	"time"
 
@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -32,7 +33,8 @@ import (
 // TEST_OVERVIEW: it finds at once, whether its Agent lives or not.
 // TEST_OVERVIEW: The per-agent ext-authz Service an earlier release wrote is retired on the same pass,
 // TEST_OVERVIEW: once no gateway pod can still dial it: a pod without the shared label holds back its
-// TEST_OVERVIEW: own Agent's Service, or those of every Agent of its owner.
+// TEST_OVERVIEW: own Agent's Service, or those of every Agent of its owner. The legacy bootstrap
+// TEST_OVERVIEW: ConfigMap of an Agent goes under the same hold.
 
 // TEST_SCENARIO: A clean pass over a fleet of healthy Agents lists the fleet once and reads no Agent
 // TEST_SCENARIO: live; the one object whose Agent is gone is the only thing re-read, and only to
@@ -245,13 +247,12 @@ type gatewayPodShape struct {
 	phase       corev1.PodPhase
 	created     time.Time
 	terminating bool
-	annotations map[string]string
 }
 
 func createGatewayPodShape(t *testing.T, client *fake.Clientset, name string, shape gatewayPodShape) {
 	t.Helper()
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents", Labels: shape.labels, Annotations: shape.annotations, CreationTimestamp: metav1.NewTime(shape.created)},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents", Labels: shape.labels, CreationTimestamp: metav1.NewTime(shape.created)},
 		Status:     corev1.PodStatus{Phase: shape.phase},
 	}
 	if shape.terminating {
@@ -340,7 +341,7 @@ func TestReleaseNsSweepHoldsBackTheServiceOfTheGatewayPodThatStillHasIt(t *testi
 		"running":     {pod: gatewayPodShape{labels: ownGatewayPodLabels("agent-1")}, holdsBack: true},
 		"pending":     {pod: gatewayPodShape{labels: ownGatewayPodLabels("agent-1"), phase: corev1.PodPending}, holdsBack: true},
 		"terminating": {pod: gatewayPodShape{labels: ownGatewayPodLabels("agent-1"), terminating: true}, holdsBack: true},
-		"shared":      {pod: gatewayPodShape{labels: sharedExtAuthzPodLabels("agent-1"), created: bootstrapBase.Add(2 * time.Hour)}, holdsBack: false},
+		"shared":      {pod: gatewayPodShape{labels: sharedExtAuthzPodLabels("agent-1")}, holdsBack: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			agents := anchorPassAgents(2)
@@ -349,11 +350,6 @@ func TestReleaseNsSweepHoldsBackTheServiceOfTheGatewayPodThatStillHasIt(t *testi
 				for _, agent := range agents {
 					legacyExtAuthzService(t, r, agent.Name, "")
 				}
-				cm := bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase)
-				cm.Namespace = "test-agents"
-				_, err := client.CoreV1().ConfigMaps("test-agents").Create(ctx, cm, metav1.CreateOptions{})
-				require.NoError(t, err)
-				want.pod.annotations = map[string]string{annGatewayBootstrapRev: bootstrapRev(cm)}
 				createGatewayPodShape(t, client, "agent-1-gateway-0", want.pod)
 
 				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
@@ -365,7 +361,7 @@ func TestReleaseNsSweepHoldsBackTheServiceOfTheGatewayPodThatStillHasIt(t *testi
 	}
 }
 
-// TEST_SCENARIO: an owner gateway renders every machine of its owner, so a pod of it without the shared label holds back the Services of every Agent of that owner, and only those: another owner's Agent is judged on its own gateway pods, and an Agent whose owner cannot be read waits with them. A proven files Secret does not lift that hold, since the pod that runs the old template still dials the per-agent host.
+// TEST_SCENARIO: an owner gateway renders every machine of its owner, so a pod of it without the shared label holds back the Services of every Agent of that owner, and only those: another owner's Agent is judged on its own gateway pods, and an Agent whose owner cannot be read waits with them.
 func TestReleaseNsSweepHoldsBackAnOwnerGatewaysAgents(t *testing.T) {
 	agents := anchorPassAgents(3)
 	agents[2].Labels = map[string]string{envoyOwnerLabel: "owner-2"}
@@ -378,13 +374,7 @@ func TestReleaseNsSweepHoldsBackAnOwnerGatewaysAgents(t *testing.T) {
 			legacyExtAuthzService(t, r, agent.Name, "")
 		}
 		createGatewayPodShape(t, client, "platform-gateway-owner-1-0", gatewayPodShape{labels: ownerGatewayPodLabels("owner-1"), phase: corev1.PodRunning})
-		ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
-		start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
-		r.clock = func() time.Time { return start }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "the owner's files are not proven yet")
 
-		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
 		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 
 		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "an owner gateway pod without the label still renders this Agent")
@@ -424,46 +414,27 @@ func TestANewAgentGetsNoPerAgentExtAuthzService(t *testing.T) {
 	assert.True(t, perAgentServiceRetired(t, r, "my-agent"), "a new Agent was given a per-agent ext-authz Service")
 }
 
-// TEST_SCENARIO: a label says what the controller that set a pod's template rendered, not what the pod mounted, so after a rollback and a roll forward an owner gateway pod can carry it while its files Secret still holds the per-agent clusters of the older release. The sweep therefore retires nothing until this controller has run long enough for its owner rollout sweep and the kubelet's sync to have rewritten that Secret, and it retires once it has.
+// TEST_SCENARIO: a previous leader's last writes can land after this process starts, so the sweep retires nothing, Services and legacy bootstrap ConfigMaps alike, until this controller has run for the hold, and retires once it has.
 func TestReleaseNsSweepWaitsOutTheControllersStart(t *testing.T) {
 	agents := anchorPassAgents(2)
-	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
 		ctx := context.Background()
 		for _, agent := range agents {
 			legacyExtAuthzService(t, r, agent.Name, "")
 		}
+		legacyBootstrapConfigMap(t, client, agents[0].Name)
 
 		r.clock = func() time.Time { return r.startedAt.Add(extAuthzRetireHold - time.Minute) }
 		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, agents[0].Name), "a Service was retired before this controller could have rewritten its gateway")
+		assert.False(t, perAgentServiceRetired(t, r, agents[0].Name), "a Service was retired before the start hold ran out")
+		assert.True(t, legacyBootstrapExists(t, client, agents[0].Name), "a legacy bootstrap was retired before the start hold ran out")
 
 		r.clock = func() time.Time { return r.startedAt.Add(extAuthzRetireHold) }
 		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 		assert.True(t, perAgentServiceRetired(t, r, agents[0].Name), "a Service nothing dials outlived the hold")
 		assert.True(t, perAgentServiceRetired(t, r, agents[1].Name), "a Service nothing dials outlived the hold")
+		assert.False(t, legacyBootstrapExists(t, client, agents[0].Name), "a legacy bootstrap nothing mounts outlived the hold")
 	})
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's cluster file as this release writes it, with the one address in it.
-func ownerClusterFile(host string) []byte {
-	return []byte(`{"version_info":"o7","type_url":"type.googleapis.com/envoy.config.cluster.v3.Cluster","resources":[` +
-		`{"name":"ext_authz_cluster_agent-0","load_assignment":{"cluster_name":"ext_authz_cluster_agent-0","endpoints":[` +
-		`{"lb_endpoints":[{"endpoint":{"address":{"socket_address":{"address":"` + host + `","port_value":4002}}}}]}]}}]}`)
-}
-
-func ownerFilesSecret(t *testing.T, r *AgentReconciler, owner string, cds []byte) *corev1.Secret {
-	t.Helper()
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      ownerGatewayName(r.config.ReleaseName, owner),
-			Namespace: r.config.Namespace,
-			Labels:    ownerGatewayPodLabels(owner),
-		},
-		Data: map[string][]byte{ownerGatewayCDSKey: cds},
-	}
-	created, err := r.client.CoreV1().Secrets(r.config.Namespace).Create(context.Background(), secret, metav1.CreateOptions{})
-	require.NoError(t, err)
-	return created
 }
 
 func ownGatewayStatefulSet(agent string) *appsv1.StatefulSet {
@@ -565,129 +536,6 @@ func TestReleaseNsSweepHoldsBackAnOwnerGatewaysOldDeployment(t *testing.T) {
 	})
 }
 
-// TEST_SCENARIO: a labelled owner gateway pod reads its files again, so the label is no proof of what the owner's cluster file dials: a file an older controller left naming a per-agent host holds its Agents back, and so does one the sweep cannot parse, which proves nothing either.
-func TestReleaseNsSweepHoldsBackAnOwnerWhoseFilesStillDialThePerAgentHost(t *testing.T) {
-	for name, cds := range map[string][]byte{
-		"per-agent host":  ownerClusterFile("platform-extauthz-agent-0.default.svc.cluster.local"),
-		"unparseable":     []byte("not a discovery response"),
-		"no cluster file": nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			agents := anchorPassAgents(2)
-			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
-				ctx := context.Background()
-				for _, agent := range agents {
-					legacyExtAuthzService(t, r, agent.Name, "")
-				}
-				ownerFilesSecret(t, r, "owner-1", cds)
-				start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
-				r.clock = func() time.Time { return start }
-				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-
-				r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
-				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-
-				for _, agent := range agents {
-					assert.False(t, perAgentServiceRetired(t, r, agent.Name), "an owner whose cluster file does not prove the shared host was retired")
-				}
-			})
-		})
-	}
-}
-
-// TEST_SCENARIO: an owner gateway's cluster file that dials the shared Service is what the pods read within the kubelet's sync, so the sweep waits one sync interval after first seeing it before its Agents' Services go, and the kubelet asks no Agent for anything meanwhile.
-func TestReleaseNsSweepWaitsForAnOwnerCleanFilesToReachItsPods(t *testing.T) {
-	agents := anchorPassAgents(2)
-	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
-		ctx := context.Background()
-		for _, agent := range agents {
-			legacyExtAuthzService(t, r, agent.Name, "")
-		}
-		secret := ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
-		start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
-		r.clock = func() time.Time { return start }
-
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file was trusted on the pass that first saw it")
-
-		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait - time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file was trusted before the kubelet could have synced it")
-
-		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file held its owner's Services back past a sync")
-		assert.True(t, perAgentServiceRetired(t, r, "agent-1"), "a clean file held its owner's Services back past a sync")
-		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, secret.Name, metav1.GetOptions{})
-		require.NoError(t, err, "the sweep removed the owner's files")
-	})
-}
-
-// TEST_SCENARIO: the owner's cluster file cannot be read, so nothing proves what its gateway dials: the pass retires nothing and reports the failure, which the next pass answers with a fresh read.
-func TestReleaseNsSweepRetiresNothingWhenAnOwnerFilesCannotBeRead(t *testing.T) {
-	agents := anchorPassAgents(2)
-	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
-		ctx := context.Background()
-		for _, agent := range agents {
-			legacyExtAuthzService(t, r, agent.Name, "")
-		}
-		secret := ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
-		client.PrependReactor("get", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
-			if action.(k8stesting.GetAction).GetName() != secret.Name {
-				return false, nil, nil
-			}
-			return true, nil, stderrors.New("the API server is not answering")
-		})
-
-		require.Error(t, r.ReconcileOrphanReleaseNsResources(ctx))
-
-		for _, agent := range agents {
-			assert.False(t, perAgentServiceRetired(t, r, agent.Name), "%s went on a read that failed", agent.Name)
-		}
-	})
-}
-
-// TEST_SCENARIO: an owner gateway's cluster file can go back to dialling a per-agent host — a rollback leaves the file that way — so a clean sighting from before it must not count when it comes back clean: the wait starts again, or the pods would be assumed to have read a file they have not.
-func TestReleaseNsSweepWaitsAgainForAnOwnerFilesThatCameBackClean(t *testing.T) {
-	agents := anchorPassAgents(2)
-	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
-		ctx := context.Background()
-		for _, agent := range agents {
-			legacyExtAuthzService(t, r, agent.Name, "")
-		}
-		secret := ownerFilesSecret(t, r, "owner-1", ownerClusterFile("platform-extauthz.default.svc.cluster.local"))
-		start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
-		r.clock = func() time.Time { return start }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-
-		secret.Data[ownerGatewayCDSKey] = ownerClusterFile("platform-extauthz-agent-0.default.svc.cluster.local")
-		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
-		require.NoError(t, err)
-		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a file that came back dialling the per-agent host was not held back")
-
-		secret.Data[ownerGatewayCDSKey] = ownerClusterFile("platform-extauthz.default.svc.cluster.local")
-		_, err = r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
-		require.NoError(t, err)
-		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + 2*time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a sighting from before the file went dirty was spent on its clean copy again")
-
-		r.clock = func() time.Time { return start.Add(2*extAuthzOwnerFilesSyncWait + 2*time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a clean file held its owner's Services back past a sync")
-	})
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: an owner gateway pod as this release's template makes it: labelled, so only the files it mounts can still dial a
-// UNIT_BOUNDARY_DESCRIPTION: per-agent host.
-func sharedOwnerGatewayPodLabels(owner string) map[string]string {
-	labels := ownerGatewayPodLabels(owner)
-	labels[labelExtAuthzShared] = "shared"
-	return labels
-}
-
 // TEST_SCENARIO: the pass reads the producers of gateway pods before the pods themselves, so a pod an old template starts while the pass runs is
 // TEST_SCENARIO: caught either way round: its workload was read first, and it is in the pod list read last. Here a StatefulSet an older controller
 // TEST_SCENARIO: left creates its pod while the list of them is being answered.
@@ -716,237 +564,138 @@ func TestReleaseNsSweepSeesAPodItsWorkloadCreatedMidPass(t *testing.T) {
 	})
 }
 
-// TEST_SCENARIO: a labelled owner gateway pod whose files are gone still reads the files it mounted, so an owner with a pod but no files Secret is
-// TEST_SCENARIO: not proven and holds its Agents back; an owner with neither has no gateway to dial anything, and its Agents' Services go.
-func TestReleaseNsSweepHoldsBackAnOwnerGatewayWhoseFilesAreGone(t *testing.T) {
+// UNIT_BOUNDARY_DESCRIPTION: the bootstrap ConfigMap an earlier release mounted into an Agent's own gateway, as its builder wrote it, with the UID the API server gives it.
+func legacyBootstrapConfigMap(t *testing.T, client *fake.Clientset, agent string) {
+	t.Helper()
+	_, err := client.CoreV1().ConfigMaps("test-agents").Create(context.Background(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: legacyEnvoyBootstrapName(agent), Namespace: "test-agents", Labels: map[string]string{LabelAgent: agent}, UID: types.UID("cm-uid-" + agent),
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+}
+
+func legacyBootstrapExists(t *testing.T, client *fake.Clientset, agent string) bool {
+	t.Helper()
+	_, err := client.CoreV1().ConfigMaps("test-agents").Get(context.Background(), legacyEnvoyBootstrapName(agent), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false
+	}
+	require.NoError(t, err)
+	return true
+}
+
+// TEST_SCENARIO: an Agent's legacy bootstrap ConfigMap goes under the hold its Service goes under: with its Service, and alone when the Service is already gone. The bootstrap the labelled gateway mounts, and a ConfigMap another name, stay, and the delete carries the UID the list showed.
+func TestReleaseNsSweepRetiresLegacyBootstrapConfigMaps(t *testing.T) {
+	agents := anchorPassAgents(3)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		legacyExtAuthzService(t, r, "agent-0", "")
+		legacyBootstrapConfigMap(t, client, "agent-0")
+		legacyBootstrapConfigMap(t, client, "agent-1")
+		for _, name := range []string{EnvoyBootstrapName("agent-1"), "agent-1-envoy-bootstrap-copy"} {
+			_, err := client.CoreV1().ConfigMaps("test-agents").Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: "test-agents", Labels: map[string]string{LabelAgent: "agent-1"},
+			}}, metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+		var preconditions []*metav1.Preconditions
+		client.PrependReactor("delete", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			preconditions = append(preconditions, action.(k8stesting.DeleteActionImpl).DeleteOptions.Preconditions)
+			return false, nil, nil
+		})
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
+
+		assert.True(t, perAgentServiceRetired(t, r, "agent-0"))
+		assert.False(t, legacyBootstrapExists(t, client, "agent-0"), "the legacy bootstrap outlived its Agent's Service")
+		assert.False(t, legacyBootstrapExists(t, client, "agent-1"), "a legacy bootstrap with no Service to retire was left")
+		for _, name := range []string{EnvoyBootstrapName("agent-1"), "agent-1-envoy-bootstrap-copy"} {
+			_, err := client.CoreV1().ConfigMaps("test-agents").Get(ctx, name, metav1.GetOptions{})
+			assert.NoError(t, err, "%s is not a legacy bootstrap", name)
+		}
+		require.Len(t, preconditions, 2)
+		for _, p := range preconditions {
+			require.NotNil(t, p)
+			require.NotNil(t, p.UID)
+			assert.Contains(t, string(*p.UID), "cm-uid-agent-")
+		}
+	})
+}
+
+// TEST_SCENARIO: a gateway pod without the shared label, or an old workload that makes one, may still mount the legacy bootstrap, so it holds the ConfigMap back with the Service. A pod that carries the label mounts the new name and holds nothing.
+func TestReleaseNsSweepHoldsBackALegacyBootstrapUnderTheServicesHold(t *testing.T) {
 	for name, want := range map[string]struct {
-		pod       bool
+		labels    map[string]string
 		holdsBack bool
 	}{
-		"pod and no files": {pod: true, holdsBack: true},
-		"neither":          {},
+		"unlabelled pod": {labels: ownGatewayPodLabels("agent-1"), holdsBack: true},
+		"labelled pod":   {labels: sharedExtAuthzPodLabels("agent-1")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			agents := anchorPassAgents(2)
+			agents := anchorPassAgents(4)
 			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
 				ctx := context.Background()
-				for _, agent := range agents {
-					legacyExtAuthzService(t, r, agent.Name, "")
+				legacyExtAuthzService(t, r, "agent-1", "")
+				for _, agent := range []string{"agent-0", "agent-1", "agent-2"} {
+					legacyBootstrapConfigMap(t, client, agent)
 				}
-				if want.pod {
-					createGatewayPodShape(t, client, "platform-gateway-owner-1", gatewayPodShape{labels: sharedOwnerGatewayPodLabels("owner-1")})
-				}
+				createGatewayPodShape(t, client, "agent-1-gateway-0", gatewayPodShape{labels: want.labels})
+				legacyBootstrapConfigMap(t, client, "agent-3")
+				labels := maps.Clone(want.labels)
+				labels[LabelAgent], labels[LabelPair] = "agent-3", "agent-3"
+				createGatewayPodShape(t, client, "agent-3-gateway-0", gatewayPodShape{labels: labels})
 
 				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 
-				for _, agent := range agents {
-					assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, agent.Name), "the owner's Agents were judged wrongly")
-				}
+				assert.Equal(t, want.holdsBack, legacyBootstrapExists(t, client, "agent-3"), "a bootstrap with no Service was not held back with its pod")
+
+				assert.Equal(t, want.holdsBack, legacyBootstrapExists(t, client, "agent-1"), "the held Agent's bootstrap was judged wrongly")
+				assert.Equal(t, want.holdsBack, !perAgentServiceRetired(t, r, "agent-1"), "the Service and the bootstrap were not held together")
+				assert.False(t, legacyBootstrapExists(t, client, "agent-0"), "a bootstrap no gateway holds back outlived the pass")
+				assert.False(t, legacyBootstrapExists(t, client, "agent-2"), "a bootstrap no gateway holds back outlived the pass")
 			})
 		})
 	}
 }
 
-// TEST_SCENARIO: an Agent the fleet read cannot place may belong to any owner, so it waits while any owner's files are unproven, dirty or too
-// TEST_SCENARIO: freshly clean, and goes once every one of them is proven. The owner in play serves no Agent of its own here, so only the files it
-// TEST_SCENARIO: holds bring it into the pass at all.
-func TestReleaseNsSweepHoldsBackAnAgentItCannotPlaceUntilEveryOwnerIsProven(t *testing.T) {
-	unplaced := anchorPassAgents(1)[0]
-	unplaced.Name, unplaced.UID = "agent-unplaced", "uid-agent-unplaced"
-	unplaced.Labels = nil
-	agents := append(anchorPassAgents(1), unplaced)
-	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
-		ctx := context.Background()
-		for _, agent := range agents {
-			legacyExtAuthzService(t, r, agent.Name, "")
-		}
-		createGatewayPodShape(t, client, "platform-gateway-owner-2", gatewayPodShape{labels: sharedOwnerGatewayPodLabels("owner-2")})
-		files := ownerFilesSecret(t, r, "owner-2", ownerClusterFile("platform-extauthz-agent-9.default.svc.cluster.local"))
-		start := r.startedAt.Add(extAuthzRetireHold + time.Minute)
-		r.clock = func() time.Time { return start }
-
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-unplaced"), "an Agent with no owner went while an owner's files were dirty")
-		assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "an Agent whose owner has no gateway at all was held back")
-
-		files.Data[ownerGatewayCDSKey] = ownerClusterFile("platform-extauthz.default.svc.cluster.local")
-		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Update(ctx, files, metav1.UpdateOptions{})
-		require.NoError(t, err)
-		r.clock = func() time.Time { return start.Add(time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.False(t, perAgentServiceRetired(t, r, "agent-unplaced"), "an owner's files were trusted as soon as they were seen clean")
-
-		r.clock = func() time.Time { return start.Add(extAuthzOwnerFilesSyncWait + 2*time.Minute) }
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-		assert.True(t, perAgentServiceRetired(t, r, "agent-unplaced"), "an Agent with no owner outlived every owner being proven")
-	})
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the time every bootstrap fixture is measured from.
-var bootstrapBase = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's envoy bootstrap ConfigMap as the API server keeps it: the bytes this release renders, or the legacy ones a rollback
-// UNIT_BOUNDARY_DESCRIPTION: writes (the same bytes with the ext-authz cluster on the Agent's own host), and when a manager last wrote it. A zero write means no
-// UNIT_BOUNDARY_DESCRIPTION: manager recorded a time.
-func bootstrapConfigMap(t *testing.T, r *AgentReconciler, agent string, legacy bool, written time.Time) *corev1.ConfigMap {
-	t.Helper()
-	cm, err := BuildEnvoyBootstrapConfigMap(agent, "", r.config, metav1.OwnerReference{}, nil, nil, gatewayChoices{})
-	require.NoError(t, err)
-	if legacy {
-		cm.Data["envoy.yaml"] = strings.ReplaceAll(cm.Data["envoy.yaml"], r.config.ExtAuthzHost(), r.config.ExtAuthzHostFor(agent))
-	}
-	require.Contains(t, cm.Data["envoy.yaml"], r.config.ExtAuthzHostFor(agent), "the authority names the per-agent host in either shape")
-	cm.CreationTimestamp = metav1.NewTime(written)
-	if !written.IsZero() {
-		cm.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "platform-controller", Operation: metav1.ManagedFieldsOperationApply, Time: &metav1.Time{Time: written}}}
-	}
-	return cm
-}
-
-// TEST_SCENARIO: a labelled own gateway pod is no proof of what it dials: Envoy reads its bootstrap once, at start, and a rollback writes legacy bytes that
-// TEST_SCENARIO: a still-labelled StatefulSet's new pod then starts on. A pod counts only when its ConfigMap dials the shared host, hashes to the digest the pod's
-// TEST_SCENARIO: template carries, and was last written in an earlier second than the pod's creation; no ConfigMap, no recorded write time, the legacy bytes, a
-// TEST_SCENARIO: digest that names other bytes, or the same second each hold the Agent's Service back.
-func TestReleaseNsSweepHoldsBackALabelledGatewayPodUnlessItsBootstrapProvesIt(t *testing.T) {
-	for name, want := range map[string]struct {
-		build      func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap
-		podCreated time.Time
-		podRev     func(cm *corev1.ConfigMap) string
-		holdsBack  bool
-	}{
-		"shared bytes, matching digest, strictly newer pod": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase)
-			},
-			podCreated: bootstrapBase.Add(time.Second),
-		},
-		"legacy bytes written before a newer labelled pod": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", true, bootstrapBase)
-			},
-			podCreated: bootstrapBase.Add(time.Minute),
-			holdsBack:  true,
-		},
-		"shared bytes but the pod digest names other bytes": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase)
-			},
-			podCreated: bootstrapBase.Add(time.Minute),
-			podRev:     func(*corev1.ConfigMap) string { return "0123456789abcdef" },
-			holdsBack:  true,
-		},
-		"shared bytes but the pod carries no digest": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase)
-			},
-			podCreated: bootstrapBase.Add(time.Minute),
-			podRev:     func(*corev1.ConfigMap) string { return "" },
-			holdsBack:  true,
-		},
-		"pod in the same second as the write": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase)
-			},
-			podCreated: bootstrapBase.Add(500 * time.Millisecond),
-			holdsBack:  true,
-		},
-		"pod older than the write": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase.Add(time.Hour))
-			},
-			podCreated: bootstrapBase,
-			holdsBack:  true,
-		},
-		"no managed write time": {
-			build: func(t *testing.T, r *AgentReconciler) *corev1.ConfigMap {
-				return bootstrapConfigMap(t, r, "agent-1", false, time.Time{})
-			},
-			podCreated: bootstrapBase.Add(time.Hour),
-			holdsBack:  true,
-		},
-		"no bootstrap": {
-			build:      func(*testing.T, *AgentReconciler) *corev1.ConfigMap { return nil },
-			podCreated: bootstrapBase,
-			holdsBack:  true,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			agents := anchorPassAgents(2)
-			sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
-				ctx := context.Background()
-				for _, agent := range agents {
-					legacyExtAuthzService(t, r, agent.Name, "")
-				}
-				podRev := ""
-				if cm := want.build(t, r); cm != nil {
-					cm.Namespace = "test-agents"
-					_, err := client.CoreV1().ConfigMaps("test-agents").Create(ctx, cm, metav1.CreateOptions{})
-					require.NoError(t, err)
-					podRev = bootstrapRev(cm)
-					if want.podRev != nil {
-						podRev = want.podRev(cm)
-					}
-				}
-				labels := sharedExtAuthzPodLabels("agent-1")
-				createGatewayPodShape(t, client, "agent-1-gateway-0", gatewayPodShape{
-					labels: labels, created: want.podCreated, annotations: map[string]string{annGatewayBootstrapRev: podRev},
-				})
-
-				require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-
-				assert.Equal(t, !want.holdsBack, perAgentServiceRetired(t, r, "agent-1"), "a labelled pod was judged wrongly against its bootstrap")
-				assert.True(t, perAgentServiceRetired(t, r, "agent-0"), "a Service no gateway holds back outlived the pass")
-			})
-		})
-	}
-}
-
-// TEST_SCENARIO: a ConfigMap rewritten between the listing of its write time and the read of its bytes is not the one the pod was judged against, so
-// TEST_SCENARIO: the Agent waits for the next pass.
-func TestReleaseNsSweepHoldsBackAPodWhoseBootstrapChangedMidPass(t *testing.T) {
+// TEST_SCENARIO: a legacy bootstrap that is gone by the time it is deleted is done, not an error, and one whose list fails keeps every Service, since the pass cannot say what it would retire.
+func TestReleaseNsSweepLegacyBootstrapReadsAndDeletesFailSafely(t *testing.T) {
 	agents := anchorPassAgents(2)
 	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
 		ctx := context.Background()
 		for _, agent := range agents {
 			legacyExtAuthzService(t, r, agent.Name, "")
 		}
-		cm := bootstrapConfigMap(t, r, "agent-1", false, bootstrapBase)
-		cm.Namespace = "test-agents"
-		_, err := client.CoreV1().ConfigMaps("test-agents").Create(ctx, cm, metav1.CreateOptions{})
-		require.NoError(t, err)
-		createGatewayPodShape(t, client, "agent-1-gateway-0", gatewayPodShape{
-			labels: sharedExtAuthzPodLabels("agent-1"), created: bootstrapBase.Add(time.Minute),
-			annotations: map[string]string{annGatewayBootstrapRev: bootstrapRev(cm)},
+		legacyBootstrapConfigMap(t, client, "agent-0")
+		client.PrependReactor("delete", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewNotFound(corev1.Resource("configmaps"), "agent-0-envoy-bootstrap")
 		})
-		client.PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
-			newer := cm.DeepCopy()
-			newer.ManagedFields[0].Time = &metav1.Time{Time: bootstrapBase.Add(30 * time.Second)}
-			return true, newer, nil
-		})
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx), "a bootstrap deleted by someone else was an error")
 
-		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
-
-		assert.False(t, perAgentServiceRetired(t, r, "agent-1"), "a bootstrap rewritten mid-pass was trusted")
-	})
-}
-
-// TEST_SCENARIO: the bootstraps cannot be read, so nothing proves which bytes a labelled gateway pod started on: the pass retires nothing and reports the
-// TEST_SCENARIO: failure, which the next pass answers with a fresh read.
-func TestReleaseNsSweepRetiresNothingWhenTheBootstrapsCannotBeRead(t *testing.T) {
-	agents := anchorPassAgents(2)
-	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, _ *fake.Clientset) {
-		ctx := context.Background()
-		for _, agent := range agents {
-			legacyExtAuthzService(t, r, agent.Name, "")
-		}
+		legacyExtAuthzService(t, r, "agent-0", "")
 		r.meta.(*metadatafake.FakeMetadataClient).PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, nil, stderrors.New("the API server is not answering")
 		})
-
 		require.Error(t, r.ReconcileOrphanReleaseNsResources(ctx))
+		assert.False(t, perAgentServiceRetired(t, r, "agent-0"), "a Service went on a read that failed")
+	})
+}
+
+// TEST_SCENARIO: an owner gateway pod with the shared label mounts only the new files Secret, so it holds back none of its owner's Agents, whatever it is doing.
+func TestReleaseNsSweepIgnoresALabelledOwnerGatewayPod(t *testing.T) {
+	agents := anchorPassAgents(2)
+	sweepOnBothStores(t, agents, func(t *testing.T, r *AgentReconciler, client *fake.Clientset) {
+		ctx := context.Background()
+		for _, agent := range agents {
+			legacyExtAuthzService(t, r, agent.Name, "")
+		}
+		labels := ownerGatewayPodLabels("owner-1")
+		labels[labelExtAuthzShared] = "shared"
+		createGatewayPodShape(t, client, "platform-gateway-owner-1-0", gatewayPodShape{labels: labels, phase: corev1.PodPending})
+
+		require.NoError(t, r.ReconcileOrphanReleaseNsResources(ctx))
 
 		for _, agent := range agents {
-			assert.False(t, perAgentServiceRetired(t, r, agent.Name), "%s went on a read that failed", agent.Name)
+			assert.True(t, perAgentServiceRetired(t, r, agent.Name), "a labelled owner gateway pod held back %s", agent.Name)
 		}
 	})
 }

@@ -140,10 +140,8 @@ type AgentReconciler struct {
 	ownerGatewayGone sync.Map
 	// UNIT_BOUNDARY_DESCRIPTION: owners whose legacy files Secret is known absent, so a steady reconcile does not read for it again; memory only, so a restart reads once more, and each rollout sweep pass clears it.
 	ownerLegacyFilesGone sync.Map
-	// UNIT_BOUNDARY_DESCRIPTION: when this process started, which the sweep reads before it retires anything: a gateway pod's label says what the controller that set its template dialled, and a rollback then a roll forward leaves pods carrying the label under a files Secret the older controller wrote.
+	// UNIT_BOUNDARY_DESCRIPTION: when this process started, which the sweep reads before it retires anything: a previous leader's last writes can land after this process starts.
 	startedAt time.Time
-	// UNIT_BOUNDARY_DESCRIPTION: when the sweep first read an owner gateway's cluster file dialling the shared ext-authz Service, so the kubelet has had time to sync that file into the pods before the owner's per-agent Services go. Cleared when the file is seen dialling a per-agent host, or gone.
-	ownerFilesClean sync.Map
 }
 
 func NewAgentReconciler(client kubernetes.Interface, dyn dynamic.Interface, meta metadata.Interface, cfg *config.Config) *AgentReconciler {
