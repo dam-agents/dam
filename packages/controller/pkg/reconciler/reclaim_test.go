@@ -451,3 +451,30 @@ func TestAnIdleDeadlineThatLapsesDuringAPassStillRecordsTheGatewayUp(t *testing.
 	assert.True(t, up, "the pass scaled the gateway down on an idle deadline the idle checker owns")
 	assert.True(t, node.spec("my-agent").Running, "the pass stopped the machine its start was admitted for")
 }
+
+// TEST_SCENARIO: a reclaim of several agents stamps each victim at its own turn, so a pass that read activity after the batch began still finds that victim's stamp newer than what it read.
+func TestABatchReclaimStampsEachVictimAtItsOwnTurn(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	start := time.Now().UTC()
+	ticks := 0
+	r.clock = func() time.Time {
+		ticks++
+		return start.Add(time.Duration(ticks-1) * time.Minute)
+	}
+	for _, name := range []string{"first", "second"} {
+		peerVMAgent(t, r, name, "2Gi", "20Gi", true)
+		setAgentActivity(t, r, name, 10*time.Minute)
+	}
+
+	freed, err := r.hibernateReclaimed(ctx, []reclaimCandidate{{name: "first", vmMiB: 1024}, {name: "second", vmMiB: 1024}}, testOwner, "other", "reclaimed for a test")
+	require.NoError(t, err)
+	require.Equal(t, 2, freed)
+
+	first, err := time.Parse(time.RFC3339Nano, getAgent(t, r, "first").Annotations[annReclaimedAt])
+	require.NoError(t, err)
+	second, err := time.Parse(time.RFC3339Nano, getAgent(t, r, "second").Annotations[annReclaimedAt])
+	require.NoError(t, err)
+	assert.True(t, second.After(first), "the second victim kept the stamp the batch began with")
+}
