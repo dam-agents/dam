@@ -163,7 +163,5 @@ describe("the dam skill", () => {
     expect(check("dam agent create my-agent --cron 5")).toBeDefined();
     expect(check("dam auth login --server https://x.test")).toBeUndefined();
     expect(check("dam auth --server https://x.test login")).toBeDefined();
-    expect(check("dam ssh connect my-agent -- uptime")).toBeUndefined();
-    expect(check("dam ssh connect my-agent --nope -- uptime")).toBeDefined();
   });
 });

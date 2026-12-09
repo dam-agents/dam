@@ -91,8 +91,8 @@ export function platformOwnPids(
  * UNIT_BOUNDARY_DESCRIPTION: Sorts the machine's process table into the kinds
  * the Processes panel lists, one tree per root. The platform's own
  * processes are never listed: PID 1, agent-runtime and its ancestors, and
- * agent-runtime's direct children (the chat harnesses, the pod service, PTYs,
- * sshd). There is one chat harness per lease, and each is read the same way.
+ * agent-runtime's direct children (the chat harnesses, the pod service and
+ * PTYs). There is one chat harness per lease, and each is read the same way.
  * A Harness Task is a chat-harness descendant matched to a task a harness
  * reported, by the output file the harness names after the task id. Never by
  * command: two tasks can run the same command, and a guess could hand one task
@@ -110,8 +110,7 @@ export function platformOwnPids(
  * below it. The user-services manager that runs those supervisors is no row
  * at all: its processes are dropped from every tree and its services re-parented
  * to the reaper in its place, so they classify as they would without it.
- * Work under an attached PTY or SSH
- * shell is not listed until it detaches.
+ * Work under an attached PTY is not listed until it detaches.
  */
 export function classifyProcesses(input: ClassifyInput): ProcessTree[] {
   const scanned = input.snapshot.processes;

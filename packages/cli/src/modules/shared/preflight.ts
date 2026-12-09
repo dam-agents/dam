@@ -105,21 +105,6 @@ function transient(
   );
 }
 
-export async function resolveHostFromConfig(
-  deps: { configService: ConfigService },
-  server: string | undefined,
-): Promise<string> {
-  const cfg = await deps.configService.getResolved({
-    flag: server ? { server } : undefined,
-  });
-  if (!cfg.ok) {
-    const { stderr, exitCode } = describePreflightError(cfg.error);
-    process.stderr.write(stderr);
-    process.exit(exitCode);
-  }
-  return cfg.value.server;
-}
-
 export function describePreflightError(e: PreflightError): ErrorDescription {
   switch (e.kind) {
     case "missing-config":

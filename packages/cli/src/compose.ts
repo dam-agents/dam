@@ -81,7 +81,6 @@ import { buildCeilingCommand } from "./modules/spend/commands/ceiling.js";
 import { buildDailyCommand } from "./modules/spend/commands/daily.js";
 import { buildLimitCommand } from "./modules/spend/commands/limit.js";
 import { buildStatusCommand as buildSpendStatusCommand } from "./modules/spend/commands/status.js";
-import { buildSshCommand } from "./modules/ssh/commands/ssh.js";
 import { buildTelemetryCommand } from "./modules/telemetry/commands/telemetry.js";
 import { buildListCommand as buildTemplateListCommand } from "./modules/template/commands/list.js";
 import { buildAcceptCommand as buildTermsAcceptCommand } from "./modules/terms/commands/accept.js";
@@ -237,7 +236,6 @@ export function compose(): Command {
       ],
     ),
     ...composeSatelliteModule(base).commands,
-    buildSshCommand(base),
     group(
       "channel",
       "Manage messenger channel bindings (Telegram chats bind in-chat via the bind command)",

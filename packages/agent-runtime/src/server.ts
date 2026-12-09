@@ -60,7 +60,6 @@ import {
   createModelCallExporter,
   homeConnectionEnv,
 } from "./modules/model-router/index.js";
-import { composeSsh, createSshUpgrade } from "./modules/ssh.js";
 import { terminalBusy } from "./modules/terminal-busy.js";
 import { terminalDefaultModel } from "./modules/terminal-default-model.js";
 import { terminalReap } from "./modules/terminal-reap.js";
@@ -265,18 +264,6 @@ const { service: skillsService, reconciler: imageSkillReconciler } =
       : {}),
     log: skillsLog,
   });
-// UNIT_BOUNDARY_DESCRIPTION: sshd's files go outside the agent's home only where nothing else fills that home and /run is writable: a VM guest runs as root over a tmpfs /run with the platform share at /platform, so a full home there cannot lock its owner out of the machine; a container and a dev run keep them in the home, which is the one path their uid may write — a container's /run is root's and it has no share, and its volume no pool guard.
-const VM_SHARE_DIR = "/platform";
-const { service: sshService, prepare: prepareSsh } = composeSsh(
-  existsSync(VM_SHARE_DIR),
-  homeDir,
-);
-const sshLog = (msg: string) => process.stderr.write(`[ssh] ${msg}\n`);
-const sshUpgrade = createSshUpgrade({
-  prepare: prepareSsh,
-  envReader: envStore,
-  log: sshLog,
-});
 const importHandlers = createImportHandlers(homeDir, workDir, (msg) =>
   process.stderr.write(`[import] ${msg}\n`),
 );
@@ -854,7 +841,6 @@ const createTrpcContext = (): AgentRuntimeContext => ({
   kbPublish: kbPublish.service,
   sessions: sessionsService,
   skills: skillsService,
-  ssh: sshService,
   runtime: runtimeChannel.service,
   harnessConfig: runtimeChannel.harnessConfig,
   processes: processesService,
@@ -1470,9 +1456,6 @@ server.on("upgrade", (req, socket, head) => {
     trpcWss.handleUpgrade(req, socket, head, (ws) =>
       trpcWss.emit("connection", ws, req),
     );
-  } else if (url.pathname === "/api/ssh") {
-    browser.start();
-    sshUpgrade.upgrade(req, socket, head);
   } else {
     socket.destroy();
   }

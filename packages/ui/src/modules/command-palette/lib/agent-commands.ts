@@ -98,14 +98,6 @@ export function agentCommands(
             run: () =>
               act.copy(`${input.brandShort} chat ${ref}`, "CLI chat command"),
           }),
-          of({
-            id: "copy-ssh",
-            label: "copy SSH command",
-            icon: Copy,
-            prior: PRIOR.copy,
-            run: () =>
-              act.copy(`${input.brandShort} ssh connect ${ref}`, "SSH command"),
-          }),
         ]
       : []),
     ...input.sections

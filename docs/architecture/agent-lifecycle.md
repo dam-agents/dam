@@ -1,6 +1,6 @@
 # Agent lifecycle
 
-Last verified: 2026-12-04
+Last verified: 2026-12-09
 
 An **Agent** is the durable, owned, runnable resource.
 The api-server owns its definition and the controller writes what it observes, both in the Agent Store ([persistence](persistence.md)).
@@ -100,7 +100,7 @@ Four signals keep an Agent awake, each catching what the others miss:
 - **agent-runtime's idle flag** reads busy while a turn, an [Autonomous Turn](sessions.md) or queued prompts run, and while a request waits for the user.
   Kept background work, a script sub-agent, an open [Environment Link](environments.md) and a live terminal count too.
   It tracks work, not watchers.
-- **Active session** counts open chat, terminal, SSH and browser connections at the api-server, so a chat merely open keeps the Agent awake.
+- **Active session** counts open chat, terminal and browser connections at the api-server, so a chat merely open keeps the Agent awake.
 - **Last activity** is bumped by relay traffic, an explicit wake and a Schedule fire, and the idle timeout measures from it.
   A fire whose Precheck declines puts the previous value back, so a frequent check cannot hold an Agent awake.
 - **The Invocation Pin** holds an Agent that drives a running Invocation, or whose own run as a target waits to start.

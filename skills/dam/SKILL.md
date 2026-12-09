@@ -54,10 +54,10 @@ Never run `dam auth login` there.
 
 By default that credential is a key of your own, and the platform refuses every command made with it: as yourself you can do nothing on DAM with the CLI.
 When a command is refused, tell the user what you could not do; never look for another credential.
-When the user who owns you has let you act as them, every command acts as that user, yourself included: `dam run`, `dam session show --follow` and `dam ssh connect` work from inside an agent as they do from the user's machine.
+When the user who owns you has let you act as them, every command acts as that user, yourself included: `dam run`, `dam session show --follow` and `dam file get` work from inside an agent as they do from the user's machine.
 To prompt yourself or another of the user's agents, use `dam run <agent> -p "<prompt>" --json`; a sleeping agent wakes for it.
-To run a command on another agent, use `dam ssh connect <agent> -- <command>`.
-You have no terminal, so `dam chat` and an interactive `dam ssh connect` shell are not for you ([Without a terminal](#without-a-terminal)).
+To read or write a file in another agent's home directory, use `dam file get` and `dam file put`.
+You have no terminal, so `dam chat` is not for you ([Without a terminal](#without-a-terminal)).
 
 If the user's instructions say you are the personal assistant this DAM install gave them, also read [the personal assistant's guide](references/personal-assistant.md) before you start on a task they pick or ask for.
 
@@ -193,8 +193,8 @@ Your shell has no terminal attached, and the CLI behaves accordingly:
   `dam network create`, `dam network update` and `dam network revoke` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
   The deletes and disconnects among them also wait for the answer hard rule 3 makes you ask; the rest run when the user asks.
   `dam terms accept` needs `--yes` too, and only after the user accepts (hard rule 4).
-- `dam chat <agent>` attaches to the agent's interactive session, and `dam ssh connect <agent>` without a command opens a shell; they need a terminal, so offer the command to the user instead.
-  `dam run` and `dam ssh connect <agent> -- <command>` are the ways in that need none.
+- `dam chat <agent>` attaches to the agent's interactive session; it needs a terminal, so offer the command to the user instead.
+  `dam run` is the way in that needs none.
 - A prompt the CLI would show a person becomes an error that names the flag to pass.
 
 ## Common tasks

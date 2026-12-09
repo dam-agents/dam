@@ -142,7 +142,6 @@ export type {
   NormalizedGitUrl,
   SourceLocation,
 } from "./modules/skills/git-url.js";
-export type { SshService } from "./modules/ssh/types.js";
 export type {
   HarnessCatalogView,
   CatalogProviderView,

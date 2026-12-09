@@ -1,7 +1,6 @@
 import {
   Chat,
   ChevronDown,
-  Code,
   Launch,
   LogoSlack,
   Terminal,
@@ -29,9 +28,6 @@ import { SlackInstallRequest } from "../../slack/components/slack-install-reques
 import { cliAgentRef } from "../lib/cli-agent-ref.js";
 import { type Action, ActionList } from "./action-list.js";
 import { MessengerInstructions } from "./channels/messenger-instructions.js";
-
-const VS_CODE_REMOTE_URL = "https://code.visualstudio.com/docs/remote/ssh";
-const ZED_REMOTE_URL = "https://zed.dev/docs/remote-development";
 
 function DocLink({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -113,8 +109,8 @@ export function AgentUsageActions({
     {
       icon: <PromptIcon />,
       kind: "expand",
-      title: "CLI and SSH",
-      description: "Use the agent from your own terminal or over SSH.",
+      title: "CLI",
+      description: "Use the agent from your own terminal.",
       content: (
         <div className="flex flex-col gap-2 text-sm text-muted-foreground">
           <p>
@@ -130,35 +126,6 @@ export function AgentUsageActions({
           </p>
           <p className="mt-1">Open the agent TUI in your terminal:</p>
           <CopyableCommand command={`${brand.short} chat ${ref}`} />
-          <p className="mt-1">SSH to the agent:</p>
-          <CopyableCommand command={`${brand.short} ssh connect ${ref}`} />
-        </div>
-      ),
-    },
-    {
-      icon: <Code />,
-      kind: "expand",
-      title: "VS Code and Zed",
-      description: "Work in the agent's workspace from your own editor.",
-      content: (
-        <div className="flex flex-col gap-2 text-sm text-muted-foreground">
-          <p>
-            With the {brand.name} CLI installed
-            {cliReferenceUrl && (
-              <>
-                {" "}
-                (see the{" "}
-                <DocLink href={cliReferenceUrl}>CLI quickstart</DocLink>)
-              </>
-            )}
-            , open a remote <DocLink href={VS_CODE_REMOTE_URL}>VS Code</DocLink>{" "}
-            (or <DocLink href={ZED_REMOTE_URL}>Zed</DocLink> with{" "}
-            <code className="font-mono">-x zed</code>) session and work directly
-            in the agent's workspace:
-          </p>
-          <CopyableCommand
-            command={`${brand.short} ssh connect -x code ${ref}`}
-          />
         </div>
       ),
     },

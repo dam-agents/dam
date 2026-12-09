@@ -1,6 +1,6 @@
 # Access
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 Access decides who may do what on the platform, in the words of Google Cloud IAM.
 A **principal** proves itself with a **credential** and asks for one **permission** on one **resource**.
@@ -92,7 +92,7 @@ Before that decision, a request's context offers no service at all, so a procedu
 HTTP routes and file uploads and downloads use the same decision.
 A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names needs its own permission as well.
 A runtime procedure the server does not list needs `terminal:manage`, since a terminal controls everything in the Agent anyway.
-A socket to an Agent (chat, runtime, browser, terminal, SSH) is decided when it opens, and its every runtime call is screened.
+A socket to an Agent (chat, runtime, browser, terminal) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
 The [Environment gate](environments.md) asks the same decision for `environments:read` on the Owning Agent, so the owner and the Agent's editors open its Environments by their role.
 

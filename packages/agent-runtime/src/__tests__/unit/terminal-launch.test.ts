@@ -94,7 +94,7 @@ describe("shellSessionMeta", () => {
 });
 
 describe("loginShellOf", () => {
-  /** TEST_SCENARIO: The passwd entry names the shell `dam ssh` gives the agent user, so it wins over `$SHELL`. */
+  /** TEST_SCENARIO: The passwd entry names the shell a login gives the agent user, so it wins over `$SHELL`. */
   it("takes the passwd entry's shell first", () => {
     expect(loginShellOf(() => "/bin/zsh", { SHELL: "/bin/bash" })).toBe(
       "/bin/zsh",
