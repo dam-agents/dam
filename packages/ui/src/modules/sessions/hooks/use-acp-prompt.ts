@@ -48,6 +48,13 @@ type PromptInitiator = "user" | "system";
 // UNIT_BOUNDARY_DESCRIPTION: Stop leaves the reply to the turn's end, which the harness sends once it has flushed what it was streaming; past this wait the reply is closed locally, for a turn that never reports an end.
 const STOP_SETTLE_MS = 10_000;
 
+const sendsInFlight = new Set<string>();
+
+/* UNIT_BOUNDARY_DESCRIPTION: a send this tab still carries, from its click until its turn's answer, so a load that finds its record still sending leaves it alone: only a record left from before a reload is sent again. */
+export function sendInFlight(promptId: string): boolean {
+  return sendsInFlight.has(promptId);
+}
+
 export interface SendPromptOptions {
   hidden?: boolean;
   initiator?: PromptInitiator;
@@ -168,6 +175,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
 
       const aId = crypto.randomUUID();
       const promptId = sendOpts?.promptId ?? crypto.randomUUID();
+      if (sendsInFlight.has(promptId)) return;
       const uId = promptId;
       let reported = false;
       let recordKey = draftKey(selectedAgent, intendedSessionId);
@@ -320,6 +328,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       };
       recordUndeliveredLocally(SENDING_REASON);
 
+      sendsInFlight.add(promptId);
       let aside: AsideSession | null = null;
       let detached = false;
       try {
@@ -437,6 +446,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
           failUserMessage(outcome.message);
         }
       } finally {
+        sendsInFlight.delete(promptId);
         delivery.endSend(promptId);
         aside?.close();
         if (startedRef.current === started) startedRef.current = null;

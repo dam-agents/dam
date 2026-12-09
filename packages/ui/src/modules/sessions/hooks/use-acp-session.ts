@@ -49,7 +49,11 @@ import { sessionCache } from "../lib/session-cache.js";
 import { readUndelivered, SENDING_REASON } from "../lib/undelivered-store.js";
 import { NO_ATTRIBUTION, type RewriteMode } from "../store/sessions.js";
 import { useAcpConnection } from "./use-acp-connection.js";
-import { type SendPromptOptions, useAcpPrompt } from "./use-acp-prompt.js";
+import {
+  sendInFlight,
+  type SendPromptOptions,
+  useAcpPrompt,
+} from "./use-acp-prompt.js";
 import { useAcpSessionEngagement } from "./use-acp-session-engagement.js";
 import { useAcpUpdateHandler } from "./use-acp-update-handler.js";
 import { useTakeBackPrompt } from "./use-take-back-prompt.js";
@@ -272,7 +276,8 @@ export function useAcpSession(
           .messages.filter((m) => m.unconfirmed !== undefined || m.queued);
         setMessages(local.length === 0 ? fresh : [...fresh, ...local]);
         for (const record of readUndelivered(draftKey(selectedAgent, sid)))
-          if (record.reason === SENDING_REASON) resendRef.current(record);
+          if (record.reason === SENDING_REASON && !sendInFlight(record.id))
+            resendRef.current(record);
 
         try {
           const match = await findAgentSession(selectedAgent, sid);
