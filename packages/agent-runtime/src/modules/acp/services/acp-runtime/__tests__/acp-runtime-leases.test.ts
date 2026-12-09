@@ -1559,6 +1559,33 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(promptTextsOf(native)).toEqual(["due"]);
   });
 
+  /** TEST_SCENARIO: A caller that gives up on a prompt still waiting for its
+   * process takes the prompt with it, so a fire that failed for want of an
+   * acceptance and is delivered again never runs its task twice. */
+  it("drops a prompt whose caller closed before its process started", async () => {
+    let spawnGate: () => void = () => {};
+    const world = createLeaseWorld({
+      providers: ["conn-bedrock"],
+      modelRequired: true,
+      beforeSpawn: () =>
+        new Promise<void>((resolve) => {
+          spawnGate = resolve;
+        }),
+    });
+    world.metadata.store.set("s", {
+      mode: "chat",
+      harness: "claude-code",
+      model: "bedrock/opus",
+    });
+    const client = world.connect();
+    client.send(frames.prompt(1, "s", "due"));
+    client.disconnect();
+    spawnGate();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(world.harnessCount("claude-code/native-conn-bedrock")).toBe(0);
+  });
+
   /** TEST_SCENARIO: A Session whose native provider is revoked mid-turn keeps
    * its transcript on the process it started on: resolving another model for
    * it must not write to its metadata while the turn runs, so the change lands

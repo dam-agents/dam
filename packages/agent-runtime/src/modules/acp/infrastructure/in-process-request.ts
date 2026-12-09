@@ -63,6 +63,7 @@ export function createInProcessCaller(
   const watchers = new Set<(frame: object) => void>();
   let nextId = 1;
   let open = true;
+  let closedBecause = "";
   let onMessageHandler: ((data: string) => void) | null = null;
   let onCloseHandler: (() => void) | null = null;
 
@@ -73,13 +74,14 @@ export function createInProcessCaller(
   const close = (_code?: number, reason?: string): void => {
     if (!open) return;
     open = false;
+    closedBecause = reason ? `: ${reason}` : "";
     onCloseHandler?.();
     for (const [id, handler] of [...pending]) {
       pending.delete(id);
       handler({
         id,
         error: {
-          message: `the runtime closed the connection before answering${reason ? `: ${reason}` : ""}`,
+          message: `the runtime closed the connection before answering${closedBecause}`,
         },
       });
     }
@@ -174,7 +176,11 @@ export function createInProcessCaller(
           settle(frame.error ? rejectWith(method, frame.error) : undefined),
         );
         if (!open) {
-          settle(rejectWith(method, { message: "the connection is closed" }));
+          settle(
+            rejectWith(method, {
+              message: `the runtime closed the connection${closedBecause}`,
+            }),
+          );
           return;
         }
         sendToServer(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
