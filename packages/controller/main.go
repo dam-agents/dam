@@ -337,38 +337,18 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	}
 	leafSecretFactory, runnerSecretFactory := secretWatch(reconciler.LeafSecretSelector), secretWatch(reconciler.RunnerSecretSelector)
 	leafSecrets, runnerSecrets := leafSecretFactory.Core().V1().Secrets().Informer(), runnerSecretFactory.Core().V1().Secrets().Informer()
-	// UNIT_BOUNDARY_DESCRIPTION: these watches decide from labels and types alone, and the Secrets they select are an operator's own, so they list and watch metadata only: no value of a Secret no Agent names ever reaches this process. Metadata still carries annotations, and kubectl apply writes a Secret's whole manifest into one, so those are dropped as the other Secret watches drop them.
-	metaSecretWatch := func(tweak func(*metav1.ListOptions)) (metadatainformer.SharedInformerFactory, cache.SharedIndexInformer, error) {
-		factory := metadatainformer.NewFilteredSharedInformerFactory(metaClient, 30*time.Second, cfg.Namespace, tweak)
-		informer := factory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
-		return factory, informer, informer.SetTransform(func(obj interface{}) (interface{}, error) {
-			if m, err := meta.Accessor(obj); err == nil {
-				m.SetAnnotations(nil)
-				m.SetManagedFields(nil)
-			}
-			return obj, nil
-		})
-	}
-	ownedSecretFactory, ownedSecrets, err := metaSecretWatch(func(opts *metav1.ListOptions) {
-		opts.LabelSelector = reconciler.OwnedSecretSelector
-	})
-	if err != nil {
-		slog.Error("watching owned Secrets", "error", err)
-		return
-	}
-	// UNIT_BOUNDARY_DESCRIPTION: a pull Secret may be ownerless — the chart's per-template ones and the install's defaults are — so no owner-label watch finds it, and the type that says it holds a registry credential is what selects it. pullauth reads both that shape and the legacy one, and a field selector names one value, so each shape gets a watch of its own.
-	var pullSecretFactories []metadatainformer.SharedInformerFactory
-	var pullSecrets []cache.SharedIndexInformer
-	for _, secretType := range []corev1.SecretType{corev1.SecretTypeDockerConfigJson, corev1.SecretTypeDockercfg} {
-		factory, informer, err := metaSecretWatch(func(opts *metav1.ListOptions) {
-			opts.FieldSelector = "type=" + string(secretType)
-		})
-		if err != nil {
-			slog.Error("watching pull Secrets", "error", err)
-			return
+	// UNIT_BOUNDARY_DESCRIPTION: one watch of every Secret in the namespace, selected by nothing. pullauth reads a pull Secret by its data key whatever its type, and a secretRef is honoured only while its Secret carries the named owner's label, so no selector over labels or types holds every Secret a running machine reads — only asking the agent does. It lists and watches metadata only, and drops the annotations kubectl apply fills with a whole manifest, so no value of a Secret reaches this process through it.
+	secretReadersFactory := metadatainformer.NewFilteredSharedInformerFactory(metaClient, 30*time.Second, cfg.Namespace, nil)
+	allSecrets := secretReadersFactory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
+	if err := allSecrets.SetTransform(func(obj interface{}) (interface{}, error) {
+		if m, err := meta.Accessor(obj); err == nil {
+			m.SetAnnotations(nil)
+			m.SetManagedFields(nil)
 		}
-		pullSecretFactories = append(pullSecretFactories, factory)
-		pullSecrets = append(pullSecrets, informer)
+		return obj, nil
+	}); err != nil {
+		slog.Error("stripping Secret metadata", "error", err)
+		return
 	}
 	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
 
@@ -725,58 +705,37 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 	}
 
-	requeueOwnedSecretHolders := func(obj interface{}) {
+	requeueSecretReaders := func(obj interface{}) {
 		if m, err := meta.Accessor(obj); err == nil {
-			for _, name := range agentReconciler.SecretHolders(m) {
+			for _, name := range agentReconciler.SecretReaders(m) {
 				agentQueue.add(true, name)
 			}
 		}
 	}
-	requeuePullSecretHolders := func(obj interface{}) {
-		if m, err := meta.Accessor(obj); err == nil {
-			for _, name := range agentReconciler.PullSecretHolders(m.GetName()) {
-				agentQueue.add(true, name)
+	// UNIT_BOUNDARY_DESCRIPTION: a Secret that leaves the watch — it was deleted, or its ref was revoked — arrives as a delete, so the running agents that read it still hear about it; one that enters arrives as an add, and one edited reaches the readers of both the old and the new object, since a relabel moves readers from one owner to another. The list is waited for with the other caches, so no reconcile runs before it has listed: every change after that arrives as an event, and an Add in the first list is no change.
+	if _, err := allSecrets.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			if !isInInitialList {
+				requeueSecretReaders(obj)
 			}
-		}
-	}
-	// UNIT_BOUNDARY_DESCRIPTION: a Secret that leaves a watch's selector — it lost its owner label, or its ref was revoked — arrives as a delete, so the running agents that named it still hear about it; one that enters arrives as an add, and one edited reaches the agents of both the old and the new object. Each list is waited for with the other caches, so no reconcile runs before it has listed: every change after that arrives as an event, and an Add in the first list is no change.
-	addSecretHandler := func(informer cache.SharedIndexInformer, requeue func(interface{}), what string) error {
-		_, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
-			AddFunc: func(obj interface{}, isInInitialList bool) {
-				if !isInInitialList {
-					requeue(obj)
-				}
-			},
-			UpdateFunc: func(oldObj, newObj interface{}) {
-				if resourceVersionChanged(oldObj, newObj) {
-					requeue(newObj)
-					requeue(oldObj)
-				}
-			},
-			DeleteFunc: func(obj interface{}) {
-				if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
-					obj = tombstone.Obj
-				}
-				requeue(obj)
-			},
-		})
-		if err != nil {
-			slog.Error("watching "+what, "error", err)
-		}
-		return err
-	}
-	if err := addSecretHandler(ownedSecrets, requeueOwnedSecretHolders, "owned Secrets"); err != nil {
+		},
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			if resourceVersionChanged(oldObj, newObj) {
+				requeueSecretReaders(newObj)
+				requeueSecretReaders(oldObj)
+			}
+		},
+		DeleteFunc: func(obj interface{}) {
+			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			requeueSecretReaders(obj)
+		},
+	}); err != nil {
+		slog.Error("watching Secret metadata", "error", err)
 		return
 	}
-	for _, informer := range pullSecrets {
-		if err := addSecretHandler(informer, requeuePullSecretHolders, "pull Secrets"); err != nil {
-			return
-		}
-	}
-	ownedSecretFactory.Start(ctx.Done())
-	for _, factory := range pullSecretFactories {
-		factory.Start(ctx.Done())
-	}
+	secretReadersFactory.Start(ctx.Done())
 
 	if dynFactory != nil {
 		dynFactory.Start(ctx.Done())
@@ -791,11 +750,8 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	certificateFactory.Start(ctx.Done())
 	releasePolicyFactory.Start(ctx.Done())
 	go statefulSetInformer.RunWithContext(ctx)
-	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, ownedSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
+	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, allSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
 		configMaps.Informer().HasSynced, agentServices.Informer().HasSynced, agentAccounts.Informer().HasSynced, networkPolicies.Informer().HasSynced, runnerServices.Informer().HasSynced}
-	for _, informer := range pullSecrets {
-		synced = append(synced, informer.HasSynced)
-	}
 	if postgres == nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what
