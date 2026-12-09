@@ -271,7 +271,7 @@ export const agentsRouter = t.router({
   }),
 
   setDisabled: onAgent({
-    permission: "lifecycle:manage",
+    permission: "availability:manage",
     input: agentSetDisabledInputSchema,
     agent: (input) => agentRef(input.id),
   }).mutation(async ({ ctx, input }) => {

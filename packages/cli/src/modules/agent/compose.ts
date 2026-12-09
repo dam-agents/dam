@@ -10,6 +10,7 @@ import { buildListCommand } from "./commands/list.js";
 import { buildKeptCommand } from "./commands/kept.js";
 import { buildModelsCommand } from "./commands/models.js";
 import { buildRestartCommand } from "./commands/restart.js";
+import { buildSleepCommand } from "./commands/sleep.js";
 import { buildUpdateCommand } from "./commands/update.js";
 import {
   createAgentService,
@@ -49,6 +50,8 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
   parent.addCommand(buildModelsCommand(shared));
   parent.addCommand(buildDeleteCommand(shared));
   parent.addCommand(buildRestartCommand(shared));
+  parent.addCommand(buildSleepCommand(shared, false));
+  parent.addCommand(buildSleepCommand(shared, true));
   parent.addCommand(buildDisableCommand(shared, true));
   parent.addCommand(buildDisableCommand(shared, false));
 

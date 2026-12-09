@@ -33,6 +33,7 @@ const { SidebarAgentActions } =
 
 const OWNER = [
   "agents:manage",
+  "availability:manage",
   "channels:manage",
   "editors:manage",
   "lifecycle:manage",

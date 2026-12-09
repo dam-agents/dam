@@ -21,8 +21,9 @@ export interface ParentFacts {
  * makes nobody a parent. An editor of the parent is an editor of its
  * sub-agents, so a sub-agent's editors are its own and its parent's. An
  * Agent with no owner on record is no resource at all, and is read as not
- * found. The launch records of the older sub-agent tools are not read here
- * and give no Agent a role on another.
+ * found. An Environment's parent is the Agent it belongs to. The launch
+ * records of the older sub-agent tools are not read here and give no Agent a
+ * role on another.
  */
 export function agentResource(
   agent: { id: string; owner?: string | undefined },

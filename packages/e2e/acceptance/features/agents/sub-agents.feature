@@ -119,7 +119,6 @@ Feature: An agent's sub-agents
       When Ada deletes "builder"
       Then Ada has no agent called "tester"
 
-  @skip @wip
   Rule: A parent hands its sub-agent work and reads its answers, and the work runs with what the sub-agent holds
 
     Example: builder asks tester and reads its answer
@@ -157,7 +156,6 @@ Feature: An agent's sub-agents
       Then the platform refuses "tester"
       And "builder" has no file "note.txt"
 
-  @skip @wip
   Rule: A parent puts its sub-agent to sleep, wakes it and restarts it
 
     Example: builder puts tester to sleep
@@ -166,7 +164,6 @@ Feature: An agent's sub-agents
       When Ada sends "Stop tester" to "builder"
       Then Ada sees "tester" asleep
 
-  @skip @wip
   Rule: Only a person enables an agent, so no parent enables a sub-agent a person disabled
 
     Example: builder cannot enable tester once Ada disabled it

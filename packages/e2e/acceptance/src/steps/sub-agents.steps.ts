@@ -42,6 +42,20 @@ Given(
 );
 
 Given(
+  "{word} has a running agent called {string} with a running sub-agent called {string} that answers {string}",
+  async (
+    { setup },
+    persona: Persona,
+    name: string,
+    sub: string,
+    answer: string,
+  ) => {
+    await setup.runningAgent(persona, name);
+    await setup.subAgent(name, sub, { running: true, answer });
+  },
+);
+
+Given(
   "{word} has a running agent called {string} with a sub-agent called {string}",
   async ({ setup }, persona: Persona, name: string, sub: string) => {
     await setup.runningAgent(persona, name);
@@ -123,5 +137,80 @@ Then(
     world.note({ step: "sub-agent read", name, parent: above.name, listed });
     expect(listed, `${name} was not made`).toBeDefined();
     expect(listed!.parentId).toBe(above.id);
+  },
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent hands another agent a prompt with the platform's CLI and answers with what it answered. */
+Given(
+  "{string} asks {string} to {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string, prompt: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(
+        `run ${idOf(world, other, agent, self)} -p "${world.unique(prompt)}"`,
+      ),
+    ),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent reads the newest session of another agent with the platform's CLI: the list is oldest first, so its last row. */
+Given(
+  "{string} reads the last answer of {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) => {
+      const id = idOf(world, other, agent, self);
+      return onThePlatform(
+        `session show ${id} "$(dam session list ${id} | tail -n 1 | cut -d ' ' -f 1)"`,
+      );
+    }),
+);
+
+Given(
+  "{string} puts {string} to sleep on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(`agent sleep ${idOf(world, other, agent, self)}`),
+    ),
+);
+
+Given(
+  "{string} enables {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(`agent enable ${idOf(world, other, agent, self)}`),
+    ),
+);
+
+Given(
+  "{word} has disabled {string}",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    await owner.api.agents.setDisabled.mutate({
+      id: world.agent(agent).id,
+      disabled: true,
+    });
+  },
+);
+
+Then(
+  "{word} sees {string} asleep",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    const id = world.agent(agent).id;
+    await expect
+      .poll(async () => (await owner.api.agents.get.query({ id })).state, {
+        timeout: 120_000,
+        message: `${agent} did not go to sleep`,
+      })
+      .toBe("hibernated");
+  },
+);
+
+Then(
+  "{word} sees {string} disabled",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    const read = await owner.api.agents.get.query({
+      id: world.agent(agent).id,
+    });
+    expect(read.disabled, `${agent} is not disabled`).toBe(true);
   },
 );

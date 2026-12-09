@@ -75,7 +75,7 @@ export function AgentMenu({
   const [renaming, setRenaming] = useState(false);
   const mayRename = holds(agent.access, "agents:manage");
   const mayAddEditors = holds(agent.access, "editors:manage");
-  const mayDisable = holds(agent.access, "lifecycle:manage");
+  const mayDisable = holds(agent.access, "availability:manage");
   const mayDelete = holds(agent.access, "agents:manage");
   const management = useAgentManagement();
   const mayBind = holds(agent.access, "channels:manage");

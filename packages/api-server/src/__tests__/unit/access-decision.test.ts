@@ -249,11 +249,12 @@ describe("the roles", () => {
     expect(PLATFORM_AGENT_KEY_SCOPES.subAgents).toBe(ROLES.parentAgent);
   });
 
-  // TEST_SCENARIO: the changes an editor may make are exactly working with the Agent: talking to it, its files, starting and stopping it, making, renaming and deleting its sub-agents, answering and stopping them, its work, and leaving it. Everything that changes what the Agent holds or who reaches it is the owner's: a new one fails here until a person has decided it is not.
+  // TEST_SCENARIO: the changes an editor may make are exactly working with the Agent: talking to it, its files, starting and stopping it, disabling and enabling it, making, renaming and deleting its sub-agents, answering and stopping them, its work, and leaving it. Everything that changes what the Agent holds or who reaches it is the owner's: a new one fails here until a person has decided it is not.
   it("let an editor change only the closed list of working with the Agent", () => {
     expect(ROLES.editor.filter((p) => p.endsWith(":manage"))).toEqual([
       "agents:manage",
       "artifacts:manage",
+      "availability:manage",
       "chatForms:manage",
       "editorship:manage",
       "environments:manage",
@@ -282,7 +283,7 @@ describe("the roles", () => {
       expect(grants(ROLES.editor, p), p).toBe(false);
   });
 
-  // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its sub-agents, which it makes, renames and deletes, its artifacts, Environments, schedules and skills, and its sub-agents' schedules. On a sub-agent it manages no Agents, since sub-agents are one level deep. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.
+  // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its sub-agents, which it makes, renames and deletes, its artifacts, Environments, schedules and skills; and on its sub-agents, driving their work: their sessions, files, terminal, starting and stopping them, and their schedules. On a sub-agent it manages no Agents, since sub-agents are one level deep, and no role of an Agent disables or enables one, which only a person does. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.
   it("let an Agent's key change only the closed list of the Agent's own work", () => {
     const changes = (role: "agent" | "parentAgent") =>
       ROLES[role].filter((p) => p.endsWith(":manage"));
@@ -293,7 +294,16 @@ describe("the roles", () => {
       "schedules:manage",
       "skills:manage",
     ]);
-    expect(changes("parentAgent")).toEqual(["schedules:manage"]);
+    expect(changes("parentAgent")).toEqual([
+      "files:manage",
+      "lifecycle:manage",
+      "schedules:manage",
+      "sessions:manage",
+      "terminal:manage",
+    ]);
+    for (const role of ["agent", "parentAgent"] as const)
+      for (const p of ["availability:manage", "approvals:manage"] as const)
+        expect(grants(ROLES[role], p), `${role} ${p}`).toBe(false);
   });
 
   // TEST_SCENARIO: the roles of an Agent include no permission only a person signed in uses, so everything they include is something a key may hold.

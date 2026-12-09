@@ -60,6 +60,8 @@ function setup(agents: AgentView[] = [builder]) {
       deleteAgent: vi.fn(),
       restart: vi.fn(),
       setDisabled: vi.fn(),
+      sleep: vi.fn(),
+      wake: vi.fn(),
       updateIdentity: vi.fn(),
       unlockedCharacters: vi.fn(),
       runtimeFleet: vi.fn(),
