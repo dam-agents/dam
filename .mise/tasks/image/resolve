@@ -70,15 +70,17 @@ PACK_TOOLING=".mise/tasks/image/pack .mise/config.toml mise.lock"
 # The pnpm workspace: its root manifests and lockfile.
 PNPM_ROOT="package.json pnpm-workspace.yaml pnpm-lock.yaml packages/dev-config"
 # The images build.yml's build-images job builds, one job per arch of
-# image_archs. A Mac's cluster:install builds these five itself and never
-# pulls them, so only a v* tag, for release consumers, builds them for arm64.
-IMAGES="controller api-server keycloak vm-runner"
+# image_archs. A Mac's cluster:install builds these itself and never pulls
+# them, so only a v* tag, for release consumers, builds them for arm64.
+# Sentry's two, the onboarder's and the data check's, are the optional
+# extension's (sentry.enabled).
+IMAGES="controller api-server keycloak vm-runner sentry sentry-data-check"
 
 # Components whose chart or kit tag is rewritten from a source sha by pin-tags:
-# the default image, keycloak, the vm-runner and every workload, since a starter kit
-# names its image directly and its tag has to be pinned the same way a
-# Template's is.
-PINNED_TAGS="keycloak vm-runner $AGENTS $WORKLOADS"
+# the default image, keycloak, the vm-runner, Sentry's two images and every
+# workload, since a starter kit names its image directly and its tag has to be
+# pinned the same way a Template's is.
+PINNED_TAGS="keycloak vm-runner sentry sentry-data-check $AGENTS $WORKLOADS"
 
 # Every non-empty `image`/`*Image` string and repository+tag/digest pair in the
 # chart values, plus the mirror's copies. Our own images have no tag there.
@@ -273,6 +275,7 @@ self_check() {
   has "$(effective_paths vm-runner)" packages/vm-runner
   has "$(effective_paths vm-runner)" mise.lock
   has "$PINNED_TAGS" vm-runner
+  has "$PINNED_TAGS" sentry-data-check
   has "$(third_party)" mirror.gcr.io/envoyproxy/envoy:
   has "$(third_party)" ghcr.io/squat/generic-device-plugin@sha256:
   has "$(third_party)" "$IMAGE_PREFIX/clickhouse-operator:"
@@ -305,7 +308,8 @@ archs=["amd64","arm64"]'
   has "$out" '"keycloak":"'
   has "$out" '"vm-runner":"'
   has "$out" '"mock":"'
-  has "$out" 'images=["controller","api-server","keycloak","vm-runner"]'
+  has "$out" 'images=["controller","api-server","keycloak","vm-runner","sentry","sentry-data-check"]'
+  has "$out" '"sentry-data-check":"'
   has "$out" 'mock=true'
   # PRs never build workloads — the EVENT gate short-circuits before any
   # resolve; NO_REUSE keeps the other components' resolves hermetic.

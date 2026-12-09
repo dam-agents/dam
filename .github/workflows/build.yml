@@ -346,7 +346,7 @@ jobs:
           printf '::notice::%s\n' "$(printf '%s' "$out" | tr '\n' ' ')"
 
   build-images:
-    # One job per arch builds the stale ones of the four images side by side;
+    # One job per arch builds the stale ones of the six images side by side;
     # see image:ci-build. merge-images tags the rest. A PR builds its images in
     # e2e instead, so image:resolve lists none for this job: see
     # e2e:ci-images. Only a v* tag builds them for arm64 (image:resolve's
@@ -481,14 +481,14 @@ jobs:
           COMPOSITE: ${{ needs.appversion.outputs.composite }}
           SOURCE_SHAS: ${{ needs.changes.outputs.source_shas }}
           # Every image carries its source-sha tag: image:resolve reuses by it.
-          SOURCE_SHA_TAGGED: controller vm-runner api-server keycloak
+          SOURCE_SHA_TAGGED: controller vm-runner api-server keycloak sentry sentry-data-check
           # The chart pins the runner by digest: a rebuild of the same content
           # keeps it, so no runner rolls.
           CONTENT_REUSED: vm-runner
           # keycloak's merge takes minutes of copying inside the registry; its
           # registry requests are logged to find where the time goes.
           CI_MERGE_DEBUG: keycloak
-        run: .mise/tasks/image/ci-merge "$RUNNER_TEMP/digests" controller vm-runner api-server keycloak
+        run: .mise/tasks/image/ci-merge "$RUNNER_TEMP/digests" controller vm-runner api-server keycloak sentry sentry-data-check
 
   build-agents:
     # One job per arch builds the agents; see image:ci-build. The amd64 job

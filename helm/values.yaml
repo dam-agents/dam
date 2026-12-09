@@ -2153,10 +2153,14 @@ sentry:
     clientId: sentry-policy
     existingSecret: ""
     existingSecretKey: secret
+  # Sentry's two images. In published charts CI replaces each empty tag with
+  # the image's content tag (the commit that last touched its inputs), so a
+  # release that doesn't change an image doesn't roll the pod. Empty falls
+  # back to .Chart.AppVersion.
   onboarder:
     image:
       repository: quay.io/dam-agents/sentry
-      tag: ""
+      tag: "" # @ci-pin sentry-image-tag
       pullPolicy: IfNotPresent
     # The pause between two loops, and how long a failed onboarding, split or
     # write waits before it is tried again.
@@ -2173,7 +2177,7 @@ sentry:
   dataCheck:
     image:
       repository: quay.io/dam-agents/sentry-data-check
-      tag: ""
+      tag: "" # @ci-pin sentry-data-check-image-tag
       pullPolicy: IfNotPresent
     port: 9191
     # The classifier's model loads once, at start; the check is ready after.
