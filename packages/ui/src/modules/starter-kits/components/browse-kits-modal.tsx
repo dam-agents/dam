@@ -9,12 +9,8 @@ import { useStore } from "../../../store.js";
 import { useConnectionTemplates } from "../../connections/api/queries.js";
 import { useStarterKits } from "../api/queries.js";
 import type { KitSource } from "../lib/catalog-cards.js";
-import {
-  KitCard,
-  KitFilterBar,
-  KitSourceTabs,
-  useKitFilter,
-} from "./kit-browser.js";
+import { KitFilterBar, KitSourceTabs, useKitFilter } from "./kit-browser.js";
+import { KitCard } from "./kit-card.js";
 import { KitCatalogEmpty, KitCategoryGroups } from "./kit-catalog-panel.js";
 import { KitLinkButton, KitLinkDialog } from "./kit-link-import.js";
 

@@ -40,81 +40,31 @@ export const CATEGORY_LABEL: Record<StarterKitView["category"], string> = {
   research: "Research",
 };
 
-interface KitBadge {
+interface KitTag {
   key: string;
   label: string;
   iconSlug?: string;
 }
 
-export function kitBadges(
-  kit: Pick<
-    StarterKitView,
-    | "schedules"
-    | "channels"
-    | "connections"
-    | "skills"
-    | "skillsInKit"
-    | "knowledgeBase"
-    | "egressPreset"
-    | "startupItems"
-  >,
+export function requiredConnectionTags(
+  kit: Pick<StarterKitView, "connections">,
   templates: readonly ConnectionTemplateView[],
   templateById: ReadonlyMap<string, ConnectionTemplateView>,
-): KitBadge[] {
-  const badges: KitBadge[] = [];
-
-  if (kit.schedules.length > 0) {
-    badges.push({
-      key: "schedules",
-      label: `${kit.schedules.length} ${kit.schedules.length === 1 ? "schedule" : "schedules"}`,
+): KitTag[] {
+  return connectionRequirements(kit)
+    .filter((req) => req.required)
+    .map((req) => {
+      const first = templates.find(
+        (t) =>
+          req.accepts.includes(t.id) ||
+          (t.family && req.accepts.includes(t.family.id)),
+      );
+      return {
+        key: req.accepts.join("|"),
+        label: describeAccepts(req.accepts, templateById),
+        ...(first?.iconSlug ? { iconSlug: first.iconSlug } : {}),
+      };
     });
-  }
-
-  for (const channel of kit.channels) {
-    badges.push({
-      key: `channel:${channel.type}`,
-      label: channel.type === "slack" ? "Slack" : "Telegram",
-      iconSlug: channel.type,
-    });
-  }
-
-  for (const req of connectionRequirements(kit)) {
-    const match = templates.find(
-      (t) =>
-        req.accepts.includes(t.id) ||
-        (t.family && req.accepts.includes(t.family.id)),
-    );
-    badges.push({
-      key: `conn:${req.accepts.join("|")}`,
-      label: describeAccepts(req.accepts, templateById),
-      ...(match?.iconSlug ? { iconSlug: match.iconSlug } : {}),
-    });
-  }
-
-  if (kit.knowledgeBase) badges.push({ key: "kb", label: "Knowledge base" });
-
-  if (kit.egressPreset && kit.egressPreset !== "trusted")
-    badges.push({
-      key: "egress",
-      label: EGRESS_PRESET_LABEL[kit.egressPreset],
-    });
-
-  const skills = kit.skillsInKit.length + kit.skills.length;
-  if (skills > 0) {
-    badges.push({
-      key: "skills",
-      label: `${skills} ${skills === 1 ? "skill" : "skills"}`,
-    });
-  }
-
-  const loginItems = kit.startupItems.length;
-  if (loginItems > 0) {
-    badges.push({
-      key: "login-items",
-      label: `${loginItems} ${loginItems === 1 ? "login item" : "login items"}`,
-    });
-  }
-  return badges;
 }
 
 export const KIT_SOURCES = ["team", "community"] as const;

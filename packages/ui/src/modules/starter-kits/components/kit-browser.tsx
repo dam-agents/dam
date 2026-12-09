@@ -1,90 +1,19 @@
 import { Close, Search } from "@carbon/icons-react";
-import type { ConnectionTemplateView, StarterKitView } from "api-server-api";
+import type { StarterKitView } from "api-server-api";
 import type { ReactNode } from "react";
 import { useMemo, useRef, useState } from "react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
 
-import { ConnectionIcon } from "../../connections/components/connection-icon.js";
 import {
   KIT_SOURCES,
-  kitBadges,
   type KitSource,
   kitSource,
   kitSourceLabel,
   matchesSearch,
 } from "../lib/catalog-cards.js";
-import { KitCategoryTag } from "./kit-category-tag.js";
-import { KitPublisher } from "./kit-publisher.js";
-
-function KitBadges({
-  kit,
-  templates,
-  templateById,
-}: {
-  kit: StarterKitView;
-  templates: readonly ConnectionTemplateView[];
-  templateById: ReadonlyMap<string, ConnectionTemplateView>;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {kitBadges(kit, templates, templateById).map((badge) => (
-        <Badge key={badge.key} variant="muted" size="sm">
-          <span className="flex items-center gap-1.5">
-            {badge.iconSlug && (
-              <ConnectionIcon iconSlug={badge.iconSlug} alt="" size={14} />
-            )}
-            {badge.label}
-          </span>
-        </Badge>
-      ))}
-    </div>
-  );
-}
-
-export function KitCard({
-  kit,
-  templates,
-  templateById,
-  onOpen,
-}: {
-  kit: StarterKitView;
-  templates: readonly ConnectionTemplateView[];
-  templateById: ReadonlyMap<string, ConnectionTemplateView>;
-  onOpen: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      data-testid={`starter-kit-card-${kit.id}`}
-      className="flex flex-col overflow-hidden rounded-lg border border-border bg-card text-left transition-colors hover:border-foreground/20"
-    >
-      <div className="flex flex-1 flex-col gap-2 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h4 className="text-base font-semibold text-foreground">
-            {kit.name}
-          </h4>
-          <KitCategoryTag category={kit.category} />
-        </div>
-        {kit.publisher && (
-          <KitPublisher publisher={kit.publisher} surface="tile" />
-        )}
-        <p className="flex-1 text-sm text-muted-foreground">
-          {kit.tagline ?? kit.description}
-        </p>
-        <KitBadges
-          kit={kit}
-          templates={templates}
-          templateById={templateById}
-        />
-      </div>
-    </button>
-  );
-}
 
 export function useKitFilter(kits: readonly StarterKitView[]) {
   const [query, setQuery] = useState("");

@@ -25,7 +25,7 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 - **An agent's chat** — the conversation, with the Files and Artifacts sections beside it, which start closed and open from the agent menu on the agent's name, and a composer whose + menu reaches the agent's skills, schedules and connections.
 - **An agent's settings** — its harness, model, connections, schedules, skills, login items and environments, in one modal over whatever is on screen, which *Agent settings* opens from the chat's agent menu and from the Agent actions ⋮ of a sidebar row or a Home card; there is no settings page.
 - **Artifacts** — the library of published work, with sharing.
-- **Starter kits** — ready setups an agent is created from, on two tabs, the platform team's kits and the community's, under category headings, each tile and kit modal saying who publishes the kit: the platform team or a named user.
+- **Starter kits** — ready setups an agent is created from, on two tabs, the platform team's kits and the community's, under category headings; each card shows the kit's name, its short description and the connections it needs, a community card names its author, and the kit modal says who publishes the kit: the platform team or a named user.
 - **Settings** — providers, profiles, connections, API keys, usage, appearance.
 - **The left nav tree** — an Internal Feature, off by default: the sidebar shows each agent as a group of its own sessions in place of the Agents and Sessions lists.
 
