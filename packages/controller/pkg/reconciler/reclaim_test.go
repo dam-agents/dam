@@ -296,7 +296,40 @@ func TestAReclaimWhoseRecordWriteFailedStillKeepsTheMachineStopped(t *testing.T)
 	before := len(node.ensures())
 
 	require.NoError(t, r.Reconcile(ctx, stale))
+	require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
 	for _, spec := range node.ensures()[before:] {
-		assert.False(t, spec.Running, "the pass started the machine the reclaim stopped")
+		assert.False(t, spec.Running, "a pass started the machine the reclaim stopped")
+	}
+}
+
+// TEST_SCENARIO: a reclaim puts the agent to sleep after a pass read it, and a sleep request then clears the reclaim's stamp. Nothing woke the agent, so the pass writes no wake over the two and its next pass keeps the machine stopped.
+func TestASleepAfterAReclaimKeepsTheAgentAsleep(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent){
+		"own gateway": func(t *testing.T) (*AgentReconciler, *fakeNode, *apiv1.Agent) {
+			agent := vmAgentCR()
+			r, node, _ := setupVMReconciler(t, agent)
+			require.NoError(t, r.Reconcile(context.Background(), agent))
+			return r, node, agent
+		},
+		"owner gateway": servedVMReconciler,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			r, node, _ := setup(t)
+			setAgentActivity(t, r, "my-agent", 4*time.Minute)
+			stale := getAgent(t, r, "my-agent")
+			reclaimForTest(t, r)
+			patchAgentAnn(t, r, "my-agent", map[string]any{annReclaimedAt: nil, annLastActivity: rfc3339Ago(2 * time.Hour)})
+			before := len(node.ensures())
+
+			require.NoError(t, r.Reconcile(ctx, stale))
+			up, err := r.gatewayDesiredUp(ctx, "my-agent")
+			require.NoError(t, err)
+			assert.False(t, up, "the pass recorded the agent up over the reclaim and the sleep")
+			require.NoError(t, r.Reconcile(ctx, getAgent(t, r, "my-agent")))
+			for _, spec := range node.ensures()[before:] {
+				assert.False(t, spec.Running, "a pass started the machine the reclaim stopped")
+			}
+		})
 	}
 }

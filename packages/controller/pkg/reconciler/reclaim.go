@@ -134,35 +134,35 @@ func reclaimEligible(peer *apiv1.Agent, idleTimeout time.Duration, now time.Time
 	return last, true
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the agent to sleep after the pass read it as `read` and nothing has woken it since, read live. A reclaim stamps the agent and records it down under the owner's lock, so a pass that checks this under that lock before recording the agent up never writes over one. An Agent deleted or replaced since the read answers errAgentDeleted.
-func (r *AgentReconciler) reclaimedSinceRead(ctx context.Context, read *apiv1.Agent) (bool, error) {
+// UNIT_BOUNDARY_DESCRIPTION: the Agent as it is now, for a pass that decided from an earlier read and is about to act on it under the owner's lock, the lock a reclaim stops a machine and records it down under. An Agent deleted or replaced since the read answers errAgentDeleted.
+func (r *AgentReconciler) liveAgent(ctx context.Context, read *apiv1.Agent) (*unstructured.Unstructured, error) {
 	live, err := r.backend.Get(ctx, read.Name)
 	if k8serrors.IsNotFound(err) || err == nil && live.GetUID() != read.UID {
-		return false, errAgentDeleted
+		return nil, errAgentDeleted
 	}
 	if err != nil {
-		return false, err
+		return nil, fmt.Errorf("re-reading the agent: %w", err)
 	}
-	annotations := live.GetAnnotations()
-	if annotations[annReclaimedAt] == read.Annotations[annReclaimedAt] {
-		return false, nil
-	}
-	// UNIT_BOUNDARY_DESCRIPTION: the timeout is the live one, since an Agent moved from never sleeping to a finite timeout since the read is reclaimable, and the read's zero would keep it running.
-	return !shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()), nil
+	return live, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and nothing woke it since. Called under the owner's lock. A stamp that moved since the pass read the Agent is a reclaim the pass never saw, whatever the record says, since a reclaim whose machine stopped can still fail to write its record down. A stamp the pass already read counts only with the record down: the pass read that record outside the lock, perhaps before the reclaim took it down, and a record still up is a turn the idle check keeps running. A parked Invocation target keeps asking to run.
-func (r *AgentReconciler) reclaimedAsleep(ctx context.Context, read *apiv1.Agent, live *unstructured.Unstructured) (bool, error) {
+// UNIT_BOUNDARY_DESCRIPTION: whether the live Agent still asks to run, which a pass checks before it records the agent up from its earlier read: a reclaim, a sleep or a lapse since that read is the answer, and the pass writes no wake over it. The timeout is the live one, since an Agent moved from never sleeping to a finite timeout since the read is reclaimable. A parked Invocation target keeps asking to run.
+func (r *AgentReconciler) wantsToRun(read *apiv1.Agent, live *unstructured.Unstructured) bool {
 	annotations := live.GetAnnotations()
-	if annotations[annReclaimedAt] == "" || shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) {
-		return false, nil
+	return shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) ||
+		parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a reclaim put the live Agent to sleep and no activity has woken it since. Its machine stays stopped whatever its record says: the record a reclaim leaves up is only one whose write failed after the machine stopped. A parked Invocation target keeps asking to run.
+func reclaimedUnwoken(read *apiv1.Agent, live *unstructured.Unstructured) bool {
+	annotations := live.GetAnnotations()
+	stamp, err := time.Parse(time.RFC3339, annotations[annReclaimedAt])
+	if err != nil {
+		return false
 	}
-	if annotations[annReclaimedAt] != read.Annotations[annReclaimedAt] {
-		return true, nil
+	last, err := time.Parse(time.RFC3339, annotations[annLastActivity])
+	if err != nil || last.After(stamp) {
+		return false
 	}
-	if parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady)) {
-		return false, nil
-	}
-	up, err := r.gatewayDesiredUp(ctx, read.Name)
-	return !up, err
+	return !parkedTargetWaits(annotations, readReason(read.Status.Conditions, apiv1.ConditionReady), readReason(read.Status.Conditions, apiv1.ConditionAgentPodReady))
 }

@@ -723,6 +723,7 @@ func TestOwnerGateway_HibernateAndWakeLeaveTheOwnGatewayAtZero(t *testing.T) {
 	assert.Contains(t, string(files.Data[ownerGatewayLDSKey]), "agent_egress_my-agent", "a hibernated agent keeps its listener")
 
 	agent.Annotations[annLastActivity] = time.Now().UTC().Format(time.RFC3339)
+	setAgentActivity(t, r, "my-agent", 0)
 	require.NoError(t, r.Reconcile(ctx, agent))
 	assert.True(t, node.spec("my-agent").Running)
 	up, _, _ = r.servedDesiredUp(ctx, "my-agent")
@@ -1177,6 +1178,7 @@ func TestOwnerGateway_SleepScalesItDownAndWakeBeforeTheRunnerCall(t *testing.T) 
 	}
 	woken := getAgent(t, r, "my-agent")
 	woken.Annotations[annLastActivity] = time.Now().UTC().Format(time.RFC3339)
+	setAgentActivity(t, r, "my-agent", 0)
 	require.NoError(t, r.Reconcile(ctx, woken))
 	assert.Equal(t, int32(1), atStart, "the owner gateway is up when the machine is asked to run")
 }
