@@ -1,6 +1,6 @@
 # Agent images
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 These are the images an agent's machine boots.
 The **default image**, which the default Template boots, carries the agent-runtime, every harness and their tools.
@@ -13,7 +13,7 @@ Sources live in [`packages/agents/`](../../packages/agents/): one directory per 
 
 Every image is a Debian system-package base with directory trees packed onto it as layers, with no Dockerfile.
 The shared base declares the common tools, system packages, entrypoint and environment as mise config.
-It also ships what every image needs: the shared skills and their [Shipped-Skill Manifest](agent-skills.md), the working-dir seed, `dam-run`, `platform-keep` ([agent-processes](agent-processes.md)) and `platform-env` for the [Environment Link](environments.md).
+It also ships what every image needs: the shared skills and their [Shipped-Skill Manifest](agent-skills.md), the working-dir seed, `dam-run`, `platform-keep` ([agent-processes](agent-processes.md)) and `platform-env` for the [App Link](environments.md).
 
 - **A harness** is mise config over the base, and a tree of its files at their image paths.
 - **A workload** is the default image under its own files and env, so a kit image carries every harness and runs the one its kit names.
@@ -84,7 +84,7 @@ An agent's instructions live in two files, and every harness reads both, so swit
   Each harness gets them at an image-owned path, so a new image reaches existing agents.
 - **Agent instructions** are `~/AGENTS.md`, the owner's own file beside the agent's definition.
   An Agent created without a kit gets a short template there, written only when the home has none.
-  An Agent from a kit, a home seed or a sub-agent gets none, since its definition brings its own, and an Environment gets none, since it runs no harness.
+  An Agent from a kit, a home seed or a sub-agent gets none, since its definition brings its own, and an App gets none, since it runs no harness.
 
 Each image wires `~/AGENTS.md` in where its harness would miss it, and a regular file an owner put at that path stays theirs.
 `work/AGENTS.md` also loads on every harness, for a kit whose work directory is its toolkit.

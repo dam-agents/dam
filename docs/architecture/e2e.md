@@ -1,6 +1,6 @@
 # End-to-end suite
 
-Last verified: 2026-12-04
+Last verified: 2026-12-10
 
 The **e2e suite** proves an install works from outside the cluster.
 Playwright drives the web UI and the public API against a real k3s install, and a mock harness answers the Agents' turns.
@@ -81,12 +81,12 @@ Each lane's job summary states the scope it ran, so a green pull request is neve
 
 - `mise run e2e` is the CI path: a fresh cluster, the suite and teardown.
 - `e2e:loop` runs against a warm cluster, with longer default timeouts, since the cluster shares its CPUs with the browser.
-- `e2e:loop -- --environment <name>` runs the suite against an install in an agent's own [Environment](environments.md).
+- `e2e:loop -- --environment <name>` runs the suite against an install in an agent's own [App](environments.md).
 
-In an Environment, the install takes only what the checkout changed, and is skipped when the Environment already runs that commit.
-The specs run on the agent, and the browser they drive runs in the Environment beside the install.
-Several Environments and the local test cluster can run side by side on one agent.
-An Environment runs no mesh, so a run there says nothing about the mesh's policies; the CI lanes still test them.
+In an App, the install takes only what the checkout changed, and is skipped when the App already runs that commit.
+The specs run on the agent, and the browser they drive runs in the App beside the install.
+Several Apps and the local test cluster can run side by side on one agent.
+An App runs no mesh, so a run there says nothing about the mesh's policies; the CI lanes still test them.
 The [cluster-ops skill](../../.agents/skills/cluster-ops/SKILL.md) covers both loops.
 
 ### When a run fails
@@ -114,6 +114,6 @@ A request that never reached the gateway's HTTP layer leaves no line at all.
 
 - [acceptance-suite](acceptance-suite.md): the product's behaviour as feature files, and how they run.
 - [credential-gateway](credential-gateway.md): the owner gateway the second lane turns on.
-- [environments](environments.md): where an agent runs the suite for its own checkout.
+- [Apps](environments.md): where an agent runs the suite for its own checkout.
 - [logging](logging.md): the gateway access log the e2e install turns on.
 - [vm-runner](vm-runner.md) and [vm-storage](vm-storage.md): what the machine specs exercise.

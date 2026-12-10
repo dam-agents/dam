@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 348" width="930" height="348" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
-<title id="t">An Environment and who reaches it</title><desc id="d">The parent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.</desc>
+<title id="t">An App and who reaches it</title><desc id="d">The parent reaches its App over SSH on the App Link, which their VM runner joins. Visitors and other agents reach an App's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the Apps domain.</desc>
 <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
 <rect width="930" height="348" rx="14" fill="#0d0d0d"/>
 <rect x="301" y="24" width="214" height="115" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
@@ -34,8 +34,8 @@
 <text x="333" y="214" font-size="14.5" font-weight="600" fill="#f0efec">gateway</text>
 <text x="333" y="233" font-size="12" fill="#b5b4aa">Adds the Agent Key</text>
 <rect x="670" y="48" width="220" height="75" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
-<text x="686" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Environment</text>
-<text x="686" y="92" font-size="12" fill="#b5b4aa">The app and its endpoints</text>
+<text x="686" y="73" font-size="14.5" font-weight="600" fill="#f0efec">App</text>
+<text x="686" y="92" font-size="12" fill="#b5b4aa">Its software and endpoints</text>
 <text x="686" y="109" font-size="12" fill="#b5b4aa">No harness</text>
 <rect x="670" y="189" width="220" height="75" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
 <text x="686" y="214" font-size="14.5" font-weight="600" fill="#f0efec">Parent agent</text>

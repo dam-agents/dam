@@ -97,7 +97,7 @@ Until the checker decides, a machine past its idle timeout keeps running and kee
 Three signals keep an Agent awake:
 
 - **agent-runtime's idle flag** reads busy while a turn, an [Autonomous Turn](sessions.md) or queued prompts run, and while a request waits for the user.
-  Kept background work and an open [Environment Link](environments.md) count too.
+  Kept background work and an open [App Link](environments.md) count too.
   It tracks work, not watchers.
 - **Active session** counts open chat and browser connections at the api-server, so a chat merely open keeps the Agent awake.
 - **Last activity** is bumped by relay traffic, a wake and a Schedule fire, and the idle timeout measures from it.
@@ -111,7 +111,7 @@ A running Agent held awake only by kept work shows *Background work* instead of 
 ### The idle timeout
 
 Every regular Agent sleeps on the install's idle timeout and has no window of its own.
-Only an [Environment](environments.md) carries an override, and `0` disables hibernation.
+Only an [App](environments.md) carries an override, and `0` disables hibernation.
 The clock starts when the Agent turned `Ready`, so a slow first boot is not cut short.
 
 ### Sleep and reclaim

@@ -56,7 +56,7 @@ The api-server asks the identity provider whether a key's owner may still act, a
 **Operators** run the install for all its users, marked by the realm role `keycloak.operatorRole`.
 Only an interactive sign-in acts as an operator, never an API key, and each operator action checks the role on every call.
 
-The [artifact share host](artifact-library.md) and [Environment](environments.md#addresses-and-the-gate) addresses get tokens of other audiences, which the api-server rejects.
+The [artifact share host](artifact-library.md) and [App](environments.md#addresses-and-the-gate) addresses get tokens of other audiences, which the api-server rejects.
 
 ## Resource ownership
 
@@ -116,7 +116,7 @@ An install can open more with `controller.gatewayEgress`, but never a metadata e
 For NAT64, the policy closes private IPv4 and metadata addresses only under the well-known prefix `64:ff9b::/96`.
 An install using a network-specific NAT64 prefix must enforce those exclusions at its translator.
 
-A [sub-agent](sub-agents.md), an [Environment](environments.md#network-access) included, is judged under its own rules alone, like any Agent.
+A [sub-agent](sub-agents.md), an [App](environments.md#network-access) included, is judged under its own rules alone, like any Agent.
 
 ## Channel turns
 
@@ -138,7 +138,7 @@ The boundary between one owner's agents then rests on the gateway's configuratio
 - The egress check fails closed.
 - No application header admits a hop; the attribution header the gateway stamps is for [observability](observability.md) only.
 - An API key never acts as an operator and never manages keys.
-- A token for the share host or an Environment is never valid at the api-server.
+- A token for the share host or an App is never valid at the api-server.
 
 ## Dev cluster
 

@@ -1,10 +1,10 @@
 #!/usr/bin/python3
-"""usage: platform-env list            the Environments this agent owns
-       platform-env wake <name>     wake a sleeping Environment
+"""usage: platform-env list            the Apps this agent owns
+       platform-env wake <name>     wake a sleeping App
        platform-env proxy <host>    SSH ProxyCommand for env-<name> and sub-<id> (ssh calls it)
        platform-env key             this agent's link key, made on first use
 
-`ssh env-<name>` reaches an Environment you own, and `ssh sub-<id>` a sub-agent
+`ssh env-<name>` reaches an App you own, and `ssh sub-<id>` a sub-agent
 of yours by its agent id:
 /etc/ssh/ssh_config.d/platform-env.conf points every env-* and sub-* host here.
 scp, ssh -L and streaming an image in work as with any host:
@@ -16,7 +16,7 @@ link ticket (`dam agent link-ticket`), which the platform gives only for a
 machine this agent may control. Your VM runner joins the two
 machines only on that ticket, and the platform closes the link when its answer
 changes. So an agent that does not hold the platform's Connection as itself
-enters no machine, and nothing in a sub-agent or an Environment can open a
+enters no machine, and nothing in a sub-agent or an App can open a
 connection back. A sleeping target is woken first. While a link is open
 neither machine hibernates.
 """
@@ -135,7 +135,7 @@ def find(host):
     for env in own_environments():
         if env["name"] == name or env["id"] == name:
             return env
-    fail(f"you own no Environment named {name}; platform-env list shows yours")
+    fail(f"you own no App named {name}; platform-env list shows yours")
 
 
 def ensure_key():

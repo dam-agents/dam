@@ -1,6 +1,6 @@
 ---
 name: cluster-ops
-description: Operate the local k3s dev cluster (lima) and the Playwright e2e suite, and recover from mesh/cert failures. Use when working with the local cluster, running or debugging e2e tests, or when any of these symptoms appear - the UI suddenly can't log in, `cluster:install` hangs on the keycloak realm step or fails at a webhook admission with an expired certificate, an agent's runtime repeats `[runtime] hello failed` in its machine's guest log, `e2e:loop` fails against a warm cluster, or an image build dies with `no space left on device` while the host disk still has room. Also when installing DAM into an Environment (`cluster:install -- --environment`, `cluster:open`). Triggers on "cluster:install", "cluster:status", "e2e:loop", "fix-certs", "cluster:prune", "lima", "k3s", "ztunnel", "waypoint", "Istio SVID", "no space left on device", "issue #283", "no-mesh", "istio-cni", "conntrack". Also when pods sit in ContainerCreating with `FailedCreatePodSandBox ... nftables run failed ... Operation not supported`, or istio-cni crash-loops on `error initializing host addressSet manager`.
+description: Operate the local k3s dev cluster (lima) and the Playwright e2e suite, and recover from mesh/cert failures. Use when working with the local cluster, running or debugging e2e tests, or when any of these symptoms appear - the UI suddenly can't log in, `cluster:install` hangs on the keycloak realm step or fails at a webhook admission with an expired certificate, an agent's runtime repeats `[runtime] hello failed` in its machine's guest log, `e2e:loop` fails against a warm cluster, or an image build dies with `no space left on device` while the host disk still has room. Also when installing DAM into an App (`cluster:install -- --environment`, `cluster:open`). Triggers on "cluster:install", "cluster:status", "e2e:loop", "fix-certs", "cluster:prune", "lima", "k3s", "ztunnel", "waypoint", "Istio SVID", "no space left on device", "issue #283", "no-mesh", "istio-cni", "conntrack". Also when pods sit in ContainerCreating with `FailedCreatePodSandBox ... nftables run failed ... Operation not supported`, or istio-cni crash-loops on `error initializing host addressSet manager`.
 ---
 
 # Cluster operations
@@ -47,7 +47,7 @@ Every task that declares flags declares both `--environment` and `--name`, so mi
 | lima, a linked worktree         | the branch slug: `[a-z0-9-]`, at most 20, never `default`, never `*-agents` | the branch; `--name` or `DAM_INSTALL` overrides it       |
 | lima, `--name`/`DAM_INSTALL`    | that name; `default` joins the default install                              | the flag or the variable                                 |
 | host (`IS_SANDBOX`)             | `default`                                                                   | a sandbox is this agent's own cluster; a name is refused |
-| environment:`<name>`            | `default`                                                                   | an Environment holds one install; a name is refused      |
+| environment:`<name>`            | `default`                                                                   | an App holds one install; a name is refused              |
 
 An explicit `--name`/`DAM_INSTALL` is refused when it is longer than 20 characters, holds anything but `[a-z0-9-]`, or ends in `-agents` (its namespace `platform-<name>` would be another install's `platform-<name>-agents`); a branch whose slug would do either is refused the same way, so pass `--name`.
 A name is fixed once the install exists, so a new branch in one worktree is a second install, not a rename.
@@ -55,23 +55,23 @@ A name is fixed once the install exists, so a new branch in one worktree is a se
 
 ### What each target and install gets
 
-|                     | lima, `default`                           | lima, named                                                            | host (`IS_SANDBOX`) | environment:`<name>`                                                                                   |
-| ------------------- | ----------------------------------------- | ---------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------ |
-| Port                | 4444                                      | the first free one of 4400–4499                                        | 4444                | the ingress on `--backchannel-port` (4444), the endpoints' bridge on their own port                    |
-| Host names          | `*.localhost`, `*.localtest.me`           | the same, on the install's port                                        | the same            | the Environment's `app`/`keycloak`/`share`/`content` endpoints; `--backchannel` adds a `localhost` set |
-| Image tags          | `:latest`                                 | `platform-<component>:<name>`                                          | `:latest`           | `:latest`, and a component the registry has is pulled by the node, not built here                      |
-| Host runner (a Mac) | 4600, `~/.local/state/platform-vm-runner` | 4601–4699, a directory of its own                                      | none: runner pods   | none: runner pods, and the Mac's runner is never touched                                               |
-| Mesh                | the cluster's                             | follows the cluster's; `--no-mesh` is refused while the dataplane runs | the cluster's       | always none: the Environment's kernel cannot run ambient                                               |
-| CRDs                | re-applied on every run                   | only the ones the cluster lacks                                        | re-applied          | re-applied: it is the cluster's only install                                                           |
-| ClickStack          | allowed                                   | refused: the operators are cluster-scoped                              | allowed             | allowed                                                                                                |
-| Node and API        | the lima VM                               | the lima VM                                                            | this host           | `ssh env-<name>` over the Environment Link, the API through a tunnel                                   |
+|                     | lima, `default`                           | lima, named                                                            | host (`IS_SANDBOX`) | environment:`<name>`                                                                           |
+| ------------------- | ----------------------------------------- | ---------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
+| Port                | 4444                                      | the first free one of 4400–4499                                        | 4444                | the ingress on `--backchannel-port` (4444), the endpoints' bridge on their own port            |
+| Host names          | `*.localhost`, `*.localtest.me`           | the same, on the install's port                                        | the same            | the App's `app`/`keycloak`/`share`/`content` endpoints; `--backchannel` adds a `localhost` set |
+| Image tags          | `:latest`                                 | `platform-<component>:<name>`                                          | `:latest`           | `:latest`, and a component the registry has is pulled by the node, not built here              |
+| Host runner (a Mac) | 4600, `~/.local/state/platform-vm-runner` | 4601–4699, a directory of its own                                      | none: runner pods   | none: runner pods, and the Mac's runner is never touched                                       |
+| Mesh                | the cluster's                             | follows the cluster's; `--no-mesh` is refused while the dataplane runs | the cluster's       | always none: the App's kernel cannot run ambient                                               |
+| CRDs                | re-applied on every run                   | only the ones the cluster lacks                                        | re-applied          | re-applied: it is the cluster's only install                                                   |
+| ClickStack          | allowed                                   | refused: the operators are cluster-scoped                              | allowed             | allowed                                                                                        |
+| Node and API        | the lima VM                               | the lima VM                                                            | this host           | `ssh env-<name>` over the App Link, the API through a tunnel                                   |
 
 **Guards**, so a wrong target fails loudly instead of acting on something else:
 
-- the `e2e:*` tasks refuse a `CLUSTER_ENVIRONMENT` left in the shell: the lane pins its own VM and the default install, and an Environment would outrank both, so the lane goes into an Environment only when an `e2e:*` task is given `--environment <name>` ([The e2e suite in an Environment](#the-e2e-suite-in-an-environment));
+- the `e2e:*` tasks refuse a `CLUSTER_ENVIRONMENT` left in the shell: the lane pins its own VM and the default install, and an App would outrank both, so the lane goes into an App only when an `e2e:*` task is given `--environment <name>` ([The e2e suite in an App](#the-e2e-suite-in-an-app));
 - `cluster:build` and `cluster:helm` refuse an install that is not on the cluster, and name `cluster:install`;
-- `cluster:uninstall`, `cluster:delete` and `cluster:host-runner` refuse the targets they cannot act on: an Environment's install goes with the Environment, and a host runner serves a lima VM;
-- `cluster:installs --all` lists every install on the target cluster, its namespace, address, status and — on a Mac — its host runner; `cluster:installs --environment <name>` shows that Environment's install in the same columns.
+- `cluster:uninstall`, `cluster:delete` and `cluster:host-runner` refuse the targets they cannot act on: an App's install goes with the App, and a host runner serves a lima VM;
+- `cluster:installs --all` lists every install on the target cluster, its namespace, address, status and — on a Mac — its host runner; `cluster:installs --environment <name>` shows that App's install in the same columns.
 
 ## Several installs on one cluster
 
@@ -120,50 +120,50 @@ On a host with `/dev/kvm` (Linux, a sandbox, or a Mac VM created with nesting) a
 Nothing serialises installs that run at the same time: they share the CRD apply, the Traefik `HelmChartConfig`, the KVM device plugin, the image import and the image prune.
 Every one of those is idempotent on a warm cluster, and none is safe on a fresh one (Istio and cert-manager install on a check-then-install): install the default install first, then the others.
 
-## In an Environment
+## In an App
 
-An agent installs DAM into one of its own [Environments](../../../docs/architecture/environments.md), from the current checkout, so a reviewer can open the change at the Environment's addresses.
+An agent installs DAM into one of its own [Apps](../../../docs/architecture/environments.md), from the current checkout, so a reviewer can open the change at the App's addresses.
 
-1. **Create the Environment** with the `create_environment` tool (a shell cannot), with four endpoints on one port that is not 4444, which the install's own ingress uses: `app`, `keycloak`, `share` and `content`, each → `4400`.
+1. **Create the App** with the `create_environment` tool (a shell cannot), with four endpoints on one port that is not 4444, which the install's own ingress uses: `app`, `keycloak`, `share` and `content`, each → `4400`.
    The install stops and names what is missing when they are not there.
-   An Environment has no mesh, so the install runs without one, and the default `expires` of a week is usually right.
-   Every agent runs as a machine on a VM runner, so the Environment's guest needs `/dev/kvm`, and the install refuses without it.
-   Nothing in `create_environment` asks for nesting: the Environment's machine nests through the install's `controller.agent.harnessTemplateDefaults.nestedVirtualization` and `virtualization.runner.nestedVirtualization`, both on by default, on a node whose KVM allows it; an install that turns either off gives it none.
+   An App has no mesh, so the install runs without one, and the default `expires` of a week is usually right.
+   Every agent runs as a machine on a VM runner, so the App's guest needs `/dev/kvm`, and the install refuses without it.
+   Nothing in `create_environment` asks for nesting: the App's machine nests through the install's `controller.agent.harnessTemplateDefaults.nestedVirtualization` and `virtualization.runner.nestedVirtualization`, both on by default, on a node whose KVM allows it; an install that turns either off gives it none.
 2. **Install, or upgrade:** `mise run cluster:install -- --environment <name>`.
-   It starts the Environment's k3s (in its default runlevel, so it comes back after the Environment sleeps), and reaches it over the Environment Link: `ssh env-<name>` for the node, a tunnel on a free local port for the API.
+   It starts the App's k3s (in its default runlevel, so it comes back after the App sleeps), and reaches it over the App Link: `ssh env-<name>` for the node, a tunnel on a free local port for the API.
    Each platform and agent image whose source the registry has (`image:resolve` says REUSE) is pulled by the node itself, so a run on main builds nothing; a changed one is built here and streamed in with `k3s ctr images import -`.
-   The chart's URLs are the endpoints' addresses, with the outer gateway's CA and address from the Environment itself.
+   The chart's URLs are the endpoints' addresses, with the outer gateway's CA and address from the App itself.
    A second run upgrades in place, as on lima.
 3. **Open it** at the `app` address the install prints, signed in as the owner or someone on the agent's list.
 
-Every `cluster:*` task takes `--environment <name>` to act on the Environment instead of this host's cluster: `cluster:kubectl -- --environment <name> get pods`, `cluster:helm -- --environment <name>`, `cluster:status --environment <name>`, `cluster:shell -- --environment <name> <cmd>`, `cluster:build --environment <name> api-server`.
-An Environment holds one install, so the install there is always the default one and `--name` is refused ([Where and which](#where-and-which)); the worktree's branch plays no part.
+Every `cluster:*` task takes `--environment <name>` to act on the App instead of this host's cluster: `cluster:kubectl -- --environment <name> get pods`, `cluster:helm -- --environment <name>`, `cluster:status --environment <name>`, `cluster:shell -- --environment <name> <cmd>`, `cluster:build --environment <name> api-server`.
+An App holds one install, so the install there is always the default one and `--name` is refused ([Where and which](#where-and-which)); the worktree's branch plays no part.
 The link stays open for ten idle minutes after the last task, and while it is open neither machine sleeps.
 
 What it installs beside the chart:
 
 - **A host-name bridge**, an Envoy on the node's network on the endpoints' port.
   The gate hands each request to `127.0.0.1:<port>` with `Host: 127.0.0.1:<port>`, and the ingress routes by host name, so the bridge puts `X-Forwarded-Host` back as the host, and states the public scheme and port.
-- **Traefik's app entrypoint trusts forwarded headers**, so `X-Forwarded-Proto: https` reaches Keycloak and its cookies are `Secure`.
+- **Traefik's web app entrypoint trusts forwarded headers**, so `X-Forwarded-Proto: https` reaches Keycloak and its cookies are `Secure`.
   Only the node's loopback reaches that entrypoint.
 - **No image garbage collection and no disk eviction in k3s** (`60-image-gc-off.yaml`, `image-gc-high-threshold=100`, `eviction-hard=memory.available<100Mi`): the outer grant makes the disk look nearly full, so the kubelet deleted the agent image a minute after the import (#6128), and under 5% free its eviction manager deleted every unused platform image and evicted pods, which left the install in `ErrImageNeverPull` (#6272).
-  An Environment installed before #6272 takes it at its next `cluster:install`, which restarts k3s; one whose images are gone already needs that install to put them back.
-  Nothing in an Environment pulls an image back, since the install puts every one in itself; one the install no longer needs stays until a person removes it.
+  An App installed before #6272 takes it at its next `cluster:install`, which restarts k3s; one whose images are gone already needs that install to put them back.
+  Nothing in an App pulls an image back, since the install puts every one in itself; one the install no longer needs stays until a person removes it.
 
 **Signing in from the agent's own browser** needs the backchannel addresses (`backchannel.*` in the values): `cluster:install -- --environment <name> --backchannel` turns them on at `http://localhost:4444`, and `mise run cluster:open -- --environment <name>`, started in the background, forwards that port to this agent.
 `--backchannel-port <port>` moves them; `cluster:open` then needs the same `--port <port>`, as the command the install prints at its end has.
 The agent then opens `http://localhost:4444` in its browser and signs in as `dev`/`dev`.
 
-The Environment's k3s API listens on 16443, as every local k3s does, and the tunnel follows the port its kubeconfig names: an Environment whose cluster was made on 6443, before the image's k3s service moved, keeps 6443 until it is made again.
+The App's k3s API listens on 16443, as every local k3s does, and the tunnel follows the port its kubeconfig names: an App whose cluster was made on 6443, before the image's k3s service moved, keeps 6443 until it is made again.
 
-An Environment created before its image passed the image's `PATH` on to an SSH shell finds no `k3s` or `kubectl` in `ssh env-<name>`, and `rc-service k3s start` there reports success and runs nothing.
+An App created before its image passed the image's `PATH` on to an SSH shell finds no `k3s` or `kubectl` in `ssh env-<name>`, and `rc-service k3s start` there reports success and runs nothing.
 The cluster tasks load the tools' PATH from the image's mise themselves; in a shell of your own, run `eval "$(MISE_SYSTEM_DATA_DIR=/usr/share/mise mise env -s bash)"` first.
 
 ## E2E tests (Playwright)
 
 - `mise run e2e` — full from-scratch run: nuke the test VM, install a fresh cluster, run specs, tear down (the CI path)
 - `mise run e2e:loop` — fast rerun against a warm test cluster: bootstrap once if missing, optionally rebuild components, wipe data, run specs.
-  Options: `--headed --full --rebuild=controller,api-server,keycloak,agents --test=<filter>` (`--rebuild=` rebuilds nothing without asking); in an Environment also `--no-install`
+  Options: `--headed --full --rebuild=controller,api-server,keycloak,agents --test=<filter>` (`--rebuild=` rebuilds nothing without asking); in an App also `--no-install`
 - `mise run e2e:reset` — data wipe only: drop+recreate the platform DB, delete agents (CMs/sts/pods/PVCs) and VM runners, clear stored Playwright auth.
   Leaves the cluster running
 
@@ -175,53 +175,53 @@ Iterate with `e2e:loop`; use `e2e` after helm/realm/infra changes.
 **Full** adds the slow scenario specs under `src/tests/full/`: locally on demand, `mise run e2e:loop -- --full` (fresh cluster: `mise run e2e -- --full`), and in CI on the nightly run alone, in the default lane.
 `src/tests/full/` specs: one `<area>-full` Playwright project per area, self-contained (own agents, own token via `getAccessToken` + `acceptTerms`, no smoke-chain fixtures), motivating ticket in the test title.
 
-### The e2e suite in an Environment
+### The e2e suite in an App
 
-`mise run e2e:loop -- --environment <name>` runs the smoke suite for the current checkout in one of this agent's Environments, the same way every time.
+`mise run e2e:loop -- --environment <name>` runs the smoke suite for the current checkout in one of this agent's Apps, the same way every time.
 It is the command the agent kit's `verify_environment` names: `mise run e2e:loop -- --environment {environment}`.
-The Environment is one made as in [In an Environment](#in-an-environment), on an install whose agents nest, since every agent the suite creates is a machine.
+The App is one made as in [In an App](#in-an-app), on an install whose agents nest, since every agent the suite creates is a machine.
 
 1. **Install what changed.** `e2e:install -- --environment <name>` runs through `cluster:install -- --environment <name> --backchannel`, with the lane's values (mock agents, the e2e control API, four vCPUs and 1Gi a boot) and the default harness Template.
    An image the registry has for this checkout's source is pulled by the node; one it lacks is built here and streamed in, unless the node already holds that build.
    Only a deployment whose image changed is restarted, and only an agent image that changed is staged again, from the node's own copy, so a second run that changed nothing changes nothing.
-   It still takes minutes, so `e2e:loop` skips it when the Environment's last lane install that passed its gate was of the checkout's commit from a clean tree, into the same cluster: `~/.cache/platform-cluster/env-<name>/e2e-installed` records that commit and the UID of the cluster's `kube-system` namespace, so an Environment made again under the same name installs, and `cluster:install` and `cluster:build` there clear it.
+   It still takes minutes, so `e2e:loop` skips it when the App's last lane install that passed its gate was of the checkout's commit from a clean tree, into the same cluster: `~/.cache/platform-cluster/env-<name>/e2e-installed` records that commit and the UID of the cluster's `kube-system` namespace, so an App made again under the same name installs, and `cluster:install` and `cluster:build` there clear it.
    A new commit or any local change, tracked or not, installs as before.
    `--no-install` skips it whatever the checkout changed, for a rerun that changed only specs.
-   A skipped install prints one line that says so and which commit the Environment runs.
+   A skipped install prints one line that says so and which commit the App runs.
 2. **Reset and gate**, as on the test cluster: `e2e:reset` and `e2e:gate` take `--environment` too.
-3. **Run the suite on the backchannel.** The lane's backchannel answers at `localhost:<port>` and `keycloak.localhost:<port>`, on a port of the Environment's own from 6560–6599, so the local lane's 6555 and several Environments run side by side on one agent.
-   The port is the one the install already answers on, else the first one no other of this agent's Environments holds; the agent's `~/.cache/platform-cluster/env-<name>/e2e-port` records it.
-   One SSH link forwards that port and the Environment's k3s API to this agent for as long as the suite runs, and the specs that act on the cluster (`kubectl`, `helm`) use that API through `KUBECONFIG`.
-   The specs run here, and the browser they drive runs in the Environment: Playwright's browser server, from this checkout's `playwright-core`, on the Environment's loopback, reached over its own forward through `PW_TEST_CONNECT_WS_ENDPOINT`, so a busy agent slows the specs' own calls but not the pages they load.
-   The browser is the image's when it is this Playwright's revision, else one installed into the Environment's home once; traces, videos and the report come back over the connection into the checkout, as a local run leaves them, and `--headed` is refused, since there is no window to open there.
+3. **Run the suite on the backchannel.** The lane's backchannel answers at `localhost:<port>` and `keycloak.localhost:<port>`, on a port of the App's own from 6560–6599, so the local lane's 6555 and several Apps run side by side on one agent.
+   The port is the one the install already answers on, else the first one no other of this agent's Apps holds; the agent's `~/.cache/platform-cluster/env-<name>/e2e-port` records it.
+   One SSH link forwards that port and the App's k3s API to this agent for as long as the suite runs, and the specs that act on the cluster (`kubectl`, `helm`) use that API through `KUBECONFIG`.
+   The specs run here, and the browser they drive runs in the App: Playwright's browser server, from this checkout's `playwright-core`, on the App's loopback, reached over its own forward through `PW_TEST_CONNECT_WS_ENDPOINT`, so a busy agent slows the specs' own calls but not the pages they load.
+   The browser is the image's when it is this Playwright's revision, else one installed into the App's home once; traces, videos and the report come back over the connection into the checkout, as a local run leaves them, and `--headed` is refused, since there is no window to open there.
    Each lane has its own Keycloak login lock port, so two suites never wait on each other's logins.
 
-**Debugging one failure** in an Environment:
+**Debugging one failure** in an App:
 
 1. Install once: a plain `e2e:loop -- --environment <name>`, or `e2e:install -- --environment <name>`.
 2. Iterate on the one spec with `e2e:loop -- --environment <name> --test <spec>`, and add `--no-install` once nothing outside `packages/e2e/` changed, so a rerun goes straight to the reset.
-   A change to the app, a chart or an image needs the install again: drop `--no-install` for that run.
-   Or reproduce it by hand in the Environment (`cluster:kubectl`, `cluster:shell`, `ssh env-<name>`) and read the logs with timestamps (`kubectl logs --timestamps`), which says more per minute than a rerun.
+   A change to the platform's code, a chart or an image needs the install again: drop `--no-install` for that run.
+   Or reproduce it by hand in the App (`cluster:kubectl`, `cluster:shell`, `ssh env-<name>`) and read the logs with timestamps (`kubectl logs --timestamps`), which says more per minute than a rerun.
    `--test` on a smoke spec still runs its whole dependency chain (the comment at the top of `e2e:loop` says why); only a full-only spec, with `--full`, runs alone.
 3. Run the full suite once, at the end, on the final commit with a clean tree: that run is the one a pull request reports.
 
 When a setup step fails — the install, `e2e:reset`, `e2e:gate`, image staging — stop and fix its cause before the next run.
 Never rerun the same failing setup unchanged: it fails the same way and costs a whole cycle before a single spec runs.
 
-Two Environments share nothing but this agent, which builds their changed images and runs their specs: each has its own k3s, install, browser, data and port.
-Two runs on one Environment at once are not supported: they would reset each other's data.
-Run two Environments from two checkouts (an agent's slots are): the suite keeps its login and its report in the checkout's `packages/e2e/integration`.
+Two Apps share nothing but this agent, which builds their changed images and runs their specs: each has its own k3s, install, browser, data and port.
+Two runs on one App at once are not supported: they would reset each other's data.
+Run two Apps from two checkouts (an agent's slots are): the suite keeps its login and its report in the checkout's `packages/e2e/integration`.
 
 What differs from the local lane:
 
-- **No mesh**: the Environment's kernel cannot run ambient, so no AuthorizationPolicy is enforced there, and the run says nothing about isolation; CI's lanes still cover it.
-- **`mise run e2e` refuses `--environment`**: it deletes its cluster before and after the suite, and an Environment's install goes with the Environment.
-  For a fresh Environment, delete it and create it again.
+- **No mesh**: the App's kernel cannot run ambient, so no AuthorizationPolicy is enforced there, and the run says nothing about isolation; CI's lanes still cover it.
+- **`mise run e2e` refuses `--environment`**: it deletes its cluster before and after the suite, and an App's install goes with the App.
+  For a fresh App, delete it and create it again.
 - **`--rebuild`** does nothing there: the install already took every change of the checkout, or `--no-install` asked for none.
-- **`--no-install`** is for an Environment only: on the test cluster `e2e:loop` never reinstalls a warm cluster anyway, and refuses the flag.
-- **No spec is skipped there by design**: the specs that reach into the cluster or a runner (`19-agent-machine`, `22-harness-tools`, `27-vm-boot-matrix`, `28-runner-release`, `29-vm-storage-trim`) reach the Environment's own through its API.
-  `28-runner-release` derives its second runner release from the registry's runner image the Environment pulled, or from the one built here, and streams it in.
-- **A slower host**: an Environment's 4 vCPUs carry k3s, the controller, the browser and every nested machine, so its load runs at 10–25 while the agent specs run, and a guest's boot, stop and wake take 12–20 s each.
+- **`--no-install`** is for an App only: on the test cluster `e2e:loop` never reinstalls a warm cluster anyway, and refuses the flag.
+- **No spec is skipped there by design**: the specs that reach into the cluster or a runner (`19-agent-machine`, `22-harness-tools`, `27-vm-boot-matrix`, `28-runner-release`, `29-vm-storage-trim`) reach the App's own through its API.
+  `28-runner-release` derives its second runner release from the registry's runner image the App pulled, or from the one built here, and streams it in.
+- **A slower host**: an App's 4 vCPUs carry k3s, the controller, the browser and every nested machine, so its load runs at 10–25 while the agent specs run, and a guest's boot, stop and wake take 12–20 s each.
   A spec that waits on an agent sets a test timeout above the wait it makes (`waitForAgentRunning` waits up to 240 s), and a spec that reads what a stop did puts what it reads first in the stop, since openrc's shutdown window is shared and a loaded stop spends it.
 
 ## No mesh (local only)
@@ -246,7 +246,7 @@ Every agent is a microVM, so `cluster:install` needs a host that can run machine
 On a Mac it runs agents on a runner of the install's own, on the Mac's own hypervisor, outside the cluster ([host runner](../../../docs/architecture/vm-host-runner.md)): `cluster:host-runner` rebuilds and restarts it (after a reboot too), its log is `~/.local/state/platform-vm-runner/runner.log`, with a named install's under that directory's `<name>/`, and `PLATFORM_NESTED_VIRT=1` picks the runner pods instead.
 Everywhere else, and in the e2e install, the runner pods need a usable `/dev/kvm` on the k3s node: nested virtualization in the lima VM (Apple silicon M3+, macOS 15+), or a KVM host in sandbox mode; `cluster:install` then applies the KVM device plugin (`helm/extra/kvm-device-plugin.yaml`), and values-local.yaml names its `squat.ai/kvm` and the node image cache directory.
 The e2e install keeps the runner pods on a Mac too, since the suite restarts the runner by deleting its pod.
-In a sandbox or an Environment whose machine root is an overlay (the platform's own agent images), the runner pod, which runs in a user namespace, cannot idmap a volume on that root and stays in `StartError: ... MOUNT_ATTR_IDMAP ... invalid argument`.
+In a sandbox or an App whose machine root is an overlay (the platform's own agent images), the runner pod, which runs in a user namespace, cannot idmap a volume on that root and stays in `StartError: ... MOUNT_ATTR_IDMAP ... invalid argument`.
 `cluster:install` therefore moves the kubelet's root to `~/.local/share/kubelet` (the drop-in `/etc/rancher/k3s/config.yaml.d/60-kubelet-root.yaml`, written once k3s has stopped, so it restarts k3s once and a stop that failed is tried again) and bind-mounts `~/.local/share/host-<name>` over each node directory the install's values name (`virtualization.imageCache.hostPath`, `virtualization.runner.releaseHostPath`).
 A bind mount does not outlive a restart, so the install also writes the openrc service `/etc/init.d/platform-host-dirs`, in the default runlevel and before k3s, which makes those mounts again at every boot; a node with no OpenRC has none, and there `cluster:install` (or `e2e:install`) after a restart comes before anything that boots an agent.
 Every install makes the mounts again too, and deletes the pods that started on the overlay directory.

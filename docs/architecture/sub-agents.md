@@ -26,7 +26,7 @@ The record is where two roles come from:
 - the parent has the `parentAgent` role on the sub-agent;
 - an editor of the parent is an editor of the sub-agent.
 
-An [Environment](environments.md) is a sub-agent too, with a record of its own, so the same two roles hold on it.
+An [App](environments.md) is a sub-agent too, with a record of its own, so the same two roles hold on it.
 
 What **holds** an Agent is its parent for a sub-agent, and its account for any other Agent.
 Making a sub-agent is `agents:manage` on the parent the call names.
@@ -56,7 +56,7 @@ This is the **link between machines**: their [VM runner](vm-runner.md) joins the
 A link opens only on a **link ticket**.
 The parent's machine asks the api-server for one with the parent's own key (`dam agent link-ticket`).
 The api-server gives it only when the access decision allows that Agent `terminal:manage` on the target.
-So an Agent enters its own sub-agents and Environments, and no other machine.
+So an Agent enters its own sub-agents and Apps, and no other machine.
 A person's credential gets no ticket: a person has no machine.
 
 A ticket names the dialing machine, the target and the key it was decided with.
@@ -72,7 +72,7 @@ It does so at once when a key is revoked.
 A link the decision no longer allows is closed on the runner, and so is one whose decision cannot be made.
 
 An Agent without the platform's own Connection as itself holds no key.
-It enters no machine, its own Environments included.
+It enters no machine, its own Apps included.
 
 ### What a new sub-agent holds
 
@@ -110,7 +110,7 @@ The chat shows it as an [Agent Card](chat-view.md#an-agent-the-reply-links-to).
 
 ### Limits, spend and deletion
 
-An Agent holds at most as many sub-agents as the install allows, ten by default, its Environments counted among them.
+An Agent holds at most as many sub-agents as the install allows, ten by default, its Apps counted among them.
 A sub-agent pays as its parent: its calls count against its parent's [spend limits](spend-limits.md).
 It also takes limits of its own ([granting](granting.md#a-spend-limit)).
 
@@ -129,7 +129,7 @@ The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of
 - Deleting an Agent through the platform deletes its sub-agents.
 - No link opens between two machines without a ticket the access decision gave for that link.
 - A link ticket opens one link, once, from the machine of the Agent it was given to.
-- No sub-agent or Environment opens a link into its parent, and no Agent into itself, a sibling or another Agent's machine.
+- No sub-agent or App opens a link into its parent, and no Agent into itself, a sibling or another Agent's machine.
 
 ## Known limits
 

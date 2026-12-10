@@ -37,7 +37,7 @@ What Postgres holds, by the page that owns it:
 - public agent profiles: [public-agent-page](public-agent-page.md);
 - the attention record and session pins: [home-feed](home-feed.md), [sidebar](sidebar.md#pins);
 - knowledge-base shares: [knowledge-bases](knowledge-bases.md);
-- each sub-agent's parent, an Environment's included: [sub-agents](sub-agents.md), [environments](environments.md);
+- each sub-agent's parent, an App's included: [sub-agents](sub-agents.md), [Apps](environments.md);
 - the spend ledger, limits, Spend Ceilings and model prices: [spend-limits](spend-limits.md).
 
 A Slack bot token lives in a platform-owned Kubernetes Secret only the api-server reads, not in Postgres.

@@ -67,7 +67,7 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 
 ### Sub-agents
 
-A [sub-agent](sub-agents.md), an [Environment](environments.md) included, that takes a Connection from its parent takes the parent's scope with it.
+A [sub-agent](sub-agents.md), an [App](environments.md) included, that takes a Connection from its parent takes the parent's scope with it.
 It gets a derived credential of its own, never the parent's.
 On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner.
 Owner access never passes to a sub-agent, and the owner cannot give it to one.
@@ -94,5 +94,5 @@ A later change of the parent's scope does not reach it.
 - [credential-gateway](credential-gateway.md): how the gateway adds a credential from its Secret.
 - [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [github-connections](github-connections.md): scopes on a GitHub sign-in or App installation.
-- [sub-agents](sub-agents.md), [environments](environments.md): the sub-agents that take a parent's Connections.
+- [sub-agents](sub-agents.md), [Apps](environments.md): the sub-agents that take a parent's Connections.
 - [security-and-credentials](security-and-credentials.md): where a Connection's credential is stored.
