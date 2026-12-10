@@ -90,8 +90,7 @@ export const PERMISSIONS = permissionTable({
     about: "who may open an Agent's Apps: people and other Agents",
   },
   "environments:manage": {
-    about:
-      "keep an Agent's Apps awake, change when they expire, delete them",
+    about: "keep an Agent's Apps awake, change when they expire, delete them",
   },
   "environments:read": { about: "Apps" },
   "feed:manage": {
