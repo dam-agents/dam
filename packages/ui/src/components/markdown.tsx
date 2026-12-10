@@ -16,7 +16,7 @@ import {
   ArtifactLinkChip,
   parseArtifactLink,
 } from "../modules/artifacts/components/artifact-link-chip.js";
-import { BrowserLinkChip } from "../modules/browser/components/browser-link-chip.js";
+import { BrowserCard } from "../modules/browser/components/browser-card.js";
 import {
   BROWSER_LINK_PREFIX,
   parseBrowserLink,
@@ -95,7 +95,7 @@ export function Markdown({
       pre: MarkdownCodeBlock,
       a({ href, children }) {
         const browserLink = parseBrowserLink(href);
-        if (browserLink) return <BrowserLinkChip link={browserLink} />;
+        if (browserLink) return <BrowserCard link={browserLink} />;
         if (href?.startsWith(BROWSER_LINK_PREFIX)) {
           return <span>{children}</span>;
         }

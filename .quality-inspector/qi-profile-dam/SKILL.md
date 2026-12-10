@@ -34,7 +34,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Collapsed, the header carries only an *Expand navigation* chevron, always drawn rather than swapped in on hover, and no brand mark or brand text.
   This change opens the rail expanded once in every browser, whatever the person had collapsed before, and their next collapse sticks for that browser.
   While an item is docked on the right of a chat (an artifact, a file, the browser, processes, Git changes), the rail shows collapsed without storing it, and closing the item brings back the rail as it was; *Expand navigation* keeps it expanded until that item closes.
-  In the chat's header the agent's avatar and name open the agent menu: *Rename* (a dialog), *Add editors* and *Add to Slack channel* / *Add to Telegram chat* where the installation has them, a divider, *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Browser* and *Processes* for an agent that has them and *Git Changes* once the agent has a repository, a divider, then *Agent settings*, *Disable* (*Enable* on a disabled agent) and *Delete*; an item the viewer may not use is hidden.
+  In the chat's header the agent's avatar and name open the agent menu: *Rename* (a dialog), *Add editors* and *Add to Slack channel* / *Add to Telegram chat* where the installation has them, a divider, *Artifacts* and *File tree*, which open those sections beside the conversation, stacked when both are open, and show a check while open, *Processes* for an agent that has them, *Browser* while the agent's browser has a page open or its panel is open (the command palette's *toggle browser* opens it on a fresh browser), and *Git Changes* once the agent has a repository, a divider, then *Agent settings*, *Disable* (*Enable* on a disabled agent) and *Delete*; an item the viewer may not use is hidden.
   An agent's row in the sidebar and an agent card on Home have an **Agent actions** ⋮ menu: *Rename*, *Add editors*, *Add to Slack channel* and *Add to Telegram chat* where the installation has them, a divider, then *Agent settings*, *Disable* (*Enable* on a disabled agent) and *Delete*, or *Leave* for an agent editor; an item the viewer may not use is hidden.
   *Disable* asks to confirm (“Disable “name”?”), then a toast says where the agent went, with *Undo*; a disabled agent leaves its owner's sidebar and sits on Home under a folding **Disabled** heading, its card white and its avatar grey; for an agent editor it stays in the sidebar under **Shared with me**, its avatar grey, and a click opens its disabled chat without narrowing the sidebar.
   Its chat has no input box: in its place a bar says who disabled it and when, with an *Enable* button.
@@ -253,7 +253,7 @@ A flow that needs real Slack, real GitHub, a real model or real time passing is 
 - Slack with a mocked workspace: a channel any member drives, binding and unbinding from the chat, replies to unmentioned messages.
 - Connecting a Slack channel picked by name for a user with a linked Slack account, and the refusal of a channel the user is not in.
 - An agent that hibernates and wakes, restarts or loses its machine, with its files intact, and a scheduled task's fire reaching it.
-- The browser panel showing the user and the agent the same tab.
+- The browser panel showing the user and the agent the same tab; a page the agent opens shows in the chat as a card (its address, "Browser" under it) that opens the panel on it.
 
 ## Versions
 

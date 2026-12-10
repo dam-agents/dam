@@ -8,7 +8,7 @@ import type { Pages } from "./pages.js";
 const syncMs = 45_000;
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: an agent's browser in the web UI: the panel beside the agent's chat, opened from the agent's menu, whose tab bar shows from two tabs on and whose top bar holds the new-tab button. A tab is found by its title. Closing the only tab and the refusals of the browser control are not reachable from the panel, so those checks skip here.
+ * UNIT_BOUNDARY_DESCRIPTION: an agent's browser in the web UI: the panel beside the agent's chat, opened from the agent's menu while the browser has a page open and from the command palette's "toggle browser" otherwise, whose top row is its tab bar, from the first tab on, with the new-tab button after the last tab. A tab is found by its title, a blank one as "New tab". The refusals of the browser control are not reachable from the panel, so those checks skip here.
  */
 export function uiBrowser(world: World, pages: Pages): BrowserDriver {
   const tabs = (page: Page) =>
@@ -36,8 +36,27 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
     const page = await pages.of(person);
     await openPanel(page, agentName);
     const entry = page.getByRole("menuitem", { name: "Browser" });
-    if ((await entry.count()) === 0) return;
-    await entry.click();
+    if ((await entry.count()) > 0) await entry.click();
+    else {
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByTestId("command-palette-input").fill("toggle browser");
+      const command = page
+        .getByTestId("command-palette-item")
+        .filter({ hasText: "toggle browser" });
+      const offered = await command
+        .first()
+        .waitFor({ timeout: 5_000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!offered) {
+        await page.keyboard.press("Escape");
+        return;
+      }
+      await command.first().click();
+    }
     await expect(page.getByLabel("Address in the agent's browser")).toBeVisible(
       {
         timeout: 120_000,
@@ -57,17 +76,24 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
       await expect(page.getByRole("menuitem", { name: "Browser" })).toHaveCount(
         0,
       );
+      await expect(
+        page.getByLabel("Address in the agent's browser"),
+      ).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByTestId("command-palette-input").fill("toggle browser");
+      await expect(
+        page
+          .getByTestId("command-palette-item")
+          .filter({ hasText: "toggle browser" }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
     },
     async expectTabs(person, agentName, count) {
       const page = await panelOf(person, agentName);
-      if (count === 1) {
-        await expect(page.getByTestId("browser-tabs")).toHaveCount(0, {
-          timeout: syncMs,
-        });
-        await expect(
-          page.getByRole("button", { name: "New tab", exact: true }),
-        ).toBeVisible();
-      } else await expect(tabs(page)).toHaveCount(count, { timeout: syncMs });
+      await expect(tabs(page)).toHaveCount(count, { timeout: syncMs });
+      await expect(
+        page.getByRole("button", { name: "New tab", exact: true }),
+      ).toBeVisible();
     },
     async expectFront(person, agentName, title) {
       const page = await panelOf(person, agentName);
@@ -96,14 +122,17 @@ export function uiBrowser(world: World, pages: Pages): BrowserDriver {
         .click();
     },
     async close(person, agentName, title) {
-      if (title === undefined)
-        test.skip(
-          true,
-          "the panel shows no tab bar, so no close button, for the only tab",
-        );
       const page = await panelOf(person, agentName);
+      if (title === undefined) {
+        const front = page
+          .getByTestId("browser-tabs")
+          .locator("[data-tab-id][data-active]");
+        await front.hover();
+        await front.getByRole("button", { name: /^Close tab / }).click();
+        return;
+      }
       await page
-        .getByRole("button", { name: `Close tab ${world.unique(title!)}` })
+        .getByRole("button", { name: `Close tab ${world.unique(title)}` })
         .click();
     },
     async goTo() {
