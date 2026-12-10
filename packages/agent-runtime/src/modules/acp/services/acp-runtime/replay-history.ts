@@ -91,10 +91,7 @@ export function withReplayLog(opts: {
       );
     return { kind: "rebuild" };
   };
-  const check = async (
-    sessionId: string,
-    read: ReplayRead,
-  ): Promise<Check> => {
+  const check = async (sessionId: string, read: ReplayRead): Promise<Check> => {
     const lines = read.lines.map((l) => l.line);
     const cut = endsMidTurn(lines);
     if (!inner?.missingAfter)
