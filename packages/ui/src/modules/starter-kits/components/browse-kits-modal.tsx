@@ -1,5 +1,5 @@
 import type { StarterKitView } from "api-server-api";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import { DialogBody, DialogHeader, Modal } from "@/components/modal";
 import { Button } from "@/components/ui/button";
@@ -9,9 +9,10 @@ import { ListSkeleton } from "../../../components/list-skeleton.js";
 import { useStore } from "../../../store.js";
 import { useConnectionTemplates } from "../../connections/api/queries.js";
 import { useFeaturedKits, useStarterKits } from "../api/queries.js";
+import { useKitFilter } from "../hooks/use-kit-filter.js";
 import type { KitSource } from "../lib/catalog-cards.js";
 import { FeaturedKitsBanner } from "./featured-kits-banner.js";
-import { KitFilterBar, KitSourceTabs, useKitFilter } from "./kit-browser.js";
+import { KitFilterBar, KitSourceTabs } from "./kit-browser.js";
 import { KitCard } from "./kit-card.js";
 import { KitCatalogEmpty, KitCategoryGroups } from "./kit-catalog-panel.js";
 import { KitLinkButton, KitLinkDialog } from "./kit-link-import.js";
@@ -55,6 +56,11 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
   const source = useStore((s) => s.kitSource);
   const setSource = useStore((s) => s.setKitSource);
   const { query, setQuery, matched } = useKitFilter(all);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const seeOther = (other: KitSource) => {
+    setSource(other);
+    searchRef.current?.focus();
+  };
   const shown = matched[source];
   const counts = {
     team: matched.team.length,
@@ -101,6 +107,7 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
           <KitFilterBar
             query={query}
             onQueryChange={setQuery}
+            inputRef={searchRef}
             action={importFromLink}
           />
           {query.trim() === "" && featured.length > 0 && (
@@ -123,7 +130,7 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
                 source={source}
                 query={query}
                 counts={counts}
-                onSeeOther={setSource}
+                onSeeOther={seeOther}
               />
             ) : (
               <KitCategoryGroups

@@ -26,10 +26,10 @@ export function FeaturedKitsBanner({
       aria-labelledby={labelId}
       className="@container relative mb-6 flex min-h-[280px] flex-col overflow-hidden rounded-lg border border-featured-line bg-featured-surface px-6 pb-[17px] pt-[38px] md:pl-[46px]"
     >
-      <div className="relative z-10 flex flex-col items-start gap-[14px]">
+      <div className="relative z-content flex flex-col items-start gap-[14px]">
         <p
           id={labelId}
-          className="font-mono text-[11px] uppercase leading-normal tracking-[1.1px] text-muted-foreground"
+          className="font-mono text-2xs uppercase leading-normal tracking-[1.1px] text-muted-foreground"
         >
           Featured kits
         </p>
@@ -44,7 +44,7 @@ export function FeaturedKitsBanner({
         </Button>
       </div>
       {kits.length > 1 && (
-        <div className="relative z-10 -ml-[3px] mt-auto flex pt-3">
+        <div className="relative z-content -ml-[9px] mt-auto flex pt-3">
           {kits.map((kit, i) => (
             <button
               key={`${kit.catalog}/${kit.id}`}
@@ -52,7 +52,7 @@ export function FeaturedKitsBanner({
               aria-label={`Show ${kit.name}`}
               aria-current={kit === shown ? "true" : undefined}
               onClick={() => setIndex(i)}
-              className="flex h-6 min-w-6 items-center justify-center"
+              className="flex h-6 items-center px-[9px]"
             >
               <span
                 className={cn(

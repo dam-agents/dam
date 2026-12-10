@@ -1,7 +1,5 @@
 import { Close, Search } from "@carbon/icons-react";
-import type { StarterKitView } from "api-server-api";
-import type { ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,38 +8,20 @@ import { Tabs } from "@/components/ui/tabs";
 import {
   KIT_SOURCES,
   type KitSource,
-  kitSource,
   kitSourceLabel,
-  matchesSearch,
 } from "../lib/catalog-cards.js";
-
-export function useKitFilter(kits: readonly StarterKitView[]) {
-  const [query, setQuery] = useState("");
-
-  const matched = useMemo(() => {
-    const bySource: Record<KitSource, StarterKitView[]> = {
-      team: [],
-      community: [],
-    };
-    for (const kit of kits) {
-      if (matchesSearch(kit, query)) bySource[kitSource(kit)].push(kit);
-    }
-    return bySource;
-  }, [kits, query]);
-
-  return { query, setQuery, matched };
-}
 
 export function KitFilterBar({
   query,
   onQueryChange,
+  inputRef,
   action,
 }: {
   query: string;
   onQueryChange: (q: string) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
   action?: ReactNode;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
   return (
     <div className="mb-4 flex gap-3">
       <div className="relative min-w-0 flex-1">

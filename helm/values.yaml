@@ -2545,7 +2545,9 @@ starterKits:
   # Kits the Starter kits page features in its banner, in this order, each
   # addressed as `<catalog>/<kit>`. An entry naming a catalog this install does
   # not have is skipped with a warning at boot; a kit its catalog does not list
-  # is skipped in the UI. Rendered as STARTER_KITS_FEATURED; empty = no banner.
+  # is skipped in the UI. An entry that is not `<catalog>/<kit>` (e.g. a bare
+  # `llm-wiki`) stops the api-server from starting.
+  # Rendered as STARTER_KITS_FEATURED; empty = no banner.
   featured:
     - curated/llm-wiki
     - curated/workstream-assistant

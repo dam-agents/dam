@@ -87,7 +87,7 @@ function KitCardAuthor({ author }: { author: KitAuthor }) {
           href={author.url}
           target="_blank"
           rel="noreferrer"
-          className="relative z-10 inline-flex min-w-0 items-center gap-0.5 underline underline-offset-2"
+          className="relative z-content inline-flex min-w-0 items-center gap-0.5 underline underline-offset-2"
         >
           <span className="truncate">{author.name}</span>
           <Launch size={12} aria-hidden className="shrink-0" />
