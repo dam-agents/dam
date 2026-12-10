@@ -68,6 +68,7 @@ export interface BootstrapContext {
   host: string;
   token: string;
   agentId: string;
+  agentName: string;
 }
 
 export interface BootstrapDeps {
@@ -94,7 +95,12 @@ export async function bootstrapAgent(
   const tok = await deps.tokenProvider.getValidAccessToken(host.value);
   if (!tok.ok) return err({ kind: "auth-required", reason: tok.error.kind });
 
-  return ok({ host: host.value, token: tok.value, agentId: resolved.value.id });
+  return ok({
+    host: host.value,
+    token: tok.value,
+    agentId: resolved.value.id,
+    agentName: resolved.value.name,
+  });
 }
 
 export type ChatError =

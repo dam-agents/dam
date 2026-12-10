@@ -240,7 +240,7 @@ dam agent create my-agent --wait --json
 A sub-agent is an agent made under another one, its parent, to hand work to.
 
 ```sh
-dam agent create tester --parent builder --description "Runs the tests" --wait --json
+dam agent create tester --parent builder --description "Runs the tests" --wait
 dam agent list
 dam agent update tester --name checker
 dam agent delete tester --yes
@@ -271,6 +271,10 @@ dam agent delete tester --yes
 - A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
   The platform refuses a host the parent has no rule for, a wildcard host, and a copy that would lift a deny the sub-agent holds or change one of its rules.
   A parent writes no network rule in its own words, on a sub-agent or on itself; `dam network revoke <rule-id>` removes an allow rule from its sub-agent, never a deny and never the platform's own rule.
+- Show the user a sub-agent: paste the line the CLI printed for it, unchanged, into your reply.
+  `dam agent create --parent` ends with `[<name>](platform://agent?id=<agent-id>)`, and `dam run` ends stderr with `[<name>](platform://agent?id=<agent-id>&session=<session-id>)`.
+  The chat shows that line as the agent's card, with its name, avatar and state, and a click opens its chat, on that session when the link names one.
+  Never write the link yourself or change it; `--json` prints none.
 - A parent drives its sub-agent's work as its own: `dam run tester -p "Run the tests"` hands it a prompt and prints its answer, `dam session list tester` and `dam session show tester <session-id>` read what it answered anyone, `dam file get` and `dam file put` read and write its files, and `dam agent sleep`, `wake` and `restart` stop and start it.
   A sub-agent starts on its parent's tool approval, copied when it was made, as every session that picks none does.
 - When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
@@ -340,7 +344,7 @@ dam kit apply my-agent research --connection github --json
 dam run my-agent -p "Summarise the open pull requests"
 ```
 
-The answer streams to stdout, and stderr ends with the reason the turn stopped and the session id, as `session: <id>`.
+The answer streams to stdout, and stderr ends with the reason the turn stopped, the session id, as `session: <id>`, and the agent's link for your reply (see [Sub-agents](#sub-agents)).
 For a long prompt, use `--prompt-file <path>` (`-` reads stdin).
 To continue the same conversation, pass that id as `--session <id>`.
 `--json` prints one object on stdout at the end instead of streaming: `{ status, sessionId, stopReason, text }`.

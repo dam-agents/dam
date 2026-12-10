@@ -54,6 +54,19 @@ That covers a prompt with nothing ahead of it, which waits only for the Agent to
 Such a prompt shows as a sent message, as it did when it was sent, with nothing to edit.
 A prompt that waits behind another shows in the queue, where it can be edited or removed ([sessions](sessions.md)).
 
+### An Agent the reply links to
+
+An Agent shows the user another Agent by pasting into its reply the line that `dam agent create --parent` and `dam run` print, as the `dam` skill teaches.
+That line is a link: `[<name>](platform://agent?id=<agent id>&session=<session id>)`, with no session after a create.
+The chat renders it as an **Agent Card**: the Agent's avatar, its name and its state.
+It reads them from the Agents list the viewer already has, never from the link, and makes no call of its own.
+The card says "Sub-agent" when the Agent's stored parent is the Agent of this chat ([sub-agents](sub-agents.md)).
+A click opens that Agent's chat, on the linked Session when the link names one.
+
+A card shows only for an Agent the viewer lists.
+An Agent the viewer does not list, an id of another shape or a link of another shape shows the link's text alone, and goes nowhere.
+The chat reads no command output for Agents: only a link in the reply makes a card.
+
 ### A turn that failed
 
 A reply whose turn ended in an error shows a card under it, naming what went wrong and where to fix it.
@@ -65,11 +78,13 @@ The assistant's own chat never offers it.
 
 - The view adds no rule of its own: every switch it shows makes the same call as the Agent's settings, under the same permissions.
 - Leaving a starting prompt in the composer never sends it.
+- An Agent Card shows only what the viewer's own Agents list holds, so a link reveals no Agent the viewer cannot see.
 
 ## Related
 
 - [sessions](sessions.md): the transcript, Sessions and streaming.
 - [chat-forms](chat-forms.md): forms and cards an Agent puts into its reply.
+- [sub-agents](sub-agents.md): the Agents a parent makes and links to.
 - [browser-panel](browser-panel.md): the Agent's browser beside the conversation.
 - [home-feed](home-feed.md): the sidebar and the Agent actions menu.
 - [access](access.md): the permissions a viewer holds on an Agent.

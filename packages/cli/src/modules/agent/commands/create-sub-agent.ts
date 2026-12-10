@@ -11,6 +11,7 @@ import {
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
+import { agentLinkLine } from "../domain/agent-link.js";
 import type { AgentView } from "../domain/agent-view.js";
 import type { AgentService } from "../services/agent-service.js";
 import { avatarFromFlagsOrExit, type AvatarOpts } from "./avatar-flags.js";
@@ -123,7 +124,8 @@ export async function runCreateSubAgent(
   process.stdout.write(
     opts.json
       ? `${JSON.stringify(agent)}\n`
-      : `✓ Created agent "${agent.name}" (${agent.id}), a sub-agent of "${parent.name}". State: ${agent.state}.\n`,
+      : `✓ Created agent "${agent.name}" (${agent.id}), a sub-agent of "${parent.name}". State: ${agent.state}.\n` +
+          `${agentLinkLine(agent)}\n`,
   );
   process.exit(EXIT_SUCCESS);
 }
