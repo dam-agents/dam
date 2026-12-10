@@ -79,7 +79,7 @@ export const SECTIONS: SectionEntry[] = [
   },
   {
     section: "environments",
-    title: "Environments",
+    title: "Apps",
     description:
       "Sandboxes this agent creates to run its work for you and others to open, such as one per pull request. It runs them; people, never the agent, decide who may open them.",
   },

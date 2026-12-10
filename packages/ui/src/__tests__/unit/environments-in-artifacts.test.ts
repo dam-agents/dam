@@ -267,7 +267,7 @@ describe("Environments in the Artifacts list", () => {
     });
     expect(
       [...doc.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent),
-    ).toEqual(["Share", "Set expiration", "Keep awake", "Delete Environment"]);
+    ).toEqual(["Share", "Set expiration", "Keep awake", "Delete App"]);
   });
 
   // TEST_SCENARIO: #6230 — a row with one address keeps its link on the row, with no name and no chevron; a row with no address has no link, no chevron and no line under it.

@@ -47,7 +47,7 @@ function agentRow(
       tone: "warning",
     };
   return {
-    text: `Uses its connections. It never acts as you on ${brand}: it works only on itself and its sub-agents, such as its schedules, skills, artifacts and Environments.`,
+    text: `Uses its connections. It never acts as you on ${brand}: it works only on itself and its sub-agents, such as its schedules, skills, artifacts and Apps.`,
     tone: "neutral",
   };
 }
@@ -71,7 +71,7 @@ function agentRow(
 export function peopleLadder(input: LadderViewer, brand: string): LadderRow[] {
   const owner = input.viewer === "owner";
   const editors = withConnections(
-    `Chat with it in every session, ${owner ? "yours" : "the owner's"} included, and answer what it asks there. Read and change its files, start and stop it, and manage its schedules, skills, artifacts and Environments. See its environment variables and channels, but change none of what it holds or who reaches it: its settings, connections, network and editors. A chat or a schedule makes the agent work, on ${owner ? "your" : "its owner's"} spend limits and with its connections`,
+    `Chat with it in every session, ${owner ? "yours" : "the owner's"} included, and answer what it asks there. Read and change its files, start and stop it, and manage its schedules, skills, artifacts and Apps. See its environment variables and channels, but change none of what it holds or who reaches it: its settings, connections, network and editors. A chat or a schedule makes the agent work, on ${owner ? "your" : "its owner's"} spend limits and with its connections`,
     input.viewer === "owner" ? input.actingConnections : [],
   );
   return [

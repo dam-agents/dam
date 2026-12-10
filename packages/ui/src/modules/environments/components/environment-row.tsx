@@ -83,8 +83,8 @@ export function EnvironmentRow({
     if (
       await showConfirm(
         "Its machine and disk are deleted, and its addresses stop answering. The agent can create it again.",
-        `Delete Environment “${environment.name}”?`,
-        { kind: "destructive", confirmLabel: "Delete Environment" },
+        `Delete App “${environment.name}”?`,
+        { kind: "destructive", confirmLabel: "Delete App" },
       )
     )
       remove.mutate({ id: environment.id });
@@ -208,7 +208,7 @@ export function EnvironmentRow({
               onSelect={() => void handleDelete()}
             >
               <TrashCan size={14} />
-              Delete Environment
+              Delete App
             </DropdownMenuItem>
           </RowActionsMenu>
         </div>

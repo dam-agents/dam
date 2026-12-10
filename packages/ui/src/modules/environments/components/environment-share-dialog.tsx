@@ -112,8 +112,8 @@ export function EnvironmentShareDialog({
               })}
             </p>
             <p className="text-sm text-muted-foreground">
-              The people named on {agentName}&apos;s page open every Environment
-              it creates.{" "}
+              The people named on {agentName}&apos;s page open every App it
+              creates.{" "}
               <button
                 type="button"
                 className="text-accent hover:underline"
@@ -129,7 +129,7 @@ export function EnvironmentShareDialog({
           </div>
           <div className="flex flex-col gap-2">
             <p className="text-sm font-medium text-foreground">
-              Also open to, for this Environment only
+              Also open to, for this App only
             </p>
             <ViewerListEditor
               viewers={members}
@@ -151,8 +151,8 @@ export function EnvironmentShareDialog({
               Agents that may open it
             </p>
             <p className="text-xs text-muted-foreground">
-              An agent you add opens this Environment from its own sandbox, as
-              itself. It shares nothing with that agent&apos;s owner.
+              An agent you add opens this App from its own sandbox, as itself.
+              It shares nothing with that agent&apos;s owner.
             </p>
             <AgentMembersEditor
               agents={memberAgents}

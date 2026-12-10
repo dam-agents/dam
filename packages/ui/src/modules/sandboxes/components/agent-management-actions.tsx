@@ -71,7 +71,7 @@ export function AgentManagementActions({
         {
           kind: "link",
           icon: <Cloud />,
-          title: "Choose who may open Environments",
+          title: "Choose who may open Apps",
           description:
             "This agent has none yet and creates them itself. Name the people who may open the ones it creates.",
           onClick: () => openAgentSettings(agent.id, "environments"),

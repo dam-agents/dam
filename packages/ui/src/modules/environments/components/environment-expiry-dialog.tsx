@@ -24,8 +24,8 @@ const NEVER = "never";
 // UNIT_BOUNDARY_DESCRIPTION: what the dialog says each choice does, so its text never contradicts the choice: a date deletes the Environment then, "never" keeps it.
 function consequence(choice: string, current: string | null): string {
   if (choice === NEVER || (choice === KEEP && current === null))
-    return "The Environment is kept until you or the agent delete it, with its machine, its disk and its addresses.";
-  return "The Environment, its machine and its disk are deleted on that date, and its addresses stop answering.";
+    return "The App is kept until you or the agent delete it, with its machine, its disk and its addresses.";
+  return "The App, its machine and its disk are deleted on that date, and its addresses stop answering.";
 }
 
 const EXPIRY_DAYS = [1, 7, ENVIRONMENT_EXPIRY_MAX_DAYS];
