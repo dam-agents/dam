@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A grant mirrored to a child Agent copies what the parent's grant stores, nothing included, and a later change of the parent's access reaches the grants of its mirroring children. A child that takes its connections from a parent, mirrored or a subset, copies the parent's grant at create too, and a Connection the parent does not hold takes the starting access; only a mirroring child follows a later change of the parent's access.
+// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A new grant of a sub-agent copies what its parent's grant of that Connection stores, nothing included, and a Connection the parent does not hold takes the starting access; a later change of the parent's access does not reach the sub-agent.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -47,7 +47,6 @@ function harness(
     store?: ConnectionsStore;
     lock?: XactLock;
     children?: Record<string, string[]>;
-    subsetChildren?: Record<string, string[]>;
     grantSetFails?: (connectionId: string) => boolean;
     fanOutApply?: (
       agentId: string,
@@ -58,10 +57,9 @@ function harness(
   } = {},
 ) {
   const parentOf = async (agentId: string) =>
-    [
-      ...Object.entries(opts.children ?? {}),
-      ...Object.entries(opts.subsetChildren ?? {}),
-    ].find(([, kids]) => kids.includes(agentId))?.[0] ?? null;
+    Object.entries(opts.children ?? {}).find(([, kids]) =>
+      kids.includes(agentId),
+    )?.[0] ?? null;
   return serviceHarness({
     parentOf,
     templates,
@@ -74,12 +72,6 @@ function harness(
     ...(opts.fanOutApply ? { fanOutApply: opts.fanOutApply } : {}),
     ...(opts.fanOutPublish ? { fanOutPublish: opts.fanOutPublish } : {}),
     ...(opts.fanOutProject ? { fanOutProject: opts.fanOutProject } : {}),
-    ...(opts.children
-      ? {
-          mirroredChildren: async (agentId: string) =>
-            opts.children?.[agentId] ?? [],
-        }
-      : {}),
   });
 }
 
@@ -599,62 +591,7 @@ describe("a new grant and its Connection's mode", () => {
   });
 });
 
-describe("the grants of a child that mirrors its parent", () => {
-  // TEST_SCENARIO: a sub-agent often cannot ask a person, so a grant mirrored to it copies the parent's grant instead of the starting access: the access the owner opened for the parent, the parent's starting access on a Connection it gets later, and nothing where the parent stores nothing, so both follow the Connection's mode.
-  it("copies what the parent's grant stores", async () => {
-    const h = harness({ children: { "agent-1": ["child-1"] } });
-    const notes = await connectNotes(h);
-    const slack = await connectSlack(h);
-    const other = await h.svc.createFromTemplate({
-      templateId: "custom-mcp-none",
-      authKind: "none",
-      name: "my-other",
-      url: "https://other.example.com/mcp",
-      headerName: "X-Api-Key",
-      value: "other-key",
-    });
-    await h.svc.setAgentConnections("agent-1", [notes.id, other]);
-    await h.svc.setGrantToolAccess({
-      agentId: "agent-1",
-      connectionId: notes.id,
-      access: ALLOW_ALL,
-    });
-    await h.svc.setToolMode({ id: other, mode: "allow-all" });
-    h.grantAccess.delete(`${notes.id}|child-1`);
-    h.grantAccess.delete(`${other}|child-1`);
-    h.grants.delete(`${notes.id}|child-1`);
-    h.grants.delete(`${other}|child-1`);
-
-    await h.svc.updateAgentConnections("agent-1", {
-      grant: [slack.id],
-      revoke: [],
-    });
-    expect(h.grantAccess.get(`${notes.id}|child-1`)).toEqual(ALLOW_ALL);
-    expect(h.grantAccess.get(`${slack.id}|child-1`)).toEqual(READ_ONLY);
-    expect(h.grantAccess.has(`${other}|child-1`)).toBe(true);
-    expect(h.grantAccess.get(`${other}|child-1`)).toBeNull();
-  });
-
-  // TEST_SCENARIO: the owner tightens the parent's access after its children hold the Connection. The change reaches every child that mirrors the parent, and through it the child's own mirroring child, so none of them stays looser than the parent. An Agent that only holds the Connection on its own is not touched.
-  it("passes a later change of the parent's access to its children", async () => {
-    const h = harness({
-      children: { "agent-1": ["child-1"], "child-1": ["grandchild-1"] },
-    });
-    const notes = await connectNotes(h);
-    await h.svc.setAgentConnections("agent-1", [notes.id]);
-    await h.svc.setAgentConnections("agent-2", [notes.id]);
-    expect(h.grantAccess.get(`${notes.id}|grandchild-1`)).toEqual(ASK_WRITES);
-
-    await h.svc.setGrantToolAccess({
-      agentId: "agent-1",
-      connectionId: notes.id,
-      access: READ_ONLY,
-    });
-    expect(h.grantAccess.get(`${notes.id}|child-1`)).toEqual(READ_ONLY);
-    expect(h.grantAccess.get(`${notes.id}|grandchild-1`)).toEqual(READ_ONLY);
-    expect(h.grantAccess.get(`${notes.id}|agent-2`)).toEqual(ASK_WRITES);
-  });
-
+describe("the grants of a sub-agent", () => {
   async function parentWithThreeGrants(h: Harness) {
     const notes = await connectNotes(h);
     const slack = await connectSlack(h);
@@ -684,8 +621,8 @@ describe("the grants of a child that mirrors its parent", () => {
     return { notes: notes.id, slack: slack.id, other, unheld };
   }
 
-  // TEST_SCENARIO: a sub-agent launched with all its parent's connections gets its grants at create. Each copies the parent's grant: the access the owner opened for the parent, looser than the safe start, the parent's read only on Slack, and nothing where the parent stores nothing. A Connection the parent does not hold takes the starting access.
-  it("copies the parent's access at create for a mirroring child", async () => {
+  // TEST_SCENARIO: a sub-agent gets its grants at create. Each copies the parent's grant: the access the owner opened for the parent, looser than the safe start, the parent's read only on Slack, and nothing where the parent stores nothing. A Connection the parent does not hold takes the starting access.
+  it("copies the parent's access at create", async () => {
     const children: Record<string, string[]> = {};
     const h = harness({ children });
     const ids = await parentWithThreeGrants(h);
@@ -703,12 +640,12 @@ describe("the grants of a child that mirrors its parent", () => {
     expect(h.grantAccess.get(`${ids.unheld}|child-1`)).toEqual(ASK_WRITES);
   });
 
-  // TEST_SCENARIO: a sub-agent launched with a subset of its parent's connections copies the parent's grants at create the same way. Its grant set is not kept in step with the parent's, and neither is its access: a later change of the parent's access does not reach it.
-  it("copies the parent's access at create for a subset child, once", async () => {
-    const subsetChildren: Record<string, string[]> = {};
-    const h = harness({ subsetChildren });
+  // TEST_SCENARIO: a sub-agent given some of its parent's connections copies the parent's grants at create the same way. Its grant set is not kept in step with the parent's, and neither is its access: a later change of the parent's access does not reach it.
+  it("copies the parent's access at create once", async () => {
+    const children: Record<string, string[]> = {};
+    const h = harness({ children });
     const ids = await parentWithThreeGrants(h);
-    subsetChildren["agent-1"] = ["child-1"];
+    children["agent-1"] = ["child-1"];
     await h.svc.setAgentConnections("child-1", [ids.notes, ids.other]);
     expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
     expect(h.grantAccess.get(`${ids.other}|child-1`)).toBeNull();

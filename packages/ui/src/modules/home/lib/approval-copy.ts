@@ -1,12 +1,10 @@
 import {
   type ApprovalView,
   flaggedQueryNote,
-  type McpToolCallPayload,
   type SpendLimitPayload,
   type SpendLimitScope,
   templateToolCallOf,
   WEB_SEARCH_FOLLOW_UP_QUERIES,
-  wildcardHostReach,
 } from "api-server-api";
 import { match } from "ts-pattern";
 
@@ -31,24 +29,17 @@ export function countsAllAgents(approval: ApprovalView): boolean {
 const capitalized = (text: string): string =>
   text.charAt(0).toUpperCase() + text.slice(1);
 
-// UNIT_BOUNDARY_DESCRIPTION: the agent an approval card names as the one asking. A request for a rule on a sub-agent or Environment is asked by the agent that created it, so the card names that agent and not the child.
-export function approvalSubjectId(approval: ApprovalView): string {
-  return approval.payload.kind === "egress_proposal" &&
-    approval.payload.forAgentId
-    ? approval.payload.forAgentId
-    : approval.agentId;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the name a card gives the asking agent: for a request on a sub-agent or Environment, the name its sentence uses, so the two never differ; otherwise the agent's own name.
+// UNIT_BOUNDARY_DESCRIPTION: the name a card gives the agent that asks: the agent's own name, or for an Environment, which no agent list holds, its name from the request.
 export function approvalSubjectName(
   approval: ApprovalView,
   nameOf: (agentId: string) => string | undefined,
 ): string | undefined {
-  return (
-    (approval.payload.kind === "egress_proposal"
-      ? approval.payload.forAgentName
-      : undefined) ?? nameOf(approvalSubjectId(approval))
-  );
+  const named = nameOf(approval.agentId);
+  if (named !== undefined) return named;
+  const payload = approval.payload;
+  return "viaEnvironment" in payload && payload.viaEnvironment
+    ? `Environment ${payload.viaEnvironment}`
+    : undefined;
 }
 
 export function approvalHeadline(approval: ApprovalView): string {
@@ -60,14 +51,7 @@ export function approvalHeadline(approval: ApprovalView): string {
         ? "Reached your spend limit"
         : "Reached its spend limit",
     )
-    .with({ kind: "egress_proposal" }, (payload) =>
-      payload.forAgentId
-        ? `Wants more network access for its ${match(payload.forChild)
-            .with("sub-agent", undefined, () => "sub-agent")
-            .with("environment", () => "Environment")
-            .exhaustive()}`
-        : "Proposes a network rule",
-    )
+    .with({ kind: "egress_proposal" }, () => "Proposes a network rule")
     .with({ kind: "web_search" }, () => "Wants to search the web")
     .with(
       { kind: "slack_post" },
@@ -95,26 +79,22 @@ export function approvalPromptTitle(approval: ApprovalView): string {
     .otherwise(() => "Allow network access?");
 }
 
-function toolCallLine(
-  approval: ApprovalView,
-  payload: McpToolCallPayload,
-  call: string,
+function fromEnvironment(
+  line: string,
+  payload: { viaEnvironment?: string },
 ): string {
-  if (payload.viaEnvironment)
-    return `${call}, from its Environment ${payload.viaEnvironment}`;
-  return payload.forAgentId
-    ? `${call}, from its sub-agent ${approval.agentId}`
-    : call;
+  return payload.viaEnvironment
+    ? `${line}, from its Environment ${payload.viaEnvironment}`
+    : line;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the quiet line under a tool-call approval's Details that names the Connection and the exact tool, and the sub-agent or Environment the call came from, so the friendly title never hides what runs. Null for every other approval.
 export function approvalToolCallSource(approval: ApprovalView): string | null {
   const payload = approval.payload;
   if (payload.kind !== "mcp_tool_call") return null;
-  return toolCallLine(
-    approval,
-    payload,
+  return fromEnvironment(
     `${payload.connectionName} · ${payload.tool}`,
+    payload,
   );
 }
 
@@ -173,38 +153,23 @@ export function approvalDetail(
   if (payload.kind === "slack_post")
     return `Slack post to ${payload.targetLabel ?? payload.conversationId}`;
   if (payload.kind === "mcp_tool_call")
-    return toolCallLine(
-      approval,
-      payload,
+    return fromEnvironment(
       `${payload.tool} on ${payload.connectionName}`,
+      payload,
     );
-  if (payload.kind === "web_search") {
-    const query = payload.query ?? "The model chooses the query";
-    if (payload.viaEnvironment)
-      return `${query}, from its Environment ${payload.viaEnvironment}`;
-    return payload.forAgentId
-      ? `${query}, from its sub-agent ${approval.agentId}`
-      : query;
-  }
+  if (payload.kind === "web_search")
+    return fromEnvironment(
+      payload.query ?? "The model chooses the query",
+      payload,
+    );
   const target =
     payload.path === "*"
       ? `${payload.host} (any path)`
       : `${payload.host}${payload.path}`;
   const request =
     payload.method === "*" ? target : `${payload.method} ${target}`;
-  if (payload.kind === "egress_proposal") {
-    if (!payload.forAgentId) return request;
-    if (!payload.widerThanDriver)
-      return capitalized(wildcardHostReach(payload.host));
-    const asked =
-      payload.path === "*" ? payload.host : `${payload.host}${payload.path}`;
-    return payload.method === "*" ? asked : `${payload.method} ${asked}`;
-  }
-  if (payload.viaEnvironment)
-    return `${request}, from its Environment ${payload.viaEnvironment}`;
-  return payload.forAgentId
-    ? `${request}, from its sub-agent ${approval.agentId}`
-    : request;
+  if (payload.kind === "egress_proposal") return request;
+  return fromEnvironment(request, payload);
 }
 
 export const SLACK_POST_ONCE_NOTE =
@@ -242,22 +207,6 @@ export const MCP_TOOL_CALL_ONCE_NOTE =
   "Your answer counts for this call only. The agent's next call asks again.";
 
 export const WEB_SEARCH_FOLLOW_UP_NOTE = `If you allow it, the search can also run up to ${String(WEB_SEARCH_FOLLOW_UP_QUERIES)} more queries that the model writes after it reads the first results.`;
-
-// UNIT_BOUNDARY_DESCRIPTION: what a card says when it stands for several rules one agent asked for on the same sub-agent or Environment, as one launch often does: one sentence for all of them, above the rules listed one per line, so the owner can answer the launch once or rule by rule. Null for a single request, which keeps its own line and sentence.
-export function childRulesGroupCopy(
-  group: readonly ApprovalView[],
-): { reason: string } | null {
-  const first = group[0]?.payload;
-  if (group.length < 2 || first?.kind !== "egress_proposal") return null;
-  if (!first.forAgentId) return null;
-  const child = `${first.forChild === "environment" ? "Environment" : "sub-agent"}${first.forChildName ? ` ${first.forChildName}` : ""}`;
-  const who = first.forAgentName ?? "The agent";
-  return {
-    reason: first.widerThanDriver
-      ? `${who} wants its ${child} to reach these ${String(group.length)}. ${who}'s own network rules do not allow them.`
-      : `${who} wants its ${child} to reach these ${String(group.length)} groups of hosts.`,
-  };
-}
 
 export function approvalReason(approval: ApprovalView): string | null {
   return match(approval.payload)

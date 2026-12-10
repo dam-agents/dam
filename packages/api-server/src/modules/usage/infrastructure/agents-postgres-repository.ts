@@ -89,22 +89,6 @@ export function recordAgentStarterKit(db: Db, pseudo: SubPseudonymizer) {
   };
 }
 
-export function recordAgentSpawnedBy(db: Db, pseudo: SubPseudonymizer) {
-  return async (row: AgentRegistryRow & { spawnedByAgentId: string }) => {
-    await db
-      .insert(agents)
-      .values({
-        id: row.id,
-        ownerSub: pseudo.hashSub(row.ownerSub),
-        spawnedByAgentId: row.spawnedByAgentId,
-      })
-      .onConflictDoUpdate({
-        target: agents.id,
-        set: { spawnedByAgentId: row.spawnedByAgentId },
-      });
-  };
-}
-
 export function recordAgentOnboarded(db: Db) {
   return async (id: string, at: Date): Promise<void> => {
     await db

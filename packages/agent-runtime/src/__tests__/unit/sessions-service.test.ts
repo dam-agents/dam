@@ -58,12 +58,10 @@ describe("createSessionsService", () => {
       },
     });
     const service = createSessionsService({
-      subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
       sessionMetadata: store,
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ frames: [], truncated: false }),
-      delegations: { store: () => ({ truncated: false }), read: () => null },
     });
 
     const first = await service.list({ limit: 1 });
@@ -100,12 +98,10 @@ describe("createSessionsService", () => {
       },
     });
     const service = createSessionsService({
-      subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
       sessionMetadata: store,
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ frames: [], truncated: false }),
-      delegations: { store: () => ({ truncated: false }), read: () => null },
       sessionRepositories: (sessionId) =>
         sessionId === "newer" ? [touched] : [],
     });
@@ -126,7 +122,6 @@ describe("createSessionsService", () => {
       s1: { meta: { mode: "chat", ref: "ref-1" }, createdAt: "2026-10-08" },
     };
     const service = createSessionsService({
-      subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
       sessionMetadata: {
         ...fakeStore(),
         get: (id) => entries[id],
@@ -139,7 +134,6 @@ describe("createSessionsService", () => {
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ frames: [], truncated: false }),
-      delegations: { store: () => ({ truncated: false }), read: () => null },
     });
 
     expect(
@@ -156,29 +150,16 @@ describe("createSessionsService", () => {
     expect(await service.setTitle({ sessionId: "unknown", title: "x" })).toBe(
       false,
     );
-
-    // TEST_SCENARIO: the api-server reads a session's settings by its ref when the session spawns a platform sub-agent; a session with none answers empty settings, an untracked ref null.
-    expect((await service.settings({ ref: "ref-1" }))?.settings).toEqual({});
-    entries.s1 = {
-      ...entries.s1!,
-      meta: { ...entries.s1!.meta, settings: { subagentModel: "ibm/gpt-5.5" } },
-    };
-    expect((await service.settings({ ref: "ref-1" }))?.settings).toEqual({
-      subagentModel: "ibm/gpt-5.5",
-    });
-    expect(await service.settings({ ref: "gone" })).toBeNull();
   });
 });
 
 describe("sessions service history read of a windowed transcript", () => {
   const service = (live: { frames: string[]; partial: boolean }) =>
     createSessionsService({
-      subAgentContextOf: () => ({ role: "main" }) as never,
       sessionMetadata: fakeStore(),
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ ...live, truncated: false }),
-      delegations: {} as never,
       historyProvider: { fetch: async () => ["s1", "s2", "s3"] },
     });
 
@@ -195,12 +176,10 @@ describe("sessions service history read of a windowed transcript", () => {
   it("reads a tail of a cold session as a window", async () => {
     const windows: unknown[] = [];
     const cold = createSessionsService({
-      subAgentContextOf: () => ({ role: "main" }) as never,
       sessionMetadata: fakeStore(),
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ frames: [], truncated: false }),
-      delegations: {} as never,
       historyProvider: {
         fetch: async () => {
           throw new Error("the whole history was read");

@@ -571,8 +571,6 @@ spec:
               value: {{ .Values.apiServer.oneTimeSchedules.agentMaxPerHour | quote }}
             - name: ENVIRONMENTS_URL
               value: {{ include "platform.url.environments" . | quote }}
-            - name: ENVIRONMENTS_MAX_PER_AGENT
-              value: {{ .Values.environments.maxPerAgent | quote }}
             - name: SUB_AGENTS_MAX_PER_AGENT
               value: {{ .Values.apiServer.subAgents.maxPerAgent | quote }}
             - name: ENVIRONMENT_EXPIRY_MAX_DAYS
@@ -761,11 +759,10 @@ spec:
           # `timeoutSeconds` to 1, which under CPU pressure the event loop
           # cannot meet even on a static route. A missed readiness check pulls
           # the pod from the harness Service, and the waypoint answers the
-          # drivers polling through it with a 503 ("upstream connect error ...
+          # agents calling through it with a 503 ("upstream connect error ...
           # connection termination"); a missed liveness check restarts the
           # container and kills every in-flight mesh connection at once. Both
-          # read as an api-server outage to a driver's spawn, which has no
-          # retry. Slow must degrade, not restart — same intent as the Keycloak
+          # read as an api-server outage to an agent's call. Slow must degrade, not restart — same intent as the Keycloak
           # note above, which a 1s timeout silently defeats.
           readinessProbe:
             httpGet:

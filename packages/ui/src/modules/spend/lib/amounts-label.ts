@@ -12,7 +12,6 @@ import {
   coveredDetail,
   paidCell,
   paidDetail,
-  subAgentPart,
 } from "./copy.js";
 import { unitTotals } from "./measured-spend.js";
 
@@ -27,17 +26,6 @@ export function amountsLabel(amounts: readonly SpendAmount[]): string | null {
 export function callCostLabel(cost: SpendCallCost): string | null {
   const text = amountsLabel([cost]);
   return text && cost.estimated ? `~${text}` : text;
-}
-
-function amountsList(amounts: readonly SpendAmount[]): string {
-  const totals = unitTotals(amounts);
-  return [
-    totals.usd > 0 ? paidCell(totals.usd) : null,
-    totals.usd_list > 0 ? coveredCell(totals.usd_list) : null,
-    totals.bobcoin > 0 ? bobcoinCell(totals.bobcoin) : null,
-  ]
-    .filter((part) => part !== null)
-    .join(" + ");
 }
 
 export function sessionSpendTitle(row: SpendSessionRow): string {
@@ -59,7 +47,5 @@ export function sessionSpendTitle(row: SpendSessionRow): string {
   ];
   if (row.firstAt && row.lastAt)
     lines.push(callSpanLine(row.firstAt, row.lastAt));
-  const subAgents = amountsList(row.subAgentAmounts);
-  if (subAgents) lines.push(subAgentPart(subAgents));
   return lines.join("\n");
 }

@@ -1,12 +1,3 @@
-import type { RefuseUndecidable } from "../../core/escalation.js";
-import {
-  createChildEgressRequests,
-  type ChildEgressRequests,
-} from "./services/child-egress-requests.js";
-import {
-  createChildEgressRelease,
-  type ChildEgressRelease,
-} from "./services/child-egress-release.js";
 import type { Db } from "db";
 import type {
   ApprovalsService,
@@ -23,7 +14,6 @@ import { emit, EventType } from "../../events.js";
 import {
   createApprovalsService,
   type ApprovedPostSender,
-  type ChildEgressAnswered,
   type EgressRuleWriter,
   type WebSearchRuleWriter,
   type WrapperFrameSender,
@@ -49,7 +39,6 @@ import {
   type ExtAuthzDecision,
   type ExtAuthzGate,
   type AgentIdentityResolver,
-  type WaitingRuleSpeaksFor,
 } from "./services/ext-authz-gate.js";
 import {
   createToolAccessGate,
@@ -66,7 +55,6 @@ import {
   type DeliverySweeper,
 } from "./services/delivery-sweeper.js";
 import { startWakeHeldCallsSaga } from "./sagas/wake-held-calls.js";
-export { startChildEgressAnsweredSaga } from "./sagas/child-egress-answered.js";
 import { createToolApprovalReports } from "./services/tool-approval-reports.js";
 import {
   createEgressProposals,
@@ -98,7 +86,6 @@ import {
 
 interface ComposeApprovalsServiceDeps {
   db: Db;
-  refuseUndecidable: RefuseUndecidable;
   ownerSub: string;
   actor: string;
   actorEmail: string | null;
@@ -108,10 +95,6 @@ interface ComposeApprovalsServiceDeps {
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
   wrapperFrameSender: WrapperFrameSender;
-  childEgressSwitch?: {
-    turnOnForRootOf(driverId: string, decidedBy: string): Promise<void>;
-  };
-  childEgressAnswered?: ChildEgressAnswered;
   approvedPostSender?: ApprovedPostSender;
 }
 
@@ -121,7 +104,6 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
   const repo = createApprovalsRepository(deps.db);
   const service = createApprovalsService({
     repo,
-    refuseUndecidable: deps.refuseUndecidable,
     egressRuleWriter: deps.egressRuleWriter,
     webSearchRuleWriter: deps.webSearchRuleWriter,
     wrapperFrameSender: deps.wrapperFrameSender,
@@ -131,8 +113,6 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
     actor: deps.actor,
     actorEmail: deps.actorEmail,
     agentBinding: deps.agentBinding,
-    childEgressSwitch: deps.childEgressSwitch,
-    childEgressAnswered: deps.childEgressAnswered,
     ...(deps.approvedPostSender
       ? { approvedPostSender: deps.approvedPostSender }
       : {}),
@@ -165,11 +145,9 @@ interface ComposeApprovalsSystemDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
   allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
-  waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
-  spawnDeadlineOf?: (agentId: string) => Promise<Date | null>;
   sessionCategoryOf?: (
     agentId: string,
     sessionId: string,
@@ -236,7 +214,6 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     holdSeconds: deps.holdSeconds,
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     platformAllowedAuthorities: deps.platformAllowedAuthorities,
-    waitingRuleSpeaksFor: deps.waitingRuleSpeaksFor,
   });
   const sweeper = createDeliverySweeper({
     repo,
@@ -250,7 +227,6 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     releaseTurnWaits: (agentId, release) =>
       releaseTurnWaits({ bus: deps.bus, releases }, agentId, release),
     promotionRulesOf: deps.promotionRulesOf,
-    ...(deps.spawnDeadlineOf ? { spawnDeadlineOf: deps.spawnDeadlineOf } : {}),
     ...(deps.sessionCategoryOf
       ? { sessionCategoryOf: deps.sessionCategoryOf }
       : {}),
@@ -343,62 +319,11 @@ export function composeEgressProposals(deps: {
   });
 }
 
-export function composeChildEgressRelease(deps: {
-  db: Db;
-  writer: EgressRuleWriter;
-  rootOf: (agentId: string) => Promise<string | null>;
-  answered?: ChildEgressAnswered;
-}): ChildEgressRelease {
-  return createChildEgressRelease({
-    repo: createApprovalsRepository(deps.db),
-    writer: deps.writer,
-    rootOf: deps.rootOf,
-    ...(deps.answered && { answered: deps.answered }),
-  });
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the requests a child's rules wait on with its owner, each with its host and request id, for a launch or an update to name them to the driver.
-export function childEgressWaiting(
-  db: Db,
-): (childId: string) => Promise<{ host: string; id: string }[]> {
-  const repo = createApprovalsRepository(db);
-  return async (childId) =>
-    (await repo.listPendingChildEgressRequests(childId)).flatMap((row) =>
-      row.payload.kind === "egress_proposal"
-        ? [{ host: row.payload.host, id: row.id }]
-        : [],
-    );
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: which of the agents named have a rule their driver set that waits for the owner.
-export function childEgressWaitingAmong(
-  db: Db,
-): (agentIds: readonly string[]) => Promise<Set<string>> {
-  const repo = createApprovalsRepository(db);
-  return async (agentIds) =>
-    new Set(await repo.listAgentsWithPendingChildEgressRequests(agentIds));
-}
-
-export function composeChildEgressRequests(deps: {
-  db: Db;
-  ownerOf: (agentId: string) => Promise<string | null>;
-  nameOf: (agentId: string) => Promise<string | null>;
-  isEnvironment: (agentId: string) => Promise<boolean>;
-}): ChildEgressRequests {
-  return createChildEgressRequests({
-    repo: createApprovalsRepository(deps.db),
-    ownerOf: deps.ownerOf,
-    nameOf: deps.nameOf,
-    isEnvironment: deps.isEnvironment,
-  });
-}
-
 export function listPendingApprovalAgentIds(db: Db): Promise<string[]> {
   return createApprovalsRepository(db).listDistinctAgentIds();
 }
 
 export type {
-  ChildEgressRequests,
   EgressProposals,
   ApprovalsRelayService,
   ExtAuthzDecision,

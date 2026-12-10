@@ -64,8 +64,7 @@ export function countSessions(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: one row per sub-agent with the calls it made
- * itself, keyed by its own agent id, so a sub-agent it spawned has a row of
- * its own. The newest come first.
+ * itself, keyed by its own agent id. The newest come first.
  */
 export function foldSubAgents(
   rows: readonly AgentLedgerRow[],

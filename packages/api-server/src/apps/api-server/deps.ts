@@ -1,4 +1,4 @@
-import type { ChildInheritance, FeaturedKitAddress } from "api-server-api";
+import type { FeaturedKitAddress } from "api-server-api";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -39,7 +39,6 @@ import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
 import type { composeApiKeysModule } from "../../modules/api-keys/index.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
-import type { DelegationFramesPort } from "../../modules/invocations/index.js";
 import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
 import type {
   ApprovalsRelayService,
@@ -134,9 +133,6 @@ export interface ApiServerDeps {
   approvalsRelay: ApprovalsRelayService;
   wrapperFrameSender: WrapperFrameSender;
   presetSeeder: PresetSeeder;
-  childEgressSeeder?: {
-    seed(agentId: string, inheritance: ChildInheritance): Promise<void>;
-  };
   // UNIT_BOUNDARY_DESCRIPTION: what follows the platform's Environments egress rule: the Agent's key.
   platformAccess: AgentAccess;
   trustedHosts: readonly string[];
@@ -161,7 +157,6 @@ export interface ApiServerDeps {
   isTermsAccepted: IsAcceptedPort;
   e2e: E2eService;
   artifacts: ArtifactService;
-  delegationFrames: DelegationFramesPort;
   liveEvents: LiveEventsService;
   userDirectory: Pick<
     KeycloakUserDirectory,

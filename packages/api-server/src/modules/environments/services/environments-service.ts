@@ -1,14 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { match } from "ts-pattern";
 import {
   ENVIRONMENT_EXPIRY_DEFAULT_DAYS,
   type Agent,
   type AgentEnvironmentMembersView,
   type AgentEnvironmentView,
   type AgentsService,
-  type ChildConnections,
-  type ChildEgress,
   type EnvironmentAgentLookup,
+  type EnvironmentConnections,
   type EnvironmentEndpoint,
   type EnvironmentMemberAgent,
   type EnvironmentView,
@@ -16,7 +16,6 @@ import {
   type SharedEnvironmentView,
 } from "api-server-api";
 import { securityLog } from "../../../core/security-log.js";
-import { environmentCreateInput } from "../../agents/index.js";
 import {
   clampExpiry,
   clampIdleTimeout,
@@ -35,7 +34,6 @@ import type { MembersRepository } from "../infrastructure/members-repository.js"
 
 export interface EnvironmentsConfig {
   urlTemplate: string | null;
-  maxPerAgent: number;
   expiryMaxDays: number;
   idleTimeoutDefaultMin: number;
   idleTimeoutMaxMin: number;
@@ -43,10 +41,8 @@ export interface EnvironmentsConfig {
 
 export interface CreateEnvironmentInput {
   name: string;
-  // UNIT_BOUNDARY_DESCRIPTION: which of the owning agent's connections the Environment holds: none, as an Environment always has; all of them, kept in step with the owning agent's; or the ones named, each the owning agent's, copied once.
-  connections?: ChildConnections;
-  // UNIT_BOUNDARY_DESCRIPTION: whose rules decide its requests: the owning agent's, live (the default), or its own, open or scoped.
-  egress?: ChildEgress;
+  // UNIT_BOUNDARY_DESCRIPTION: which of its parent's Connections the Environment starts with: none, or the ones named, each one its parent holds, granted once as the parent holds it.
+  connections?: EnvironmentConnections;
   endpoints: EnvironmentEndpoint[];
   storage?: string;
   expiresAt?: ExpiryRequest;
@@ -68,7 +64,7 @@ export interface AgentDirectory {
     ownerName: string | null;
     environment: boolean;
   } | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: an Environment's Owning Agent and owner by name, for an Agent it is shared with; the Agents of another owner are read here, never through that owner's agents service.
+  // UNIT_BOUNDARY_DESCRIPTION: an Environment's parent and owner by name, for an Agent it is shared with; the Agents of another owner are read here, never through that owner's agents service.
   environmentState(agentId: string): Promise<string>;
 }
 
@@ -118,34 +114,6 @@ export interface EnvironmentsServiceImpl {
   setAwake(id: string, awake: boolean): Promise<EnvironmentView>;
   delete(id: string): Promise<void>;
   remove(record: EnvironmentRecord, actor: string): Promise<void>;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the connections an Environment is created with, as its inheritance records them. A named connection the owning agent does not hold is refused, and so is any connection on an Environment whose egress is open, which holds none.
-function environmentConnections(
-  input: Pick<CreateEnvironmentInput, "connections" | "egress">,
-  owningGrants: readonly string[],
-): { connectionsFrom: "parent" | "subset" | "none"; connectionIds: string[] } {
-  const connections = input.connections ?? "none";
-  if (isOpenEgress(input.egress) && connections !== "none")
-    refuse('an Environment with egress "open" holds no connections');
-  if (connections === "parent")
-    return { connectionsFrom: "parent", connectionIds: [...owningGrants] };
-  if (connections === "none")
-    return { connectionsFrom: "none", connectionIds: [] };
-  const held = new Set(owningGrants);
-  const missing = connections.filter((id) => !held.has(id));
-  if (missing.length > 0)
-    refuse(
-      `connections not granted to the owning agent: ${missing.join(", ")}`,
-    );
-  return { connectionsFrom: "subset", connectionIds: [...connections] };
-}
-
-function isOpenEgress(egress: ChildEgress | undefined): boolean {
-  return (
-    egress === "open" ||
-    (typeof egress === "object" && egress !== null && "open" in egress)
-  );
 }
 
 function withReadyPaths(
@@ -405,28 +373,41 @@ export function createEnvironmentsService(
       const owning = await owningAgent(owningAgentId);
       if (await deps.repo.findByName(owningAgentId, input.name))
         refuse(`an Environment named ${input.name} already exists`, "CONFLICT");
-      const held = await deps.repo.listByOwningAgent(owningAgentId);
-      if (held.length >= deps.config.maxPerAgent)
-        refuse(
-          `this agent already holds ${held.length} Environments, the most it may; delete one first`,
-          "PRECONDITION_FAILED",
-        );
       const expiresAt = expiry(input.expiresAt);
       const hibernationTimeoutMin = idleTimeout(input.idleTimeoutMin);
-      const agent = await deps.agents.create(
-        environmentCreateInput({
-          parentAgentId: owningAgentId,
-          ...environmentConnections(
-            input,
-            owning.spec.grantedConnectionIds ?? [],
-          ),
-          ...(input.egress ? { egress: input.egress } : {}),
-          name: environmentAgentName(owning.name, input.name),
-          description: `Environment ${input.name} of ${owning.name}`,
-          hibernationTimeoutMin,
-          ...(input.storage ? { storage: input.storage } : {}),
-        }),
-      );
+      const connections = input.connections ?? "none";
+      const made = await deps.agents.createEnvironment({
+        parentId: owningAgentId,
+        name: environmentAgentName(owning.name, input.name),
+        description: `Environment ${input.name} of ${owning.name}`,
+        hibernationTimeoutMin,
+        ...(input.storage ? { storage: input.storage } : {}),
+        connectionIds: connections === "none" ? [] : connections,
+      });
+      if (!made.ok)
+        return match(made.error)
+          .with({ type: "ParentNotFound" }, () =>
+            refuse("no such agent", "NOT_FOUND"),
+          )
+          .with({ type: "ParentHoldsNone", why: "environment" }, () =>
+            refuse("an Environment cannot own Environments"),
+          )
+          .with({ type: "ParentHoldsNone", why: "subAgent" }, () =>
+            refuse(
+              "a sub-agent makes no Environment: an Environment is a sub-agent, and sub-agents are one level deep",
+            ),
+          )
+          .with({ type: "NotHeld" }, ({ connectionId }) =>
+            refuse(`${connectionId} is not a connection this agent holds`),
+          )
+          .with({ type: "TooMany" }, ({ limit }) =>
+            refuse(
+              `this agent already holds ${String(limit)} sub-agents and Environments, the most it may; delete one first`,
+              "PRECONDITION_FAILED",
+            ),
+          )
+          .exhaustive();
+      const agent = made.value;
       const record: EnvironmentRecord = {
         agentId: agent.id,
         owningAgentId,
@@ -439,12 +420,6 @@ export function createEnvironmentsService(
       };
       try {
         await deps.repo.insert(record);
-        const after = await deps.repo.listByOwningAgent(owningAgentId);
-        if (after.length > deps.config.maxPerAgent)
-          refuse(
-            `this agent already holds ${after.length - 1} Environments, the most it may; delete one first`,
-            "PRECONDITION_FAILED",
-          );
         if (input.start) await deps.startCommand(agent.id, input.start);
       } catch (err) {
         await deps.agents.delete(agent.id).catch(() => undefined);

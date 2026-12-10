@@ -83,7 +83,6 @@ export async function startFakeApiServer(
   opts: FakeApiServerOptions = {},
 ): Promise<FakeApiServer> {
   const target: Record<string, unknown> = {
-    invocationsQuery: { listTargets: async () => [] },
     terms: { isAccepted: async () => true },
     caller: FIXTURE_CALLER,
     access: {

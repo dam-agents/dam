@@ -138,19 +138,9 @@ export interface ModelRouterDeps {
   ) => Record<string, unknown>;
   extensions?: readonly RouterExtension[];
   onCall?: (record: ModelCallRecord) => void;
-  onCallStarted?: (session: string | null) => void;
-  onCallEnded?: (session: string | null, answered: boolean) => void;
-  onRefused?: (refusal: ModelRefusal) => void;
   fetchImpl?: typeof globalThis.fetch;
   port?: number;
   log: (msg: string) => void;
-}
-
-export interface ModelRefusal {
-  session: string | null;
-  status: number;
-  text: string;
-  permanent: boolean;
 }
 
 export interface ModelRouter {
@@ -398,12 +388,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       : bobSecurityStandIn({ binding, model: requested, providers });
     const target = direct.ok || standIn === null ? direct : resolve(standIn);
     if (!target.ok) {
-      deps.onRefused?.({
-        session,
-        status: target.status,
-        text: target.reason,
-        permanent: true,
-      });
       return reply(
         res,
         target.status,
@@ -419,7 +403,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     const wire = layer ? upstreamWireOf(entry.template, layer.env) : null;
     if (!wire) {
       const text = `provider '${entry.alias}' has no endpoint in this machine's env`;
-      deps.onRefused?.({ session, status: 503, text, permanent: false });
       return reply(res, 503, dialect, text);
     }
     const stream = body.stream === true;
@@ -510,7 +493,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     const record = (status: number, usage: ModelUsage | null): void => {
       if (recorded) return;
       recorded = true;
-      deps.onCallEnded?.(session, status < 400);
       report(status, usage);
     };
     let streamed: { usage(): ModelUsage | null; completed(): boolean } | null =
@@ -536,7 +518,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       res.on("close", fn);
     };
 
-    deps.onCallStarted?.(session);
     if (res.destroyed) return record(499, null);
     const send = (): Promise<Response> =>
       doFetch(upstreamUrl(wire, dialect, path, search), {
@@ -608,12 +589,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       deps.log(
         `[model-router] ${harness} ${entry.alias}/${entry.upstreamId} (${dialect}) → ${upstream.status}: ${text.replace(/\s+/g, " ").slice(0, 400)}`,
       );
-      deps.onRefused?.({
-        session,
-        status: upstream.status,
-        text,
-        permanent: PERMANENT_STATUSES.has(upstream.status),
-      });
       if (upstream.headers.has(PLATFORM_REFUSAL_HEADER)) {
         res.writeHead(upstream.status, resHeaders);
         onceSent(() => record(upstream.status, null));
@@ -754,7 +729,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     const record = (status: number, usage: ModelUsage | null): void => {
       if (recorded || !call) return;
       recorded = true;
-      deps.onCallEnded?.(session, status < 400);
       deps.onCall?.({
         callId,
         connectionId: layer.id,
@@ -790,7 +764,6 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
       ac.abort();
       record(streamed?.completed() ? 200 : 499, streamed?.usage() ?? null);
     });
-    if (call) deps.onCallStarted?.(session);
     let upstream: Response;
     try {
       upstream = await doFetch(`${root}${route.path}${search}`, {

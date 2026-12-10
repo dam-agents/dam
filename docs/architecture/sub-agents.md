@@ -26,7 +26,7 @@ The record is where two roles come from:
 - the parent has the `parentAgent` role on the sub-agent;
 - an editor of the parent is an editor of the sub-agent.
 
-An [Environment](environments.md) has no record; the Agent it belongs to is its parent, with the same two roles.
+An [Environment](environments.md) is a sub-agent too, with a record of its own, so the same two roles hold on it.
 
 What **holds** an Agent is its parent for a sub-agent, and its account for any other Agent.
 Making a sub-agent is `agents:manage` on the parent the call names.
@@ -98,7 +98,7 @@ The platform's own Connection is left out of both: every sub-agent holds it as i
 
 ### Limits, spend and deletion
 
-An Agent holds at most as many sub-agents as the install allows, ten by default.
+An Agent holds at most as many sub-agents as the install allows, ten by default, its Environments counted among them.
 The limit is counted in the same transaction as the parent record, so many creates at once cannot pass it.
 A sub-agent pays as its parent: its calls count against its parent's [spend limits](spend-limits.md).
 It also takes limits of its own ([granting](granting.md#a-spend-limit)).
@@ -107,7 +107,7 @@ A sub-agent makes no [Environment](environments.md), so nothing an Agent makes h
 Deleting an Agent deletes its sub-agents first, each through the same delete as any Agent.
 It reads them in the parent's own account, so a wrong record deletes nothing of another account.
 A parent that goes while its sub-agent is being made fails that create, and the new Agent is deleted.
-The Agent Sweep forgets the records of Agents that are gone, and deletes no Agent.
+The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of Agents that are gone, and deletes no Agent.
 A record younger than fifteen minutes is left alone, because its sub-agent may still be being made.
 
 ## Guarantees
@@ -124,7 +124,6 @@ A record younger than fifteen minutes is left alone, because its sub-agent may s
 
 ## Known limits
 
-- A child an Agent launched with the older tools ([invocations](invocations.md)) has no stored parent, so its Driver has no role on it and opens no link into it.
 - A link stays open while no api-server reaches its runner, or while the identity provider cannot say if its owner may act.
 - A key revoked on another replica, or just after its ticket was given, closes its link at the next minute.
 - An agent image from before link tickets opens no link until updated.

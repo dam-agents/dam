@@ -29,8 +29,6 @@ interface ExtAuthzPayload {
   path: string;
   viaAgentId?: string;
   viaEnvironment?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the parent whose page shows this prompt, when it came from a child whose scoped egress only the user may widen; approving widens the child's rules, never the parent's.
-  forAgentId?: string;
   refusedIn?: RefusedIn;
 }
 
@@ -80,16 +78,6 @@ export interface EgressProposalPayload {
   method: string;
   path: string;
   reason: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the agent that asked for this rule on its child (the child is the row's agent), whose page shows the request; approving writes the rule onto the child alone.
-  forAgentId?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the name the request's sentence gives the asking agent, so a card that names who asks uses the same one: a sub-agent that asks for its own child is known by its label, not by its generated agent name.
-  forAgentName?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: what the asking agent's child is, so a card says which: a sub-agent, or an Environment.
-  forChild?: "sub-agent" | "environment";
-  // UNIT_BOUNDARY_DESCRIPTION: the child's display name, for a card that speaks of several of its waiting rules at once.
-  forChildName?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the rule lets through a request the asking agent's own rules do not allow; approving it writes this one rule. The owner may instead approve it for all of that agent's sub-agents and Environments, which turns on the switch of its launch root.
-  widerThanDriver?: true;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a web search that waits for an answer. Without `platform` it is a model call the gateway holds because it declares a native web search tool: `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself, and an allowed call may run more queries that the model writes. With `platform` it is a call of the platform's own search tool: `query` is always known, and an allowed search runs that one query and no other. `key` tells a retry of the same search, which joins this approval, from a different one. `flagged` is set when the query looks like it holds personal data or a secret: such a search waits for the owner whatever the agent's web search rule says, and it takes only the answers approve once and deny once.
@@ -101,7 +89,6 @@ export interface WebSearchPayload {
   flagged?: FlaggedQuery;
   viaAgentId?: string;
   viaEnvironment?: string;
-  forAgentId?: string;
   refusedIn?: RefusedIn;
 }
 
@@ -118,7 +105,6 @@ export interface McpToolCallPayload {
   targetLabel?: string;
   viaAgentId?: string;
   viaEnvironment?: string;
-  forAgentId?: string;
   refusedIn?: RefusedIn;
 }
 
@@ -172,7 +158,6 @@ export interface ApprovalsService {
   approveOnce(id: string): Promise<ApprovalActionOutcome>;
   approvePermanent(id: string): Promise<ApprovalActionOutcome>;
   approveHost(id: string): Promise<ApprovalActionOutcome>;
-  approveForChildren(id: string): Promise<ApprovalActionOutcome>;
   denyForever(id: string): Promise<ApprovalActionOutcome>;
   dismiss(id: string): Promise<ApprovalActionOutcome>;
   dismissMany(ids: readonly string[]): Promise<ApprovalDismissManyOutcome>;

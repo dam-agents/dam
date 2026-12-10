@@ -113,12 +113,6 @@ const suite: NamedProject[] = [
   ...(full
     ? [
         {
-          name: "invocations-full",
-          testMatch: /full\/invocation-.*\.spec\.ts$/,
-          dependencies: ["setup"],
-          use: { ...devices["Desktop Chrome"] },
-        },
-        {
           name: "slack-full",
           testMatch: /full\/slack-(?!token-rotation).*\.spec\.ts$/,
           dependencies: ["setup"],

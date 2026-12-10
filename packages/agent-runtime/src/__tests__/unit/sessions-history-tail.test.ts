@@ -25,13 +25,11 @@ const log = [
 
 function service(live: string[], stored: string[] | null = null) {
   return createSessionsService({
-    subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
     sessionMetadata: {} as SessionMetadataStore,
     isRunning: () => false,
     changes: createSessionChanges(0),
     sessionFrames: () => ({ frames: live, truncated: false }),
     historyProvider: { fetch: async () => stored },
-    delegations: { store: () => ({ truncated: false }), read: () => null },
   });
 }
 

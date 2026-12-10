@@ -1327,7 +1327,6 @@ function ownerRequestsHarness(
               id,
               ownerSub: OWNER_A,
               agentId: "agent-1",
-              cardAgentId: "agent-1",
               kind: "ext_authz",
               host: null,
               route: "turn",

@@ -48,16 +48,6 @@ export function useRestorePlatformRule() {
   });
 }
 
-export function useSetChildEgress() {
-  return useMutation({
-    ...trpc.egressRules.setChildEgress.mutationOptions(),
-    meta: {
-      invalidates: [trpc.egressRules.pathKey()],
-      errorToast: "Couldn't change the setting",
-    },
-  });
-}
-
 export function useSetWebSearchRule() {
   return useMutation({
     ...trpc.webSearch.setRule.mutationOptions(),

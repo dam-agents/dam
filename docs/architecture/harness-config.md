@@ -94,7 +94,7 @@ Claude Code sends some calls on its own tier slots, such as titles, summaries an
 The router moves such a **side call** to the session's provider, so a session moved to another provider does not keep calling the one it left.
 A turn of the main conversation always runs on the model the session was given.
 
-A session's **subagent model** reaches the harness's own subagents, and a platform sub-agent the session spawns follows the session's platform sub-agent settings ([invocations](invocations.md)).
+A session's **subagent model** and its effort reach the harness's own subagents.
 
 A prompt or a call on a model whose provider failed to list is refused at once, unless that listing still holds the model.
 The refusal names what to fix: a rejected key, a key the provider will not let list, or a provider it could not reach, then asks for the send again.
@@ -118,8 +118,7 @@ So the file stays the owner's to edit, by hand or in the Files panel.
 
 A harness reads its file only when it starts, so a write recycles that harness's processes.
 An idle process goes at once, and a busy one after its work drains.
-A driver may also name a spawned child's settings, which reach the child before its first turn.
-A write that fails is reported back, and fails a spawn that depends on it.
+A write that fails is reported back.
 
 The panel reads the current values live from the config file.
 While the agent is stopped, it shows a **snapshot** of the last known values.
@@ -133,7 +132,7 @@ It is display state and is never written back to the harness.
 - The router sends a call only to a Connection that serves the call's dialect.
 - The preferred model list never changes a model someone saved or an agent that already runs.
 - A failed listing never empties another Connection's models, and never erases a list established earlier.
-- The platform writes a harness's config file only on a person's or driver's change, so a hand-edit stands.
+- The platform writes a harness's config file only on a change made through it, so a hand-edit stands.
 - A snapshot is never written back to a harness.
 
 ## Related

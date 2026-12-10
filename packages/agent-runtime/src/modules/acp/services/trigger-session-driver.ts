@@ -28,7 +28,6 @@ export interface TriggerSessionDriver {
     model?: string;
     keepSessionModel?: boolean;
     follows?: SessionDefaultKind | null;
-    invocationRun?: string;
   }): Promise<{ sessionId: string }>;
   // UNIT_BOUNDARY_DESCRIPTION: cancels the turn the session is running, as the Stop button in a chat does, and answers whether the turn ended within the wait; a session with no turn running has ended already.
   cancel(sessionId: string): Promise<boolean>;
@@ -81,7 +80,7 @@ export class NoSessionModelError extends Error {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: a run the runtime refuses for lack of a model is
  * refused for good: nothing about the next attempt changes the provider's
- * listing, so a scheduled or invocation run reports the refusal as its
+ * listing, so a scheduled run reports the refusal as its
  * failure instead of waiting for a turn that never starts. A provider that
  * could not list says so in its own words, which are what a person reads.
  */
@@ -153,7 +152,6 @@ export function createTriggerSessionDriver(deps: {
       model,
       keepSessionModel,
       follows,
-      invocationRun,
     }) {
       const pins =
         !!resumeSessionId &&
@@ -242,7 +240,6 @@ export function createTriggerSessionDriver(deps: {
                 platform: {
                   promptId,
                   ...(surface && { surface }),
-                  ...(invocationRun && { invocationRun }),
                 },
               },
             },

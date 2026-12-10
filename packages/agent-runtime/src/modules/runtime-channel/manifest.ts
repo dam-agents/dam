@@ -258,18 +258,6 @@ const BUILTIN_DRIVERS: Record<
     binding: { impl: "satellite-outcome" },
     defaultOn: true,
   },
-  "sub-agent-outcome": {
-    binding: { impl: "sub-agent-outcome" },
-    defaultOn: true,
-  },
-  "invocation-script": {
-    binding: { impl: "invocation-script" },
-    defaultOn: true,
-  },
-  "invocation-cancel": {
-    binding: { impl: "invocation-cancel" },
-    defaultOn: true,
-  },
   "session-message": {
     binding: { impl: "session-message" },
     defaultOn: true,

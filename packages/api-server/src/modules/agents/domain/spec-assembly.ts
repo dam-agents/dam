@@ -1,5 +1,5 @@
 import type { TemplateSpec } from "api-server-api";
-import { goDurationToMinutes, parseGoDurationNs } from "../../../duration.js";
+import { goDurationToMinutes } from "../../../duration.js";
 
 // UNIT_BOUNDARY_DESCRIPTION: the idle window an Agent hibernates after, in minutes: its own override, else the chart-wide default. The controller reads the override as a Go duration, so this does too: a positive duration under a minute projects to one rather than to zero, which the platform reads as never-hibernate, and a value the controller cannot read inherits the default. A machine is not offered the setting, so one that carries an override anyway — a Template or starter kit seed — honours it.
 export function resolveEffectiveHibernationTimeoutMin(
@@ -11,16 +11,6 @@ export function resolveEffectiveHibernationTimeoutMin(
     if (own != null) return own;
   }
   return idleTimeoutMinutes;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the same window in milliseconds, read exactly as the controller reads it, for a decision that deletes a disk: the minutes above are what the platform shows, and a window rounded to them lets a sweep take a machine the controller still keeps. A nonpositive override never hibernates, and a value the controller cannot read inherits the install's window.
-export function resolveEffectiveHibernationTimeoutMs(
-  override: string | undefined,
-  idleTimeoutMs: number,
-): number {
-  const ns = override == null ? null : parseGoDurationNs(override);
-  if (ns === null) return idleTimeoutMs;
-  return ns <= 0n ? 0 : Number(ns) / 1e6;
 }
 
 export interface DefaultResourceLimits {

@@ -46,8 +46,6 @@ func TestReclaimEligibility(t *testing.T) {
 		{"inside the idle floor", map[string]string{annLastActivity: idle(time.Minute)}, time.Hour, false},
 		{"never-hibernate declares always run", map[string]string{annLastActivity: idle(time.Hour)}, 0, false},
 		{"attached session", map[string]string{annLastActivity: idle(10 * time.Minute), annActiveSession: "true"}, time.Hour, false},
-		{"waiting on its sub-agents", map[string]string{annLastActivity: idle(10 * time.Minute), annInvocationsActive: "true"}, time.Hour, false},
-		{"invocation target with a blocked driver", map[string]string{annLastActivity: idle(10 * time.Minute), annSweepable: "true"}, time.Hour, false},
 		{"already hard-stopped", map[string]string{annLastActivity: idle(10 * time.Minute), annStopRequested: "now"}, time.Hour, false},
 		{"no activity stamp fails open", map[string]string{}, time.Hour, false},
 		{"unparseable stamp fails open", map[string]string{annLastActivity: "not-a-time"}, time.Hour, false},

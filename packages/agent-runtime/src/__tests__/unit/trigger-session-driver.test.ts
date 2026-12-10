@@ -84,8 +84,6 @@ function fakeRuntime(
     isSessionRunning: () => false,
     hasSessionWork: () => false,
     markTurnFailed: () => {},
-    toolCallsOpen: () => false,
-    harnessBusy: () => false,
     sessionFrames: () => ({ frames: [], truncated: false, partial: false }),
     status: () => ({
       idle: true,

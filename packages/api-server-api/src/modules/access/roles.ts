@@ -82,7 +82,6 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "environments:manage",
     "files:manage",
     "harnessConfig:read",
-    "invocations:manage",
     "knowledge:read",
     "lifecycle:manage",
     "metrics:read",

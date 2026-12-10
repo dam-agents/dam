@@ -266,8 +266,9 @@ export const platformUndeliveredMetaSchema = z.array(
 );
 export const platformSupersededMetaSchema = z.array(z.string());
 
-export const CONTINUED_FROM_TEXT_MAX = 1024 * 1024;
-export const CONTINUED_FROM_LABEL_MAX = 200;
+const CONTINUED_FROM_TEXT_MAX = 1024 * 1024;
+const CONTINUED_FROM_LABEL_MAX = 200;
+// UNIT_BOUNDARY_DESCRIPTION: a stored shape, read only: the copy of a finished Invocation's prompt and result that a chat continuing it started from, as an Agent's home may still hold it from before Invocations were removed. Nothing sends or writes one.
 export const platformContinuedFromSchema = z.object({
   invocationId: z.string().min(1),
   label: z.string().min(1).max(CONTINUED_FROM_LABEL_MAX),

@@ -81,11 +81,6 @@ Setting a default clears the notice with no write of its own.
 The bell lists the owner's [outage alerts](provider-status.md#outage-alerts): a provider outage that failed their unattended work, with each Agent, what failed, and a way to switch provider.
 An outage that touched none of the owner's work shows no card.
 
-#### Sub-agent questions
-
-The bell lists the questions the owner's sub-agents [wait on](invocations.md#asking-the-owner), one card per Agent they work for.
-The card does not take an answer: each question opens the Session that started the sub-agent, whose input takes it.
-
 #### Cost review offer
 
 The bell offers a cost review of the owner's Agents that run on their own and spend enough to be worth a look.

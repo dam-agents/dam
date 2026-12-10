@@ -25,8 +25,6 @@ const signalOf = (agentId: string): AgentRows["signals"] => ({
   lastActivityAt: null,
   lastActivityToken: null,
   sessionPinned: false,
-  invocationPinned: false,
-  invocationPinVersion: 0,
   stopRequestToken: null,
   stopRequestedAt: null,
   disabledAt: null,

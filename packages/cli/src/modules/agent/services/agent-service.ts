@@ -11,7 +11,6 @@ import {
   trpcErrorCode,
 } from "../../shared/trpc/classify.js";
 import type {
-  KeptSubAgent,
   AgentUpdateInput,
   RuntimeFleet,
   LinkTicket,
@@ -31,11 +30,6 @@ export interface AgentService {
   deleteAgent(
     agentId: string,
   ): Promise<Result<void, TransportError | AuthRequiredError | NotFoundError>>;
-  kept(
-    driverAgentId: string,
-  ): Promise<
-    Result<readonly KeptSubAgent[], TransportError | AuthRequiredError>
-  >;
   restart(
     id: string,
   ): Promise<Result<void, TransportError | AuthRequiredError | NotFoundError>>;
@@ -83,12 +77,6 @@ export function createAgentService(deps: { trpc: TrpcClient }): AgentService {
   return {
     async list() {
       return trpcCall(() => deps.trpc.agents.list.query());
-    },
-    async kept(driverAgentId) {
-      const result = await trpcCall(() =>
-        deps.trpc.invocations.kept.query({ driverAgentId }),
-      );
-      return result.ok ? ok(result.value.subAgents) : result;
     },
     async runtimeFleet() {
       return trpcCall(() => deps.trpc.agents.runtimeFleet.query());

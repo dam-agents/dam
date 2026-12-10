@@ -19,9 +19,8 @@ export function listedAgents(
   );
 }
 
-export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
+export function toAgentView(agent: Agent) {
   return {
-    spawnedBy,
     environmentOf: agent.spec.environmentOf ?? null,
     id: agent.id,
     name: agent.name,
@@ -74,9 +73,10 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
   };
 }
 
-export function toListedAgentView(
-  { agent, access, parentId }: AgentWithAccess,
-  spawnedBy: string | null = null,
-) {
-  return { ...toAgentView(agent, spawnedBy), access, parentId };
+export function toListedAgentView({
+  agent,
+  access,
+  parentId,
+}: AgentWithAccess) {
+  return { ...toAgentView(agent), access, parentId };
 }

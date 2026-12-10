@@ -7,7 +7,7 @@
       "id": "api",
       "title": "api-server",
       "kind": "control",
-      "code": "packages/api-server/src/modules/agents/domain/start-wait.ts#export function startWaitOf("
+      "code": "packages/api-server/src/modules/agents/infrastructure/agent-wake.ts#export function createAgentWake("
     },
     {
       "id": "store",

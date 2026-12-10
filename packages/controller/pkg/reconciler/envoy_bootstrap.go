@@ -1,7 +1,6 @@
 package reconciler
 
 import (
-	"cmp"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -17,8 +16,7 @@ import (
 type ev = map[string]any
 
 const (
-	attributionAgentHeader      = "x-platform-agent-id"
-	attributionInvocationHeader = "x-platform-invocation-id"
+	attributionAgentHeader = "x-platform-agent-id"
 
 	// UNIT_BOUNDARY_DESCRIPTION: the path prefix on the gateway's own address that takes an agent's OTLP export over plain HTTP, with no CONNECT. Claude Code sends its three OTLP exporters through one proxy agent that holds one socket, and requests that start together wait behind each other until the export times out, so most of its log records, the per-call spend, never arrive. A request to the gateway's address with no proxy uses a plain agent instead. The prefix is stripped before the collector, and the Claude Code image reads this same literal in model-gateway.sh.
 	gatewayOTLPPathPrefix = "/__platform_otlp/"
@@ -48,7 +46,6 @@ type bootstrapParams struct {
 	TelemetryCollectorHost string
 	TelemetryCollectorPort int
 	InstanceID             string
-	AttributionID          string
 	AnyUpgrades            bool
 	Transparent            bool
 	OTel                   envoyOTelView
@@ -87,8 +84,8 @@ func (p bootstrapParams) credentialFile(volume, key string) (file, dir string) {
 	return dir + "/" + key, dir
 }
 
-func renderEnvoyBootstrap(instanceID, attributionID string, cfg *config.Config, chains []envoyHostChain, transparent bool) (string, error) {
-	p := newBootstrapParams(instanceID, attributionID, cfg, chains, transparent)
+func renderEnvoyBootstrap(instanceID string, cfg *config.Config, chains []envoyHostChain, transparent bool) (string, error) {
+	p := newBootstrapParams(instanceID, cfg, chains, transparent)
 	p.DNSKeepSeconds = max(p.ExtAuthzTimeoutSeconds, 300)
 	out, err := sigsyaml.Marshal(buildEnvoyBootstrap(p))
 	if err != nil {
@@ -97,7 +94,7 @@ func renderEnvoyBootstrap(instanceID, attributionID string, cfg *config.Config, 
 	return string(out), nil
 }
 
-func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, chains []envoyHostChain, transparent bool) bootstrapParams {
+func newBootstrapParams(instanceID string, cfg *config.Config, chains []envoyHostChain, transparent bool) bootstrapParams {
 	extAuthzTimeoutSeconds := cfg.ExtAuthzHoldSeconds + 60
 	harnessAuthority := fmt.Sprintf("%s:%d", cfg.HarnessHost(), cfg.HarnessServerPort)
 	objectStoreAuthority := ""
@@ -137,7 +134,6 @@ func newBootstrapParams(instanceID, attributionID string, cfg *config.Config, ch
 		TelemetryCollectorHost: cfg.TelemetryCollectorHost,
 		TelemetryCollectorPort: cfg.TelemetryCollectorPort,
 		InstanceID:             instanceID,
-		AttributionID:          attributionID,
 		AnyUpgrades:            anyUpgrades,
 		Transparent:            transparent,
 		OTel:                   newEnvoyOTelView(instanceID, cfg),
@@ -265,10 +261,11 @@ func buildOuterRouteConfig(p bootstrapParams) ev {
 			ev{"name": "connect", "domains": []any{"*"}, "routes": buildOuterRoutes(p)},
 		},
 	}
-	remove := []any{attributionAgentHeader, attributionInvocationHeader}
+	var remove []any
 	if p.Telemetry {
-		applyAttributionMutations(routeConfig, p)
-		remove, _ = routeConfig["request_headers_to_remove"].([]any)
+		routeConfig["request_headers_to_add"] = attributionStamp(p)
+	} else {
+		remove = append(remove, attributionAgentHeader)
 	}
 	remove = append(remove, sessionStampHeader, harnessStampHeader, callStampHeader)
 	if p.HarnessGuardAgent != "" {
@@ -855,29 +852,12 @@ func buildChainRouteAction(c envoyHostChain) ev {
 	return route
 }
 
-func (p bootstrapParams) PayerID() string { return cmp.Or(p.AttributionID, p.InstanceID) }
-
-func attributionHeaderMutations(p bootstrapParams) (add []any, remove []any) {
-	add = []any{
+func attributionStamp(p bootstrapParams) []any {
+	return []any{
 		ev{
-			"header":        ev{"key": attributionAgentHeader, "value": p.PayerID()},
+			"header":        ev{"key": attributionAgentHeader, "value": p.InstanceID},
 			"append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
 		},
-	}
-	if p.AttributionID == "" || p.AttributionID == p.InstanceID {
-		return add, []any{attributionInvocationHeader}
-	}
-	return append(add, ev{
-		"header":        ev{"key": attributionInvocationHeader, "value": p.InstanceID},
-		"append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
-	}), nil
-}
-
-func applyAttributionMutations(target ev, p bootstrapParams) {
-	add, remove := attributionHeaderMutations(p)
-	target["request_headers_to_add"] = add
-	if len(remove) > 0 {
-		target["request_headers_to_remove"] = remove
 	}
 }
 
@@ -890,7 +870,7 @@ func buildCollectorChain(p bootstrapParams) ev {
 			"timeout":              "0s",
 		},
 	}
-	applyAttributionMutations(route, p)
+	route["request_headers_to_add"] = attributionStamp(p)
 	hcm := ev{
 		"@type":        "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
 		"stat_prefix":  p.named("terminate_otel_collector"),

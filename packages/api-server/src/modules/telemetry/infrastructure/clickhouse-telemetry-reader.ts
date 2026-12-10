@@ -15,7 +15,6 @@ import type {
 } from "../services/telemetry-service.js";
 
 const OWNER = "ResourceAttributes['platform.agent.id']";
-const INVOCATION = "ResourceAttributes['platform.invocation.id']";
 
 const MAX_EXECUTION_SECONDS = 20;
 const MAX_ROWS_TO_READ = 200_000_000;
@@ -34,9 +33,6 @@ const exportGuards = {
 
 function windowClauses(w: TelemetryWindow): string[] {
   return [
-    ...(w.invocationIds === undefined
-      ? []
-      : [`${INVOCATION} IN {invocationIds:Array(String)}`]),
     ...(w.hours === undefined
       ? []
       : ["Timestamp >= now() - toIntervalHour({hours:UInt32})"]),
@@ -51,8 +47,6 @@ function windowClauses(w: TelemetryWindow): string[] {
 
 const MODEL_CALL_BODY = "platform.model_call";
 const AGENT_GATE = `${OWNER} IN {agentIds:Array(String)}`;
-const CALLING_AGENT_GATE = `(${AGENT_GATE} OR ${INVOCATION} IN {agentIds:Array(String)})`;
-const CALLING_AGENT_ID = `if(${INVOCATION} != '', ${INVOCATION}, ${OWNER})`;
 
 const HARNESS_CALL =
   "Body IN ('claude_code.api_request', 'pi.api_request', 'codex.response_completed')";
@@ -60,14 +54,13 @@ const ROUTER_CALL = `Body = '${MODEL_CALL_BODY}'`;
 const NATIVE_HARNESS_CALL =
   "(Body = 'claude_code.api_request' AND LogAttributes['model'] NOT LIKE 'claude/%')";
 const BEDROCK_ROUTER_CALL = `${ROUTER_CALL} AND LogAttributes['platform.provider.alias'] = 'bedrock'`;
-const CALL_KEY_TEXT = `concat(${OWNER}, '|', ${INVOCATION})`;
+const CALL_KEY_TEXT = OWNER;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Claude Code writes its own record beside the
  * Model Router's, so a harness record is left out where the router's record
- * stands in for it: the same agent and invocation (a sub-agent reports under
- * its driver's id, on a runtime of its own) from that key's own first router
- * record in the window on, so an image updated mid-window keeps its earlier
+ * stands in for it: the same agent from its own first router record in the
+ * window on, so an image updated mid-window keeps its earlier
  * harness records whenever the owner's other agents moved. ClickHouse has no
  * correlated subquery, so the first records are one map looked up per row,
  * a kind per map; a key with no such record answers with a threshold after
@@ -135,15 +128,15 @@ export const ownedApiRequests = (
 ): string => ownedLogRows(w, [callRows(w, gate)], gate);
 
 export const ownedAgentLogs = (w: TelemetryWindow): string =>
-  ownedLogRows(w, [], CALLING_AGENT_GATE);
+  ownedLogRows(w, []);
 
 export const ownedAgentSpans = (w: TelemetryWindow): string => {
-  const base = [CALLING_AGENT_GATE, ...windowClauses(w)];
+  const base = [AGENT_GATE, ...windowClauses(w)];
   if (sessionMatch(w) === undefined) return base.join("\n  AND ");
   return [
     ...base,
     `TraceId IN (\n       SELECT DISTINCT TraceId FROM otel_logs
-       WHERE ${ownedApiRequests(w, CALLING_AGENT_GATE)}
+       WHERE ${ownedApiRequests(w)}
          AND TraceId != '')`,
   ].join("\n  AND ");
 };
@@ -184,7 +177,6 @@ export const ownedLogs = (f: TelemetryLogFilter): string =>
 
 const windowParams = (agentIds: readonly string[], w: TelemetryWindow) => ({
   agentIds,
-  ...(w.invocationIds === undefined ? {} : { invocationIds: w.invocationIds }),
   ...(w.hours === undefined ? {} : { hours: w.hours }),
   ...(w.fromIso === undefined ? {} : { fromIso: clampToDateTime64(w.fromIso) }),
   ...(w.toIso === undefined ? {} : { toIso: clampToDateTime64(w.toIso) }),
@@ -220,10 +212,6 @@ const attrs = (v: unknown): Record<string, string> =>
         Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, s(x)]),
       )
     : {};
-const nullable = (v: unknown): string | null => {
-  const value = s(v);
-  return value === "" ? null : value;
-};
 
 type RawRow = Record<string, unknown>;
 
@@ -239,7 +227,6 @@ const spanFrom = (x: RawRow): TelemetrySpan => ({
   statusCode: s(x.statusCode),
   statusMessage: s(x.statusMessage),
   agentId: s(x.agentId),
-  invocationId: nullable(x.invocationId),
   attributes: attrs(x.attributes),
 });
 
@@ -251,7 +238,6 @@ const logFrom = (x: RawRow): UnattachedLog => ({
   severity: s(x.severity),
   service: s(x.service),
   agentId: s(x.agentId),
-  invocationId: nullable(x.invocationId),
   attributes: attrs(x.attributes),
 });
 
@@ -267,7 +253,6 @@ const spanSelect = (window: TelemetryWindow): string => `SELECT
            toString(StatusCode) AS statusCode,
            StatusMessage AS statusMessage,
            ${OWNER} AS agentId,
-           ${INVOCATION} AS invocationId,
            SpanAttributes AS attributes
          FROM otel_traces
          WHERE ${ownedSpans(window)}`;
@@ -280,7 +265,6 @@ const logSelect = (filter: TelemetryLogFilter): string => `SELECT
            toString(SeverityText) AS severity,
            toString(ServiceName) AS service,
            ${OWNER} AS agentId,
-           ${INVOCATION} AS invocationId,
            LogAttributes AS attributes
          FROM otel_logs
          WHERE ${ownedLogs(filter)}`;
@@ -434,7 +418,7 @@ export function createClickhouseTelemetryReader(
            Timestamp AS at,
            LogAttributes['request_id'] AS requestId,
            LogAttributes['platform.call.id'] AS routerCallId,
-           ${CALLING_AGENT_ID} AS agentId,
+           ${OWNER} AS agentId,
            LogAttributes['model'] AS model,
            ${TOK_IN} AS inputTokens,
            ${TOK_CACHE_R} AS cacheReadTokens,
@@ -444,7 +428,7 @@ export function createClickhouseTelemetryReader(
            ${COST_USD} AS costUsd,
            ${IN("'duration_ms'")} AS durationMs
          FROM otel_logs
-         WHERE ${ownedApiRequests(window, CALLING_AGENT_GATE)}
+         WHERE ${ownedApiRequests(window)}
          ORDER BY Timestamp DESC
          LIMIT {limit:UInt32}`,
         { ...windowParams(agentIds, window), limit },
@@ -493,7 +477,7 @@ export function createClickhouseTelemetryReader(
     async sessionResolves(agentIds, window) {
       const r = await read(
         `SELECT 1 AS present FROM otel_logs
-         WHERE ${ownedApiRequests(window, CALLING_AGENT_GATE)}
+         WHERE ${ownedApiRequests(window)}
            AND TraceId != ''
          LIMIT 1`,
         windowParams(agentIds, window),

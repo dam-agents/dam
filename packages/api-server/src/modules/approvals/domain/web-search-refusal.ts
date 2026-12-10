@@ -15,13 +15,12 @@ export interface WebSearchRefusal {
 const MESSAGE_ID = "msg_platform_web_search_refused";
 const TOOL_USE_ID = "srvtoolu_platform_web_search_refused";
 
-// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from or from a sub-agent that cannot ask, whose text names the kinds found and never the data, `unchecked` a query the platform could not check, and `too-long` a query longer than the check reads.
+// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from, whose text names the kinds found and never the data, `unchecked` a query the platform could not check, and `too-long` a query longer than the check reads.
 export type WebSearchRefusalReason =
   | "denied"
   | "rule"
   | "unattended"
   | "expired"
-  | "child"
   | "released"
   | "used-up"
   | "unheld"
@@ -42,8 +41,6 @@ function whyRefused(
     unattended:
       "Web search needs the owner's approval, and nobody can give one in a scheduled or channel run. To let this agent search in such runs, the owner chooses Always allow under Web search in the agent's Network settings.",
     expired: `Nobody answered the approval for this search in time. ${STILL_ON}`,
-    child:
-      "This sub-agent's network allows only what is listed for it, and web search is not. The agent's owner can change this under Web search in the agent's Network settings.",
     released:
       "The person who asked chose in Slack not to wait for the owner's answer. The search was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.",
     "used-up":

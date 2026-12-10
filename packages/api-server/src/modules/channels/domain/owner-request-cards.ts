@@ -31,10 +31,10 @@ export const CALL_ARGUMENTS_MAX = 800;
 export const QUERY_MAX = 200;
 export const HOST_ROW_PATHS = 5;
 export const PATH_LINE_MAX = 500;
-export const REACH_MAX = 300;
 export const DISMISS_DAYS = 7;
 export const MANY_HOSTS = 10;
 
+// UNIT_BOUNDARY_DESCRIPTION: what a card holds. A "question" card is only read from a stored row: it is never drawn again, waits for nothing, and closes on the sweep.
 export type OwnerCardKind = "turn" | "background" | "call" | "question";
 
 export type OwnerAnswer =
@@ -168,20 +168,10 @@ export interface OwnerRequestView {
     followUps: number;
     flagged: SensitiveDataKind[] | null;
   } | null;
-  from: { kind: "environment"; name: string } | { kind: "sub-agent" } | null;
+  from: { kind: "environment"; name: string } | null;
   refusedIn: "slack" | "telegram" | "artifact" | "unknown" | "schedule" | null;
   timesToday: number;
   restart: { path: boolean; host: boolean };
-  cardAgentId: string;
-  launch: {
-    reason: string;
-    reach: string;
-    driverName: string | null;
-    wider: boolean;
-    allowLabel: string;
-    hostWideLabel: string | null;
-    deadline: string | null;
-  } | null;
   prompt: {
     title: string;
     input: string | null;
@@ -293,11 +283,6 @@ export function codeBlock(text: string, max: number): Clipped {
   return { text: `\`\`\`${body.text}\`\`\``, cut: body.cut };
 }
 
-function inlineCode(text: string, max: number): Clipped {
-  const body = escapedCode(text, max);
-  return { text: `\`${body.text}\``, cut: body.cut };
-}
-
 function slackDate(iso: string): string {
   const seconds = Math.floor(new Date(iso).getTime() / 1000);
   return `<!date^${seconds}^{time}|${new Date(iso).toISOString().slice(11, 16)} UTC>`;
@@ -396,7 +381,7 @@ export function isRuleKind(view: Pick<OwnerRequestView, "kind">): boolean {
   return view.kind === "ext_authz" || view.kind === "web_search";
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a request is held at the agent's gateway, where its waits are counted and can all end while the request stays pending. Any other request, such as a harness's permission prompt or a sub-agent's launch rule, waits as long as it is pending.
+// UNIT_BOUNDARY_DESCRIPTION: whether a request is held at the agent's gateway, where its waits are counted and can all end while the request stays pending. Any other request, such as a harness's permission prompt, waits as long as it is pending.
 export function heldAtGateway(view: Pick<OwnerRequestView, "kind">): boolean {
   return (
     view.kind === "ext_authz" ||
@@ -464,9 +449,7 @@ function searchLine(view: OwnerRequestView): string {
 
 function fromLine(view: OwnerRequestView): string | null {
   if (!view.from) return null;
-  return view.from.kind === "environment"
-    ? `From its Environment ${view.from.name}`
-    : `From its sub-agent ${view.agentName}`;
+  return `From its Environment ${view.from.name}`;
 }
 
 const RESTART_NOTE =
@@ -992,64 +975,6 @@ export function promptRow(
   ];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of a network rule a Driver set at a one-off sub-agent's launch, which holds the sub-agent's task until the owner answers: what the rule reaches, on a line of its own cut at about 300 characters, so a long sub-agent name in the reason cannot hide the host that "Allow this" writes a rule for; the rule in the platform's words; whether it is wider than the Driver's own rules; until when the sub-agent waits; and the web's verdicts for it. Letting the Driver widen every later launch on its own stays in the app.
-export function launchRow(row: CardRow, appUrl: string): SlackBlock[] {
-  const { view } = row;
-  const launch = view.launch;
-  if (!launch) return fallbackRow(row, appUrl);
-  const ids = [view.id];
-  const restartConfirm = confirmOf({
-    title: "Restart network access?",
-    text: `The sub-agent's network access restarts to apply the rule, so its outbound requests stop for a moment.`,
-    confirm: "Allow and restart",
-  });
-  const reach = inlineCode(launch.reach, REACH_MAX);
-  return [
-    { type: "section", text: { type: "mrkdwn", text: `Reach: ${reach.text}` } },
-    { type: "section", text: plainText(cut(visible(launch.reason), 600)) },
-    ...infoContext(
-      [
-        ...(launch.wider && launch.driverName
-          ? [`This is wider than ${launch.driverName}'s own network rules.`]
-          : []),
-        ...cutNote(reach),
-      ],
-      launch.deadline
-        ? `The sub-agent waits until ${slackDate(launch.deadline)}, then stops.`
-        : `Answer by ${slackDate(view.expiresAt)}`,
-    ),
-    {
-      type: "actions",
-      elements: [
-        button({
-          label: launch.allowLabel,
-          actionId: OWNER_REQUEST_APPROVE_PATH_ACTION,
-          requests: ids,
-          style: "primary",
-          ...(view.restart.path ? { confirm: restartConfirm } : {}),
-        }),
-        ...(launch.hostWideLabel
-          ? [
-              button({
-                label: launch.hostWideLabel,
-                actionId: OWNER_REQUEST_APPROVE_HOST_ACTION,
-                requests: ids,
-                ...(view.restart.host ? { confirm: restartConfirm } : {}),
-              }),
-            ]
-          : []),
-        button({
-          label: "Decline",
-          actionId: OWNER_REQUEST_DENY_ONCE_ACTION,
-          requests: ids,
-          style: "danger",
-        }),
-        openInAppButton(appUrl),
-      ],
-    },
-  ];
-}
-
 function settledRow(row: CardRow): SlackBlock[] {
   return [
     {
@@ -1072,7 +997,6 @@ export function rowBlocks(
   if (row.dismissed || row.view.status === "resolved") return settledRow(row);
   if (isRuleKind(row.view)) return networkRow(row, appUrl, threads);
   if (row.view.status !== "pending") return settledRow(row);
-  if (row.view.launch) return launchRow(row, appUrl);
   if (row.view.prompt) return promptRow(row, appUrl, argumentsMax, threads);
   return row.view.kind === "mcp_tool_call"
     ? callRow(row, appUrl, argumentsMax, threads)
@@ -1111,16 +1035,12 @@ function threadContext(threads: readonly OwnerCardThread[]): SlackBlock[] {
 
 type CardUnit = { rows: CardRow[]; host: boolean };
 
-// UNIT_BOUNDARY_DESCRIPTION: what puts network requests or web searches in one host row: the host and the source, which is the agent itself, one sub-agent, or one Environment. A row names one source and its rule buttons write rules for every request in it, so the requests of two sources never share a row. Null for a request that has no host row.
+// UNIT_BOUNDARY_DESCRIPTION: what puts network requests or web searches in one host row: the host and the source, which is the agent itself or one Environment. A row names one source and its rule buttons write rules for every request in it, so the requests of two sources never share a row. Null for a request that has no host row.
 export function hostRowKey(
   view: Pick<OwnerRequestView, "kind" | "host" | "from" | "agentId">,
 ): string | null {
   if (!isRuleKind(view) || view.host === null) return null;
-  const source = !view.from
-    ? "own"
-    : view.from.kind === "environment"
-      ? `environment ${view.from.name}`
-      : `sub-agent ${view.agentId}`;
+  const source = view.from ? `environment ${view.from.name}` : "own";
   return `${view.host} ${source}`;
 }
 
@@ -1273,7 +1193,7 @@ function requestCount(n: number): string {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the note a click on a card leaves in it, as one plain-text line that stays until the card is drawn again: Slack may hide a private note in the owner's DM with the app.
-export function noteBlock(note: string): SlackBlock {
+function noteBlock(note: string): SlackBlock {
   return { type: "context", elements: [plainText(cut(note, 3000))] };
 }
 

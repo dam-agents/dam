@@ -20,20 +20,18 @@ export interface HeldGrant {
   channels: readonly string[] | null;
 }
 
-export type GrantEscalation =
-  | { reason: "not-held"; connectionId: string }
-  | { reason: "channel-limited"; connectionId: string };
+export interface GrantEscalation {
+  reason: "not-held";
+  connectionId: string;
+}
 
-/* UNIT_BOUNDARY_DESCRIPTION: why a bounded grant is refused, or null when every Connection in it is one the boundary Agent holds. A Connection the boundary Agent does not hold is never granted. One it holds with a Slack channel limit is the owner's to grant, because nothing would hold the sub-agent to that limit. */
+/* UNIT_BOUNDARY_DESCRIPTION: why a bounded grant is refused, or null when every Connection in it is one the boundary Agent holds and may pass on. A Connection the boundary Agent does not hold is never granted. */
 export function grantEscalation(
   toGrant: readonly string[],
   boundaryHolds: ReadonlyMap<string, HeldGrant>,
 ): GrantEscalation | null {
-  for (const connectionId of toGrant) {
-    const held = boundaryHolds.get(connectionId);
-    if (held === undefined) return { reason: "not-held", connectionId };
-    if (held.channels !== null)
-      return { reason: "channel-limited", connectionId };
-  }
+  for (const connectionId of toGrant)
+    if (!boundaryHolds.has(connectionId))
+      return { reason: "not-held", connectionId };
   return null;
 }

@@ -58,16 +58,11 @@ A turn card goes only to the workspace of the open addressed turn, so a request 
 Other cards go to every workspace where the owner can get cards.
 
 A row shows what the request is and offers the web's verdicts in Slack's words: allow once, deny, and the rule buttons.
-A background card groups network requests by host and source, where a source is the agent, one sub-agent or one Environment.
+A background card groups network requests by host.
+An [Environment](environments.md#network-access)'s requests are its own, on cards of its own whose rows say "From its Environment" and its name.
 A row nobody waits on any more becomes a **rule row**, which offers only the rule buttons.
 A [flagged query](web-search-query-check.md)'s row names the kinds found, without rule buttons.
 The app's own posts never start turns, so an Agent bound to the owner's DM never reads or answers a card.
-
-### Sub-agent questions and launch rules
-
-A sub-agent's [question](invocations.md#asking-the-owner) gets a **question card** of its own, with its options, a text field and its default.
-The answer goes through the same delegation control as an answer in the Driver's chat, so the first answer counts.
-A network rule a Driver set at a sub-agent's launch, which holds the sub-agent until the owner answers, is a row of the Driver's background card.
 
 ### Harness prompts
 
@@ -103,7 +98,7 @@ After an allow once it says by when, because the allow lasts for the hold window
 It shows nothing of the request and promises nothing, because a new try that differs waits again.
 The app does not retry by itself, because it cannot tell which conversation sent the request.
 A request that Stop ended in a thread gets no reply there until it comes again.
-A request of a sub-agent or an Environment gets none, because a new try in the thread does not send it.
+A request of an Environment gets none, because a new try in the thread does not send it.
 One click posts at most one reply in a thread.
 A sweep on the channels leader repairs what a lost event missed, and closes cards that nothing waits on.
 Deleting an agent closes its cards; `/dam logout` closes the owner's cards in that workspace.

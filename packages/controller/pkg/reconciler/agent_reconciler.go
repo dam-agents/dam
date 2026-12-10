@@ -409,7 +409,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	timer.mark("credentials")
 
-	bootstrapCM, err := BuildEnvoyBootstrapConfigMap(name, agentSpec.TelemetryAttributionID, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
+	bootstrapCM, err := BuildEnvoyBootstrapConfigMap(name, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
 	if err != nil {
 		return r.setError(ctx, name, fmt.Sprintf("rendering envoy bootstrap: %v", err))
 	}
@@ -519,9 +519,6 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 
 	idleTimeout := effectiveIdleTimeout(agent.Spec.HibernationTimeout, r.config.AgentBase)
 	running := shouldRun(agent.Annotations, idleTimeout, time.Now().UTC())
-	if parkedTargetWaits(agent.Annotations, readReason(agent.Status.Conditions, apiv1.ConditionReady), readReason(agent.Status.Conditions, apiv1.ConditionAgentPodReady)) {
-		running = true
-	}
 
 	lastActivity := agent.Annotations[annLastActivity]
 	overBudget := ""

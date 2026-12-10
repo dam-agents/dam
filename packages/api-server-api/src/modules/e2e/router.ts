@@ -6,8 +6,6 @@ import {
   e2eGetEnvInputSchema,
   e2ePerformFetchInputSchema,
   e2eSetScriptInputSchema,
-  e2eSpawnInvocationInputSchema,
-  spawnInvocationResultSchema,
   getEnvResultSchema,
   getReceivedPromptsResultSchema,
   performFetchResultSchema,
@@ -54,14 +52,6 @@ export const e2eRouter = t.router({
     .output(getEnvResultSchema)
     .query(({ ctx, input }) => {
       return ctx.e2e.getEnv(input.agentId, input.name);
-    }),
-
-  spawnInvocation: testHook
-    .input(e2eSpawnInvocationInputSchema)
-    .output(spawnInvocationResultSchema)
-    .mutation(({ ctx, input }) => {
-      const { agentId, ...rest } = input;
-      return ctx.e2e.spawnInvocation(agentId, rest);
     }),
 
   performFetch: testHook

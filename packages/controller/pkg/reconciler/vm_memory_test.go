@@ -846,7 +846,7 @@ func TestAStartFreesRoomFromAPeerIdleOnlyBriefly(t *testing.T) {
 	assert.Equal(t, apiv1.ReasonAwaitingMemory, readyCondition(t, r, "my-agent").Reason)
 }
 
-// TEST_SCENARIO: the peers a memory refusal may hibernate are only the ones that say they are idle when asked. A peer with a session attached, one with invocations in flight, and one the runtime answers as busy are all work in progress, and hibernating any of them loses it for a start that is not yet running: none is chosen, and with no room freed the start reads as the refusal it is.
+// TEST_SCENARIO: the peers a memory refusal may hibernate are only the ones that say they are idle when asked. A peer with a session attached and one the runtime answers as busy are both work in progress, and hibernating any of them loses it for a start that is not yet running: none is chosen, and with no room freed the start reads as the refusal it is.
 func TestAMemoryRefusalSparesAPeerWithWorkInFlight(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -854,7 +854,6 @@ func TestAMemoryRefusalSparesAPeerWithWorkInFlight(t *testing.T) {
 		busy        bool
 	}{
 		{name: "attached session", annotations: map[string]string{annActiveSession: "true"}},
-		{name: "invocations in flight", annotations: map[string]string{annInvocationsActive: "true"}},
 		{name: "busy when asked", busy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -940,7 +939,7 @@ func spendTheMemoryGrace(t *testing.T, r *AgentReconciler, agent *apiv1.Agent) {
 	r.markMemoryGraced(agent.Name, agent.UID, agent.Annotations[annLastActivity])
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a stamp a peer carries, such as the session attached to it or the invocations in flight, which no reclaim may hibernate it under however idle its own clock reads.
+// UNIT_BOUNDARY_DESCRIPTION: a stamp a peer carries, such as the session attached to it, which no reclaim may hibernate it under however idle its own clock reads.
 // UNIT_BOUNDARY_DESCRIPTION: an awake peer, ready as a running machine's Agent is, idle for `for` — the stamp a reclaim measures its idleness by, and the readiness that tells the boot guard this is no cold boot still coming up.
 func setIdlePeer(t *testing.T, r *AgentReconciler, name string, idleFor time.Duration) {
 	t.Helper()

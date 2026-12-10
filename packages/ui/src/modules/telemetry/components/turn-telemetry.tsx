@@ -26,13 +26,14 @@ function summaryBits(turn: TurnSummary, cost: string | null): string[] {
   return bits;
 }
 
-type Props = {
+interface Props {
   agentId: string;
+  sessionId: string;
   turn: TurnSummary;
   spend?: readonly SpendAmount[] | undefined;
   className?: string;
   triggerClassName?: string;
-} & ({ sessionId: string } | { invocationId: string });
+}
 
 export function TurnTelemetry({
   agentId,
@@ -40,7 +41,7 @@ export function TurnTelemetry({
   spend,
   className,
   triggerClassName,
-  ...scope
+  sessionId,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -48,7 +49,7 @@ export function TurnTelemetry({
 
   const detail = useTurn(
     agentId,
-    scope,
+    sessionId,
     open ? turn.startedAt : null,
     open ? turn.endedAt : null,
     turn.promptId,

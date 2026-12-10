@@ -1,6 +1,6 @@
 # Observability (agent telemetry)
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 The **telemetry backend** receives and stores the OpenTelemetry logs, traces and metrics that agents and platform services export.
 It answers how agents run: their tokens, their cost and their sub-agents.
@@ -83,10 +83,7 @@ So the gateway stamps every route that can reach the collector, not only the one
 The cost is that any plaintext host the agent calls sees the agent's id.
 When an owner's egress rule names the collector's address, the stamping route wins, so no owner setting can cost an agent its attribution.
 
-An Invocation target counts as its root Driver.
-Its gateway stamps the root Driver's id as the agent id, and the target's own id in a second trusted attribute.
-The `api-server` fixes both when it creates the target, before the target's first call.
-Every other gateway strips the second attribute, so it appears only on real target records.
+A sub-agent's records carry its own id, and its parent pays for them ([spend-limits](spend-limits.md)).
 The harness's own service name and the agent's name are display-only and never decide attribution.
 
 ### Platform services

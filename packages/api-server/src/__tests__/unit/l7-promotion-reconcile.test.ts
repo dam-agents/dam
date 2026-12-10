@@ -14,7 +14,7 @@ type ScanRule = ReturnType<typeof rule>;
 
 function harness(opts: {
   rules: ScanRule[];
-  agents: Array<{ agentId: string; current: string[]; environmentOf?: string }>;
+  agents: Array<{ agentId: string; current: string[] }>;
 }) {
   const sets: Array<{ agentId: string; hosts: readonly string[] }> = [];
   return {
@@ -119,17 +119,20 @@ describe("reconcileL7Promotions", () => {
     expect(sets).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Environment has no rules of its own; its gateway inspects the hosts its Owning Agent's path-scoped rules promote, so those rules apply to it too.
-  it("projects the Owning Agent's promoted hosts onto its Environments", async () => {
+  // TEST_SCENARIO: an Environment is decided by its own rules alone, so its gateway inspects the hosts its own path-scoped rules promote, and a host only its parent's rules promote is taken off it.
+  it("projects an Environment's own promoted hosts, never its parent's", async () => {
     const h = harness({
-      rules: [rule("owning", "api.example.com")],
+      rules: [
+        rule("parent", "api.example.com"),
+        rule("env", "own.example.com"),
+      ],
       agents: [
-        { agentId: "owning", current: ["api.example.com"] },
-        { agentId: "env", current: [], environmentOf: "owning" },
+        { agentId: "parent", current: ["api.example.com"] },
+        { agentId: "env", current: ["api.example.com"] },
       ],
     });
 
     await h.run();
-    expect(h.sets).toEqual([{ agentId: "env", hosts: ["api.example.com"] }]);
+    expect(h.sets).toEqual([{ agentId: "env", hosts: ["own.example.com"] }]);
   });
 });

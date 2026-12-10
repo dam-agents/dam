@@ -276,6 +276,10 @@ dam agent delete tester --yes
 - When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
   Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
   The platform refuses a ticket into any machine that is not your sub-agent's or your Environment's.
+- An Environment you make with the platform's `create_environment` tool is your sub-agent too, and counts toward the same limit.
+  It reaches only the hosts its own network rules and connections allow, none at first.
+  Copy your rules for a host to it with `dam network copy <environment-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <environment-id> --connection github`.
+  Its network approvals are its own, named after it; only the user gives it more than you hold.
 - Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
 
 ### Starter kits
@@ -514,6 +518,9 @@ dam connection scope github --agent my-agent --json
 `dam connection grant <agent> --connection <sign-in or installation>` gives the agent everything it reaches: every account, repository and permission.
 `--full-access` with `--agent` does the same for an agent that holds it with a scope.
 Setting a scope needs the user signed in: from inside a DAM agent it is refused, so print the command for the user to run.
+Giving any agent a Slack connection needs the user signed in too, whatever key you hold, with `dam connection grant`, `--connection` at a create or a kit apply alike.
+Print the command for the user to run, or link the agent's **Connections** page.
+Taking one back with `dam connection revoke` needs nobody signed in.
 Use either only when the user asks for that, and tell them what it reaches.
 `dam connection list <agent>` marks such a grant `FULL ACCESS`.
 When you are an agent and ask for a GitHub App installation for yourself, name what you need with `--repositories` and `--permissions` on `dam connection connect github-app`: your owner sees it on the page where they enter the key, and you are given the installation with that scope.

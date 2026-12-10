@@ -1,6 +1,6 @@
 # Disable an Agent
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 A **disabled** Agent is stopped, and nothing starts it until a person enables it again.
 Disable is the one step that takes an Agent out of service, to park it or to stop it fast when something goes wrong.
@@ -20,7 +20,7 @@ The CLI offers `dam agent disable` and `dam agent enable` ([CLI](cli.md)).
 ### What a disable writes
 
 The api-server writes a disabled mark and a stop request on the Agent, in the same write.
-The write also clears the Session and Invocation pins and makes the Agent's activity stale.
+The write also clears the Session pin and makes the Agent's activity stale.
 It records who disabled the Agent: "owner" for its owner, or an Agent Editor's email.
 The controller then stops the machine exactly as for a Sleep ([agent-lifecycle](agent-lifecycle.md)).
 The controller never reads the disabled mark itself.
@@ -34,7 +34,7 @@ Each write carries the mark in its own condition, so a disable that lands in bet
 An explicit wake answers with a *disabled* error.
 A relay's wait for the Agent fails with the *stopped* error, which says that the Agent is disabled.
 
-So no chat, Slack or Telegram message, Environment visit, connection event, Schedule fire or Invocation outcome starts it.
+So no chat, Slack or Telegram message, Environment visit, connection event or Schedule fire starts it.
 A channel tells its sender that the Agent is disabled and that its owner can enable it.
 
 ### Runs while it is disabled

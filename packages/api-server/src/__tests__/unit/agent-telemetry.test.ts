@@ -195,7 +195,6 @@ describe("agent telemetry", () => {
             {
               sessionId: "s1",
               amounts: [{ unit: "usd", costMicros: 1_000_000 }],
-              subAgentAmounts: [{ unit: "usd", costMicros: 250_000 }],
               calls: 3,
               durationMs: 300,
               uncachedInputTokens: 1,
@@ -225,26 +224,22 @@ describe("agent telemetry", () => {
     });
     expect(
       result.available &&
-        result.sessions?.map((s) => [
-          s.sessionId,
-          s.amounts[0]?.amount,
-          s.subAgentAmounts[0]?.amount,
-        ]),
-    ).toEqual([["s1", "$1.00", "$0.25"]]);
+        result.sessions?.map((s) => [s.sessionId, s.amounts[0]?.amount]),
+    ).toEqual([["s1", "$1.00"]]);
   });
 
   /**
-   * TEST_SCENARIO: A Driver reads what each sub-agent cost so it can compare
-   * models and harnesses. Each row must be keyed by the id spawn_subagent
-   * returned, beside the whole-window totals, with the measured truncation.
+   * TEST_SCENARIO: A parent reads what each sub-agent cost so it can compare
+   * models and harnesses. Each row must be keyed by the sub-agent's own agent
+   * id, beside the whole-window totals, with the measured truncation.
    */
-  it("reports a row per sub-agent keyed by its spawn id", async () => {
+  it("reports a row per sub-agent keyed by its agent id", async () => {
     const { port, queries } = spendPort(
       measuredSpend({
         subAgents: {
           rows: [
             {
-              agentId: "inv-1",
+              agentId: "sub-1",
               models: ["m1"],
               amounts: [{ unit: "usd", costMicros: 2_000_000 }],
               calls: 1,
@@ -273,7 +268,7 @@ describe("agent telemetry", () => {
     expect(
       result.available &&
         result.subAgents?.map((s) => [s.subAgentId, s.amounts[0]?.amount]),
-    ).toEqual([["inv-1", "$2.00"]]);
+    ).toEqual([["sub-1", "$2.00"]]);
     expect(result.available && result.sessions).toBeUndefined();
   });
 

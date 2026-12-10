@@ -13,7 +13,6 @@ import {
   type AgentsService,
   type AgentWithAccess,
   type AgentCreateInput,
-  type ChildInheritance,
   type EgressPreset,
   type AgentUpdateInput,
   type EnvVar,
@@ -80,9 +79,7 @@ import {
 import {
   ANN_AGENT_KIND,
   ANN_KB_SHARE_ROOTS,
-  ANN_LIFETIME_MS,
   ANN_RESTRICTED,
-  ANN_SWEEPABLE,
   ANN_STARTER_KIT,
   ANN_STARTER_KIT_DEFAULT_MODEL,
   ANN_STARTER_KIT_SEED,
@@ -782,8 +779,6 @@ export function createAgentsService(deps: {
   agentIdleTimeoutMinutes: number;
   owner: string | undefined;
   actor: string | undefined;
-  /** UNIT_BOUNDARY_DESCRIPTION: who the actor is for the security log: a person, or the platform's own sweep acting for the owner, so a delete the platform made never reads as one the owner made. */
-  actorKind?: "user" | "system";
   readTemplateSpec: ReadTemplateSpec;
   lastHelloAt?: (agentId: string) => Promise<Date | null>;
   presetSeeder?: PresetSeeder;
@@ -806,14 +801,6 @@ export function createAgentsService(deps: {
     connectionId: string;
     bind: (agentId: string) => Promise<string | null>;
   } | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: where a child Agent's inheritance from the Agent that launched it is recorded at create, before its grants are applied, so a change of the parent's grants made meanwhile already reaches it. */
-  inheritance?: {
-    record(agentId: string, inheritance: ChildInheritance): Promise<void>;
-  };
-  /* UNIT_BOUNDARY_DESCRIPTION: the rules a child whose egress is its own starts with, written once it exists. */
-  childEgress?: {
-    seed(agentId: string, inheritance: ChildInheritance): Promise<void>;
-  };
   grantProvisioner?: {
     resolveSpecGrants(sel: {
       connectionIds: string[];
@@ -1906,8 +1893,6 @@ export function createAgentsService(deps: {
         spec.hibernationTimeout = minutesToDuration(
           input.hibernationTimeoutMin,
         );
-      if (input.telemetryAttributionId !== undefined)
-        spec.telemetryAttributionId = input.telemetryAttributionId;
       if (input.environmentOf !== undefined) {
         spec.environmentOf = input.environmentOf;
         delete spec.harness;
@@ -1915,8 +1900,8 @@ export function createAgentsService(deps: {
       if (input.linkFrom !== undefined) spec.linkFrom = input.linkFrom;
       if (input.requireConnectionAddress !== false)
         spec.requireConnectionAddress = true;
-      /* UNIT_BOUNDARY_DESCRIPTION: sub-agents are one level deep, so nothing a sub-agent launches gets a machine: the older sub-agent and Environment tools are refused here, the one place every launch passes, as the table of parents refuses a second level of its own. */
-      const launchedBy = input.inheritance?.parentAgentId ?? input.linkFrom;
+      /* UNIT_BOUNDARY_DESCRIPTION: sub-agents are one level deep, so nothing a sub-agent launches gets a machine: an Environment it would create is refused here, the one place every launch passes, as the table of parents refuses a second level of its own. */
+      const launchedBy = input.linkFrom;
       if (
         launchedBy !== undefined &&
         (await deps.parents.parentOf(launchedBy)) !== null
@@ -1927,7 +1912,7 @@ export function createAgentsService(deps: {
             "A sub-agent has no sub-agents and makes no Environment: sub-agents are one level deep.",
         });
       /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. The parent of a sub-agent counts as its launcher for this and for the scopes of its grants below, so what the owner restricted on the parent holds on the sub-agent. */
-      const launcher = input.inheritance?.parentAgentId ?? input.parentAgentId;
+      const launcher = input.parentAgentId;
       if (
         launcher !== undefined &&
         (await deps.repo.get(launcher))?.spec.webSearchControl === true
@@ -2004,7 +1989,7 @@ export function createAgentsService(deps: {
           for (const [id, scope] of inherited) scopes.set(id, scope);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A child that keeps in step with its parent's Connections, and a sub-agent, hold it only when the parent does: a sub-agent's create names it then, and gets none by default. An Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A sub-agent holds it only when its parent does: its create names it then, and gets none by default. An Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()
@@ -2017,10 +2002,7 @@ export function createAgentsService(deps: {
       ) {
         if (grantSel.connectionIds.includes(platform)) {
           scopes.set(platform, { kind: "platform", reach: "own" });
-        } else if (
-          input.inheritance?.connectionsFrom !== "parent" &&
-          input.parentAgentId === undefined
-        ) {
+        } else if (input.parentAgentId === undefined) {
           grantSel.connectionIds.push(platform);
           scopes.set(platform, { kind: "platform", reach: "own" });
           platformDefaulted = true;
@@ -2071,11 +2053,6 @@ export function createAgentsService(deps: {
       }
 
       const createAnnotations: Record<string, string> = {};
-      if (input.sweepable) {
-        createAnnotations[ANN_SWEEPABLE] = "true";
-        if (input.lifetimeMs && input.lifetimeMs > 0)
-          createAnnotations[ANN_LIFETIME_MS] = String(input.lifetimeMs);
-      }
       if (input.kind) createAnnotations[ANN_AGENT_KIND] = input.kind;
       if (input.restricted) createAnnotations[ANN_RESTRICTED] = "true";
       if (input.kbShareRoots && input.kbShareRoots.length > 0)
@@ -2135,9 +2112,6 @@ export function createAgentsService(deps: {
           owner,
         );
       }
-      if (input.inheritance && input.inheritance.egressFrom !== "parent")
-        await deps.childEgress?.seed(infra.id, input.inheritance);
-
       const createdAt = new Date();
       await deps.runtimeMutator.bump(infra.id, [
         ...(input.gitRepo
@@ -2161,8 +2135,6 @@ export function createAgentsService(deps: {
           : []),
       ]);
 
-      if (input.inheritance)
-        await deps.inheritance?.record(infra.id, input.inheritance);
       if (deps.grantProvisioner && hasInitialGrants) {
         const apply = (connectionIds: string[]) =>
           deps.grantProvisioner!.applyAfterCreate(infra.id, {
@@ -2300,7 +2272,7 @@ export function createAgentsService(deps: {
       if (!parent) return err({ type: "ParentNotFound" });
       if (parent.spec.environmentOf !== undefined)
         return err({ type: "ParentHoldsNone", why: "environment" });
-      /* UNIT_BOUNDARY_DESCRIPTION: one level: a sub-agent, and a child the older tools launched, holds none. The table refuses a second level by itself; this check only answers sooner and in plain words. */
+      /* UNIT_BOUNDARY_DESCRIPTION: one level: a sub-agent holds none, nor does any Agent another Agent launched, whose machine link comes from that Agent. The table refuses a second level by itself; this check only answers sooner and in plain words. */
       if (
         parent.spec.linkFrom !== undefined ||
         (await deps.parents.parentOf(parent.id)) !== null
@@ -2398,7 +2370,94 @@ export function createAgentsService(deps: {
       securityLog("info", "agent.sub_agent.create", {
         category: "resource",
         actor: deps.actor ?? null,
-        actorKind: deps.actorKind ?? "user",
+        actorKind: "user",
+        agentId: id,
+        result: "success",
+        detail: { parentAgentId: parent.id },
+      });
+      return ok(agent);
+    },
+
+    async createEnvironment(input) {
+      const owner = deps.owner;
+      const provisioner = deps.grantProvisioner;
+      if (owner === undefined || provisioner === undefined)
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message:
+            "making an Environment requires an owner and its connections",
+        });
+      /* UNIT_BOUNDARY_DESCRIPTION: an Environment is a sub-agent: its parent is read as an Agent of this request's account, and an Environment, a sub-agent or an Agent another Agent launched holds none. */
+      const parent = await deps.repo.get(input.parentId, owner);
+      if (!parent) return err({ type: "ParentNotFound" });
+      if (parent.spec.environmentOf !== undefined)
+        return err({ type: "ParentHoldsNone", why: "environment" });
+      if (
+        parent.spec.linkFrom !== undefined ||
+        (await deps.parents.parentOf(parent.id)) !== null
+      )
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      await assertNameFree(input.name, owner);
+      /* UNIT_BOUNDARY_DESCRIPTION: a Connection the parent does not hold is refused before anything is made; the grant check refuses it again where the grant is written. */
+      const held = new Set((await provisioner.heldBy(parent.id)).connectionIds);
+      const missing = input.connectionIds.find((id) => !held.has(id));
+      if (missing !== undefined)
+        return err({ type: "NotHeld", connectionId: missing });
+
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent is recorded before the Environment exists, with the one limit of sub-agents counted in the same write, so its grants are written within the parent's holdings and no Environment is ever an Agent without its parent. */
+      const id = generateK8sName("agent");
+      const recorded = await deps.parents.record(
+        id,
+        parent.id,
+        deps.subAgentsMax,
+      );
+      if (recorded === "nested")
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      if (recorded === "tooMany")
+        return err({ type: "TooMany", limit: deps.subAgentsMax });
+      if (!(await deps.repo.get(parent.id, owner))) {
+        await deps.parents.forget(id);
+        return err({ type: "ParentNotFound" });
+      }
+
+      /* UNIT_BOUNDARY_DESCRIPTION: everything a new Environment starts with is written here: its name and description, its machine with no harness, which only its parent may open a link into, its idle window and storage, the Connections named, and no default provider, no platform Connection and no network rule. */
+      let agent: Agent;
+      try {
+        agent = await service.create({
+          id,
+          name: input.name,
+          description: input.description,
+          environmentOf: parent.id,
+          linkFrom: parent.id,
+          requireConnectionAddress: true,
+          hibernationTimeoutMin: input.hibernationTimeoutMin,
+          ...(input.storage !== undefined && { storage: input.storage }),
+          ...(input.connectionIds.length > 0 && {
+            connectionIds: [...input.connectionIds],
+          }),
+          noDefaultProvider: true,
+          egressPreset: "none",
+          parentAgentId: parent.id,
+        });
+      } catch (e) {
+        const left = await deps.repo.getLive(id, owner).catch(() => undefined);
+        if (left === null) await deps.parents.forget(id);
+        throw e;
+      }
+      if (
+        (await deps.parents.parentOf(id)) !== parent.id ||
+        !(await deps.repo.get(parent.id, owner))
+      ) {
+        await service.delete(id);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "the Environment lost its parent while it was made",
+        });
+      }
+      securityLog("info", "agent.environment.create", {
+        category: "resource",
+        actor: deps.actor ?? null,
+        actorKind: "user",
         agentId: id,
         result: "success",
         detail: { parentAgentId: parent.id },
@@ -2520,7 +2579,7 @@ export function createAgentsService(deps: {
           securityLog("warn", "agent.delete.cleanup_failed", {
             category: "resource",
             actor: deps.actor ?? null,
-            actorKind: deps.actorKind ?? "user",
+            actorKind: "user",
             agentId: id,
             result: "failure",
             reason: err instanceof Error ? err.message : "unknown",
@@ -2530,7 +2589,7 @@ export function createAgentsService(deps: {
       securityLog("info", "agent.delete", {
         category: "resource",
         actor: deps.actor ?? null,
-        actorKind: deps.actorKind ?? "user",
+        actorKind: "user",
         agentId: id,
         result: "success",
       });

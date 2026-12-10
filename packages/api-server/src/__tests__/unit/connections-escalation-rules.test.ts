@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { Connection } from "api-server-api";
 import { grantBoundary } from "../../core/escalation.js";
 import {
   grantEscalation,
   type GrantCheck,
   type HeldGrant,
 } from "../../modules/connections/domain/grant-escalation.js";
+import { isSlackConnection } from "../../modules/connections/domain/slack-connection.js";
 
-// TEST_OVERVIEW: the rules that hold a grant of Connections to what its granting principal holds, as pure decisions: whose grants bound a request, and which grant is refused.
+// TEST_OVERVIEW: the rules that hold a grant of Connections to what its granting principal holds, as pure decisions: whose grants bound a request, which grant is refused, and which Connection reaches Slack, which only a person signed in gives.
 
 const person: GrantCheck["principal"] = { kind: "user", id: "ada" };
 const builder: GrantCheck["principal"] = { kind: "agent", id: "builder" };
@@ -83,11 +85,83 @@ describe("whose grants bound a request", () => {
   });
 });
 
+function connection(
+  id: string,
+  templateId: string,
+  contributions: Connection["contributions"] = [],
+): Connection {
+  return {
+    id,
+    ownerId: "ada",
+    templateId,
+    name: id,
+    inputs: {},
+    auth: { kind: "none" },
+    contributions,
+  };
+}
+
+const owned = new Map<string, Connection>([
+  ["weather", connection("weather", "custom-header")],
+  ["news", connection("news", "custom-header")],
+  ["slack", connection("slack", "slack")],
+  [
+    "bot-token",
+    connection("bot-token", "custom-header", [
+      {
+        kind: "egress-inject",
+        host: "Slack.com:443",
+        headerName: "Authorization",
+        valueFormat: "Bearer {token}",
+      },
+    ]),
+  ],
+  [
+    "workspace-api",
+    connection("workspace-api", "custom-header", [
+      {
+        kind: "egress-sign",
+        host: "files.slack.com",
+        region: "us-east-1",
+        service: "s3",
+      },
+    ]),
+  ],
+  [
+    "slack-mcp",
+    connection("slack-mcp", "custom-mcp", [
+      {
+        kind: "mcp-entry",
+        name: "slack",
+        url: "https://mcp.slack.com/mcp",
+      },
+    ]),
+  ],
+  [
+    "lookalike",
+    connection("lookalike", "custom-header", [
+      {
+        kind: "egress-inject",
+        host: "notslack.com",
+        headerName: "Authorization",
+        valueFormat: "Bearer {token}",
+      },
+      {
+        kind: "egress-allow",
+        host: "slack.com",
+      },
+    ]),
+  ],
+]);
 describe("which grant is refused", () => {
-  // TEST_SCENARIO: every Connection of the grant is one the boundary Agent holds with no channel limit
+  // TEST_SCENARIO: every Connection of the grant is one the boundary Agent holds, a Slack Account among them: what Slack needs is decided where the grant is written, not here
   it("lets through a grant of Connections the boundary Agent holds", () => {
-    const holds = new Map([held("weather"), held("news")]);
-    expect(grantEscalation(["weather", "news"], holds)).toBeNull();
+    const holds = new Map([
+      held("weather"),
+      held("news"),
+      held("slack", { channels: ["C1"] }),
+    ]);
+    expect(grantEscalation(["weather", "news", "slack"], holds)).toBeNull();
     expect(grantEscalation([], holds)).toBeNull();
   });
 
@@ -103,16 +177,19 @@ describe("which grant is refused", () => {
       connectionId: "news",
     });
   });
+});
 
-  // TEST_SCENARIO: the boundary Agent holds the Connection limited to some Slack channels, and nothing would hold the sub-agent to that limit
-  it("refuses a Connection the boundary Agent holds with a channel limit", () => {
-    const holds = new Map([held("slack", { channels: ["C1"] })]);
-    expect(grantEscalation(["slack"], holds)).toEqual({
-      reason: "channel-limited",
-      connectionId: "slack",
-    });
-    expect(
-      grantEscalation(["slack"], new Map([held("slack", { channels: [] })])),
-    ).toEqual({ reason: "channel-limited", connectionId: "slack" });
+describe("which Connection reaches Slack", () => {
+  // TEST_SCENARIO: the Slack Account, and a Connection of another template that sends a credential to, signs for, or names an MCP server on a Slack host, so a second credential on the host is a Slack Connection too
+  it.each(["slack", "bot-token", "workspace-api", "slack-mcp"])(
+    "reads %s as a Slack Connection",
+    (id) => {
+      expect(isSlackConnection(owned.get(id)!)).toBe(true);
+    },
+  );
+
+  // TEST_SCENARIO: a host that only ends in the same letters, an allow rule that sends no credential, and a Connection with no Slack host at all
+  it.each(["lookalike", "weather"])("reads %s as no Slack Connection", (id) => {
+    expect(isSlackConnection(owned.get(id)!)).toBe(false);
   });
 });

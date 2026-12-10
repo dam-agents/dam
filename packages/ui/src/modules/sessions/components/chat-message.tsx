@@ -14,12 +14,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import type { Message, ToolChip } from "../../../types.js";
+import type { Message } from "../../../types.js";
 import { partKey } from "../../a2ui/lib/collect-blocks.js";
 import { withoutAgentMarkup } from "../../acp/agent-markup.js";
 import { describeSendError } from "../../acp/errors.js";
 import { hasAgentContent } from "../../acp/session-projection.js";
-import { useIsFanOutChip } from "../../invocations/components/delegation-owners.js";
 import { TurnTelemetry } from "../../telemetry/components/turn-telemetry.js";
 import { activityItems } from "../lib/activity-groups.js";
 import { prettyModelLabel } from "../lib/model-families.js";
@@ -151,17 +150,12 @@ export const ChatMessage = memo(function ChatMessage({
   agentId,
   sessionId,
 }: Props) {
-  const isFanOut = useIsFanOutChip();
-  const standalone = useCallback(
-    (chip: ToolChip) => isFanOut(chip),
-    [isFanOut],
-  );
   const items = useMemo(
     () =>
       message.role === "assistant"
-        ? activityItems(withoutAgentMarkup(message.parts), standalone)
+        ? activityItems(withoutAgentMarkup(message.parts), () => false)
         : activityItems(message.parts, () => true),
-    [message.role, message.parts, standalone],
+    [message.role, message.parts],
   );
   if (message.notice) {
     if (message.loadOlderBefore !== undefined && onLoadOlder) {

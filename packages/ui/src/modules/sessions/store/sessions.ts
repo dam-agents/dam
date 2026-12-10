@@ -1,6 +1,5 @@
 import type { Sender } from "agent-runtime-api";
 import {
-  type PlatformContinuedFrom,
   type PlatformSenderEntry,
   type PlatformUndeliveredPrompt,
   type PlatformVerdict,
@@ -87,7 +86,6 @@ export interface SessionsSlice {
   lastOutputAt: string | null;
   turnRunning: boolean;
   attribution: SessionAttribution;
-  continuedFrom: PlatformContinuedFrom | null;
   queuedPrompts: QueuedPrompt[];
   reportedCommands: ReportedCommands | null;
   harnessForks: boolean;
@@ -124,7 +122,6 @@ export interface SessionsSlice {
   addSender: (entry: PlatformSenderEntry) => void;
   addVerdict: (verdict: PlatformVerdict) => void;
   setTurnSender: (sender: Sender | null) => void;
-  setContinuedFrom: (copy: PlatformContinuedFrom | null) => void;
   setQueuedPrompts: (items: QueuedPrompt[]) => void;
   setReportedCommands: (sessionId: string, commands: SkillCommand[]) => void;
   setHarnessForks: (forks: boolean) => void;
@@ -136,8 +133,6 @@ export interface SessionsSlice {
   setSessionError: (e: SessionError | null) => void;
   setDraft: (key: string, patch: Partial<SessionDraft>) => void;
   appendNewSessionDraft: (agentId: string, text: string) => void;
-  continueInNewSessionDraft: (agentId: string, invocationId: string) => void;
-  dropDraftContinuation: (agentId: string) => void;
   clearDraftContent: (key: string) => void;
   clearDraft: (key: string) => void;
   migrateDraft: (fromKey: string, toKey: string) => void;
@@ -218,7 +213,6 @@ export const createSessionsSlice: StateCreator<
     lastOutputAt: null,
     turnRunning: false,
     attribution: NO_ATTRIBUTION,
-    continuedFrom: null,
     queuedPrompts: [],
     reportedCommands: null,
     harnessForks: false,
@@ -294,7 +288,6 @@ export const createSessionsSlice: StateCreator<
       })),
     setTurnSender: (sender) =>
       set((s) => ({ attribution: { ...s.attribution, turnSender: sender } })),
-    setContinuedFrom: (copy) => set({ continuedFrom: copy }),
     setQueuedPrompts: (items) => set({ queuedPrompts: items }),
     setReportedCommands: (sessionId, commands) =>
       set({ reportedCommands: { sessionId, commands } }),
@@ -316,8 +309,7 @@ export const createSessionsSlice: StateCreator<
       const empty =
         next.text.length === 0 &&
         next.attachments.length === 0 &&
-        !next.droppedAttachmentNames?.length &&
-        next.continuesInvocation === undefined;
+        !next.droppedAttachmentNames?.length;
       commitDrafts([[key, empty ? null : next]]);
     },
     appendNewSessionDraft: (agentId, text) => {
@@ -333,22 +325,6 @@ export const createSessionsSlice: StateCreator<
         ],
       ]);
     },
-    continueInNewSessionDraft: (agentId, invocationId) => {
-      const key = draftKey(agentId, null);
-      commitDrafts([
-        [
-          key,
-          {
-            ...(get().drafts[key] ?? EMPTY_DRAFT),
-            continuesInvocation: invocationId,
-          },
-        ],
-      ]);
-    },
-    dropDraftContinuation: (agentId) =>
-      get().setDraft(draftKey(agentId, null), {
-        continuesInvocation: undefined,
-      }),
     clearDraftContent: (key) =>
       get().setDraft(key, {
         text: "",
@@ -403,7 +379,6 @@ export const createSessionsSlice: StateCreator<
         lastOutputAt: null,
         turnRunning: false,
         attribution: NO_ATTRIBUTION,
-        continuedFrom: null,
         queuedPrompts: [],
         reportedCommands: null,
         rewriting: null,
@@ -478,14 +453,9 @@ export const createSessionsSlice: StateCreator<
     discardSessionToDraft: async (sessionId, text) => {
       const agentId = get().selectedAgent;
       if (!agentId) return;
-      const continuation =
-        get().sessionId === sessionId
-          ? get().continuedFrom?.invocationId
-          : undefined;
       await deleteAgentSession(agentId, sessionId);
       await forgetSession(agentId, sessionId);
       get().appendNewSessionDraft(agentId, text);
-      if (continuation) get().continueInNewSessionDraft(agentId, continuation);
     },
   };
 };

@@ -187,30 +187,6 @@ describe("the lifecycle statements", () => {
     });
   });
 
-  // TEST_SCENARIO: An invocation pin is released only by the version that set it.
-  describe("an invocation pin", () => {
-    let version: string | null = null;
-
-    it("a pin is set", async () => {
-      expect(await repo.setInvocationPin(AGENT)).toBe(true);
-    });
-
-    it("the pin reports its version", async () => {
-      version = await repo.readInvocationPin(AGENT);
-      expect(version).not.toBeNull();
-    });
-
-    it("a release at the wrong version does nothing", async () => {
-      await repo.releaseInvocationPin(AGENT, "999999");
-      expect(await repo.readInvocationPin(AGENT)).toBe(version);
-    });
-
-    it("a release at its version clears it", async () => {
-      await repo.releaseInvocationPin(AGENT, version ?? "");
-      expect(await repo.readInvocationPin(AGENT)).toBeNull();
-    });
-  });
-
   // TEST_SCENARIO: An activity restore applies to exactly the write it undid.
   describe("an activity restore", () => {
     let stamp: Awaited<ReturnType<typeof repo.wakeIfHibernated>> = null;
@@ -465,9 +441,6 @@ describe("the lifecycle statements", () => {
     await repo.requestStop(AGENT);
     await repo.setDisabled(AGENT, true);
     await repo.setDisabled(AGENT, false);
-    await repo.setInvocationPin(AGENT);
-    const pin = await repo.readInvocationPin(AGENT);
-    await repo.releaseInvocationPin(AGENT, pin ?? "");
     await repo.restart(AGENT, OWNER);
     await repo.patchAnnotation(
       AGENT,

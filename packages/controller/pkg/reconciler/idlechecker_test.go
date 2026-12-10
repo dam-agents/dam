@@ -634,8 +634,8 @@ func TestIdleChecker_VMBootInProgressIsNotIdle(t *testing.T) {
 	}
 }
 
-// TEST_SCENARIO: an Invocation target parked for room past its idle timeout is not hibernated, so the Agent Sweep does not delete it before its deadline, whether the wait reads on Ready or, for a boot the runner admitted and the node has not granted memory for, only on the machine's condition beside a plain PodsNotReady; a parked Agent that is not sweepable is hibernated as before.
-func TestIdleChecker_HoldsASweepableAgentParkedForRoom(t *testing.T) {
+// TEST_SCENARIO: an Agent parked for room past its idle timeout is hibernated, whether the wait reads on Ready or, for a boot the runner admitted and the node has not granted memory for, only on the machine's condition beside a plain PodsNotReady, or the runner refused its start for room: a wait for room holds no machine up.
+func TestIdleChecker_HibernatesAnAgentParkedForRoom(t *testing.T) {
 	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
 	parkedOnReady := []metav1.Condition{{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: apiv1.ReasonAwaitingMemory}}
 	awaitingTheNode := []metav1.Condition{
@@ -647,19 +647,15 @@ func TestIdleChecker_HoldsASweepableAgentParkedForRoom(t *testing.T) {
 		{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: "PodsNotReady"},
 	}
 	for _, tt := range []struct {
-		name       string
-		sweepable  string
-		conds      []metav1.Condition
-		hibernated bool
+		name  string
+		conds []metav1.Condition
 	}{
-		{"sweepable, parked on Ready", "true", parkedOnReady, false},
-		{"sweepable, a boot awaiting the node's grant", "true", awaitingTheNode, false},
-		{"sweepable, a start the runner refused for room", "true", refusedForRoom, false},
-		{"not sweepable, parked on Ready", "", parkedOnReady, true},
-		{"not sweepable, a boot awaiting the node's grant", "", awaitingTheNode, true},
+		{"parked on Ready", parkedOnReady},
+		{"a boot awaiting the node's grant", awaitingTheNode},
+		{"a start the runner refused for room", refusedForRoom},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			agent := idleAgentCR("vm-agent", stale, map[string]string{annSweepable: tt.sweepable})
+			agent := idleAgentCR("vm-agent", stale, nil)
 			agent.Status.Conditions = tt.conds
 			checker, _ := newIdleChecker(t, time.Minute, []*apiv1.Agent{agent}, agentStatefulSet("vm-agent", 0))
 			probed := false
@@ -667,36 +663,7 @@ func TestIdleChecker_HoldsASweepableAgentParkedForRoom(t *testing.T) {
 
 			checker.check(context.Background())
 
-			assert.Equal(t, tt.hibernated, probed)
-		})
-	}
-}
-
-// TEST_SCENARIO: a booted Invocation target whose run has not started answers the busy probe idle, since no turn runs yet; the api-server pins it while its run waits to start, so it is not hibernated however long it waits, and once the pin is released it is hibernated as any idle agent.
-func TestIdleChecker_HoldsAPinnedTargetThatAnswersIdle(t *testing.T) {
-	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
-	booted := []metav1.Condition{
-		{Type: apiv1.ConditionAgentPodReady, Status: metav1.ConditionTrue, Reason: "PodReady", LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour))},
-		{Type: apiv1.ConditionReady, Status: metav1.ConditionTrue, Reason: "AllPodsReady", LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour))},
-	}
-	for _, tt := range []struct {
-		name       string
-		pin        string
-		hibernated bool
-	}{
-		{"its run waits to start", "true", false},
-		{"its pin released", "", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			agent := idleAgentCR("vm-agent", stale, map[string]string{annSweepable: "true", annInvocationsActive: tt.pin})
-			agent.Status.Conditions = booted
-			checker, _ := newIdleChecker(t, time.Minute, []*apiv1.Agent{agent}, agentStatefulSet("vm-agent", 1))
-			probed := false
-			checker.idleProbe = func(context.Context, string) (bool, bool) { probed = true; return true, true }
-
-			checker.check(context.Background())
-
-			assert.Equal(t, tt.hibernated, probed)
+			assert.True(t, probed)
 		})
 	}
 }

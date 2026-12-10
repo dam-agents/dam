@@ -154,3 +154,9 @@ export const environmentExtendInputSchema = z.object({
   // UNIT_BOUNDARY_DESCRIPTION: the new expiry, or "never" to keep the Environment until someone deletes it.
   expiresAt: z.union([z.iso.datetime(), z.literal("never")]),
 });
+
+// UNIT_BOUNDARY_DESCRIPTION: which of its parent's Connections an Environment starts with: `none`, or the ids named, each one its parent holds, granted once at create as the parent holds it.
+export const environmentConnectionsSchema = z.union([
+  z.literal("none"),
+  z.array(z.string().min(1)),
+]);

@@ -3,6 +3,7 @@ import type {
   agentEnvironmentMembersViewSchema,
   agentEnvironmentViewSchema,
   environmentAgentLookupSchema,
+  environmentConnectionsSchema,
   environmentEndpointSchema,
   environmentMemberAgentSchema,
   environmentViewSchema,
@@ -21,6 +22,9 @@ export type AgentEnvironmentMembersView = z.infer<
 >;
 export type EnvironmentAgentLookup = z.infer<
   typeof environmentAgentLookupSchema
+>;
+export type EnvironmentConnections = z.infer<
+  typeof environmentConnectionsSchema
 >;
 
 // UNIT_BOUNDARY_DESCRIPTION: a replacement list: its people, and its Agents when given; an omitted Agent list keeps the Agents it has, for a client that only knows people.

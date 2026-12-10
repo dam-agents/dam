@@ -4,7 +4,6 @@ import { createScriptedMockService } from "./services/control-service.js";
 import { startAcpService } from "./services/acp-service.js";
 import { createTrpcDispatch } from "./services/trpc-dispatch.js";
 import type { AcpChannel, ToolCall } from "./services/ports.js";
-import { createHarnessSpawn } from "./infrastructure/harness-spawn.js";
 import { createProcessRunner } from "./infrastructure/process-runner.js";
 import { createProxyFetch } from "./infrastructure/proxy-fetch.js";
 import { createPlatformToolCaller } from "./infrastructure/platform-tools.js";
@@ -34,7 +33,6 @@ export function composeScriptedMock(): { scriptedMock: ScriptedMockService } {
   const scriptedMock = createScriptedMockService({
     state,
     proxyFetch,
-    harnessSpawn: createHarnessSpawn(),
   });
   const stdio = createStdioChannel();
 

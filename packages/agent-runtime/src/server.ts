@@ -67,15 +67,12 @@ import {
   createArtifactTouchReporter,
   createToolApprovalReporter,
   createEnvPlugin,
-  createInvocationScriptPlugin,
   createEnvStateStore,
   staleEnvReason,
   createModelDiscovery,
   createFilePlugin,
   createHarnessClient,
-  createInvocationWatch,
   createScheduleRunReport,
-  createSubAgentsRunning,
   createMcpEntryPlugin,
   createSkillInstallPlugin,
   loadManifest,
@@ -276,29 +273,6 @@ if (envStore.ready()) void modelCatalog.refresh();
 modelCatalog.start();
 
 const modelRouterLog = (msg: string) => process.stderr.write(`${msg}\n`);
-const subAgentsRunning = createSubAgentsRunning({
-  apiServerUrl: config.API_SERVER_URL,
-  agentId: platformAgentId,
-  log: (msg) => process.stderr.write(`${msg}\n`),
-});
-let sessionState: {
-  turnRunning: (sessionId: string) => boolean;
-  localWork: (sessionId: string) => boolean;
-  spawnedBy: (sessionId: string) => string[];
-} = { turnRunning: () => false, localWork: () => false, spawnedBy: () => [] };
-// UNIT_BOUNDARY_DESCRIPTION: runs the platform ended while their prompt still waited behind another turn of its session; such a turn is cancelled as it starts.
-const cancelledRuns = new Set<string>();
-const invocationWatch = createInvocationWatch({
-  reporter: {
-    report: (input) =>
-      harnessClient.runtime.v1.reportEvent.mutate(input) as Promise<void>,
-  },
-  turnRunning: (sessionId) => sessionState.turnRunning(sessionId),
-  localWork: (sessionId) => sessionState.localWork(sessionId),
-  subAgentsRunning: (sessionId) =>
-    subAgentsRunning(sessionState.spawnedBy(sessionId)),
-  log: (msg) => process.stderr.write(`${msg}\n`),
-});
 const scheduleRunReport = createScheduleRunReport({
   fireEventOf: (sessionId) => sessionMetadata.get(sessionId)?.meta.fireEvent,
   forgetFireEvent: (sessionId) => sessionMetadata.clearFireEvent(sessionId),
@@ -356,11 +330,6 @@ const modelRouter = composeModelRouter({
   defaultHarness,
   port: config.PLATFORM_MODEL_ROUTER_PORT,
   onCall: (record) => modelCallExporter.record(record),
-  onCallStarted: (session) => invocationWatch.modelCallStarted(session),
-  onCallEnded: (session, answered) =>
-    invocationWatch.modelCallEnded(session, answered),
-  onRefused: ({ session, ...error }) =>
-    invocationWatch.modelError(session, error),
   log: modelRouterLog,
 });
 await modelRouter.listen();
@@ -495,7 +464,6 @@ const {
   sessionChanges,
   activeTurns,
   undeliveredPrompts,
-  subAgentSessions,
   platformMcpEntry,
   warmHistory,
   replayLogs,
@@ -574,22 +542,9 @@ const {
   permissionWaitMs: () => permissionWaitMs,
   onToolActivity: ({ sessionId }) =>
     void gitTraces.drain().then(() => changes.onToolCallSettled(sessionId)),
-  onInvocationTurn: (sessionId, run) => {
-    if (cancelledRuns.delete(run)) {
-      void triggerDriver.cancel(sessionId);
-      return;
-    }
-    const entry = sessionMetadata.get(sessionId);
-    if (entry)
-      sessionMetadata.set(sessionId, { ...entry.meta, invocationRun: run });
-    invocationWatch.watch(sessionId, run);
-  },
   gitTraceEnv: gitTraceEnv(gitTraceDir, sessionEnvVars),
-  onTurnOutcome: (sessionId, end) => {
-    invocationWatch.turnOutcome(sessionId, end);
-    scheduleRunReport.turnOutcome(sessionId, end);
-  },
-  onResultAccepted: (sessionId) => invocationWatch.resultAccepted(sessionId),
+  onTurnOutcome: (sessionId, end) =>
+    scheduleRunReport.turnOutcome(sessionId, end),
   sessionRepositories: changes.repositoriesOf,
   onPrompt: browser.start,
   beforeFirstPrompt: async (sessionId) => {
@@ -636,13 +591,6 @@ runningSessionsOf = (harness) =>
         acpRuntime.isSessionRunning(sessionId),
     )
     .map(([sessionId]) => sessionId);
-sessionState = {
-  turnRunning: (sessionId) =>
-    acpRuntime.isSessionRunning(sessionId) || acpRuntime.harnessBusy(sessionId),
-  localWork: (sessionId) =>
-    acpRuntime.toolCallsOpen(sessionId) || backgroundWork.hasWork(sessionId),
-  spawnedBy: (sessionId) => subAgentSessions.spawnedBy(sessionId),
-};
 
 const {
   service: processesService,
@@ -694,15 +642,7 @@ const reconcileOnState = imageSkillReconciler
     }
   : undefined;
 
-const invocationScripts = createInvocationScriptPlugin({
-  workDir,
-  spawnEnv: () => mergedSpawnEnv(envStore),
-  harness: harnessClient.invocations.v1,
-  log: (msg) => process.stderr.write(`${msg}\n`),
-});
-
 const runtimeChannel = await composeRuntimeChannel({
-  subAgentSessions,
   onSessionDefaults: (defaults) => acpRuntime.receiveDefaults(defaults),
   onStartupItems: declareStartupItems,
   onHarnessConfigApplied: (harness) => acpRuntime.recycleHarness(harness),
@@ -713,26 +653,6 @@ const runtimeChannel = await composeRuntimeChannel({
   stateBackend,
   harnessClient,
   triggerDriver,
-  invocationCancel: {
-    cancelRun: async (run) => {
-      if (invocationScripts.stop(run)) return { ended: true };
-      const sessionId = Object.entries(sessionMetadata.all()).find(
-        ([id, entry]) =>
-          entry.meta.invocationRun === run && !sessionMetadata.isTombstoned(id),
-      )?.[0];
-      if (!sessionId) {
-        cancelledRuns.add(run);
-        return { ended: true };
-      }
-      invocationWatch.ended(sessionId);
-      return { ended: await triggerDriver.cancel(sessionId), sessionId };
-    },
-  },
-  invocationSessions: {
-    holds: (sessionId) =>
-      sessionMetadata.get(sessionId) !== undefined &&
-      !sessionMetadata.isTombstoned(sessionId),
-  },
   findSessionByRef: (ref) => sessionMetadata.findByRef(ref),
   recordContinuation: (sessionId, scheduleId) =>
     sessionMetadata.recordContinuation(sessionId, scheduleId),
@@ -760,7 +680,6 @@ const runtimeChannel = await composeRuntimeChannel({
       onPlatformEntry: (entry) => platformMcpEntry.set(entry),
     }),
     createSkillInstallPlugin({ install: skillsService.install }),
-    invocationScripts,
   ],
   onContributionsApplied: setupGitCredentialHelper,
   ...(reconcileOnState && { onSnapshotProcessed: reconcileOnState }),
@@ -876,11 +795,7 @@ const server = http.createServer((req, res) => {
   if (req.url === "/api/status") {
     const acp = acpRuntime.status();
     const status = {
-      idle:
-        acp.idle &&
-        !kbPublish.isBusy() &&
-        !invocationScripts.isBusy() &&
-        !fileUpload.isBusy(),
+      idle: acp.idle && !kbPublish.isBusy() && !fileUpload.isBusy(),
       backgroundWork: acp.backgroundWork,
       keptProcesses: acp.keptProcesses,
       openLinks: acp.openLinks,

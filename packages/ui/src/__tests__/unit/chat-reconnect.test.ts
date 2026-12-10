@@ -108,14 +108,6 @@ for (const [path, names] of [
     ["DockedChangesPanel"],
   ],
   [
-    "../../modules/invocations/components/docked-delegation-panel.js",
-    ["DockedDelegationPanel"],
-  ],
-  [
-    "../../modules/invocations/components/live-delegation-block.js",
-    ["LiveDelegationBlock"],
-  ],
-  [
     "../../modules/processes/components/docked-process-output-panel.js",
     ["DockedProcessOutputPanel"],
   ],
@@ -142,10 +134,6 @@ for (const [path, names] of [
   [
     "../../modules/providers/components/provider-settings-modal.js",
     ["ProviderSettingsModal"],
-  ],
-  [
-    "../../modules/sessions/components/continued-from-prelude.js",
-    ["ContinuedFromPrelude", "ContinuedFromUnavailable"],
   ],
   [
     "../../modules/sessions/components/setup-instructions-card.js",
@@ -396,11 +384,6 @@ mockModule("../../modules/telemetry/api/queries.js", {
 });
 mockModule("../../modules/spend/api/queries.js", {
   useTurnSpend: () => ({ data: undefined }),
-});
-mockModule("../../modules/invocations/api/queries.js", {
-  useContinuedFrom: () => undefined,
-  useDelegationOwners: () => new Map(),
-  useOwnerQuestions: () => ({ data: undefined }),
 });
 mockModule("../../modules/a2ui/api/queries.js", {
   useChatFormPreferences: () => ({ data: undefined }),

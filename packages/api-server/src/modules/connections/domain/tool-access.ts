@@ -13,12 +13,11 @@ export type ToolAccessTemplate = Pick<
   "toolAccess" | "defaultToolMode" | "contributions" | "authKind"
 >;
 
-/* UNIT_BOUNDARY_DESCRIPTION: one Connection granted to an Agent, with the tool access stored on that grant, or null when the grant stores none and follows its Connection's tool mode, and the Slack channel ids the grant is limited to, or null when it has no channel limit. `inherited` marks an ancestor's grant, which limits the Agent on the host it names but is never a grant of the Agent. */
+/* UNIT_BOUNDARY_DESCRIPTION: one Connection granted to an Agent, with the tool access stored on that grant, or null when the grant stores none and follows its Connection's tool mode, and the Slack channel ids the grant is limited to, or null when it has no channel limit. */
 export interface GrantedConnection {
   readonly connection: Connection;
   readonly toolAccess: GrantToolAccess | null;
   readonly channels: readonly string[] | null;
-  readonly inherited?: true;
 }
 
 export interface LimitingConnection {
@@ -245,7 +244,6 @@ function blocksAny(access: GrantToolAccess): boolean {
 
 interface GrantOnHost {
   readonly connection: LimitingConnection;
-  readonly inherited: boolean;
   readonly access: GrantToolAccess;
   readonly readTools: readonly string[];
   readonly channelReads: Readonly<Record<string, string>> | undefined;
@@ -277,27 +275,6 @@ function ruleInChannelLimit(
   if (channel === null || !grant.channels?.includes(channel))
     return { rule: "block", channelLimit: true };
   return { rule: ruleOfTool(grant.access, grant.readTools, tool) };
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: the grants that reach an Agent through the Agents it was launched from, whatever each child took its connections from: each ancestor's grant that carries a channel limit, marked inherited, so a sub-agent given an unlimited Connection on the same host is still held to its parent's channels. The walk follows the launch parent to the root, and stops at an Agent it has already seen, so a cycle ends. */
-export async function ancestorLimitedGrants(
-  agentId: string,
-  grantsOf: (agentId: string) => Promise<readonly GrantedConnection[]>,
-  parentOf: (agentId: string) => Promise<string | null>,
-): Promise<GrantedConnection[]> {
-  const seen = new Set([agentId]);
-  const inherited: GrantedConnection[] = [];
-  let current = agentId;
-  for (;;) {
-    const parent = await parentOf(current);
-    if (parent === null || seen.has(parent)) break;
-    seen.add(parent);
-    current = parent;
-    for (const grant of await grantsOf(parent))
-      if (grant.channels !== null)
-        inherited.push({ ...grant, inherited: true });
-  }
-  return inherited;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: whether a Connection injects a credential on a host, so a request the gateway sends there carries that Connection's credential even when it reads no MCP server, as a header-only Connection on the Slack host does. */
@@ -359,7 +336,6 @@ function grantsOnHost(
     return [
       {
         id: grant.connection.id,
-        inherited: grant.inherited === true,
         connection: limitingConnectionOf(grant.connection),
         access: grantAccessOf(grant, template),
         readTools: readToolsOf(grant.connection, template),
@@ -382,44 +358,34 @@ function shownGrant(grants: readonly GrantOnHost[]): GrantOnHost | undefined {
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the tool-access limit that applies to one request an Agent sends to a host, or null when nothing limits it. A granted Connection whose MCP server is on that host limits a request when its grant has a rule other than allow or a channel limit, and every channel-limited grant on the host limits it too, its ancestors' included, so a second Connection there cannot lift a limit. An ancestor's grant limits the Agent on that host even when the Agent holds no MCP grant of its own there, such as a header-only credential injected on the same host, and is never the grant a request names. A channel-limited grant whose stored Connection and Template name no server limits every request, since nothing places it elsewhere. A request that names a limiting Connection gets that grant's rules. Any other request can still leave with a granted credential, because the gateway adds one where nothing contests the host, so each of its tools gets the strictest rule among those grants: block, then ask, then allow. Block comes first because it refuses at once and never asks a person for an approval they did not expect. */
+/* UNIT_BOUNDARY_DESCRIPTION: the tool-access limit that applies to one request an Agent sends to a host, or null when nothing limits it. A granted Connection whose MCP server is on that host limits a request when its grant has a rule other than allow or a channel limit, and every channel-limited grant on the host limits it too, so a second Connection there cannot lift a limit. A channel-limited grant whose stored Connection and Template name no server limits every request, since nothing places it elsewhere. A request that names a limiting Connection gets that grant's rules. Any other request can still leave with a granted credential, because the gateway adds one where nothing contests the host, so each of its tools gets the strictest rule among those grants: block, then ask, then allow. Block comes first because it refuses at once and never asks a person for an approval they did not expect. */
 export function toolAccessFor(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
   request: { host: string; connectionId: string | null },
 ): ToolAccessLimit | null {
   const onHost = grantsOnHost(granted, templateOf, request.host);
-  const ownOnHost = onHost.filter((grant) => !grant.inherited);
-  const inheritedOnHost = onHost.filter(
-    (grant) => grant.inherited && grant.channels !== null,
-  );
-  const named = ownOnHost.find((grant) => grant.id === request.connectionId);
+  const named = onHost.find((grant) => grant.id === request.connectionId);
   const subjects = [
     ...new Set([
-      ...(named ? [named] : ownOnHost),
-      ...ownOnHost.filter((grant) => grant.channels !== null),
-      ...inheritedOnHost,
+      ...(named ? [named] : onHost),
+      ...onHost.filter((grant) => grant.channels !== null),
     ]),
   ];
   const namedAny = granted.find(
     (grant) =>
-      !grant.inherited &&
       grant.connection.id === request.connectionId &&
       addressesHost(grant.connection, request.host),
   );
   const namedConnection =
     named?.connection ??
     (namedAny ? limitingConnectionOf(namedAny.connection) : undefined);
-  const ownConnection = namedConnection ?? ownOnHost[0]?.connection;
-  /* UNIT_BOUNDARY_DESCRIPTION: which Connection an allowed or asked call is attributed to: the one the request addressed when the Agent holds it, since its gateway adds that Connection's credential and a hold must be filed and keyed for it; else an ancestor's rule goes to the Agent's own grant on the host, and any other rule to the grant that gave it. A block always names the grant that blocked. */
+  /* UNIT_BOUNDARY_DESCRIPTION: which Connection an allowed or asked call is attributed to: the one the request addressed when the Agent holds it, since its gateway adds that Connection's credential and a hold must be filed and keyed for it; else the grant that gave the rule. A block always names the grant that blocked. */
   const attributed = (
     rule: ToolRule,
     grant: GrantOnHost,
   ): LimitingConnection =>
-    rule === "block"
-      ? grant.connection
-      : (namedConnection ??
-        (grant.inherited && ownConnection ? ownConnection : grant.connection));
+    rule === "block" ? grant.connection : (namedConnection ?? grant.connection);
   const limiting = subjects.filter(limitsCalls);
   const shown = shownGrant(limiting);
   if (!shown) return null;
@@ -449,31 +415,16 @@ export function toolAccessFor(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a granted Connection that limits the tool calls of its Agent, on any host, or null when every grant the gateway reads allows every tool and holds no channel limit. A channel-limited grant counts as limiting, and comes first like one that blocks, and a limited grant nothing can place limits every host. An ancestor's grant counts only on a host where the Agent holds an MCP grant of its own, or on every host when it names none, since its gateway mounts only the Agent's own. It is for a request whose real host the gateway did not say. */
+/* UNIT_BOUNDARY_DESCRIPTION: a granted Connection that limits the tool calls of its Agent, on any host, or null when every grant the gateway reads allows every tool and holds no channel limit. A channel-limited grant counts as limiting, and comes first like one that blocks, and a limited grant nothing can place limits every host. It is for a request whose real host the gateway did not say. */
 export function heldToolAccess(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
 ): LimitingConnection | null {
-  const ownHosts = new Set(
-    granted.flatMap((grant) => {
-      if (grant.inherited) return [];
-      const host = mcpServerOf(grant.connection)?.host;
-      return host === undefined ? [] : [host];
-    }),
-  );
   const limiting = granted.flatMap((grant) => {
     const template = templateOf(grant.connection.templateId);
     const placed = placedHosts(grant, template);
     if (placed !== null && placed.length === 0) return [];
-    if (
-      grant.inherited &&
-      (placed === null
-        ? ownHosts.size === 0
-        : !placed.some((host) => ownHosts.has(host)))
-    )
-      return [];
     const onHost: GrantOnHost = {
-      inherited: grant.inherited === true,
       connection: limitingConnectionOf(grant.connection),
       access: grantAccessOf(grant, template),
       readTools: readToolsOf(grant.connection, template),

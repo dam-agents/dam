@@ -73,8 +73,6 @@ export interface ConnectionsRepository {
   updateName(id: string, name: string): Promise<void>;
 
   delete(id: string, ownerId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: deletes a Connection in one statement unless any grant of it carries a Slack channel limit, and answers whether it deleted the row. A caller that may not take a limit away asks this instead of reading the grants first, so no grant can gain a limit between the check and the delete. */
-  deleteUnlessChannelLimited(id: string, ownerId: string): Promise<boolean>;
 
   /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access and scope. */
   grant(
@@ -132,10 +130,6 @@ export interface ConnectionsRepository {
   ): Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. It leaves each grant's channel limit as it is. */
   clearGrantToolAccess(connectionId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: which Agents hold a channel-limited grant of each of these Connections, by Connection, in one read. A caller asks it only for the Connections it is about to grant, so a Connection nobody limits costs no walk. */
-  limitedGrantHolders(
-    connectionIds: readonly string[],
-  ): Promise<Map<string, Set<string>>>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores and the Slack channels it is limited to, in one read. */
   listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
   setPreferred(
@@ -410,41 +404,6 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
-    async deleteUnlessChannelLimited(id, ownerId): Promise<boolean> {
-      return db.transaction(async (tx) => {
-        /*
-         * UNIT_BOUNDARY_DESCRIPTION: the row is taken FOR UPDATE first, so a write of a channel limit waits for this transaction and reads what it settled. The grants are then read in a statement of their own: a statement-level NOT EXISTS in the DELETE reads its snapshot from before the row lock, so it could miss a limit that a transaction holding the grant wrote in between.
-         */
-        const [connection] = await tx
-          .select({ id: connectionsTable.id })
-          .from(connectionsTable)
-          .where(
-            and(
-              eq(connectionsTable.id, id),
-              eq(connectionsTable.owner, ownerId),
-            ),
-          )
-          .for("update");
-        if (connection === undefined) return false;
-        const limited = await tx
-          .select({ connectionId: connectionGrantsTable.connectionId })
-          .from(connectionGrantsTable)
-          .where(
-            and(
-              eq(connectionGrantsTable.connectionId, id),
-              isNotNull(connectionGrantsTable.channelLimit),
-            ),
-          )
-          .limit(1);
-        if (limited.length > 0) return false;
-        const deleted = await tx
-          .delete(connectionsTable)
-          .where(eq(connectionsTable.id, id))
-          .returning({ id: connectionsTable.id });
-        return deleted.length > 0;
-      });
-    },
-
     async grant(connectionId, agentId, toolAccess, own): Promise<void> {
       await db
         .insert(connectionGrantsTable)
@@ -561,7 +520,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
     async setGrantChannels(connectionId, agentId, channels): Promise<boolean> {
       return db.transaction(async (tx) => {
         /*
-         * UNIT_BOUNDARY_DESCRIPTION: the Connection row is shared FOR SHARE first, which conflicts with the FOR UPDATE a delete takes on it. So a delete either waits for this write and then reads the limit, or wins and leaves no row for this write, which answers false instead of writing a limit onto a Connection that is gone.
+         * UNIT_BOUNDARY_DESCRIPTION: the Connection row is shared FOR SHARE first, which conflicts with the lock a delete takes on it. So a delete either waits for this write, or wins and leaves no row for this write, which answers false instead of writing a limit onto a Connection that is gone.
          */
         const [connection] = await tx
           .select({ id: connectionsTable.id })
@@ -588,33 +547,6 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .update(connectionGrantsTable)
         .set({ toolAccess: null })
         .where(eq(connectionGrantsTable.connectionId, connectionId));
-    },
-
-    async limitedGrantHolders(
-      connectionIds,
-    ): Promise<Map<string, Set<string>>> {
-      const holders = new Map<string, Set<string>>();
-      if (connectionIds.length === 0) return holders;
-      const rows = await db
-        .select({
-          connectionId: connectionGrantsTable.connectionId,
-          agentId: connectionGrantsTable.agentId,
-        })
-        .from(connectionGrantsTable)
-        .where(
-          and(
-            inArray(connectionGrantsTable.connectionId, [...connectionIds]),
-            isNotNull(connectionGrantsTable.channelLimit),
-            /* UNIT_BOUNDARY_DESCRIPTION: a JSON null reads as no limit at the gate, so it names no holder here either. */
-            sql`${connectionGrantsTable.channelLimit} <> 'null'::jsonb`,
-          ),
-        );
-      for (const row of rows) {
-        const set = holders.get(row.connectionId) ?? new Set<string>();
-        set.add(row.agentId);
-        holders.set(row.connectionId, set);
-      }
-      return holders;
     },
 
     async listGrantedConnections(agentId): Promise<GrantedConnection[]> {

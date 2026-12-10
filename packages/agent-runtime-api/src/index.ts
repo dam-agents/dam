@@ -19,9 +19,6 @@ export type {
   SessionListQuery,
   SessionPage,
   SessionsService,
-  SessionSubAgentContext,
-  StoreDelegationFramesInput,
-  DelegationFrames,
 } from "./modules/sessions/types.js";
 export {
   PIN_MODEL_METHOD,
@@ -52,7 +49,6 @@ export {
   platformSubagentChoice,
   platformSubagentSettingsError,
   type SessionSettings,
-  type SubAgentHarnessConfig,
   type ToolApproval,
 } from "./modules/harness-config/session-settings.js";
 export {
@@ -67,7 +63,6 @@ export {
   sessionTitleSchema,
   sessionDirectoryReportSchema,
   sessionHistorySchema,
-  delegationFramesSchema,
 } from "./modules/sessions/schemas.js";
 export {
   sessionCategoryOf,
@@ -242,15 +237,11 @@ export {
   mergeMode,
   eventReportInput,
   SESSION_REF_HEADER,
-  RESULT_ACCEPTED_FIELD,
   PLATFORM_MCP_ENTRY_NAME,
   initializationEventPayload,
   sessionDefaultKind,
   sessionDefaultsEventPayload,
   satelliteOutcomeEventPayload,
-  subAgentOutcomeEventPayload,
-  invocationScriptEventPayload,
-  invocationCancelEventPayload,
   sessionMessageEventPayload,
   startupItemsEventPayload,
   connectionCredentialChangedEventPayload,
@@ -261,8 +252,6 @@ export {
   helloInput,
 } from "./modules/runtime/types.js";
 export type {
-  InvocationScriptEventPayload,
-  InvocationCancelEventPayload,
   HarnessConfigCurrent,
   HarnessCapability,
   Contribution,

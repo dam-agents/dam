@@ -253,14 +253,12 @@ export type AgentCreateInput = z.infer<typeof agentCreateInputSchema> & {
   starterKitDefaultModel?: string;
   starterKitProviders?: readonly string[];
   id?: string;
-  telemetryAttributionId?: string;
   noDefaultProvider?: boolean;
   environmentOf?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: an idle window of the Agent's own, in minutes, 0 never sleeping. Only an Environment and a sub-agent carry one; a regular Agent sleeps on the install's idle timeout, so the create's schema does not carry it. */
   hibernationTimeoutMin?: number;
   linkFrom?: string;
-  inheritance?: ChildInheritance;
-  /* UNIT_BOUNDARY_DESCRIPTION: the parent of a sub-agent being made. The create copies from it what the owner restricted on it, such as web search control, and the scope it holds its provider with. It writes no launch link and no inheritance record. Only the service that makes sub-agents sets it; no schema carries it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent of a sub-agent being made, an Environment included. The create copies from it what the owner restricted on it, such as web search control, and the scope it holds each Connection with. Only the service that makes sub-agents sets it; no schema carries it. */
   parentAgentId?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: the home instructions this Agent starts with, in place of the template every other Agent gets — the assistant's standing behaviour, which tells it what the platform greeted its owner with. Only the provisioning that names it writes it, and only once. */
   instructions?: string;
@@ -268,22 +266,6 @@ export type AgentCreateInput = z.infer<typeof agentCreateInputSchema> & {
   platformAsOwner?: boolean;
 };
 
-/** UNIT_BOUNDARY_DESCRIPTION: what a child Agent takes from the Agent that launched it, recorded once at create: its connections mirrored from the parent, copied as a subset, or none, and its egress decided by the parent's root, live. */
-export interface ChildInheritance {
-  parentAgentId: string;
-  connectionsFrom: "parent" | "subset" | "none";
-  egressFrom: "parent" | "open" | "scoped";
-  // UNIT_BOUNDARY_DESCRIPTION: what a child with egress of its own starts with: for `open`, the rules its launching agent set; for `scoped`, the hosts whose rules it copies from its parent, or all of them.
-  egressSeed?: { rules: ChildEgressRuleSeed[] } | { hosts: string[] | "all" };
-}
-
-export interface ChildEgressRuleSeed {
-  host: string;
-  port?: number;
-  method?: string;
-  pathPattern?: string;
-  verdict: "allow" | "deny";
-}
 export type AgentUpdateInput = z.infer<typeof agentPatchSchema>;
 
 export interface BackgroundWorkItemView {
@@ -440,6 +422,25 @@ export type SubAgentCreateError =
 export type SubAgentCreateResult =
   { ok: true; value: Agent } | { ok: false; error: SubAgentCreateError };
 
+/* UNIT_BOUNDARY_DESCRIPTION: an Environment a parent makes, as the service that makes sub-agents takes it: an Environment is a sub-agent with a machine and no harness. `connectionIds` are Connections its parent holds, each granted once, as the parent holds it, through the same check as every grant. */
+export interface EnvironmentAgentCreateInput {
+  parentId: string;
+  name: string;
+  description: string;
+  hibernationTimeoutMin: number;
+  storage?: AgentCreateInput["storage"];
+  connectionIds: readonly string[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: why an Environment was not made: every reason a sub-agent is not made, and a Connection its parent does not hold. Nothing was made in any of these cases. */
+export type EnvironmentAgentCreateError =
+  | Exclude<SubAgentCreateError, { type: "NoProvider" }>
+  | { type: "NotHeld"; connectionId: string };
+
+export type EnvironmentAgentCreateResult =
+  | { ok: true; value: Agent }
+  | { ok: false; error: EnvironmentAgentCreateError };
+
 export type AgentListScope = "mine" | "all";
 
 export type SetAgentEditorsError =
@@ -470,6 +471,10 @@ export interface AgentsService {
   create: (input: AgentCreateInput) => Promise<Agent>;
   /* UNIT_BOUNDARY_DESCRIPTION: makes a sub-agent of an Agent of this account. The parent is recorded before the sub-agent exists and never changes; the new Agent runs on its parent's template, holds one model provider and the platform's Connection as itself when its parent holds them, carries its parent's restrictions, and nothing else. */
   createSubAgent: (input: SubAgentCreateInput) => Promise<SubAgentCreateResult>;
+  /* UNIT_BOUNDARY_DESCRIPTION: makes an Environment of an Agent of this account, as a sub-agent of it: recorded under its parent before it exists, counted in the same limit, one level deep, and holding only the Connections named that its parent holds, granted through the grant check. */
+  createEnvironment: (
+    input: EnvironmentAgentCreateInput,
+  ) => Promise<EnvironmentAgentCreateResult>;
   update: (input: AgentUpdateInput) => Promise<Agent | null>;
   delete: (id: string) => Promise<void>;
   restart: (id: string) => Promise<boolean>;

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: making a sub-agent, through the Agents service: the create takes a closed list of fields; the parent is recorded before the sub-agent exists and the limit is counted with it; a new sub-agent starts with one provider and the platform's Connection only because its parent holds them, with its parent's scopes and restrictions, and with nothing of the owner's create input; every refusal leaves nothing behind; a sub-agent never stays without its parent record or its parent; it starts on its parent's tool approval, or is not made; deleting a parent deletes its sub-agents in its own account and nothing else; and nothing a sub-agent launches through the older tools gets a machine.
+// TEST_OVERVIEW: making a sub-agent, through the Agents service: the create takes a closed list of fields; the parent is recorded before the sub-agent exists and the limit is counted with it; a new sub-agent starts with one provider and the platform's Connection only because its parent holds them, with its parent's scopes and restrictions, and with nothing of the owner's create input; every refusal leaves nothing behind; a sub-agent never stays without its parent record or its parent; it starts on its parent's tool approval, or is not made; deleting a parent deletes its sub-agents in its own account and nothing else; and nothing a sub-agent launches, such as an Environment, gets a machine. An Environment is made the same way: recorded under its parent before it exists, counted in the same limit, refused for a parent that holds none, and holding only the connections named that its parent holds, each as its parent holds it.
 import { TRPCError } from "@trpc/server";
 import {
   agentCreateInputSchema,
@@ -93,7 +93,6 @@ function world(
     },
   );
   const seededPreset = vi.fn(async () => {});
-  const recordedInheritance = vi.fn(async () => {});
   const copiedToolApproval = vi.fn(async (_from: string, _to: string) => {
     if (opts.toolApprovalFails) throw new Error("the row was not written");
   });
@@ -122,7 +121,6 @@ function world(
       delete: async (id) => agents.delete(id),
     }),
     presetSeeder: { seed: seededPreset },
-    inheritance: { record: recordedInheritance },
     copyToolApproval: copiedToolApproval,
     grantProvisioner: {
       resolveSpecGrants: async (sel) => ({
@@ -153,7 +151,6 @@ function world(
     parents,
     applied,
     seededPreset,
-    recordedInheritance,
     copiedToolApproval,
   };
 }
@@ -299,7 +296,7 @@ describe("what a new sub-agent starts with", () => {
     });
   });
 
-  // TEST_SCENARIO: the whole create runs. The Agent written has no launch link and is no Environment, names a Connection only by address, and carries web search control because its parent does. Its grants are written after it exists with the scopes its parent holds them with, its network starts with no rule, and no inheritance record is written.
+  // TEST_SCENARIO: the whole create runs. The Agent written has no launch link and is no Environment, names a Connection only by address, and carries web search control because its parent does. Its grants are written after it exists with the scopes its parent holds them with, and its network starts with no rule.
   it("carries its parent's restrictions and scopes, and no launch link", async () => {
     const w = world({
       agents: {
@@ -337,7 +334,6 @@ describe("what a new sub-agent starts with", () => {
       "none",
       ADA,
     );
-    expect(w.recordedInheritance).not.toHaveBeenCalled();
     expect(w.parents.rows.get(made.value.id)).toBe("builder");
   });
 });
@@ -359,7 +355,7 @@ describe("a sub-agent that is not made", () => {
       { type: "ParentHoldsNone", why: "environment" },
     ],
     [
-      "the parent is a child the older tools launched",
+      "the parent's machine link comes from another Agent",
       { agents: { builder: { owner: ADA, spec: { linkFrom: "scratch" } } } },
       { type: "ParentHoldsNone", why: "subAgent" },
     ],
@@ -551,9 +547,9 @@ describe("deleting a parent", () => {
   });
 });
 
-describe("the older sub-agent and Environment tools, called by a sub-agent", () => {
-  // TEST_SCENARIO: tester is a sub-agent of builder. It launches a child through the older tools, which name it as the launcher. The launch is refused before any Agent is written, and the same launch by builder, which has no parent, goes through.
-  it("are refused, since sub-agents are one level deep", async () => {
+describe("a launch by a sub-agent", () => {
+  // TEST_SCENARIO: tester is a sub-agent of builder. It launches a child that records tester as the Agent that launched it and takes its machine link from it, as an Environment's create does. The launch is refused before any Agent is written, and the same launch by builder, which has no parent, goes through.
+  it("is refused, since sub-agents are one level deep", async () => {
     const w = world({
       agents: {
         builder: { owner: ADA, spec: { harness: "claude-code" } },
@@ -564,11 +560,6 @@ describe("the older sub-agent and Environment tools, called by a sub-agent", () 
     const launchBy = (launcher: string): AgentCreateInput => ({
       name: `child-of-${launcher}`,
       linkFrom: launcher,
-      inheritance: {
-        parentAgentId: launcher,
-        connectionsFrom: "none",
-        egressFrom: "parent",
-      },
     });
 
     await expect(w.agents.create(launchBy("tester"))).rejects.toMatchObject({
@@ -578,5 +569,169 @@ describe("the older sub-agent and Environment tools, called by a sub-agent", () 
 
     await w.agents.create(launchBy("builder"));
     expect(w.stored.size).toBe(3);
+  });
+});
+
+const pr42 = {
+  parentId: "builder",
+  name: "builder · pr-42",
+  description: "Environment pr-42 of builder",
+  hibernationTimeoutMin: 60,
+  connectionIds: [] as string[],
+};
+
+describe("what a new Environment starts with", () => {
+  // TEST_SCENARIO: builder makes an Environment with one of its connections and a disk size. Its parent is on record, under the one limit of sub-agents, before the Agent is written, and the create is a machine only builder links into, with that connection alone, no default provider and no network rule.
+  it("is recorded under its parent first, with the connections named and nothing else", async () => {
+    const w = world({ max: 7 });
+    const record = vi.spyOn(w.parents, "record");
+    const { create, rowAtCreate } = watchingCreate(w);
+
+    const made = await w.agents.createEnvironment({
+      ...pr42,
+      storage: "40Gi" as never,
+      connectionIds: [ANTHROPIC.connectionId],
+    });
+
+    expect(made.ok).toBe(true);
+    const input = create.mock.calls[0]![0];
+    expect(input).toStrictEqual({
+      id: input.id,
+      name: "builder · pr-42",
+      description: "Environment pr-42 of builder",
+      environmentOf: "builder",
+      linkFrom: "builder",
+      requireConnectionAddress: true,
+      hibernationTimeoutMin: 60,
+      storage: "40Gi",
+      connectionIds: [ANTHROPIC.connectionId],
+      noDefaultProvider: true,
+      egressPreset: "none",
+      parentAgentId: "builder",
+    });
+    expect(record).toHaveBeenCalledExactlyOnceWith(input.id, "builder", 7);
+    expect(rowAtCreate).toEqual(["builder"]);
+  });
+
+  // TEST_SCENARIO: an Environment made with no connection names none in its create, so it is given none of its parent's, not even the platform's Connection its parent holds.
+  it("names no connection when it is given none", async () => {
+    const w = world();
+    const { create } = watchingCreate(w);
+
+    await w.agents.createEnvironment(pr42);
+
+    expect(create.mock.calls[0]![0]).not.toHaveProperty("connectionIds");
+  });
+
+  // TEST_SCENARIO: the whole create runs. The Agent written is an Environment that only builder links into, and its one connection is granted after it exists with the scope its parent holds it with, as for any sub-agent; its network starts with no rule.
+  it("holds each connection as its parent holds it", async () => {
+    const w = world({ held: { connectionIds: ["conn-notes"], providers: [] } });
+
+    const made = await w.agents.createEnvironment({
+      ...pr42,
+      connectionIds: ["conn-notes"],
+    });
+
+    if (!made.ok) throw new Error("expected an Environment");
+    expect(w.stored.get(made.value.id)!.spec).toMatchObject({
+      environmentOf: "builder",
+      linkFrom: "builder",
+    });
+    expect(w.applied).toHaveBeenCalledExactlyOnceWith(
+      made.value.id,
+      expect.objectContaining({
+        connectionIds: ["conn-notes"],
+        scopes: new Map([["conn-notes", OWN]]),
+      }),
+    );
+    expect(w.seededPreset).toHaveBeenCalledExactlyOnceWith(
+      made.value.id,
+      "none",
+      ADA,
+    );
+    expect(w.parents.rows.get(made.value.id)).toBe("builder");
+  });
+});
+
+describe("an Environment that is not made", () => {
+  // TEST_SCENARIO: each refusal, as one row: the world, the connections asked for, the answer, and that neither a parent record nor an Agent was written. A sub-agent, an Agent another Agent links into and an Environment hold no Environment, a connection the parent does not hold is refused before anything is recorded, and the limit counts sub-agents and Environments together.
+  it.each([
+    [
+      "the parent is in another account",
+      { agents: { builder: { owner: "kim" } } },
+      [],
+      { type: "ParentNotFound" },
+    ],
+    ["the parent is not there", { agents: {} }, [], { type: "ParentNotFound" }],
+    [
+      "the parent is an Environment",
+      {
+        agents: { builder: { owner: ADA, spec: { environmentOf: "scratch" } } },
+      },
+      [],
+      { type: "ParentHoldsNone", why: "environment" },
+    ],
+    [
+      "the parent's machine link comes from another Agent",
+      { agents: { builder: { owner: ADA, spec: { linkFrom: "scratch" } } } },
+      [],
+      { type: "ParentHoldsNone", why: "subAgent" },
+    ],
+    [
+      "the parent is itself a sub-agent",
+      {
+        agents: { builder: { owner: ADA }, root: { owner: ADA } },
+        parents: { builder: "root" },
+      },
+      [],
+      { type: "ParentHoldsNone", why: "subAgent" },
+    ],
+    [
+      "a connection named is not one the parent holds",
+      {},
+      [ANTHROPIC.connectionId, "conn-kims"],
+      { type: "NotHeld", connectionId: "conn-kims" },
+    ],
+    [
+      "the parent holds as many sub-agents and Environments as the install allows",
+      {
+        agents: {
+          builder: { owner: ADA, spec: { harness: "claude-code" } },
+          tester: { owner: ADA },
+          "pr-1": { owner: ADA, spec: { environmentOf: "builder" } },
+        },
+        parents: { tester: "builder", "pr-1": "builder" },
+        max: 2,
+      },
+      [],
+      { type: "TooMany", limit: 2 },
+    ],
+  ] as const)(
+    "is refused when %s",
+    async (_what, setup, connectionIds, error) => {
+      const w = world(setup as Parameters<typeof world>[0]);
+      const { create } = watchingCreate(w);
+      const before = new Map(w.parents.rows);
+
+      expect(
+        await w.agents.createEnvironment({
+          ...pr42,
+          connectionIds: [...connectionIds],
+        }),
+      ).toEqual({ ok: false, error });
+
+      expect(create).not.toHaveBeenCalled();
+      expect(w.parents.rows).toEqual(before);
+    },
+  );
+
+  // TEST_SCENARIO: the create fails before the Agent is written. The parent record goes with it, so the failed try does not count against the limit.
+  it("leaves no record when the create left no Agent", async () => {
+    const w = world({ createFails: true });
+
+    await expect(w.agents.createEnvironment(pr42)).rejects.toThrow(
+      "the cluster refused the Agent",
+    );
+    expect(w.parents.rows.size).toBe(0);
   });
 });

@@ -26,10 +26,9 @@ const (
 )
 
 type ownerGatewayAgent struct {
-	Name          string
-	AttributionID string
-	ProxyPort     int
-	Chains        []envoyHostChain
+	Name      string
+	ProxyPort int
+	Chains    []envoyHostChain
 }
 
 type ownerGatewayConfig struct {
@@ -63,7 +62,7 @@ func renderOwnerGateway(agents []ownerGatewayAgent, cfg *config.Config, repair *
 		clusters = append(clusters, agentClusters...)
 	}
 	if len(agents) == 0 {
-		shared = newBootstrapParams("", "", cfg, nil, true)
+		shared = newBootstrapParams("", cfg, nil, true)
 	}
 	bootstrap := ev{
 		"node": ev{"id": "platform-owner-gateway", "cluster": "platform-owner-gateway"},
@@ -121,7 +120,7 @@ func ownerAgentParams(a ownerGatewayAgent, cfg *config.Config, generation, epoch
 		}
 		chains[i] = c
 	}
-	p := newBootstrapParams(a.Name, a.AttributionID, cfg, chains, true)
+	p := newBootstrapParams(a.Name, cfg, chains, true)
 	p.Port = a.ProxyPort
 	p.Suffix = suffix
 	p.HarnessGuardAgent = a.Name

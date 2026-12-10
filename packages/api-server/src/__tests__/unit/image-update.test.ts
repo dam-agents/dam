@@ -39,13 +39,10 @@ function agent(overrides?: Partial<InfraAgent>): InfraAgent {
     resourceVersion: "7",
     templateId: "default",
     spec: { name: "my-agent", image: OLD_DEFAULT_IMAGE },
-    sweepable: false,
     restricted: false,
-    lifetimeMs: 0,
     ready: false,
     hibernated: true,
     stopRequested: false,
-    pinned: false,
     disabled: false,
     overBudget: false,
     podRestarts: 0,
@@ -171,10 +168,10 @@ describe("imageMove", () => {
     ).toBe("if-service-idle");
   });
 
-  // TEST_SCENARIO: an open connection or an Invocation pin clears quietSince,
+  // TEST_SCENARIO: an open connection clears quietSince,
   // TEST_SCENARIO: and recent activity means the user may be back any moment.
   it.each([
-    ["an open connection or pin", undefined],
+    ["an open connection", undefined],
     ["recent activity", new Date("2026-10-12T11:30:00Z")],
   ])("leaves an always-on agent with %s alone", (_, quietSince) => {
     expect(
@@ -638,11 +635,10 @@ describe("parseInfraAgent", () => {
     expect(parse(last).quietSince).toEqual(TWO_HOURS_AGO);
   });
 
-  it.each([
-    ["an open connection", "agent-platform.ai/active-session"],
-    ["an Invocation pin", "agent-platform.ai/invocations-active"],
-  ])("is not quiet under %s", (_, key) => {
-    expect(parse({ ...last, [key]: "true" }).quietSince).toBeUndefined();
+  it("is not quiet under an open connection", () => {
+    expect(
+      parse({ ...last, "agent-platform.ai/active-session": "true" }).quietSince,
+    ).toBeUndefined();
   });
 
   it("is not quiet without a readable activity stamp", () => {

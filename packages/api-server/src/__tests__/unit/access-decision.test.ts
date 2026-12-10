@@ -259,7 +259,6 @@ describe("the roles", () => {
       "editorship:manage",
       "environments:manage",
       "files:manage",
-      "invocations:manage",
       "lifecycle:manage",
       "schedules:manage",
       "sessions:manage",

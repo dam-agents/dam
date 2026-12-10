@@ -18,7 +18,6 @@ import { egressRulesRouter } from "./modules/egress-rules/router.js";
 import { webSearchRouter } from "./modules/web-search/router.js";
 import { environmentsRouter } from "./modules/environments/router.js";
 import { eventsRouter } from "./modules/events/router.js";
-import { invocationsRouter } from "./modules/invocations/router.js";
 import { kbSharesRouter } from "./modules/kb-shares/router.js";
 import { operatorRouter } from "./modules/operator/router.js";
 import { profilesRouter } from "./modules/profiles/router.js";
@@ -56,7 +55,6 @@ export const appRouter = t.router({
   securityChecks: securityChecksRouter,
   egressRules: egressRulesRouter,
   webSearch: webSearchRouter,
-  invocations: invocationsRouter,
   environments: environmentsRouter,
   starterKits: starterKitsRouter,
   kbShares: kbSharesRouter,

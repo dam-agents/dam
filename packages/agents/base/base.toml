@@ -56,7 +56,6 @@ HOME = "/home/agent"
 # platform CAs. The distribution's bundle path links to it too.
 SSL_CERT_FILE = "/run/platform/ca-certificates.crt"
 REQUESTS_CA_BUNDLE = "/run/platform/ca-certificates.crt"
-PYTHONPATH = "/usr/local/lib/platform-python"
 PORT = "8080"
 # apt-get on a machine never waits on a prompt nobody can answer.
 DEBIAN_FRONTEND = "noninteractive"

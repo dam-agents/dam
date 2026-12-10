@@ -26,7 +26,7 @@ You recommend, and offer to make the changes you can make yourself; you change n
 On the `platform-outbound` MCP server; fetch a missing schema with ToolSearch, e.g. `select:mcp__platform-outbound__get_metrics`.
 
 - `get_metrics`: measured spend for you only.
-  `days` (≤30) or `hours`; `granularity` = `summary` (totals, per model), `session` (a row per session), `call` (a row per model call with its cost and `contextTokens`), `subagent` (a row per platform sub-agent you spawned).
+  `days` (≤30) or `hours`; `granularity` = `summary` (totals, per model), `session` (a row per session), `call` (a row per model call with its cost and `contextTokens`), `subagent` (a row per sub-agent of yours).
 - `get_logs`, `get_spans`: your telemetry records and trace spans, filtered by `sessionId`; errors and tool decisions show here.
 - `list_schedules`: your schedules with their model, cadence, precheck, last result and decline count.
 - `list_sessions`, `describe_spend_limits`.
@@ -36,7 +36,7 @@ On disk: the session index `~/.platform/session-metadata.json` and each harness'
 ## Procedure
 
 1. **Where the money went.** `get_metrics` with `days: 7`, first `summary`, then `granularity: "session"` with `limit: 200`.
-   Join the session rows with the session index to group spend by kind (scheduled, channel, chat, sub-agent run) and by schedule (`references/transcripts.md` has the join).
+   Join the session rows with the session index to group spend by kind (scheduled, channel, chat) and by schedule (`references/transcripts.md` has the join).
    Rank the groups by their share of spend.
 2. **Look inside the biggest groups.** For the top two or three, read a few runs each: the cheapest, a typical one and the most expensive.
    For each run note what it was asked, what it did, whether it found any work, which tool calls failed or were retried, and how long the context grew.

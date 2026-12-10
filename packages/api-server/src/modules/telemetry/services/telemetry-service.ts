@@ -1,11 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import {
-  TELEMETRY_MAX_SINCE_HOURS,
   type CallContext,
   type MetricsQuery,
   type MetricsService,
-  type TelemetryInvocationTurnsQuery,
-  type TelemetryInvocationTurnsResult,
   type TelemetryService,
   type TelemetrySpan,
   type TelemetryTurnQuery,
@@ -19,11 +16,7 @@ import {
   attachLogsToSpans,
   type UnattachedLog,
 } from "../domain/attach-logs.js";
-import {
-  BOUNDARY_DEBOUNCE_MS,
-  groupIntoTurns,
-  summariseRun,
-} from "../domain/group-turns.js";
+import { BOUNDARY_DEBOUNCE_MS, groupIntoTurns } from "../domain/group-turns.js";
 
 export const TELEMETRY_DISABLED_REASON =
   "The telemetry backend is not enabled on this deployment, so agent traces and logs are not recorded here.";
@@ -33,7 +26,6 @@ export interface TelemetryWindow {
   fromIso?: string;
   toIso?: string;
   sessionId?: string;
-  invocationIds?: readonly string[];
 }
 
 export interface TelemetryLogFilter extends TelemetryWindow {
@@ -47,7 +39,6 @@ const shiftIso = (iso: string, deltaMs: number): string => {
 };
 
 const END_TRUNCATION_MS = 1;
-export const TELEMETRY_INVOCATION_ROWS = 20_000;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the window one turn is read through. The listing
@@ -65,10 +56,7 @@ export function turnWindow(query: TelemetryTurnQuery): TelemetryWindow {
   return {
     fromIso: shiftIso(query.from, -markerPadMs),
     toIso: shiftIso(query.to, markerPadMs + END_TRUNCATION_MS),
-    ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId }),
-    ...(query.invocationId === undefined
-      ? {}
-      : { invocationIds: [query.invocationId] }),
+    sessionId: query.sessionId,
   };
 }
 
@@ -197,20 +185,6 @@ export function newestTurns(
   return turns.slice(Math.max(0, turns.length - limit));
 }
 
-function groupByInvocation<T extends { invocationId: string | null }>(
-  rows: readonly T[],
-): Map<string, T[]> {
-  const byId = new Map<string, T[]>();
-  for (const row of rows) {
-    const id = row.invocationId;
-    if (id === null) continue;
-    const bucket = byId.get(id);
-    if (bucket === undefined) byId.set(id, [row]);
-    else bucket.push(row);
-  }
-  return byId;
-}
-
 export function createTelemetryService(deps: {
   reader: TelemetryReader;
   ownedAgentIds: () => Promise<readonly string[]>;
@@ -301,44 +275,6 @@ export function createTelemetryService(deps: {
         },
       };
     },
-
-    async invocationTurns(
-      query: TelemetryInvocationTurnsQuery,
-    ): Promise<TelemetryInvocationTurnsResult> {
-      const ids = await readableIds(undefined);
-      if (ids.length === 0) {
-        return { available: true, turns: {}, truncatedIds: [] };
-      }
-
-      const window: TelemetryWindow = {
-        hours: TELEMETRY_MAX_SINCE_HOURS,
-        invocationIds: query.ids,
-      };
-      const [logs, spans] = await Promise.all([
-        deps.reader.logRecords(ids, window, TELEMETRY_INVOCATION_ROWS),
-        deps.reader.sessionSpans(ids, window, TELEMETRY_INVOCATION_ROWS),
-      ]);
-
-      const logsById = groupByInvocation(logs);
-      const spansById = groupByInvocation(spans);
-      const turns: Record<string, TurnSummary> = {};
-      for (const id of query.ids) {
-        const run = summariseRun(
-          id,
-          logsById.get(id) ?? [],
-          spansById.get(id) ?? [],
-        );
-        if (run) turns[id] = run;
-      }
-      const capped =
-        logs.length >= TELEMETRY_INVOCATION_ROWS ||
-        spans.length >= TELEMETRY_INVOCATION_ROWS;
-      return {
-        available: true,
-        turns,
-        truncatedIds: capped ? [...new Set(query.ids)] : [],
-      };
-    },
   };
 }
 
@@ -350,7 +286,6 @@ export function createDisabledTelemetryService(): TelemetryService {
   return {
     turns: async () => unavailable,
     turn: async () => unavailable,
-    invocationTurns: async () => unavailable,
   };
 }
 

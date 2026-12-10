@@ -70,13 +70,13 @@ Claude Code reads neither the window from `/v1/models` (discovery keeps only id,
 The shim also turns on `CLAUDE_CODE_GATEWAY_HINT_HEADERS`, so Claude Code classes each call, and the router moves a side call (a title, a WebFetch summary, an alias-named subagent) on a tier slot to the session provider's model of that tier when the session runs on another provider; a main-conversation turn is never moved, and the classifier's own call (above), which is auxiliary and carries no subagent id, goes to the session provider's classifier instead of a tier, unless the session runs server-side auto mode (a Claude model on Anthropic or IBM, with no non-Claude subagent model) and keeps it.
 The subagent model is a session setting (`subagentModel`) delivered as `CLAUDE_CODE_SUBAGENT_MODEL` with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, so a session that picks one runs in a Claude process of its own and neither an Agent tool call's model argument nor an agent definition's model outranks it.
 The subagent effort (`subagentEffort`) is the router's: it replaces the `output_config.effort` a subagent's call carries.
-Neither reaches a platform sub-agent, which follows the session's platform sub-agent settings.
+Neither reaches a sub-agent, an agent of its own whose sessions pick their own.
 The router adds the OAuth beta flag to a call on the subscription; Bedrock stays on Claude Code's native path (`CLAUDE_CODE_USE_BEDROCK`).
 Workload images extend the shim through `model-gateway.d/*.sh` (Nous does, for its own OpenAI-format calls).
 
 ## The platform's MCP server
 
-Every session carries the platform's own MCP server beside the ones its connections add, and that is where schedules, artifacts, `spawn_subagent` and channel messaging come from.
+Every session carries the platform's own MCP server beside the ones its connections add, and that is where schedules, artifacts and channel messaging come from.
 Claude Code caches a server that answered as if it needs authentication in `~/.claude/mcp-needs-auth-cache.json` and skips it for 15 minutes; each `claude` process reads that file once, when it starts.
 One mesh blip — a `403` with `RBAC: access denied` from the Istio policy — therefore left every session of an agent on dam-dev without those tools until the entry expired, and Claude Code told the user to authorise the server in `/mcp` or its connector settings, which no DAM agent has.
 So [`forget-platform-mcp-auth.mjs`](rootfs/usr/local/lib/forget-platform-mcp-auth.mjs) drops the platform's own servers (`platform-outbound`, `knowledge-bases`) from that cache, and it runs once per `claude` process: [`harness-claude`](rootfs/usr/local/bin/harness-claude) is what `harness-chat` names in `CLAUDE_CODE_EXECUTABLE`, so each session's own `claude` prunes before it reads the cache, and `harness-terminal` prunes for the terminal's.

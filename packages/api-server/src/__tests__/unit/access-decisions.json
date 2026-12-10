@@ -252,20 +252,6 @@
     "Ada's key with every scope a key may hold, on her account"
   ],
   "install:manage": ["Kim, signed in, a platform operator, on the install"],
-  "invocations:manage": [
-    "Ada, signed in, on her Agent",
-    "Ada's key with every scope a key may hold, on her Agent",
-    "Ben, signed in, an editor of the Agent",
-    "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
-  ],
-  "invocations:read": [
-    "Ada, signed in, on her Agent",
-    "Ada's key with every scope a key may hold, on her Agent",
-    "Ben, signed in, an editor of the Agent",
-    "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
-  ],
   "kbShares:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her account"

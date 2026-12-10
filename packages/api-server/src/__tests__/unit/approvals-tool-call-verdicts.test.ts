@@ -73,7 +73,6 @@ describe("verdicts on a held MCP tool call", () => {
       service.approvePermanent,
       service.approveHost,
       service.denyForever,
-      service.approveForChildren,
     ])
       expect((await answer("call-1")).outcome).toBe("not_actionable");
     expect(rows[0]!.status).toBe("pending");

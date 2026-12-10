@@ -73,7 +73,7 @@ describe("the access every procedure declares", () => {
   });
 
   // TEST_SCENARIO: an Agent holds `egressRules:manage` on its sub-agents, so every procedure that asks for it is listed here, each with who may call it. Two are an Agent's: copying its rules for one host, and removing an allow rule. Every other one refuses an Agent in its own service; a new procedure fails here until a person reads it and says which it is.
-  it("asks for egressRules:manage in ten procedures only, two of them an Agent's", () => {
+  it("asks for egressRules:manage in eight procedures only, two of them an Agent's", () => {
     const AGENTS = new Set(["egressRules.copy", "egressRules.revoke"]);
     expect(
       Object.fromEntries(
@@ -88,13 +88,11 @@ describe("the access every procedure declares", () => {
       ),
     ).toEqual({
       "agents.setWebSearchControl": "agent, the owner's",
-      "approvals.approveForChildren": "agent, the owner's",
       "egressRules.applyPreset": "agent, the owner's",
       "egressRules.create": "agent, the owner's",
       "egressRules.copy": "agent, an Agent's",
       "egressRules.restorePlatformRule": "agent, the owner's",
       "egressRules.revoke": "agent, an Agent's",
-      "egressRules.setChildEgress": "agent, the owner's",
       "egressRules.update": "agent, the owner's",
       "webSearch.setRule": "agent, the owner's",
     });

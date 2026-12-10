@@ -1,11 +1,12 @@
-// TEST_OVERVIEW: An owning vm Agent creates, lists, changes, wakes and deletes its own Environments, and the owner lists all of them, extends, shares and deletes them. An Environment is an Agent record that names its owning Agent, on the vm backend, with no default model provider and no egress preset, beside a row with its host label, endpoints and expiry; an endpoint may name a readiness path, set at create and changed at update by endpoint name. Only people decide who may open one: the owner names Agent Environment Members for every Environment of an agent and Environment Members for one, while the agent reads only how many people may open each, and its tools refuse an `access` list. The cap per agent, the expiry bound, the vm-only rule and name uniqueness are enforced, an empty update and an expiry outside the date range are refused, and an Environment is never listed as an agent; a `start` command becomes a Startup Item; another owner's Environment is not found. Each endpoint's address is `<endpoint>-<host>` under the install's environments URL, and the host label fits a DNS label with the longest endpoint name.
+// TEST_OVERVIEW: A vm Agent creates, lists, changes, wakes and deletes its own Environments, and the owner lists all of them, extends, shares and deletes them. An Environment is a sub-agent of its parent, made by the Agents service with the connections it names and nothing else, beside a row with its host label, endpoints and expiry; each refusal of the Agents service is answered with its own message and code; an endpoint may name a readiness path, set at create and changed at update by endpoint name. Only people decide who may open one: the owner names Agent Environment Members for every Environment of an agent and Environment Members for one, while the agent reads only how many people may open each, and its tools refuse an `access` list. The cap of sub-agents and Environments per agent, the expiry bound, the vm-only rule and name uniqueness are enforced, an empty update and an expiry outside the date range are refused, and an Environment is never listed as an agent; a `start` command becomes a Startup Item; another owner's Environment is not found. Each endpoint's address is `<endpoint>-<host>` under the install's environments URL, and the host label fits a DNS label with the longest endpoint name.
 import { describe, expect, it } from "vitest";
 import {
   listedAgents,
   type Agent,
-  type AgentCreateInput,
   type AgentsService,
   type AgentUpdateInput,
+  type EnvironmentAgentCreateInput,
+  type EnvironmentAgentCreateResult,
 } from "api-server-api";
 import {
   clampExpiry,
@@ -23,6 +24,11 @@ import {
 } from "../../modules/environments/mcp-tools.js";
 import type { MembersRepository } from "../../modules/environments/infrastructure/members-repository.js";
 import { createEnvironmentsService } from "../../modules/environments/services/environments-service.js";
+
+type EnvironmentAgentCreateError = Extract<
+  EnvironmentAgentCreateResult,
+  { ok: false }
+>["error"];
 
 const OWNER = "owner-1";
 const NOW = new Date("2026-10-19T12:00:00Z");
@@ -119,11 +125,15 @@ const OTHER_AGENTS: Record<
   },
 };
 
-function fakeAgents(seed: Partial<Agent>[]) {
+/* UNIT_BOUNDARY_DESCRIPTION: the Agents service as the Environments service calls it. `createEnvironment` makes the Environment's Agent, counted against `max` like the parent's sub-agents, or answers the `refusal` a test gives it. */
+function fakeAgents(
+  seed: Partial<Agent>[],
+  opts: { max?: number; refusal?: EnvironmentAgentCreateError } = {},
+) {
   const agents = new Map<string, Agent>(
     seed.map((a) => [a.id!, { state: "running", ...a } as Agent]),
   );
-  const created: AgentCreateInput[] = [];
+  const created: EnvironmentAgentCreateInput[] = [];
   const updated: AgentUpdateInput[] = [];
   const deleted: string[] = [];
   const woken: string[] = [];
@@ -131,21 +141,28 @@ function fakeAgents(seed: Partial<Agent>[]) {
   const service = {
     list: async () => [...agents.values()],
     get: async (id: string) => agents.get(id) ?? null,
-    create: async (input: AgentCreateInput) => {
+    createEnvironment: async (input: EnvironmentAgentCreateInput) => {
+      if (opts.refusal) return { ok: false, error: opts.refusal };
+      const limit = opts.max ?? 10;
+      const held = [...agents.values()].filter(
+        (a) => a.spec.environmentOf === input.parentId,
+      ).length;
+      if (held >= limit)
+        return { ok: false, error: { type: "TooMany", limit } };
       created.push(input);
       const id = `agent-env${String(++n).padStart(13, "0")}`;
       const agent = {
         id,
         name: input.name,
         state: "starting",
-        effectiveHibernationTimeoutMin: input.hibernationTimeoutMin ?? 5,
+        effectiveHibernationTimeoutMin: input.hibernationTimeoutMin,
         spec: {
           backend: { type: "vm" },
-          environmentOf: input.environmentOf,
+          environmentOf: input.parentId,
         },
       } as unknown as Agent;
       agents.set(id, agent);
-      return agent;
+      return { ok: true, value: agent };
     },
     update: async (input: AgentUpdateInput) => {
       updated.push(input);
@@ -177,12 +194,16 @@ function setup(
   opts: {
     agents?: Partial<Agent>[];
     max?: number;
+    refusal?: EnvironmentAgentCreateError;
     agentMembers?: Record<string, string[]>;
     editors?: string[];
   } = {},
 ) {
   const repo = memoryRepo();
-  const agents = fakeAgents(opts.agents ?? [vmOwning]);
+  const agents = fakeAgents(opts.agents ?? [vmOwning], {
+    ...(opts.max !== undefined ? { max: opts.max } : {}),
+    ...(opts.refusal ? { refusal: opts.refusal } : {}),
+  });
   const starts: [string, string][] = [];
   const members = memoryMembers(opts.agentMembers);
   const service = createEnvironmentsService({
@@ -201,7 +222,6 @@ function setup(
     agents: agents.service,
     config: {
       urlTemplate: "https://{host}.env.example.com",
-      maxPerAgent: opts.max ?? 5,
       expiryMaxDays: 30,
       idleTimeoutDefaultMin: 60,
       idleTimeoutMaxMin: 1440,
@@ -213,61 +233,65 @@ function setup(
 }
 
 describe("creating an Environment", () => {
-  // TEST_SCENARIO: an Environment created with named connections holds those of its owning agent's and nothing else, copied once; a name the owning agent does not hold is refused, and so is any connection on an Environment whose egress is open, which holds none.
-  it("takes a subset of the owning agent's connections, and none with open egress", async () => {
-    const owning = {
-      ...vmOwning,
-      spec: {
-        backend: { type: "vm" },
-        grantedConnectionIds: ["conn-a", "conn-b"],
-      },
-    } as unknown as Partial<Agent>;
-    const { service, agents } = setup({ agents: [owning] });
+  // TEST_SCENARIO: an Environment created with named connections asks for exactly those, as ids of its parent's to grant once; one created with "none", or with no connections named, asks for none. Whether the parent holds them is the Agents service's to check.
+  it("asks for the connections it names, and none by default", async () => {
+    const { service, agents } = setup();
     const envs = service.forOwningAgent(vmOwning.id!);
     const endpoints = [{ name: "app", port: 4444 }];
 
     await envs.create({ name: "subset", endpoints, connections: ["conn-b"] });
-    expect(agents.created[0]).toMatchObject({
-      connectionIds: ["conn-b"],
-      inheritance: { connectionsFrom: "subset" },
-    });
-    await expect(
-      envs.create({ name: "foreign", endpoints, connections: ["conn-x"] }),
-    ).rejects.toThrow(/not granted to the owning agent: conn-x/);
-    await expect(
-      envs.create({
-        name: "open",
-        endpoints,
-        connections: "parent",
-        egress: "open",
-      }),
-    ).rejects.toThrow(/egress "open" holds no connections/);
+    await envs.create({ name: "none", endpoints, connections: "none" });
+    await envs.create({ name: "default", endpoints });
+
+    expect(agents.created.map((c) => c.connectionIds)).toEqual([
+      ["conn-b"],
+      [],
+      [],
+    ]);
   });
 
-  // TEST_SCENARIO: the owning agent holds the platform connection with a scope of its own. An Environment takes that grant like any other, by "parent" or by name: the create gives the Environment the same scope with a key of its own, so it never holds the connection's own key.
-  it("takes a grant the owning agent holds with a scope of its own like any other", async () => {
-    const owning = {
-      ...vmOwning,
-      spec: {
-        backend: { type: "vm" },
-        grantedConnectionIds: ["conn-a", "conn-dam"],
-        derivedCredentials: [{ connectionId: "conn-dam", key: "agent-dev" }],
-      },
-    } as unknown as Partial<Agent>;
-    const { service, agents } = setup({ agents: [owning] });
-    const envs = service.forOwningAgent(vmOwning.id!);
-    const endpoints = [{ name: "app", port: 4444 }];
+  // TEST_SCENARIO: the Agents service refuses the Environment, for each reason it has: the parent is gone, is an Environment, is a sub-agent, does not hold a connection named, or holds as many sub-agents and Environments as it may. Each reason is answered with its own message and code, and nothing is recorded.
+  it.each([
+    [{ type: "ParentNotFound" }, "NOT_FOUND", /no such agent/],
+    [
+      { type: "ParentHoldsNone", why: "environment" },
+      "BAD_REQUEST",
+      /an Environment cannot own Environments/,
+    ],
+    [
+      { type: "ParentHoldsNone", why: "subAgent" },
+      "BAD_REQUEST",
+      /a sub-agent makes no Environment: an Environment is a sub-agent, and sub-agents are one level deep/,
+    ],
+    [
+      { type: "NotHeld", connectionId: "conn-x" },
+      "BAD_REQUEST",
+      /conn-x is not a connection this agent holds/,
+    ],
+    [
+      { type: "TooMany", limit: 3 },
+      "PRECONDITION_FAILED",
+      /this agent already holds 3 sub-agents and Environments, the most it may; delete one first/,
+    ],
+  ] satisfies [EnvironmentAgentCreateError, string, RegExp][])(
+    "answers the refusal %j with its own message",
+    async (refusal, code, message) => {
+      const { service, repo, starts } = setup({ refusal });
 
-    await envs.create({ name: "all", endpoints, connections: "parent" });
-    expect(agents.created[0]).toMatchObject({
-      connectionIds: ["conn-a", "conn-dam"],
-      inheritance: { parentAgentId: vmOwning.id },
-    });
-    await envs.create({ name: "named", endpoints, connections: ["conn-dam"] });
-    expect(agents.created[1]).toMatchObject({ connectionIds: ["conn-dam"] });
-  });
+      const made = service.forOwningAgent(vmOwning.id!).create({
+        name: "pr-1",
+        endpoints: [{ name: "app", port: 80 }],
+        start: "docker compose up",
+      });
 
-  // TEST_SCENARIO: the Environment is a vm Agent record naming its owning Agent, with nothing that lets it act as that Agent: no default model provider and no egress preset. Its endpoints get addresses under the install's URL, its start command becomes a Startup Item, and it expires a week from now by default.
+      await expect(made).rejects.toMatchObject({ code });
+      await expect(made).rejects.toThrow(message);
+      expect(repo.rows).toEqual([]);
+      expect(starts).toEqual([]);
+    },
+  );
+
+  // TEST_SCENARIO: the Environment is made by the Agents service as a sub-agent of its parent, with its name, description and idle window and no connection. Its endpoints get addresses under the install's URL, its start command becomes a Startup Item, and it expires a week from now by default.
   it("creates a vm Agent naming its owner, with addresses, a start command and a default expiry", async () => {
     const { service, agents, starts, repo } = setup();
 
@@ -280,12 +304,12 @@ describe("creating an Environment", () => {
       start: "docker compose up",
     });
 
-    expect(agents.created[0]).toMatchObject({
+    expect(agents.created[0]).toEqual({
+      parentId: vmOwning.id,
       name: "dev · pr-42",
-      environmentOf: vmOwning.id,
-      noDefaultProvider: true,
-      egressPreset: "none",
+      description: "Environment pr-42 of dev",
       hibernationTimeoutMin: 60,
+      connectionIds: [],
     });
     const host = repo.rows[0]!.host;
     expect(host).toMatch(/^pr-42-[0-9a-f]{6}$/);
@@ -305,7 +329,7 @@ describe("creating an Environment", () => {
     expect(env.idleTimeoutMin).toBe(60);
   });
 
-  // TEST_SCENARIO: an Environment's services take far longer to come back than an agent's, so the owning Agent may give it an idle timeout of its own; one past the install's maximum is cut down to it, and zero minutes is refused before any Agent is created, since only "never" turns sleep off.
+  // TEST_SCENARIO: an Environment's services take far longer to come back than an agent's, so its parent may give it an idle timeout of its own; one past the install's maximum is cut down to it, and zero minutes is refused before any Agent is created, since only "never" turns sleep off.
   it("takes an idle timeout, cut to the maximum, and refuses zero", async () => {
     const { service, agents } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -335,7 +359,7 @@ describe("creating an Environment", () => {
     ]);
   });
 
-  // TEST_SCENARIO: AC-3 — the owning Agent creates an Environment that never sleeps, for a server people rely on: its Agent is written with a zero hibernation timeout, which the controller reads as never sleeping, the install's maximum does not cut it, and the agent's list says "never"; a later update gives it a timeout again.
+  // TEST_SCENARIO: AC-3 — the parent creates an Environment that never sleeps, for a server people rely on: its Agent is written with a zero hibernation timeout, which the controller reads as never sleeping, the install's maximum does not cut it, and the agent's list says "never"; a later update gives it a timeout again.
   it("creates an Environment that never sleeps, and gives it a timeout again", async () => {
     const { service, agents } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -403,7 +427,7 @@ describe("creating an Environment", () => {
     expect(agents.created).toHaveLength(0);
   });
 
-  // TEST_SCENARIO: an agent holds at most the install's number of Environments, each name once.
+  // TEST_SCENARIO: an agent holds at most the install's number of sub-agents and Environments together, which the Agents service counts, and each Environment name once.
   it("refuses a name it already uses and an Environment past the cap", async () => {
     const { service } = setup({ max: 1 });
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -418,24 +442,7 @@ describe("creating an Environment", () => {
     );
   });
 
-  // TEST_SCENARIO: two creates at once cannot both pass the cap: each counts again once its row is written, and one that finds the agent over the cap deletes its Environment and is refused.
-  it("holds the cap against creates that run at once", async () => {
-    const { service } = setup({ max: 1 });
-    const mine = service.forOwningAgent(vmOwning.id!);
-    const endpoints = [{ name: "app", port: 80 }];
-
-    const results = await Promise.allSettled([
-      mine.create({ name: "a", endpoints }),
-      mine.create({ name: "b", endpoints }),
-    ]);
-
-    expect(
-      results.filter((r) => r.status === "fulfilled").length,
-    ).toBeLessThanOrEqual(1);
-    expect((await mine.list()).length).toBeLessThanOrEqual(1);
-  });
-
-  // TEST_SCENARIO: a record that cannot be written leaves no Environment Agent behind.
+  // TEST_SCENARIO: a record that cannot be written leaves no Environment's Agent behind.
   it("deletes the Agent again when its row cannot be written", async () => {
     const { service, repo, agents } = setup();
     repo.insert = async () => {
@@ -452,7 +459,7 @@ describe("creating an Environment", () => {
 });
 
 describe("changing and deleting Environments", () => {
-  // TEST_SCENARIO: the owning Agent changes and deletes its Environments by name, and its owner by id; an expiry past the install's maximum is cut to it, one in the past refused.
+  // TEST_SCENARIO: the parent changes and deletes its Environments by name, and its owner by id; an expiry past the install's maximum is cut to it, one in the past refused.
   it("extends and deletes", async () => {
     const { service, agents, repo } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -476,7 +483,7 @@ describe("changing and deleting Environments", () => {
     expect(repo.rows).toHaveLength(0);
   });
 
-  // TEST_SCENARIO: AC-1, AC-2 — the owner and the owning Agent may both keep an Environment with no expiry, and the last change wins, whoever made it: the agent creates one that never expires, the owner gives it a date, the agent turns it off again, and the owner does too. A kept one has no expiry in its row, the agent reads "never" and the owner's view null, as an artifact kept with no expiry.
+  // TEST_SCENARIO: AC-1, AC-2 — the owner and its parent may both keep an Environment with no expiry, and the last change wins, whoever made it: the agent creates one that never expires, the owner gives it a date, the agent turns it off again, and the owner does too. A kept one has no expiry in its row, the agent reads "never" and the owner's view null, as an artifact kept with no expiry.
   it("keeps an Environment with no expiry, the last change winning", async () => {
     const { service, repo } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -509,7 +516,7 @@ describe("changing and deleting Environments", () => {
     expect(repo.rows[0]!.expiresAt).toBeNull();
   });
 
-  // TEST_SCENARIO: an endpoint declares its readiness path at create, and the owning Agent sets, changes or removes one by endpoint name later, leaving the others as they were; a name that is no endpoint is refused and nothing changes.
+  // TEST_SCENARIO: an endpoint declares its readiness path at create, and the parent sets, changes or removes one by endpoint name later, leaving the others as they were; a name that is no endpoint is refused and nothing changes.
   it("sets readiness paths at create and update", async () => {
     const { service, repo } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -540,7 +547,7 @@ describe("changing and deleting Environments", () => {
     expect(repo.rows[0]!.endpoints[1]!.ready).toBe("/realms/x");
   });
 
-  // TEST_SCENARIO: the owning Agent changes an existing Environment's idle timeout on its Agent, alone or with the expiry; an idle timeout alone leaves the expiry as it was, one beside readiness paths sets both, one past the maximum is cut, and zero is refused with nothing changed.
+  // TEST_SCENARIO: the parent changes an existing Environment's idle timeout on its Agent, alone or with the expiry; an idle timeout alone leaves the expiry as it was, one beside readiness paths sets both, one past the maximum is cut, and zero is refused with nothing changed.
   it("changes the idle timeout of an existing Environment", async () => {
     const { service, agents, repo } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);
@@ -660,7 +667,7 @@ describe("changing and deleting Environments", () => {
     expect(members.environmentLists.size).toBe(0);
   });
 
-  // TEST_SCENARIO: the owning Agent wakes a sleeping Environment by name before it opens the Environment Link, which reaches only a running machine; a name it does not own wakes nothing.
+  // TEST_SCENARIO: the parent wakes a sleeping Environment by name before it opens the Environment Link, which reaches only a running machine; a name it does not own wakes nothing.
   it("wakes its own Environment by name", async () => {
     const { service, woken } = setup();
     const mine = service.forOwningAgent(vmOwning.id!);

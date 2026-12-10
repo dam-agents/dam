@@ -1,6 +1,6 @@
 # Agent Telemetry (trace and log read path)
 
-Last verified: 2026-12-07
+Last verified: 2026-12-10
 
 **Agent telemetry** is the read path over the raw signals an agent produced: its **Telemetry Traces**, the **Telemetry Spans** inside them and its **Telemetry Log Records**.
 It answers what an agent did in one exchange, and where the time and money went.
@@ -65,12 +65,10 @@ A capped read keeps the newest rows of its window, so a binding cap drops the ol
 Each query also has execution limits and fails rather than truncating silently.
 When a cap binds, the response says so.
 
-The contract offers three owner-scoped reads:
+The contract offers two owner-scoped reads:
 
 - **Turns**: the list of Turns in one Session over a window, with their duration, models, calls and tokens.
 - **Turn**: one Turn in full, by its prompt id or its time range, with its spans, records and their attachments.
-- **Invocation turns**: one Turn per Invocation target the caller drove, covering the target's whole run, so a driver's delegation card shows the same numbers as its replies.
-  When the row cap binds, the answer names the invocations whose rows it may have cut.
 
 A separate route exports the same owner-scoped spans or log records as newline-delimited JSON, so a user can take an agent's telemetry elsewhere.
 It writes each record as the store hands it over, so the api-server never assembles the full export in memory, and a client that disconnects stops the query.
@@ -109,4 +107,3 @@ The install's capabilities say whether a store exists, so the conversation shows
 - [observability](observability.md): the export path and the trusted attribution behind every read.
 - [spend-limits](spend-limits.md): the measured cost on each reply and each call.
 - [sessions](sessions.md): the Session a Turn belongs to.
-- [invocations](invocations.md): the targets whose runs a driver reads.

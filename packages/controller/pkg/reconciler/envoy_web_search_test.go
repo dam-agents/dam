@@ -42,7 +42,7 @@ func extAuthzConfigForHost(t *testing.T, doc map[string]any, host string) map[st
 func renderWithChoices(t *testing.T, choices gatewayChoices, secrets ...corev1.Secret) map[string]any {
 	t.Helper()
 	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, secrets, nil, choices)
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, owner, secrets, nil, choices)
 	require.NoError(t, err)
 	return mustParseBootstrap(t, cm.Data["envoy.yaml"])
 }

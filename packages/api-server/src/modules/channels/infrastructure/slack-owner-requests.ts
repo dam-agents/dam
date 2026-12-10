@@ -13,7 +13,6 @@ import {
   keyButtons,
   lateAllowReply,
   lineOutcomeOf,
-  noteBlock,
   ownerCard,
   rowOffersRule,
   rowWaits,
@@ -28,11 +27,6 @@ import {
   type OwnerRequestView,
   type ThreadLineState,
 } from "../domain/owner-request-cards.js";
-import {
-  answerFromFields,
-  questionCard,
-  type OwnerQuestionView,
-} from "../domain/owner-question-card.js";
 import {
   approvalsList,
   type ApprovalsListEntry,
@@ -91,35 +85,6 @@ export type DecidedAnswer = Exclude<OwnerAnswer, "dismiss">;
 
 export type DecideResult = "applied" | "not-actionable" | "conflict";
 
-// UNIT_BOUNDARY_DESCRIPTION: what the question cards read of sub-agent questions, by the asking run's id: the question as it stands, the questions that still wait, those of one owner, and the owner's answer through the delegation control the web uses.
-export interface OwnerQuestionPortsForSlack {
-  view(runId: string): Promise<{
-    runId: string;
-    invocationId: string;
-    label: string | null;
-    driverAgentId: string;
-    ownerSub: string;
-    question: string;
-    options: string[];
-    defaultOption: string;
-    askedAt: string;
-    answerBy: string;
-    status: "asking" | "answered" | "stopped";
-    answer: { text: string; by: "owner" | "default" } | null;
-  } | null>;
-  open(limit: number): Promise<string[]>;
-  waitingFor(ownerSub: string): Promise<string[]>;
-  answer(input: {
-    runId: string;
-    text: string;
-    ownerSub: string;
-  }): Promise<"applied" | "not-actionable">;
-}
-
-type QuestionData = NonNullable<
-  Awaited<ReturnType<OwnerQuestionPortsForSlack["view"]>>
->;
-
 export interface AddressedTurnThread {
   turnKey: string;
   channelId: string;
@@ -164,7 +129,7 @@ function lasting(err: unknown): boolean {
   return LASTING_POST_ERRORS.some((code) => text.includes(code));
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: places owner requests on cards in the owner's Slack DM and keeps the line in each waiting thread true. It runs on the channels leader, and one lock per owner orders every placement and edit, so two requests that arrive together join one card. A `turn` request joins the agent's turn card in the workspace of the turn and names the thread it came from; a `background` request joins the agent's background card, a network request under the row of its host and a web search under the row of all searches, and gets no row while the owner's dismissal of that agent and host lasts; a raise moves a request from its background or call card in the turn's workspace to the turn card, and a call card it empties closes. A sub-agent's request goes on the cards of the agent it surfaces on, and that agent's addressed turns give its turn card. A card's row is written before its post; a join from a thread the card does not name yet, or a background row that starts to wait, posts the card again when the old post is more than five minutes old, so Slack notifies the owner once more, and any other join edits it. A click answers every request its button names, as the owner; Dismiss also denies the row's waiting requests once and writes the dismissal. A click on a card draws its note into that card, and a click in the approvals list answers with a private note. A turn request with no link of the owner in the turn's workspace, or whose card no workspace can post for a lasting reason, is denied at once, so no thread waits for a card that never comes. The line in each thread says that the agent asked its owner while a request waits and the thread's turn is open and not released, that the agent went on without the step while one is still pending, and how the requests ended once every request settled. A new turn card of a turn whose line an earlier card posted takes that line over.
+// UNIT_BOUNDARY_DESCRIPTION: places owner requests on cards in the owner's Slack DM and keeps the line in each waiting thread true. It runs on the channels leader, and one lock per owner orders every placement and edit, so two requests that arrive together join one card. A `turn` request joins the agent's turn card in the workspace of the turn and names the thread it came from; a `background` request joins the agent's background card, a network request under the row of its host and a web search under the row of all searches, and gets no row while the owner's dismissal of that agent and host lasts; a raise moves a request from its background or call card in the turn's workspace to the turn card, and a call card it empties closes. A card's row is written before its post; a join from a thread the card does not name yet, or a background row that starts to wait, posts the card again when the old post is more than five minutes old, so Slack notifies the owner once more, and any other join edits it. A click answers every request its button names, as the owner; Dismiss also denies the row's waiting requests once and writes the dismissal. A click on a card draws its note into that card, and a click in the approvals list answers with a private note. A turn request with no link of the owner in the turn's workspace, or whose card no workspace can post for a lasting reason, is denied at once, so no thread waits for a card that never comes. The line in each thread says that the agent asked its owner while a request waits and the thread's turn is open and not released, that the agent went on without the step while one is still pending, and how the requests ended once every request settled. A new turn card of a turn whose line an earlier card posted takes that line over.
 export function createSlackOwnerRequests(deps: {
   ports: OwnerRequestPortsForSlack;
   gateway: () => Promise<SlackGateway | null>;
@@ -202,7 +167,6 @@ export function createSlackOwnerRequests(deps: {
   holdWindowMs: number;
   ownerActive: (ownerSub: string) => Promise<boolean>;
   networkSettingsUrl: (agentId: string) => string;
-  questions?: OwnerQuestionPortsForSlack;
   appUrl: string;
   commandName: string;
 }) {
@@ -298,47 +262,8 @@ export function createSlackOwnerRequests(deps: {
     });
   }
 
-  async function questionViewOf(runId: string): Promise<QuestionData | null> {
-    return deps.questions ? deps.questions.view(runId).catch(() => null) : null;
-  }
-
-  async function questionShown(
-    q: QuestionData,
-    answeredHere: boolean,
-  ): Promise<OwnerQuestionView> {
-    return {
-      runId: q.runId,
-      subAgentName: q.label ?? (await deps.agentName(q.invocationId)),
-      driverName: await deps.agentName(q.driverAgentId),
-      question: q.question,
-      options: q.options,
-      defaultOption: q.defaultOption,
-      answerBy: q.answerBy,
-      status: q.status,
-      answer: q.answer,
-      answeredHere,
-    };
-  }
-
-  async function renderQuestion(card: OwnerCard, note: string | null) {
-    const [item] = await cards.items(card.id);
-    if (!item) return null;
-    const q = await questionViewOf(item.requestId);
-    if (!q) return null;
-    const drawn = questionCard(
-      await questionShown(q, item.state === "answered"),
-    );
-    return note
-      ? { ...drawn, blocks: [...drawn.blocks, noteBlock(note)] }
-      : drawn;
-  }
-
   async function cardWaits(card: OwnerCard): Promise<boolean> {
-    if (card.kind === "question") {
-      const [item] = await cards.items(card.id);
-      const q = item ? await questionViewOf(item.requestId) : null;
-      return q?.status === "asking";
-    }
+    if (card.kind === "question") return false;
     return (await rowsOf(card)).some((row) => rowWaits(row.view));
   }
 
@@ -415,11 +340,8 @@ export function createSlackOwnerRequests(deps: {
 
   // UNIT_BOUNDARY_DESCRIPTION: the owner's private list of every request that waits for them, newest first and grouped by agent, the way the web's approvals list has them: a network host or the web searches of one agent as one entry, as on the background card.
   async function listMessage(ownerSub: string) {
-    const [ids, runIds, optedOut] = await Promise.all([
+    const [ids, optedOut] = await Promise.all([
       deps.ports.waitingFor(ownerSub).catch(() => []),
-      deps.questions
-        ? deps.questions.waitingFor(ownerSub).catch(() => [])
-        : Promise.resolve([]),
       deps.optIn.mode === "user"
         ? deps.optIn.isOn(ownerSub).then(
             (on) => !on,
@@ -445,7 +367,7 @@ export function createSlackOwnerRequests(deps: {
       const at = Date.parse(view.createdAt);
       const hostKey = hostRowKey(view);
       if (hostKey !== null) {
-        const key = `${view.cardAgentId} ${hostKey}`;
+        const key = `${view.agentId} ${hostKey}`;
         const known = hostRows.get(key);
         if (known) {
           known.push(row);
@@ -454,25 +376,16 @@ export function createSlackOwnerRequests(deps: {
         const rows = [row];
         hostRows.set(key, rows);
         timed.push({
-          agentId: view.cardAgentId,
+          agentId: view.agentId,
           at,
           entry: { kind: "host", rows },
         });
         continue;
       }
       timed.push({
-        agentId: view.cardAgentId,
+        agentId: view.agentId,
         at,
         entry: { kind: "request", row },
-      });
-    }
-    for (const runId of runIds) {
-      const q = await questionViewOf(runId);
-      if (!q || q.status !== "asking" || q.ownerSub !== ownerSub) continue;
-      timed.push({
-        agentId: q.driverAgentId,
-        at: Date.parse(q.askedAt),
-        entry: { kind: "question", view: await questionShown(q, false) },
       });
     }
     timed.sort((a, b) => b.at - a.at);
@@ -559,11 +472,8 @@ export function createSlackOwnerRequests(deps: {
     if (card.postedAt && !card.dmChannel) return "failed";
     const gw = await deps.gateway();
     if (!gw) return "failed";
-    const drawn =
-      card.kind === "question"
-        ? await renderQuestion(card, note)
-        : await renderCard(card, note);
-    if (!drawn) return "failed";
+    if (card.kind === "question") return "failed";
+    const drawn = await renderCard(card, note);
     const keyed = keyButtons(drawn.blocks, { card: card.id }, buttonKey);
     const rendered = { text: drawn.text, blocks: keyed.blocks };
     const metadata = cardMetadata(card.id);
@@ -1127,11 +1037,7 @@ export function createSlackOwnerRequests(deps: {
     let settledHere = false;
     for (const item of await cards.items(card.id)) {
       if (FINAL_STATES.has(item.state)) continue;
-      if (item.requestKind === "question") {
-        const q = await questionViewOf(item.requestId);
-        if (q && q.status !== "asking") await settleQuestionItems(q, "settled");
-        continue;
-      }
+      if (item.requestKind === "question") continue;
       const view = await deps.ports.view(item.requestId);
       if (!view || view.status === "pending") continue;
       if (item.state === "rule" && view.status === "expired") continue;
@@ -1146,76 +1052,6 @@ export function createSlackOwnerRequests(deps: {
       !(await cardWaits(card))
     )
       await cards.close(card.id);
-  }
-
-  // UNIT_BOUNDARY_DESCRIPTION: settles a question's card in every workspace once the question closed, under the owner's lock: the card says how it ended and closes. An item already settled is left alone; a card that cannot be edited keeps its old state, so the sweep tries again. The note of a click on the card in one workspace goes into that card's last drawing; true when it did.
-  async function settleQuestionItems(
-    q: QuestionData,
-    outcome: "answered" | "settled",
-    note: { teamId: string; text: string } | null = null,
-  ): Promise<boolean> {
-    let noted = false;
-    const links = await workspaceLinks(q.ownerSub);
-    for (const card of await cards.cardsOfRequest(q.runId)) {
-      const item = (await cards.items(card.id)).find(
-        (it) => it.requestId === q.runId,
-      );
-      if (!item || FINAL_STATES.has(item.state)) continue;
-      await cards.setItemState(card.id, q.runId, outcome);
-      const link = links.find((l) => l.teamId === card.teamId);
-      if (link && card.messageTs) {
-        const text = note?.teamId === card.teamId ? note.text : null;
-        const shown = await show(card, link, false, text);
-        if (shown === "failed" || shown === "unreachable") {
-          await cards.setItemState(card.id, q.runId, item.state);
-          continue;
-        }
-        if (text) noted = true;
-      }
-      getLogger().info(
-        {
-          card: card.id,
-          kind: card.kind,
-          runId: q.runId,
-          settled: q.status,
-          where:
-            outcome === "answered"
-              ? "slack"
-              : q.status === "stopped"
-                ? "stopped"
-                : q.answer?.by === "default"
-                  ? "deadline"
-                  : "app",
-          delayMs: card.postedAt ? Date.now() - card.postedAt.getTime() : null,
-        },
-        "owner_request.card_settled",
-      );
-      await cards.close(card.id);
-    }
-    return noted;
-  }
-
-  async function placeQuestionOn(
-    q: QuestionData,
-    link: { userId: string; teamId: SlackWorkspace },
-  ): Promise<boolean> {
-    const card =
-      (await cards.cardsOfRequest(q.runId)).find(
-        (held) => held.kind === "question" && held.teamId === link.teamId,
-      ) ??
-      (await cards.createCard({
-        ownerSub: q.ownerSub,
-        agentId: q.driverAgentId,
-        teamId: link.teamId,
-        kind: "question",
-      }));
-    await cards.addItem(card.id, {
-      requestKind: "question",
-      requestId: q.runId,
-      host: null,
-    });
-    const shown = await show(card, link, false);
-    return shown === "posted" || shown === "edited";
   }
 
   async function hostWaits(
@@ -1273,13 +1109,13 @@ export function createSlackOwnerRequests(deps: {
           ) ??
           (await cards.createCard({
             ownerSub: view.ownerSub,
-            agentId: view.cardAgentId,
+            agentId: view.agentId,
             teamId: link.teamId,
             kind,
           })))
         : await cards.openCard({
             ownerSub: view.ownerSub,
-            agentId: view.cardAgentId,
+            agentId: view.agentId,
             teamId: link.teamId,
             kind,
           });
@@ -1295,7 +1131,7 @@ export function createSlackOwnerRequests(deps: {
     if (kind === "turn") {
       const merged = threadsWith(
         card,
-        deps.addressedTurns(view.cardAgentId),
+        deps.addressedTurns(view.agentId),
         link.teamId,
         view.id,
       );
@@ -1316,7 +1152,7 @@ export function createSlackOwnerRequests(deps: {
     return { card, shown };
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: places a request on its card in every workspace where the owner is linked, one owner lock per workspace; a turn card goes only to the workspaces of the open addressed turns of the card's agent, which for a sub-agent's request is the agent it surfaces on, so what a request carries never reaches another workspace's Slack, and in both when two such turns are open, because the gate cannot tell which turn asked. A turn request with no link of the owner there that no open card holds yet is denied at once, with no thread line, so a request already on a card stays for its owner after its turn ended; so is a turn card that no workspace can post for a lasting reason, so no thread waits for a card that never comes; while one workspace shows the card, or may still show it after a passing error, the requests keep waiting.
+  // UNIT_BOUNDARY_DESCRIPTION: places a request on its card in every workspace where the owner is linked, one owner lock per workspace; a turn card goes only to the workspaces of the open addressed turns of the card's agent, so what a request carries never reaches another workspace's Slack, and in both when two such turns are open, because the gate cannot tell which turn asked. A turn request with no link of the owner there that no open card holds yet is denied at once, with no thread line, so a request already on a card stays for its owner after its turn ended; so is a turn card that no workspace can post for a lasting reason, so no thread waits for a card that never comes; while one workspace shows the card, or may still show it after a passing error, the requests keep waiting.
   async function placeEverywhere(
     view: Omit<OwnerRequestView, "agentName">,
     kind: OwnerCardKind,
@@ -1324,9 +1160,7 @@ export function createSlackOwnerRequests(deps: {
     const linked = await workspaceLinks(view.ownerSub);
     const turnTeams =
       kind === "turn"
-        ? new Set(
-            deps.addressedTurns(view.cardAgentId).map((turn) => turn.teamId),
-          )
+        ? new Set(deps.addressedTurns(view.agentId).map((turn) => turn.teamId))
         : null;
     const links = turnTeams
       ? linked.filter((link) => turnTeams.has(link.teamId))
@@ -1389,9 +1223,7 @@ export function createSlackOwnerRequests(deps: {
         view.route === "background" && view.kind === "mcp_tool_call"
           ? "call"
           : view.route;
-      if (
-        (await deps.reachOf(view.cardAgentId).catch(() => "unlinked")) !== "ok"
-      )
+      if ((await deps.reachOf(view.agentId).catch(() => "unlinked")) !== "ok")
         return { placed: 0 };
       if (
         route === "background" &&
@@ -1417,14 +1249,14 @@ export function createSlackOwnerRequests(deps: {
         view.status === "pending" &&
         view.route === "turn" &&
         (await waitsFor(view)) &&
-        (await deps.reachOf(view.cardAgentId).catch(() => "unlinked")) === "ok"
+        (await deps.reachOf(view.agentId).catch(() => "unlinked")) === "ok"
       )
         await placeEverywhere(view, "turn");
       await withOwnerLock(view.ownerSub, async () => {
         for (const kind of ["turn", "background", "call"] as const) {
           for (const card of await cards.findOpenCards({
             ownerSub: view.ownerSub,
-            agentId: view.cardAgentId,
+            agentId: view.agentId,
             kind,
           })) {
             const links = await workspaceLinks(view.ownerSub);
@@ -1745,147 +1577,9 @@ export function createSlackOwnerRequests(deps: {
             continue;
           await api.place(id);
         }
-        if (deps.questions)
-          for (const runId of await deps.questions.open(200)) {
-            if ((await cards.cardsOfRequest(runId)).length > 0) continue;
-            const q = await questionViewOf(runId);
-            if (!q || Date.now() - Date.parse(q.askedAt) < BACKGROUND_DELAY_MS)
-              continue;
-            await api.placeQuestion(runId);
-          }
       } finally {
         sweeping = false;
       }
-    },
-
-    async placeQuestion(runId: string): Promise<{ placed: number }> {
-      const q = await questionViewOf(runId);
-      if (!q || q.status !== "asking") return { placed: 0 };
-      if ((await cards.cardsOfRequest(runId)).length > 0) return { placed: 0 };
-      if (await deps.ownerActive(q.ownerSub).catch(() => false))
-        return { placed: 0 };
-      if (
-        (await deps.reachOf(q.driverAgentId).catch(() => "unlinked")) !== "ok"
-      )
-        return { placed: 0 };
-      let placed = 0;
-      for (const link of await workspaceLinks(q.ownerSub)) {
-        const done = await withOwnerLock(q.ownerSub, () =>
-          placeQuestionOn(q, link),
-        ).catch((err: unknown) => {
-          getLogger().warn(
-            { runId, code: slackErrorCode(err) },
-            "owner_request.question_place_failed",
-          );
-          return false;
-        });
-        if (done) placed++;
-      }
-      return { placed };
-    },
-
-    async settleQuestion(runId: string): Promise<void> {
-      const q = await questionViewOf(runId);
-      if (!q || q.status === "asking") return;
-      await withOwnerLock(q.ownerSub, () =>
-        settleQuestionItems(q, "settled"),
-      ).catch((err: unknown) =>
-        getLogger().warn(
-          { runId, code: slackErrorCode(err) },
-          "owner_request.question_settle_failed",
-        ),
-      );
-    },
-
-    async answerQuestion(input: {
-      runId: string;
-      fields: unknown;
-      slackUserId: string;
-      teamId: SlackWorkspace;
-      inList: boolean;
-      reply: SlackPrivateReply;
-    }): Promise<void> {
-      if (!deps.questions) return;
-      const ports = deps.questions;
-      const q = await questionViewOf(input.runId);
-      if (!q) return;
-      const note = async (text: string) => {
-        if (
-          !input.inList &&
-          (await noteOnCard(
-            async (ownerSub) =>
-              (await cards.cardsOfRequest(input.runId)).find(
-                (card) =>
-                  card.kind === "question" &&
-                  card.teamId === input.teamId &&
-                  card.ownerSub === ownerSub,
-              ),
-            input.slackUserId,
-            text,
-          ))
-        )
-          return;
-        await input
-          .reply(text)
-          .catch((err: unknown) =>
-            getLogger().warn(
-              { runId: input.runId, code: slackErrorCode(err) },
-              "owner_request.reply_failed",
-            ),
-          );
-      };
-      const answered = input.inList
-        ? null
-        : { teamId: input.teamId, text: "Already answered." };
-      const refused = await clickRefusal({
-        slackUserId: input.slackUserId,
-        ownerSub: q.ownerSub,
-        agentId: q.driverAgentId,
-        teamId: input.teamId,
-      });
-      if (refused) {
-        await note(refused);
-        return;
-      }
-      if (q.status !== "asking") {
-        let noted = false;
-        try {
-          noted = await withOwnerLock(q.ownerSub, () =>
-            settleQuestionItems(q, "settled", answered),
-          );
-        } finally {
-          if (!noted) await note("Already answered.");
-        }
-        return;
-      }
-      const parsed = answerFromFields(input.fields, q.options, input.runId);
-      if ("hint" in parsed) {
-        await note(parsed.hint);
-        return;
-      }
-      const { result, noted } = await withOwnerLock(q.ownerSub, async () => {
-        const outcome = await ports.answer({
-          runId: input.runId,
-          text: parsed.text,
-          ownerSub: q.ownerSub,
-        });
-        const fresh = await questionViewOf(input.runId);
-        const drawn =
-          fresh && fresh.status !== "asking"
-            ? await settleQuestionItems(
-                fresh,
-                outcome === "applied" ? "answered" : "settled",
-                outcome === "not-actionable" ? answered : null,
-              )
-            : false;
-        return { result: outcome, noted: drawn };
-      });
-      if (result === "not-actionable" && !noted)
-        await note("Already answered.");
-      getLogger().info(
-        { runId: input.runId, result, teamId: input.teamId },
-        "owner_request.question_answered",
-      );
     },
 
     async released(input: {

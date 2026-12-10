@@ -12,7 +12,6 @@ import {
   ANN_ROLL_REV,
   DISABLED_BY_KEY,
   DISABLED_KEY,
-  INVOCATIONS_ACTIVE_KEY,
   ANN_KIT_UPDATE_PENDING,
   ANN_STARTER_KIT,
   LAST_ACTIVITY_KEY,
@@ -80,9 +79,6 @@ export interface AgentsRepository {
     id: string,
   ): Promise<{ owner: string; agentId: string; environmentOf?: string } | null>;
   patchAnnotation(id: string, key: string, value: string): Promise<void>;
-  setInvocationPin(id: string): Promise<boolean>;
-  readInvocationPin(id: string): Promise<string | null>;
-  releaseInvocationPin(id: string, resourceVersion: string): Promise<void>;
   patchAnnotations(
     id: string,
     annotations: Record<string, string | null>,
@@ -256,7 +252,6 @@ export function createAgentsRepository(
           }),
           [STOP_REQUESTED_KEY]: stamp,
           [ACTIVE_SESSION_KEY]: "",
-          [INVOCATIONS_ACTIVE_KEY]: "",
           ...(opts.idle && {
             [LAST_ACTIVITY_KEY]: STALE_ACTIVITY,
             [RECLAIMED_AT_KEY]: "",
@@ -484,44 +479,6 @@ export function createAgentsRepository(
       return typeof environmentOf === "string" && environmentOf !== ""
         ? { owner, agentId: id, environmentOf }
         : { owner, agentId: id };
-    },
-
-    async setInvocationPin(id) {
-      for (let attempt = 0; ; attempt++) {
-        const obj = await k8s.getCustomObject(AGENTS_PLURAL, id);
-        if (!obj || obj.metadata?.annotations?.[STOP_REQUESTED_KEY])
-          return false;
-        try {
-          await k8s.patchCustomObject(AGENTS_PLURAL, id, {
-            metadata: {
-              resourceVersion: obj.metadata?.resourceVersion,
-              annotations: { [INVOCATIONS_ACTIVE_KEY]: "true" },
-            },
-          });
-          return true;
-        } catch (e) {
-          if (!isConflict(e) || attempt >= PIN_CONFLICT_RETRIES) throw e;
-        }
-      }
-    },
-
-    async readInvocationPin(id) {
-      const obj = await k8s.getCustomObject(AGENTS_PLURAL, id);
-      if (obj?.metadata?.annotations?.[INVOCATIONS_ACTIVE_KEY] !== "true")
-        return null;
-      return obj.metadata.resourceVersion ?? null;
-    },
-
-    async releaseInvocationPin(id, resourceVersion) {
-      await k8s.patchCustomObject(AGENTS_PLURAL, id, {
-        metadata: {
-          resourceVersion,
-          annotations: {
-            [LAST_ACTIVITY_KEY]: new Date().toISOString(),
-            [INVOCATIONS_ACTIVE_KEY]: "",
-          },
-        },
-      });
     },
 
     async patchAnnotation(id, key, value) {
