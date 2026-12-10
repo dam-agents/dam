@@ -205,7 +205,7 @@ class FakeApi(_Served):
             {
                 "id": a["metadata"]["name"],
                 "name": a["spec"].get("name") or a["metadata"]["name"],
-                "description": (a["spec"].get("description") or "").strip(),
+                "description": a["spec"].get("description") or "",
             }
             for a in self.agents
             if a.get("spec", {}).get("sentry") is True

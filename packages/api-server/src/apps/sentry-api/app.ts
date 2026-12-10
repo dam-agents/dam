@@ -119,7 +119,7 @@ export function createSentryApi(deps: {
       .map((agent) => ({
         id: agent.id,
         name: agent.spec.name || agent.id,
-        description: (agent.spec.description ?? "").trim(),
+        description: agent.spec.description ?? "",
       }));
     return c.json({ agents });
   });

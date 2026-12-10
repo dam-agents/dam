@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API's list of Agents, over HTTP. `GET /internal/sentry/agents` answers exactly the Agents with Sentry on, each with its id, its name (its id when it has none) and its trimmed description, so Sentry's onboarding learns about Agents from the store `agentStore.authority` puts in charge and not from the Kubernetes API. The answer is the same whether the Agents are read from their custom resources (`crd`) or from the control rows they were copied into (`postgres`, `contract`), so a switch onboards no Agent again. A store that cannot be read fails the request and is never answered as an empty list; every request without the install's service token is refused.
+// TEST_OVERVIEW: the in-cluster Sentry API's list of Agents, over HTTP. `GET /internal/sentry/agents` answers exactly the Agents with Sentry on, each with its id, its name (its id when it has none) and its description as stored (the onboarder trims it, as it did the custom resource's), so Sentry's onboarding learns about Agents from the store `agentStore.authority` puts in charge and not from the Kubernetes API. The answer is the same whether the Agents are read from their custom resources (`crd`) or from the control rows they were copied into (`postgres`, `contract`), so a switch onboards no Agent again. A store that cannot be read fails the request and is never answered as an empty list; every request without the install's service token is refused.
 import { describe, expect, it } from "vitest";
 import { createSentryApi } from "../../apps/sentry-api/app.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
@@ -72,7 +72,7 @@ const SENTRY_AGENTS = [
   {
     id: "agent-w",
     name: "Workbench",
-    description: "Reads and summarizes issues.",
+    description: "  Reads and summarizes issues.\n",
   },
   {
     id: "agent-unnamed",

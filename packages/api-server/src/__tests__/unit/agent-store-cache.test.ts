@@ -79,10 +79,14 @@ const agentRows = (
 
 const world = async () => {
   let fleet: AgentRows[] = [rowsOf({})];
+  let onRead: () => void = () => {};
   const observed: Array<{ kind: string; id: string | undefined }> = [];
   vi.resetModules();
   vi.doMock("../../modules/agent-store/control-read.js", () => ({
-    readAgentRows: async () => fleet,
+    readAgentRows: async () => {
+      onRead();
+      return fleet;
+    },
     readOneAgent: async (_db: unknown, id: string) =>
       fleet.find((row) => row.agent.id === id) ?? null,
   }));
@@ -109,6 +113,9 @@ const world = async () => {
     observed,
     setFleet: (next: AgentRows[]) => {
       fleet = next;
+    },
+    setOnRead: (hook: () => void) => {
+      onRead = hook;
     },
   };
 };
@@ -241,5 +248,24 @@ describe("the row-backed Agent cache", () => {
       { kind: "add", id: "agent-abc" },
       { kind: "update", id: "agent-abc" },
     ]);
+  });
+
+  // TEST_SCENARIO: A read a change overtook is discarded. Before any read was stored the cache holds no Agents, so a list that answered then would report an empty fleet while Agents exist, and Sentry's onboarding would drop every one of them. Such a list refuses instead.
+  it("refuses a list while every read is overtaken before one was stored", async () => {
+    const { cache, setOnRead } = await world();
+    setOnRead(() => cache.invalidate(null));
+    await expect(cache.list()).rejects.toThrow(/no read of the Agents/);
+  });
+
+  // TEST_SCENARIO: An overtaken first read is tried again, so a list answers the fleet once a read is stored, without the caller seeing the race.
+  it("answers the fleet when a read after an overtaken one is stored", async () => {
+    const { cache, setOnRead } = await world();
+    let reads = 0;
+    setOnRead(() => {
+      reads += 1;
+      if (reads === 1) cache.invalidate(null);
+    });
+    const listed = await cache.list();
+    expect(listed.map((obj) => obj.metadata?.name)).toEqual(["agent-abc"]);
   });
 });
