@@ -65,20 +65,23 @@ function bindingFrom(
  * limit with the least left today among those that count those calls. A
  * dollar Connection is counted by its own limits, the agent limit, the own
  * limit and the ceiling; a subscription or Bob Connection only by its own
- * limits, because the others count dollars alone. No limit, no row.
+ * limits, because the others count dollars alone. No limit, no row. The
+ * agent limits and Connection limits that count its calls are its own and
+ * those of its parent when it is a sub-agent, so `agentIds` names both.
  */
 export function bindingOf(input: {
-  agentId: string;
+  agentIds: readonly string[];
   limits: readonly SpendLimitView[];
   ceiling: SpendCeilingView | null;
   connections: readonly GrantedConnection[];
 }): SpendBinding[] {
-  const { agentId, limits, ceiling, connections } = input;
+  const { agentIds, limits, ceiling, connections } = input;
   const dollarWide: SpendBindingCandidate[] = [
     ...limits
       .filter(
         (limit) =>
-          (limit.scope.kind === "agent" && limit.scope.agentId === agentId) ||
+          (limit.scope.kind === "agent" &&
+            agentIds.includes(limit.scope.agentId)) ||
           limit.scope.kind === "owner",
       )
       .map(candidateOf),
@@ -91,7 +94,7 @@ export function bindingOf(input: {
         (limit) =>
           limit.unit === unit &&
           ((limit.scope.kind === "connection" &&
-            limit.scope.agentId === agentId &&
+            agentIds.includes(limit.scope.agentId) &&
             limit.scope.connectionId === connectionId) ||
             (limit.scope.kind === "owner-connection" &&
               limit.scope.connectionId === connectionId)),

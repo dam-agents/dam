@@ -537,6 +537,107 @@ describe("ext-authz gate", () => {
     expect(repo.inserts).toBe(0);
   });
 
+  // TEST_SCENARIO: a sub-agent's model call is refused at a spend limit. The spend check found the payer, the sub-agent's parent, and the gate asks the owner its questions for that payer; the call itself names no payer.
+  it("asks a refused call's spend questions for the payer the check found", async () => {
+    const asked: { agentId: string; ownerSub: string }[] = [];
+    const checked: Record<string, unknown>[] = [];
+    const gate = createExtAuthzGate({
+      toolAccess: noToolAccessLimit,
+      toolCallLabels: noToolCallLabels,
+      waitingRuleSpeaksFor: ruleSpeaksFor,
+      repo: makeFakeRepo().repo,
+      bus: makeFakeBus().bus,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
+      identityResolver,
+      ruleMatcher: noMatchRules,
+      providerScopes: noProviderScopes,
+      holdSeconds: 30,
+      spend: {
+        checkCall: async (call) => {
+          checked.push({ ...call });
+          return {
+            verdict: "refuse",
+            payer: "builder",
+            reason: "limit",
+            response: { status: 429, headers: {}, body: "" },
+            questions: [],
+          };
+        },
+      },
+      questions: {
+        ask: async ({ agentId, ownerSub }) => {
+          asked.push({ agentId, ownerSub });
+        },
+      },
+      platformAllowedAuthorities: [],
+    });
+
+    const verdict = await gate.gateRequest({
+      agentId: "tester",
+      host: "llm.example.com",
+      port: 443,
+      tls: true,
+      method: "POST",
+      path: "/v1/messages",
+      spendCall: {
+        callId: "call-1",
+        connectionId: "conn-1",
+        providers: ["anthropic"],
+        sessionId: null,
+        dialect: "anthropic-messages",
+      },
+    });
+
+    expect(verdict).toMatchObject({ verdict: "refuse", basis: "spend" });
+    expect(checked).toEqual([
+      expect.not.objectContaining({ payer: expect.anything() }),
+    ]);
+    expect(asked).toEqual([{ agentId: "builder", ownerSub: "user-1" }]);
+  });
+
+  // TEST_SCENARIO: the spend check cannot say who pays, because the store of parents is down. The gate does not decide the call: the check's failure is the gate's, which the gateway's check server answers with a denial.
+  it("fails with the spend check when the check cannot find the payer", async () => {
+    const gate = createExtAuthzGate({
+      toolAccess: noToolAccessLimit,
+      toolCallLabels: noToolCallLabels,
+      waitingRuleSpeaksFor: ruleSpeaksFor,
+      repo: makeFakeRepo().repo,
+      bus: makeFakeBus().bus,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
+      identityResolver,
+      ruleMatcher: { match: async () => ({ verdict: "allow", rule: anyRule }) },
+      providerScopes: noProviderScopes,
+      holdSeconds: 30,
+      spend: {
+        checkCall: async () => {
+          throw new Error("parents unreadable");
+        },
+      },
+      questions: noQuestions,
+      platformAllowedAuthorities: [],
+    });
+
+    await expect(
+      gate.gateRequest({
+        agentId: "tester",
+        host: "api.x",
+        port: 443,
+        tls: true,
+        method: "POST",
+        path: "/v1/messages",
+        spendCall: {
+          callId: "call-1",
+          connectionId: "conn-1",
+          providers: ["anthropic"],
+          sessionId: null,
+          dialect: "anthropic-messages",
+        },
+      }),
+    ).rejects.toThrow("parents unreadable");
+  });
+
   it("inserts a pending row, publishes the synth frame, and waits for verdict via bus", async () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();

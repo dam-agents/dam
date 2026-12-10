@@ -27,7 +27,10 @@ import { childrenOf, parentLabel } from "../domain/github-parent.js";
 import { formatScope, scopeKindOf, scopeOf } from "../domain/github-scope.js";
 import { formatToolAccess } from "../domain/grant-tool-access.js";
 import { formatToolMode } from "../domain/tool-mode.js";
-import { readAgentGrants } from "./resolve-agent-connections.js";
+import {
+  readAgentGrants,
+  refusedByServer,
+} from "./resolve-agent-connections.js";
 
 const HEADER = [
   "ID",
@@ -258,9 +261,17 @@ export function buildListCommand(
           trpcCall(() => trpc.connections.list.query()),
         ]);
         exitOnServiceError(grantsRes, host);
-        exitOnServiceError(allRes, host);
+        /* UNIT_BOUNDARY_DESCRIPTION: a caller the server refuses the account's connections, such as an Agent's own key, still reads what an Agent holds: each grant carries its connection, and those are shown. */
+        const all = allRes.ok
+          ? allRes.value
+          : refusedByServer(allRes.error)
+            ? grantsRes.value.flatMap((g) =>
+                g.connection ? [g.connection] : [],
+              )
+            : null;
+        if (all === null) exitOnServiceError(allRes, host);
 
-        const byId = new Map(allRes.value.map((c) => [c.id, c]));
+        const byId = new Map((all ?? []).map((c) => [c.id, c]));
         const grantsById = new Map(
           grantsRes.value.map((g) => [g.connectionId, g]),
         );

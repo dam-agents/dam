@@ -8,6 +8,7 @@ import {
   lt,
   lte,
   ne,
+  or,
   sql,
   spendCalls,
   spendDaily,
@@ -169,6 +170,13 @@ export function createSpendLedger(db: Db): SpendLedger {
     sql`${spendDaily[key]} + excluded.${sql.identifier(spendDaily[key].name)}`;
   const sumOf = (key: Counted) =>
     sql<string>`coalesce(sum(${spendDaily[key]}), 0)`;
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the rows an Agent's counter counts: the calls the Agent pays for and the calls it makes. A row is one or the other or both, and is summed once. */
+  const paidOrMadeBy = (agentId: string) =>
+    or(
+      eq(spendDaily.payerAgentId, agentId),
+      eq(spendDaily.callingAgentId, agentId),
+    );
 
   const callsAsDays = (at: CallWindow) =>
     db
@@ -380,7 +388,7 @@ export function createSpendLedger(db: Db): SpendLedger {
         .with({ scope: "agent" }, (c) =>
           and(
             eq(spendDaily.day, c.day),
-            eq(spendDaily.payerAgentId, c.agentId),
+            paidOrMadeBy(c.agentId),
             eq(spendDaily.unit, c.unit),
           ),
         )
@@ -394,7 +402,7 @@ export function createSpendLedger(db: Db): SpendLedger {
         .with({ scope: "connection" }, (c) =>
           and(
             eq(spendDaily.day, c.day),
-            eq(spendDaily.payerAgentId, c.agentId),
+            paidOrMadeBy(c.agentId),
             eq(spendDaily.connectionId, c.connectionId),
           ),
         )
@@ -434,6 +442,7 @@ export function createSpendLedger(db: Db): SpendLedger {
       const rows = await db
         .selectDistinct({
           payerAgentId: spendDaily.payerAgentId,
+          callingAgentId: spendDaily.callingAgentId,
           connectionId: spendDaily.connectionId,
           sessionId: spendDaily.sessionId,
           unit: spendDaily.unit,
@@ -445,7 +454,10 @@ export function createSpendLedger(db: Db): SpendLedger {
             eq(spendDaily.day, day),
             ne(spendDaily.refusedCalls, 0),
             agentIds
-              ? inArray(spendDaily.payerAgentId, [...agentIds])
+              ? or(
+                  inArray(spendDaily.payerAgentId, [...agentIds]),
+                  inArray(spendDaily.callingAgentId, [...agentIds]),
+                )
               : undefined,
           ),
         );
@@ -506,7 +518,7 @@ export function createSpendLedger(db: Db): SpendLedger {
         .where(
           and(
             eq(spendDaily.ownerSub, ownerSub),
-            agentId === null ? undefined : eq(spendDaily.payerAgentId, agentId),
+            agentId === null ? undefined : paidOrMadeBy(agentId),
             eq(spendDaily.day, day),
           ),
         )

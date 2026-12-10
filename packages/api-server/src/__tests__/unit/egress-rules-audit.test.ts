@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: the audit line of a rule an owner writes, edits or revokes names the rule's path without the query values it carries. The rule keeps the whole path, because it matches it, and the log keeps the path and the names of its query parameters.
+import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
 import { describe, expect, it, vi, type MockInstance } from "vitest";
 import { createEgressRulesService } from "../../modules/egress-rules/services/egress-rules-service.js";
 import type { EgressRulesRepository } from "../../modules/egress-rules/infrastructure/egress-rules-repository.js";
@@ -62,6 +63,8 @@ function world(seed: EgressRuleRow[] = []) {
   } as unknown as EgressRulesRepository;
   const l7Hosts: AgentL7HostsPort = { set: async () => {} };
   const service = createEgressRulesService({
+    ...signedInOwner(),
+    copyHost: noHostCopy,
     repo,
     l7Hosts,
     trustedHosts: [],

@@ -1,5 +1,11 @@
-import type { Db } from "db";
-import type { EgressRulesService } from "api-server-api";
+import { randomUUID } from "node:crypto";
+import { sql, type Db } from "db";
+import {
+  CHILD_INHERITED_SOURCE,
+  type EgressRulesService,
+} from "api-server-api";
+import { hostCopy } from "./domain/host-copy.js";
+import type { EgressRuleRow } from "./domain/types.js";
 import { createEgressRulesRepository } from "./infrastructure/egress-rules-repository.js";
 import {
   createEgressRulesService,
@@ -19,6 +25,7 @@ import {
   type OwnerEgressPort,
 } from "./services/child-egress-seeder.js";
 import { createEgressRuleWriter } from "./services/egress-rule-writer.js";
+import { reachesPastDriver } from "./domain/driver-reach.js";
 import { createAgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import type { AgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import { reconcileL7Promotions } from "./services/l7-promotion-reconcile.js";
@@ -26,7 +33,7 @@ import type { K8sClient } from "../agents/infrastructure/k8s.js";
 import { AGENTS_PLURAL } from "../agents/infrastructure/labels.js";
 
 export function composeEgressRulesModule(
-  deps: Omit<CreateEgressRulesServiceDeps, "repo"> & { db: Db },
+  deps: Omit<CreateEgressRulesServiceDeps, "repo" | "copyHost"> & { db: Db },
 ): {
   service: EgressRulesService;
 } {
@@ -35,8 +42,44 @@ export function composeEgressRulesModule(
     service: createEgressRulesService({
       ...serviceDeps,
       repo: createEgressRulesRepository(db),
+      copyHost: createHostCopyAdapter(db),
     }),
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a parent's copy of its rules for one host onto its sub-agent, in one transaction that holds the sub-agent's copy lock. Both Agents' rules are read inside it, so the copy is decided on what it writes against. Each rule is written as copied from the parent. A rule the store answers with the other verdict, because one was written meanwhile, rolls the whole copy back, so a copy never lands without its denies. */
+export function createHostCopyAdapter(
+  db: Db,
+): CreateEgressRulesServiceDeps["copyHost"] {
+  return ({ parentId, agentId, host, decidedBy }) =>
+    db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(pg_catalog.hashtext(${`egress-copy:${agentId}`}))`,
+      );
+      const repo = createEgressRulesRepository(tx);
+      const copy = hostCopy(
+        host,
+        await repo.listForAgent(parentId),
+        await repo.listForAgent(agentId),
+      );
+      if (!copy.ok) return { copy, written: [] };
+      const written: EgressRuleRow[] = [];
+      for (const rule of copy.rules) {
+        const row = await repo.insert({
+          id: randomUUID(),
+          agentId,
+          ...rule,
+          decidedBy,
+          source: CHILD_INHERITED_SOURCE,
+        });
+        if (row.verdict !== rule.verdict)
+          throw new Error(
+            `a rule for ${row.host} changed while it was copied; nothing was copied`,
+          );
+        written.push(row);
+      }
+      return { copy, written };
+    });
 }
 
 export { ruleSpeaksFor } from "./domain/rule-speaks-for.js";
@@ -185,9 +228,35 @@ export function createL7PromotionReconcile(
 
 export { createAgentL7HostsPort };
 
+/* UNIT_BOUNDARY_DESCRIPTION: one sync of an Agent's Connection rules is one transaction, so a sync that fails writes nothing: no rule, and no record that a rule is kept out. */
 export function createConnectionRulesSyncAdapter(db: Db): ConnectionRulesSync {
+  return {
+    syncForAgent: (input) =>
+      db.transaction((tx) =>
+        createConnectionRulesSync({
+          repo: createEgressRulesRepository(tx),
+        }).syncForAgent(input),
+      ),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether one Agent's own network rules, as they are at this moment, let through every request an allow rule would. A grant to a sub-agent asks it for each host: a rule the granting principal does not fully reach is not granted. An allow for a wildcard host is never reached, because the check reads one named host at a time; a person grants those. */
+export function composeBoundaryReach(
+  db: Db,
+): (agentId: string) => Promise<(allow: ReachAsked) => boolean> {
   const repo = createEgressRulesRepository(db);
-  return createConnectionRulesSync({ repo });
+  return async (agentId) => {
+    const rules = await repo.listForAgent(agentId);
+    return (allow) =>
+      !allow.host.trim().startsWith("*") && !reachesPastDriver(allow, rules);
+  };
+}
+
+interface ReachAsked {
+  host: string;
+  port?: number;
+  method: string;
+  pathPattern: string;
 }
 
 export function createEgressRulesCleanupHook(

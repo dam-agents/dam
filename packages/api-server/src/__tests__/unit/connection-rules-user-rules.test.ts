@@ -36,6 +36,20 @@ function fakeRepo(seed: EgressRuleRow[]) {
           r.status === "active" &&
           r.source.startsWith("connection:"),
       ),
+    listConnectionKeptOutForAgent: async (agentId: string) =>
+      rows.filter(
+        (r) =>
+          r.agentId === agentId &&
+          r.status === "revoked" &&
+          r.source.startsWith("connection:"),
+      ),
+    insertKeptOut: async (row: NewEgressRule) => {
+      rows.push({ ...row, decidedAt: new Date(0), status: "revoked" });
+    },
+    forget: async (id: string) => {
+      const index = rows.findIndex((x) => x.id === id);
+      if (index >= 0) rows.splice(index, 1);
+    },
     listUserRulesForHost: async (agentId: string, host: string) =>
       rows.filter(
         (r) =>

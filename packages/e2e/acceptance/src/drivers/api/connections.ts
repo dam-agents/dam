@@ -46,6 +46,14 @@ export function apiConnections(world: World): ConnectionsDriver {
       }
       world.note({ step: "grant", connectionName, agentName, refusal });
     },
+    async take(person, connectionName, agentName) {
+      await person.api.connections.updateAgentConnections.mutate({
+        agentId: world.agent(agentName).id,
+        grant: [],
+        revoke: [world.connection(connectionName).id],
+      });
+      world.note({ step: "connection taken", connectionName, agentName });
+    },
     async expectGrantRefused(_person, reason) {
       expect(refusal, "the grant was accepted").toBeDefined();
       expect(refusal!).toMatch(reason);

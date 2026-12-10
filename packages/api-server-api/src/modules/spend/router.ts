@@ -1,5 +1,6 @@
 import { t } from "../../trpc.js";
 import {
+  onAccount,
   onAgents,
   onAgent,
   agentRef,
@@ -11,16 +12,12 @@ import {
   spendCeilingSetInputSchema,
   spendDailyInputSchema,
   spendSessionsInputSchema,
+  spendSetAccountLimitInputSchema,
   spendSetLimitInputSchema,
   spendStatusInputSchema,
   spendSubAgentsInputSchema,
   spendTurnsInputSchema,
 } from "./schemas.js";
-import type { SpendLimitScope } from "./types.js";
-
-function limitTarget(scope: SpendLimitScope) {
-  return agentRef("agentId" in scope ? scope.agentId : undefined);
-}
 
 export const spendRouter = t.router({
   daily: onAgent({
@@ -90,8 +87,12 @@ export const spendRouter = t.router({
   setLimit: onAgent({
     permission: "spendLimits:manage",
     input: spendSetLimitInputSchema,
-    agent: (input) => limitTarget(input.scope),
+    agent: (input) => agentRef(input.scope.agentId),
   }).mutation(({ ctx, input }) => ctx.spend.setLimit(input)),
+
+  setAccountLimit: onAccount({ permission: "spendLimits:manage" })
+    .input(spendSetAccountLimitInputSchema)
+    .mutation(({ ctx, input }) => ctx.spend.setAccountLimit(input)),
 
   ceilings: t.router({
     list: onInstall({ permission: "install:manage" }).query(({ ctx }) =>

@@ -26,6 +26,7 @@ import {
   noConnectionsParent,
   type StoredSecret,
   unused,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 const NOW_MS = 1_800_000_000_000;
@@ -90,6 +91,7 @@ function makeService(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
+    grantCheck: ownerGrantCheck(OWNER),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo,
     secretStore: store,

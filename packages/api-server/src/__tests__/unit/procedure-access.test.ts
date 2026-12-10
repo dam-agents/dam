@@ -55,6 +55,67 @@ describe("the access every procedure declares", () => {
     });
   });
 
+  // TEST_SCENARIO: an Agent holds `connections:manage` on its sub-agents, so every procedure that asks for it is listed here. The two that write an Agent's set of Connections go through the one write that holds a grant to what its granting principal holds. The third only picks, among the Connections an Agent already holds, the one it uses first. A new procedure that asks for it fails here until a person has read what it would let an Agent grant.
+  it("asks for connections:manage in three procedures only, each decided on the Agent it changes", () => {
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "connections:manage",
+          )
+          .map(([path, { access }]) => [path, access?.on]),
+      ),
+    ).toEqual({
+      "connections.setAgentConnections": "agent",
+      "connections.updateAgentConnections": "agent",
+      "connections.setPreferredConnection": "agent",
+    });
+  });
+
+  // TEST_SCENARIO: an Agent holds `egressRules:manage` on its sub-agents, so every procedure that asks for it is listed here, each with who may call it. Two are an Agent's: copying its rules for one host, and removing an allow rule. Every other one refuses an Agent in its own service; a new procedure fails here until a person reads it and says which it is.
+  it("asks for egressRules:manage in ten procedures only, two of them an Agent's", () => {
+    const AGENTS = new Set(["egressRules.copy", "egressRules.revoke"]);
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "egressRules:manage",
+          )
+          .map(([path, { access }]) => [
+            path,
+            `${access?.on}, ${AGENTS.has(path) ? "an Agent's" : "the owner's"}`,
+          ]),
+      ),
+    ).toEqual({
+      "agents.setWebSearchControl": "agent, the owner's",
+      "approvals.approveForChildren": "agent, the owner's",
+      "egressRules.applyPreset": "agent, the owner's",
+      "egressRules.create": "agent, the owner's",
+      "egressRules.copy": "agent, an Agent's",
+      "egressRules.restorePlatformRule": "agent, the owner's",
+      "egressRules.revoke": "agent, an Agent's",
+      "egressRules.setChildEgress": "agent, the owner's",
+      "egressRules.update": "agent, the owner's",
+      "webSearch.setRule": "agent, the owner's",
+    });
+  });
+
+  // TEST_SCENARIO: an Agent holds `spendLimits:manage` on its sub-agents, so every procedure that asks for it is listed here. There are two. One is on an Agent: setting, changing and clearing a daily limit, where its service runs the escalation check. The other is a limit for all agents, on the account, where no Agent holds a role. A new procedure fails here until a person reads it and says whether an Agent may call it.
+  it("asks for spendLimits:manage in two procedures only", () => {
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "spendLimits:manage",
+          )
+          .map(([path, { access }]) => [path, access?.on]),
+      ),
+    ).toEqual({
+      "spend.setLimit": "agent",
+      "spend.setAccountLimit": "account",
+    });
+  });
+
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.
   it("never lets a read permission change anything", () => {
     const changingReads = procedures.filter(

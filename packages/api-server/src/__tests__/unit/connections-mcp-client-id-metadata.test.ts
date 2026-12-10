@@ -28,6 +28,7 @@ import {
   unused,
   fakeMcpToolLister,
   noConnectionsParent,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 /**
@@ -605,6 +606,7 @@ describe("discoverMcp", () => {
       slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
+      grantCheck: ownerGrantCheck(),
       templates: createConnectionTemplateRegistry(buildCatalog()),
       repo: unused(),
       secretStore: unused<SecretStore>(),

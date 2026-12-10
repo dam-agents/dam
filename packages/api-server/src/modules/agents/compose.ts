@@ -1,4 +1,5 @@
 import { getLogger } from "../../core/logger.js";
+import type { RefuseUndecidable } from "../../core/escalation.js";
 import {
   PROVIDER_TEMPLATE_IDS,
   providerTypeForTemplateId,
@@ -127,6 +128,8 @@ export function composeAgentsModule(deps: {
   startPair?: AgentsServiceDeps["startPair"];
   copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
   viewer: Authenticated | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
+  refuseUndecidable: RefuseUndecidable;
   actor?: string;
   actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
@@ -148,6 +151,7 @@ export function composeAgentsModule(deps: {
   return {
     agents: createAgentsService({
       repo,
+      refuseUndecidable: deps.refuseUndecidable,
       agentEnvRepo,
       agentIdleTimeoutMinutes: deps.agentIdleTimeoutMinutes,
       agentDefaultLimits: deps.agentDefaultLimits,
@@ -548,7 +552,7 @@ export function composeParentRowsCleanup(db: Db): {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent. A path that gives an Agent something by itself, such as a provider just connected, asks it first and gives a sub-agent nothing: a sub-agent holds only what its parent held when it was made, and what the owner gives it by name. */
+/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent. A path that grants an Agent something by itself, such as a provider just connected, asks it first and grants a sub-agent nothing: a sub-agent holds only what its parent held when it was made, and what the owner grants it by name. */
 export function composeStoredParents(
   db: Db,
 ): (agentIds: readonly string[]) => Promise<ReadonlySet<string>> {
@@ -573,12 +577,23 @@ export function childrenTakingConnections(
   return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or null for an Agent that took none from a parent, for the connections module to copy that parent's tool access onto the child's new grants.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or the stored parent of a sub-agent, or null for an Agent with neither. The connections module copies that parent's tool access onto the child's new grants, and never lets such a child act as its owner on the platform.
 export function connectionsParentOf(
   db: Db,
 ): (agentId: string) => Promise<string | null> {
   const repo = createInheritanceRepository(db);
-  return (agentId) => repo.connectionsParentOf(agentId);
+  const storedParent = storedParentOf(db);
+  return async (agentId) =>
+    (await repo.connectionsParentOf(agentId)) ?? (await storedParent(agentId));
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A grant to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row grants nothing. */
+export function storedParentOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const parents = createAgentParentsRepository(db);
+  return async (agentId) =>
+    (await parents.parentsOf([agentId])).get(agentId) ?? null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, or null for a root Agent, for the egress gate to hold the child to its ancestors' channel limits.

@@ -283,7 +283,7 @@ describe("the roles", () => {
       expect(grants(ROLES.editor, p), p).toBe(false);
   });
 
-  // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its sub-agents, which it makes, renames and deletes, its artifacts, Environments, schedules and skills; and on its sub-agents, driving their work: their sessions, files, machine, starting and stopping them, and their schedules. On a sub-agent it manages no Agents, since sub-agents are one level deep, and no role of an Agent disables or enables one, which only a person does. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.
+  // TEST_SCENARIO: the changes an Agent's key could ever be allowed to make are exactly the Agent's own work: its sub-agents, which it makes, renames and deletes, its artifacts, Environments, schedules and skills; and on its sub-agents, driving their work: their sessions, files, machine, starting and stopping them, and their schedules. On its sub-agents it also grants and takes back Connections and network rules, and sets a daily spend limit, the three changes there that are not their work: the service that writes each holds every grant to what the granting principal itself holds, and refuses an Agent every other write under those permissions, so none of them grants reach by itself. A sub-agent's calls count against every limit of the parent that pays for them, whatever limit the sub-agent has, and only a person continues past a limit, which takes `approvals:manage`. On a sub-agent it manages no Agents, since sub-agents are one level deep, and no role of an Agent disables or enables one, which only a person does. A new one fails here until a person has read every procedure that asks for it, and what each sets off, and adds it.
   it("let an Agent's key change only the closed list of the Agent's own work", () => {
     const changes = (role: "agent" | "parentAgent") =>
       ROLES[role].filter((p) => p.endsWith(":manage"));
@@ -295,10 +295,13 @@ describe("the roles", () => {
       "skills:manage",
     ]);
     expect(changes("parentAgent")).toEqual([
+      "connections:manage",
+      "egressRules:manage",
       "files:manage",
       "lifecycle:manage",
       "schedules:manage",
       "sessions:manage",
+      "spendLimits:manage",
       "terminal:manage",
     ]);
     for (const role of ["agent", "parentAgent"] as const)

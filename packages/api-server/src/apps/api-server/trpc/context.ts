@@ -1,5 +1,9 @@
 import type { ApiContext, Authenticated, RequestAccess } from "api-server-api";
 import {
+  refuseUndecidable,
+  type ActingPrincipal,
+} from "../../../core/escalation.js";
+import {
   accountOfUser,
   ChannelType,
   signedInEmailOf,
@@ -13,6 +17,7 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  storedParentOf,
   launchParentOf,
   composeAgentResources,
   composeSubAgentsOf,
@@ -107,6 +112,7 @@ import { ownsRegisteredAgent } from "../../../modules/usage/infrastructure/agent
 import {
   composeEgressRulesModule,
   createConnectionRulesSyncAdapter,
+  composeBoundaryReach,
   createEgressRuleWriterAdapter,
   createKitRulesSeederAdapter,
 } from "../../../modules/egress-rules/compose.js";
@@ -271,13 +277,21 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       if (mode !== "user") return false;
       return featureOnForUser(mode, (await features.flags())[feature]);
     };
+    /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, for every write that grants an Agent something or that only the owner makes. Each such write is bounded by this, in its own service. */
+    const acting: ActingPrincipal = {
+      principal: { kind: access.actor.kind, id: access.actor.id },
+      parentOf: storedParentOf(db),
+    };
+    const signedIn = caller.credential.kind === "session";
+    const refuseUndecidableWrite = refuseUndecidable(acting, signedIn);
     const connections = composeConnectionsForOwner({
       ownerId: owner,
-      signedIn: caller.credential.kind === "session",
+      signedIn,
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       launchParentOf: launchParentOf(db),
+      grantCheck: { ...acting, reaches: composeBoundaryReach(db) },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
@@ -366,6 +380,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       owner: owner,
       actor: actor,
       viewer: caller,
+      refuseUndecidable: refuseUndecidableWrite,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       db,
       telegramBinding: telegramBindFlows
@@ -569,6 +584,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       db,
       ownerSub: owner,
       actor: actor,
+      acting,
+      signedIn,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       isAgentOwnedBy,
       l7Hosts,
@@ -589,6 +606,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const { service: approvals } = composeApprovalsService({
       db,
+      refuseUndecidable: refuseUndecidableWrite,
       ownerSub: owner,
       actor: actor,
       actorEmail: signedInEmailOf(caller),
@@ -619,6 +637,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const webSearch = composeWebSearchForOwner({
       db,
+      refuseUndecidable: refuseUndecidableWrite,
       controlOf: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
       platformSearch: config.webSearchApiKey !== null,
@@ -904,6 +923,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       budgets,
       spend: spendForOwner({
         ownerSub: owner,
+        acting,
+        signedIn,
         agentBinding: access.agents,
         isAgentOwnedBy: (agentId, ownerSub) =>
           agentsRepo.isOwnedBy(agentId, ownerSub),

@@ -1914,7 +1914,7 @@ export function createMcpSession(
       },
     );
 
-  registerSpendLimitsTool(server, { status: deps.spendStatus });
+  registerSpendLimitsTool(server, { agentId, status: deps.spendStatus });
 
   registerSubAgentTools(server, {
     kept: deps.keptSubAgents ?? false,

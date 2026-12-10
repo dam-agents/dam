@@ -14,14 +14,23 @@ export interface FanOutPort {
       { hosts: { host: string; port?: number; pathPattern?: string }[] }
     >;
     ownedSourceIds: ReadonlySet<string>;
+    keepOut?: GrantKeepOut;
   }): Promise<void>;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a host of a Connection stays out of the Agent that is granted it, because the granting principal does not reach all of that host. */
+export type GrantKeepOut = (
+  connectionId: string,
+  allow: { host: string; port?: number; method: string; pathPattern: string },
+) => boolean;
 
 export interface ContributionFanOutInput {
   agentId: string;
   ownerId: string;
   grantedConnections: Connection[];
   allOwnerConnectionIds: ReadonlySet<string>;
+  /* UNIT_BOUNDARY_DESCRIPTION: set when the grants being written are bounded by what an Agent holds: the new rules are recorded as the granting principal's, and each host it does not reach is kept out. */
+  grant?: { by: string; keepOut: GrantKeepOut };
 }
 
 export interface ContributionFanOut {
@@ -41,6 +50,7 @@ export function createContributionFanOut(deps: {
     ownerId,
     grantedConnections,
     allOwnerConnectionIds,
+    grant,
   }: ContributionFanOutInput): Promise<void> {
     await deps.port.setConnectionGrants(
       agentId,
@@ -74,9 +84,10 @@ export function createContributionFanOut(deps: {
     }
     await deps.port.syncEgressHosts({
       agentId,
-      decidedBy: ownerId,
+      decidedBy: grant?.by ?? ownerId,
       grants: egressGrants,
       ownedSourceIds: allOwnerConnectionIds,
+      ...(grant ? { keepOut: grant.keepOut } : {}),
     });
   }
 

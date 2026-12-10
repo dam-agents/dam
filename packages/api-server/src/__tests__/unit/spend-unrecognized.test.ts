@@ -12,7 +12,6 @@ function record(over: Partial<CallRecord>): CallRecord {
   return {
     callId: "1-worker-1",
     agentId: "agent-1",
-    payer: "agent-1",
     connectionId: "conn-1",
     providers: ["anthropic"],
     sessionId: null,

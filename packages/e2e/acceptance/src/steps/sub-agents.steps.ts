@@ -83,10 +83,11 @@ Given(
     setup.script(agent, (self) => makes(world.unique(made), self)),
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the agent lists agents as the CLI's table, one short line per agent with its name. The mock answers with the end of a command's output only, and the JSON of one sub-agent, which carries every permission its parent has on it, is longer than that. */
 Given(
   "{string} answers with the agents it sees on the platform",
   async ({ setup }, agent: string) =>
-    setup.script(agent, onThePlatform("agent list --json")),
+    setup.script(agent, onThePlatform("agent list")),
 );
 
 Given(

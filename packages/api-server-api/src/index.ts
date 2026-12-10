@@ -286,7 +286,9 @@ export {
   spendCeilingUsdTextSchema,
   spendCeilingUserSchema,
   spendDailyInputSchema,
+  isAccountLimitScope,
   spendLimitAmountTextSchema,
+  spendSetAccountLimitInputSchema,
   spendSetLimitInputSchema,
 } from "./modules/spend/schemas.js";
 export {
@@ -335,6 +337,7 @@ export type {
   SpendSessionRow,
   SpendSessions,
   SpendSessionsInput,
+  SpendSetAccountLimitInput,
   SpendSetLimitInput,
   SpendCeilingEntry,
   SpendCeilingList,
@@ -998,6 +1001,7 @@ export type {
   EgressRulesService,
   PlatformRuleState,
   ChildEgressState,
+  EgressHostCopy,
 } from "./modules/egress-rules/types.js";
 export {
   PLATFORM_ENVIRONMENTS_SOURCE,

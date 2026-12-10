@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createBuiltinContributions } from "../../modules/runtime-delivery/services/builtin-contributions.js";
 import { createWebSearchGatePorts } from "../../modules/web-search/compose.js";
 import { stubAgentsService } from "../helpers/agents-service-stub.js";
+import { refuseUndecidable } from "../../core/escalation.js";
 
 const create = { name: "test-agent", image: "example.com/agent:latest" };
 
@@ -24,6 +25,33 @@ describe("an agent's web search control", () => {
     expect(patchSpec.mock.calls[0]![2]).toEqual({ webSearchControl: patched });
     expect(pushRuntimeState).toHaveBeenCalledWith("agent-1");
   });
+
+  // TEST_SCENARIO: an Agent turns web search control on or off on agent-1, its sub-agent; it is refused, the spec is not patched and no runtime state is pushed
+  it.each([true, false])(
+    "is the owner's to set: an Agent setting it %s is refused",
+    async (value) => {
+      const { agents, patchSpec, pushRuntimeState } = stubAgentsService(
+        () => ({}),
+        {
+          refuseUndecidable: refuseUndecidable(
+            {
+              principal: { kind: "agent", id: "builder" },
+              parentOf: async () => "builder",
+            },
+            false,
+          ),
+        },
+      );
+      await expect(
+        agents.update({ id: "agent-1", webSearchControl: value }),
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringMatching(/Web search control/),
+      });
+      expect(patchSpec).not.toHaveBeenCalled();
+      expect(pushRuntimeState).not.toHaveBeenCalled();
+    },
+  );
 
   // TEST_SCENARIO: a child of an agent with control on is created with control on; a child of an agent without it is not.
   it.each([
