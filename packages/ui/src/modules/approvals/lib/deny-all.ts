@@ -18,14 +18,22 @@ export function denyBatches(ids: readonly string[]): string[][] {
   return batches;
 }
 
+function requestsNoun(count: number): "request" | "requests" {
+  return count === 1 ? "request" : "requests";
+}
+
+export function denyAllLabel(count: number): string {
+  return `Deny ${String(count)} ${requestsNoun(count)}`;
+}
+
 export function denyAllPrompt(count: number): {
   title: string;
   message: string;
   confirmLabel: string;
 } {
-  const noun = count === 1 ? "request" : "requests";
+  const noun = requestsNoun(count);
   return {
-    title: `Deny ${String(count)} ${noun}?`,
+    title: `${denyAllLabel(count)}?`,
     message: `Each ${noun === "request" ? "request is" : "of them is"} denied once. Nothing is remembered, so the agent asks again if it tries again.`,
     confirmLabel: `Deny ${String(count)}`,
   };

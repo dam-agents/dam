@@ -86,7 +86,7 @@ function PanelDivider({
  * the conversation. A phone keeps the sections, Processes too, in a screen of
  * their own, each folding from its header, and the bell in the header. The
  * bell is drawn once, in one place or the other.
- * Approvals opens as a drawer over the chat, so the slot keeps whatever it
+ * The Notifications drawer opens over the chat, so the slot keeps whatever it
  * shows.
  */
 export function ClassicChatLayout({

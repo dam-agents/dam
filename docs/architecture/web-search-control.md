@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-12-08
+Last verified: 2026-12-10
 
 A model provider can run a web search for the model inside a model call.
 That search leaves from the provider's network, so the agent's egress rules never see it or the query the model wrote.
@@ -54,7 +54,7 @@ A sub-agent's search asks its driver, as its network requests do.
 
 With no rule, a search in a run nobody attends is refused at once, following [owner requests in Slack](slack-owner-requests.md).
 The refusal leaves its approval for the owner, and says how to add a rule that lets such runs search.
-Otherwise the search waits as a **web search approval**, where network approvals show: in the agent's open conversations, on Home and behind the approvals bell.
+Otherwise the search waits as a **web search approval**, where network approvals show: in the agent's open conversations, on Home and behind the bell, in Notifications.
 A retry of the same search joins the waiting approval.
 A search that names a Connection the Agent no longer holds a grant of is refused, because an approve once answers only a request that still holds its Connection.
 
