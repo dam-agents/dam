@@ -196,10 +196,10 @@ jobs:
         run: |
           set -euo pipefail
           url=postgresql://postgres@localhost:5432
-          for db in agent_store control_grants harness_config controller_store slack_dm_bridge; do
+          for db in agent_store control_grants harness_config controller_store slack_dm_bridge agent_parents; do
             createdb -h localhost -U postgres "$db"
           done
-          for db in agent_store control_grants slack_dm_bridge; do
+          for db in agent_store control_grants slack_dm_bridge agent_parents; do
             DATABASE_URL="$url/$db" mise run //packages/db:migrate
           done
           HARNESS_CONFIG_DATABASE_URL="$url/harness_config" \
@@ -208,6 +208,8 @@ jobs:
             mise run //packages/api-server:test:control-grants
           AGENT_STORE_DATABASE_URL="$url/agent_store" \
             mise run //packages/api-server:test:agent-store
+          AGENT_PARENTS_DATABASE_URL="$url/agent_parents" \
+            mise run //packages/api-server:test:agent-parents
           SLACK_DM_BRIDGE_DATABASE_URL="$url/slack_dm_bridge" \
             mise run //packages/api-server:test:slack-dm-bridge
           AGENT_STORE_DATABASE_URL="$url/controller_store" \

@@ -30,7 +30,7 @@ It is the plain create with the kit's grants, followed by the kit's Schedules an
 A plain create boots on the harness of the owner's default for new agents, else on the install's default harness.
 It grants one provider Connection of the caller's that this harness runs on, not every fitting one, and says which one it chose.
 A create may instead name the provider, the harness and the model, checked against the granted Connections before anything is written.
-Only a Template create gets a default provider: a bare image and a [sub-agent](invocations.md) hold only what they name.
+Only a Template create gets a default provider: a bare image and an [Invocation](invocations.md) target hold only what they name, a [sub-agent](sub-agents.md) only what its parent holds.
 Connecting a provider grants it to each of the owner's Agents that holds none, when it is the first of the owner's providers that Agent's harness runs on.
 
 The definition carries the image, the harness, limits, the disk, secret references and grants, but no desired state.
@@ -62,7 +62,6 @@ The controller's `Ready` condition is the one answer to "can I call this Agent?"
 That step bumps the Agent's activity in the Agent Store (steps 1 and 2).
 The controller sees the change and starts any Agent with recent activity, its gateway first because it starts slower (steps 3 to 6).
 The gateway keeps starting while the machine waits for the node's memory.
-Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 Waits on one Agent share one wake, and every successful call bumps the activity again, so any caller keeps the Agent warm.
 When the owner's runner was [scaled to zero](vm-runner-scale-to-zero.md), the wake starts its pod first, which adds a few seconds.
 

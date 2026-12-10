@@ -26,8 +26,9 @@ A credential proves a principal:
 
 ### Resources
 
-Resources form one tree: the install, then each account, then the account's Agents.
+Resources form one tree: the install, then each account, then the account's Agents, then each Agent's sub-agents.
 An account is its owner's, and its id is never the owner's user id.
+What **holds** an Agent is the next resource up: its parent for a sub-agent, its account for any other Agent.
 Every other record, such as a Schedule, an Egress Rule, an Environment, an artifact or an Approval, belongs to one Agent or to the account.
 The server reads which from the record, never from the request.
 
@@ -36,22 +37,28 @@ The server reads which from the record, never from the request.
 A permission reads or manages one thing, written `thing:read` or `thing:manage`.
 Managing a thing includes reading it.
 Making and deleting a thing is managing what contains it.
+So `agents:manage` on an account makes, renames and deletes its Agents, and on an Agent its sub-agents.
 A few permissions are used only by a person signed in, such as making keys, naming editors or accepting the terms; no key ever holds them.
 
 A role is a fixed set of permissions a principal has on a resource, from a relationship the platform stores:
 
-| Role          | Who                                | On                           | Gives                                               |
-| ------------- | ---------------------------------- | ---------------------------- | --------------------------------------------------- |
-| `owner`       | the account's user                 | the account and all it holds | every permission but managing the install           |
-| `editor`      | a person on an Agent's Editor List | that Agent                   | working with it as its owner does, leaving the list |
-| `agent`       | an Agent                           | itself                       | reading itself, and managing its own work           |
-| `parentAgent` | an Agent                           | its sub-agents               | reading them, and managing their schedules          |
-| `admin`       | a Platform Operator, signed in     | the install                  | managing the install                                |
+| Role          | Who                                | On                            | Gives                                                                        |
+| ------------- | ---------------------------------- | ----------------------------- | ---------------------------------------------------------------------------- |
+| `owner`       | the account's user                 | the account and all it holds  | every permission but managing the install                                    |
+| `editor`      | a person on an Agent's Editor List | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list |
+| `agent`       | an Agent                           | itself                        | reading itself, managing its own work and its sub-agents                     |
+| `parentAgent` | an Agent                           | its sub-agents                | reading them, and managing their schedules                                   |
+| `admin`       | a Platform Operator, signed in     | the install                   | managing the install                                                         |
 
 Only `owner` reaches down the tree.
 An Agent has a role only on Agents of its own account.
-No role an Agent can have gives it more to reach: no host, secret, Connection, machine, money, or person who can make it act.
-No stored relationship makes an Agent another's parent yet, so no Agent has the `parentAgent` role today.
+No role an Agent can have gives it more to reach: no host, secret, Connection, money, or person who can make it act.
+The one thing an Agent makes is a sub-agent, and the service that makes it bounds it ([sub-agents](sub-agents.md)).
+
+### Sub-agents
+
+A [sub-agent](sub-agents.md) is an Agent with a stored parent, another Agent of the same account.
+The parent has the `parentAgent` role on it, and an editor of the parent is an editor of it.
 
 ### API keys
 
@@ -76,6 +83,7 @@ Deleting an Agent revokes every key made for it.
 Every API procedure declares the one permission it needs and the kind of resource it acts on:
 
 - one Agent, named by the input, or by a record of it such as a schedule id;
+- what holds one Agent, its parent or its account, for renaming and deleting it;
 - the caller's Agents, for a list across them;
 - the caller's account;
 - the install.
@@ -86,6 +94,7 @@ A procedure that only needs a read permission is never a change.
 The enforcement point resolves the resource from the records and asks the decision.
 Allowed, it builds the request's access: who acts, the account whose data, budget and connections the request uses, and which Agents it reaches.
 The owner reaches every Agent of the account; any other role reaches only the Agents the call named.
+A list across Agents reaches, for an Agent, itself and each sub-agent its role there allows the permission on.
 The services are then composed for that account, and attribution names who acts.
 Before that decision, a request's context offers no service at all, so a procedure cannot use one undecided.
 
@@ -102,6 +111,8 @@ A record that does not exist, one the caller has no role on, and records of two 
 So a refusal never shows what exists.
 The [Public Agent Page](public-agent-page.md) is outside these rules: it shows an Agent its owner put in a channel, and nothing else.
 A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
+So is a rename or delete by a caller that sees the Agent but has no role on what holds it.
+**Not found** would read as "already deleted" to a caller that sees the Agent.
 
 ### The audit trail
 
@@ -117,17 +128,19 @@ So is every allowed change made through a role other than `owner`, naming the ro
 - A credential never adds to what its principal's roles give.
 - No key ever holds a permission only a sign-in may use.
 - An Agent never has a role on an Agent of another account.
+- An Agent never renames or deletes itself, its parent or a sibling.
 - A refusal for no role reads exactly like a record that does not exist.
 
 ## Known limits
 
-- No Agent has the `parentAgent` role until sub-agents are recorded as such.
+- A child an Agent launched with the older tools ([invocations](invocations.md), [environments](environments.md)) has no stored parent, so its Driver has no role on it.
 - A subscription is decided when it starts; it keeps running after a role is taken away until it is closed.
 - The usage and case-study inspectors and the Slack installer are gated by identity-provider roles, outside this model.
 
 ## Related
 
 - [agent-editors](agent-editors.md): the Editor List and what an editor sees.
+- [sub-agents](sub-agents.md): the stored parent, and what a new sub-agent holds.
 - [security-and-credentials](security-and-credentials.md): sign-in, API keys and operators.
 - [logging](logging.md): the security records.
 - [cli](cli.md): how the CLI signs in and uses keys.

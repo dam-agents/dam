@@ -24,7 +24,7 @@ const EDITOR: Extract<AgentAccess, { role: "editor" }> = {
   role: "editor",
   ownerEmail: "alice@example.com",
   editors: ["bob@example.com"],
-  permissions: [...ROLES.editor],
+  permissions: ROLES.editor.filter((p) => p !== "agents:manage"),
 };
 
 const lockedFor = (access: AgentAccess) =>

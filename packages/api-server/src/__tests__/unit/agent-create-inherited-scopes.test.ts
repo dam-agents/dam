@@ -31,6 +31,7 @@ function launcherHolding(
       platformConnection: async () => "conn-platform",
       accounts: async (ids) => ids.filter((id) => accounts.includes(id)),
       providerHarnesses: async () => new Map(),
+      heldBy: async () => ({ connectionIds: [], providers: [] }),
     },
   });
   return { ...stub, applied, asked };

@@ -27,6 +27,8 @@ export interface AgentView {
   defaultProvider?: AgentDefaultProvider;
   startsOn?: AgentStart;
   access?: AgentAccess;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent this one is a sub-agent of; null or absent for an Agent its account holds. */
+  parentId?: string | null;
 }
 
 export function displayState(agent: AgentView): string {

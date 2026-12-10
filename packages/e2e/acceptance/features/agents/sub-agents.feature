@@ -4,13 +4,11 @@ Feature: An agent's sub-agents
   A sub-agent never reaches more than its parent through anything an agent does.
   Only the owner, signed in, gives a sub-agent more than its parent holds.
 
-  # Every Rule here is skipped as well as marked @wip until the first
-  # implementation pull request of ADR-144 lets an agent make a sub-agent:
-  # its steps need the API that records a parent, and they land with it.
+  # A Rule that is skipped as well as marked @wip waits for a later
+  # implementation pull request: its steps need calls that land with it.
   # What a parent gives a sub-agent, and what the owner gives it beyond its
   # parent, is a spec of its own (#7248).
 
-  @skip @wip
   Rule: An agent makes sub-agents, one level deep
 
     Example: builder makes tester
@@ -37,17 +35,23 @@ Feature: An agent's sub-agents
       When Ada makes a sub-agent called "tester" under "builder"
       Then "tester" is a sub-agent of "builder"
 
-  @skip @wip
-  Rule: A sub-agent starts with a model provider and the platform's connection as itself, and nothing else
+  Rule: A sub-agent starts with the platform's connection as itself when its parent holds it, and with no other connection of its parent's
 
     Example: tester holds the platform's connection and not builder's weather connection
       Given Ada has a connection called "weather" to "api.weather.test"
-      And Ada has a running agent called "builder" that holds "weather" and makes a sub-agent called "tester" on the platform when it answers
+      And Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      And Ada has granted "weather" to "builder"
       When Ada sends "Make tester" to "builder"
-      Then "tester" holds the platform's connection as itself
+      Then "tester" is a sub-agent of "builder"
+      And "tester" holds the platform's connection as itself
       And "tester" does not hold the connection "weather"
 
-  @skip @wip
+    Example: tester holds no platform connection when Ada took it from builder
+      Given Ada has a running agent called "builder"
+      And Ada has taken the platform's connection from "builder"
+      When Ada makes a sub-agent called "tester" under "builder"
+      Then "tester" does not hold the platform's connection
+
   Rule: An agent sees itself and its own sub-agents on the platform, and no other agent
 
     Example: builder sees tester and not scratch
@@ -65,7 +69,6 @@ Feature: An agent's sub-agents
       Then Ada sees "tester" answer with "tester"
       And Ada sees "tester" answer without "builder"
 
-  @skip @wip
   Rule: An agent renames and deletes its own sub-agents, and never itself, its parent or a sibling
 
     Example: builder deletes tester
@@ -109,7 +112,6 @@ Feature: An agent's sub-agents
       Then the platform refuses "builder"
       And Ada sees an agent called "probe"
 
-  @skip @wip
   Rule: Deleting an agent deletes its sub-agents
 
     Example: tester goes when Ada deletes builder
@@ -175,7 +177,6 @@ Feature: An agent's sub-agents
       Then the platform refuses "builder"
       And Ada sees "tester" disabled
 
-  @skip @wip
   Rule: An editor of an agent is an editor of its sub-agents
 
     Example: Ben sees tester, a sub-agent of the builder he edits
@@ -190,8 +191,18 @@ Feature: An agent's sub-agents
       When Ben makes a sub-agent called "checker" under "builder"
       Then "checker" is a sub-agent of "builder"
 
-  @todo
+  # The test install allows two sub-agents per agent (helm/values-e2e.yaml), so
+  # the Example starts three machines. The server's own tests hold the limit
+  # when many creates arrive together.
   Rule: An agent holds at most as many sub-agents as the install allows, ten unless the operator says otherwise
+
+    Example: builder cannot make a third sub-agent where the install allows two
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And "builder" has a sub-agent called "checker"
+      And "builder" makes a sub-agent called "linter" on the platform when it answers
+      When Ada sends "Make linter" to "builder"
+      Then the platform refuses "builder"
+      And Ada has no agent called "linter"
 
   # Waits for the owner's switches on an agent's key (#7425): until then an
   # agent's key holds everything its roles give.

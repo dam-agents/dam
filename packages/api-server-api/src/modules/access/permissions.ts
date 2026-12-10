@@ -18,7 +18,7 @@ function permissionTable<Name extends PermissionName>(
 export const PERMISSIONS = permissionTable({
   "agents:manage": {
     about:
-      "make Agents, change their name, description and avatar, and delete them",
+      "make, rename and delete the Agents something holds: on an account, its Agents; on an Agent, its sub-agents",
   },
   "agents:read": {
     about:

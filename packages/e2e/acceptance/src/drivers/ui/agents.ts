@@ -49,6 +49,9 @@ export function uiAgents(world: World, pages: Pages): AgentsDriver {
     async make() {
       test.skip(true, "the web UI makes an agent from a starter kit");
     },
+    async makeSubAgent() {
+      test.skip(true, "the web UI makes no sub-agent");
+    },
     async expectProvider() {
       test.skip(true, "no UI driver for an agent's providers yet");
     },

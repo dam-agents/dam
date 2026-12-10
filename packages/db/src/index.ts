@@ -30,6 +30,7 @@ export {
   environmentAgentVisits,
   agentKeys,
   agentEditors,
+  agentParents,
   agentChatFormPreferences,
   agentChildEgressGrants,
   agentSessions,

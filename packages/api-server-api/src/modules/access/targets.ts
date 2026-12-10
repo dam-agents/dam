@@ -9,7 +9,10 @@ import type { AccountId } from "./resources.js";
  * once it has decided. A procedure acts on one Agent, named directly or
  * through records that belong to it; across the Agents the caller reaches;
  * on the caller's account; or on the install. The server reads which Agent a
- * record belongs to from the record, never from the request.
+ * record belongs to from the record, never from the request. `holder` is
+ * what holds the Agent a call names, where renaming and deleting that Agent
+ * are decided: its parent for a sub-agent, else its account, so no Agent is
+ * ever decided on itself for them.
  */
 export type AgentRef =
   | { kind: "agent"; agentId: string }
@@ -25,6 +28,7 @@ export function agentRef(agentId: string | undefined): AgentRef | null {
 
 export type Target =
   | { on: "agent"; agent: AgentRef }
+  | { on: "holder"; agentId: string }
   | { on: "agents" }
   | { on: "account" }
   | { on: "install" };

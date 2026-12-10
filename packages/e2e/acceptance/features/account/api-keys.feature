@@ -86,11 +86,6 @@ Feature: API keys
       When Ada makes an API key for "helper" that may "connections:manage" there
       Then Ada is told an agent may never hold "connections:manage"
 
-    Example: Ada cannot make a key for helper that manages agents
-      Given Ada has a running agent called "helper"
-      When Ada makes an API key for "helper" that may "agents:manage" there
-      Then Ada is told an agent may never hold "agents:manage"
-
   Rule: Deleting an agent revokes every key for it
 
     Example: Ada's key for scratch stops working once scratch is deleted
