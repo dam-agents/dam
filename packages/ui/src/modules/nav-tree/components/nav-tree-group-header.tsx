@@ -33,6 +33,7 @@ const TOOLTIP_SIDE = "top";
 
 interface Props {
   agent: AgentView;
+  orderScope: string;
   folded: boolean;
   hasRows: boolean;
   alert: boolean;
@@ -59,10 +60,12 @@ interface Props {
  * The header's hints open above it, so none covers the header's controls or
  * the group's rows. The header sticks to the top while its group scrolls, and
  * an own Agent's header carries the drag and Alt+Up and Alt+Down of the
- * Agents' manual order; a Shared Agent's takes no drop from it.
+ * Agents' manual order, taking a drop only from a header of its own level
+ * (`orderScope`); a Shared Agent's takes no drop from it.
  */
 export function NavTreeGroupHeader({
   agent,
+  orderScope,
   folded,
   hasRows,
   alert,
@@ -78,7 +81,7 @@ export function NavTreeGroupHeader({
   actions,
 }: Props) {
   const drag = useOrderDrag({
-    scope: isOwnAgent(agent) ? "agents" : "shared-agents",
+    scope: orderScope,
     id: agent.id,
     ready: orderReady,
     onMove,

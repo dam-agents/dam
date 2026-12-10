@@ -38,10 +38,11 @@ export function NavTreeShared({
 
   if (shared.length === 0) return null;
 
-  const group = (agent: AgentView) => (
+  const group = (agent: AgentView, level: string | null) => (
     <NavTreeSharedGroup
       key={agent.id}
       agent={agent}
+      level={level}
       unfolded={unfold.isUnfolded(agent.id)}
       onUnfoldChange={(open) => unfold.setUnfolded(agent.id, open)}
       stopped={stopped.get(agent.id) ?? null}
@@ -62,9 +63,9 @@ export function NavTreeShared({
       </div>
       {nestSubAgents(shared).map(({ agent, subAgents }) => (
         <Fragment key={agent.id}>
-          {group(agent)}
+          {group(agent, null)}
           <NavTreeSubAgents parent={agent}>
-            {subAgents.map(group)}
+            {subAgents.map((sub) => group(sub, agent.id))}
           </NavTreeSubAgents>
         </Fragment>
       ))}

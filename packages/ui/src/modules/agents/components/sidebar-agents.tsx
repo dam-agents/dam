@@ -17,6 +17,7 @@ import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { findAgent, useAgents } from "../api/queries.js";
 import { useSidebarAgents } from "../hooks/use-sidebar-agents.js";
 import { useSidebarOrderActions } from "../hooks/use-sidebar-order-actions.js";
+import { levelScope } from "../lib/sidebar-order.js";
 import { nestSubAgents } from "../lib/sub-agents.js";
 import { CreateAgentMenu } from "./create-agent-menu.js";
 import { SidebarAgentActions } from "./sidebar-agent-actions.js";
@@ -77,12 +78,14 @@ export function SidebarAgents({
   const topIds = nested.map(({ agent }) => agent.id);
   const row = (
     agent: AgentView,
+    level: string | null,
     shownAgentIds: readonly string[],
     subAgents: readonly AgentView[] = [],
   ) => (
     <SidebarAgentRow
       key={agent.id}
       agent={agent}
+      orderScope={levelScope("own", level)}
       viewing={agent.id === sidebarAgent}
       selected={agent.id === sidebarAgent}
       current={agent.id === openAgentId && !sessionOpen}
@@ -108,6 +111,7 @@ export function SidebarAgents({
             {subAgents.map((sub) =>
               row(
                 sub,
+                agent.id,
                 subAgents.map(({ id }) => id),
               ),
             )}
@@ -144,7 +148,9 @@ export function SidebarAgents({
         </p>
       )}
       <ul className="flex flex-col gap-px">
-        {nested.map(({ agent, subAgents }) => row(agent, topIds, subAgents))}
+        {nested.map(({ agent, subAgents }) =>
+          row(agent, null, topIds, subAgents),
+        )}
       </ul>
     </section>
   );

@@ -10,6 +10,7 @@ import { useAgents } from "../../agents/api/queries.js";
 import { CreateAgentMenu } from "../../agents/components/create-agent-menu.js";
 import { useSidebarAgents } from "../../agents/hooks/use-sidebar-agents.js";
 import { useSidebarOrderActions } from "../../agents/hooks/use-sidebar-order-actions.js";
+import { levelScope } from "../../agents/lib/sidebar-order.js";
 import { nestSubAgents } from "../../agents/lib/sub-agents.js";
 import { useSessionPins } from "../../sessions/api/session-pins.js";
 import { RenameSessionDialog } from "../../sessions/components/rename-session-dialog.js";
@@ -63,13 +64,18 @@ export function NavTree({
   const nested = nestSubAgents(agents);
   const topIds = nested.map(({ agent }) => agent.id);
 
-  const group = (agent: AgentView, levelIds: readonly string[]) => {
+  const group = (
+    agent: AgentView,
+    level: string | null,
+    levelIds: readonly string[],
+  ) => {
     const rows = groups.get(agent.id);
     if (!rows) return null;
     return (
       <NavTreeGroup
         key={agent.id}
         agent={agent}
+        orderScope={levelScope("own", level)}
         rows={rows}
         read={read}
         alerts={groupAlerts(rows)}
@@ -107,11 +113,12 @@ export function NavTree({
       {agentsLoading && <NavTreeGroupsSkeleton />}
       {nested.map(({ agent, subAgents }) => (
         <Fragment key={agent.id}>
-          {group(agent, topIds)}
+          {group(agent, null, topIds)}
           <NavTreeSubAgents parent={agent}>
             {subAgents.map((sub) =>
               group(
                 sub,
+                agent.id,
                 subAgents.map(({ id }) => id),
               ),
             )}

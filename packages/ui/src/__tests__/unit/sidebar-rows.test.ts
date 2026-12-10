@@ -45,6 +45,7 @@ const agentRow = (props: {
       TooltipProvider,
       null,
       createElement(SidebarAgentRow, {
+        orderScope: "own",
         agent,
         current: false,
         unread: true,

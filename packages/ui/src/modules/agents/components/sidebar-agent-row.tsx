@@ -17,6 +17,7 @@ import { SharedAgentIcon } from "./shared-agent-icon.js";
 
 interface Props {
   agent: AgentView;
+  orderScope: string;
   viewing: boolean;
   selected: boolean;
   current: boolean;
@@ -47,6 +48,7 @@ const HIDDEN_WHEN_REVEALED =
 
 export function SidebarAgentRow({
   agent,
+  orderScope,
   viewing,
   selected,
   current,
@@ -63,7 +65,7 @@ export function SidebarAgentRow({
 }: Props) {
   useAutoWakeOnSidebarOpen(agent, viewing);
   const drag = useOrderDrag({
-    scope: "agents",
+    scope: orderScope,
     id: agent.id,
     ready: orderReady,
     onMove,
