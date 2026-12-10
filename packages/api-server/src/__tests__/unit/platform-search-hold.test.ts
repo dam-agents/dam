@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the decision about a call of the platform's own search tool. It is the web search decision of the gateway in a tool's shape: the agent's web search rule answers without asking, an open child with no rule is refused, a scheduled run and a channel turn nobody attends are refused at once, and anything else waits as a web search approval marked as a platform search. A tool call cannot wait as long as an approval stays open, so the wait stops at its cap with "waiting" and leaves the approval open; a call with the same query joins it, and an approve once the owner gives after the call returned lets exactly one later call through, until the approval's expiry, and a deny once given then refuses the next call without asking again. The security log names the decision and never the query.
+// TEST_OVERVIEW: the decision about a call of the platform's own search tool. It is the web search decision of the gateway in a tool's shape: the agent's web search rule answers without asking, a scheduled run and a channel turn nobody attends are refused at once, and anything else waits as a web search approval marked as a platform search. A tool call cannot wait as long as an approval stays open, so the wait stops at its cap with "waiting" and leaves the approval open; a call with the same query joins it, and an approve once the owner gives after the call returned lets exactly one later call through, until the approval's expiry, and a deny once given then refuses the next call without asking again. The security log names the decision and never the query.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlatformSearchHold } from "../../modules/approvals/services/platform-search-hold.js";
 import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
@@ -316,22 +316,6 @@ describe("the hold of a platform search", () => {
       kind: "refuse",
       reason: "unattended",
     });
-  });
-
-  // TEST_SCENARIO: a sub-agent in open mode has no owner prompt of its own, so its search without a rule is refused and files nothing.
-  it("refuses an open child's search without a hold", async () => {
-    const w = world({
-      identity: {
-        ownerSub: "user-1",
-        agentId: "agent-1",
-        own: { mode: "open", parentAgentId: "parent-1" },
-      },
-    });
-    expect(await w.search("dam agents")).toMatchObject({
-      kind: "refuse",
-      reason: "child",
-    });
-    expect(w.repo.inserts).toBe(0);
   });
 
   // TEST_SCENARIO: a query can hold private data, so no security log line of a platform search carries the query or a hash of it, on any path: a rule, a hold, a capped wait.

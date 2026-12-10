@@ -181,14 +181,6 @@ export function createToolCallHold(deps: {
         ),
       });
 
-      if (identity.own?.mode === "open") {
-        log("warn", "egress.decision", {
-          decision: "deny",
-          reason: "open-child-unlisted",
-        });
-        return refuse("child");
-      }
-
       const key = toolCallKey(
         connection.connectionId,
         tool,
@@ -209,7 +201,7 @@ export function createToolCallHold(deps: {
         return { kind: "allow" };
       }
 
-      const attendee = identity.own?.parentAgentId ?? identity.agentId;
+      const attendee = identity.agentId;
       const decidedAt = Date.now();
       const routed = await routeHold(deps, {
         attendee,
@@ -250,7 +242,6 @@ export function createToolCallHold(deps: {
             ...(identity.environment
               ? { viaEnvironment: identity.environment }
               : {}),
-            ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
             ...(routed.refusedIn ? { refusedIn: routed.refusedIn } : {}),
           },
           expiresAt,
@@ -261,7 +252,6 @@ export function createToolCallHold(deps: {
           approvalId: pendingId,
           agentId: identity.agentId,
           ownerSub: identity.ownerSub,
-          ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
           ownerRoute: routed.route,
         });
       } else if (routed.route === "turn" && existing.ownerRoute !== "turn") {

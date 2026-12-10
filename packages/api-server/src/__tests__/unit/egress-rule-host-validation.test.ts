@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
 import {
-  childEgressSchema,
   egressRuleCreateInputSchema,
   starterKitEgressRuleSchema,
 } from "api-server-api";
@@ -90,24 +89,6 @@ describe("egressRuleCreateInputSchema host validation", () => {
     expect(starterKitEgressRuleSchema.safeParse({ host: "*" }).success).toBe(
       true,
     );
-  });
-
-  // TEST_SCENARIO: the rules a launching agent gives its sub-agent arrive as this schema, so a child's egress cannot hold a rule the gate never reads either.
-  it("refuses the same narrowing in a child's egress rules", () => {
-    expect(
-      childEgressSchema.safeParse({
-        open: [{ host: "*", method: "GET", verdict: "deny" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      childEgressSchema.safeParse({
-        open: [{ host: "*", pathPattern: "/v1/*", verdict: "allow" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      childEgressSchema.safeParse({ open: [{ host: "*", verdict: "deny" }] })
-        .success,
-    ).toBe(true);
   });
 });
 

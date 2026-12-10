@@ -30,8 +30,6 @@ import { createControlAgentsRepository } from "../agent-store/agents-repository.
 import { readsRows, type AgentStoreMode } from "../agent-store/fence.js";
 import { createAgentsRuntimeRepo } from "../runtime-delivery/infrastructure/outbox-repo.js";
 import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.js";
-import { createInheritanceRepository } from "./infrastructure/inheritance-repository.js";
-import { createChildEgressGrantsRepository } from "./infrastructure/child-egress-grants-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
 import { createAgentParentsRepository } from "./infrastructure/agent-parents-repository.js";
 import { agentResource } from "./domain/agent-resource.js";
@@ -123,7 +121,6 @@ export function composeAgentsModule(deps: {
     AgentsServiceDeps["readSlackLoopGuardDrops"]
   >;
   grantProvisioner?: AgentsServiceDeps["grantProvisioner"];
-  childEgress?: AgentsServiceDeps["childEgress"];
   newAgentDefault?: AgentsServiceDeps["newAgentDefault"];
   startPair?: AgentsServiceDeps["startPair"];
   copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
@@ -131,7 +128,6 @@ export function composeAgentsModule(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
   refuseUndecidable: RefuseUndecidable;
   actor?: string;
-  actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
 }): {
   agents: AgentsService;
@@ -160,7 +156,6 @@ export function composeAgentsModule(deps: {
       storageGate: deps.storageGate,
       owner: deps.owner,
       actor: deps.actor ?? deps.owner,
-      ...(deps.actorKind ? { actorKind: deps.actorKind } : {}),
       readTemplateSpec: deps.readTemplateSpec,
       lastHelloAt: async (agentId) =>
         (await agentsRuntimeRepo.get(agentId))?.runtimeLastHelloAt ?? null,
@@ -173,8 +168,6 @@ export function composeAgentsModule(deps: {
       onboardingChecklists: deps.onboardingChecklists,
       agentServiceStatus: createAgentServiceStatusClient(deps.namespace),
       grantProvisioner: deps.grantProvisioner,
-      inheritance: createInheritanceRepository(deps.db),
-      childEgress: deps.childEgress,
       newAgentDefault: deps.newAgentDefault,
       startPair: deps.startPair,
       copyToolApproval: deps.copyToolApproval,
@@ -561,32 +554,6 @@ export function composeStoredParents(
     new Set((await parents.parentsOf(agentIds)).keys());
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the children whose connections mirror an Agent's, for the connections module to keep them in step, and the cleanup that drops a deleted Agent's inheritance record.
-export function childrenMirroringConnections(
-  db: Db,
-): (parentAgentId: string) => Promise<string[]> {
-  const repo = createInheritanceRepository(db);
-  return (parentAgentId) => repo.childrenMirroringConnections(parentAgentId);
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, by `parent` or `subset`, for the connections module to carry a change of the Agent's scope on a Connection to the child's grant of it.
-export function childrenTakingConnections(
-  db: Db,
-): (parentAgentId: string) => Promise<string[]> {
-  const repo = createInheritanceRepository(db);
-  return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or the stored parent of a sub-agent, or null for an Agent with neither. The connections module copies that parent's tool access onto the child's new grants, and never lets such a child act as its owner on the platform.
-export function connectionsParentOf(
-  db: Db,
-): (agentId: string) => Promise<string | null> {
-  const repo = createInheritanceRepository(db);
-  const storedParent = storedParentOf(db);
-  return async (agentId) =>
-    (await repo.connectionsParentOf(agentId)) ?? (await storedParent(agentId));
-}
-
 /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A grant to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row grants nothing. */
 export function storedParentOf(
   db: Db,
@@ -594,82 +561,4 @@ export function storedParentOf(
   const parents = createAgentParentsRepository(db);
   return async (agentId) =>
     (await parents.parentsOf([agentId])).get(agentId) ?? null;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, or null for a root Agent, for the egress gate to hold the child to its ancestors' channel limits.
-export function launchParentOf(
-  db: Db,
-): (agentId: string) => Promise<string | null> {
-  const repo = createInheritanceRepository(db);
-  return (agentId) => repo.launchParentOf(agentId);
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the nearest Agent on a child's launch chain, the child itself first, whose egress is its own (open or scoped), for the egress gate to decide its requests under; null when every Agent up the chain follows its parent, so the gate resolves the chain as it always has. A chain is walked through the inheritance records alone, which every child that can have egress of its own carries, and at most MAX_INHERITANCE_DEPTH Agents up.
-export function nearestOwnEgress(db: Db): (agentId: string) => Promise<{
-  agentId: string;
-  mode: "open" | "scoped";
-  parentAgentId: string;
-} | null> {
-  const repo = createInheritanceRepository(db);
-  return async (agentId) => {
-    let current = agentId;
-    for (let depth = 0; depth < MAX_INHERITANCE_DEPTH; depth++) {
-      const row = await repo.get(current);
-      if (!row) return null;
-      if (row.egressFrom !== "parent")
-        return {
-          agentId: current,
-          mode: row.egressFrom,
-          parentAgentId: row.parentAgentId,
-        };
-      current = row.parentAgentId;
-    }
-    return null;
-  };
-}
-
-const MAX_INHERITANCE_DEPTH = 16;
-
-// UNIT_BOUNDARY_DESCRIPTION: the owner's toggle that lets an Agent's sub-agents and Environments have network access of their own, wider than the Agent's. Only a root Agent's toggle counts: a driver anywhere down a launch chain is granted when the root of its chain is, so a child never gives its own children more than the owner allowed at the root, and a chain longer than MAX_INHERITANCE_DEPTH is never granted.
-export function childEgressGrants(db: Db): {
-  isGrantedFor(driverId: string): Promise<boolean>;
-  isGranted(agentId: string): Promise<boolean>;
-  rootOf(agentId: string): Promise<string | null>;
-  set(agentId: string, on: boolean, decidedBy: string): Promise<void>;
-} {
-  const inheritance = createInheritanceRepository(db);
-  const grants = createChildEgressGrantsRepository(db);
-  async function rootOf(agentId: string): Promise<string | null> {
-    let current = agentId;
-    for (let depth = 0; depth < MAX_INHERITANCE_DEPTH; depth++) {
-      const row = await inheritance.get(current);
-      if (!row) return current;
-      current = row.parentAgentId;
-    }
-    return null;
-  }
-  return {
-    async isGrantedFor(driverId) {
-      const root = await rootOf(driverId);
-      return root !== null && (await grants.isGranted(root));
-    },
-    isGranted: (agentId) => grants.isGranted(agentId),
-    rootOf,
-    set: (agentId, on, decidedBy) => grants.set(agentId, on, decidedBy),
-  };
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a child's inheritance record, for a check that only its launching agent may change its open egress.
-export function inheritanceOf(db: Db): (agentId: string) => Promise<{
-  parentAgentId: string;
-  egressFrom: "parent" | "open" | "scoped";
-} | null> {
-  const repo = createInheritanceRepository(db);
-  return (agentId) => repo.get(agentId);
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the children whose egress is their own, for the L7 projection to take their own rules rather than their Owning Agent's.
-export function ownEgressAgentIds(db: Db): () => Promise<Set<string>> {
-  const repo = createInheritanceRepository(db);
-  return async () => new Set(await repo.listOwnEgressAgentIds());
 }

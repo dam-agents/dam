@@ -66,7 +66,6 @@ function setup(agents: AgentView[] = [builder]) {
       updateIdentity: vi.fn(),
       unlockedCharacters: vi.fn(),
       runtimeFleet: vi.fn(),
-      kept: vi.fn(),
     }),
   });
   const run = (args: string[], exitCode: number) =>

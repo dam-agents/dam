@@ -25,7 +25,7 @@ The internal features today:
 
 - advanced connection types;
 - the processes panel ([agent-processes](agent-processes.md));
-- Environments and kept sub-agents ([environments](environments.md), [invocations](invocations.md));
+- Environments ([environments](environments.md));
 - the Hermes harness;
 - GitHub Enterprise hosts ([github-connections](github-connections.md));
 - network approvals in the chat ([security-and-credentials](security-and-credentials.md));

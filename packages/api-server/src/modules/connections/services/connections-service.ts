@@ -382,14 +382,8 @@ export function createConnectionsService(deps: {
     connectionId: string;
     harness: string;
   } | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the children whose connections follow an Agent's (launched with connections from their parent), which take the Agent's whole set each time it changes. */
-  mirroredChildren?: (agentId: string) => Promise<string[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: every child that took connections from an Agent, kept in step or given a list; a change of the Agent's scope on a Connection reaches each one's grant of it. */
-  connectionChildren?: (agentId: string) => Promise<string[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from at launch, mirrored or a subset, or null for an Agent that took none from a parent. A new grant of a child copies the tool access of this parent's grant of the same Connection. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an Environment included, or null for every other Agent. A new grant of a sub-agent copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, for the rule that a key may pass a channel-limited Connection down its launch chain: the gate already holds the child to its ancestors' limits. */
-  launchParentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. Every set of grants is checked against it under the grant lock, whoever calls. */
   grantCheck: GrantCheck;
 }): ConnectionsService & ManagedProviderConnections {
@@ -1698,7 +1692,7 @@ export function createConnectionsService(deps: {
     );
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A child that took its connections from a parent, mirrored or a subset, copies what the parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules. A grant bounded by what an Agent holds copies that Agent's access the same way. A Connection the parent does not hold, and every grant of an Agent with no such parent, takes the starting access. A parent's channel limit is not copied: the gateway holds a child to its ancestors' limits, so a change there cannot be missed. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A sub-agent copies what its parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules. A grant bounded by what an Agent holds copies that Agent's access the same way. A Connection the parent does not hold, and every grant of an Agent with no parent, takes the starting access. A parent's channel limit is not copied: a Connection held with one is only the owner's to grant, signed in. */
   async function initialAccessFor(
     owned: readonly Connection[],
     agentId: string,
@@ -1717,21 +1711,6 @@ export function createConnectionsService(deps: {
     for (const grant of await deps.repo.listAgentGrants(parentAgentId))
       initial.set(grant.connectionId, grant.toolAccess);
     return initial;
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: every Agent up a target's launch chain, read from the launch parent alone with a seen-set so a cycle ends. A child that took no connections from its parent is on the chain too, since the gate holds it to the ancestors' channel limits. */
-  async function launchAncestors(agentId: string): Promise<Set<string>> {
-    const seen = new Set([agentId]);
-    const ancestors = new Set<string>();
-    let current = agentId;
-    for (;;) {
-      const parent = await deps.launchParentOf(current);
-      if (parent === null || seen.has(parent)) break;
-      seen.add(parent);
-      ancestors.add(parent);
-      current = parent;
-    }
-    return ancestors;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a grant, logged with who really acted, and worded so the caller reads what the boundary Agent lacks and who can grant it instead. */
@@ -1758,7 +1737,7 @@ export function createConnectionsService(deps: {
     });
     const message = {
       "not-held": `An agent grants only a connection it holds. ${boundary} does not hold "${name}"; only the owner, signed in, grants it.`,
-      "channel-limited": `"${name}" is limited to some Slack channels for ${boundary}. Only the owner, signed in, grants a connection with such a limit.`,
+      slack: `An agent never grants a Slack connection, "${name}" included; only the owner, signed in, grants it.`,
     }[refusal.reason];
     return new TRPCError({ code: "FORBIDDEN", message });
   }
@@ -1789,7 +1768,9 @@ export function createConnectionsService(deps: {
         g,
       ]),
     );
-    const refusal = grantEscalation(input.toGrant, holds);
+    const refusal = grantEscalation(input.toGrant, holds, (id) =>
+      input.ownerById.get(id),
+    );
     if (refusal !== null) throw refused(refusal);
     for (const id of input.toGrant) {
       const held = holds.get(id)!;
@@ -1869,17 +1850,12 @@ export function createConnectionsService(deps: {
     const toGrant = deduped.filter((id) => !currentIds.has(id));
     if (!deps.signedIn && toGrant.length > 0) {
       /*
-       * UNIT_BOUNDARY_DESCRIPTION: while any grant of a Slack Account carries a channel limit, giving that Connection to an Agent needs a person signed in, since a key could otherwise hand a limited Account to an Agent nobody limited. A sub-agent is the exception: when a launch ancestor of it holds the Connection, the child gets no more than that ancestor has, since the gate holds the child to every ancestor's limit on every request; so a key may pass it down the launch chain, and spawning keeps working. Only the Connections being granted are asked about, so nothing else costs a read.
+       * UNIT_BOUNDARY_DESCRIPTION: while any grant of a Slack Account carries a channel limit, giving that Connection to an Agent needs a person signed in, since a key could otherwise hand a limited Account to an Agent nobody limited. Only the Connections being granted are asked about, so nothing else costs a read.
        */
       const limited = await deps.repo.limitedGrantHolders(toGrant);
       if (limited.size > 0) {
-        const heldAbove = new Set<string>();
-        for (const ancestor of await launchAncestors(input.agentId))
-          for (const grant of await deps.repo.listAgentGrants(ancestor))
-            heldAbove.add(grant.connectionId);
-        const refused = toGrant.filter(
-          (connectionId) =>
-            limited.has(connectionId) && !heldAbove.has(connectionId),
+        const refused = toGrant.filter((connectionId) =>
+          limited.has(connectionId),
         );
         if (refused.length > 0) {
           securityLog("warn", "connection.grant_channels_refused", {
@@ -2095,6 +2071,7 @@ export function createConnectionsService(deps: {
       const refusal = grantEscalation(
         [...desired].filter((id) => !before.has(id) && ownedById.has(id)),
         new Map(boundaryGrants.map((g) => [g.connectionId, g])),
+        (id) => ownedById.get(id),
       );
       if (refusal !== null)
         throw escalationRefused({
@@ -2173,7 +2150,6 @@ export function createConnectionsService(deps: {
     }
     await releaseUnnamed(agentId, touched);
     await reissueSharedTokens(agentId, issued, ownedById, opts.scopes);
-    await mirrorToChildren(agentId);
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: after a set of grants is written, or fails, the derived credential of each Connection it touched goes unless a grant names it: the Agent's own key unless its grant of that Connection names one, and every token of a GitHub sign-in or installation that no grant names. It reads the grants as they are, so it holds whichever step the set reached. */
@@ -2228,41 +2204,6 @@ export function createConnectionsService(deps: {
       if (unscoped.has(conn.id) && isDamConnection(conn.templateId))
         scopes.set(conn.id, PLATFORM_OWN_SCOPE);
     return scopes;
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new grant set reaches every child that mirrors it, and through each child its own mirroring children, once the parent's change is committed, each under its own lock. A new grant of a child copies the tool access of its parent's grant. A grant the parent holds with a scope of its own reaches the child with the same scope and a derived credential of the child's own, so the child is never granted more than its parent. The platform Connection reaches the child with the child's own scope whichever way the parent holds it, so a parent that acts as its owner never passes that on, and a child that held the owner's key from an earlier release is narrowed by its parent's next change. A set never takes a scope away. A child that refuses the set is logged and keeps what it had, and never undoes the parent's change. */
-  async function mirrorToChildren(agentId: string): Promise<void> {
-    if (!deps.mirroredChildren) return;
-    const grants = await deps.repo.listAgentGrants(agentId);
-    const set = grants.map((grant) => grant.connectionId);
-    const scopes = await scopesForChild(grants);
-    for (const child of await deps.mirroredChildren(agentId)) {
-      try {
-        await applyGrants(child, () => [...set], { scopes });
-      } catch (err) {
-        getLogger().warn(
-          { err, agentId: child, parentAgentId: agentId },
-          "connections: a mirroring child did not take its parent's grants",
-        );
-      }
-    }
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a parent's new tool access on one Connection reaches the grant of that Connection of every child that mirrors the parent's grants, and through each child its own mirroring children, so no child stays looser than its parent. A child that does not hold the Connection is skipped. A write that fails is thrown, so the owner sees that a child was not reached. */
-  async function mirrorAccessToChildren(
-    agentId: string,
-    connectionId: string,
-    access: GrantToolAccess,
-    seen: Set<string> = new Set([agentId]),
-  ): Promise<void> {
-    if (!deps.mirroredChildren) return;
-    for (const child of await deps.mirroredChildren(agentId)) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      if (!(await deps.repo.setGrantToolAccess(connectionId, child, access)))
-        continue;
-      await mirrorAccessToChildren(child, connectionId, access, seen);
-    }
   }
 
   async function parentOf(child: Connection): Promise<Connection> {
@@ -2659,28 +2600,6 @@ export function createConnectionsService(deps: {
       "connection.grant_scope_fanout_failed",
     );
     await removeAgentDerived(conn.id, agentId);
-  }
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a child's grant of a Connection carries its parent's scope, so a change of the parent's scope reaches every child that took connections from it, kept in step or given a list, and through each its own children. Clearing the parent's scope reaches no child: a child keeps the scope it has until the owner clears it on that child. A child that does not hold the Connection is skipped. A child that cannot take the change makes the call fail, so the owner sees that a child still holds what the parent no longer does. */
-  async function scopeChildren(
-    conn: Connection,
-    agentId: string,
-    scope: GrantScope | null,
-    owned: ReadonlySet<string>,
-    seen: Set<string>,
-  ): Promise<void> {
-    if (!deps.connectionChildren || scope === null) return;
-    for (const child of await deps.connectionChildren(agentId)) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      const held = (await deps.repo.listAgentGrants(child)).find(
-        (g) => g.connectionId === conn.id,
-      );
-      if (!held) continue;
-      if (!sameScope(held.scope, scope))
-        await scopeGrant(conn, child, scope, owned);
-      await scopeChildren(conn, child, scope, owned, seen);
-    }
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: the platform's own Connection, a GitHub sign-in and an App installation have one. */
@@ -4394,7 +4313,6 @@ export function createConnectionsService(deps: {
           to: loggedAccess(access),
         },
       });
-      await mirrorAccessToChildren(input.agentId, conn.id, access);
     },
 
     async refuseKeyDeletingLimitHolder(agentId) {
@@ -4475,7 +4393,6 @@ export function createConnectionsService(deps: {
         deps.signedIn,
         input.agentId,
       );
-      let created = false;
       await deps.connectionLock(
         `agent:connections:${input.agentId}`,
         async () => {
@@ -4495,7 +4412,6 @@ export function createConnectionsService(deps: {
               channels: new Map([[conn.id, channels!]]),
               boundary,
             });
-            created = true;
           }
           if (
             !(await deps.repo.setGrantChannels(
@@ -4520,7 +4436,6 @@ export function createConnectionsService(deps: {
           });
         },
       );
-      if (created) await mirrorToChildren(input.agentId);
     },
 
     async listSlackChannels(input): Promise<SlackChannelChoices> {
@@ -4568,13 +4483,6 @@ export function createConnectionsService(deps: {
         await applyGrants(input.agentId, (current) => [...current, conn.id], {
           scopes: new Map([[conn.id, scope]]),
         });
-        await scopeChildren(
-          conn,
-          input.agentId,
-          scope,
-          new Set((await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id)),
-          new Set([input.agentId]),
-        );
         securityLog("info", "connection.grant_scope_update", {
           category: "authz-list",
           actor: deps.ownerId,
@@ -4590,13 +4498,6 @@ export function createConnectionsService(deps: {
         (await deps.repo.listByOwner(deps.ownerId)).map((c) => c.id),
       );
       await scopeGrant(conn, input.agentId, scope, owned);
-      await scopeChildren(
-        conn,
-        input.agentId,
-        scope,
-        owned,
-        new Set([input.agentId]),
-      );
       securityLog("info", "connection.grant_scope_update", {
         category: "authz-list",
         actor: deps.ownerId,

@@ -39,19 +39,13 @@ function harness(
     templates?: ReturnType<typeof createConnectionTemplateRegistry>;
     setGrantChannelsFails?: (connectionId: string, agentId: string) => boolean;
     isOwnedAgent?: (agentId: string) => Promise<boolean>;
-    launchParents?: Record<string, string | null>;
-    mirroredChildren?: (agentId: string) => Promise<string[]>;
     store?: ConnectionsStore;
   } = {},
 ) {
   return serviceHarness({
     parentOf: async () => null,
     ...(opts.store ? { store: opts.store } : {}),
-    launchParentOf: async (agentId) => opts.launchParents?.[agentId] ?? null,
     signedIn: opts.signedIn,
-    ...(opts.mirroredChildren
-      ? { mirroredChildren: opts.mirroredChildren }
-      : {}),
     ...(opts.isOwnedAgent ? { isOwnedAgent: opts.isOwnedAgent } : {}),
     templates: opts.templates ?? templates,
     brandName: "Platform",
@@ -459,53 +453,6 @@ describe("granting a limited Slack Account with a key", () => {
     expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
   });
 
-  // TEST_SCENARIO: a sub-agent, and a sub-agent of that one, take the limited Account from the Agent that holds it with a limit. The gate already holds a child to its ancestors' limits, so a key may pass the Account down the launch chain.
-  it("allows a key to pass it down the launch chain", async () => {
-    const h = harness({
-      signedIn: false,
-      launchParents: { "child-1": "agent-0", "grandchild-1": "child-1" },
-    });
-    const slack = await connectSlack(h);
-    giveToken(h, slack);
-    const owner = harness({ signedIn: true, store: h.store });
-    await owner.svc.setAgentConnections("agent-0", [slack.id]);
-    await owner.svc.setGrantChannels({
-      agentId: "agent-0",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
-
-    await h.svc.setAgentConnections("child-1", [slack.id]);
-    expect(h.grants.has(`${slack.id}|child-1`)).toBe(true);
-    await h.svc.setAgentConnections("grandchild-1", [slack.id]);
-    expect(h.grants.has(`${slack.id}|grandchild-1`)).toBe(true);
-  });
-
-  // TEST_SCENARIO: the limited grant belongs to an Agent that is no ancestor of the child. Its parent holds the Account without a limit, so the child gets no more than its parent has and the key may spawn it; an Agent outside any chain that holds the Account is still refused.
-  it("lets a child take what its parent holds, and refuses an Agent whose chain holds nothing", async () => {
-    const h = harness({
-      signedIn: false,
-      launchParents: { "child-1": "parent-1" },
-    });
-    const slack = await connectSlack(h);
-    giveToken(h, slack);
-    const owner = harness({ signedIn: true, store: h.store });
-    await owner.svc.setAgentConnections("uncle-1", [slack.id]);
-    await owner.svc.setGrantChannels({
-      agentId: "uncle-1",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
-    await owner.svc.setAgentConnections("parent-1", [slack.id]);
-
-    await h.svc.setAgentConnections("child-1", [slack.id]);
-    expect(h.grants.has(`${slack.id}|child-1`)).toBe(true);
-    await expect(
-      h.svc.setAgentConnections("stranger-1", [slack.id]),
-    ).rejects.toThrow(/Only a person signed in can grant a Slack Account/);
-    expect(h.grants.has(`${slack.id}|stranger-1`)).toBe(false);
-  });
-
   // TEST_SCENARIO: a person signed in grants the limited Account to any Agent, as the owner decides, and a key still grants a Slack Account nobody limited.
   it("lets a person grant it anywhere, and a key grant an unlimited one", async () => {
     const owner = harness();
@@ -524,35 +471,6 @@ describe("granting a limited Slack Account with a key", () => {
     const key = harness({ signedIn: false, store: owner.store });
     await key.svc.setAgentConnections("agent-2", [open.id]);
     expect(key.grants.has(`${open.id}|agent-2`)).toBe(true);
-  });
-
-  // TEST_SCENARIO: a limited Account's new grant set reaches a child that mirrors it. The child's grant of the limited Account is written by that mirroring write, by a key, and its launch parent holds the Account with the limit, so it goes through.
-  it("lets a limited parent's grant set reach a mirroring child", async () => {
-    const h = harness({
-      signedIn: false,
-      launchParents: { "child-1": "parent-1" },
-      mirroredChildren: async (agentId) =>
-        agentId === "parent-1" ? ["child-1"] : [],
-    });
-    const slack = await connectSlack(h);
-    const notes = await connectNotes(h);
-    giveToken(h, slack);
-    const owner = harness({ signedIn: true, store: h.store });
-    await owner.svc.setAgentConnections("parent-1", [slack.id]);
-    await owner.svc.setGrantChannels({
-      agentId: "parent-1",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
-    h.grants.delete(`${slack.id}|child-1`);
-    h.grantChannels.delete(`${slack.id}|child-1`);
-
-    await h.svc.updateAgentConnections("parent-1", {
-      grant: [notes.id],
-      revoke: [],
-    });
-    expect(h.grants.has(`${slack.id}|child-1`)).toBe(true);
-    expect(h.grantChannels.get(`${slack.id}|child-1`)).toBeNull();
   });
 });
 

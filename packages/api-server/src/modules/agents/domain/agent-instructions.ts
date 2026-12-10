@@ -11,7 +11,6 @@ export function seedsAgentInstructions(input: AgentCreateInput): boolean {
   return (
     !input.starterKit &&
     !input.kind &&
-    !input.sweepable &&
     !input.environmentOf &&
     input.gitRepo?.into !== "home"
   );

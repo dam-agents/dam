@@ -114,10 +114,6 @@ export const PERMISSIONS = permissionTable({
     about: "the install's budgets, spend ceilings and login page",
     signedInOnly: true,
   },
-  "invocations:manage": {
-    about: "start and stop the sub-agents an Agent invokes",
-  },
-  "invocations:read": { about: "the sub-agents an Agent invokes" },
   "kbShares:manage": {
     about: "make, change and revoke shared knowledge bases",
     signedInOnly: true,

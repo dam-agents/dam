@@ -20,7 +20,6 @@ const log = (attributes: Record<string, string>): TelemetryLog => ({
   severity: "info",
   service: "service",
   agentId: "agent-1",
-  invocationId: null,
   attributes,
   attachedTo: null,
   attachedBy: "request-id",
@@ -38,7 +37,6 @@ const span = (attributes: Record<string, string>): TelemetrySpan => ({
   statusCode: "OK",
   statusMessage: "",
   agentId: "agent-1",
-  invocationId: null,
   attributes,
 });
 

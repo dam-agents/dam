@@ -6,7 +6,6 @@ export {
   createMetricsService,
   createTelemetryService,
   scopeOwnedAgentIds,
-  TELEMETRY_INVOCATION_ROWS,
   type MetricsReader,
   type TelemetryReader,
   type TelemetryWindow,

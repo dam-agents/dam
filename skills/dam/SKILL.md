@@ -265,7 +265,7 @@ dam agent delete tester --yes
   Only the user continues past a limit.
 - A parent grants its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
   The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
-  The platform refuses a connection the parent does not hold; only the user, signed in, grants a sub-agent that.
+  The platform refuses a connection the parent does not hold, and any Slack connection; only the user, signed in, grants a sub-agent those.
   `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it, a model provider too.
   With an agent's key, a name is read among the connections the parent holds, which `dam connection list <agent>` shows.
 - A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
@@ -276,6 +276,10 @@ dam agent delete tester --yes
 - When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
   Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
   The platform refuses a ticket into any machine that is not your sub-agent's or your Environment's.
+- An Environment you make with the platform's `create_environment` tool is your sub-agent too, and counts toward the same limit.
+  It reaches only the hosts its own network rules and connections allow, none at first.
+  Copy your rules for a host to it with `dam network copy <environment-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <environment-id> --connection github`.
+  Its network approvals are its own, named after it; only the user gives it more than you hold.
 - Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
 
 ### Starter kits

@@ -23,24 +23,6 @@ vi.mock("../../modules/sessions/components/egress-approval-prompt.js", () => ({
 vi.mock("../../modules/sessions/components/chat-input.js", () => ({
   ChatInput: () => createElement("textarea", { "data-testid": "chat-input" }),
 }));
-vi.mock(
-  "../../modules/invocations/components/owner-question-prompt.js",
-  () => ({
-    OwnerQuestionPrompt: () => null,
-    PostponedQuestionsLine: () => null,
-  }),
-);
-vi.mock("../../modules/invocations/hooks/use-owner-question-queue.js", () => ({
-  questionKey: () => "q",
-  useOwnerQuestionQueue: () => ({
-    current: null,
-    more: 0,
-    postponed: [],
-    later: () => {},
-    answered: () => {},
-    resume: () => {},
-  }),
-}));
 vi.mock("../../modules/schedules/forms/recurring-schedule-form.js", () => ({
   RecurringScheduleForm: ({ leadingFields }: { leadingFields?: ReactNode }) =>
     createElement("div", { "data-testid": "recurring-form" }, leadingFields),

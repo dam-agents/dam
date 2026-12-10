@@ -45,7 +45,6 @@ describe("agent mapping", () => {
       agent({
         annotations: {
           "agent-platform.ai/roll-rev": "rev-3",
-          "agent-platform.ai/sweepable": "true",
           "agent-platform.ai/last-activity": "2026-10-24T10:00:00Z",
           "agent-platform.ai/active-session": "true",
           "agent-platform.ai/disabled": "true",

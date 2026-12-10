@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The environments composition root's own logic, against a fake repository, agents service and runtime mutator. Deleting an Agent deletes the Environments it owned and an Environment's own row, and no other owner's; the expiry sweep deletes only what expired, as each one's owner, never one kept with no expiry, and one failed delete does not stop the rest; an Environment Agent left without its row is deleted too; a `start` command reaches the Environment as an openrc user service, quoted so the shell runs it as one command.
+// TEST_OVERVIEW: The environments composition root's own logic, against a fake repository, agents service and runtime mutator. Deleting an Agent deletes the Environments it owned and an Environment's own row, and no other owner's; the expiry sweep deletes only what expired, as each one's owner, never one kept with no expiry, and one failed delete does not stop the rest; an Environment's Agent left without its row is deleted too, and so is every Agent with a machine link and no parent row; a `start` command reaches the Environment as an openrc user service, quoted so the shell runs it as one command.
 import { describe, expect, it } from "vitest";
 import type { Agent, AgentsService } from "api-server-api";
 import type { EnvironmentRecord } from "../../modules/environments/domain/environment.js";
@@ -37,7 +37,9 @@ function world(
   rows: EnvironmentRecord[],
   failDelete: string[] = [],
   cluster: ListedAgent[] = [],
+  parented: string[] = [],
 ) {
+  const asked: string[][] = [];
   const deletedAgents: [string, string][] = [];
   const forgotten: string[] = [];
   const events: { agentId: string; command: string }[] = [];
@@ -66,13 +68,15 @@ function world(
       list: async () => [],
       get: async (id: string) =>
         ({ id, state: "running", spec: {} }) as unknown as Agent,
-      create: async (input: { name: string }) =>
-        ({
+      createEnvironment: async (input: { name: string }) => ({
+        ok: true,
+        value: {
           id: "agent-new",
           name: input.name,
           state: "starting",
           spec: {},
-        }) as unknown as Agent,
+        } as unknown as Agent,
+      }),
       delete: async (id: string) => {
         if (failDelete.includes(id)) throw new Error("k8s down");
         deletedAgents.push([owner, id]);
@@ -97,12 +101,15 @@ function world(
       runtimeMutator,
       config: {
         urlTemplate: null,
-        maxPerAgent: 5,
         expiryMaxDays: 30,
         idleTimeoutDefaultMin: 60,
         idleTimeoutMaxMin: 1440,
       },
       listAgents: async () => cluster,
+      withParent: async (ids) => {
+        asked.push([...ids]);
+        return new Set(ids.filter((id) => parented.includes(id)));
+      },
       editorsOf: async () => [],
       describeAgent: async () => null,
     },
@@ -125,12 +132,12 @@ function world(
       listMemberAgentIds: async () => ["agent-qa"],
     },
   );
-  return { rows, deletedAgents, events, composition, forgotten };
+  return { rows, deletedAgents, events, composition, forgotten, asked };
 }
 
 describe("the cleanup source", () => {
-  // TEST_SCENARIO: a deleted Owning Agent takes each of its Environments with it, as their owner, and leaves another agent's Environments alone.
-  it("deletes the Environments of a deleted Owning Agent, and no others", async () => {
+  // TEST_SCENARIO: a deleted parent takes each of its Environments with it, as their owner, and leaves another agent's Environments alone.
+  it("deletes the Environments of a deleted parent, and no others", async () => {
     const { rows, deletedAgents, composition } = world([
       record("agent-env1", "agent-owning", "alice"),
       record("agent-env2", "agent-owning", "alice"),
@@ -205,38 +212,84 @@ describe("the expiry sweep", () => {
 });
 
 describe("the orphan sweep", () => {
-  // TEST_SCENARIO: a create that died between writing the Agent and its row leaves an Environment Agent nothing else lists or deletes; the sweep deletes it, as its owner, once it is older than a create takes, and leaves a young one, one with a row and an ordinary agent alone.
-  it("deletes an old Environment Agent with no row, and nothing else", async () => {
+  // TEST_SCENARIO: a create that died between writing the Agent and its row leaves an Environment's Agent, with its parent recorded, that nothing else lists or deletes; the sweep deletes it, as its owner, once it is older than a create takes, and leaves a young one, one with a row and an ordinary agent alone.
+  it("deletes an old Environment's Agent with no row, and nothing else", async () => {
     const old = new Date(Date.now() - 60 * 60_000);
+    const env = (id: string, createdAt: Date): ListedAgent => ({
+      id,
+      owner: "alice",
+      environmentOf: "agent-owning",
+      linkFrom: "agent-owning",
+      createdAt,
+    });
     const { deletedAgents, composition } = world(
       [record("agent-env-kept", "agent-owning", "alice")],
       [],
       [
-        {
-          id: "agent-env-orphan",
-          owner: "alice",
-          environmentOf: "agent-owning",
-          createdAt: old,
-        },
-        {
-          id: "agent-env-young",
-          owner: "alice",
-          environmentOf: "agent-owning",
-          createdAt: new Date(),
-        },
-        {
-          id: "agent-env-kept",
-          owner: "alice",
-          environmentOf: "agent-owning",
-          createdAt: old,
-        },
+        env("agent-env-orphan", old),
+        env("agent-env-young", new Date()),
+        env("agent-env-kept", old),
         { id: "agent-owning", owner: "alice", createdAt: old },
       ],
+      ["agent-env-orphan", "agent-env-young", "agent-env-kept"],
     );
 
     await composition.sweepExpired();
 
     expect(deletedAgents).toEqual([["alice", "agent-env-orphan"]]);
+  });
+
+  // TEST_SCENARIO: only its parent opens a link into an Agent's machine, and every such Agent is a sub-agent with its parent recorded, so one with a machine link and no parent row, such as an Environment of a sub-agent, which migration 0018 gave none, is deleted, as its owner, whatever its age, and one failed delete does not stop the rest. An Environment with its parent row, and an Agent with no machine link, sub-agent or not, are left alone, and only the Agents with a machine link are asked about.
+  it("deletes every Agent with a machine link and no parent row, and nothing else", async () => {
+    const old = new Date(Date.now() - 60 * 60_000);
+    const { deletedAgents, composition, asked } = world(
+      [
+        record("agent-env", "agent-owning", "alice"),
+        record("agent-env-of-sub", "agent-sub", "alice"),
+      ],
+      ["agent-stuck"],
+      [
+        {
+          id: "agent-stuck",
+          owner: "alice",
+          linkFrom: "agent-owning",
+          createdAt: old,
+        },
+        {
+          id: "agent-env-of-sub",
+          owner: "alice",
+          environmentOf: "agent-sub",
+          linkFrom: "agent-sub",
+          createdAt: new Date(),
+        },
+        {
+          id: "agent-launched",
+          owner: "bob",
+          linkFrom: "agent-bobs",
+          createdAt: old,
+        },
+        {
+          id: "agent-env",
+          owner: "alice",
+          environmentOf: "agent-owning",
+          linkFrom: "agent-owning",
+          createdAt: old,
+        },
+        { id: "agent-sub", owner: "alice", createdAt: old },
+        { id: "agent-owning", owner: "alice", createdAt: old },
+      ],
+      ["agent-env", "agent-sub"],
+    );
+
+    await composition.sweepExpired();
+
+    expect(deletedAgents).toEqual([
+      ["alice", "agent-env-of-sub"],
+      ["bob", "agent-launched"],
+    ]);
+    expect(asked).toEqual([
+      ["agent-stuck", "agent-env-of-sub", "agent-launched", "agent-env"],
+    ]);
   });
 });
 

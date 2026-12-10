@@ -1226,9 +1226,6 @@ describe("what a session is told about its mounts", () => {
       composeSkills: () => ({}),
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
-      invocationsServiceFor: () => ({}),
-      driverOpsFor: () => ({}),
-      subAgentAwaitsFor: () => ({}),
       carriesInspectorRole: async () => false,
       readsChannelHistory: async () => false,
       chatFormPreferences: async () => null,
@@ -1236,7 +1233,6 @@ describe("what a session is told about its mounts", () => {
       caseStudyInspection: {},
       agentImage: async () => null,
       environmentCapabilities: async () => ({
-        keptSubAgents: false,
         environments: null,
       }),
       agentTelemetry: {},

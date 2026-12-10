@@ -453,7 +453,7 @@ func clientActions(r *AgentReconciler, verb, resource string) int {
 
 func renderBootstrap(t *testing.T, instance string, cfg *config.Config, chains ...envoyHostChain) string {
 	t.Helper()
-	got, err := renderEnvoyBootstrap(instance, "", cfg, chains, false)
+	got, err := renderEnvoyBootstrap(instance, cfg, chains, false)
 	require.NoError(t, err)
 	return got
 }

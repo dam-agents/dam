@@ -11,7 +11,6 @@ import {
   sessionSettingsError,
   type SessionRepository,
   type SessionsService,
-  type SubAgentHarnessConfig,
   withoutApproval,
 } from "agent-runtime-api";
 import { createChildAgentProcess } from "./infrastructure/create-child-agent-process.js";
@@ -34,7 +33,6 @@ import {
   createUndeliveredPromptStore,
   type UndeliveredPromptStore,
 } from "./infrastructure/undelivered-prompt-store.js";
-import { createContinuedFromStore } from "./infrastructure/continued-from-store.js";
 import {
   createActiveTurnStore,
   type ActiveTurnStore,
@@ -97,16 +95,11 @@ import {
   createLeaseRouter,
   type LeaseRouter,
 } from "./services/lease-router.js";
-import { createDelegationFramesStore } from "./infrastructure/delegation-frames-store.js";
 import { withReplayLog } from "./services/acp-runtime/replay-history.js";
 import {
   createReplayLogStore,
   type ReplayLogs,
 } from "./infrastructure/replay-log-store.js";
-import {
-  createSubAgentSessionStore,
-  type SubAgentSessionStore,
-} from "./infrastructure/sub-agent-session-store.js";
 
 export interface ComposeAcpOptions {
   command: string[];
@@ -119,13 +112,11 @@ export interface ComposeAcpOptions {
   keepPolicy: KeepPolicy;
   onArtifactTouch: (touch: ArtifactTouch) => void;
   onToolActivity?: (activity: ToolActivity) => void;
-  onInvocationTurn?: (sessionId: string, run: string) => void;
   gitTraceEnv?: Record<string, string>;
   onTurnOutcome?: (
     sessionId: string,
     end: { stopReason: string | null; error: string | null },
   ) => void;
-  onResultAccepted?: (sessionId: string) => void;
   agentRequests: AgentRequestObserver;
   permissionWaitMs?: () => number | undefined;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
@@ -183,48 +174,6 @@ const canonicalSetting = (value: string): string => {
   const parsed = parseQualifiedModel(value, { claudePrefix: true });
   return parsed ? `${parsed.alias}/${parsed.upstreamId}` : value;
 };
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: what a platform sub-agent on the session's own
- * harness takes from the session: its provider-qualified model, and each
- * setting the harness binds, except a model-valued one, one for the
- * harness's own subagents, one the Model Router applies, and a value a person
- * must approve, since nobody is there to approve it in an unattended
- * sub-agent.
- */
-function inheritedSubAgentConfig(
-  harness: HarnessRuntime | undefined,
-  meta: { model?: string; settings?: Record<string, string> },
-): SubAgentHarnessConfig {
-  const parsed = parseQualifiedModel(meta.model, { claudePrefix: true });
-  const kept = Object.entries(meta.settings ?? {}).filter(([id, value]) => {
-    const binding = harness?.sessionSettings?.[id];
-    const option = harness?.catalog?.options.find((o) => o.id === id);
-    return (
-      binding !== undefined &&
-      !("router" in binding) &&
-      option !== undefined &&
-      option.category !== "model" &&
-      !option.subagents &&
-      option.choices.some((c) => c.value === value && !c.needsApproval)
-    );
-  });
-  const mode = kept.find(([id]) => {
-    const binding = harness?.sessionSettings?.[id];
-    return binding !== undefined && "mode" in binding;
-  })?.[1];
-  const configOptions = Object.fromEntries(
-    kept.filter(([id]) => {
-      const binding = harness?.sessionSettings?.[id];
-      return binding !== undefined && !("mode" in binding);
-    }),
-  );
-  return {
-    ...(parsed && { model: `${parsed.alias}/${parsed.upstreamId}` }),
-    ...(mode !== undefined && { mode }),
-    ...(Object.keys(configOptions).length > 0 && { configOptions }),
-  };
-}
 
 const UNATTENDED_TYPES = new Set([
   "channel_slack",
@@ -327,7 +276,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
   sessionChanges: SessionChanges;
   activeTurns: ActiveTurnStore;
   undeliveredPrompts: UndeliveredPromptStore;
-  subAgentSessions: SubAgentSessionStore;
   platformMcpEntry: PlatformMcpEntryStore;
   warmHistory: () => void;
 } {
@@ -355,11 +303,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
     opts.stateBackend,
     () => new Date().toISOString(),
   );
-  const continuedFrom = createContinuedFromStore(opts.stateBackend, () =>
-    new Date().toISOString(),
-  );
   const activeTurns = createActiveTurnStore(opts.stateBackend);
-  const subAgentSessions = createSubAgentSessionStore(opts.stateBackend);
   const historyProviders = new Map(
     Object.entries(opts.harnesses).map(([name, h]) => [
       name,
@@ -537,7 +481,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
       };
       return createAcpRuntime({
         undeliveredPrompts,
-        continuedFrom,
         activeTurns,
         runResults,
         replayLogs,
@@ -594,9 +537,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         backgroundWork: scoped.backgroundWork,
         onHarnessExited: scoped.onHarnessExited,
         ...(opts.onTurnOutcome && { onTurnOutcome: opts.onTurnOutcome }),
-        ...(opts.onResultAccepted && {
-          onResultAccepted: opts.onResultAccepted,
-        }),
         sessionSettingFrames: (sessionId) =>
           sessionSettingFrames(settingInput(sessionId)),
         modelSettingConfig: harness?.sessionModelFrame?.configOption,
@@ -612,9 +552,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         }),
         onArtifactTouch: opts.onArtifactTouch,
         ...(opts.onToolActivity && { onToolActivity: opts.onToolActivity }),
-        ...(opts.onInvocationTurn && {
-          onInvocationTurn: opts.onInvocationTurn,
-        }),
         agentRequests: scoped.agentRequests,
         ...(opts.permissionWaitMs && {
           permissionTtlMs: opts.permissionWaitMs,
@@ -623,8 +560,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         ...(opts.beforeFirstPrompt && {
           beforeFirstPrompt: opts.beforeFirstPrompt,
         }),
-        onSubAgentSpawn: ({ sessionId, subAgentIds }) =>
-          subAgentSessions.record(sessionId, subAgentIds),
         ...(ownHistory ? { historyProvider: ownHistory } : {}),
         ...(ownCut ? { sessionCut: ownCut } : {}),
         ...(harness?.initialize && {
@@ -658,18 +593,10 @@ export function composeAcp(opts: ComposeAcpOptions): {
     log: (msg) => opts.log?.(msg),
   });
   const sessions = createSessionsService({
-    subAgentContextOf: (meta) => {
-      const harness = meta.harness ?? opts.defaultHarness;
-      return {
-        harness,
-        inherited: inheritedSubAgentConfig(opts.harnesses[harness], meta),
-      };
-    },
     sessionMetadata,
     isRunning: (sessionId) => runtime.isSessionRunning(sessionId),
     changes: sessionChanges,
     sessionFrames: (sessionId) => runtime.sessionFrames(sessionId),
-    delegations: createDelegationFramesStore(opts.agentHome),
     ...(opts.sessionRepositories && {
       sessionRepositories: opts.sessionRepositories,
     }),
@@ -700,7 +627,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
     sessionChanges,
     activeTurns,
     undeliveredPrompts,
-    subAgentSessions,
     platformMcpEntry,
     warmHistory: () => {
       for (const provider of historyProviders.values()) provider?.warm?.();

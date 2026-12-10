@@ -1,6 +1,6 @@
 # Chat forms
 
-Last verified: 2026-12-02
+Last verified: 2026-12-10
 
 An Agent can put interactive UI into its reply in the web chat, such as a form, a set of choices, a card or a diff.
 The format is [A2UI](https://a2ui.org) 1.0: the Agent describes the UI as data against a component **catalog**, and the chat draws it with the app's own components.
@@ -107,7 +107,7 @@ They run in the browser.
 - A block with any error never locks the message box, so a broken form cannot leave the user without a way to answer.
 - The platform's check gives up after two failed fixes and asks for plain text.
 - The chat answers an Agent's function call by itself at most three times in a row before a person writes.
-- Read-only views, such as a delegated Agent's transcript, draw surfaces without input.
+- A read-only view draws surfaces without input.
 
 ## Related
 

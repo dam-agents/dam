@@ -15,7 +15,6 @@ const CLEAN = "dam agents release notes";
 
 interface WorldOptions {
   rule?: "allow" | "deny" | null;
-  openChild?: boolean;
   scheduled?: boolean;
   channelTurn?: boolean;
   inspector?: QueryInspector;
@@ -47,9 +46,6 @@ function world(options: WorldOptions = {}) {
       identity: {
         ownerSub: "user-1",
         agentId: "agent-1",
-        ...(options.openChild
-          ? { own: { mode: "open" as const, parentAgentId: "parent-1" } }
-          : {}),
       },
       query,
       sessionId: "session-1",
@@ -173,23 +169,6 @@ describe("a web search whose query looks sensitive", () => {
         flagged: { kinds: ["email"] },
       });
     }
-  });
-
-  // TEST_SCENARIO: a sub-agent in open mode cannot ask the owner. With an "always allow" rule its clean search runs, and its flagged search is refused with the text about sensitive data and files no approval. The log gives the flag as the reason, not a missing rule.
-  it("refuses a flagged search of an open child", async () => {
-    const log = vi.spyOn(securityLogModule, "securityLog");
-    const w = world({ rule: "allow", openChild: true });
-    expect(await w.search(CLEAN)).toEqual({ kind: "allow", released: false });
-    expect(await w.search(FLAGGED)).toMatchObject({
-      kind: "refuse",
-      reason: "sensitive",
-      flagged: ["email"],
-    });
-    expect(w.repo.inserts).toBe(0);
-    expect(log.mock.calls.at(-1)![2]).toMatchObject({
-      decision: "deny",
-      reason: "flagged-open-child",
-    });
   });
 
   // TEST_SCENARIO: an approve once given for a flagged query while no call waited is used by the agent's next call with the same query, as for any search. A third call asks again.

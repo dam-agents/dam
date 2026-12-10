@@ -8,24 +8,13 @@ import type {
   sessionTypeSchema,
   sessionHistoryInputSchema,
   sessionHistorySchema,
-  storeDelegationFramesInputSchema,
-  delegationFramesSchema,
   sessionCategorySchema,
   sessionChannelTypeSchema,
   sessionDirectoryEntrySchema,
   sessionListCursorSchema,
   sessionListInputSchema,
-  sessionSettingsInputSchema,
   setSessionTitleInputSchema,
 } from "./schemas.js";
-import type { SubAgentHarnessConfig } from "../harness-config/session-settings.js";
-
-// UNIT_BOUNDARY_DESCRIPTION: a runtime older than platform sub-agent settings answers with the settings alone, so the harness and the inherited config may be absent.
-export interface SessionSubAgentContext {
-  settings: Record<string, string>;
-  harness?: string;
-  inherited?: SubAgentHarnessConfig;
-}
 
 export type SessionMode = z.infer<typeof sessionModeSchema>;
 export type SessionType = z.infer<typeof sessionTypeSchema>;
@@ -48,14 +37,9 @@ export interface SessionPage {
 }
 
 export type SetSessionTitleInput = z.infer<typeof setSessionTitleInputSchema>;
-export type SessionSettingsInput = z.infer<typeof sessionSettingsInputSchema>;
 
 export type SessionHistoryInput = z.infer<typeof sessionHistoryInputSchema>;
 export type SessionHistory = z.infer<typeof sessionHistorySchema>;
-export type StoreDelegationFramesInput = z.infer<
-  typeof storeDelegationFramesInputSchema
->;
-export type DelegationFrames = z.infer<typeof delegationFramesSchema>;
 
 export interface SessionsService {
   list(query?: SessionListQuery): Promise<SessionPage>;
@@ -65,17 +49,7 @@ export interface SessionsService {
     opts?: Pick<SessionHistoryInput, "tail">,
   ): Promise<SessionHistory>;
   setTitle(input: SetSessionTitleInput): Promise<boolean>;
-  // UNIT_BOUNDARY_DESCRIPTION: null for a session the platform does not track; read by the api-server when the session spawns a platform sub-agent, which follows the session's platform sub-agent settings and, on the session's own harness, takes the session's model and settings.
-  settings(input: SessionSettingsInput): Promise<SessionSubAgentContext | null>;
   byRef(ref: string): Promise<string | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: the task event of the sub-agent run this session is working on, which the api-server checks a reported result against, so a result from another run never lands on this one, and the session itself, which a later run may continue; null for any other session.
-  invocationRun(
-    ref: string,
-  ): Promise<{ run: string; sessionId: string } | null>;
-  storeDelegationFrames(
-    input: StoreDelegationFramesInput,
-  ): Promise<{ truncated: boolean }>;
-  delegationFrames(invocationId: string): Promise<DelegationFrames | null>;
 }
 
 export type SessionDirectoryEntry = z.infer<typeof sessionDirectoryEntrySchema>;

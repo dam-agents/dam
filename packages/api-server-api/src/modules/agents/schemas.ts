@@ -108,8 +108,6 @@ export const agentCreateInputSchema = z.object({
   // UNIT_BOUNDARY_DESCRIPTION: kept only so a create that still asks for a container Agent is refused with a reason. Every Agent is a machine; the field is not written to the spec.
   vm: z.boolean().optional(),
   storage: storageQuantitySchema.optional(),
-  sweepable: z.boolean().optional(),
-  lifetimeMs: z.number().int().min(0).optional(),
   // UNIT_BOUNDARY_DESCRIPTION: the new Agent is a Restricted Agent. Only its creation can say so: no later call sets or clears it.
   restricted: z.boolean().optional(),
 });

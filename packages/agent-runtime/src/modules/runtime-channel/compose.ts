@@ -33,11 +33,7 @@ import {
   createTriggerStateStore,
   type TriggerStateStore,
 } from "./infrastructure/trigger-state-store.js";
-import {
-  createTriggerPlugin,
-  type InvocationSessions,
-} from "./drivers/trigger-plugin.js";
-import { createInvocationCancelPlugin } from "./drivers/invocation-cancel-plugin.js";
+import { createTriggerPlugin } from "./drivers/trigger-plugin.js";
 import { createSessionMessagePlugin } from "./drivers/session-message-plugin.js";
 import { createPrecheckRunner } from "./infrastructure/precheck-runner.js";
 import { createKitSeedPlugin } from "./drivers/kit-seed-plugin.js";
@@ -48,7 +44,6 @@ import { createAgentInstructionsPlugin } from "./drivers/agent-instructions-plug
 import { createConnectionCredentialChangedPlugin } from "./drivers/connection-credential-changed-plugin.js";
 import {
   createInitializationPlugin,
-  createSubAgentOutcomePlugin,
   createSatelliteOutcomePlugin,
 } from "./drivers/session-event-plugins.js";
 import {
@@ -76,10 +71,7 @@ import {
   createSessionDirectoryReporter,
   type SessionDirectoryReporter,
 } from "./session-directory-report.js";
-import type {
-  TriggerSessionDriver,
-  SubAgentSessionStore,
-} from "../acp/index.js";
+import type { TriggerSessionDriver } from "../acp/index.js";
 
 const SESSION_DIRECTORY_DEBOUNCE_MS = 1_000;
 
@@ -105,11 +97,6 @@ export interface ComposeRuntimeChannelOpts {
   stateBackend: DocumentStoreBackend;
   harnessClient: HarnessClient;
   triggerDriver: TriggerSessionDriver;
-  invocationSessions?: InvocationSessions;
-  invocationCancel: {
-    cancelRun: (run: string) => Promise<{ ended: boolean; sessionId?: string }>;
-  };
-  subAgentSessions: SubAgentSessionStore;
   onSessionDefaults: (defaults: SessionDefaultsEventPayload) => void;
   onStartupItems: (payload: StartupItemsEventPayload) => Promise<void>;
   findSessionByRef?: (ref: string) => string | undefined;
@@ -202,9 +189,6 @@ export async function composeRuntimeChannel(
         ? { recordContinuation: opts.recordContinuation }
         : {}),
       ...(opts.catalog ? { catalogListed: () => opts.catalog!.listed() } : {}),
-      ...(opts.invocationSessions
-        ? { invocationSessions: opts.invocationSessions }
-        : {}),
     }),
   );
   const spawnEnv = () => mergedSpawnEnv(opts.envReader);
@@ -246,16 +230,7 @@ export async function composeRuntimeChannel(
     createSatelliteOutcomePlugin({ driver: opts.triggerDriver }),
   );
   registry.register(
-    createSubAgentOutcomePlugin({
-      driver: opts.triggerDriver,
-      sessions: opts.subAgentSessions,
-    }),
-  );
-  registry.register(
     createSessionMessagePlugin({ driver: opts.triggerDriver, reporter, log }),
-  );
-  registry.register(
-    createInvocationCancelPlugin({ ...opts.invocationCancel, reporter, log }),
   );
 
   const discoverModels = createModelDiscovery({ log });

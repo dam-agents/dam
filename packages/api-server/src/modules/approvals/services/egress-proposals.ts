@@ -149,12 +149,9 @@ export function createEgressProposals(deps: {
 
     async status(id) {
       const row = await deps.repo.getPending(id);
-      const askedFor =
-        row?.payload.kind === "egress_proposal" &&
-        row.payload.forAgentId === deps.agentId;
       if (
         !row ||
-        (row.agentId !== deps.agentId && !askedFor) ||
+        row.agentId !== deps.agentId ||
         row.type !== "egress_proposal"
       ) {
         throw new TRPCError({ code: "NOT_FOUND", message: "no such proposal" });

@@ -32,15 +32,12 @@ import {
   ANN_AGENT_KIND,
   ANN_KB_SHARE_ROOTS,
   ANN_KB_TEMPLATE,
-  ANN_LIFETIME_MS,
   ANN_RESTRICTED,
-  ANN_SWEEPABLE,
   GROUP,
   KIND_AGENT,
   LABEL_OWNER,
   LABEL_TEMPLATE_REF,
   ACTIVE_SESSION_KEY,
-  INVOCATIONS_ACTIVE_KEY,
   LAST_ACTIVITY_KEY,
   RECLAIMED_AT_KEY,
   MACHINE_STOPPING_REASON,
@@ -105,9 +102,7 @@ export interface InfraAgent {
   templateId?: string;
   owner?: string;
   spec: AgentSpec;
-  sweepable: boolean;
   restricted: boolean;
-  lifetimeMs: number;
   kind?: AgentKind;
   kbTemplateId?: string;
   kbShareRoots?: string[];
@@ -128,7 +123,6 @@ export interface InfraAgent {
   ready: boolean;
   hibernated: boolean;
   stopRequested: boolean;
-  pinned: boolean;
   disabled: boolean;
   disabledAt?: string;
   disabledBy?: string;
@@ -249,7 +243,6 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
   const annotations = obj.metadata?.annotations ?? {};
   const kbShareRoots = splitRoots(annotations[ANN_KB_SHARE_ROOTS]);
   const disabledAt = validDate(annotations[DISABLED_KEY]);
-  const lifetimeMs = Number.parseInt(annotations[ANN_LIFETIME_MS] ?? "", 10);
   const kindParse = agentKindSchema.safeParse(annotations[ANN_AGENT_KIND]);
   const hibernatedSince = hibernated
     ? validDate(ready?.lastTransitionTime)
@@ -285,9 +278,7 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
           : undefined;
   const readySince =
     ready?.status === "True" ? validDate(ready.lastTransitionTime) : undefined;
-  const pinned =
-    annotations[ACTIVE_SESSION_KEY] === "true" ||
-    annotations[INVOCATIONS_ACTIVE_KEY] === "true";
+  const pinned = annotations[ACTIVE_SESSION_KEY] === "true";
   const quietSince = pinned
     ? undefined
     : validDate(annotations[LAST_ACTIVITY_KEY]);
@@ -299,9 +290,7 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     templateId: obj.metadata?.labels?.[LABEL_TEMPLATE_REF],
     owner: agentOwner(obj),
     spec,
-    sweepable: annotations[ANN_SWEEPABLE] === "true",
     restricted: annotations[ANN_RESTRICTED] === "true",
-    lifetimeMs: Number.isFinite(lifetimeMs) && lifetimeMs > 0 ? lifetimeMs : 0,
     ...(kindParse.success ? { kind: kindParse.data } : {}),
     ...(annotations[ANN_KB_TEMPLATE]
       ? { kbTemplateId: annotations[ANN_KB_TEMPLATE] }
@@ -348,7 +337,6 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     ready: ready?.status === "True",
     hibernated,
     stopRequested: !!annotations[STOP_REQUESTED_KEY],
-    pinned,
     disabled: !!annotations[DISABLED_KEY],
     ...(annotations[DISABLED_KEY] &&
       annotations[DISABLED_BY_KEY] && {

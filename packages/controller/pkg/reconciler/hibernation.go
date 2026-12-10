@@ -8,17 +8,14 @@ import (
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
-	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
 const (
-	annActiveSession     = apiv1.AnnActiveSession
-	annLastActivity      = apiv1.AnnLastActivity
-	annInvocationsActive = apiv1.AnnInvocationsActive
-	annStopRequested     = apiv1.AnnStopRequested
-	annReclaimedAt       = apiv1.AnnReclaimedAt
-	annMemoryWaitUntil   = apiv1.AnnMemoryWaitUntil
-	annSweepable         = apiv1.AnnSweepable
+	annActiveSession   = apiv1.AnnActiveSession
+	annLastActivity    = apiv1.AnnLastActivity
+	annStopRequested   = apiv1.AnnStopRequested
+	annReclaimedAt     = apiv1.AnnReclaimedAt
+	annMemoryWaitUntil = apiv1.AnnMemoryWaitUntil
 )
 
 func shouldRun(annotations map[string]string, idleTimeout time.Duration, now time.Time) bool {
@@ -29,9 +26,6 @@ func shouldRun(annotations map[string]string, idleTimeout time.Duration, now tim
 		return true
 	}
 	if annotations[annActiveSession] == "true" {
-		return true
-	}
-	if annotations[annInvocationsActive] == "true" {
 		return true
 	}
 	last := annotations[annLastActivity]
@@ -46,21 +40,6 @@ func shouldRun(annotations map[string]string, idleTimeout time.Duration, now tim
 		return false
 	}
 	return now.Sub(t) <= idleTimeout
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a sweepable Agent parked for room is an Invocation target that has not started: it keeps asking to run until a stop or its Invocation's deadline, since a hibernation would let the Agent Sweep delete it and fail the Invocation as a deleted target instead of one that waited for room. The wait is read from Ready and from the machine's own condition, since a boot the runner already admitted and the node has not yet granted memory for keeps running and reads Ready as plain PodsNotReady, with the wait only on AgentPodReady.
-func parkedTargetWaits(annotations map[string]string, reasons ...string) bool {
-	if annotations[annSweepable] != "true" || annotations[annStopRequested] != "" {
-		return false
-	}
-	for _, reason := range reasons {
-		switch reason {
-		case apiv1.ReasonOverBudget, apiv1.ReasonAwaitingMemory, apiv1.ReasonAwaitingAllocation, apiv1.ReasonAwaitingWarmUp, apiv1.ReasonAllocationUnreadable,
-			vmrunner.ReasonAwaitingAllocation, vmrunner.ReasonOutOfCapacity:
-			return true
-		}
-	}
-	return false
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the idle window an Agent hibernates after: its own override, else the chart-wide default. An ordinary Agent is not offered the setting, so it reads the install's default; an Environment carries the idle timeout its owning Agent gave it, and one that carries an override anyway — a Template or starter kit seed — honours it.

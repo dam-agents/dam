@@ -326,7 +326,6 @@ describe("the ways into settings outside the chat", () => {
         null,
         createElement(SandboxList, {
           agents: [ALPHA],
-          temporaryCountByDriver: new Map(),
           rowProps: (agent: AgentView) => ({ agent }),
         } as never),
         createElement(AgentSettingsHost),

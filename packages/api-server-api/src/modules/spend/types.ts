@@ -176,8 +176,7 @@ export interface SpendBreakdown {
     SpendAwaiting & {
       category: SessionCategory | "subagents" | "none";
     })[];
-  byCallingAgent: (SpendAmount &
-    SpendAgentRow & { agentTask: string | null })[];
+  byCallingAgent: (SpendAmount & SpendAgentRow)[];
   otherSubAgents: {
     count: number;
     amounts: (SpendAmount & SpendAwaiting & { calls: number })[];
@@ -192,7 +191,6 @@ export interface SpendSubAgents {
 export interface SpendSessionRow {
   sessionId: string;
   amounts: SpendAmount[];
-  subAgentAmounts: SpendAmount[];
   calls: number;
   durationMs: number;
   uncachedInputTokens: number;

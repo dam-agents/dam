@@ -4,19 +4,14 @@ import type {
   SessionPage,
   SessionRepository,
   SessionsService,
-  SessionSubAgentContext,
 } from "agent-runtime-api";
 
 import { noticeStream } from "../../../core/notice-stream.js";
 import { composeSessionList, pageSessions } from "../domain/session-list.js";
 import { historyTailStart } from "../domain/replay-tail.js";
-import type { DelegationFramesStore } from "../infrastructure/delegation-frames-store.js";
 import type { HistoryProvider } from "../infrastructure/history-provider.js";
 import type { PlatformSessionOf } from "../infrastructure/terminal-session-pins.js";
-import type {
-  PlatformSessionMeta,
-  SessionMetadataStore,
-} from "../infrastructure/session-metadata-store.js";
+import type { SessionMetadataStore } from "../infrastructure/session-metadata-store.js";
 import type { SessionChanges } from "./session-changes.js";
 
 const EMPTY_HISTORY: SessionHistory = { frames: [], truncated: false };
@@ -33,14 +28,10 @@ function newestTail(
 }
 
 export function createSessionsService(deps: {
-  subAgentContextOf: (
-    meta: PlatformSessionMeta,
-  ) => Omit<SessionSubAgentContext, "settings">;
   sessionMetadata: SessionMetadataStore;
   isRunning: (sessionId: string) => boolean;
   changes: SessionChanges;
   sessionFrames: (sessionId: string) => SessionHistory & { partial?: boolean };
-  delegations: DelegationFramesStore;
   historyProvider?: HistoryProvider;
   terminalSessionPins?: () => PlatformSessionOf;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
@@ -132,17 +123,6 @@ export function createSessionsService(deps: {
       return true;
     },
 
-    async settings(input) {
-      const sessionId = deps.sessionMetadata.findByRef(input.ref);
-      if (
-        sessionId === undefined ||
-        deps.sessionMetadata.isTombstoned(sessionId)
-      )
-        return null;
-      const meta = deps.sessionMetadata.get(sessionId)?.meta ?? {};
-      return { settings: meta.settings ?? {}, ...deps.subAgentContextOf(meta) };
-    },
-
     async byRef(ref) {
       const sessionId = deps.sessionMetadata.findByRef(ref);
       if (
@@ -151,21 +131,6 @@ export function createSessionsService(deps: {
       )
         return null;
       return sessionId;
-    },
-
-    async invocationRun(ref) {
-      const sessionId = deps.sessionMetadata.findByRef(ref);
-      if (sessionId === undefined) return null;
-      const run = deps.sessionMetadata.get(sessionId)?.meta.invocationRun;
-      return run ? { run, sessionId } : null;
-    },
-
-    async storeDelegationFrames(input) {
-      return deps.delegations.store(input);
-    },
-
-    async delegationFrames(invocationId) {
-      return deps.delegations.read(invocationId);
     },
 
     watch: (signal) =>

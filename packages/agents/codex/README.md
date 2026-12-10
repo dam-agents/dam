@@ -30,7 +30,7 @@ Every call Codex makes goes to the agent-runtime [Model Router](../../../docs/ar
 The router routes each call by its provider-qualified model name (`ibm/gpt-5.5`, `cb/rits/zai-org/glm-5-3`) to that Connection's host with the Connection's placeholder, so one Codex process serves every granted provider and no `-c base_url` override is needed on any thread, those codex-acp starts on its own included.
 A session's subagent model (`subagentModel`) is the router's: Codex's subagent threads carry their own `thread-id` beside the session's, and the router sends their calls to that model, whatever the thread asked for.
 The subagent effort (`subagentEffort`) replaces the `reasoning.effort` those calls carry.
-Neither reaches a platform sub-agent, which follows the session's platform sub-agent settings.
+Neither reaches a sub-agent, an agent of its own whose sessions pick their own.
 
 Codex fetches `model_catalog_url` only with `[features] api_key_model_discovery = true`, an under-development flag that is off by default; a pin bump must re-check it in `codex-rs/core/src/features.rs`.
 With it, Codex's `/model` picker and codex-acp's `model/list` hold exactly the served catalog: the models of every granted provider the agent can reach, never the built-in OpenAI slugs.

@@ -124,7 +124,6 @@ function world(options: WorldOptions = {}) {
     spend: { checkCall: async () => ({ verdict: "allow" as const }) },
     questions: { ask: async () => {} },
     platformAllowedAuthorities: [],
-    waitingRuleSpeaksFor: () => false,
     webSearch: createWebSearchGate({
       repo: repo.repo,
       bus: bus.bus,
@@ -639,20 +638,6 @@ describe("web search control at the gate", () => {
   it("refuses a search in a scheduled run", async () => {
     const w = world({ scheduled: true });
     expect(refusedText(await w.call(searchBody("q")))).toContain("scheduled");
-  });
-
-  // TEST_SCENARIO: an open child's network allows only what is listed for it, so with no rule its search is refused without a hold.
-  it("refuses an open child's search without a hold", async () => {
-    const w = world({
-      identity: {
-        ownerSub: "user-1",
-        agentId: "child-1",
-        own: { mode: "open", parentAgentId: "agent-1" },
-      },
-    });
-    expect(refusedText(await w.call(searchBody("q")))).toContain("sub-agent");
-    expect(w.repo.inserts).toBe(0);
-    expect(w.ruleReads).toEqual(["child-1"]);
   });
 
   // TEST_SCENARIO: while the agent's gateway still restarts onto control, a call that has a body arrives without it; it is refused with a retryable answer instead of passing unchecked, and a call with no body passes.

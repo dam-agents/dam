@@ -21,9 +21,9 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
         "See what runs in your agent, what keeps it awake, and what finished while you were away.",
     },
     environments: {
-      label: "Environments and kept sub-agents",
+      label: "Environments",
       description:
-        "Let your agents run sandboxes of their own and keep them: Environments for other people and agents to open, such as one per pull request, and sub-agents kept after their result, which your agent can enter, give more work, run in parallel and continue a conversation with. Both sleep when unused and expire.",
+        "Let your agents run sandboxes of their own and keep them: Environments for other people and agents to open, such as one per pull request. They sleep when unused and expire.",
     },
     hermes: {
       label: "Hermes harness",

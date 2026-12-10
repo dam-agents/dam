@@ -24,7 +24,7 @@ interface ScheduleSpecCommon {
    * own values; the pair is resolved at read so every fire and every view sees
    * values. */
   profile?: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: the subagent slot, as a chat default keeps it: a profile, values of its own (platform sub-agent settings), or neither, which lets the agent pick. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the subagent slot, as a chat default keeps it: a profile, values of its own (`platformSubagent.` settings), or neither, which lets the agent pick. */
   platformSubagentProfile?: string;
   platformSubagentSettings?: Record<string, string>;
   migrationNote?: string;

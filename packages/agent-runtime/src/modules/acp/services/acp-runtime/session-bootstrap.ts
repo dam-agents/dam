@@ -7,7 +7,6 @@ import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import type { HistoryProvider } from "../../infrastructure/history-provider.js";
 import type { Sender } from "agent-runtime-api";
 import type {
-  PlatformContinuedFrom,
   PlatformSenderEntry,
   PlatformUndeliveredPrompt,
   PlatformVerdict,
@@ -120,7 +119,6 @@ export interface SessionBootstrapDeps {
   runStartsOf(sessionId: string): string[];
   attributionOf(sessionId: string): Attribution;
   turnSenderOf(sessionId: string): Sender | undefined;
-  continuedFromOf(sessionId: string): PlatformContinuedFrom | null;
   onLoadOrphaned(sessionId: string, outboundId: number): void;
   onFillStarted?(sessionId: string): void;
   files?: ReplayLogs;
@@ -208,7 +206,6 @@ export function createSessionBootstrap(
     superseded: string[],
     runStarts: string[],
     queue: QueuedPrompt[],
-    continuedFrom: PlatformContinuedFrom | null,
     attribution: Attribution,
     capabilities: SessionCapabilities,
     history: ServedHistory | null = null,
@@ -223,7 +220,6 @@ export function createSessionBootstrap(
     if (superseded.length > 0) extras.superseded = superseded;
     if (runStarts.length > 0) extras.runStarts = runStarts;
     if (queue.length > 0) extras.queue = queue;
-    if (continuedFrom !== null) extras.continuedFrom = continuedFrom;
     if (attribution.senders.length > 0) extras.senders = attribution.senders;
     if (attribution.verdicts.length > 0) extras.verdicts = attribution.verdicts;
     if (Object.keys(extras).length === 0) return value;
@@ -445,7 +441,6 @@ export function createSessionBootstrap(
         kind === "load" ? deps.supersededFor(sessionId) : [],
         kind === "load" ? deps.runStartsOf(sessionId) : [],
         kind === "load" ? deps.queueOf(sessionId) : [],
-        kind === "load" ? deps.continuedFromOf(sessionId) : null,
         kind === "load" ? deps.attributionOf(sessionId) : NO_ATTRIBUTION,
         deps.capabilities(),
         kind === "load" ? served : null,
@@ -704,7 +699,6 @@ export function createSessionBootstrap(
               [],
               [],
               [],
-              null,
               NO_ATTRIBUTION,
               deps.capabilities(),
             ),
@@ -829,7 +823,6 @@ export function createSessionBootstrap(
                 [],
                 [],
                 [],
-                null,
                 NO_ATTRIBUTION,
                 deps.capabilities(),
               ),

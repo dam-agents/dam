@@ -6,7 +6,6 @@ import type {
   EgressRuleSource,
   SlackPostPayload,
 } from "api-server-api";
-import type { RefuseUndecidable } from "../../../core/escalation.js";
 import { TRPCError } from "@trpc/server";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
@@ -26,13 +25,6 @@ function emitResolved(row: PendingApprovalRow, verdict: ApprovalVerdict): void {
     agentId: row.agentId,
     ownerSub: row.ownerSub,
     resolution: verdict,
-    ...((row.payload.kind === "ext_authz" ||
-      row.payload.kind === "egress_proposal" ||
-      row.payload.kind === "web_search" ||
-      row.payload.kind === "mcp_tool_call") &&
-    row.payload.forAgentId
-      ? { forAgentId: row.payload.forAgentId }
-      : {}),
     ...(row.ownerRoute ? { ownerRoute: row.ownerRoute } : {}),
   });
 }
@@ -91,8 +83,6 @@ export interface ApprovedPostSender {
 
 interface CreateApprovalsServiceDeps {
   repo: ApprovalsRepository;
-  /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
-  refuseUndecidable: RefuseUndecidable;
   approvedPostSender?: ApprovedPostSender;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
@@ -104,40 +94,6 @@ interface CreateApprovalsServiceDeps {
   agentBinding: readonly string[] | "*";
   // UNIT_BOUNDARY_DESCRIPTION: where the verdicts come from when they do not come from the web or the CLI: a click on an owner request card in Slack, by that Slack user in that workspace. The audit line of each verdict names them.
   via?: { surface: "slack"; slackUserId: string; teamId: string };
-  // UNIT_BOUNDARY_DESCRIPTION: the owner's switch that lets the sub-agents and Environments of a driver's launch root have network access of their own. A verdict on one request never turns it on; only the owner's explicit choice does, on the request (approveForChildren) or on the Agent's Network access page. Turning it on also writes every rule of that root's children that waits for it.
-  // UNIT_BOUNDARY_DESCRIPTION: told each answer the owner gives to a rule a driver set on its child, so the answer can be kept where the driver reads it after a one-off child is removed.
-  childEgressAnswered?: ChildEgressAnswered;
-  childEgressSwitch?: {
-    turnOnForRootOf(driverId: string, decidedBy: string): Promise<void>;
-  };
-}
-
-export type ChildEgressAnswered = (
-  childId: string,
-  answer: {
-    host: string;
-    port?: number;
-    method: string;
-    path: string;
-    verdict: "allow" | "deny";
-  },
-) => Promise<void>;
-
-async function tellChildEgressAnswer(
-  deps: Pick<CreateApprovalsServiceDeps, "childEgressAnswered">,
-  row: PendingApprovalRow,
-  verdict: "allow" | "deny",
-  written?: { method: string; pathPattern: string },
-): Promise<void> {
-  if (row.payload.kind !== "egress_proposal" || !row.payload.forAgentId) return;
-  const { host, port, method, path } = row.payload;
-  await deps.childEgressAnswered?.(row.agentId, {
-    host,
-    ...(port !== undefined ? { port } : {}),
-    method: written?.method ?? method,
-    path: written?.pathPattern ?? path,
-    verdict,
-  });
 }
 
 function matchesBinding(
@@ -359,36 +315,6 @@ export function createApprovalsService(
       return resolveAndDeliverAcpNative(deps, row, "allow");
     },
 
-    async approveForChildren(id) {
-      const row = await loadOwned(deps, id);
-      if (
-        !row ||
-        row.status === "resolved" ||
-        row.payload.kind !== "egress_proposal" ||
-        !row.payload.widerThanDriver ||
-        !row.payload.forAgentId ||
-        !deps.childEgressSwitch
-      )
-        return NOT_ACTIONABLE;
-      if (deps.agentBinding !== "*") {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "letting an agent's sub-agents and Environments have network access of their own changes the agent at the root of the launch chain, so it requires an unrestricted (wildcard) principal; agent-bound API keys are refused.",
-        });
-      }
-      await deps.refuseUndecidable(row.agentId, "An approval for children");
-      const { host, port, method, path, forAgentId } = row.payload;
-      const outcome = await writeRuleAndResolve(
-        deps,
-        row,
-        { host, port, method, pathPattern: path, verdict: "allow" },
-        { host, method, ...auditedRulePath(path), childEgressGranted: true },
-      );
-      await deps.childEgressSwitch.turnOnForRootOf(forAgentId, deps.actor);
-      return outcome;
-    },
-
     async denyForever(id) {
       const row = await loadOwned(deps, id);
       if (row?.type === "spend_limit") refuseSpendDeny();
@@ -464,7 +390,6 @@ async function declineProposal(
     markDelivered: true,
   });
   if (casWon) emitResolved(row, "deny");
-  if (casWon) await tellChildEgressAnswer(deps, row, "deny");
   auditVerdict(deps, row, "deny", { verdict: "deny", ruleWritten: false });
   return casWon
     ? { outcome: "applied", type: row.type, rule: null }
@@ -599,7 +524,6 @@ async function writeRuleAndResolve(
     ? false
     : await deps.repo.resolveExpired(row.id, rule.verdict, deps.actor);
   if (casWon || expiredFlipped) emitResolved(row, rule.verdict);
-  await tellChildEgressAnswer(deps, row, rule.verdict, rule);
   auditVerdict(deps, row, rule.verdict, {
     verdict: rule.verdict,
     ...auditRuleFields(written),

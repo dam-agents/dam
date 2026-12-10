@@ -227,7 +227,7 @@ func (c *IdleChecker) hibernateIdle(ctx context.Context, agent *unstructured.Uns
 		slog.Info("idle checker: skipping a machine a runner roll waits on", "agent", name)
 		return 0
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: the sweep decided from the fleet it read at the start of the pass, and a wake, a Session or a Schedule fire writes activity and pins without taking the owner's lock, so the Agent is read again here, inside the lock and beside the halt: one a newer activity stamp or a pin now holds awake, one whose UID shows the name was deleted and made again, and one a machine now holds up — a boot that turned ready, a parked Invocation target, or a machine that answers the runner for the probe the sweep could not reach — keeps its machine. The rules are the ones the sweep applied to its snapshot, so starting and stopping still never disagree.
+	// UNIT_BOUNDARY_DESCRIPTION: the sweep decided from the fleet it read at the start of the pass, and a wake, a Session or a Schedule fire writes activity and pins without taking the owner's lock, so the Agent is read again here, inside the lock and beside the halt: one a newer activity stamp or a pin now holds awake, one whose UID shows the name was deleted and made again, and one a machine now holds up — a boot that turned ready, or a machine that answers the runner for the probe the sweep could not reach — keeps its machine. The rules are the ones the sweep applied to its snapshot, so starting and stopping still never disagree.
 	live, err := c.backend.Get(ctx, name)
 	if err != nil {
 		slog.ErrorContext(ctx, "idle checker: re-reading the agent before stopping its machine", "agent", name, "error", err)
@@ -341,12 +341,9 @@ func hibernationPublished(agent *unstructured.Unstructured) bool {
 	return readIdleConditions(agent).hibernated
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether an Agent's machine must stay up although its activity signals are past the idle timeout: one that is booting, held like a machine that only just turned ready, and a sweepable Invocation target parked for room, which a hibernation would let the Agent Sweep delete. The pair has to be awake for the boot hold, since a hibernation the runner has not confirmed reads not ready too.
+// UNIT_BOUNDARY_DESCRIPTION: whether an Agent's machine must stay up although its activity signals are past the idle timeout: one that is booting, held like a machine that only just turned ready. The pair has to be awake for the boot hold, since a hibernation the runner has not confirmed reads not ready too.
 func (c idleConditions) keepsMachineUp(annotations map[string]string, idleTimeout time.Duration, atZero bool, now time.Time) bool {
-	if !atZero && c.startHolds(annotations, idleTimeout, now) {
-		return true
-	}
-	return parkedTargetWaits(annotations, c.readyReason, c.podReadyReason)
+	return !atZero && c.startHolds(annotations, idleTimeout, now)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a cold first boot of a vm agent can outlast the idle timeout the wake started: an image no runner has cached, a fresh runner expanding its disk templates, a large nested guest. The idle clock therefore runs from the moment the agent turned ready, and a boot still in progress is never idle, so a scheduled fire is not lost to a hibernation mid-boot. A boot in progress is a machine not ready for no reason of its own and with no start failure decided — a machine the kernel, its seccomp filter or its runner's own OOM kill took down is booting again, and that reason says why it went down rather than that it is up to nothing; the start failure report ends the hold for a machine that runs without answering. The hold is capped at vmStartHold past the idle timeout, since a machine can read not ready for causes no start failure covers, such as an unreachable runner. It needs the pair awake, which the caller checks: a hibernation the runner has not confirmed reads not ready too.

@@ -87,7 +87,7 @@ export const SECTIONS: SectionEntry[] = [
     section: "usage",
     title: "Usage",
     description:
-      "What this agent spends on models, including the sub-agents it started, and its spend limit.",
+      "What this agent spends on models, including its sub-agents, and its spend limit.",
   },
 ];
 

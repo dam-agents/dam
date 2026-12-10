@@ -73,7 +73,7 @@ So the queue outlives a move to another lease and a restart, after which the wai
 A harness that can **steer** takes a prompt into its running turn at a **steer point**, right after the agent's tools finish.
 Prompts waiting together go as one batch, and a turn that ends first starts them as the next turn.
 A harness steers **natively** or by **interrupt and continue**, which cancels the turn at a steer point and continues it with the messages, still one turn to every client.
-Scheduled fires, Invocation outcomes and CLI runs always queue.
+Scheduled fires and CLI runs always queue.
 
 ### The runtime decides delivery
 

@@ -3,7 +3,6 @@ import { onAgents, onAgent, agentRef } from "../../access-procedures.js";
 import type { AgentRef } from "../access/targets.js";
 import {
   approvalApproveHostInputSchema,
-  approvalApproveForChildrenInputSchema,
   approvalApproveOnceInputSchema,
   approvalApprovePermanentInputSchema,
   approvalDenyForeverInputSchema,
@@ -50,12 +49,6 @@ export const approvalsRouter = t.router({
     input: approvalApproveHostInputSchema,
     agent: (input) => approvalsTarget([input.id]),
   }).mutation(({ ctx, input }) => ctx.approvals.approveHost(input.id)),
-
-  approveForChildren: onAgent({
-    permission: "egressRules:manage",
-    input: approvalApproveForChildrenInputSchema,
-    agent: (input) => approvalsTarget([input.id]),
-  }).mutation(({ ctx, input }) => ctx.approvals.approveForChildren(input.id)),
 
   denyForever: onAgent({
     permission: "approvals:manage",

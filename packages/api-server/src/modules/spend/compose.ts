@@ -63,11 +63,9 @@ import {
   type AgentNames,
   type AgentPayers,
   type ConnectionNames,
-  type InvocationTasks,
   type SessionCategories,
   type SpendQuestionCloser,
 } from "./services/spend-service.js";
-import type { SpawnedSubAgents } from "./services/session-spend.js";
 import {
   createAgentSpend,
   type AgentSpendReader,
@@ -132,9 +130,7 @@ export function composeSpendSystem(deps: {
   brandName: string;
   connectionNames: ConnectionNames;
   agentNames: AgentNames;
-  invocationTasks: InvocationTasks;
   sessions: SessionOwnership & SessionCategories;
-  subAgents: SpawnedSubAgents;
   pricedConnections: PricedConnections;
   fetchImpl: PriceFetchImpl;
 }): SpendSystem {
@@ -234,7 +230,6 @@ export function composeSpendSystem(deps: {
       ledger,
       payers: deps.payers,
       owners: deps.owners,
-      subAgents: deps.subAgents,
       meteringStart,
     }),
     async callRowsRetentionTick() {
@@ -278,7 +273,6 @@ export function composeSpendSystem(deps: {
         questions: deps.questions,
         payers: deps.payers,
         sessions: deps.sessions,
-        subAgents: deps.subAgents,
         meteringStart,
         connectionNames: async () =>
           new Map([
@@ -288,8 +282,6 @@ export function composeSpendSystem(deps: {
         liveAgentNames: () => deps.agentNames.namesOf(owner.ownerSub),
         lastKnownNames: (agentIds) =>
           lastKnownNames.namesOf(owner.ownerSub, agentIds),
-        invocationTasks: (agentIds) =>
-          deps.invocationTasks.tasksOf(owner.ownerSub, agentIds),
         ...owner,
       }),
     ceilingsForOperator: createSpendCeilingsAdmin({

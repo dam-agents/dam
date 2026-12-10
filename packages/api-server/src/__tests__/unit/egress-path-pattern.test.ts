@@ -7,47 +7,6 @@ import {
   patternCoversEveryPath,
   ranksBefore,
 } from "../../modules/egress-rules/domain/gate-order.js";
-import { ruleSpeaksFor } from "../../modules/egress-rules/domain/rule-speaks-for.js";
-
-const request = {
-  host: "api.github.com",
-  port: 443,
-  tls: true,
-  method: "GET",
-  path: "/repos/o/r_name",
-};
-
-describe("ruleSpeaksFor reads a path pattern", () => {
-  // TEST_SCENARIO: an exact pattern for a path with an underscore covers that path and no other, where an underscore read as one character would cover a sibling name too.
-  it("keeps `_` and `%` literal", () => {
-    const rule = {
-      host: "api.github.com",
-      method: "GET",
-      pathPattern: "/repos/o/r_name",
-    };
-    expect(ruleSpeaksFor(rule, request)).toBe(true);
-    expect(ruleSpeaksFor(rule, { ...request, path: "/repos/o/rxname" })).toBe(
-      false,
-    );
-    const percent = { ...rule, pathPattern: "/repos/o/r%2Fname" };
-    expect(
-      ruleSpeaksFor(percent, { ...request, path: "/repos/o/r%2Fname" }),
-    ).toBe(true);
-    expect(
-      ruleSpeaksFor(percent, { ...request, path: "/repos/o/rX2Fname" }),
-    ).toBe(false);
-  });
-
-  it("still reads `*` as any run of characters", () => {
-    const rule = {
-      host: "api.github.com",
-      method: "GET",
-      pathPattern: "/repos/*",
-    };
-    expect(ruleSpeaksFor(rule, request)).toBe(true);
-    expect(ruleSpeaksFor(rule, { ...request, path: "/user/o" })).toBe(false);
-  });
-});
 
 describe("gate order reads a path pattern", () => {
   it("covers every path through asterisks alone", () => {

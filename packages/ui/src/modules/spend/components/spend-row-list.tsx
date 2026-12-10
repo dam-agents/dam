@@ -75,7 +75,7 @@ function SpendRowItem({
       <div className="flex items-center justify-between gap-2 text-sm">
         <span className="flex min-w-0 items-center gap-1.5 text-foreground">
           {icon}
-          <span className="truncate" title={row.hint ?? row.label}>
+          <span className="truncate" title={row.label}>
             {row.label}
           </span>
           {row.help && <HelpTip content={row.help} />}

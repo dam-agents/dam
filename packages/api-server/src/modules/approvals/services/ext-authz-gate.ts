@@ -16,7 +16,6 @@ import type { SpendLimitQuestions } from "./spend-limit-questions.js";
 import {
   type HoldWaiters,
   type TurnReleases,
-  type SettledVerdict,
   waitForVerdict,
 } from "./held-verdict.js";
 import {
@@ -81,13 +80,12 @@ export interface ExtAuthzGate {
   gateRequest(input: ExtAuthzGateInput): Promise<ExtAuthzDecision>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whose rules and approvals a request falls under: the agent itself, the driver of an invocation sub-agent, or the Owning Agent of an Environment, which `environment` then names so the approval says where the request came from; or a child whose egress is its own (`own`), whose open rules deny what they do not allow, and whose scoped rules are widened only by the user, on its parent.
+// UNIT_BOUNDARY_DESCRIPTION: whose rules and approvals a request falls under: always the agent itself, a sub-agent and an Environment included, with `environment` naming an Environment so its approval says where the request came from.
 export interface AgentIdentityResolver {
   resolve(agentId: string): Promise<{
     ownerSub: string;
     agentId: string;
     environment?: string;
-    own?: { mode: "open" | "scoped"; parentAgentId: string };
   } | null>;
 }
 
@@ -108,18 +106,6 @@ export interface EgressRuleMatcher {
     path: string,
   ): Promise<{ verdict: ExtAuthzVerdict; rule: MatchedEgressRule } | null>;
 }
-
-// UNIT_BOUNDARY_DESCRIPTION: whether a rule a child's driver asked for, which waits for the owner, would speak for a request once written, read as the gate's own lookup reads a stored rule.
-export type WaitingRuleSpeaksFor = (
-  rule: { host: string; port?: number; method: string; pathPattern: string },
-  request: {
-    host: string;
-    port: number;
-    tls: boolean;
-    method: string;
-    path: string;
-  },
-) => boolean;
 
 export interface ProviderScopes {
   covers(
@@ -148,7 +134,6 @@ interface CreateExtAuthzGateDeps {
   holdSeconds: number;
   allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
-  waitingRuleSpeaksFor: WaitingRuleSpeaksFor;
 }
 
 export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
@@ -458,90 +443,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       if (toolCallApproved)
         return (await releasedConnectionGone()) ? unheldConnection() : "allow";
 
-      if (identity.own?.mode === "open") {
-        const waiting = (
-          await deps.repo.listPendingChildEgressRequests(identity.agentId)
-        ).find(
-          (row) =>
-            row.payload.kind === "egress_proposal" &&
-            deps.waitingRuleSpeaksFor(
-              {
-                host: row.payload.host,
-                ...(row.payload.port !== undefined
-                  ? { port: row.payload.port }
-                  : {}),
-                method: row.payload.method,
-                pathPattern: row.payload.path,
-              },
-              { host, port, tls, method, path },
-            ),
-        );
-        if (waiting) {
-          securityLog("warn", "egress.hold", {
-            category: "egress",
-            actor: identity.ownerSub,
-            actorKind: "agent",
-            surface: "ext-authz",
-            agentId: identity.agentId,
-            target: host,
-            decision: "hold",
-            correlationId: waiting.id,
-            detail: {
-              method,
-              ...auditPath(path),
-              via,
-              basis: "child-rule-waiting",
-            },
-          });
-          const settled = await waitForVerdict(deps, waiting.id, {
-            ownsRequest: false,
-          });
-          securityLog(
-            settled.verdict === "deny" ? "warn" : "info",
-            "egress.decision",
-            {
-              category: "egress",
-              actor: identity.ownerSub,
-              actorKind: "agent",
-              surface: "ext-authz",
-              agentId: identity.agentId,
-              target: host,
-              decision:
-                settled.reason === "hold-expired" ? "expired" : settled.verdict,
-              correlationId: waiting.id,
-              reason: settled.reason,
-              detail: {
-                method,
-                ...auditPath(path),
-                basis: "child-rule-waiting",
-                via,
-              },
-            },
-          );
-          if (await unheldAfterWait(settled.verdict)) return unheldConnection();
-          return settled.verdict === "allow"
-            ? "allow"
-            : {
-                verdict: "refuse",
-                basis: "rule",
-                response: waitingRefusal(host, settled.reason),
-              };
-        }
-        securityLog("warn", "egress.decision", {
-          category: "egress",
-          actor: identity.ownerSub,
-          actorKind: "agent",
-          surface: "ext-authz",
-          agentId: identity.agentId,
-          target: host,
-          decision: "deny",
-          reason: "open-child-unlisted",
-          detail: { method, ...auditPath(path), via },
-        });
-        return "deny";
-      }
-
-      const attendee = identity.own?.parentAgentId ?? identity.agentId;
+      const attendee = identity.agentId;
       const nonDefaultPort = port === (tls ? 443 : 80) ? undefined : port;
       const holdMs = deps.holdSeconds * 1000;
       const usedOnce = await takeAllowOnce(deps, {
@@ -603,7 +505,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             ...(identity.environment
               ? { viaEnvironment: identity.environment }
               : {}),
-            ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
             ...(routed.refusedIn ? { refusedIn: routed.refusedIn } : {}),
           },
           expiresAt,
@@ -614,7 +515,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           approvalId: pendingId,
           agentId: identity.agentId,
           ownerSub: identity.ownerSub,
-          ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
           ownerRoute: routed.route,
         });
       } else if (routed.route === "turn" && existing.ownerRoute !== "turn") {
@@ -837,41 +737,5 @@ function ruleRefusal(host: string, rule: MatchedEgressRule): DeniedResponse {
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
     body: `Blocked by network rule "deny ${ruleHost}, method ${rule.method}, path ${rule.pathPattern}": the egress gateway refused this request to ${host}, not the upstream. The agent's owner can change the rule in the agent's network settings.`,
-  };
-}
-
-function waitingRefusal(
-  host: string,
-  reason: SettledVerdict["reason"],
-): DeniedResponse {
-  const why = match(reason)
-    .with(
-      "hold-resolved",
-      () => "the agent's owner declined the network rule that would allow it",
-    )
-    .with(
-      "hold-withdrawn",
-      () =>
-        "the network rule that would allow it is no longer asked of the agent's owner",
-    )
-    .with(
-      "hold-expired",
-      () =>
-        "the network rule that would allow it still waits for the owner's approval, and the owner did not answer in time",
-    )
-    .with(
-      "hold-abandoned",
-      "hold-released",
-      () =>
-        "the network rule that would allow it still waits for the owner's approval, and the request stopped waiting",
-    )
-    .exhaustive();
-  return {
-    status: 403,
-    headers: {
-      "content-type": "text/plain",
-      [PLATFORM_REFUSAL_HEADER]: "egress",
-    },
-    body: `Blocked by the egress gateway, not the upstream: this request to ${host} was not allowed because ${why}. The agent that launched this one set the rule; its owner approves it on Home.`,
   };
 }

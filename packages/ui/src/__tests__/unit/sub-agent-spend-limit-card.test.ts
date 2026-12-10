@@ -25,7 +25,6 @@ const state = vi.hoisted(() => ({
     id: string;
     name: string;
     parentId: string | null;
-    spawnedBy: string | null;
   }[],
   status: undefined as unknown,
 }));
@@ -137,8 +136,8 @@ describe("the Daily limit card of a sub-agent", () => {
   /* UNIT_BOUNDARY_DESCRIPTION: the agents the user sees, as the server lists them: tester's stored parent is builder. The card reads the parent from this list. */
   beforeEach(() => {
     state.agents = [
-      { id: BUILDER, name: "builder", parentId: null, spawnedBy: null },
-      { id: TESTER, name: "tester", parentId: BUILDER, spawnedBy: null },
+      { id: BUILDER, name: "builder", parentId: null },
+      { id: TESTER, name: "tester", parentId: BUILDER },
     ];
     state.status = statusOfTester("with its own limits");
   });

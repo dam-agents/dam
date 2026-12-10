@@ -75,15 +75,6 @@ describe("setting the channels of a grant", () => {
     expect(connections.listSlackChannels).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: an Environment holds no connections, so it cannot be limited either: the owner's session is refused before the service is reached, and an ordinary Agent still goes through.
-  it("refuses an Environment", async () => {
-    const { caller, connections } = setup(signedIn());
-    await expect(
-      caller.connections.setGrantChannels({ ...INPUT, agentId: "agent-env" }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(connections.setGrantChannels).not.toHaveBeenCalled();
-  });
-
   // TEST_SCENARIO: the shape is checked before the service runs: an argument that is no Slack channel id, an unknown field and an empty list are refused, so a limit that names nothing is never written.
   it("refuses channels of an unknown shape", async () => {
     const { caller, connections } = setup(signedIn());

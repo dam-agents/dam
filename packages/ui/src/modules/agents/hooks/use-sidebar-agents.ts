@@ -6,7 +6,6 @@ import { useActivitySessions } from "../../home/hooks/use-activity-sessions.js";
 import { useAgents, useSharedAgents } from "../api/queries.js";
 import { useSidebarOrder } from "../api/sidebar-order.js";
 import { manualOrder } from "../lib/sidebar-order.js";
-import { splitTemporarySandboxes } from "../utils/temporary-sandboxes.js";
 
 const NO_AGENTS: AgentView[] = [];
 
@@ -27,7 +26,7 @@ export function useSidebarAgents() {
   const agents = useMemo(
     () =>
       manualOrder(
-        splitTemporarySandboxes(list).visible.filter(enabled),
+        list.filter(enabled),
         order.agents,
         (agent) => agent.id,
         (agent) => agent.createdAt,

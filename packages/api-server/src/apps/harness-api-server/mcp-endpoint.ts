@@ -11,15 +11,11 @@ import { TRPCClientError } from "@trpc/client";
 import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
-  RESULT_ACCEPTED_FIELD,
   SESSION_REF_HEADER,
   sessionTitleSchema,
 } from "agent-runtime-api";
 import type { SatelliteView, SpendStatus } from "api-server-api";
-import {
-  ownerQuestionInputSchema,
-  skillSourcePathSchema,
-} from "api-server-api";
+import { skillSourcePathSchema } from "api-server-api";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -39,16 +35,7 @@ import type {
 } from "./../../modules/channels/services/channel-manager.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { agentServiceClient } from "../../core/agent-service-client.js";
-import type {
-  SubAgentAwaitMarks,
-  InvocationsService,
-} from "../../modules/invocations/index.js";
 import { resolveAgent } from "./agent-auth.js";
-import type { DriverOps, DriverOpsFor } from "./driver-ops.js";
-import {
-  registerSubAgentTools,
-  SessionSettingsUnreadableError,
-} from "./sub-agent-tools.js";
 import { rejectOversizedArrays } from "../../core/mcp-input-bounds.js";
 import {
   refuseRemovedArguments,
@@ -232,9 +219,6 @@ export interface McpSessionDeps {
     cancel: (agentId: string) => Promise<void>;
   } | null;
   artifactLibrary: ArtifactLibraryServiceImpl;
-  invocations: InvocationsService;
-  driverOps: DriverOps;
-  subAgentAwaits: SubAgentAwaitMarks;
   requestSignal?: AbortSignal;
   kbShares: KbShareAgentOps | null;
   agentHome: string;
@@ -242,8 +226,6 @@ export interface McpSessionDeps {
   caseStudyInspection: CaseStudyInspectionService | null;
   agentImage: (agentId: string) => Promise<string | null>;
   environments: OwningAgentEnvironments | null;
-  keptSubAgents?: boolean;
-  subAgent?: boolean;
   agentTelemetry: AgentTelemetryService;
   spendStatus: () => Promise<SpendStatus>;
   sessionRef?: string;
@@ -1837,141 +1819,7 @@ export function createMcpSession(
     },
   });
 
-  // UNIT_BOUNDARY_DESCRIPTION: the run the reporting session is working on, so the result lands on that run of a sub-agent that may run several, and the session, which a later run may continue; null when the session or its runtime cannot say, and the result is then taken for the sub-agent's latest run.
-  const reportingRun = async (): Promise<{
-    run: string;
-    sessionId: string | null;
-  } | null> => {
-    const ref = deps.sessionRef;
-    if (!ref) return null;
-    try {
-      const { run, sessionId } =
-        await runtimeClient.sessions.invocationRun.query(
-          { ref },
-          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
-        );
-      return run ? { run, sessionId: sessionId ?? null } : null;
-    } catch {
-      return null;
-    }
-  };
-
-  server.tool(
-    "report_result",
-    "Report this invocation's final result. Pass a JSON value conforming to the JSON Schema given in your prompt. The platform validates it structurally: if it conforms, the result is stored and the invocation is marked done; if not, you get back what was wrong so you can call report_result again with a corrected result. The platform decides you are done only when a call passes validation — finishing your turn without calling report_result reports nothing. Once a call is accepted, your task is over: end your turn at once, with no more text and no more tool calls. Only works while this agent is a running invocation target; attribution is automatic from your agent identity.",
-    {
-      result: z
-        .unknown()
-        .describe(
-          "The result — a JSON value matching the schema in your prompt.",
-        ),
-    },
-    async ({ result }) => {
-      const outcome = await deps.invocations.recordResult(
-        agentId,
-        result,
-        await reportingRun(),
-      );
-      if (!outcome.ok) {
-        return errorResult(
-          `report_result rejected: ${outcome.errors ?? "result did not validate"}. Fix the result and call report_result again.`,
-        );
-      }
-      return textResult(
-        JSON.stringify({
-          accepted: true,
-          [RESULT_ACCEPTED_FIELD]: true,
-          next: "Your task is done. End your turn now, with no more text and no more tool calls.",
-        }),
-      );
-    },
-  );
-
-  if (deps.subAgent)
-    server.registerTool(
-      "ask_owner",
-      {
-        description:
-          "Put a decision that is your owner's to make to them, and stop until they answer: one that changes what gets built, is costly to undo, or that the task leaves open between two readings. Decide everything else yourself. Ask once: put everything you need into one question, since each further question costs the owner another wait. When the choice is between a few fixed answers, pass each as its own option, up to eight; the owner can always type their own answer instead, so add no option such as Other and group nothing into a range that needs a second question. For an open question (a number, a name, free wording) pass no options. As default pass the answer you would take: you go on with it when nobody answers in time. Once the call is accepted, end your turn at once, with no more text and no more tool calls: this run is over, and the answer arrives as your next message in this conversation, with your files as you left them. Do not call report_result before you have the answer.",
-        inputSchema: ownerQuestionInputSchema.shape,
-      },
-      async (input) => {
-        const outcome = await deps.invocations.askOwner(
-          agentId,
-          input,
-          await reportingRun(),
-        );
-        if (!outcome.ok)
-          return errorResult(`ask_owner refused: ${outcome.errors}`);
-        return textResult(
-          JSON.stringify({
-            asked: true,
-            [RESULT_ACCEPTED_FIELD]: true,
-            answerBy: outcome.answerBy.toISOString(),
-            next: "Your question is with your owner. End your turn now, with no more text and no more tool calls. The answer arrives as your next message in this conversation.",
-          }),
-        );
-      },
-    );
-
   registerSpendLimitsTool(server, { agentId, status: deps.spendStatus });
-
-  registerSubAgentTools(server, {
-    kept: deps.keptSubAgents ?? false,
-    ops: deps.driverOps,
-    awaits: deps.subAgentAwaits,
-    spawningSession: async () => {
-      const ref = deps.sessionRef;
-      if (!ref) return null;
-      try {
-        const { sessionId } = await runtimeClient.sessions.byRef.query(
-          { ref },
-          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
-        );
-        return sessionId;
-      } catch (err) {
-        console.warn(
-          `[invocations] ${agentId}: could not resolve the spawning session; the sub-agent shows in every chat`,
-          err,
-        );
-        return null;
-      }
-    },
-    requestSignal: deps.requestSignal,
-    sessionIdentified: deps.sessionRef !== undefined,
-    sessionContext: async () => {
-      const ref = deps.sessionRef;
-      if (!ref) return null;
-      try {
-        return await runtimeClient.sessions.settings.query({ ref });
-      } catch (err) {
-        if (err instanceof TRPCClientError && err.data?.code === "NOT_FOUND")
-          return null;
-        console.warn(
-          `[invocations] ${agentId}: could not read the spawning session's settings; the spawn is refused`,
-          err,
-        );
-        throw new SessionSettingsUnreadableError();
-      }
-    },
-    catalogModels: async (harness) => {
-      try {
-        const view = await runtimeClient.harnessConfig.catalog.query({
-          harness,
-        });
-        if (!view.routed) return null;
-        return view.providers.flatMap((p) =>
-          p.models.map((m) => ({
-            alias: p.alias,
-            upstreamId: m.upstreamId,
-            name: m.name,
-          })),
-        );
-      } catch {
-        return null;
-      }
-    },
-  });
 
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
 
@@ -1997,10 +1845,7 @@ export function createMcpSession(
     });
 
   if (deps.environments)
-    registerEnvironmentTools(server, {
-      environments: deps.environments,
-      egressWaiting: (id) => deps.driverOps.egressWaiting(id),
-    });
+    registerEnvironmentTools(server, { environments: deps.environments });
 
   if (deps.satellites)
     registerSatelliteTools(server, {
@@ -2032,11 +1877,10 @@ function localTime(iso: string, timeZone: string): string {
 }
 
 export interface EnvironmentCapabilities {
-  keptSubAgents: boolean;
   environments: OwningAgentEnvironments | null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: reads the owner's Environments flag once per verified MCP request for keptSubAgents and Environments; a flag failure withholds both while an agent-lookup failure keeps keptSubAgents.
+// UNIT_BOUNDARY_DESCRIPTION: reads the owner's Environments flag once per verified MCP request for the Environment tools; a flag failure or an agent-lookup failure withholds them.
 export function createEnvironmentCapabilitiesLoader(deps: {
   environmentsFlagFor: (owner: string) => Promise<boolean>;
   servesEnvironments: boolean;
@@ -2059,20 +1903,19 @@ export function createEnvironmentCapabilitiesLoader(deps: {
       manage = await deps.environmentsFlagFor(owner);
     } catch (err) {
       console.error(`[environments] failed to read flag for ${owner}`, err);
-      return { keptSubAgents: false, environments: null };
+      return { environments: null };
     }
-    if (!manage && !deps.servesEnvironments)
-      return { keptSubAgents: false, environments: null };
+    if (!manage && !deps.servesEnvironments) return { environments: null };
     try {
       const agent = await deps.readAgent(agentId, owner);
       const environments =
         agent && !agent.spec.environmentOf
           ? deps.forOwningAgent(owner, agentId, { manage })
           : null;
-      return { keptSubAgents: manage, environments };
+      return { environments };
     } catch (err) {
       console.error(`[environments] failed agent lookup for ${agentId}`, err);
-      return { keptSubAgents: manage, environments: null };
+      return { environments: null };
     }
   };
 }
@@ -2090,9 +1933,6 @@ export interface MountMcpDeps {
     owner: string,
     agentId: string,
   ) => ArtifactLibraryServiceImpl;
-  invocationsServiceFor: (owner: string) => InvocationsService;
-  driverOpsFor: DriverOpsFor;
-  subAgentAwaitsFor: (driverAgentId: string) => SubAgentAwaitMarks;
   kbShareOpsFor: (owner: string) => KbShareAgentOps;
   agentHome: string;
   caseStudySubmissions: CaseStudySubmissionsService;
@@ -2101,7 +1941,7 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: resolves the owner's Environments feature flag once per request for both kept sub-agents and Environment tools.
+  // UNIT_BOUNDARY_DESCRIPTION: resolves the owner's Environments feature flag once per request for the Environment tools.
   environmentCapabilities: (
     owner: string,
     agentId: string,
@@ -2172,13 +2012,12 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
     const skills = deps.composeSkills(verified.owner);
     const schedules = deps.schedulesServiceFor(verified.owner);
     const artifactLibrary = deps.artifactLibraryFor(verified.owner, agentId);
-    const invocations = deps.invocationsServiceFor(verified.owner);
     const [
       ownerIsInspector,
       readsChannelHistory,
       chatForms,
       grantedSatellites,
-      { environments, keptSubAgents },
+      { environments },
       webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
@@ -2210,7 +2049,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
             `[environments] could not read ${agentId}'s Environment capabilities; serving the session without them`,
             err,
           );
-          return { keptSubAgents: false, environments: null };
+          return { environments: null };
         }),
       Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
         (err: unknown) => {
@@ -2253,10 +2092,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
           }
         : null,
       artifactLibrary,
-      invocations,
-      subAgent: verified.subAgent,
-      driverOps: deps.driverOpsFor({ id: agentId, owner: verified.owner }),
-      subAgentAwaits: deps.subAgentAwaitsFor(agentId),
       requestSignal: c.req.raw.signal,
       kbShares: verified.kbShareRoots
         ? deps.kbShareOpsFor(verified.owner)
@@ -2266,7 +2101,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       caseStudyInspection: ownerIsInspector ? deps.caseStudyInspection : null,
       agentImage: deps.agentImage,
       environments,
-      keptSubAgents,
       agentTelemetry: deps.agentTelemetry,
       spendStatus: () => deps.spendStatusFor(agentId, verified.owner),
       secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),

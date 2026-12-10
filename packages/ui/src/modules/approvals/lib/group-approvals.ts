@@ -8,13 +8,6 @@ export function approvalGroupKey(approval: ApprovalView): string {
     p.kind === "slack_post"
   )
     return JSON.stringify([approval.agentId, approval.status, p.key]);
-  if (p.kind === "egress_proposal" && p.forAgentId)
-    return JSON.stringify([
-      "child-rules",
-      approval.agentId,
-      approval.status,
-      p.widerThanDriver === true,
-    ]);
   if (p.kind !== "ext_authz") return approval.id;
   return JSON.stringify([
     approval.agentId,

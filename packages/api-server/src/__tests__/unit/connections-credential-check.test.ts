@@ -45,7 +45,6 @@ function makeService(initial: CredentialProbeOutcome) {
   const answer = { outcome: initial };
   const svc = createConnectionsService({
     signedIn: true,
-    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

@@ -36,7 +36,6 @@ const agent = (id: string, state: AgentView["state"]): AgentView => ({
   unsupportedContributionKinds: [],
   workspaceFailures: [],
   channels: [],
-  spawnedBy: null,
   environmentOf: null,
   access: { role: "owner", editors: [], permissions: OWNS },
 });

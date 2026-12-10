@@ -141,19 +141,6 @@ function leadingFraction(s: string): {
   return { value, scale, digits: s.slice(0, i), rest: s.slice(i) };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a chart value the controller reads as a Go duration, such as 168h or 72h30m, read into milliseconds. Anything it cannot read is null, so a caller that only shows the value can say it is unknown rather than show a wrong one.
-export function goDurationMs(raw: string): number | null {
-  const ns = parseGoDurationNs(raw);
-  return ns === null ? null : Number(ns) / 1e6;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: the same read for a value an install must carry, so a window the controller keeps a machine inside is never written as something else: the sweep deletes a disk on it, and a window rounded to display minutes is shorter than the controller's.
-export function goDurationMsStrict(raw: string): number {
-  const ms = goDurationMs(raw);
-  if (ms === null) throw new Error(`not a valid duration: "${raw}"`);
-  return ms;
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: a per-Agent override, projected to the minutes the platform shows and counts. The field holds a Go duration, and the controller hibernates an Agent with a nonpositive one never, so a nonpositive duration here is 0 rather than an inherit-the-default read. A positive window under a minute projects to one minute, since the projection is what the UI shows and the usage report counts, and rounding it to zero would read as never-hibernate. A value the controller cannot parse is null, so the caller inherits the default the controller applies.
 export function goDurationToMinutes(d: string): number | null {
   const ns = parseGoDurationNs(d);

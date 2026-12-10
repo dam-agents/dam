@@ -38,7 +38,6 @@ function makeService(stub: {
     updateIdentity: vi.fn(),
     unlockedCharacters: vi.fn(),
     runtimeFleet: vi.fn(async () => ok({ onCurrent: 0, outdated: [] })),
-    kept: vi.fn(),
   };
 }
 

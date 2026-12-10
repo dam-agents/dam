@@ -22,7 +22,6 @@ import {
   capInlineImages,
   buildPlatformTurnEndedNotification,
   jsonRpcErrorDetails,
-  platformContinuedFromSchema,
   platformRemoveQueuedParamsSchema,
   platformSteerQueuedParamsSchema,
   platformRewriteFromParamsSchema,
@@ -41,7 +40,6 @@ import {
   steeringSupported,
   type PromptBlock,
   type SessionSteering,
-  type PlatformContinuedFrom,
   type PlatformTurnEndedParams,
   type JsonRpcResponse,
   type PlatformRewriteFromParams,
@@ -52,16 +50,11 @@ import {
 import {
   toolCallOutcomeIn,
   type ArtifactTouch,
-  type SubAgentSpawn,
 } from "../../infrastructure/tool-call-outcome.js";
 import {
   createToolActivityReader,
   type ToolActivity,
 } from "../../../changes/index.js";
-import {
-  carriesContinuedFrom,
-  frameContinuedFrom,
-} from "../../domain/continued-from.js";
 import { frameDirectTurn, isDirectSurface } from "../../domain/direct-turn.js";
 import {
   isNonNullObject,
@@ -104,7 +97,6 @@ import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
 import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
 import { withReplayLog } from "./replay-history.js";
-import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
   BackgroundWorkRegistry,
@@ -203,8 +195,6 @@ export interface AcpRuntime {
   isSessionRunning(sessionId: string): boolean;
   hasSessionWork(sessionId: string): boolean;
   markTurnFailed(sessionId: string): void;
-  toolCallsOpen(sessionId: string): boolean;
-  harnessBusy(sessionId: string): boolean;
   sessionFrames(sessionId: string): {
     frames: string[];
     truncated: boolean;
@@ -269,23 +259,18 @@ export interface AcpRuntimeDeps {
   presumeIdleMs?: number;
   undeliveredPrompts: UndeliveredPromptStore;
   replayLogs?: ReplayLogs;
-  continuedFrom: ContinuedFromStore;
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
   onReportableTurnEnded?: (report: ReportableTurn) => void;
   onArtifactTouch: (touch: ArtifactTouch) => void;
-  onSubAgentSpawn?: (spawn: SubAgentSpawn) => void;
   onToolActivity?: (activity: ToolActivity) => void;
-  // UNIT_BOUNDARY_DESCRIPTION: a sub-agent run's turn starts, the run its prompt names: a run whose prompt waited behind another turn of its session starts here, not when it was queued.
-  onInvocationTurn?: (sessionId: string, run: string) => void;
   agentRequests: AgentRequestObserver;
   onHarnessExited?: () => void;
   onTurnOutcome?: (
     sessionId: string,
     end: { stopReason: string | null; error: string | null },
   ) => void;
-  onResultAccepted?: (sessionId: string) => void;
   onChatFormFix?: (sessionId: string, prompt: string) => void;
   sessionSettingFrames?: (sessionId: string) => SessionSettingFrame[];
   modelSettingConfig?: string;
@@ -331,7 +316,6 @@ interface OutboundMapping {
   promptSessionId: string | null;
   attachSessionId: string | null;
   platformMeta: PlatformSessionMeta | null;
-  continuedFrom?: PlatformContinuedFrom;
   rehydrate?: boolean;
   settingSessionId?: string;
   critical?: boolean;
@@ -414,8 +398,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const fate = promptScheduler.submit({ ...submission, frame });
     if (fate !== "refused") return fate;
     outboundIdToClient.delete(submission.outboundId);
-    if (carriesContinuedFrom(frame))
-      deps.continuedFrom.markUnsent(submission.sessionId);
     return fate;
   }
   let waitingAttaches = 0;
@@ -572,12 +554,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       queuedAt,
       frame,
       sender,
-      source,
     }) => {
       harnessOpen.add(sessionId);
       autonomousTurns.end(sessionId);
-      const invocationRun = platformString(source, "invocationRun");
-      if (invocationRun) deps.onInvocationTurn?.(sessionId, invocationRun);
       finishHeldRun(sessionId);
       interruptSteers.onTurnStarted(sessionId);
       generating.add(sessionId);
@@ -662,10 +641,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const unstoredPrompt = processExiting
         ? undefined
         : deps.activeTurns.promptOf(sessionId);
-      if (unstoredPrompt) {
+      if (unstoredPrompt)
         deps.undeliveredPrompts.remember(sessionId, [unstoredPrompt]);
-        deps.continuedFrom.markUnsent(sessionId);
-      }
       if (!turn.runPrompt && !isRunSession(sessionId)) return;
       recordRun(sessionId, turn.promptId, null);
     },
@@ -676,8 +653,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const recordedAt = new Date().toISOString();
       for (const entry of dropped)
         recordQueue(sessionId, entry.promptId, "undelivered");
-      if (dropped.some((entry) => carriesContinuedFrom(entry.frame)))
-        deps.continuedFrom.markUnsent(sessionId);
       deps.undeliveredPrompts.remember(
         sessionId,
         dropped.map((entry) =>
@@ -835,9 +810,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
     turnSenderOf(sessionId) {
       return turnSenders.get(sessionId);
-    },
-    continuedFromOf(sessionId) {
-      return deps.continuedFrom.readFor(sessionId);
     },
     engage(channel, sessionId) {
       engage(channel, sessionId);
@@ -1604,7 +1576,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       entry.source ?? entry.frame,
       entry.sessionId,
       outboundId,
-      carriesContinuedFrom(entry.frame),
     );
     entry.channel = channel;
     entry.outboundId = outboundId;
@@ -1766,7 +1737,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     source: unknown,
     sessionId: string,
     outboundId: number,
-    carryContinuedFrom = false,
   ): object {
     const forward = stripPlatformMeta(source);
     const framed =
@@ -1774,11 +1744,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.sessionMetadata?.get(sessionId)?.meta.threadTs !== undefined
         ? frameDirectTurn(forward)
         : forward;
-    const seed = carryContinuedFrom
-      ? deps.continuedFrom.readFor(sessionId)
-      : deps.continuedFrom.takeUnsent(sessionId);
-    const seeded = seed ? frameContinuedFrom(framed, seed) : framed;
-    return rewriteCwd({ ...seeded, id: outboundId }, deps.workingDir);
+    return rewriteCwd({ ...framed, id: outboundId }, deps.workingDir);
   }
 
   function updateQueuedPrompt(
@@ -1792,12 +1758,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const edited = { ...source, params: { ...params, prompt } };
       return {
         source: edited,
-        frame: promptFrameFor(
-          edited,
-          sessionId,
-          entry.outboundId,
-          carriesContinuedFrom(entry.frame),
-        ),
+        frame: promptFrameFor(edited, sessionId, entry.outboundId),
         typed: prompt,
         blocks: queueableBlocks(prompt),
         sender: sender ?? entry.sender,
@@ -2052,7 +2013,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     deps.sessionMetadata?.tombstone(sessionId);
     transcript.discard(sessionId);
     deps.undeliveredPrompts.forgetSession(sessionId);
-    deps.continuedFrom.forgetSession(sessionId);
     deps.activeTurns.remove(sessionId);
     deps.runResults?.forgetSession(sessionId);
     heldRuns.delete(sessionId);
@@ -2241,7 +2201,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               ref,
               ...(params.title !== undefined && { customTitle: params.title }),
             };
-            deps.continuedFrom.copy(oldId, newId, !fresh);
             if (params.mode === "rewind") {
               deps.sessionMetadata?.adopt(newId, oldId, meta);
               deps.sessionMetadata?.copyAttribution(newId, oldId, {
@@ -2706,12 +2665,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           if (
             mapping.method === "session/new" &&
             sidFromResult &&
-            mapping.continuedFrom !== undefined
-          )
-            deps.continuedFrom.save(sidFromResult, mapping.continuedFrom);
-          if (
-            mapping.method === "session/new" &&
-            sidFromResult &&
             deps.sessionMetadata
           ) {
             deps.sessionMetadata.set(sidFromResult, mapping.platformMeta ?? {});
@@ -2915,12 +2868,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       ) {
         return;
       }
-      const outcome = toolCallOutcomeIn(frame);
-      if (outcome?.accepted) deps.onResultAccepted?.(outcome.sessionId);
       if (!bootstrap.has(sessionId)) {
+        const outcome = toolCallOutcomeIn(frame);
         if (outcome?.artifactTouch) deps.onArtifactTouch(outcome.artifactTouch);
-        if (outcome?.subAgentSpawn)
-          deps.onSubAgentSpawn?.(outcome.subAgentSpawn);
         const activity = deps.onToolActivity && toolActivityIn(frame);
         if (activity) deps.onToolActivity?.(activity);
       }
@@ -3401,23 +3351,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const promptSessionId = method === "session/prompt" ? paramsSid : null;
       if (promptSessionId !== null) deps.onPrompt?.();
 
-      const continuedFrom =
-        method === "session/new" ? extractContinuedFrom(frame) : undefined;
-      if (continuedFrom === null) {
-        sendToChannel(
-          channel,
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: frame.id,
-            error: {
-              code: -32602,
-              message:
-                "the sub-agent's prompt or result is too large to continue from",
-            },
-          }),
-        );
-        return;
-      }
       const platformMeta =
         method === "session/new" ? newSessionMeta(frame) : null;
       const promptId =
@@ -3446,7 +3379,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         method,
         promptSessionId,
         platformMeta,
-        ...(continuedFrom !== undefined && { continuedFrom }),
         ...(settingSessionId !== null && { settingSessionId }),
       });
 
@@ -3617,14 +3549,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return sessionIsRunning(sessionId);
     },
 
-    toolCallsOpen(sessionId) {
-      return (openToolCalls.get(sessionId)?.size ?? 0) > 0;
-    },
-
-    harnessBusy(sessionId) {
-      return harnessActivity.isBusy(sessionId);
-    },
-
     sessionFrames(sessionId) {
       return transcript.lines(sessionId);
     },
@@ -3704,15 +3628,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       lease.shutdown();
     },
   };
-}
-
-function extractContinuedFrom(
-  frame: unknown,
-): PlatformContinuedFrom | null | undefined {
-  const raw = platformOf(frame)?.continuedFrom;
-  if (raw === undefined) return undefined;
-  const parsed = platformContinuedFromSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
 }
 
 function extractPlatformMeta(frame: unknown): PlatformSessionMeta | null {

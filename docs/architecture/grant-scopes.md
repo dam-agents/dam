@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-08
+Last verified: 2026-12-10
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -22,9 +22,8 @@ The gateway enforces it itself, so it needs no derived credential ([connections]
 
 A **channel limit** narrows a grant in the same way, on a column of its own, so neither a scope change nor a tool access change lifts it.
 It names the Slack channels the Agent may read through a grant of a Slack Account ([connections](connections.md#channel-limit)).
-The gateway holds a child to the limits of every Agent it was launched from, and only a person signed in sets a limit or takes one away.
-While any grant of a Slack Account carries a limit, a key may grant it only down its launch chain.
-A person signed in grants it anywhere.
+Only a person signed in sets a limit or takes one away.
+While any grant of a Slack Account carries a limit, only a person signed in grants it, since nothing would hold a sub-agent to that limit.
 
 ### At the gateway
 
@@ -63,18 +62,16 @@ Clearing the scope, revoking the grant, or deleting the Agent or the Connection 
 A grant of a GitHub sign-in or App installation carries repositories and permissions as its scope.
 Its derived credential is a token GitHub makes for that scope ([github-connections](github-connections.md#a-parent-granted-to-an-agent)).
 
-### Children
+### Sub-agents
 
-A [sub-agent](invocations.md) or an [Environment](environments.md) that takes a Connection from its parent takes the parent's scope with it.
+A [sub-agent](sub-agents.md), an [Environment](environments.md) included, that takes a Connection from its parent takes the parent's scope with it.
 It gets a derived credential of its own, never the parent's.
-On the DAM Connection a child always acts as itself, also when its parent acts as its owner.
-Owner access never passes to a child, and the owner cannot give it to one.
-Its scoped grant is written once the child exists, with its credential, so the child never holds the Connection's own.
+On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner.
+Owner access never passes to a sub-agent, and the owner cannot give it to one.
+Its scoped grant is written once the sub-agent exists, with its credential, so the sub-agent never holds the Connection's own.
 
-A sub-agent with a stored parent takes the scope once, when the Connection is granted, and keeps it ([granting](granting.md)).
-A child the older tools launched keeps following its parent's scope.
-Narrowing the parent's scope reaches every child that holds the Connection, and their children.
-Widening never does.
+A sub-agent takes the scope once, when the Connection is granted, and keeps it ([granting](granting.md)).
+A later change of the parent's scope does not reach it.
 
 ## Guarantees
 
@@ -85,8 +82,7 @@ Widening never does.
 - Only the platform issues a grant's derived key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
 - An Agent's own key acts only inside the `agent` role.
-- A child never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
-- Narrowing reaches children, and widening never does.
+- A sub-agent never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 
 ## Related
 
@@ -94,5 +90,5 @@ Widening never does.
 - [credential-gateway](credential-gateway.md): how the gateway adds a credential from its Secret.
 - [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [github-connections](github-connections.md): scopes on a GitHub sign-in or App installation.
-- [invocations](invocations.md), [environments](environments.md): the children that take a parent's Connections.
+- [sub-agents](sub-agents.md), [environments](environments.md): the sub-agents that take a parent's Connections.
 - [security-and-credentials](security-and-credentials.md): where a Connection's credential is stored.

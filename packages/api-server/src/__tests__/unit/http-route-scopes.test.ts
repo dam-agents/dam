@@ -70,7 +70,6 @@ const LOG_ROW = {
   severity: "INFO",
   service: "claude-code",
   agentId: "a1",
-  invocationId: "inv-1",
   attributes: {},
 } satisfies UnattachedLog;
 

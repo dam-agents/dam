@@ -34,7 +34,7 @@ func TestTransparentTLSFeedsTheEgressCheckedChainsOnlyForAMachine(t *testing.T) 
 	cfg := *bootstrapTestCfg
 	cfg.TelemetryCollectorHost = "platform-clickstack-collector.platform.svc.cluster.local"
 	cfg.TelemetryCollectorPort = 4318
-	vm, err := renderEnvoyBootstrap("inst-1", "", &cfg, []envoyHostChain{credentialedChain("platform-conn-github", "github.com")}, true)
+	vm, err := renderEnvoyBootstrap("inst-1", &cfg, []envoyHostChain{credentialedChain("platform-conn-github", "github.com")}, true)
 	require.NoError(t, err)
 	listeners := bootstrapListeners(t, mustParseBootstrap(t, vm))
 	require.Len(t, listeners, 2, "TLS without CONNECT arrives on the proxy listener, not on a listener of its own")
@@ -77,7 +77,7 @@ func TestTransparentTLSFeedsTheEgressCheckedChainsOnlyForAMachine(t *testing.T) 
 	}
 	assert.Equal(t, 1, unchecked, "the collector chain is the only one without an egress check")
 
-	container, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
+	container, err := renderEnvoyBootstrap("inst-1", bootstrapTestCfg, nil, false)
 	require.NoError(t, err)
 	containerOuter := bootstrapListeners(t, mustParseBootstrap(t, container))["agent_egress"]
 	assert.Nil(t, containerOuter["listener_filters"], "a container agent's proxy listener is unchanged")
@@ -126,7 +126,7 @@ func TestTheMachineResolverAnswersLocallyAndForwardsNothing(t *testing.T) {
 	assert.Contains(t, corefile, "IN A {$"+machineDNSGatewayIPEnv+"}")
 	assert.Contains(t, corefile, "template ANY ANY {\n        rcode REFUSED")
 
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	require.NoError(t, err)
 	assert.Equal(t, corefile, cm.Data[machineDNSCorefileKey], "every Agent is a machine, so every gateway resolves for one")
 }

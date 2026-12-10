@@ -1,12 +1,7 @@
 export const ATTENTION_RETENTION_DAYS = 90;
 
 export type AttentionItemKind =
-  | "session"
-  | "approval"
-  | "default-model"
-  | "outage-alert"
-  | "owner-question"
-  | "security-check";
+  "session" | "approval" | "default-model" | "outage-alert" | "security-check";
 
 export interface AttentionRecordRow {
   agentId: string;

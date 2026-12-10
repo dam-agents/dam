@@ -21,11 +21,11 @@ It compares the grant with the holdings of one Agent, the grant's **boundary**:
 - any other request, such as a person's API key or the platform's own work, has the sub-agent's parent as its boundary, or none on an Agent with no parent.
 
 The platform still runs its own work as the owner, with nobody signed in.
-So the boundary holds every request that is not a person's own session, until every Agent reaches the platform through the `dam` CLI with its own key.
+So the boundary holds every request but a person's own session, until the platform's own work names its real principal.
 
 `egressRules:manage` opens two calls for an Agent: a copy of network rules, and removing an allow rule.
 Every other call under it is a write the check cannot decide, so one check refuses it wherever a boundary holds.
-These are a network preset, a rule worded by hand, changing a rule, the platform's own rule, web search, and network access for children.
+These are a network preset, a rule worded by hand, changing a rule, the platform's own rule and web search.
 
 ### A Connection
 
@@ -36,10 +36,11 @@ Each new grant is written with the boundary Agent's scope and tool access, read 
 The sub-agent gets a derived credential of its own.
 A set prepared for a scope the boundary Agent no longer has is refused as stale.
 
-Two Connections are not passed on as the boundary Agent holds them:
+Two kinds of Connection are not passed on as the boundary Agent holds them:
 
 - the platform's own Connection is granted as the sub-agent itself, also when its parent acts as its owner;
-- a grant limited to some Slack channels is the owner's to make, because nothing would hold the sub-agent to that limit.
+- a Slack Connection is the owner's to grant, since a channel limit holds only its own grant's Agent.
+  That is any Connection that reaches `slack.com` or a host under it, the Slack Account included.
 
 ### The hosts a Connection brings
 
@@ -113,6 +114,7 @@ A name is then read among the Connections the parent holds when granting, and am
 
 - An Agent never adds a Connection to itself, its parent, a sibling or an Agent of the account.
 - A sub-agent never gets, through its parent or through an API key, a Connection its parent does not hold at that moment.
+- A sub-agent gets a Slack Connection only from its owner, signed in.
 - A grant a parent makes never has a wider scope or looser tool access than the parent's own.
 - A sub-agent never acts as its owner on the platform.
 - A grant never writes a rule for a host the boundary Agent does not fully reach.

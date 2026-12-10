@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-08
+Last verified: 2026-12-10
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -126,8 +126,8 @@ No tool mode or tool access change lifts it.
 Every request to that host is held to it: a channel read gets the grant's rule only for one of those ids, and any other tool call is refused.
 It sends only `initialize`, `ping`, `tools/list`, `tools/call` and notifications, and refuses every other method.
 A credential there with no MCP entry reads nothing: the gateway sends no bodies to check.
-The gateway holds a child to its launch chain's limits; only a person signed in sets or clears one.
-While a grant of it is limited, a key hands it only down the launch chain, and cannot delete the Agent that holds the limit.
+Only a person signed in sets or clears one.
+Only the owner grants a Slack Connection to a sub-agent ([granting](granting.md#a-connection)), and a key cannot delete the Agent that holds a limit.
 
 ## Guarantees
 

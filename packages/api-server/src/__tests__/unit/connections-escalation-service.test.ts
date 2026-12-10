@@ -97,6 +97,7 @@ function notesMcp(): Connection {
 const weather = keyFor("weather", "api.weather.test");
 const news = keyFor("news", "api.news.test");
 const slack = provider("slack", "slack");
+const slackBot = keyFor("slack-bot", "slack.com");
 const modelA = provider("model-a", "ibm-litellm");
 const modelB = provider("model-b", "curve-bender");
 
@@ -111,7 +112,7 @@ function world(
   } = {},
 ) {
   const store = newConnectionsStore();
-  for (const c of [weather, news, slack, modelA, modelB, notesMcp()])
+  for (const c of [weather, news, slack, slackBot, modelA, modelB, notesMcp()])
     store.rows.set(c.id, c);
   store.secrets.set("secret-of-notes", {
     fields: { value: "notes-key" },
@@ -207,10 +208,13 @@ describe("an Agent grants its sub-agent a Connection", () => {
     expect(w.synced).toEqual([]);
   });
 
-  // TEST_SCENARIO: builder holds a Slack Account limited to one channel; nothing would hold the sub-agent to that limit
-  it("refuses one it holds with a channel limit", async () => {
+  // TEST_SCENARIO: builder holds a Slack Account, with a channel limit or with none; a Slack Connection is the owner's to grant, so nothing a parent holds on Slack reaches its sub-agent
+  it.each([
+    ["with no limit", {}],
+    ["limited to one channel", { channels: ["C1"] }],
+  ])("refuses a Slack Account builder holds %s", async (_, limit) => {
     const w = world();
-    w.hold(BUILDER, "slack", { channels: ["C1"] });
+    w.hold(BUILDER, "slack", limit);
 
     await expect(
       w
@@ -219,10 +223,34 @@ describe("an Agent grants its sub-agent a Connection", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message:
-        '"slack" is limited to some Slack channels for builder. Only the owner, signed in, grants a connection with such a limit.',
+        'An agent never grants a Slack connection, "slack" included; only the owner, signed in, grants it.',
     });
 
     expect(w.heldBy(TESTER)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: builder holds a header-only Slack bot token on another template beside its limited Slack Account; the token reaches the same Slack host, so passing it on would lift builder's channel limit for the sub-agent
+  it("refuses another Connection that sends a credential to Slack", async () => {
+    const w = world();
+    w.hold(BUILDER, "slack", { channels: ["C1"] });
+    w.hold(BUILDER, "slack-bot");
+
+    await expect(
+      w.as("builder").setAgentConnections(TESTER, ["slack-bot"]),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    expect(w.heldBy(TESTER)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the owner, signed in, is bounded by nothing and grants the sub-agent a Slack Account
+  it("lets the owner, signed in, grant a sub-agent Slack", async () => {
+    const w = world();
+
+    await w
+      .as("ada signed in")
+      .updateAgentConnections(TESTER, { grant: ["slack"], revoke: [] });
+
+    expect(w.heldBy(TESTER)).toEqual(["slack"]);
   });
 
   // TEST_SCENARIO: builder's grant blocks tools that write, which is stricter than what a new grant starts with

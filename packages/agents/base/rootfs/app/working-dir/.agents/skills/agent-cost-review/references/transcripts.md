@@ -6,7 +6,7 @@ Transcripts can be large: count with commands, read whole sessions only for the 
 ## The platform session index (every harness)
 
 `$HOME/.platform/session-metadata.json` records every session the platform opened, whatever harness ran it.
-`sessions.<sessionId>.meta` holds `type` (`regular`, `channel_slack`, `channel_telegram`, `schedule_cron`, `schedule_once`, `cli_run`, `invocation`, `artifact`: a prompt from an artifact's button that runs in a Session of its own), `scheduleId`, `harness`, `model`, `title` and `purpose`; the entry also holds `createdAt`, `lastActivityAt`, `runCount`, `runTotalMs` and `runStarts`.
+`sessions.<sessionId>.meta` holds `type` (`regular`, `channel_slack`, `channel_telegram`, `schedule_cron`, `schedule_once`, `cli_run`, `artifact`: a prompt from an artifact's button that runs in a Session of its own, and `invocation`, an older kind that only stored sessions carry), `scheduleId`, `harness`, `model`, `title` and `purpose`; the entry also holds `createdAt`, `lastActivityAt`, `runCount`, `runTotalMs` and `runStarts`.
 `tombstones` lists sessions the owner deleted.
 The session id is the same id `get_metrics` returns and the same id the harness names its transcript by.
 The file can be missing or out of date for a while after the agent starts; then group sessions by the harness stores below and `list_schedules`, and say so.

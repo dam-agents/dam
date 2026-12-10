@@ -52,7 +52,6 @@ function world(
         };
       },
     },
-    childEgressSwitch: { turnOnForRootOf: async () => {} },
   });
   return { service, written };
 }
@@ -102,36 +101,6 @@ describe("the audit line of a permanent answer", () => {
     expect(auditLineOf(log, "approval.verdict")).toMatchObject({
       pathPattern: "/v1/x",
       queryParameters: ["X-Amz-Signature", "sig"],
-    });
-    expectNoQueryValue(log);
-    log.mockRestore();
-  });
-
-  // TEST_SCENARIO: the owner lets a driver's sub-agents have the same reach. The rule it writes keeps the whole path, and that answer's audit line keeps the names only, beside the note that it granted the reach.
-  it("names a rule granted to children without its query values", async () => {
-    const log = vi.spyOn(securityLogModule, "securityLog");
-    const w = world(
-      row({
-        type: "egress_proposal",
-        payload: {
-          kind: "egress_proposal",
-          host: "api.example.com",
-          method: "GET",
-          path: PATH,
-          reason: "the child needs this host",
-          forAgentId: "agent-child",
-          widerThanDriver: true,
-        },
-      }),
-    );
-
-    await w.service.approveForChildren("appr-1");
-
-    expect(w.written).toEqual([{ pathPattern: PATH, verdict: "allow" }]);
-    expect(auditLineOf(log, "approval.verdict")).toMatchObject({
-      pathPattern: "/v1/x",
-      queryParameters: ["X-Amz-Signature", "sig"],
-      childEgressGranted: true,
     });
     expectNoQueryValue(log);
     log.mockRestore();

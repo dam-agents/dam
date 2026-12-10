@@ -44,11 +44,10 @@ drivers:
   # Pi reads MCP servers only from its own ~/.pi/agent/mcp.json, never from the
   # $HOME/.mcp.json the built-in binding writes. The default `type` / `url` /
   # `headers` shape is Pi's own. Pi's default exposure (`codemode`) hides MCP
-  # tools behind its scripting tool, so a sub-agent could not call
-  # report_result directly; `direct` declares them to the model like a built-in
-  # tool. Every entry gets it, user Connections included. The cost is context
-  # size, and Pi's first prompt waits up to 10 s for a `direct` server to
-  # connect.
+  # tools behind its scripting tool; `direct` declares them to the model like a
+  # built-in tool. Every entry gets it, user Connections included. The cost is
+  # context size, and Pi's first prompt waits up to 10 s for a `direct` server
+  # to connect.
   # Pi's ACP adapter takes no HTTP MCP servers, so the session ref a
   # session/new or session/load carries reaches Pi as PLATFORM_SESSION_REF,
   # set per pi process by pi-acp-patch.mjs, and Pi interpolates it into the

@@ -56,7 +56,6 @@ function addCalls(
 
 export interface AgentLabels {
   names: ReadonlyMap<string, string>;
-  tasks: ReadonlyMap<string, string>;
 }
 
 function callingAgentEntries(
@@ -68,7 +67,6 @@ function callingAgentEntries(
     (row) => ({
       agentId: callerOf(row),
       agentName: null,
-      agentTask: null,
       unit: row.unit,
       costMicros: 0,
       calls: 0,
@@ -185,7 +183,6 @@ export function labelCallingAgents(
   return entries.map((entry) => ({
     ...entry,
     agentName: labels.names.get(entry.agentId) ?? null,
-    agentTask: labels.tasks.get(entry.agentId) ?? null,
   }));
 }
 
@@ -194,15 +191,10 @@ export function agentIdsOf(entries: readonly { agentId: string }[]): string[] {
 }
 
 export function agentNames(sources: {
-  subAgentNames: ReadonlyMap<string, string>;
   liveNames: ReadonlyMap<string, string>;
   lastKnownNames: ReadonlyMap<string, string>;
 }): ReadonlyMap<string, string> {
-  return new Map([
-    ...sources.lastKnownNames,
-    ...sources.liveNames,
-    ...sources.subAgentNames,
-  ]);
+  return new Map([...sources.lastKnownNames, ...sources.liveNames]);
 }
 
 /**
@@ -212,8 +204,8 @@ export function agentNames(sources: {
  * sub-agent's, except in the caller scope, where every row is that agent's.
  * Other calls take their Session's kind; a call with no Session, or one the
  * directory does not know, has none. A row from before the calling agent was
- * recorded counts for its payer. In the driver's scope, the calling agents keep
- * the driver and the five sub-agents with the most dollars (paid plus
+ * recorded counts for its payer. In the payer's scope, the calling agents keep
+ * the payer and the five sub-agents with the most dollars (paid plus
  * subscription value), then Bobcoins, then calls, and the rest is summed; the
  * longer list of sub-agents uses the same order, so it continues the five.
  */

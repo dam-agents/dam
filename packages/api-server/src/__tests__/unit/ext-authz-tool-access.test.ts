@@ -163,7 +163,6 @@ function world(
     spend: { checkCall: async () => ({ verdict: "allow" as const }) },
     questions: { ask: async () => {} },
     platformAllowedAuthorities: opts.platformAuthorities ?? [],
-    waitingRuleSpeaksFor: () => false,
     toolAccess: createToolAccessGate({
       connections: {
         forAgent: async (agentId) => {

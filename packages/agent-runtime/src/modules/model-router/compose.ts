@@ -26,7 +26,6 @@ import { unboundHarnessModels } from "./domain/unbound-harness-models.js";
 import {
   createModelRouter,
   type ModelCallRecord,
-  type ModelRefusal,
   type ModelRouter,
   type SessionModelChoice,
 } from "./services/model-router.js";
@@ -45,9 +44,6 @@ export interface ComposeModelRouterOpts {
   callerSessions?: CallerSessionLookup;
   turnStartedAt?: (sessionId: string) => number | null;
   onCall?: (record: ModelCallRecord) => void;
-  onCallStarted?: (session: string | null) => void;
-  onCallEnded?: (session: string | null, answered: boolean) => void;
-  onRefused?: (refusal: ModelRefusal) => void;
   fetchImpl?: typeof globalThis.fetch;
   port?: number;
   log: (msg: string) => void;
@@ -228,9 +224,6 @@ export function composeModelRouter(opts: ComposeModelRouterOpts): ModelRouter {
       }),
     ],
     ...(opts.onCall && { onCall: opts.onCall }),
-    ...(opts.onCallStarted && { onCallStarted: opts.onCallStarted }),
-    ...(opts.onCallEnded && { onCallEnded: opts.onCallEnded }),
-    ...(opts.onRefused && { onRefused: opts.onRefused }),
     fetchImpl,
     ...(opts.port !== undefined && { port: opts.port }),
     log: opts.log,

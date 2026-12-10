@@ -1,5 +1,4 @@
 import type { ToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
-import { refuseUndecidableForSignedInOwner } from "./escalation.js";
 import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-hold.js";
 import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
@@ -218,16 +217,6 @@ export function makeFakeApprovalsRepo(): FakeRepo {
     expireOverdue: async () => [],
     deleteForAgent: async () => {},
     listDistinctAgentIds: async () => [],
-    listPendingChildEgressRequests: async (childId) =>
-      rows.filter((r) => r.agentId === childId && r.status === "pending"),
-    listPendingWiderChildEgressRequests: async () =>
-      rows.filter(
-        (r) =>
-          r.status === "pending" &&
-          r.payload.kind === "egress_proposal" &&
-          r.payload.widerThanDriver === true,
-      ),
-    listAgentsWithPendingChildEgressRequests: async () => [],
   };
   return {
     repo,
@@ -351,7 +340,6 @@ export function makeTestApprovalsService(
   },
 ) {
   return createApprovalsService({
-    refuseUndecidable: refuseUndecidableForSignedInOwner(),
     webSearchRuleWriter: { write: async () => {} },
     egressRuleWriter: {
       insert: async (input) => ({

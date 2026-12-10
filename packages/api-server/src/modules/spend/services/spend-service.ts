@@ -49,7 +49,7 @@ import type { SpendUnit } from "../domain/units.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
 import type { SpendLimits } from "../infrastructure/spend-limits.js";
 import type { SpendCeilings } from "../infrastructure/spend-ceilings.js";
-import { readSessionSpend, type SpawnedSubAgents } from "./session-spend.js";
+import { readSessionSpend } from "./session-spend.js";
 import type { DayTotals, GrantedConnections } from "./spend-check.js";
 import { readRangeOf, type ReadRange } from "../domain/read-window.js";
 
@@ -69,13 +69,6 @@ export interface AgentNames {
   namesOf(ownerSub: string): Promise<ReadonlyMap<string, string>>;
 }
 
-export interface InvocationTasks {
-  tasksOf(
-    ownerSub: string,
-    agentIds: readonly string[],
-  ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
-}
-
 export interface SessionCategories {
   categorize(
     agentIds: readonly string[],
@@ -92,7 +85,6 @@ export function createSpendService(deps: {
   questions: SpendQuestionCloser;
   payers: AgentPayers;
   sessions: SessionCategories;
-  subAgents: SpawnedSubAgents;
   meteringStart(): Promise<Date>;
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   connectionNames(): Promise<ReadonlyMap<string, string>>;
@@ -100,9 +92,6 @@ export function createSpendService(deps: {
   lastKnownNames(
     agentIds: readonly string[],
   ): Promise<ReadonlyMap<string, string>>;
-  invocationTasks(
-    agentIds: readonly string[],
-  ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
   ownerSub: string;
   agentBinding: readonly string[] | "*";
   /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, and whether a person signed in. A limit an Agent sets, or a person's API key sets on a sub-agent, is held to the limits of that sub-agent's parent. */
@@ -280,26 +269,12 @@ export function createSpendService(deps: {
 
   const labelsOf = async (
     agentIds: readonly string[],
-    callingAgentIds: readonly string[],
   ): Promise<AgentLabels> => {
-    const [liveNames, invocationTasks, lastKnownNames] = await Promise.all([
+    const [liveNames, lastKnownNames] = await Promise.all([
       deps.liveAgentNames(),
-      deps.invocationTasks(callingAgentIds),
       deps.lastKnownNames(agentIds),
     ]);
-    const tasks = [...invocationTasks];
-    return {
-      names: agentNames({
-        subAgentNames: new Map(
-          tasks.flatMap(([id, { name }]) =>
-            name ? [[id, name] as const] : [],
-          ),
-        ),
-        liveNames,
-        lastKnownNames,
-      }),
-      tasks: new Map(tasks.map(([id, { task }]) => [id, task])),
-    };
+    return { names: agentNames({ liveNames, lastKnownNames }) };
   };
 
   return {
@@ -349,7 +324,6 @@ export function createSpendService(deps: {
         breakdown,
         await labelsOf(
           agentIdsOf([...breakdown.byAgent, ...breakdown.byCallingAgent]),
-          agentIdsOf(breakdown.byCallingAgent),
         ),
       );
       return range.window ? { ...labelled, window: range.window } : labelled;
@@ -371,7 +345,7 @@ export function createSpendService(deps: {
       const agentIds = agentIdsOf(top.rows);
       return {
         count: top.count,
-        rows: labelCallingAgents(top.rows, await labelsOf(agentIds, agentIds)),
+        rows: labelCallingAgents(top.rows, await labelsOf(agentIds)),
       };
     },
 
@@ -407,11 +381,10 @@ export function createSpendService(deps: {
     },
 
     async calls({ agentId, routerCallIds }) {
-      const subAgentIds = await deps.subAgents.spawnSessions(agentId);
       return {
         calls: await deps.ledger.callCosts({
           ownerSub: deps.ownerSub,
-          callingAgentIds: [agentId, ...subAgentIds.keys()],
+          callingAgentIds: [agentId],
           routerCallIds,
         }),
       };

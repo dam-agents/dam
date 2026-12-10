@@ -156,10 +156,7 @@ export function serviceHarness(opts: {
   ownerId?: string;
   signedIn?: boolean;
   isOwnedAgent?: (agentId: string) => Promise<boolean>;
-  mirroredChildren?: (agentId: string) => Promise<string[]>;
-  connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
-  launchParentOf?: (agentId: string) => Promise<string | null>;
   grantCheck?: GrantCheck;
   store?: ConnectionsStore;
   lock?: XactLock;
@@ -220,7 +217,6 @@ export function serviceHarness(opts: {
   const svc = createConnectionsService({
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
-    launchParentOf: opts.launchParentOf ?? noConnectionsParent,
     grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
@@ -417,12 +413,6 @@ export function serviceHarness(opts: {
     resolveKbShare: unused(),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey ?? null,
     ...(opts.damKey ? { damKey: opts.damKey } : {}),
-    ...(opts.mirroredChildren
-      ? { mirroredChildren: opts.mirroredChildren }
-      : {}),
-    ...(opts.connectionChildren
-      ? { connectionChildren: opts.connectionChildren }
-      : {}),
     mcpToolLister: opts.mcpToolLister ?? fakeMcpToolLister(),
     slackChannelLister: opts.slackChannelLister ?? fakeSlackChannelLister(),
   });

@@ -315,7 +315,7 @@ func TestRenderOwnerGateway_OuterListenerAdmitsOnlyExternalSources(t *testing.T)
 
 // TEST_SCENARIO: a per-agent gateway is the only workload of its pod, so its listener has no sibling to keep out and its render stays byte for byte what it was.
 func TestRenderEnvoyBootstrap_AgentGatewayCarriesNoSourceType(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-a", "", bootstrapTestCfg, nil, true)
+	got, err := renderEnvoyBootstrap("agent-a", bootstrapTestCfg, nil, true)
 	require.NoError(t, err)
 	assert.NotContains(t, got, "source_type")
 }

@@ -107,7 +107,7 @@ function refuseFlagged(flagged: FlaggedQuery): WebSearchHoldOutcome {
   return { kind: "refuse", reason: "sensitive", flagged: flagged.kinds };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first, with one exception: a query that the inspector flags as holding personal data or a secret is never allowed by the rule, and goes on to the approve once and the hold below, whose approval records what was found; a deny rule still refuses it, and a query the inspector could not check, or one too long to check, is refused. A child in open mode is refused when it has no rule or its query is flagged; a search that names a Connection the Agent holds no grant of is refused, before it uses up an approve once and again before it spends one, since an approve once sends only a request that still holds the Connection; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. A deny once given in that time is read by the next call in the same way, so the owner is not asked again for a search they just denied. One approve once lets one search run: of two calls that waited on the same approval, only the one that spends the answer runs, and the other is answered "waiting" when it is a platform search and its next call asks again, or refused as a failed search that says it did not get the answer when it is a Messages search. A platform search that joins an approval sends no second in-session prompt, while a Messages search does send its prompt again. "waiting" is also the answer when the client that sent the search went away.
+// UNIT_BOUNDARY_DESCRIPTION: the decision about one web search of an agent with web search control on, shared by the gateway's check of a Messages call and by the platform's own search tool. The agent's web search rule answers first, with one exception: a query that the inspector flags as holding personal data or a secret is never allowed by the rule, and goes on to the approve once and the hold below, whose approval records what was found; a deny rule still refuses it, and a query the inspector could not check, or one too long to check, is refused.  a search that names a Connection the Agent holds no grant of is refused, before it uses up an approve once and again before it spends one, since an approve once sends only a request that still holds the Connection; an approve once given earlier for the same search is used up; otherwise the shared hold decision refuses the search at once (a channel turn nobody attends, a released Slack turn, a scheduled run whose owner cannot get cards) or holds it as a web search approval, which a search with the same key joins. The wait ends with the owner's verdict or the approval's expiry. A platform search (`platform`) cannot wait that long, because its tool call must end before the request times out: its wait stops after `waitMs` with "waiting", the approval stays open for the rest of its hold window, and an approve once given in that time is used by the next call with the same query, for every owner. A deny once given in that time is read by the next call in the same way, so the owner is not asked again for a search they just denied. One approve once lets one search run: of two calls that waited on the same approval, only the one that spends the answer runs, and the other is answered "waiting" when it is a platform search and its next call asks again, or refused as a failed search that says it did not get the answer when it is a Messages search. A platform search that joins an approval sends no second in-session prompt, while a Messages search does send its prompt again. "waiting" is also the answer when the client that sent the search went away.
 export async function holdWebSearch(
   deps: WebSearchHoldDeps,
   input: WebSearchHoldInput,
@@ -156,16 +156,8 @@ export async function holdWebSearch(
     log("info", { decision: "allow", detail: { basis: "rule", queryKnown } });
     return ALLOW;
   }
-  if (identity.own?.mode === "open") {
-    log("warn", {
-      decision: "deny",
-      reason: flagged ? "flagged-open-child" : "open-child-unlisted",
-      detail: { queryKnown },
-    });
-    return flagged ? refuseFlagged(flagged) : refuse("child");
-  }
 
-  const attendee = identity.own?.parentAgentId ?? identity.agentId;
+  const attendee = identity.agentId;
   const holdMs = deps.holdSeconds * 1000;
   if (input.stillHeld && !(await input.stillHeld())) {
     log("warn", {
@@ -248,7 +240,6 @@ export async function holdWebSearch(
         ...(identity.environment
           ? { viaEnvironment: identity.environment }
           : {}),
-        ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
         ...(routed.refusedIn ? { refusedIn: routed.refusedIn } : {}),
       },
       expiresAt,
@@ -259,7 +250,6 @@ export async function holdWebSearch(
       approvalId: pendingId,
       agentId: identity.agentId,
       ownerSub: identity.ownerSub,
-      ...(identity.own ? { forAgentId: identity.own.parentAgentId } : {}),
       ownerRoute: routed.route,
     });
   } else if (routed.route === "turn" && existing.ownerRoute !== "turn") {

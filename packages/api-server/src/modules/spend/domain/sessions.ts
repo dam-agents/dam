@@ -48,31 +48,22 @@ const byUnit = (a: SpendAmount, b: SpendAmount) =>
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: each Session of an agent with the calls the agent
- * made in it, plus the calls of the sub-agents spawned from it, which also
- * show apart. A sub-agent whose spawn recorded no Session adds to none. The
- * newest Sessions come first.
+ * made in it. The newest Sessions come first.
  */
 export function foldSessions(input: {
   own: readonly SessionLedgerRow[];
-  subAgents: readonly SessionLedgerRow[];
-  spawnSessions: ReadonlyMap<string, string | null>;
   sessionIds?: readonly string[];
   limit: number;
 }): SpendSessions {
   const wanted = input.sessionIds ? new Set(input.sessionIds) : null;
   const sessions = new Map<string, SpendSessionRow>();
-  const add = (
-    sessionId: string,
-    row: SessionLedgerRow,
-    bySubAgent: boolean,
-  ) => {
+  const add = (sessionId: string, row: SessionLedgerRow) => {
     if (wanted && !wanted.has(sessionId)) return;
     let entry = sessions.get(sessionId);
     if (!entry) {
       entry = {
         sessionId,
         amounts: [],
-        subAgentAmounts: [],
         calls: 0,
         durationMs: 0,
         uncachedInputTokens: 0,
@@ -86,7 +77,6 @@ export function foldSessions(input: {
       sessions.set(sessionId, entry);
     }
     addAmount(entry.amounts, row);
-    if (bySubAgent) addAmount(entry.subAgentAmounts, row);
     for (const field of COUNT_FIELDS) entry[field] += row[field];
     if (row.firstDay < entry.firstDay) entry.firstDay = row.firstDay;
     if (row.lastDay > entry.lastDay) entry.lastDay = row.lastDay;
@@ -95,18 +85,13 @@ export function foldSessions(input: {
     if (firstAt !== undefined) entry.firstAt = firstAt;
     if (lastAt !== undefined) entry.lastAt = lastAt;
   };
-  for (const row of input.own) add(row.sessionId, row, false);
-  for (const row of input.subAgents) {
-    const sessionId = input.spawnSessions.get(row.callingAgentId);
-    if (sessionId) add(sessionId, row, true);
-  }
+  for (const row of input.own) add(row.sessionId, row);
   const total = (row: SpendSessionRow) =>
     row.amounts.reduce((sum, amount) => sum + amount.costMicros, 0);
   const rows = [...sessions.values()]
     .map((row) => ({
       ...row,
       amounts: row.amounts.sort(byUnit),
-      subAgentAmounts: row.subAgentAmounts.sort(byUnit),
     }))
     .sort(
       (a, b) =>

@@ -394,7 +394,7 @@ export const SPEND_BY_SESSION_TYPE = "Spend by session type";
 export const SUB_AGENTS = "Sub-agents";
 
 export const SUB_AGENTS_HELP =
-  "Calls by sub-agents. They count toward the agent that started them.";
+  "Calls by sub-agents. They count toward their parent.";
 
 export const NO_SESSION = "No session";
 
@@ -419,10 +419,6 @@ export function showMoreSubAgents(count: number): string {
 }
 
 export const SHOW_LESS = "Show less";
-
-export function subAgentOwnCalls(rootName: string): string {
-  return `These are this sub-agent's own calls. They count for the limits of ${rootName}.`;
-}
 
 function units(micros: number, decimals: number): string {
   const value = micros / 1_000_000;
@@ -471,10 +467,6 @@ export function callSpanLine(firstAt: string, lastAt: string): string {
       minute: "2-digit",
     });
   return `Calls from ${at(firstAt)} to ${at(lastAt)}.`;
-}
-
-export function subAgentPart(amounts: string): string {
-  return `Of this, ${amounts} came from sub-agents.`;
 }
 
 export const ESTIMATED_CALL_HELP =

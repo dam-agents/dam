@@ -3,7 +3,6 @@ import {
   describeApprovalPayload,
   gatewayRestartImpact,
   WEB_SEARCH_FOLLOW_UP_QUERIES,
-  wildcardHostReach,
   type AcpPermissionOptionKind,
   type ApprovalStatus,
   type HeldPromptEnd,
@@ -21,7 +20,6 @@ import type { PendingApprovalRow } from "../domain/types.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { HoldWaiters, TurnRelease } from "./held-verdict.js";
-import { reachOf } from "./child-egress-requests.js";
 
 export interface OwnerRequestViewData {
   id: string;
@@ -58,20 +56,10 @@ export interface OwnerRequestViewData {
     followUps: number;
     flagged: SensitiveDataKind[] | null;
   } | null;
-  from: { kind: "environment"; name: string } | { kind: "sub-agent" } | null;
+  from: { kind: "environment"; name: string } | null;
   refusedIn: RefusedIn | null;
   timesToday: number;
   restart: { path: boolean; host: boolean };
-  cardAgentId: string;
-  launch: {
-    reason: string;
-    reach: string;
-    driverName: string | null;
-    wider: boolean;
-    allowLabel: string;
-    hostWideLabel: string | null;
-    deadline: string | null;
-  } | null;
   prompt: {
     title: string;
     input: string | null;
@@ -162,9 +150,9 @@ function fromOf(row: PendingApprovalRow): OwnerRequestViewData["from"] {
     payload.kind !== "mcp_tool_call"
   )
     return null;
-  if (payload.viaEnvironment)
-    return { kind: "environment", name: payload.viaEnvironment };
-  return payload.forAgentId ? { kind: "sub-agent" } : null;
+  return payload.viaEnvironment
+    ? { kind: "environment", name: payload.viaEnvironment }
+    : null;
 }
 
 function refusedInOf(row: PendingApprovalRow): RefusedIn | null {
@@ -196,7 +184,6 @@ export function createOwnerRequestPorts(deps: {
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
-  spawnDeadlineOf?: (agentId: string) => Promise<Date | null>;
   sessionCategoryOf?: (
     agentId: string,
     sessionId: string,
@@ -220,39 +207,6 @@ export function createOwnerRequestPorts(deps: {
     return {
       path: restarts({ host, method, pathPattern: path }),
       host: restarts({ host, method: "*", pathPattern: "*" }),
-    };
-  }
-
-  async function launchOf(
-    row: PendingApprovalRow,
-  ): Promise<OwnerRequestViewData["launch"]> {
-    const { payload } = row;
-    if (payload.kind !== "egress_proposal" || !payload.forAgentId) return null;
-    const wider = payload.widerThanDriver === true;
-    const deadline = deps.spawnDeadlineOf
-      ? await deps.spawnDeadlineOf(row.agentId).catch(() => null)
-      : null;
-    return {
-      reason: payload.reason,
-      reach: reachOf(
-        {
-          host: payload.host,
-          ...(payload.port !== undefined ? { port: payload.port } : {}),
-          method: payload.method,
-          pathPattern: payload.path,
-        },
-        wider ? "wider" : "wildcard",
-      ),
-      driverName: payload.forAgentName ?? null,
-      wider,
-      allowLabel: wider
-        ? "Allow this"
-        : `Allow ${wildcardHostReach(payload.host)}`,
-      hostWideLabel:
-        wider && (payload.method !== "*" || payload.path !== "*")
-          ? `Allow all of ${payload.host}`
-          : null,
-      deadline: deadline ? deadline.toISOString() : null,
     };
   }
 
@@ -333,11 +287,6 @@ export function createOwnerRequestPorts(deps: {
         refusedIn: refusedInOf(row),
         timesToday: await timesTodayOf(row),
         restart: await restartOf(row),
-        cardAgentId:
-          "forAgentId" in row.payload && row.payload.forAgentId
-            ? row.payload.forAgentId
-            : row.agentId,
-        launch: await launchOf(row),
         prompt: await promptOf(row),
       };
     },

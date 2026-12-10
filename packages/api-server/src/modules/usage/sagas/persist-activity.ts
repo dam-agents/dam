@@ -28,7 +28,6 @@ import {
   type SkillSetDeleted,
   type SkillSourceChanged,
   type StarterKitApplied,
-  type InvocationSpawned,
   type FeatureFlagChanged,
   type HarnessConfigChanged,
   type ApiKeyChanged,
@@ -328,15 +327,6 @@ export function startPersistActivitySaga(
       kitId: event.kitId,
       version: event.version,
     },
-  }));
-
-  persist<InvocationSpawned>(EventType.InvocationSpawned, (event) => ({
-    type: "invocation_spawned",
-    actorSub: event.ownerSub,
-    agentId: event.driverAgentId,
-    surface: "mcp",
-    outcome: "success",
-    payload: { targetAgentId: event.targetAgentId },
   }));
 
   persist<FeatureFlagChanged>(EventType.FeatureFlagChanged, (event) => ({

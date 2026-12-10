@@ -232,7 +232,6 @@ export function useAcpSession(
     useStore.getState().setLastOutputAt(null);
     useStore.getState().setTurnRunning(false);
     useStore.getState().setAttribution(NO_ATTRIBUTION);
-    useStore.getState().setContinuedFrom(null);
     useStore.getState().setSessionError(null);
   }, [resetConnection, setSessionId, setMessages, selectedAgent]);
 
@@ -266,7 +265,6 @@ export function useAcpSession(
       useStore.getState().setRunStarts([]);
       useStore.getState().setLastOutputAt(null);
       useStore.getState().setAttribution(NO_ATTRIBUTION);
-      useStore.getState().setContinuedFrom(null);
       useStore.getState().setSessionError(null);
       setSessionId(sid);
 

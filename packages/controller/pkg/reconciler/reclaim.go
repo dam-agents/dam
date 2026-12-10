@@ -115,10 +115,7 @@ func reclaimEligible(peer *apiv1.Agent, idleTimeout time.Duration, now time.Time
 	if idleTimeout <= 0 {
 		return time.Time{}, false
 	}
-	if annotations[annActiveSession] == "true" || annotations[annInvocationsActive] == "true" {
-		return time.Time{}, false
-	}
-	if annotations[annSweepable] == "true" {
+	if annotations[annActiveSession] == "true" {
 		return time.Time{}, false
 	}
 	if annotations[annStopRequested] != "" {
@@ -146,7 +143,7 @@ func (r *AgentReconciler) liveAgent(ctx context.Context, read *apiv1.Agent) (*un
 	return live, nil
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the live Agent reads as one a reclaim put to sleep and nothing has woken: the stamp parses, no activity is newer than it, nothing asks the Agent to run — its own timeout, which is the live one, an attached session, background work or a hard stop — and no parked Invocation target waits on room.
+// UNIT_BOUNDARY_DESCRIPTION: whether the live Agent reads as one a reclaim put to sleep and nothing has woken: the stamp parses, no activity is newer than it, nothing asks the Agent to run — its own timeout, which is the live one, an attached session, background work or a hard stop.
 func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool {
 	annotations := live.GetAnnotations()
 	stamp, err := time.Parse(time.RFC3339, annotations[annReclaimedAt])
@@ -157,11 +154,7 @@ func (r *AgentReconciler) reclaimedAsleep(live *unstructured.Unstructured) bool 
 	if err != nil || last.After(stamp) {
 		return false
 	}
-	if shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC()) {
-		return false
-	}
-	conds := readIdleConditions(live)
-	return !parkedTargetWaits(annotations, conds.readyReason, conds.podReadyReason)
+	return !shouldRun(annotations, effectiveIdleTimeout(hibernationOverride(live), r.config.AgentBase), r.clockNow().UTC())
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether a reclaim holds the live Agent down, which a pass asks under the owner's lock before it records the agent up. A reclaim only takes an agent idle past a floor, so only a stamp newer than the activity the pass read is one that landed during it. A pass that decided to run on the stamp it read is not overruled by the record; any other pass reads the record, which is down when it read the record before the reclaim took it down and up when something woke the Agent since.

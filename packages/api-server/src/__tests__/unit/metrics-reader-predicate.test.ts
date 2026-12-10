@@ -10,9 +10,6 @@ import {
 const AGENT_GATE =
   "ResourceAttributes['platform.agent.id'] IN {agentIds:Array(String)}";
 
-const OWNER_ONLY_GATE =
-  /ResourceAttributes\['platform\.agent\.id'\] IN \{agentIds:Array\(String\)\}(?! OR ResourceAttributes\['platform\.invocation\.id'\])/;
-
 describe("ownedApiRequests", () => {
   it("matches the exact session by id", () => {
     const sql = ownedApiRequests({ sessionId: "s-1" });
@@ -45,7 +42,7 @@ describe("ownedApiRequests", () => {
    * from the router and, on Claude Code, a second from the harness. The read
    * sums the router's records for every agent that has any in the window and
    * the harness's (Claude Code's, Pi's) for the rest, decided from the data,
-   * each agent and invocation from its own first router record on. A key the
+   * each agent from its own first router record on. A key the
    * router never recorded answers with a threshold after its last call, so
    * its harness records still count.
    */
@@ -133,11 +130,11 @@ describe("agent-scoped record predicates", () => {
   /**
    * TEST_SCENARIO: Spans carry no session id, so a narrowed span read reaches
    * the session through the trace family of its call records. It must resolve
-   * that family from the *folded* session set — the queried session plus any run
-   * it spawned — because the cost and record reads fold the same way. Resolving
-   * from the literal session alone would let one sessionId mean a wider set of
-   * runs to the numbers than to the spans, so a spawned run would be counted and
-   * not shown.
+   * that family from the *folded* session set — the queried session plus every
+   * session sharing its traces — because the cost and record reads fold the same
+   * way. Resolving from the literal session alone would let one sessionId mean a
+   * wider set of sessions to the numbers than to the spans, so a session sharing
+   * its traces would be counted and not shown.
    */
   it("narrows spans to the folded session's trace family", () => {
     const sql = ownedAgentSpans({ hours: 24, sessionId: "s-1" });
@@ -160,21 +157,11 @@ describe("agent-scoped record predicates", () => {
   });
 
   /**
-   * TEST_SCENARIO: An Invocation target's records carry its root Driver's id
-   * as the owner and the target's own id in the second trusted attribute, so
-   * a predicate that tests the owner id alone answers for a sub-agent with
-   * none of its own records: no logs, no spans, and a named Session that
-   * never resolves. The records, spans and session resolve take the caller's
-   * own predicate, the one the per-call read uses — its owner id or its
-   * invocation id, and nothing else — so a sub-agent reads what it emitted
-   * and neither its root's own records nor its siblings', while a root
-   * Driver's view keeps what it had.
+   * TEST_SCENARIO: A named Session resolves through the same trusted agent
+   * attribution as the record and span reads, so a caller learns whether a
+   * session exists only from the records of the agents it owns.
    */
-  it("gates the record, span and session reads on the caller's own id", async () => {
-    for (const window of [{ hours: 24 }, { hours: 24, sessionId: "s-1" }]) {
-      expect(ownedAgentLogs(window)).not.toMatch(OWNER_ONLY_GATE);
-      expect(ownedAgentSpans(window)).not.toMatch(OWNER_ONLY_GATE);
-    }
+  it("gates the session resolve on the trusted agent attribution", async () => {
     const queries: string[] = [];
     const client = {
       query: async ({ query }: { query: string }) => {
@@ -190,6 +177,5 @@ describe("agent-scoped record predicates", () => {
     });
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain(AGENT_GATE);
-    expect(queries[0]).not.toMatch(OWNER_ONLY_GATE);
   });
 });

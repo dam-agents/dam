@@ -5,7 +5,6 @@ import {
   createDisabledTelemetryService,
   createTelemetryService,
   scopeOwnedAgentIds,
-  TELEMETRY_INVOCATION_ROWS,
   type TelemetryReader,
   type UnattachedLog,
 } from "../../modules/telemetry/index.js";
@@ -57,7 +56,6 @@ const log = (over: Partial<UnattachedLog>): UnattachedLog => ({
   severity: "INFO",
   service: "claude-code",
   agentId: "a1",
-  invocationId: null,
   attributes: {},
   ...over,
 });
@@ -74,7 +72,6 @@ const span = (over: Partial<TelemetrySpan>): TelemetrySpan => ({
   statusCode: "STATUS_CODE_UNSET",
   statusMessage: "",
   agentId: "a1",
-  invocationId: null,
   attributes: {},
   ...over,
 });
@@ -159,167 +156,6 @@ describe("createTelemetryService", () => {
     expect(isLiveOwnedAgent).not.toHaveBeenCalled();
     expect(isRegisteredAgent).not.toHaveBeenCalled();
     expect(seen).toHaveLength(0);
-  });
-
-  // TEST_SCENARIO: the delegation read spans the targets of a driver's invocations, which no single agent owns, so it covers the whole owned set once.
-  it("decides a read that names no agent from every agent the caller owns", async () => {
-    const { reader } = spyReader();
-    const ownedAgentIds = vi.fn(async () => ["a1", "a2"]);
-    const isLiveOwnedAgent = vi.fn(async () => true);
-    const service = createTelemetryService({
-      reader,
-      ownedAgentIds,
-      isLiveOwnedAgent,
-      isRegisteredAgent: async () => true,
-      granted: "*",
-    });
-
-    await service.invocationTurns({ driverAgentId: "a1", ids: ["i1"] });
-
-    expect(ownedAgentIds).toHaveBeenCalled();
-    expect(isLiveOwnedAgent).not.toHaveBeenCalled();
-  });
-
-  it("groups the rows of every invocation in one pass", async () => {
-    /**
-     * TEST_SCENARIO: the delegation read covers several targets at once, so it
-     * reads each row's invocation id once and gives every target its own
-     * summary, rather than comparing every row with every requested id.
-     */
-    let promptRecordReads = 0;
-    let spanReads = 0;
-    const { reader } = spyReader({
-      logRecords: async () => [
-        {
-          ...log({
-            at: "2026-09-14T10:00:00.000Z",
-            event: "claude_code.user_prompt",
-          }),
-          get invocationId() {
-            promptRecordReads += 1;
-            return "i1";
-          },
-        },
-        log({
-          at: "2026-09-14T10:00:01.000Z",
-          invocationId: "i1",
-          attributes: { model: "opus", input_tokens: "10", output_tokens: "4" },
-        }),
-        log({
-          at: "2026-09-14T10:05:00.000Z",
-          invocationId: "i2",
-          attributes: { model: "haiku", input_tokens: "7" },
-        }),
-      ],
-      sessionSpans: async () => [
-        {
-          ...span({ invocationId: "i1" }),
-          get invocationId() {
-            spanReads += 1;
-            return "i1";
-          },
-        },
-      ],
-    });
-    const service = createTelemetryService({ reader, ...scopeOf(owned) });
-
-    const result = await service.invocationTurns({
-      driverAgentId: "a1",
-      ids: ["i1", "i2"],
-    });
-
-    expect(result.available && result.turns).toEqual({
-      i1: expect.objectContaining({
-        turnId: "i1",
-        groupedBy: "time",
-        calls: 1,
-        spanCount: 1,
-        recordCount: 2,
-        models: ["opus"],
-        inputTokens: 10,
-        outputTokens: 4,
-      }),
-      i2: expect.objectContaining({
-        turnId: "i2",
-        calls: 1,
-        spanCount: 0,
-        recordCount: 1,
-        models: ["haiku"],
-        inputTokens: 7,
-      }),
-    });
-    expect(promptRecordReads).toBe(1);
-    expect(spanReads).toBe(1);
-  });
-
-  it("reports the invocations a record cap may have cut", async () => {
-    /**
-     * TEST_SCENARIO: one chatty target fills the record cap on its own, so the
-     * rows of another target may be gone. The read reports which invocations
-     * may be incomplete instead of presenting a summary as the whole run.
-     */
-    const { reader } = spyReader({
-      logRecords: async () =>
-        Array.from({ length: TELEMETRY_INVOCATION_ROWS }, () =>
-          log({ invocationId: "chatty" }),
-        ),
-    });
-    const service = createTelemetryService({ reader, ...scopeOf(owned) });
-
-    const result = await service.invocationTurns({
-      driverAgentId: "a1",
-      ids: ["chatty", "quiet"],
-    });
-
-    expect(result.available && result.turns.chatty).toBeDefined();
-    expect(result.available && result.turns.quiet).toBeUndefined();
-    expect(result.available && result.truncatedIds).toEqual([
-      "chatty",
-      "quiet",
-    ]);
-  });
-
-  it("reports the invocations a span cap may have cut", async () => {
-    /**
-     * TEST_SCENARIO: the spans of one chatty target can fill their own cap
-     * with no record at all, so that read is bounded on its own and must
-     * report the invocations it may have cut.
-     */
-    const { reader } = spyReader({
-      sessionSpans: async () =>
-        Array.from({ length: TELEMETRY_INVOCATION_ROWS }, () =>
-          span({ invocationId: "chatty" }),
-        ),
-    });
-    const service = createTelemetryService({ reader, ...scopeOf(owned) });
-
-    const result = await service.invocationTurns({
-      driverAgentId: "a1",
-      ids: ["chatty", "quiet"],
-    });
-
-    expect(result.available && result.turns.chatty).toBeDefined();
-    expect(result.available && result.turns.quiet).toBeUndefined();
-    expect(result.available && result.truncatedIds).toEqual([
-      "chatty",
-      "quiet",
-    ]);
-  });
-
-  it("reports no cut invocation when both reads stay under the cap", async () => {
-    // TEST_SCENARIO: a run whose rows all fit is reported whole, so a caller shows no partial warning on it.
-    const { reader } = spyReader({
-      logRecords: async () => [log({ invocationId: "i1" })],
-      sessionSpans: async () => [span({ invocationId: "i1" })],
-    });
-    const service = createTelemetryService({ reader, ...scopeOf(owned) });
-
-    const result = await service.invocationTurns({
-      driverAgentId: "a1",
-      ids: ["i1", "i2"],
-    });
-
-    expect(result.available && result.truncatedIds).toEqual([]);
   });
 
   it("returns nothing, and never queries, for an unowned agent", async () => {
@@ -1114,8 +950,8 @@ describe("turns a harness did not record", () => {
     }
   });
 
-  // TEST_SCENARIO: a driver that records its own calls can drive a target on a harness that records none, so the rule is one per agent run and not one per read.
-  it("counts a target's router records beside a driver that records its own calls", async () => {
+  // TEST_SCENARIO: an agent that records its own calls can be read beside another agent on a harness that records none, so the rule is one per agent and not one per read.
+  it("counts another agent's router records beside an agent that records its own calls", async () => {
     const { reader } = spyReader({
       logRecords: async () => [
         log({
@@ -1128,7 +964,7 @@ describe("turns a harness did not record", () => {
         }),
         routerCall({
           at: "2026-09-16T12:00:02.000Z",
-          invocationId: "inv-1",
+          agentId: "a2",
           attributes: { input_tokens: "60" },
         }),
       ],
