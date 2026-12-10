@@ -12,6 +12,7 @@ export {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  storedParentOf,
   launchParentOf,
   nearestOwnEgress,
   inheritanceOf,

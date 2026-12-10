@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { refuseUndecidable } from "./core/escalation.js";
 import { createClient as createClickHouseClient } from "@clickhouse/client";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
@@ -98,6 +99,7 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  storedParentOf,
   launchParentOf,
   nearestOwnEgress,
   childEgressGrants,
@@ -474,7 +476,10 @@ import { sweepManagedConnections } from "./modules/connections/sagas/managed-con
 import { grantPlatformDefaults } from "./modules/connections/sagas/platform-default-grants.js";
 import { createFeaturesRepository } from "./modules/features/infrastructure/features-repository.js";
 import { composeFeaturesForOwner } from "./modules/features/index.js";
-import { createConnectionRulesSyncAdapter } from "./modules/egress-rules/compose.js";
+import {
+  composeBoundaryReach,
+  createConnectionRulesSyncAdapter,
+} from "./modules/egress-rules/compose.js";
 import {
   createAgentArtifactsSweeper,
   tableAgentCleanup,
@@ -1410,6 +1415,11 @@ export async function bootstrap() {
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
       launchParentOf: launchParentOf(db),
+      grantCheck: {
+        principal: { kind: "user", id: ownerId },
+        parentOf: storedParentOf(db),
+        reaches: composeBoundaryReach(db),
+      },
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
       githubAppEngine: connectionsBoot.githubAppEngine,
@@ -1688,12 +1698,12 @@ export async function bootstrap() {
     specHarness: async (agentId) =>
       (await agentsRepo.get(agentId))?.spec.harness,
     ownerCatalog: ownerCatalogOf,
+    isSubAgent: async (agentId) =>
+      (await storedParents([agentId])).has(agentId),
     /* UNIT_BOUNDARY_DESCRIPTION: the one call the UI's Try now makes, so a granted Agent holds the shared CurveBender as it holds any provider, and its owner's Connection is reconciled first in case it was never created. */
     grant: async (agentId) => {
       const owner = (await agentsRepo.get(agentId))?.owner;
       if (!owner) return false;
-      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent gets no provider by itself: it holds what its parent held when it was made, and what the owner grants it by name. */
-      if ((await storedParents([agentId])).has(agentId)) return false;
       const connections = connectionsServiceFor(owner);
       await connections.reconcileManagedConnections();
       const shared = (await connections.listConnections()).find(
@@ -1790,6 +1800,12 @@ export async function bootstrap() {
    * conversation alone. It also answers the one write a completed Get started
    * makes, so it comes before the Agents module is composed. */
   const slackDmBridges = createSlackDmBridgesRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner-only check for work the platform does with no person signed in, such as a Slack button or a sweep: such work is held as a person's API key is, so on a sub-agent it makes no write only the owner makes. */
+  const platformRefuseUndecidable = (id: string) =>
+    refuseUndecidable(
+      { principal: { kind: "user", id }, parentOf: storedParentOf(db) },
+      false,
+    );
   const { agents: systemAgents } = composeAgentsModule({
     clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
@@ -1808,6 +1824,7 @@ export async function bootstrap() {
     },
     owner: undefined,
     viewer: null,
+    refuseUndecidable: platformRefuseUndecidable("platform"),
     resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
     db,
     readTemplateSpec: async () => null,
@@ -2005,6 +2022,7 @@ export async function bootstrap() {
     const payer = await payerOf(agentId);
     const hold = await spend.check.holdFor({
       payer,
+      caller: agentId,
       ...(connectionId ? { connectionId } : {}),
       ...(tellOwner ? { tellOwner } : {}),
     });
@@ -2303,6 +2321,7 @@ export async function bootstrap() {
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
       const { service } = composeApprovalsService({
         db,
+        refuseUndecidable: platformRefuseUndecidable(ownerSub),
         ownerSub,
         actor: ownerSub,
         actorEmail: null,
@@ -3182,6 +3201,7 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
+      refuseUndecidable: platformRefuseUndecidable(as?.actor ?? owner),
       clearDmOptOut: slackDmBridges.clearOptOut,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
@@ -3592,10 +3612,15 @@ export async function bootstrap() {
       spend
         .forOwner({
           ownerSub: owner,
+          acting: {
+            principal: { kind: "user", id: owner },
+            parentOf: storedParentOf(db),
+          },
+          signedIn: false,
           agentBinding: "*",
           isAgentOwnedBy: (id, ownerSub) => agentsRepo.isOwnedBy(id, ownerSub),
         })
-        .status({ agentId: await payerOf(agentId) }),
+        .status({ agentId }),
     agentStateCache,
     config,
     api,

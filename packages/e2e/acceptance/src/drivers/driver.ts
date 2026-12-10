@@ -67,6 +67,12 @@ export interface ConnectionsDriver {
     agentName: string,
   ): Promise<void>;
   expectGrantRefused(person: Person, reason: RegExp): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person takes one connection from an agent that holds it. */
+  take(
+    person: Person,
+    connectionName: string,
+    agentName: string,
+  ): Promise<void>;
   make(
     person: Person,
     name: string,

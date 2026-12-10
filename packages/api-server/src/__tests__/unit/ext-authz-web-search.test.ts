@@ -168,7 +168,6 @@ function world(options: WorldOptions = {}) {
       modelCall: { sessionId: "session-1" },
       spendCall: {
         callId: "call-1",
-        payer: "agent-1",
         connectionId: "conn-1",
         providers: ["ibm-litellm"],
         sessionId: "session-1",

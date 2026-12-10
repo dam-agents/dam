@@ -3,13 +3,16 @@ import {
   connectionLimitRefusal,
   connectionLimitRule,
   formatSpendAmount,
+  isAccountLimitScope,
   spendLimitAmountTextSchema,
+  spendSetAccountLimitInputSchema,
   spendSetLimitInputSchema,
   type SpendLimitScope,
   type SpendUnit,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { readableConnections } from "../../connection/commands/resolve-agent-connections.js";
 import { resolveConnectionRef } from "../../connection/domain/connection-ref.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
@@ -44,25 +47,31 @@ function fail(message: string): never {
   process.exit(EXIT_INVALID_INPUT);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Connection a limit names, read among every Connection of the account. A caller the server refuses that list, such as an Agent setting a limit on its sub-agent, reads it among the Connections `holder` holds: a limit on a Connection is set only for an Agent that holds it. */
 async function resolveConnection(
   deps: LimitDeps,
   host: string,
   ref: string,
+  holder: { id: string; name: string } | null,
 ): Promise<{
   id: string;
   name: string;
   unit: SpendUnit;
   refusal: string | null;
 }> {
-  const connections = await trpcCall(() =>
-    deps.buildTrpc(host).connections.list.query(),
+  const { connections, among } = await readableConnections(
+    deps.buildTrpc(host),
+    host,
+    holder?.id ?? null,
   );
-  exitOnServiceError(connections, host);
-  const connection = resolveConnectionRef(connections.value, ref);
+  const connection = resolveConnectionRef(connections, ref);
   if (!connection) {
     process.stderr.write(
-      `error: unknown connection id or name: ${ref}\n` +
-        "hint: run `dam connection list` to see ids and names\n",
+      among.kind === "agent" && holder
+        ? `error: no connection of that name among the ones ${holder.name} holds: ${ref}\n` +
+            `hint: this key cannot list the account's connections; run \`dam connection list ${holder.id}\` to see what ${holder.name} holds\n`
+        : `error: unknown connection id or name: ${ref}\n` +
+            "hint: run `dam connection list` to see ids and names\n",
     );
     process.exit(EXIT_INVALID_INPUT);
   }
@@ -84,7 +93,12 @@ async function resolveTarget(
   if (opts.me) {
     if (ref !== undefined) fail("--me takes no agent");
     if (opts.connection !== undefined) {
-      const connection = await resolveConnection(deps, host, opts.connection);
+      const connection = await resolveConnection(
+        deps,
+        host,
+        opts.connection,
+        null,
+      );
       return {
         scope: { kind: "owner-connection", connectionId: connection.id },
         unit: connection.unit,
@@ -119,7 +133,12 @@ async function resolveTarget(
       clearText: `${agent.name} has no Agent spend limit now.`,
     };
   }
-  const connection = await resolveConnection(deps, host, opts.connection);
+  const connection = await resolveConnection(
+    deps,
+    host,
+    opts.connection,
+    agent,
+  );
   return {
     scope: {
       kind: "connection",
@@ -140,14 +159,27 @@ async function saveLimit(
   scope: SpendLimitScope,
   amountMicros: number | null,
 ): Promise<void> {
+  const spend = deps.buildTrpc(host).spend;
+  if (isAccountLimitScope(scope)) {
+    const input = spendSetAccountLimitInputSchema.safeParse({
+      scope,
+      amountMicros,
+    });
+    if (!input.success) {
+      fail(input.error.issues[0]?.message ?? "invalid limit");
+    }
+    exitOnServiceError(
+      await trpcCall(() => spend.setAccountLimit.mutate(input.data)),
+      host,
+    );
+    return;
+  }
   const input = spendSetLimitInputSchema.safeParse({ scope, amountMicros });
   if (!input.success) {
     fail(input.error.issues[0]?.message ?? "invalid limit");
   }
   exitOnServiceError(
-    await trpcCall(() =>
-      deps.buildTrpc(host).spend.setLimit.mutate(input.data),
-    ),
+    await trpcCall(() => spend.setLimit.mutate(input.data)),
     host,
   );
 }

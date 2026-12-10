@@ -49,8 +49,8 @@ export function buildRevokeCommand(deps: ConnectionCommandDeps): Command {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const { host, agent, trpc, connections } =
-          await resolveAgentConnections(deps, ref, opts.server);
+        const { host, agent, trpc, connections, among } =
+          await resolveAgentConnections(deps, ref, opts.server, "holder");
         const connectionIds: string[] = [];
         const unknown: string[] = [];
         for (const r of requested) {
@@ -61,14 +61,16 @@ export function buildRevokeCommand(deps: ConnectionCommandDeps): Command {
         }
         if (unknown.length > 0) {
           process.stderr.write(
-            `error: unknown connection name: ${unknown.join(", ")}\n`,
-          );
-          process.stderr.write(
-            "hint: run `dam connection list` to see ids and names\n",
+            among.kind === "account"
+              ? `error: unknown connection name: ${unknown.join(", ")}\n` +
+                  "hint: run `dam connection list` to see ids and names\n"
+              : `error: ${agent.name} holds no connection named: ${unknown.join(", ")}\n` +
+                  `hint: run \`dam connection list ${agent.name}\` to see what it holds\n`,
           );
           process.exit(EXIT_INVALID_INPUT);
         }
 
+        /* UNIT_BOUNDARY_DESCRIPTION: the revoke is sent as a change that names only the connections taken, so the command never rewrites or removes a grant it did not name. The set it prints is what the Agent held before, without those. */
         const res = await trpcCall(async () => {
           const drop = new Set(connectionIds);
           const current = (
@@ -76,12 +78,12 @@ export function buildRevokeCommand(deps: ConnectionCommandDeps): Command {
               agentId: agent.id,
             })
           ).connections.map((c) => c.connectionId);
-          const next = current.filter((id) => !drop.has(id));
-          await trpc.connections.setAgentConnections.mutate({
+          await trpc.connections.updateAgentConnections.mutate({
             agentId: agent.id,
-            connectionIds: next,
+            grant: [],
+            revoke: connectionIds,
           });
-          return next as readonly string[];
+          return current.filter((id) => !drop.has(id)) as readonly string[];
         });
         exitOnServiceError(res, host);
 

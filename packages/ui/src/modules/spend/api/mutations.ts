@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import { isAccountLimitScope, type SpendLimitScope } from "api-server-api";
 
 import { api } from "../../../api.js";
 import { queryClient } from "../../../query-client.js";
@@ -28,9 +29,19 @@ export function useSetSpendCeiling({ inlineErrors = false } = {}) {
   });
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: saves or clears one spend limit. A limit for all agents is set on the account, and any other on its Agent, so the two go to their own calls. */
 export function useSetSpendLimit() {
   return useMutation({
-    ...trpc.spend.setLimit.mutationOptions(),
+    mutationFn: ({
+      scope,
+      amountMicros,
+    }: {
+      scope: SpendLimitScope;
+      amountMicros: number | null;
+    }) =>
+      isAccountLimitScope(scope)
+        ? api.spend.setAccountLimit.mutate({ scope, amountMicros })
+        : api.spend.setLimit.mutate({ scope, amountMicros }),
     meta: {
       invalidates: [
         trpc.spend.status.queryKey(),

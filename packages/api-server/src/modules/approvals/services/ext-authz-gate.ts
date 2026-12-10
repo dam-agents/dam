@@ -261,7 +261,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         });
         if (spend.verdict === "refuse") {
           await deps.questions.ask({
-            agentId: spendCall.payer,
+            agentId: spend.payer,
             ownerSub: identity.ownerSub,
             questions: spend.questions,
           });

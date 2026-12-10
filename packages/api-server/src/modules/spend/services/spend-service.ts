@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import {
   connectionLimitRefusal,
   connectionLimitRule,
+  formatSpendAmount,
   nextUtcMidnight,
   SPEND_SESSIONS_DEFAULT_LIMIT,
   type SessionCategory,
@@ -29,11 +30,20 @@ import { utcDay } from "../domain/ledger.js";
 import {
   ceilingCounter,
   limitCounter,
+  limitEscalation,
+  providersBeyond,
   readCeiling,
   readLimit,
+  sameKindOn,
+  sameScope,
   type SpendCeiling,
   type SpendLimit,
 } from "../domain/limits.js";
+import {
+  grantBoundary,
+  type ActingPrincipal,
+} from "../../../core/escalation.js";
+import { securityLog } from "../../../core/security-log.js";
 import { foldTurns } from "../domain/turns.js";
 import type { SpendUnit } from "../domain/units.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
@@ -95,6 +105,9 @@ export function createSpendService(deps: {
   ): Promise<ReadonlyMap<string, { name: string; task: string }>>;
   ownerSub: string;
   agentBinding: readonly string[] | "*";
+  /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, and whether a person signed in. A limit an Agent sets, or a person's API key sets on a sub-agent, is held to the limits of that sub-agent's parent. */
+  acting: ActingPrincipal;
+  signedIn: boolean;
 }): SpendService {
   const requireOwned = async (agentId: string) => {
     if (!(await deps.isAgentOwnedBy(agentId, deps.ownerSub))) {
@@ -102,14 +115,62 @@ export function createSpendService(deps: {
     }
   };
 
-  const requirePayer = async (agentId: string) => {
-    const payer = await deps.payers.payerOf(agentId);
-    if (payer !== agentId) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `this agent is a sub-agent of ${payer}: its spend counts toward the spend limits of that agent, so it has no limits of its own`,
-      });
-    }
+  function refused(agentId: string, reason: string, message: string): never {
+    securityLog("warn", "spend_limit.escalation_refused", {
+      category: "authz-list",
+      actor: deps.acting.principal.id,
+      actorKind: deps.acting.principal.kind,
+      agentId,
+      decision: "deny",
+      reason,
+    });
+    throw new TRPCError({ code: "FORBIDDEN", message });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the one place a limit on an Agent is held to its granting principal. A caller bounded by nothing, the owner signed in or a person's API key on an Agent with no parent, sets any limit. Any other caller, an Agent or a person's API key on a sub-agent, sets a limit only on a sub-agent of the boundary Agent, only while that sub-agent holds no model provider the boundary Agent lacks, and no higher than that Agent's own limit of the same kind. Removing a limit is not held to an amount: the sub-agent's spend counts against its parent's limits either way. */
+  const checkEscalation = async (
+    scope: Extract<SpendLimitScope, { kind: "agent" | "connection" }>,
+    amountMicros: number | null,
+  ) => {
+    const { agentId } = scope;
+    const boundary = await grantBoundary(deps.acting, deps.signedIn, agentId);
+    if (boundary === null) return;
+    if ((await deps.acting.parentOf(agentId)) !== boundary)
+      refused(
+        agentId,
+        "not-its-parent",
+        "An agent sets a spend limit only on its own sub-agent; its own limits are the owner's to set.",
+      );
+    const [beyond] = providersBeyond(
+      await deps.connections.grantedTo(agentId),
+      await deps.connections.grantedTo(boundary),
+    );
+    if (beyond !== undefined)
+      refused(
+        agentId,
+        "provider-beyond-its-parent",
+        `${agentId} holds a model provider that its parent ${boundary} does not hold, so only the owner, signed in, sets its spend limits.`,
+      );
+    if (amountMicros === null) return;
+    const kind = sameKindOn(scope, boundary);
+    const own =
+      (
+        await deps.limits.applying(
+          { agentIds: [boundary], ownerSub: deps.ownerSub },
+          utcDay(new Date()),
+        )
+      ).find((limit) => sameScope(limit.scope, kind)) ?? null;
+    const refusal = limitEscalation({
+      amountMicros,
+      unit: await limitUnit(scope),
+      own,
+    });
+    if (refusal !== null)
+      refused(
+        agentId,
+        refusal.reason,
+        `A sub-agent's spend limit is no higher than its parent's own limit of the same kind: ${boundary} has ${formatSpendAmount(refusal.own.amountMicros, refusal.own.unit)} a day. The owner, signed in, sets a higher one.`,
+      );
   };
 
   const limitView = async (
@@ -184,6 +245,26 @@ export function createSpendService(deps: {
         ),
       )
       .exhaustive();
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the one write of a limit, for an Agent's limit and for a limit for all agents: it sets or clears the limit, closes the question that asked about it, and says that the limits changed. Each caller has decided before it whether the write is allowed. */
+  const writeLimit = async (
+    scope: SpendLimitScope,
+    amountMicros: number | null,
+  ): Promise<void> => {
+    const limitId =
+      amountMicros === null
+        ? await deps.limits.clear(deps.ownerSub, scope)
+        : await deps.limits.set({
+            ownerSub: deps.ownerSub,
+            scope,
+            unit: await limitUnit(scope),
+            amountMicros,
+          });
+    if (limitId !== null) {
+      await deps.questions.closePending({ ownerSub: deps.ownerSub, limitId });
+    }
+    emit({ type: EventType.SpendLimitsChanged, ownerSub: deps.ownerSub });
+  };
 
   const scopedAgents = (agentId: string | undefined) =>
     agentId ? [agentId] : deps.agentBinding === "*" ? null : deps.agentBinding;
@@ -349,6 +430,9 @@ export function createSpendService(deps: {
       const day = utcDay(now);
       const agentId = input?.agentId;
       if (agentId) await requireOwned(agentId);
+      const counted = agentId
+        ? [...new Set([agentId, await deps.payers.payerOf(agentId)])]
+        : [];
       const [
         limits,
         ceiling,
@@ -359,16 +443,18 @@ export function createSpendService(deps: {
         names,
       ] = await Promise.all([
         deps.limits.applying(
-          { agentId: agentId ?? null, ownerSub: deps.ownerSub },
+          { agentIds: counted, ownerSub: deps.ownerSub },
           day,
         ),
         deps.ceilings.forOwner(deps.ownerSub),
-        deps.ledger.daily({
-          ownerSub: deps.ownerSub,
-          agentIds: scopedAgents(agentId),
-          from: day,
-          to: day,
-        }),
+        agentId
+          ? []
+          : deps.ledger.daily({
+              ownerSub: deps.ownerSub,
+              agentIds: scopedAgents(undefined),
+              from: day,
+              to: day,
+            }),
         agentId
           ? deps.ledger.byConnection({
               ownerSub: deps.ownerSub,
@@ -387,7 +473,7 @@ export function createSpendService(deps: {
         agentId ? deps.connectionNames() : new Map<string, string>(),
       ]);
       const spent = new Map<string, SpendTotal>();
-      for (const row of rows) {
+      for (const row of agentId ? byConnection : rows) {
         const total = spent.get(row.unit) ?? {
           unit: row.unit,
           costMicros: 0,
@@ -413,7 +499,7 @@ export function createSpendService(deps: {
         ownerSpentByConnection: ownerByConnection,
         binding: agentId
           ? bindingOf({
-              agentId,
+              agentIds: counted,
               limits: limitViews,
               ceiling: ceilingReading,
               connections: granted.flatMap(({ connectionId, templateId }) => {
@@ -436,32 +522,41 @@ export function createSpendService(deps: {
     async stopped() {
       const now = new Date();
       const day = utcDay(now);
+      const seen = scopedAgents(undefined);
       const [refusals, ceiling, names] = await Promise.all([
-        deps.ledger.refusals({
-          ownerSub: deps.ownerSub,
-          agentIds: scopedAgents(undefined),
-          day,
-        }),
+        deps.ledger.refusals({ ownerSub: deps.ownerSub, agentIds: seen, day }),
         deps.ceilings.forOwner(deps.ownerSub),
         deps.connectionNames(),
       ]);
-      const byAgent = new Map<string, DayRefusal[]>();
+      /* UNIT_BOUNDARY_DESCRIPTION: a refused call is read for its payer and, when another Agent made it, for that Agent too: each of them is stopped while a limit that counts the call is reached. The limits read for an Agent are its own and, for a sub-agent, its parent's. Only the Agents the caller sees are listed. */
+      const byAgent = new Map<
+        string,
+        { counted: Set<string>; refusals: DayRefusal[] }
+      >();
       for (const refusal of refusals) {
-        const list = byAgent.get(refusal.payerAgentId) ?? [];
-        list.push(refusal);
-        byAgent.set(refusal.payerAgentId, list);
+        const { payerAgentId: payer, callingAgentId: caller } = refusal;
+        for (const agentId of new Set([payer, caller || payer])) {
+          if (seen !== null && !seen.includes(agentId)) continue;
+          const entry = byAgent.get(agentId) ?? {
+            counted: new Set<string>(),
+            refusals: [],
+          };
+          entry.counted.add(agentId).add(payer);
+          entry.refusals.push(refusal);
+          byAgent.set(agentId, entry);
+        }
       }
       const ceilingReading =
         ceiling && byAgent.size > 0 ? await ceilingView(ceiling, day) : null;
       const agents = await Promise.all(
-        [...byAgent].map(async ([agentId, agentRefusals]) => {
+        [...byAgent].map(async ([agentId, entry]) => {
           const limits = await deps.limits.applying(
-            { agentId, ownerSub: deps.ownerSub },
+            { agentIds: [...entry.counted], ownerSub: deps.ownerSub },
             day,
           );
           return stoppedAgent({
             agentId,
-            refusals: agentRefusals,
+            refusals: entry.refusals,
             limits: await Promise.all(
               limits.map((limit) => limitView(limit, day)),
             ),
@@ -477,23 +572,20 @@ export function createSpendService(deps: {
     },
 
     async setLimit({ scope, amountMicros }) {
-      if (scope.kind === "agent" || scope.kind === "connection") {
-        await requireOwned(scope.agentId);
-        if (amountMicros !== null) await requirePayer(scope.agentId);
+      await requireOwned(scope.agentId);
+      await checkEscalation(scope, amountMicros);
+      await writeLimit(scope, amountMicros);
+    },
+
+    async setAccountLimit({ scope, amountMicros }) {
+      if (deps.acting.principal.kind === "agent") {
+        refused(
+          deps.acting.principal.id,
+          "all-agents",
+          "A spend limit for all agents is the owner's to set.",
+        );
       }
-      const limitId =
-        amountMicros === null
-          ? await deps.limits.clear(deps.ownerSub, scope)
-          : await deps.limits.set({
-              ownerSub: deps.ownerSub,
-              scope,
-              unit: await limitUnit(scope),
-              amountMicros,
-            });
-      if (limitId !== null) {
-        await deps.questions.closePending({ ownerSub: deps.ownerSub, limitId });
-      }
-      emit({ type: EventType.SpendLimitsChanged, ownerSub: deps.ownerSub });
+      await writeLimit(scope, amountMicros);
     },
   };
 }

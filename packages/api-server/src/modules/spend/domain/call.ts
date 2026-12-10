@@ -37,7 +37,6 @@ export interface RawUsage {
 export interface CallRecord {
   readonly callId: string;
   readonly agentId: string;
-  readonly payer: string;
   readonly connectionId: string | null;
   readonly providers: readonly string[];
   readonly sessionId: string | null;

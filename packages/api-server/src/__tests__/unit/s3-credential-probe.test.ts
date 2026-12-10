@@ -12,6 +12,7 @@ import {
   fakeMcpToolLister,
   noConnectionsParent,
   unused,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 const closers: (() => Promise<void>)[] = [];
@@ -128,6 +129,7 @@ describe("createS3CredentialProbe", () => {
       slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
+      grantCheck: ownerGrantCheck(),
       templates: createConnectionTemplateRegistry(buildCatalog()),
       repo: unused(),
       secretStore: unused<SecretStore>({

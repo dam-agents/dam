@@ -6,8 +6,8 @@ Feature: An agent's sub-agents
 
   # A Rule that is skipped as well as marked @wip waits for a later
   # implementation pull request: its steps need calls that land with it.
-  # What a parent gives a sub-agent, and what the owner gives it beyond its
-  # parent, is a spec of its own (#7248).
+  # What a parent grants a sub-agent, and what the owner grants it beyond its
+  # parent, is in granting.feature.
 
   Rule: An agent makes sub-agents, one level deep
 
@@ -201,7 +201,7 @@ Feature: An agent's sub-agents
       And Ada has no agent called "linter"
 
   # Waits for the owner's switches on an agent's key (#7425): until then an
-  # agent's key holds everything its roles give.
+  # agent's key holds everything its roles grant.
   @skip @wip
   Rule: An owner switches what an agent may do on its sub-agents apart from what it may do on itself
 

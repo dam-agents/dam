@@ -51,6 +51,11 @@ function world(options: { owner?: string | null; priceMicros?: number } = {}) {
       ownerOf: async () =>
         options.owner === undefined ? "user-1" : options.owner,
     },
+    payers: {
+      payerOf: async () => {
+        throw new Error("a platform search names its payer");
+      },
+    },
     sessions: { has: async () => true },
     metrics: {} as IngestDeps["metrics"],
     prices: { requestRead: () => {} },

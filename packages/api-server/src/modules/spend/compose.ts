@@ -1,3 +1,4 @@
+import type { ActingPrincipal } from "../../core/escalation.js";
 import type { Meter } from "@opentelemetry/api";
 import type { Db } from "db";
 import type { Redis } from "ioredis";
@@ -107,6 +108,8 @@ export interface SpendSystem {
     ownerSub: string;
     agentBinding: readonly string[] | "*";
     isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
+    acting: ActingPrincipal;
+    signedIn: boolean;
   }): SpendService;
   ceilingsForOperator: SpendCeilingsForOperator;
 }
@@ -186,6 +189,7 @@ export function composeSpendSystem(deps: {
     ledger,
     counters,
     owners: deps.owners,
+    payers: deps.payers,
     sessions: deps.sessions,
     metrics,
     prices,
@@ -250,6 +254,7 @@ export function composeSpendSystem(deps: {
       ledger,
       ingest,
       owners: deps.owners,
+      payers: deps.payers,
       sessions: deps.sessions,
       connections: deps.connections,
       brandName: deps.brandName,

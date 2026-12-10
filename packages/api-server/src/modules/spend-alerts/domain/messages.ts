@@ -9,8 +9,15 @@ export interface StopNotice {
 }
 
 export interface StopNames {
-  agent: string;
+  agent: (agentId: string) => string;
   connection: (connectionId: string) => string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent a stop level is about: the Agent a limit is set on, which is the payer of the stopped work or a sub-agent of it. A level for all agents is about no single Agent, so the payer stands for it. */
+export function agentOf(level: SpendStopLevel, payer: string): string {
+  return level.kind === "limit" && "agentId" in level.scope
+    ? level.scope.agentId
+    : payer;
 }
 
 interface TextStyle {
@@ -69,12 +76,13 @@ function levelName(
 
 function nearName(
   level: SpendStopLevel,
+  payer: string,
   names: StopNames,
   style: TextStyle,
 ): string {
   const name = levelName(level, names, style);
   return name.startsWith("its ")
-    ? `${style.text(names.agent)}'s ${name.slice("its ".length)}`
+    ? `${style.text(names.agent(agentOf(level, payer)))}'s ${name.slice("its ".length)}`
     : name;
 }
 
@@ -132,14 +140,10 @@ export function countsAllAgents(level: SpendStopLevel): boolean {
  * Connection limit for all agents, and Settings › Usage for the own limit and
  * the ceiling, which only the operator changes but which shows there.
  */
-export function limitPageUrl(
-  level: SpendStopLevel,
-  payer: string,
-  uiBaseUrl: string,
-): string {
+export function limitPageUrl(level: SpendStopLevel, uiBaseUrl: string): string {
   return match(level)
-    .with({ kind: "limit", scope: { kind: "agent" } }, () =>
-      agentPageUrl(uiBaseUrl, payer, "usage"),
+    .with({ kind: "limit", scope: { kind: "agent" } }, ({ scope }) =>
+      agentPageUrl(uiBaseUrl, scope.agentId, "usage"),
     )
     .with({ kind: "limit", scope: { kind: "connection" } }, ({ scope }) =>
       agentPageUrl(uiBaseUrl, scope.agentId, "providers"),
@@ -162,7 +166,7 @@ function nearLine(
       effectiveMicros > 0
         ? Math.floor((spentMicros * 100) / effectiveMicros)
         : 100;
-    return `${nearName(level, names, style)} at ${String(share)}%`;
+    return `${nearName(level, event.payer, names, style)} at ${String(share)}%`;
   });
   return [style.italic(`Also close: ${each.join("; ")}.`)];
 }
@@ -175,9 +179,9 @@ function write(
   style: TextStyle,
 ): string {
   const level = event.level;
-  const agent = style.text(names.agent);
+  const agent = style.text(names.agent(agentOf(level, event.payer)));
   const who = countsAllAgents(level) ? "Your agents" : agent;
-  const page = limitPageUrl(level, event.payer, uiBaseUrl);
+  const page = limitPageUrl(level, uiBaseUrl);
   const link =
     level.kind === "ceiling"
       ? `Only the platform operator can raise it. ${style.link(page, "See your spend")}`

@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: the platform's Environments egress rule, as the owner meets it among an Agent's rules: removing it withdraws the Agent's key, it cannot be edited, and restoring it is the owner's own act, refused for an Agent they do not own.
+import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
 import { describe, expect, it, vi } from "vitest";
 import { PLATFORM_ENVIRONMENTS_SOURCE } from "api-server-api";
 import { createEgressRulesService } from "../../modules/egress-rules/services/egress-rules-service.js";
@@ -37,6 +38,8 @@ function service(owned = true) {
     })),
   };
   const svc = createEgressRulesService({
+    ...signedInOwner(),
+    copyHost: noHostCopy,
     repo,
     l7Hosts: { set: async () => {} },
     trustedHosts: [],

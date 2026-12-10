@@ -58,9 +58,10 @@ export interface ConnectionStubs {
   checkCredential?: (id: string) => StubResult<CredentialCheck | null>;
   agentGrants?: (agentId: string) => StubResult<readonly AgentGrant[]>;
   setDefault?: (agentId: string, connectionId: string) => StubResult<void>;
-  setAgentConnections?: (input: {
+  updateAgentConnections?: (input: {
     agentId: string;
-    connectionIds: string[];
+    grant: string[];
+    revoke: string[];
   }) => StubResult<void>;
   disconnect?: (id: string) => StubResult<void>;
   probeGitHubUserToken?: (id: string) => StubResult<GitHubUserTokenProbe>;
@@ -149,10 +150,14 @@ function fakeConnectionsTrpc(stubs: ConnectionStubs): TrpcClient {
           connectionId: string;
         }) => unwrap(await stubs.setDefault!(agentId, connectionId)),
       },
-      setAgentConnections: {
-        mutate: async (input: { agentId: string; connectionIds: string[] }) =>
-          stubs.setAgentConnections
-            ? unwrap(await stubs.setAgentConnections(input))
+      updateAgentConnections: {
+        mutate: async (input: {
+          agentId: string;
+          grant: string[];
+          revoke: string[];
+        }) =>
+          stubs.updateAgentConnections
+            ? unwrap(await stubs.updateAgentConnections(input))
             : undefined,
       },
       delete: {
