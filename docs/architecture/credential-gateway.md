@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 The **credential gateway** is the Envoy proxy in each Agent's gateway pod.
 Every request the agent makes leaves through it.
@@ -25,6 +25,7 @@ A request goes through these steps:
 3. A host with a credential has a chain of its own.
    It ends TLS with the leaf, asks the api-server's egress check whether the request may go, adds the credential, and forwards to an upstream pinned to that host.
    The pinned upstream checks the host's certificate, so the agent's `Host` cannot move it, and the chain serves only that host.
+   Every TLS connection the gateway dials offers TLS 1.3, because Envoy's TLS 1.2 default refuses a site whose certificate has a P-384 key.
 4. A host that only an egress rule names, with no credential, gets a chain that checks and forwards and adds nothing.
 5. Any other server name passes through as plain TCP, checked on its name alone.
    The gateway dials the site only after the check allows it, so a denied request never reaches the site.
