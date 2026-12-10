@@ -135,9 +135,10 @@ async function describeAgent(
   description: string,
 ): Promise<void> {
   await openSettings(page, name, "General");
-  const box = page.getByRole("textbox").first();
+  const settings = page.getByRole("dialog");
+  const box = settings.getByRole("textbox").first();
   if ((await box.inputValue()) === description) return;
-  const save = page.getByRole("button", { name: "Save", exact: true });
+  const save = settings.getByRole("button", { name: "Save", exact: true });
   await expect(async () => {
     await box.fill(description);
     await expect(save).toBeVisible({ timeout: 5_000 });
@@ -203,7 +204,14 @@ async function addConnection(page: Page, name: string): Promise<void> {
     .last()
     .getByRole("button")
     .filter({ hasText: /restart|add|apply|confirm/i });
-  if (await restart.count()) await restart.first().click();
+  if (
+    (await restart.count()) &&
+    (await restart
+      .first()
+      .isEnabled({ timeout: 5_000 })
+      .catch(() => false))
+  )
+    await restart.first().click();
   await page.keyboard.press("Escape");
   await expect(
     page
