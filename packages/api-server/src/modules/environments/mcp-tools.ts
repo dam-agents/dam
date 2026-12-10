@@ -19,7 +19,7 @@ const expiresInput = z
   .string()
   .optional()
   .describe(
-    `When the platform deletes the App: an ISO date-time, or a number of hours or days ("48h", "7d"), capped at the install's maximum; or "never" to keep it until it is deleted, on your owner's own runner. Default ${ENVIRONMENT_EXPIRY_DEFAULT_DAYS} days. Your owner can change it too, and the last change wins.`,
+    `When the platform deletes the App: an ISO date-time, or a number of hours or days ("48h", "7d"), capped at the install's maximum; or "never" to keep it until it is deleted, on your owner's own runner. People see an App with an expiry as a Preview and one with "never" as Published. Default ${ENVIRONMENT_EXPIRY_DEFAULT_DAYS} days. Your owner can change it too, and the last change wins.`,
   );
 
 // UNIT_BOUNDARY_DESCRIPTION: reads an expiry as an agent writes it: "never", an ISO date-time, or a number of hours or days from now.

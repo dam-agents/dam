@@ -37,7 +37,7 @@ It is created with nothing that would let it act as its parent:
   The parent sets the timeout, up to an install maximum, or `never` for a server people rely on.
   The owner can also keep one awake from its menu.
 - **Expiry.** An App is deleted when its **App Expiry** passes: a week by default, at most an install maximum ahead.
-  It can also be `never`.
+  An App with one is a **Preview**; one with `never` is **Published**, kept until deleted.
   The parent and the owner both set it, and the last change wins.
 - **Delete.** The parent or the owner deletes it at any time.
   Deleting the parent deletes its Apps.
@@ -137,7 +137,7 @@ The list also shows the Apps other Agents share with the caller, never who else 
 
 The owner manages Apps in the web app:
 
-- The **Artifacts list** has an **Apps** group, with each one's state, addresses, expiry and menu.
+- The **Artifacts list** has an **Apps** group, with each one's state, addresses, Preview expiry or Published mark, and menu, which publishes a Preview.
 - An App's **Share dialog** edits its own members.
 - An agent's settings have an **Apps** section with its Agent App Members.
 

@@ -16,7 +16,6 @@ import { ViewerListEditor } from "../../artifacts/components/viewer-list-editor.
 import { sameViewers } from "../../artifacts/lib/viewer-allowlist.js";
 import { useSetEnvironmentMembers } from "../api/mutations.js";
 import {
-  KEPT,
   KEPT_AWAKE,
   keptAwake,
   sharedThroughAgent,
@@ -88,7 +87,7 @@ export function EnvironmentShareDialog({
               className="text-sm text-muted-foreground"
               data-testid="environment-kept"
             >
-              {KEPT} — by you or {agentName}.
+              Published: kept until you or {agentName} delete it.
             </p>
           )}
           {keptAwake(environment) && (
