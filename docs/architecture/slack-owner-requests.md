@@ -1,6 +1,6 @@
 # Owner requests in Slack
 
-Last verified: 2026-12-08
+Last verified: 2026-12-10
 
 When an agent asks for something nobody has allowed yet, its owner can answer in Slack, where the request was made.
 A held request reaches the owner as a row of a **card** in their direct message with the app.
@@ -111,7 +111,7 @@ Deleting an agent closes its cards; `/dam logout` closes the owner's cards in th
 ### The approvals list
 
 Cards are a push, and not every request gets one, so `/dam approvals` is the pull.
-It answers the caller alone, in any conversation, with every request that waits for them as an owner, the same set as the web's approvals list.
+It answers the caller alone, in any conversation, with every request that waits for them as an owner, the same set as the approvals in the web's Notifications.
 It works for every owner whose link was made by signing in, with or without the feature, and an entry carries its card's buttons.
 
 ## Guarantees

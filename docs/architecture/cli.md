@@ -63,7 +63,7 @@ An owner's Agent names are unique, so a name matches one Agent or none.
 
 The commands cover what the web UI does, in groups that each belong to a subsystem's page:
 
-- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar, their [sub-agents](sub-agents.md) ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
+- Agents: create, update, restart, sleep, wake, disable, enable and delete, their providers and models, their name and avatar, their [sub-agents](sub-agents.md) ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
 - [Starter kits](starter-kits.md): apply a kit and take or skip its updates.
 - Sessions, telemetry and [metrics](metrics.md): an Agent's Sessions, their turns and their spend.
 - Files: upload folders into an Agent's workspace, and get, put and list single files.
@@ -122,6 +122,7 @@ Every Agent image puts `dam` on the path, with no configuration of its own.
 The DAM Connection ([connection-presets](connection-presets.md)) sets the server and a placeholder token for an Agent that holds it, and adds the `dam` skill.
 The Agent's gateway swaps the placeholder for a real API key on the wire, the Agent's own or its owner's ([grant-scopes](grant-scopes.md#the-dam-connection)).
 The WebSocket doors also send the bearer as a header, where the gateway swaps it, so they carry the same key.
+The image's SSH helper asks through it for each [link ticket](sub-agents.md#entering-a-sub-agents-machine), which only the Agent's own key gets.
 
 An agent reaches an install only through the CLI, never through the API directly.
 A task the CLI cannot do is a gap in its parity with the web UI, closed in the CLI.

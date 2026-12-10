@@ -1,6 +1,6 @@
 # Invocations
 
-Last verified: 2026-12-03
+Last verified: 2026-12-09
 
 An **Invocation** is a run-once request from one Agent to another.
 A **Driver** asks a **target** to do one piece of work and return one result that matches a JSON Schema the Driver supplied.
@@ -43,7 +43,7 @@ By default a target has no egress identity of its own and runs under its Driver'
 A spawn may give it egress of its own, open or scoped.
 **A child never reaches more than its Driver unless the owner agreed**: an allow rule that goes past the Driver's own rules waits for the owner's approval.
 The owner can agree once, with a switch on the Driver's network access page, and only the switch of the chain's root Agent counts.
-A target accepts the [Environment Link](environments.md) from its Driver alone, so no other agent can enter it.
+No Driver enters its target's machine: a link between machines opens only for a stored parent, which a target does not have ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
 
 **Admission.** A target shares its owner's [memory pool](vm-memory.md), so a start that does not fit waits for room.
 That wait does not count against its deadline.
@@ -55,7 +55,7 @@ The target calls the `report_result` tool, and the api-server validates the valu
 The target is reaped once its last model calls have ended, within a bounded time.
 
 Each task in a target is a **run** with its own time limit and result.
-A spawn with neither prompt nor script makes a **clean slate**: a target set up and idle, which its Driver enters and gives runs.
+A spawn with neither prompt nor script makes a **clean slate**: a target set up and idle, which its Driver gives runs.
 A spawn with `keep` leaves a **kept sub-agent** asleep with its disk after the result, until its keep expiry.
 A kept target takes several runs at once and continues its conversation in each.
 Clean slates, kept targets and a child's own egress come with the Environments [feature](features.md).
@@ -144,6 +144,6 @@ The HTTP routes are the contract and the clients stay thin: [`packages/driver-sd
 - [starter-kits](starter-kits.md): the Agent Setup a spawn shares with kits.
 - [agent-lifecycle](agent-lifecycle.md#hibernate): the pin among the signals that keep an Agent awake.
 - [security-and-credentials](security-and-credentials.md): a child's own egress.
-- [environments](environments.md): the Environment Link and the feature behind kept targets.
+- [environments](environments.md): the feature behind kept targets.
 - [runtime-delivery](runtime-delivery.md): the trigger, script and outcome events.
 - [spend-limits](spend-limits.md): spend attributed to the root Driver.

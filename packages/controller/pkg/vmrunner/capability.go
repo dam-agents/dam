@@ -12,6 +12,11 @@ func MintUsageCapability(token string) string {
 	return "usagecap1." + hex.EncodeToString(hmacSHA256(key, []byte("usage")))
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the ticket key the api-server signs link tickets with, and derives the bearer it lists and closes open links with: the runner opens a link between two machines only on a ticket signed under it. It is derived from the token with a label of its own, so it changes with the token, is not the usage capability's key, and holds nothing the token can be worked back from; it creates, changes and deletes no machine. contract/link-ticket.json holds this side, the runner's and the api-server's to one derivation.
+func MintTicketKey(token string) string {
+	return hex.EncodeToString(hmacSHA256([]byte(token), []byte("vm-runner ticket key v1")))
+}
+
 func hmacSHA256(key, message []byte) []byte {
 	mac := hmac.New(sha256.New, key)
 	mac.Write(message)

@@ -17,6 +17,7 @@ import {
 import { NoDefaultModelError } from "./domain/no-default-model.js";
 import { createSessionPairRepo } from "./infrastructure/session-pair-repo.js";
 import { createStartPairWriter } from "./infrastructure/start-pair-writer.js";
+import { createToolApprovalCopier } from "./infrastructure/tool-approval-copier.js";
 import { createStartPair, type StartPair } from "./services/start-pair.js";
 import {
   createSessionChoicesValidator,
@@ -283,4 +284,13 @@ export function composeStartPair(deps: {
     ownerCatalog: deps.ownerCatalog,
     write: createStartPairWriter(deps.db, deps.subPseudonymizer, deps.owner),
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the copy of a parent's own tool approval onto a new sub-agent of this owner. */
+export function composeToolApprovalCopy(deps: {
+  db: Db;
+  subPseudonymizer: SubPseudonymizer;
+  owner: string;
+}): (fromAgentId: string, toAgentId: string) => Promise<void> {
+  return createToolApprovalCopier(deps.db, deps.subPseudonymizer, deps.owner);
 }

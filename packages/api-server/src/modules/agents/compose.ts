@@ -125,6 +125,7 @@ export function composeAgentsModule(deps: {
   childEgress?: AgentsServiceDeps["childEgress"];
   newAgentDefault?: AgentsServiceDeps["newAgentDefault"];
   startPair?: AgentsServiceDeps["startPair"];
+  copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
   viewer: Authenticated | null;
   actor?: string;
   actorKind?: "user" | "system";
@@ -172,6 +173,7 @@ export function composeAgentsModule(deps: {
       childEgress: deps.childEgress,
       newAgentDefault: deps.newAgentDefault,
       startPair: deps.startPair,
+      copyToolApproval: deps.copyToolApproval,
       listChannelsByOwner: listChannelsByOwner(deps.db, owner),
       listChannelsByAgent: (agentId, agentOwner) =>
         listChannelsByAgent(deps.db, agentOwner)(agentId),
@@ -501,7 +503,7 @@ export function composeAgentResources(deps: {
     return agentResource(
       infra,
       await editors.list(agentId),
-      await parentFacts(agentId),
+      await parentFacts(infra),
     );
   };
 }

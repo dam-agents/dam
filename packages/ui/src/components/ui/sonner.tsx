@@ -15,6 +15,7 @@ const Toaster = (props: ToasterProps) => {
       theme={resolved}
       className="toaster group"
       position="bottom-right"
+      containerAriaLabel="Pop-up messages"
       richColors
       closeButton
       style={

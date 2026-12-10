@@ -7,6 +7,7 @@ export {
   composeSessionChoicesValidator,
   composeSharedCurveBender,
   composeStartPair,
+  composeToolApprovalCopy,
   type FirePair,
 } from "./compose.js";
 export { createDefaultModelNoticeReader } from "./infrastructure/default-model-notices.js";

@@ -164,6 +164,22 @@ pub struct RunnerReleaseName {
     pub digests: Vec<String>,
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the link routes' bodies, which the api-server reads and writes: the open links, the ids to close, and how many of them were still open. Held to contract/link-ticket.json with the ticket itself.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct OpenLinks {
+    pub links: Vec<crate::link::OpenLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct CloseLinks {
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ClosedLinks {
+    pub closed: usize,
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: how close the runner's own memory is to its limit, as its cgroup last read: the working set the kernel kills a machine of it by, and whether that is past the pressure threshold. `version` moves when pressure starts or ends, and again while it lasts, so the controller can wait on it and reclaim at once. A runner with no cgroup to read never moves it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -411,6 +427,28 @@ mod tests {
                 socket: "/var/lib/platform/images/.cache.sock".into(),
                 error: "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)".into(),
             },
+        );
+    }
+
+    // TEST_SCENARIO: the link routes' bodies are written here and read in the api-server, held together only by the shared document: each body encodes to exactly its part of it and reads back the same.
+    #[test]
+    fn the_link_bodies_are_what_the_contract_says() {
+        let contract = fixture("link-ticket.json");
+        let id = "000102030405060708090a0b0c0d0e0f".to_string();
+        let open = OpenLinks {
+            links: vec![crate::link::OpenLink {
+                id: id.clone(),
+                dialer: "agent-0123456789abcdef".into(),
+                target: "agent-c000000000000001".into(),
+                key: "0b9d4f7e-52c1-4f0a-9d63-1f2e3a4b5c6d".into(),
+            }],
+        };
+        assert_eq!(serde_json::to_value(&open).unwrap(), contract["open"]);
+        let close: CloseLinks = serde_json::from_value(contract["close"].clone()).unwrap();
+        assert_eq!(close, CloseLinks { ids: vec![id] });
+        assert_eq!(
+            serde_json::to_value(ClosedLinks { closed: 1 }).unwrap(),
+            contract["closed"]
         );
     }
 

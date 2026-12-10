@@ -15,10 +15,10 @@ import { useSecurityCheckNotices } from "../../home/hooks/use-security-check-not
 import { useWaitingApprovals } from "../../home/hooks/use-waiting-approvals.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The single Approvals bell button shown in the
- * chat top strip, the phone header, and the corner of every non-chat page.
+ * UNIT_BOUNDARY_DESCRIPTION: The single bell button shown in the chat top
+ * strip, the phone header, and the corner of every non-chat page.
  * It reads the waiting count across approvals and notices and opens or toggles
- * the Approvals drawer.
+ * the Notifications drawer.
  */
 export function ApprovalsBellButton({
   showActive = false,
@@ -37,7 +37,9 @@ export function ApprovalsBellButton({
     useSecurityCheckNotices().waiting.length +
     ((attention?.costReviews.length ?? 0) > 0 ? 1 : 0);
   const label =
-    waiting > 0 ? `Approvals, ${String(waiting)} need you` : "Approvals";
+    waiting === 0
+      ? "Notifications"
+      : `Notifications, ${String(waiting)} ${waiting === 1 ? "needs" : "need"} you`;
   const pressed = showActive && approvalsOpen;
 
   return (

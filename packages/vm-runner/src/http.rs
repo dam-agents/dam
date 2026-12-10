@@ -8,12 +8,12 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use serde::Deserialize;
 
-use crate::api::MachineSpec;
+use crate::api::{CloseLinks, ClosedLinks, MachineSpec, OpenLinks};
 use crate::capability;
 use crate::server::{Rejected, Server};
 
@@ -24,6 +24,8 @@ pub fn router(server: Arc<Server>, token: Arc<Token>) -> Router {
         .route("/release", get(release).post(name_release))
         .route("/machines", get(list))
         .route("/usage", get(usage))
+        .route("/links", get(links))
+        .route("/links/close", post(close_links))
         .route("/image-cache", get(image_cache))
         .route("/pressure", get(pressure))
         .route("/machines/{id}", get(status).put(ensure).delete(remove))
@@ -136,6 +138,25 @@ impl Token {
             .clone();
         capability::verify_usage(current.as_bytes(), got)
     }
+
+    fn links_ok(&self, got: &str) -> bool {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        capability::verify_links(current.as_bytes(), got)
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the key link tickets are checked under, derived from the token held now, so a ticket signed under a token the controller has replaced opens nothing.
+    pub fn ticket_key(&self) -> [u8; 32] {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        capability::ticket_key(current.as_bytes())
+    }
 }
 
 fn read_token(path: &std::path::Path) -> anyhow::Result<String> {
@@ -150,7 +171,7 @@ fn read_token(path: &std::path::Path) -> anyhow::Result<String> {
     Ok(token.to_string())
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the controller is the runner's only caller with its token, and a request without it gets nothing, not even a status. One exception: the api-server, which carries the usage capability and is let in to `GET /usage` alone. The token comparison takes the same time however much of the token matches.
+// UNIT_BOUNDARY_DESCRIPTION: the controller is the runner's only caller with its token, and a request without it gets nothing, not even a status. The api-server is the exception, and holds two capabilities in place of the token, each let in to its own routes alone: the usage capability to `GET /usage`, and the links capability to `GET /links` and `POST /links/close`. Neither creates, changes or deletes a machine. Every comparison takes the same time however much of the bearer matches.
 async fn authorized(State(token): State<Arc<Token>>, request: Request, next: Next) -> Response {
     let got = request
         .headers()
@@ -161,10 +182,12 @@ async fn authorized(State(token): State<Arc<Token>>, request: Request, next: Nex
     if token.matches(got.as_bytes()) {
         return next.run(request).await;
     }
-    if request.method() == axum::http::Method::GET
-        && request.uri().path() == "/usage"
-        && token.usage_ok(&got)
-    {
+    let capability_opens = match (request.method().as_str(), request.uri().path()) {
+        ("GET", "/usage") => token.usage_ok(&got),
+        ("GET", "/links") | ("POST", "/links/close") => token.links_ok(&got),
+        _ => false,
+    };
+    if capability_opens {
         return next.run(request).await;
     }
     plain(StatusCode::UNAUTHORIZED, "unauthorized")
@@ -252,6 +275,26 @@ async fn usage(State(server): State<Arc<Server>>) -> Response {
         Err(e) => plain(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
     })
     .await
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the links open between this runner's machines, for the api-server to decide each again.
+async fn links(State(server): State<Arc<Server>>) -> Response {
+    Json(OpenLinks {
+        links: server.open_links(),
+    })
+    .into_response()
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: closes the named links, for the api-server once its decision no longer allows them, and says how many were still open. Closing only ever takes access away, so an id that names no link is not an error.
+async fn close_links(State(server): State<Arc<Server>>, body: Bytes) -> Response {
+    let close: CloseLinks = match serde_json::from_slice(&body) {
+        Ok(close) => close,
+        Err(e) => return plain(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    Json(ClosedLinks {
+        closed: server.close_links(&close.ids),
+    })
+    .into_response()
 }
 
 async fn list(State(server): State<Arc<Server>>) -> Response {
@@ -441,6 +484,7 @@ mod tests {
                 runtime: None,
                 cgroup_dir: None,
                 measure_storage: Arc::new(|| None),
+                ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
             },
             runtime,
         )
@@ -749,7 +793,65 @@ mod tests {
         assert_eq!(read.machines[0].id, "m1");
     }
 
-    // TEST_SCENARIO: the controller replaces the token in the runner's Secret and the kubelet rewrites the file. The next read takes the new token and the old one stops working; a file caught empty or missing mid-swap keeps the token already held rather than locking the controller out.
+    // TEST_SCENARIO: the api-server carries the links capability to read the open links and close them. It opens those two routes and nothing else, the usage read included; the usage capability does not open them, and neither does a links capability made under another runner's token. Closing an id that names no open link is answered, not refused.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_links_capability_opens_only_the_link_routes() {
+        let api = api_on("links-scope", Arc::new(Parked(State::Stopped.into())));
+        api.created("m1", 1);
+        let links = capability::mint_links(b"secret");
+        for (method, path) in [
+            ("GET", "/release"),
+            ("POST", "/release"),
+            ("GET", "/usage"),
+            ("GET", "/image-cache"),
+            ("GET", "/pressure"),
+            ("GET", "/machines"),
+            ("GET", "/machines/m1"),
+            ("PUT", "/machines/m1"),
+            ("DELETE", "/machines/m1"),
+            ("POST", "/links"),
+            ("GET", "/links/close"),
+        ] {
+            let status = call(&api, method, path, Some(&links), SPEC).await.0;
+            assert!(
+                status == StatusCode::UNAUTHORIZED || status == StatusCode::METHOD_NOT_ALLOWED,
+                "{method} {path} answered {status}"
+            );
+        }
+        let close = r#"{"ids":["000102030405060708090a0b0c0d0e0f"]}"#;
+        for wrong in [
+            capability::mint_links(b"other"),
+            capability::mint_usage(b"secret"),
+        ] {
+            for (method, path, body) in [("GET", "/links", ""), ("POST", "/links/close", close)] {
+                assert_eq!(
+                    call(&api, method, path, Some(&wrong), body).await,
+                    (StatusCode::UNAUTHORIZED, "unauthorized\n".to_string()),
+                    "{method} {path}"
+                );
+            }
+        }
+        assert_eq!(
+            call(&api, "GET", "/links", Some(&links), "").await,
+            (StatusCode::OK, r#"{"links":[]}"#.to_string())
+        );
+        assert_eq!(
+            call(&api, "POST", "/links/close", Some(&links), close).await,
+            (StatusCode::OK, r#"{"closed":0}"#.to_string())
+        );
+        assert_eq!(
+            call(&api, "POST", "/links/close", Some(&links), "not json")
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            call(&api, "GET", "/links", Some("secret"), "").await.0,
+            StatusCode::OK
+        );
+    }
+
+    // TEST_SCENARIO: the controller replaces the token in the runner's Secret and the kubelet rewrites the file. The next read takes the new token and the old one stops working, and with it the ticket key and the links capability derived from it; a file caught empty or missing mid-swap keeps the token already held rather than locking the controller out.
     #[test]
     fn a_rewritten_token_file_is_taken_and_a_broken_one_is_not() {
         let dir = crate::testdir::TempDir::new("http-token-reload");
@@ -758,10 +860,16 @@ mod tests {
         let token = Token::from_file(path.clone()).unwrap();
         assert!(token.matches(b"first"));
 
+        assert_eq!(token.ticket_key(), capability::ticket_key(b"first"));
+        assert!(token.links_ok(&capability::mint_links(b"first")));
+
         std::fs::write(&path, "second").unwrap();
         token.reload();
         assert!(token.matches(b"second"));
         assert!(!token.matches(b"first"));
+        assert_eq!(token.ticket_key(), capability::ticket_key(b"second"));
+        assert!(token.links_ok(&capability::mint_links(b"second")));
+        assert!(!token.links_ok(&capability::mint_links(b"first")));
 
         std::fs::write(&path, "  \n").unwrap();
         token.reload();

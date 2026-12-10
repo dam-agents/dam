@@ -39,7 +39,7 @@ async function approvalCards(page: Page) {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: an agent's egress in the web UI: the Network section of its settings, where the owner writes and reads its rules, the approvals list on Home, where a waiting request is answered, and the prompt a chat shows for its agent's waiting requests. A rule an example writes is revoked when it ends, through the API.
+ * UNIT_BOUNDARY_DESCRIPTION: an agent's egress in the web UI: the Network section of its settings, where the owner writes and reads its rules, Notifications, where a waiting request is answered, and the prompt a chat shows for its agent's waiting requests. A rule an example writes is revoked when it ends, through the API.
  */
 export function uiEgress(world: World, pages: Pages): EgressDriver {
   const openChat = async (

@@ -47,7 +47,7 @@ A role is a fixed set of permissions a principal has on a resource, from a relat
 | `owner`       | the account's user                 | the account and all it holds  | every permission but managing the install                                    |
 | `editor`      | a person on an Agent's Editor List | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list |
 | `agent`       | an Agent                           | itself                        | reading itself, managing its own work and its sub-agents                     |
-| `parentAgent` | an Agent                           | its sub-agents                | reading them, and managing their schedules                                   |
+| `parentAgent` | an Agent                           | its sub-agents                | reading them, and driving their work: sessions, files, machine, lifecycle    |
 | `admin`       | a Platform Operator, signed in     | the install                   | managing the install                                                         |
 
 Only `owner` reaches down the tree.
@@ -59,6 +59,8 @@ The one thing an Agent makes is a sub-agent, and the service that makes it bound
 
 A [sub-agent](sub-agents.md) is an Agent with a stored parent, another Agent of the same account.
 The parent has the `parentAgent` role on it, and an editor of the parent is an editor of it.
+An Environment's parent is the Agent it belongs to.
+Disabling and enabling an Agent is `availability:manage`, which only the owner and editors hold, so no Agent disables or enables one.
 
 ### API keys
 
@@ -103,6 +105,7 @@ A call into an Agent's own runtime needs `sessions:manage`, and each runtime pro
 A runtime procedure the server does not list needs `terminal:manage`, the permission for full control of the Agent's machine.
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
+A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
 The [Environment gate](environments.md) asks the same decision for `environments:read` on the Owning Agent, so the owner and the Agent's editors open its Environments by their role.
 
 ### Not found and forbidden

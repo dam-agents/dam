@@ -4,20 +4,28 @@ import type { AgentParentsRepository } from "../infrastructure/agent-parents-rep
 import { agentResource, type ParentFacts } from "../domain/agent-resource.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The stored parent of an Agent with what an
- * access decision needs of it: its id, the user its account belongs to, and
- * its Editor List. Null for an Agent the account holds. A parent that is
- * gone is still answered, with no owner, so the one builder of an Agent's
- * resource refuses it instead of a reader deciding that here. Every reader
- * of an Agent's resource takes the parent from this one function.
+ * UNIT_BOUNDARY_DESCRIPTION: The parent of an Agent with what an access
+ * decision needs of it: its id, the user its account belongs to, and its
+ * Editor List. A sub-agent's parent is the stored one; an Environment's is
+ * the Agent it belongs to, so an Environment is decided on as a sub-agent of
+ * that Agent. Null for any other Agent, which its account holds. A parent
+ * that is gone is still answered, with no owner, so the one builder of an
+ * Agent's resource refuses it instead of a reader deciding that here. Every
+ * reader of an Agent's resource takes the parent from this one function.
  */
 export function parentFactsReader(deps: {
   parents: Pick<AgentParentsRepository, "parentOf">;
   repo: Pick<AgentsRepository, "get">;
   editors: Pick<AgentEditorsRepository, "list">;
-}): (agentId: string) => Promise<ParentFacts | null> {
-  return async (agentId) => {
-    const parentId = await deps.parents.parentOf(agentId);
+}): (agent: {
+  id: string;
+  spec: { environmentOf?: string | undefined };
+}) => Promise<ParentFacts | null> {
+  return async (agent) => {
+    const parentId =
+      (await deps.parents.parentOf(agent.id)) ??
+      agent.spec.environmentOf ??
+      null;
     if (parentId === null) return null;
     const parent = await deps.repo.get(parentId);
     return {

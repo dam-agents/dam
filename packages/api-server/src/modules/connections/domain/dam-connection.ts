@@ -66,6 +66,7 @@ export const DAM_KEY_PERMISSIONS: readonly Permission[] = [
   "approvals:manage",
   "artifacts:manage",
   "artifacts:read",
+  "availability:manage",
   "backgroundWork:read",
   "caseStudies:manage",
   "caseStudies:read",

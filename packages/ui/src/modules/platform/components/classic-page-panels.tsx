@@ -5,8 +5,8 @@ import { ApprovalsDrawer } from "../../home/components/approvals-panel.js";
 import { ApprovalsBellButton } from "../../sessions/components/approvals-bell-button.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The right edge of a page: the approvals bell in
- * the page's own top corner, and Approvals as a drawer over the page, so no
+ * UNIT_BOUNDARY_DESCRIPTION: The right edge of a page: the bell in the page's
+ * own top corner, and the Notifications drawer over the page, so no
  * icon column takes room beside the page. The drawer reads `approvalsOpen`, so
  * a phone's top bar opens it the same way.
  */

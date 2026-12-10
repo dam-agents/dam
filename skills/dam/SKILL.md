@@ -260,6 +260,12 @@ dam agent delete tester --yes
   An agent never renames or deletes itself, its parent or another sub-agent of its parent.
 - Deleting an agent deletes its sub-agents: name them when you ask the user whether to go ahead (hard rule 3).
 - A sub-agent's model calls count toward its parent's spend limit.
+- A parent drives its sub-agent's work as its own: `dam run tester -p "Run the tests"` hands it a prompt and prints its answer, `dam session list tester` and `dam session show tester <session-id>` read what it answered anyone, `dam file get` and `dam file put` read and write its files, and `dam agent sleep`, `wake` and `restart` stop and start it.
+  A sub-agent starts on its parent's tool approval, copied when it was made, as every session that picks none does.
+- When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
+  Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
+  The platform refuses a ticket into any machine that is not your sub-agent's or your Environment's.
+- Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
 
 ### Starter kits
 
@@ -433,11 +439,14 @@ Use the `set_artifact_sharing` tool instead, which changes viewers under the sam
 
 ```sh
 dam agent restart my-agent --wait
+dam agent sleep my-agent
+dam agent wake my-agent
 dam agent disable my-agent
 dam agent enable my-agent
 dam agent delete my-agent --yes
 ```
 
+`dam agent sleep` puts the agent to sleep until its next use wakes it, and `dam agent wake` wakes it now; neither enables a disabled agent.
 `dam agent disable` stops the agent and keeps everything from starting it — chat, channels, schedules — until `dam agent enable`; nothing is deleted, so it is the quick way to take an agent out of service.
 
 `dam agent delete` deletes the agent with everything in it, so say what will be lost and ask whether to go ahead; pass `--yes` only after the user says yes (hard rule 3).

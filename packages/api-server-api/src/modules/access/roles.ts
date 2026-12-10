@@ -23,6 +23,17 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agents:manage` on nothing that holds it, so it never renames or deletes
  * itself, its parent or a sibling.
  *
+ * On its sub-agents a parent drives the work as it drives its own: it gives
+ * them prompts, reads and writes their files, enters their machines, and
+ * starts, stops and restarts them. A sub-agent holds nothing its parent did
+ * not, so none of this reaches more than the parent holds; what the owner
+ * gives a sub-agent beyond that, the parent reaches too. What binds a parent
+ * there is what the platform enforces outside the machine: network rules and
+ * their approvals, Connections, spend and every platform call. A sub-agent's
+ * tool approval is kept inside its machine, which the parent may change, so
+ * it binds the sub-agent's own model and never its parent. Disabling and
+ * enabling stay with people (`availability:manage`).
+ *
  * `editor` works with the Agent as its owner does: it reads everything an
  * Agent may read of itself, talks to it, changes its files, starts and stops
  * it, makes and deletes its sub-agents, and manages its work. It includes
@@ -40,6 +51,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   editor: [
     "agents:manage",
     "artifacts:manage",
+    "availability:manage",
     "backgroundWork:read",
     "caseStudies:read",
     "chatForms:manage",
@@ -94,17 +106,20 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "connections:read",
     "egressRules:read",
     "environments:read",
+    "files:manage",
     "harnessConfig:read",
     "knowledge:read",
+    "lifecycle:manage",
     "metrics:read",
     "profiles:read",
     "satellites:read",
     "schedules:manage",
-    "sessions:read",
+    "sessions:manage",
     "skills:read",
     "spend:read",
     "telegramChats:read",
     "telemetry:read",
+    "terminal:manage",
   ],
   admin: ["install:manage"],
 };

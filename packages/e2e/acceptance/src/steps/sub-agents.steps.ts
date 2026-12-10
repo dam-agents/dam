@@ -3,7 +3,8 @@ import { createBdd } from "playwright-bdd";
 
 import { test } from "../fixtures.js";
 import type { Persona } from "../people.js";
-import { idOf, onThePlatform } from "../scripted.js";
+import { readAgentFile } from "../files.js";
+import { idOf, inTheMachineOf, onThePlatform } from "../scripted.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -38,6 +39,20 @@ Given(
   async ({ setup }, persona: Persona, name: string, sub: string) => {
     await setup.runningAgent(persona, name);
     await setup.subAgent(name, sub, { running: true });
+  },
+);
+
+Given(
+  "{word} has a running agent called {string} with a running sub-agent called {string} that answers {string}",
+  async (
+    { setup },
+    persona: Persona,
+    name: string,
+    sub: string,
+    answer: string,
+  ) => {
+    await setup.runningAgent(persona, name);
+    await setup.subAgent(name, sub, { running: true, answer });
   },
 );
 
@@ -123,5 +138,132 @@ Then(
     world.note({ step: "sub-agent read", name, parent: above.name, listed });
     expect(listed, `${name} was not made`).toBeDefined();
     expect(listed!.parentId).toBe(above.id);
+  },
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent hands another agent a prompt with the platform's CLI and answers with what it answered. */
+Given(
+  "{string} asks {string} to {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string, prompt: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(
+        `run ${idOf(world, other, agent, self)} -p "${world.unique(prompt)}"`,
+      ),
+    ),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent reads the newest session of another agent with the platform's CLI: the list is oldest first, so its last row. */
+Given(
+  "{string} reads the last answer of {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) => {
+      const id = idOf(world, other, agent, self);
+      return onThePlatform(
+        `session show ${id} "$(dam session list ${id} | tail -n 1 | cut -d ' ' -f 1)"`,
+      );
+    }),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent enters another agent's machine and writes a file in its home. The file's name and text are unique to the run, so a warm agent's file from an earlier run is never read as this one's. */
+Given(
+  "{string} writes {string} to {string} in {string} on the platform when it answers",
+  async (
+    { setup, world },
+    agent: string,
+    text: string,
+    file: string,
+    other: string,
+  ) =>
+    setup.script(agent, (self) =>
+      inTheMachineOf(
+        idOf(world, other, agent, self),
+        `printf %s ${world.unique(text)} > ${world.unique(file)}`,
+      ),
+    ),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the agent's owner reads the file in the agent's home. The write happens while the scripted agent answers, so the read waits for it. */
+Then(
+  "{string} has a file {string} that reads {string}",
+  async ({ person, world }, agent: string, file: string, text: string) => {
+    const record = world.agent(agent);
+    const owner = await person(record.owner);
+    await expect
+      .poll(
+        async () => {
+          const read = await readAgentFile(
+            owner,
+            record.id,
+            world.unique(file),
+          );
+          world.note({ step: "file read", agent, file, read });
+          return read.content;
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(world.unique(text));
+  },
+);
+
+Then(
+  "{string} has no file {string}",
+  async ({ person, world }, agent: string, file: string) => {
+    const record = world.agent(agent);
+    const owner = await person(record.owner);
+    const read = await readAgentFile(owner, record.id, world.unique(file));
+    world.note({ step: "file read", agent, file, read });
+    expect(read).toEqual({ code: "NOT_FOUND" });
+  },
+);
+
+Given(
+  "{string} puts {string} to sleep on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(`agent sleep ${idOf(world, other, agent, self)}`),
+    ),
+);
+
+Given(
+  "{string} enables {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(`agent enable ${idOf(world, other, agent, self)}`),
+    ),
+);
+
+Given(
+  "{word} has disabled {string}",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    await owner.api.agents.setDisabled.mutate({
+      id: world.agent(agent).id,
+      disabled: true,
+    });
+  },
+);
+
+Then(
+  "{word} sees {string} asleep",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    const id = world.agent(agent).id;
+    await expect
+      .poll(async () => (await owner.api.agents.get.query({ id })).state, {
+        timeout: 120_000,
+        message: `${agent} did not go to sleep`,
+      })
+      .toBe("hibernated");
+  },
+);
+
+Then(
+  "{word} sees {string} disabled",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    const read = await owner.api.agents.get.query({
+      id: world.agent(agent).id,
+    });
+    expect(read.disabled, `${agent} is not disabled`).toBe(true);
   },
 );

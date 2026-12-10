@@ -140,7 +140,7 @@ interface Setup {
   subAgent(
     parent: string,
     name: string,
-    state?: { running: boolean },
+    state?: { running: boolean; answer?: string },
   ): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the command a running agent of the example runs on every turn from now on, as `runningAgent` sets it for an agent it takes; a function of the agent's own id when the command names the agent itself. */
   script(
@@ -525,7 +525,11 @@ export const test = base.extend<
           id: made.id,
         });
       },
-      subAgent: async (parent, name, { running } = { running: false }) => {
+      subAgent: async (
+        parent,
+        name,
+        { running, answer } = { running: false },
+      ) => {
         const above = world.agent(parent);
         const owner = await cast.person(above.owner);
         const made = await owner.api.agents.createSubAgent.mutate({
@@ -549,6 +553,14 @@ export const test = base.extend<
         if (why)
           throw new Error(
             `the sub-agent ${made.name} did not start; the platform says ${JSON.stringify(why)}`,
+          );
+        if (answer !== undefined)
+          await setAndVerifyEnv(
+            world,
+            owner,
+            made.id,
+            new Map([[mockReplyEnv, world.unique(answer)]]),
+            name,
           );
       },
       script: async (agent, shell) => {

@@ -42,12 +42,14 @@ import {
   composeHarnessConfigModule,
   defaultSettingsProblem,
   composeStartPair,
+  composeToolApprovalCopy,
   createDefaultModelNoticeReader,
   createRunBoundary,
   isNoDefaultModelError,
 } from "../../../modules/harness-config/index.js";
 import { agentsInstallSettings } from "../../../config.js";
 import { composeBudgetsModule } from "../../../modules/budgets/index.js";
+import { composeMachineLinksForOwner } from "../../../modules/machine-links/index.js";
 import { createChannelProfiles } from "../../../modules/channels/infrastructure/channel-profile.js";
 import { findExternalUsersByIdentity } from "../../../modules/channels/infrastructure/identity-links-repository.js";
 import type { SlackDmFailureCode } from "../../../modules/channels/services/slack-dm-bridge-service.js";
@@ -415,6 +417,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         subPseudonymizer,
         owner: owner,
         ownerCatalog: () => connections.modelCatalog(),
+      }),
+      copyToolApproval: composeToolApprovalCopy({
+        db,
+        subPseudonymizer,
+        owner,
       }),
     });
     const agentExists = async (agentId: string) =>
@@ -885,6 +892,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       files,
       harnessConfig,
       links: config.links,
+      machineLinks: composeMachineLinksForOwner({ k8s: k8sClient, owner }),
       liveEvents,
       metrics,
       telemetry,

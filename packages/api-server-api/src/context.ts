@@ -1,4 +1,7 @@
-import type { AgentsService } from "./modules/agents/types.js";
+import type {
+  AgentsService,
+  MachineLinksService,
+} from "./modules/agents/types.js";
 import type { Permission } from "./modules/access/permissions.js";
 import type { Authenticated } from "./modules/access/principals.js";
 import type { Call, RequestAccess, Target } from "./modules/access/targets.js";
@@ -96,6 +99,7 @@ export interface ApiContext {
   harnessConfig: HarnessConfigService;
   profiles: ProfilesService;
   links: Links;
+  machineLinks: MachineLinksService;
   liveEvents: LiveEventsService;
   metrics: MetricsService;
   telemetry: TelemetryService;

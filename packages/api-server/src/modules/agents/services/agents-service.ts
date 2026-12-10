@@ -854,6 +854,8 @@ export function createAgentsService(deps: {
       providers: HeldProvider[];
     }>;
   };
+  /* UNIT_BOUNDARY_DESCRIPTION: copies one Agent's own tool approval onto another of the same owner, for a new sub-agent, which starts on its parent's. */
+  copyToolApproval?: (fromAgentId: string, toAgentId: string) => Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the chat default a create sets before the new Agent's first hello: the model it picks on a provider for a harness (null while that provider has not listed one), the check of a pair the create names against the Connections it grants, and the save. */
   startPair?: {
     pick(harness: string, connectionId: string): Promise<string | null>;
@@ -1607,7 +1609,7 @@ export function createAgentsService(deps: {
     infra: InfraAgent,
     editors: string[],
   ): Promise<AgentWithAccess | null> {
-    const parent = await parentFactsOf(infra.id);
+    const parent = await parentFactsOf(infra);
     const access = await accessOf(infra, editors, parent);
     return access === null
       ? null
@@ -2279,10 +2281,16 @@ export function createAgentsService(deps: {
     async createSubAgent(input) {
       const owner = deps.owner;
       const provisioner = deps.grantProvisioner;
-      if (owner === undefined || provisioner === undefined)
+      const copyToolApproval = deps.copyToolApproval;
+      if (
+        owner === undefined ||
+        provisioner === undefined ||
+        copyToolApproval === undefined
+      )
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message: "making a sub-agent requires an owner and its connections",
+          message:
+            "making a sub-agent requires an owner, its connections and its parent's tool approval",
         });
       /* UNIT_BOUNDARY_DESCRIPTION: the parent is read as an Agent of this request's account and no other, so a sub-agent and its parent are always in one account. */
       const parent = await deps.repo.get(input.parentId, owner);
@@ -2370,6 +2378,18 @@ export function createAgentsService(deps: {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "the sub-agent lost its parent while it was made",
+        });
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: the sub-agent's model asks before the tools its parent's asks before. Without that copy the new Agent would ask less than its parent, so a copy that fails deletes it and fails the create. */
+      try {
+        await copyToolApproval(parent.id, id);
+      } catch (e) {
+        await service.delete(id);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message:
+            "the parent's tool approval could not be copied to the sub-agent",
+          cause: e,
         });
       }
       securityLog("info", "agent.sub_agent.create", {

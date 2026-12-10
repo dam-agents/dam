@@ -3,7 +3,12 @@ import type { AgentAccess, Permission } from "api-server-api";
 import type { SandboxSection } from "../../platform/lib/routes.js";
 
 const SECTION_PERMISSIONS: Record<SandboxSection, readonly Permission[]> = {
-  setup: ["agents:manage", "harnessConfig:manage", "lifecycle:manage"],
+  setup: [
+    "agents:manage",
+    "availability:manage",
+    "harnessConfig:manage",
+    "lifecycle:manage",
+  ],
   people: ["editors:manage"],
   providers: [
     "connections:manage",

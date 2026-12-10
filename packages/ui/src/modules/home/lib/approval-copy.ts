@@ -280,31 +280,31 @@ export function approvalHideHint(approval: ApprovalView): string {
     .with(
       "spend_limit",
       () =>
-        `Hides this from Home. The question stays open until ${localResetTime(approval.expiresAt)} your time.`,
+        `Hides this from Notifications. The question stays open until ${localResetTime(approval.expiresAt)} your time.`,
     )
     .with(
       "egress_proposal",
       () =>
-        "Hides this from Home. The proposal stays open in the agent's chat.",
+        "Hides this from Notifications. The proposal stays open in the agent's chat.",
     )
     .with(
       "web_search",
       () =>
-        "Hides this from Home. The search stays held until you answer it in the agent's chat or the hold ends.",
+        "Hides this from Notifications. The search stays held until you answer it in the agent's chat or the hold ends.",
     )
     .with(
       "mcp_tool_call",
       () =>
-        "Hides this from Home. The tool call stays held until you answer it in the agent's chat or the hold ends.",
+        "Hides this from Notifications. The tool call stays held until you answer it in the agent's chat or the hold ends.",
     )
     .with(
       "slack_post",
       () =>
-        "Hides this from Home. The message is not posted unless you answer before the request ends.",
+        "Hides this from Notifications. The message is not posted unless you answer before the request ends.",
     )
     .otherwise(
       () =>
-        "Hides this from Home. The request stays pending — resolve it in the session.",
+        "Hides this from Notifications. The request stays pending — resolve it in the session.",
     );
 }
 

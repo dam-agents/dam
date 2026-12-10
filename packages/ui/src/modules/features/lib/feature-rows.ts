@@ -38,7 +38,7 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
     "chat-network-approvals": {
       label: "Network approvals in the chat",
       description:
-        "Allow or deny an agent's waiting network request in the open conversation, above the message box. Without it, approvals wait in the approvals list and in notifications.",
+        "Allow or deny an agent's waiting network request in the open conversation, above the message box. Without it, approvals wait in Notifications, behind the bell.",
     },
     "one-time-tasks": {
       label: "One-time tasks",
