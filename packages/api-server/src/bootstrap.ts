@@ -1352,12 +1352,14 @@ export async function bootstrap() {
     agents: agentsRepo,
   });
   const agentHasSentry = sentryAgents.has;
-  /* UNIT_BOUNDARY_DESCRIPTION: every Agent for the Sentry API's list, each with Sentry on or off by the one read every decision takes the switch from (the install's switch, the Agent's own, or that of an Agent that launched it), so the onboarder sees a sub-agent or App under its launcher's switch. */
+  let shuttingDown = false;
+  /* UNIT_BOUNDARY_DESCRIPTION: every Agent for the Sentry API's list, each with Sentry on or off by the one read every decision takes the switch from (the install's switch, the Agent's own, or that of an Agent that launched it), so the onboarder sees a sub-agent or App under its launcher's switch. Once shutdown has begun the store may answer an empty list, which the onboarder would take as every Agent gone, so it refuses instead; the check follows the reads, so a shutdown that begins during them is caught too. */
   const sentryAgentsNow = async () => {
     const [agents, on] = await Promise.all([
       agentsRepo.list(),
       sentryAgents.now(),
     ]);
+    if (shuttingDown) throw new Error("the api-server is shutting down");
     const sentryOn = new Set(on);
     return agents.map((agent) => ({
       id: agent.id,
@@ -3529,6 +3531,7 @@ export async function bootstrap() {
   void leaderLease.start();
 
   const cleanup = async (): Promise<void> => {
+    shuttingDown = true;
     toolAccessChangesSub.unsubscribe();
     toolPolicy.sync.stop();
     publicAgentProfileSub.unsubscribe();
