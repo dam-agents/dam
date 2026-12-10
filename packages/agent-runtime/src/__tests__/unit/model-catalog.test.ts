@@ -693,8 +693,8 @@ describe("the model catalog", () => {
    * first spawn waits for it and gives up. An env change that leaves that
    * Connection as it was, such as a variable the owner sets, then recycles
    * the harness at once instead of waiting the whole spawn wait again. A new
-   * key for the Connection is waited for again. */
-  it("waits only once for a Connection that never lists, until its env changes", async () => {
+   * env or a new key for the Connection is waited for again. */
+  it("waits only once for a Connection that never lists, until its env or its key changes", async () => {
     vi.useFakeTimers();
     try {
       const { catalog, setState } = catalogWith(
@@ -736,6 +736,13 @@ describe("the model catalog", () => {
         harnesses: [],
       });
       void catalog.refreshForEnvChange();
+      settle();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).toBe(true);
+
+      void catalog.refreshForCredentialChange("conn-ibm");
       settle();
       await vi.advanceTimersByTimeAsync(9_000);
       expect(settled).toBe(false);

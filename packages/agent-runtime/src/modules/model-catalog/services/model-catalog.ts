@@ -135,6 +135,8 @@ export interface ModelCatalog {
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: lists again after a Connection's key was replaced. The env does not change, since it holds only placeholders, and the gateway takes the key seconds later, so a spawn wait that gave up on that Connection waits for it again. */
+  refreshForCredentialChange(connectionId: string): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: brings the next listing of a failed provider forward, without opening the spawn wait and without multiplying listings when refusals come in a burst: one nudge per window, and the retry delay starts over. */
   retrySoon(): void;
   refreshForEnvChange(): Promise<void>;
@@ -552,6 +554,11 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     return run();
   };
 
+  const refreshForCredentialChange = (connectionId: string): Promise<void> => {
+    gaveUp.delete(connectionId);
+    return refresh();
+  };
+
   const refreshForEnvChange = (): Promise<void> => {
     const started = refresh();
     const gate = started.finally(() => {
@@ -749,6 +756,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       };
     },
     refresh,
+    refreshForCredentialChange,
     retrySoon,
     refreshForEnvChange,
     onChange: (listener) => {

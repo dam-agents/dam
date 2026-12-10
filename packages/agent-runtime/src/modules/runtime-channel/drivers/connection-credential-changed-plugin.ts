@@ -1,3 +1,4 @@
+import { connectionCredentialChangedEventPayload } from "agent-runtime-api";
 import { eventPlugin } from "../infrastructure/plugin-registry.js";
 
 const KIND = "connection-credential-changed";
@@ -10,9 +11,11 @@ const KIND = "connection-credential-changed";
  * event must not wait for a gateway round trip.
  */
 export function createConnectionCredentialChangedPlugin(deps: {
-  refresh: () => Promise<void>;
+  refresh: (connectionId: string) => Promise<void>;
 }) {
-  return eventPlugin(KIND, KIND, async () => {
-    void deps.refresh();
+  return eventPlugin(KIND, KIND, async (payload) => {
+    const { connectionId } =
+      connectionCredentialChangedEventPayload.parse(payload);
+    void deps.refresh(connectionId);
   });
 }

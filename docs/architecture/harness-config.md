@@ -65,7 +65,7 @@ It also remembers in memory why it failed (a rejected or denied key, or an unrea
 
 A harness reads its model names and context windows only when it starts, so a new harness waits a bounded time until every granted Connection has a list.
 A list kept from the previous boot counts, so a wake whose kept lists cover every Connection starts at once.
-A Connection the wait gave up on holds no later harness until its own environment changes, so a key that never lists costs one wait, not one per change.
+A Connection the wait gave up on holds no later harness until its environment or key changes, so a key that never lists costs one wait.
 
 Each harness sees the models whose provider speaks one of its API dialects and supplies the harness's authentication and endpoint, so a subscription Connection is offered only to Claude Code.
 
