@@ -3,7 +3,7 @@ export const RESTRICTED_AGENT_INSIDE = "inside your organization";
 
 export const RESTRICTED_AGENT_POINTS = [
   "Uses approved models only",
-  "Asks you before it reaches any new site",
+  "Reaches sites outside your organization only with your approval",
   "Asks you before it writes through a tool, such as sending mail",
   "Anything it starts, such as a schedule, is restricted too",
 ] as const;
