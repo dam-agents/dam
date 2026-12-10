@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the Connections service holds every grant of Connections to what its granting principal holds, where the grants are written. An Agent that acts grants only a Connection it holds itself, with its own tool access, and brings only the hosts it reaches. A person's API key grants a sub-agent only what that sub-agent's parent holds. Only a person signed in grants without that boundary. An Agent takes any Connection back from its sub-agent, whoever granted it, except a last model provider.
+// TEST_OVERVIEW: the Connections service holds every grant of Connections to what its granting principal holds, where the grants are written. An Agent that acts grants only a Connection it holds itself, with its own tool access, and brings only the hosts it reaches. A person's API key grants a sub-agent only what that sub-agent's parent holds. Only a person signed in grants without that boundary. An Agent takes any Connection back from its sub-agent, whoever granted it, a last model provider too.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -398,36 +398,28 @@ describe("an Agent takes a Connection back from its sub-agent", () => {
     expect(w.heldBy(TESTER)).toEqual(["model-a", "news"]);
   });
 
-  // TEST_SCENARIO: taking the sub-agent's only model provider would leave an Agent with none
-  it("refuses to take the last model provider", async () => {
+  // TEST_SCENARIO: builder takes the sub-agent's only model provider; nothing refuses it, and the sub-agent is left with none
+  it("takes the last model provider", async () => {
     const w = world();
     w.hold(TESTER, "model-a");
     w.hold(TESTER, "weather");
 
-    await expect(
-      w
-        .as("builder")
-        .updateAgentConnections(TESTER, { grant: [], revoke: ["model-a"] }),
-    ).rejects.toMatchObject({
-      code: "FORBIDDEN",
-      message:
-        '"model-a" is this agent\'s only model provider. An agent does not remove the last one; the owner does.',
-    });
+    await w
+      .as("builder")
+      .updateAgentConnections(TESTER, { grant: [], revoke: ["model-a"] });
 
-    expect(w.heldBy(TESTER)).toEqual(["model-a", "weather"]);
+    expect(w.heldBy(TESTER)).toEqual(["weather"]);
   });
 
-  // TEST_SCENARIO: a whole set that leaves out the only model provider is refused whole: nothing of it is written
-  it("refuses a whole set that drops the last model provider", async () => {
+  // TEST_SCENARIO: a whole set that leaves out the only model provider is written as given
+  it("writes a whole set that drops the last model provider", async () => {
     const w = world();
     w.hold(BUILDER, "weather");
     w.hold(TESTER, "model-a");
 
-    await expect(
-      w.as("builder").setAgentConnections(TESTER, ["weather"]),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await w.as("builder").setAgentConnections(TESTER, ["weather"]);
 
-    expect(w.heldBy(TESTER)).toEqual(["model-a"]);
+    expect(w.heldBy(TESTER)).toEqual(["weather"]);
   });
 
   // TEST_SCENARIO: the sub-agent holds two providers; taking one leaves the other
@@ -488,7 +480,7 @@ describe("a person grants a sub-agent a Connection", () => {
     expect(w.heldBy(TESTER)).toEqual(["news"]);
   });
 
-  // TEST_SCENARIO: a person's API key removes a sub-agent's Connections, the last model provider included: that one refusal is for an Agent that acts
+  // TEST_SCENARIO: a person's API key removes a sub-agent's Connections, the last model provider included
   it("takes any Connection back through an API key, a last model provider too", async () => {
     const w = world();
     w.hold(TESTER, "model-a");

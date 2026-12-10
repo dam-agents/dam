@@ -14,81 +14,10 @@ extends = "ts:test"
 run = "pnpm exec vitest run --config vitest.unit.config.ts"
 sources = ["src/**", "{{env.PLATFORM_REPO_ROOT}}/skills/**", "vitest*.config.ts", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml", "{{env.PLATFORM_REPO_ROOT}}/packages/vm-runner/contract/vocabulary.json", "{{env.PLATFORM_REPO_ROOT}}/packages/controller/contract/*.json", "{{env.PLATFORM_REPO_ROOT}}/helm/values.yaml", "{{env.PLATFORM_REPO_ROOT}}/helm/starter-kits/**", "{{env.PLATFORM_REPO_ROOT}}/packages/db/drizzle/*.sql"]
 
-[tasks."test:harness-config-concurrency"]
-description = "Check a Config save racing hello on a real PostgreSQL"
+[tasks."test:db"]
+description = "Run the suites against a real PostgreSQL"
 run = '''
 set -euo pipefail
-: "${HARNESS_CONFIG_DATABASE_URL:?point it at a disposable database}"
-(cd "{{env.PLATFORM_REPO_ROOT}}/packages/db" && DATABASE_URL="$HARNESS_CONFIG_DATABASE_URL" pnpm exec drizzle-kit migrate >/dev/null)
-HARNESS_CONFIG_DATABASE_URL="$HARNESS_CONFIG_DATABASE_URL" pnpm exec tsx scripts/harness-config-concurrency.ts
-'''
-
-[tasks."test:slack-dm-bridge"]
-description = "Check the DM Bridge's link and record statements against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${SLACK_DM_BRIDGE_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/slack-dm-bridge-check.ts
-'''
-
-[tasks."test:control-grants"]
-description = "Check the controller role's privileges against a real PostgreSQL"
-# The api-server that grants to the controller owns its tables and holds no
-# CREATEROLE, so an install's real shape is two identities: point
-# CONTROL_GRANTS_DATABASE_URL at the database as its owner, and
-# CONTROL_GRANTS_ADMIN_DATABASE_URL at the same database as a role that may
-# create logins. Left unset, the one URL does both, which is fine on a
-# disposable server.
-run = '''
-set -euo pipefail
-: "${CONTROL_GRANTS_DATABASE_URL:?point it at a disposable database with the migrations applied, on a server where creating and dropping platform_controller is acceptable}"
-pnpm exec tsx scripts/control-grants-check.ts
-'''
-
-[tasks."test:grant-set"]
-description = "Check the grant-set write against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${GRANT_SET_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/grant-set-check.ts
-'''
-
-[tasks."test:connection-rules"]
-description = "Check the network rules a Connection brings, and the ones kept out, against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${CONNECTION_RULES_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/connection-rules-check.ts
-'''
-
-[tasks."test:network-copy"]
-description = "Check a copy of a parent's network rules for one host, through the real gate query, against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${NETWORK_COPY_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/network-copy-check.ts
-'''
-
-[tasks."test:sub-agent-spend"]
-description = "Check that a sub-agent's calls count for it and for its parent, through the real ledger and limit queries, against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${SUB_AGENT_SPEND_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/sub-agent-spend-check.ts
-'''
-
-[tasks."test:agent-parents"]
-description = "Check the table of sub-agents' parents and its guard against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${AGENT_PARENTS_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/agent-parents-check.ts
-'''
-
-[tasks."test:agent-store"]
-description = "Check the Postgres Agent and budget adapters against a real PostgreSQL"
-run = '''
-set -euo pipefail
-: "${AGENT_STORE_DATABASE_URL:?point it at a disposable database with the migrations applied}"
-pnpm exec tsx scripts/agent-store-check.ts
+: "${TEST_DATABASE_SERVER_URL:?name a disposable PostgreSQL server as a superuser, e.g. postgresql://postgres@localhost:5432}"
+pnpm exec vitest run --config vitest.db.config.ts "$@"
 '''

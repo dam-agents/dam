@@ -29,6 +29,18 @@ Given(
     setup.connection(persona, name, { provider: "openai" }),
 );
 
+Given(
+  "{word} has an Anthropic connection called {string}",
+  async ({ setup }, persona: Persona, name: string) =>
+    setup.connection(persona, name, { provider: "anthropic" }),
+);
+
+Given(
+  "{word} has an MCP server connection called {string} at {string}",
+  async ({ setup }, persona: Persona, name: string, host: string) =>
+    setup.connection(persona, name, { mcpServer: host }),
+);
+
 When(
   "{word} looks at the connections",
   async ({ driver, person }, persona: Persona) =>

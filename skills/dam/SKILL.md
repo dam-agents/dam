@@ -266,7 +266,7 @@ dam agent delete tester --yes
 - A parent grants its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
   The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
   The platform refuses a connection the parent does not hold; only the user, signed in, grants a sub-agent that.
-  `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it; the platform refuses only the sub-agent's last model provider.
+  `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it, a model provider too.
   With an agent's key, a name is read among the connections the parent holds, which `dam connection list <agent>` shows.
 - A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
   The platform refuses a host the parent has no rule for, a wildcard host, and a copy that would lift a deny the sub-agent holds or change one of its rules.

@@ -2,10 +2,7 @@ Feature: What an agent grants its sub-agents
   An agent grants its own sub-agents connections, network rules and a spend limit with the platform's CLI.
   Each is a copy no wider than what the agent itself holds at that moment, and the sub-agent's own from then on.
   An agent takes any of them back from its sub-agent, and never changes what it holds itself.
-  Only the owner, signed in, grants a sub-agent more than its parent holds.
-
-  # A Rule or an Example that is skipped as well as marked @wip waits for the
-  # implementation pull request that brings its calls and its steps (#7248).
+  Only the owner grants a sub-agent more than its parent holds.
 
   Rule: An agent grants its sub-agent a connection it holds, and no other
 
@@ -43,11 +40,10 @@ Feature: What an agent grants its sub-agents
       Then the platform refuses "builder"
       And "builder" does not hold the connection "weather"
 
-  @skip @wip
   Rule: A connection reaches a sub-agent as narrowly as its parent holds it
 
     Example: tester asks before each weather tool call, as builder must
-      Given Ada has a connection called "weather" to "api.weather.test"
+      Given Ada has an MCP server connection called "weather" at "api.weather.test"
       And Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has granted "weather" to "builder"
       And Ada has set "builder" to ask before each tool call of "weather"
@@ -65,7 +61,7 @@ Feature: What an agent grants its sub-agents
       When Ada takes the connection "weather" from "builder"
       Then "tester" holds the connection "weather"
 
-  Rule: An agent takes any connection back from its sub-agent, but never its last model provider
+  Rule: An agent takes any connection back from its sub-agent
 
     Example: builder takes weather back from tester
       Given Ada has a connection called "weather" to "api.weather.test"
@@ -84,14 +80,13 @@ Feature: What an agent grants its sub-agents
       When Ada sends "Take weather from tester" to "builder"
       Then "tester" does not hold the connection "weather"
 
-    Example: builder cannot take the only model provider of tester
+    Example: builder takes the only model provider of tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
       And "builder" takes its model provider from "tester" on the platform when it answers
       When Ada sends "Take the provider back" to "builder"
-      Then the platform refuses "builder"
-      And "tester" holds a model provider
+      Then "tester" holds no model provider
 
-  Rule: Only the owner, signed in, grants a sub-agent more than its parent holds
+  Rule: Only the owner grants a sub-agent more than its parent holds
 
     Example: Ada grants tester a connection builder does not hold
       Given Ada has a connection called "weather" to "api.weather.test"
@@ -99,15 +94,6 @@ Feature: What an agent grants its sub-agents
       When Ada grants "weather" to "tester"
       Then "tester" holds the connection "weather"
       And "builder" does not hold the connection "weather"
-
-    Example: a key of Ada's cannot grant tester a connection builder does not hold
-      Given Ada has a connection called "weather" to "api.weather.test"
-      And Ada has an agent called "builder" with a sub-agent called "tester"
-      And Ada has an API key called "ci" that may "connections:manage"
-      When Ada grants "weather" to "tester" with the key "ci"
-      Then Ada is refused as not allowed
-      And Ada is told that "builder" does not hold "weather"
-      And "tester" does not hold the connection "weather"
 
   Rule: An agent copies its own network rules for the hosts it names to its sub-agent
 
@@ -239,6 +225,16 @@ Feature: What an agent grants its sub-agents
       And "builder" sets a daily spend limit of 20 dollars for "tester" on the platform when it answers
       When Ada sends "Give tester twenty dollars a day" to "builder"
       Then the platform refuses "builder"
+      And "tester" has no spend limit of its own
+
+    Example: builder cannot set tester a limit while tester holds a model provider builder does not
+      Given Ada has an Anthropic connection called "claude"
+      And Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has granted "claude" to "tester"
+      And "builder" sets a daily spend limit of 2 dollars for "tester" on the platform when it answers
+      When Ada sends "Give tester two dollars a day" to "builder"
+      Then the platform refuses "builder"
+      And "builder" is told that "tester" holds a model provider it does not hold
       And "tester" has no spend limit of its own
 
     Example: builder sets tester any limit when it has none of its own

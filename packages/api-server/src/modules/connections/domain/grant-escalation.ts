@@ -37,20 +37,3 @@ export function grantEscalation(
   }
   return null;
 }
-
-export interface RevokeRefusal {
-  reason: "last-provider";
-  connectionId: string;
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: why an Agent may not take these Connections from another Agent, or null when it may. An Agent takes any Connection back, whoever granted it: taking only narrows what the other Agent reaches. The one refusal is the last model provider, since an Agent with none can be handed one it was never granted. */
-export function revokeRefusal(input: {
-  toRevoke: readonly string[];
-  isProvider: (connectionId: string) => boolean;
-  desired: ReadonlySet<string>;
-}): RevokeRefusal | null {
-  const lastProvider = input.toRevoke.find(input.isProvider);
-  if (lastProvider !== undefined && ![...input.desired].some(input.isProvider))
-    return { reason: "last-provider", connectionId: lastProvider };
-  return null;
-}

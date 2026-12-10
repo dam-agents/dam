@@ -163,12 +163,10 @@ import type { ContributionFanOut } from "./contribution-fanout.js";
 import { grantBoundary } from "../../../core/escalation.js";
 import {
   grantEscalation,
-  revokeRefusal,
   type GrantEscalation,
   type GrantCheck,
   type HeldGrant,
   type HostAllow,
-  type RevokeRefusal,
 } from "../domain/grant-escalation.js";
 import type { OAuthFlowService } from "./oauth-flow.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
@@ -1736,11 +1734,11 @@ export function createConnectionsService(deps: {
     return ancestors;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a grant or a revoke, logged with who really acted, and worded so the caller reads what the boundary Agent lacks and who can grant it instead. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a grant, logged with who really acted, and worded so the caller reads what the boundary Agent lacks and who can grant it instead. */
   function escalationRefused(input: {
     agentId: string;
     boundary: string | null;
-    refusal: GrantEscalation | RevokeRefusal;
+    refusal: GrantEscalation;
     name: string;
   }): TRPCError {
     const { refusal, name, boundary } = input;
@@ -1761,24 +1759,21 @@ export function createConnectionsService(deps: {
     const message = {
       "not-held": `An agent grants only a connection it holds. ${boundary} does not hold "${name}"; only the owner, signed in, grants it.`,
       "channel-limited": `"${name}" is limited to some Slack channels for ${boundary}. Only the owner, signed in, grants a connection with such a limit.`,
-      "last-provider": `"${name}" is this agent's only model provider. An agent does not remove the last one; the owner does.`,
     }[refusal.reason];
     return new TRPCError({ code: "FORBIDDEN", message });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its granting principal holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A set prepared for a scope the boundary Agent no longer has is stale. An Agent that acts takes any Connection back, except a last model provider. It answers the reach check of the boundary Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its granting principal holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A set prepared for a scope the boundary Agent no longer has is stale. Nothing here refuses taking a Connection back: that only narrows what the Agent reaches. It answers the reach check of the boundary Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
   async function checkEscalation(input: {
     agentId: string;
     boundary: string | null;
     toGrant: readonly string[];
-    toRevoke: readonly string[];
-    desiredIds: ReadonlySet<string>;
     ownerById: ReadonlyMap<string, Connection>;
     scopes: ReadonlyMap<string, GrantScope>;
     starting: Map<string, GrantToolAccess | null>;
     stale: () => TRPCError;
   }): Promise<((allow: HostAllow) => boolean) | null> {
-    const refused = (refusal: GrantEscalation | RevokeRefusal) =>
+    const refused = (refusal: GrantEscalation) =>
       escalationRefused({
         agentId: input.agentId,
         boundary: input.boundary,
@@ -1787,23 +1782,6 @@ export function createConnectionsService(deps: {
           input.ownerById.get(refusal.connectionId)?.name ??
           refusal.connectionId,
       });
-    if (
-      deps.grantCheck.principal.kind === "agent" &&
-      input.toRevoke.length > 0
-    ) {
-      const refusal = revokeRefusal({
-        toRevoke: input.toRevoke,
-        isProvider: (id) => {
-          const conn = input.ownerById.get(id);
-          return (
-            conn !== undefined &&
-            providerTypeForTemplateId(conn.templateId) !== null
-          );
-        },
-        desired: input.desiredIds,
-      });
-      if (refusal !== null) throw refused(refusal);
-    }
     if (input.boundary === null) return null;
     const holds = new Map(
       (await deps.repo.listAgentGrants(input.boundary)).map((g) => [
@@ -1931,8 +1909,6 @@ export function createConnectionsService(deps: {
       agentId: input.agentId,
       boundary: input.boundary,
       toGrant,
-      toRevoke,
-      desiredIds,
       ownerById,
       scopes: input.scopes,
       starting: input.starting,

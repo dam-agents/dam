@@ -1,48 +1,25 @@
-/**
- * TEST_OVERVIEW: the controller's database privileges on a real PostgreSQL. The
- * unit suite pins the grant statements; only a real server refuses a statement,
- * so this drives them as the controller's own role and asserts both directions:
- * what it must reach to reconcile an Agent, and every surface it must not
- * reach — definitions, signals, budgets, the connection itself, the kit
- * bookkeeping and the snapshot archive.
- *
- * Every attempt runs in its own transaction, because the first refusal aborts a
- * transaction and would mask every check after it.
- *
- * Run by `mise run //packages/api-server:test:control-grants` against a
- * disposable database with this branch's migrations applied, on a server where
- * creating and dropping `platform_controller` is acceptable.
- * The api-server that grants to the role owns its tables and holds no
- * CREATEROLE, so an install's shape is two identities: point
- * `CONTROL_GRANTS_DATABASE_URL` at the database as its owner, and
- * `CONTROL_GRANTS_ADMIN_DATABASE_URL` at the same database as a role that may
- * create logins.
- */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, sql, type DbTx } from "db";
 import {
   CONTROL_ROLE,
   reconcileControlGrants,
-} from "../src/modules/agent-store/infrastructure/control-grants.js";
+} from "../../modules/agent-store/infrastructure/control-grants.js";
+import { freshDatabase, type FreshDatabase } from "./fresh-database.js";
 
-const url = process.env.CONTROL_GRANTS_DATABASE_URL;
-if (!url) {
-  process.stderr.write(
-    "CONTROL_GRANTS_DATABASE_URL must point at a disposable database with the migrations applied\n",
-  );
-  process.exit(2);
-}
+// TEST_OVERVIEW: the controller's database privileges on a real PostgreSQL. The unit suite pins the grant statements; only a real server refuses a statement, so this drives them as the controller's own role and asserts both directions: what it must reach to reconcile an Agent, and every surface it must not reach — definitions, signals, budgets, the connection itself, the kit bookkeeping and the snapshot archive. Every attempt runs in its own transaction, because the first refusal aborts a transaction and would mask every check after it. It creates and drops `platform_controller`, a role of the whole server, so no other file may run beside it.
 
-const { db, sql: client } = createDb(url, { poolMax: 1 });
-
-const adminUrl = process.env.CONTROL_GRANTS_ADMIN_DATABASE_URL;
-const admin = adminUrl ? createDb(adminUrl, { poolMax: 1 }) : undefined;
-const roleDb = admin?.db ?? db;
+/* UNIT_BOUNDARY_DESCRIPTION: the api-server that grants to the role owns its
+ * tables and holds no CREATEROLE, so an install's shape is two identities: the
+ * database's owner and a role that may create logins. On the test server one
+ * superuser is both. The controller's own check runs this file against its
+ * database instead: CONTROL_GRANTS_DATABASE_URL as the owner,
+ * CONTROL_GRANTS_ADMIN_DATABASE_URL as the role that may create logins, and
+ * CONTROL_GRANTS_KEEP_ROLE=1 to leave the role and its grants for it. */
+const external = process.env.CONTROL_GRANTS_DATABASE_URL;
+const keepRole = process.env.CONTROL_GRANTS_KEEP_ROLE === "1";
 
 const AGENT = "agent-grants-check";
 const OWNER = "sub-grants-check";
-
-const failures: string[] = [];
-let checked = 0;
 
 const reasonOf = (cause: unknown): string => {
   const inner = (cause as { cause?: unknown } | null)?.cause;
@@ -50,17 +27,11 @@ const reasonOf = (cause: unknown): string => {
   return cause instanceof Error ? cause.message : String(cause);
 };
 
-function check(name: string, ok: boolean, detail = ""): void {
-  checked += 1;
-  if (ok) process.stdout.write(`  ok   ${name}\n`);
-  else {
-    failures.push(`${name}${detail ? `: ${detail}` : ""}`);
-    process.stdout.write(`  FAIL ${name}${detail ? `: ${detail}` : ""}\n`);
-  }
-}
-
-// TEST_SCENARIO: A caller that runs another check against the same role leaves it and its grants in place, which is what the controller's own check needs.
-const keepRole = process.env.CONTROL_GRANTS_KEEP_ROLE === "1";
+let database: FreshDatabase | undefined;
+let owner: ReturnType<typeof createDb>;
+let admin: ReturnType<typeof createDb> | undefined;
+let db: ReturnType<typeof createDb>["db"];
+let roleDb: ReturnType<typeof createDb>["db"];
 
 async function dropRole(): Promise<void> {
   const present = await roleDb.execute<{ present: boolean }>(
@@ -81,18 +52,6 @@ type Attempt = {
   expect: Expectation;
   run: (tx: DbTx) => Promise<unknown>;
 };
-
-async function asController(run: (tx: DbTx) => Promise<unknown>) {
-  try {
-    await roleDb.transaction(async (tx) => {
-      await tx.execute(sql`SET LOCAL ROLE ${sql.identifier(CONTROL_ROLE)}`);
-      await run(tx);
-    });
-    return { ok: true as const };
-  } catch (cause) {
-    return { ok: false as const, reason: reasonOf(cause) };
-  }
-}
 
 const ATTEMPTS: Attempt[] = [
   {
@@ -221,7 +180,9 @@ const ATTEMPTS: Attempt[] = [
     name: "reads a definition's withheld column",
     expect: "refuse",
     run: (tx) =>
-      tx.execute(sql`SELECT whispers_off FROM control.agents WHERE id = ${AGENT}`),
+      tx.execute(
+        sql`SELECT whispers_off FROM control.agents WHERE id = ${AGENT}`,
+      ),
   },
   {
     name: "updates an activity signal",
@@ -250,7 +211,8 @@ const ATTEMPTS: Attempt[] = [
   {
     name: "reads the kit bookkeeping",
     expect: "refuse",
-    run: (tx) => tx.execute(sql`SELECT starter_kit FROM control.agent_kit_state`),
+    run: (tx) =>
+      tx.execute(sql`SELECT starter_kit FROM control.agent_kit_state`),
   },
   {
     name: "reads the absorb report",
@@ -288,84 +250,106 @@ const ATTEMPTS: Attempt[] = [
   },
 ];
 
-async function main(): Promise<void> {
+async function asController(run: (tx: DbTx) => Promise<unknown>) {
+  try {
+    await roleDb.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL ROLE ${sql.identifier(CONTROL_ROLE)}`);
+      await run(tx);
+    });
+    return { ok: true as const };
+  } catch (cause) {
+    return { ok: false as const, reason: reasonOf(cause) };
+  }
+}
+
+beforeAll(async () => {
+  if (!external) database = await freshDatabase();
+  const url = external ?? database!.url;
+  owner = createDb(url, { poolMax: 1 });
+  db = owner.db;
+  const adminUrl = external
+    ? process.env.CONTROL_GRANTS_ADMIN_DATABASE_URL
+    : undefined;
+  admin = adminUrl ? createDb(adminUrl, { poolMax: 1 }) : undefined;
+  roleDb = admin?.db ?? db;
   await dropRole();
   await roleDb.execute(
     // UNIT_BOUNDARY_DESCRIPTION: a real install's role logs in; a disposable one is created the same way, so the check runs statements as the identity an install has.
     sql`CREATE ROLE ${sql.identifier(CONTROL_ROLE)} LOGIN NOSUPERUSER`,
   );
+});
 
-  const grants = await reconcileControlGrants(db);
-  check(
-    "the reconcile completes",
-    grants.failed === undefined,
-    grants.failed ?? "",
-  );
-  check("the reconcile finds the role", grants.rolePresent);
-  check("the reconcile did not skip", !grants.skipped);
-  check(
-    "every granted privilege is in place",
-    grants.missing.length === 0,
-    grants.missing.join(", "),
-  );
+afterAll(async () => {
+  if (roleDb) {
+    await db.execute(sql`DELETE FROM control.agents WHERE id = ${AGENT}`);
+    await db.execute(
+      sql`DELETE FROM public.connections WHERE id = 'conn-grants-check'`,
+    );
+    if (!keepRole) await dropRole().catch(() => {});
+  }
+  await admin?.sql.end({ timeout: 5 });
+  await owner?.sql.end({ timeout: 5 });
+  await database?.drop();
+});
 
-  await db.execute(sql`DELETE FROM control.agents WHERE id = ${AGENT}`);
-  await db.execute(
-    sql`DELETE FROM public.connections WHERE id = 'conn-grants-check'`,
-  );
-  await db.execute(sql`
-    INSERT INTO control.agents (id, owner_sub, image, cpu_limit, memory_limit)
-    VALUES (${AGENT}, ${OWNER}, 'img', '1', '1Gi')
-  `);
-  await db.execute(
-    sql`INSERT INTO control.agent_signals (agent_id) VALUES (${AGENT})`,
-  );
-  await db.execute(sql`
-    INSERT INTO public.connections (id, owner, template_id, name, inputs, contributions, auth)
-    VALUES ('conn-grants-check', ${OWNER}, 'tpl', 'conn', '{}', '[]', '{"credential":"secret"}')
-  `);
-  await db.execute(sql`
-    INSERT INTO public.connection_grants (connection_id, agent_id)
-    VALUES ('conn-grants-check', ${AGENT})
-  `);
+describe("the reconcile", () => {
+  let grants: Awaited<ReturnType<typeof reconcileControlGrants>>;
+
+  beforeAll(async () => {
+    grants = await reconcileControlGrants(db);
+  });
+
+  it("the reconcile completes", () => {
+    expect(grants.failed).toBeUndefined();
+  });
+
+  it("the reconcile finds the role", () => {
+    expect(grants.rolePresent).toBe(true);
+  });
+
+  it("the reconcile did not skip", () => {
+    expect(grants.skipped).toBe(false);
+  });
+
+  it("every granted privilege is in place", () => {
+    expect(grants.missing).toEqual([]);
+  });
+});
+
+describe("as the controller's role", () => {
+  beforeAll(async () => {
+    await db.execute(sql`DELETE FROM control.agents WHERE id = ${AGENT}`);
+    await db.execute(
+      sql`DELETE FROM public.connections WHERE id = 'conn-grants-check'`,
+    );
+    await db.execute(sql`
+      INSERT INTO control.agents (id, owner_sub, image, cpu_limit, memory_limit)
+      VALUES (${AGENT}, ${OWNER}, 'img', '1', '1Gi')
+    `);
+    await db.execute(
+      sql`INSERT INTO control.agent_signals (agent_id) VALUES (${AGENT})`,
+    );
+    await db.execute(sql`
+      INSERT INTO public.connections (id, owner, template_id, name, inputs, contributions, auth)
+      VALUES ('conn-grants-check', ${OWNER}, 'tpl', 'conn', '{}', '[]', '{"credential":"secret"}')
+    `);
+    await db.execute(sql`
+      INSERT INTO public.connection_grants (connection_id, agent_id)
+      VALUES ('conn-grants-check', ${AGENT})
+    `);
+  });
 
   for (const attempt of ATTEMPTS) {
-    const outcome = await asController(attempt.run);
     if (attempt.expect === "reach") {
-      check(attempt.name, outcome.ok, outcome.ok ? "" : outcome.reason);
+      it(attempt.name, async () => {
+        const outcome = await asController(attempt.run);
+        expect(outcome).toEqual({ ok: true });
+      });
     } else {
-      check(
-        `cannot ${attempt.name}`,
-        !outcome.ok,
-        outcome.ok ? "the statement succeeded" : "",
-      );
+      it(`cannot ${attempt.name}`, async () => {
+        const outcome = await asController(attempt.run);
+        expect(outcome.ok, "the statement succeeded").toBe(false);
+      });
     }
   }
-
-  await db.execute(sql`DELETE FROM control.agents WHERE id = ${AGENT}`);
-  await db.execute(
-    sql`DELETE FROM public.connections WHERE id = 'conn-grants-check'`,
-  );
-  if (!keepRole) await dropRole();
-}
-
-await main()
-  .catch((cause) => {
-    failures.push(`the run stopped: ${reasonOf(cause)}`);
-  })
-  .then(async () => {
-    if (!keepRole) await dropRole().catch(() => {});
-    process.stdout.write(
-      `\n${checked - failures.length}/${checked} checks passed\n`,
-    );
-    if (failures.length > 0) {
-      process.stderr.write(
-        `\nfailures:\n${failures.map((f) => `  - ${f}`).join("\n")}\n`,
-      );
-      process.exitCode = 1;
-    }
-  })
-  .finally(async () => {
-    await admin?.sql.end({ timeout: 5 });
-    await client.end({ timeout: 5 });
-  });
+});
