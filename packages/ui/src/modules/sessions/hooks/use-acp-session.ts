@@ -42,7 +42,7 @@ import { acpSessionsKeys } from "../api/keys.js";
 import { listedSessionRunning, setSessionRunning } from "../api/queries.js";
 import { agentHoldFailure } from "../lib/agent-hold.js";
 import { draftKey } from "../lib/draft-key.js";
-import { projectLines } from "../lib/project-lines.js";
+import { projectReturn } from "../lib/project-lines.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
 import { sessionCache } from "../lib/session-cache.js";
@@ -247,8 +247,8 @@ export function useAcpSession(
       const cached = sessionCache.read(selectedAgent, sid);
       setMessages(
         cached
-          ? projectLines(cached, {
-              turnInFlight: listedSessionRunning(selectedAgent, sid),
+          ? projectReturn(cached, {
+              listedRunning: listedSessionRunning(selectedAgent, sid),
             })
           : [],
       );
