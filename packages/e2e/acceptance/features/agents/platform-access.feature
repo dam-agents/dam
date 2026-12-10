@@ -14,7 +14,7 @@ Feature: An agent on the platform
       When Ada looks at the connections of "helper"
       Then "helper" holds the platform's connection as itself
 
-  Rule: An agent acting as itself neither makes agents nor changes another agent
+  Rule: An agent acting as itself makes no agent in its owner's account, and changes no agent but its own sub-agents
 
     Example: helper cannot delete scratch
       Given Ada has an agent called "scratch"
@@ -44,7 +44,7 @@ Feature: An agent on the platform
       Then the platform refuses "builder"
       And Ada sees an agent called "builder"
 
-  Rule: An agent sees itself on the platform, and no other agent
+  Rule: An agent sees itself and its own sub-agents on the platform, and no other agent
 
     Example: builder sees itself and not scratch
       Given Ada has an agent called "scratch"

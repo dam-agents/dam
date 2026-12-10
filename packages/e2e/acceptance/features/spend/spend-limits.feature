@@ -8,3 +8,4 @@ Feature: Spend limits
   Rule: An agent cannot set, change or continue the spend limits that count its calls
   Rule: Nothing continues an agent past its owner's spend ceiling until the day ends
   Rule: Work nobody watches does not start while its agent is at a spend limit, and whoever waits for it is told why
+  Rule: A sub-agent's spend counts against its parent's limit
