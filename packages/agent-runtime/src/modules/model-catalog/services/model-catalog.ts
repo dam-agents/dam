@@ -369,7 +369,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   });
   let spawnGate: Promise<void> | null = null;
   let spawnWait: { done: Promise<void>; close: () => void } | null = null;
-  /** The Connections a spawn wait ran out on, each with the env it had then. */
+  /** UNIT_BOUNDARY_DESCRIPTION: the Connections a spawn wait ran out on, each with the env it had then. */
   const gaveUp = new Map<string, string>();
 
   const cacheDocument = (): CatalogCache => ({
