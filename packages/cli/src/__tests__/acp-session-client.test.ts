@@ -12,7 +12,7 @@ describe("createAcpSessionClient", () => {
     wss = undefined;
   });
 
-  // TEST_SCENARIO: `dam chat --resume` and `--continue` list Sessions over ACP before they open the terminal. When the server drops the ACP connection before it answers `initialize`, the list must fail at once. A request left pending forever let the event loop empty, and Node ended `dam chat` with "Detected unsettled top-level await" instead of an error.
+  // TEST_SCENARIO: `dam chat --resume` and `--continue` list Sessions over ACP before they open a chat. When the server drops the ACP connection before it answers `initialize`, the list must fail at once. A request left pending forever let the event loop empty, and Node ended `dam chat` with "Detected unsettled top-level await" instead of an error.
   it.each([
     ["closes", (ws: WebSocket) => ws.close()],
     ["terminates", (ws: WebSocket) => ws.terminate()],
@@ -29,8 +29,8 @@ describe("createAcpSessionClient", () => {
     ).rejects.toThrow("ACP connection closed");
   });
 
-  // TEST_SCENARIO: `list` and `setMode` speak `initialize`, `session/list`, and `session/resume` over the shared ACP WebSocket connection and map listed sessions into SessionViews.
-  it("lists sessions and switches session mode over JSON-RPC", async () => {
+  // TEST_SCENARIO: `list` speaks `initialize` and `session/list` over the shared ACP WebSocket connection and maps listed sessions into SessionViews.
+  it("lists sessions over JSON-RPC", async () => {
     const received: { method: string; params: unknown }[] = [];
     wss = new WebSocketServer({ port: 0 });
     wss.on("connection", (ws) => {
@@ -72,20 +72,10 @@ describe("createAcpSessionClient", () => {
       mode: SessionMode.Chat,
       running: true,
     });
-
-    await client.setMode("agent-1", "s-1", SessionMode.Terminal);
     expect(received.map((m) => m.method)).toEqual([
       "initialize",
       "session/list",
-      "initialize",
-      "session/resume",
     ]);
-    expect(received[3]?.params).toEqual({
-      sessionId: "s-1",
-      cwd: ".",
-      mcpServers: [],
-      _meta: { platform: { mode: SessionMode.Terminal } },
-    });
   });
 
   // TEST_SCENARIO: When inactivity exceeds the deadline, the pending request rejects immediately with the timeout error even if the peer answers while the WebSocket close handshake is still in flight.

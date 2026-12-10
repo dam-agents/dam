@@ -143,7 +143,6 @@ for (const [path, names] of [
     "../../modules/providers/components/provider-settings-modal.js",
     ["ProviderSettingsModal"],
   ],
-  ["../../modules/sessions/components/terminal.js", ["Terminal"]],
   [
     "../../modules/sessions/components/continued-from-prelude.js",
     ["ContinuedFromPrelude", "ContinuedFromUnavailable"],
@@ -982,17 +981,6 @@ it("holds a new chat's send until its Agent answers", () => {
   fake.operable = true;
   paint();
   expect(fake.sendPrompt).toHaveBeenCalledTimes(1);
-});
-
-// TEST_SCENARIO: a terminal session does not ride the chat's ACP channel, so a terminal of a running Agent is not blocked and reads no connection state.
-it("leaves a terminal session out of the channel gate", () => {
-  fake.connectionState = "idle";
-  const el = openChat("running", true);
-  act(() => useStore.setState({ sessionMode: SessionMode.Terminal }));
-  paint();
-  expect(notice(el)).toBeNull();
-  expect(el.textContent).not.toContain("Connecting to");
-  expect(el.textContent).not.toContain("Reconnecting to");
 });
 
 // TEST_SCENARIO: a permission answer during a reconnect cannot reach the Agent, so the buttons are disabled and the card says why instead of showing a verdict that did not arrive.

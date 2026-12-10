@@ -14,24 +14,17 @@ import { useDocsUrl } from "../../links/api/queries.js";
 import { MessengerBindDialog } from "../../sandboxes/components/channels/messenger-bind-dialog.js";
 import type { BindMessenger } from "../../sandboxes/components/channels/messenger-instructions.js";
 import { cliAgentRef } from "../../sandboxes/lib/cli-agent-ref.js";
-import { TerminalHarnessMenu } from "./terminal-harness-menu.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: the cards an empty chat offers for starting a session somewhere other than this chat: a web terminal here, the agent from a local terminal, or a Slack channel or Telegram chat. The local one shows the CLI command to copy; the messengers show how to bind the agent. Each card shows only to a person who holds the permission it needs on the agent: terminal:manage for the terminals, channels:manage for the messengers.
-export function NewSessionOptions({
-  agent,
-  onNewTerminal,
-}: {
-  agent: AgentView;
-  onNewTerminal: () => void;
-}) {
+// UNIT_BOUNDARY_DESCRIPTION: the cards an empty chat offers for starting a session somewhere other than this chat: a chat from the person's own terminal, or a Slack channel or Telegram chat. The CLI card shows the command to copy; the messengers show how to bind the agent. Each card shows only to a person who holds the permission it needs on the agent: sessions:manage for the CLI, as for any chat, channels:manage for the messengers.
+export function NewSessionOptions({ agent }: { agent: AgentView }) {
   const [local, setLocal] = useState(false);
   const [messenger, setMessenger] = useState<BindMessenger | null>(null);
   const agentsData = useAgents().data;
   const available = agentsData?.availableChannels ?? {};
   const ref = cliAgentRef(agent, agentsData?.list ?? [agent]);
-  const terminal = holds(agent.access, "terminal:manage");
+  const cli = holds(agent.access, "sessions:manage");
   const channels = holds(agent.access, "channels:manage");
-  if (!terminal && !(channels && (available.slack || available.telegram)))
+  if (!cli && !(channels && (available.slack || available.telegram)))
     return null;
 
   return (
@@ -40,22 +33,13 @@ export function NewSessionOptions({
         className="mt-5 grid w-full max-w-[640px] grid-cols-1 gap-3 sm:grid-cols-2"
         data-testid="new-session-launcher"
       >
-        {terminal && (
-          <>
-            <TerminalHarnessMenu agentId={agent.id} onOpen={onNewTerminal}>
-              <LauncherTile
-                icon={<Terminal size={18} />}
-                title="Web terminal"
-                description="Interactive session in this tab"
-              />
-            </TerminalHarnessMenu>
-            <LauncherTile
-              icon={<Terminal size={18} />}
-              title="CLI"
-              description="Use the agent from your own terminal"
-              onClick={() => setLocal(true)}
-            />
-          </>
+        {cli && (
+          <LauncherTile
+            icon={<Terminal size={18} />}
+            title="CLI"
+            description="Chat with the agent from your own terminal"
+            onClick={() => setLocal(true)}
+          />
         )}
         {channels && available.slack && (
           <LauncherTile
@@ -106,13 +90,13 @@ function LocalCommandDialog({
   return (
     <Modal size="sm" onClose={onClose}>
       <DialogHeader
-        title="Open in Terminal"
+        title="Chat from your terminal"
         onClose={onClose}
         subtitle={
           <>
-            <code className="font-mono">{cli} chat</code> connects your terminal
-            to <strong className="text-foreground">{agentName}</strong>
-            's interactive TUI.
+            <code className="font-mono">{cli} chat</code> opens a chat with{" "}
+            <strong className="text-foreground">{agentName}</strong> in your
+            terminal.
           </>
         }
       />
@@ -135,7 +119,7 @@ function LocalCommandDialog({
           )}
         </p>
         <span className="text-sm font-medium text-foreground">
-          Open the agent TUI
+          Start a chat
         </span>
         <CopyableCommand command={`${cli} chat ${agentRef}`} />
       </DialogBody>

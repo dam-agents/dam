@@ -5,7 +5,7 @@ export default defineConfig({
   format: "esm",
   target: "node26",
   platform: "node",
-  noExternal: [/^(?!@lydell\/node-pty)/],
+  noExternal: [/.*/],
   esbuildOptions(options) {
     options.mainFields = ["main", "module"];
   },

@@ -8,15 +8,10 @@ import type {
 } from "agent-runtime-api";
 
 import { noticeStream } from "../../../core/notice-stream.js";
-import {
-  composeSessionList,
-  pageSessions,
-  type ListedHarnessSession,
-} from "../domain/session-list.js";
+import { composeSessionList, pageSessions } from "../domain/session-list.js";
 import { historyTailStart } from "../domain/replay-tail.js";
 import type { DelegationFramesStore } from "../infrastructure/delegation-frames-store.js";
 import type { HistoryProvider } from "../infrastructure/history-provider.js";
-import type { InProcessCaller } from "../infrastructure/in-process-request.js";
 import type { PlatformSessionOf } from "../infrastructure/terminal-session-pins.js";
 import type {
   PlatformSessionMeta,
@@ -37,46 +32,10 @@ function newestTail(
     : { frames: history.frames.slice(start), truncated: true };
 }
 
-const MAX_HARNESS_PAGES = 200;
-
-interface HarnessListPage {
-  sessions?: ListedHarnessSession[];
-  nextCursor?: string | null;
-}
-
-export interface RuntimeSessionsService extends SessionsService {
-  adoptHarnessTitle(sessionId: string): Promise<void>;
-}
-
-async function readHarnessPages(
-  caller: InProcessCaller,
-  harness: string,
-  onPage: (
-    sessions: NonNullable<HarnessListPage["sessions"]>,
-  ) => boolean | void,
-): Promise<void> {
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_HARNESS_PAGES; page++) {
-    const result = await caller.request<HarnessListPage>("session/list", {
-      cwd: ".",
-      _meta: { platform: { harness } },
-      ...(cursor !== undefined && { cursor }),
-    });
-    if (onPage(result.sessions ?? []) === false) return;
-    cursor = result.nextCursor ?? undefined;
-    if (cursor === undefined) return;
-  }
-}
-
-const firstLine = (title: string | null | undefined): string =>
-  (title ?? "").trim().split("\n")[0]!.trim();
-
 export function createSessionsService(deps: {
-  defaultHarness?: string;
   subAgentContextOf: (
     meta: PlatformSessionMeta,
   ) => Omit<SessionSubAgentContext, "settings">;
-  openCaller: () => InProcessCaller;
   sessionMetadata: SessionMetadataStore;
   isRunning: (sessionId: string) => boolean;
   changes: SessionChanges;
@@ -85,10 +44,7 @@ export function createSessionsService(deps: {
   historyProvider?: HistoryProvider;
   terminalSessionPins?: () => PlatformSessionOf;
   sessionRepositories?: (sessionId: string) => SessionRepository[];
-  log: (msg: string) => void;
-}): RuntimeSessionsService {
-  const adopting = new Set<string>();
-
+}): SessionsService {
   function withRepositories(page: SessionPage): SessionPage {
     const repositoriesOf = deps.sessionRepositories;
     if (!repositoriesOf) return page;
@@ -154,55 +110,6 @@ export function createSessionsService(deps: {
       return live.frames.length > 0
         ? newestTail({ frames: live.frames, truncated: true }, tail)
         : EMPTY_HISTORY;
-    },
-
-    /**
-     * UNIT_BOUNDARY_DESCRIPTION: a terminal Session sends no prompt over ACP,
-     * so the platform never derives its title; only its harness knows one.
-     * The list read never starts a harness, so the title is asked for once
-     * the terminal detaches or exits, from that harness's own listing, and
-     * kept as the Session's title. A title already kept or set by a person
-     * stays.
-     */
-    async adoptHarnessTitle(sessionId) {
-      const entry = deps.sessionMetadata.get(sessionId);
-      if (
-        !entry ||
-        entry.meta.mode !== "terminal" ||
-        entry.meta.title ||
-        entry.meta.customTitle ||
-        adopting.has(sessionId)
-      )
-        return;
-      adopting.add(sessionId);
-      let caller: InProcessCaller | undefined;
-      try {
-        caller = deps.openCaller();
-        await caller.request("initialize", {
-          protocolVersion: 1,
-          clientCapabilities: { fs: {} },
-          clientInfo: { name: "platform-sessions", version: "1.0.0" },
-        });
-        const harness = entry.meta.harness ?? deps.defaultHarness;
-        if (harness === undefined) return;
-        let title = "";
-        await readHarnessPages(caller, harness, (sessions) => {
-          title = firstLine(
-            sessions.find((s) => s.sessionId === sessionId)?.title,
-          );
-          return title === "";
-        });
-        const fresh = deps.sessionMetadata.get(sessionId);
-        if (title && fresh && !fresh.meta.title && !fresh.meta.customTitle)
-          deps.sessionMetadata.set(sessionId, { ...fresh.meta, title });
-      } catch (error) {
-        deps.log(
-          `session ${sessionId}: the harness title could not be read: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      } finally {
-        caller?.close();
-        adopting.delete(sessionId);
-      }
     },
 
     async setTitle(input) {

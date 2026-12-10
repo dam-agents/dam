@@ -145,7 +145,7 @@ func machineGatewayServicePorts(cfg *config.Config) []corev1.ServicePort {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the gateway pod port the machine's DNS arrives at, after the Service has mapped it — TLS and HTTP arrive on the proxy port, which both policies already admit. NetworkPolicy is evaluated against pod ports rather than Service ports, so the gateway's ingress policy and its runner's egress policy name exactly this beside the proxy port.
+// UNIT_BOUNDARY_DESCRIPTION: the gateway pod port the machine's DNS arrives at, after the Service has mapped it — TLS and HTTP arrive on the proxy port, which both policies already admit. NetworkPolicy is evaluated against pod ports rather than Service ports, so the gateway's NetworkPolicy and its runner's egress policy name exactly this beside the proxy port.
 func machineGatewayPolicyPorts() []networkingv1.NetworkPolicyPort {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
 	dns := intstr.FromInt(gatewayMachineDNSPort)

@@ -23,12 +23,12 @@ Each hop has its own gate:
 
 - **Machine to gateway** is the machine's only hop.
   Its egress allowlist names its gateway's address and nothing else, and the gateway's resolver answers every name with that address.
-- **Runner to gateway**: the [runner](vm-runner.md)'s NetworkPolicy reaches only its owner's gateways, and the gateway's ingress policy admits only that runner.
+- **Runner to gateway**: the [runner](vm-runner.md)'s NetworkPolicy reaches only its owner's gateways, and the gateway's NetworkPolicy admits only that runner.
   The runner runs as a ServiceAccount with no API roles, no token and no mesh identity.
 - **api-server and controller to machine** pass the runner's ingress policy, which admits nobody else.
   agent-runtime asks for no token on that hop, so the policy is the whole gate.
 - **People to machine** go only through the api-server; no SSH reaches a machine from outside its runner ([Environment Link](environments.md#the-environment-link)).
-- **Gateway to the internet** passes the [egress gate](#the-egress-gate) and the gateway's egress NetworkPolicy.
+- **Gateway to the internet** passes the [egress gate](#the-egress-gate) and the gateway's egress rules.
 - **Gateway to harness** passes the api-server's waypoint.
   A mesh policy there admits the gateway's identity to that Agent's own `/api/agents/<id>/` paths alone.
   Each gateway runs as a ServiceAccount named after its Agent, with no mounted token, and holds a mesh workload certificate.
@@ -65,7 +65,7 @@ The api-server writes every Agent's definition and stamps the label on the Secre
 
 Roles and permissions decide who may do what ([access](access.md)).
 An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its owner does.
-Its connections, network rules, Channel Bindings, settings, environment variables and terminals stay the owner's alone.
+Its connections, network rules, Channel Bindings, settings and environment variables stay the owner's alone.
 
 The controller mounts on a gateway only Secrets that carry its owner's label and the api-server's management label, and only those the Agent is granted.
 A Secret with no owner label belongs to no owner and is never mounted.
@@ -111,7 +111,7 @@ The rules work like this:
 The same check passes a granted model provider's own hosts, enforces [spend limits](spend-limits.md) and [web search control](web-search-control.md), and holds MCP tool calls set to ask.
 
 The check decides on the name, and Envoy then dials whatever the name resolves to.
-So the gateway's egress NetworkPolicy admits only public addresses, the DNS pods and the platform pods the gateway needs.
+So the gateway's egress rules admit only public addresses, the DNS pods and the platform pods the gateway needs.
 An install can open more with `controller.gatewayEgress`, but never a metadata endpoint.
 For NAT64, the policy closes private IPv4 and metadata addresses only under the well-known prefix `64:ff9b::/96`.
 An install using a network-specific NAT64 prefix must enforce those exclusions at its translator.

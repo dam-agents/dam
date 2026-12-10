@@ -142,7 +142,7 @@ Both modes run without approvals or Codex's own sandbox, since the machine itsel
 Codex mints its own thread id on the first turn, so the platform session id cannot be passed in.
 A managed `SessionStart` hook ([`requirements.toml`](rootfs/etc/codex/requirements.toml), shipped as `/etc/codex/requirements.toml` and therefore pre-trusted) records the thread id under `~/.codex/platform-sessions/$HARNESS_SESSION_ID`; `harness-terminal` resumes that thread when the file exists and starts a fresh conversation otherwise.
 A terminal closed before its first turn leaves no pin and simply starts fresh next time.
-The runtime manifest names the same directory as `terminalSessionPins`, so the session list shows the thread once, under the terminal session, with Codex's title.
+The runtime manifest names the same directory as `terminalSessionPins`: the runtime moves each terminal session left from the removed web terminal to its thread id, where codex-acp loads it, and removes the pin ([sessions](../../../docs/architecture/sessions.md#sessions-from-the-removed-terminal)).
 
 ## codex-acp patch
 

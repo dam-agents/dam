@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -601,4 +602,20 @@ func startAgentCache(t *testing.T, r *AgentReconciler) {
 	r.WithAgentCache(agents.Lister()).WithAgentCacheSynced(agents.Informer().HasSynced)
 	factory.Start(t.Context().Done())
 	require.True(t, cache.WaitForCacheSync(t.Context().Done(), agents.Informer().HasSynced))
+}
+
+func createdBeforeTheNetworkPolicyDeletes(t *testing.T, client *fake.Clientset, merged string) bool {
+	t.Helper()
+	created := -1
+	for i, action := range client.Actions() {
+		if action.GetVerb() == "create" && action.GetResource().Resource == "networkpolicies" &&
+			action.(k8stesting.CreateAction).GetObject().(*networkingv1.NetworkPolicy).Name == merged {
+			created = i
+		}
+		if del, ok := action.(k8stesting.DeleteAction); ok && del.GetResource().Resource == "networkpolicies" {
+			require.NotEqual(t, -1, created, "%s went before %s was created", del.GetName(), merged)
+			assert.Less(t, created, i, "%s went before %s was created", del.GetName(), merged)
+		}
+	}
+	return created != -1
 }

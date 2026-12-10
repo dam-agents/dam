@@ -31,7 +31,6 @@ export const RANKING = {
     checklist: 0.4,
     browseKits: 0.5,
     openKit: 0.4,
-    terminal: 0.4,
     rename: 0.4,
     theme: 0.4,
     minorSettings: 0.3,

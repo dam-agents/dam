@@ -877,34 +877,6 @@ export {
 export type { SessionCategory, SessionView } from "./modules/sessions/types.js";
 export type { SessionDirectoryService } from "./modules/session-directory/types.js";
 
-export {
-  OP_INPUT,
-  OP_OUTPUT,
-  OP_RESIZE,
-  OP_EXIT,
-  OP_SESSION,
-  encodeDataFrame,
-  encodeResize,
-  encodeExit,
-  decodeFrame,
-} from "./modules/terminal/protocol.js";
-
-export {
-  AGENT_NOT_READY_REASON,
-  DEFAULT_RECONNECT_POLICY,
-  RECONNECT_BACKOFF_MS,
-  RECONNECT_GIVE_UP_MS,
-  nextReconnectDelay,
-  planReconnect,
-  terminalDropRetries,
-} from "./modules/terminal/reconnect.js";
-export type {
-  ReconnectClock,
-  ReconnectPolicy,
-  ReconnectStep,
-  TerminalDrop,
-} from "./modules/terminal/reconnect.js";
-
 export type {
   LocalSkill,
   ScanFailure,

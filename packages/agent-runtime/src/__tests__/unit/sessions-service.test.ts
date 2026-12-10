@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { InProcessCaller } from "../../modules/acp/infrastructure/in-process-request.js";
 import type {
   SessionMetaEntry,
   SessionMetadataStore,
@@ -7,7 +6,7 @@ import type {
 import { createSessionChanges } from "../../modules/acp/services/session-changes.js";
 import { createSessionsService } from "../../modules/acp/services/sessions-service.js";
 
-// TEST_OVERVIEW: the pod's session service — lists sessions from platform metadata without opening a harness, adopts terminal titles from the harness on demand, renames sessions, and reads session history tails.
+// TEST_OVERVIEW: the pod's session service — lists sessions from platform metadata without opening a harness, renames sessions, and reads session history tails.
 
 function fakeStore(): SessionMetadataStore {
   return {
@@ -35,13 +34,10 @@ function fakeStore(): SessionMetadataStore {
     adopt: () => {},
     tombstone: () => {},
     isTombstoned: () => false,
+    settleTerminalSessions: () => ({ moved: [], kept: [], retired: [] }),
     findByRef: () => undefined,
   };
 }
-
-const noCaller = (): InProcessCaller => {
-  throw new Error("list must not open a harness caller");
-};
 
 describe("createSessionsService", () => {
   // TEST_SCENARIO: the sessions list reads directly from platform session metadata without opening a harness caller, ordered newest-first with cursor paging and preserving both custom and automatic titles.
@@ -63,13 +59,11 @@ describe("createSessionsService", () => {
     });
     const service = createSessionsService({
       subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
-      openCaller: noCaller,
       sessionMetadata: store,
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ frames: [], truncated: false }),
       delegations: { store: () => ({ truncated: false }), read: () => null },
-      log: () => {},
     });
 
     const first = await service.list({ limit: 1 });
@@ -107,7 +101,6 @@ describe("createSessionsService", () => {
     });
     const service = createSessionsService({
       subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
-      openCaller: noCaller,
       sessionMetadata: store,
       isRunning: () => false,
       changes: createSessionChanges(0),
@@ -115,7 +108,6 @@ describe("createSessionsService", () => {
       delegations: { store: () => ({ truncated: false }), read: () => null },
       sessionRepositories: (sessionId) =>
         sessionId === "newer" ? [touched] : [],
-      log: () => {},
     });
 
     const { sessions } = await service.list();
@@ -135,7 +127,6 @@ describe("createSessionsService", () => {
     };
     const service = createSessionsService({
       subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
-      openCaller: noCaller,
       sessionMetadata: {
         ...fakeStore(),
         get: (id) => entries[id],
@@ -149,7 +140,6 @@ describe("createSessionsService", () => {
       changes: createSessionChanges(0),
       sessionFrames: () => ({ frames: [], truncated: false }),
       delegations: { store: () => ({ truncated: false }), read: () => null },
-      log: () => {},
     });
 
     expect(
@@ -180,92 +170,16 @@ describe("createSessionsService", () => {
   });
 });
 
-describe("adoptHarnessTitle", () => {
-  function titled(meta: SessionMetaEntry["meta"], failedOpens = 0) {
-    const entries = new Map<string, SessionMetaEntry>([
-      ["term", { meta, createdAt: "2026-10-20T00:00:00.000Z" }],
-    ]);
-    const asked: unknown[] = [];
-    const caller: InProcessCaller = {
-      request: async <T>(method: string, params: unknown): Promise<T> => {
-        if (method !== "session/list") return {} as T;
-        asked.push(params);
-        return {
-          sessions: [{ sessionId: "term", title: "fix the login\nmore" }],
-        } as T;
-      },
-      notifyUntil: async () => {},
-      signal: () => {},
-      close: () => {},
-    };
-    const service = createSessionsService({
-      defaultHarness: "claude-code",
-      subAgentContextOf: () => ({ harness: "claude-code", inherited: {} }),
-      openCaller: () => {
-        if (failedOpens-- > 0) throw new Error("the runtime is closed");
-        return caller;
-      },
-      sessionMetadata: {
-        ...fakeStore(),
-        get: (id) => entries.get(id),
-        set: (id, m) => {
-          entries.set(id, { ...entries.get(id)!, meta: m });
-        },
-      },
-      isRunning: () => false,
-      changes: createSessionChanges(0),
-      sessionFrames: () => ({ frames: [], truncated: false }),
-      delegations: { store: () => ({ truncated: false }), read: () => null },
-      log: () => {},
-    });
-    return { service, asked, meta: () => entries.get("term")?.meta };
-  }
-
-  // TEST_SCENARIO: A terminal Session sends no prompt, so its title is the one its own harness lists; the list is asked of that harness, and the first line is kept as the Session's title.
-  it("keeps the harness's title for a terminal session", async () => {
-    const t = titled({ mode: "terminal", harness: "copilot" });
-    await t.service.adoptHarnessTitle("term");
-    expect(t.asked).toEqual([
-      { cwd: ".", _meta: { platform: { harness: "copilot" } } },
-    ]);
-    expect(t.meta()?.title).toBe("fix the login");
-  });
-
-  // TEST_SCENARIO: A title a person set wins over the harness's, and a chat Session already takes its title from its first prompt, so neither asks the harness.
-  it("leaves a set title and a chat session alone", async () => {
-    for (const meta of [
-      { mode: "terminal", customTitle: "mine" },
-      { mode: "chat" },
-    ]) {
-      const t = titled(meta);
-      await t.service.adoptHarnessTitle("term");
-      expect(t.asked).toEqual([]);
-      expect(t.meta()?.title).toBeUndefined();
-    }
-  });
-
-  // TEST_SCENARIO: No channel to the harness opens; the read fails without throwing, and the next read of the same Session asks again.
-  it("asks again after no channel to the harness opened", async () => {
-    const t = titled({ mode: "terminal", harness: "copilot" }, 1);
-    await expect(t.service.adoptHarnessTitle("term")).resolves.toBeUndefined();
-    expect(t.meta()?.title).toBeUndefined();
-    await t.service.adoptHarnessTitle("term");
-    expect(t.meta()?.title).toBe("fix the login");
-  });
-});
-
 describe("sessions service history read of a windowed transcript", () => {
   const service = (live: { frames: string[]; partial: boolean }) =>
     createSessionsService({
       subAgentContextOf: () => ({ role: "main" }) as never,
-      openCaller: () => ({}) as never,
       sessionMetadata: fakeStore(),
       isRunning: () => false,
       changes: createSessionChanges(0),
       sessionFrames: () => ({ ...live, truncated: false }),
       delegations: {} as never,
       historyProvider: { fetch: async () => ["s1", "s2", "s3"] },
-      log: () => {},
     });
 
   // TEST_SCENARIO: a transcript filled from the newest window of the harness's own history holds a tail, not the conversation, so a caller keeping the whole conversation reads the provider instead.
@@ -282,7 +196,6 @@ describe("sessions service history read of a windowed transcript", () => {
     const windows: unknown[] = [];
     const cold = createSessionsService({
       subAgentContextOf: () => ({ role: "main" }) as never,
-      openCaller: () => ({}) as never,
       sessionMetadata: fakeStore(),
       isRunning: () => false,
       changes: createSessionChanges(0),
@@ -297,7 +210,6 @@ describe("sessions service history read of a windowed transcript", () => {
           return { lines: ["w1", "w2", "w3"], older: "c" };
         },
       },
-      log: () => {},
     });
     expect(await cold.history("s", { tail: 2 })).toEqual({
       frames: ["w2", "w3"],
