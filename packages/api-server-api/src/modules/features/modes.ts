@@ -35,6 +35,7 @@ export const FEATURES = featureRegistrySchema.parse({
   "one-time-tasks": { level: "internal", issue: 6916, since: "v0.3.3" },
   "security-check": { level: "internal", issue: 6917, since: "v0.3.3" },
   "nav-tree": { level: "internal", issue: 7373, since: "v0.3.7" },
+  "restricted-agents": { level: "internal", issue: 6665, since: "v0.3.7" },
   "slack-owner-requests": {
     level: "experimental",
     issue: 6942,

@@ -13,6 +13,7 @@ import {
   resolveCharacter,
 } from "../../agents/components/avatar/agent-avatar.js";
 import { AvatarPicker } from "../../agents/components/avatar/avatar-picker.js";
+import { RestrictedAgentBadge } from "../../agents/components/restricted-agent-badge.js";
 import { useResolvedAgentDisplay } from "../../agents/hooks/use-resolved-agent-display.js";
 import {
   agentSettingsPath,
@@ -110,6 +111,7 @@ function SettingsBanner({
         >
           {agent.name}
         </h2>
+        {agent.restricted && <RestrictedAgentBadge />}
       </div>
       <Button
         variant="ghost"

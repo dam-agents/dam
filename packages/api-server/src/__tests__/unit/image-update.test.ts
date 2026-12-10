@@ -40,6 +40,7 @@ function agent(overrides?: Partial<InfraAgent>): InfraAgent {
     templateId: "default",
     spec: { name: "my-agent", image: OLD_DEFAULT_IMAGE },
     sweepable: false,
+    restricted: false,
     lifetimeMs: 0,
     ready: false,
     hibernated: true,

@@ -20,6 +20,7 @@ function infraAgent(overrides?: Partial<InfraAgent>): InfraAgent {
     templateId: "claude-code",
     spec: { name: "my-agent", image: "quay.io/dam-agents/claude-code:0.2.7" },
     sweepable: false,
+    restricted: false,
     lifetimeMs: 0,
     ready: false,
     hibernated: true,

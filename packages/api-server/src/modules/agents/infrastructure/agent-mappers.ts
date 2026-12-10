@@ -33,6 +33,7 @@ import {
   ANN_KB_SHARE_ROOTS,
   ANN_KB_TEMPLATE,
   ANN_LIFETIME_MS,
+  ANN_RESTRICTED,
   ANN_SWEEPABLE,
   GROUP,
   KIND_AGENT,
@@ -105,6 +106,7 @@ export interface InfraAgent {
   owner?: string;
   spec: AgentSpec;
   sweepable: boolean;
+  restricted: boolean;
   lifetimeMs: number;
   kind?: AgentKind;
   kbTemplateId?: string;
@@ -298,6 +300,7 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     owner: agentOwner(obj),
     spec,
     sweepable: annotations[ANN_SWEEPABLE] === "true",
+    restricted: annotations[ANN_RESTRICTED] === "true",
     lifetimeMs: Number.isFinite(lifetimeMs) && lifetimeMs > 0 ? lifetimeMs : 0,
     ...(kindParse.success ? { kind: kindParse.data } : {}),
     ...(annotations[ANN_KB_TEMPLATE]
@@ -468,6 +471,7 @@ export function assembleAgent(
     workspaceFailures,
     channels,
     kind: infra.kind,
+    restricted: infra.restricted,
     kbTemplateId: infra.kbTemplateId,
     kbShareRoots: infra.kbShareRoots,
     starterKit: infra.starterKit,

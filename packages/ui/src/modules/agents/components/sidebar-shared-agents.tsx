@@ -14,6 +14,7 @@ import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open
 import { useSidebarSharedAgents } from "../hooks/use-sidebar-agents.js";
 import { holds } from "../lib/agent-permissions.js";
 import { AgentAvatar, avatarMood } from "./avatar/agent-avatar.js";
+import { RestrictedAgentIcon } from "./restricted-agent-icon.js";
 import { SidebarAgentActions } from "./sidebar-agent-actions.js";
 
 /**
@@ -153,6 +154,7 @@ function SharedAgentRow({
             {agent.name}
             {agent.disabled && <span className="sr-only"> (disabled)</span>}
           </span>
+          {agent.restricted && <RestrictedAgentIcon />}
           {filtered && (
             <span
               data-testid="sidebar-agent-filtered"

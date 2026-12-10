@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the + of the sidebar's Agents section opens a menu with two ways to start, General agent and From a starter kit, and creates nothing until the user picks one. General agent creates the default agent, From a starter kit opens the kit browser and creates no agent, each pick is recorded as the entry point the user chose, and the + has focus again after the user closes the kit browser.
+// TEST_OVERVIEW: the + of the sidebar's Agents section opens a menu with two ways to start, General agent and From a starter kit, and creates nothing until the user picks one. With the restricted-agents feature on it offers a third, Restricted agent, which creates the default agent as restricted only after the user confirms the summary, and records it as a restricted sandbox. General agent creates the default agent, From a starter kit opens the kit browser and creates no agent, each pick is recorded as the entry point the user chose, and the + has focus again after the user closes the kit browser.
 import { act, createElement, type ReactElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fake = vi.hoisted(() => ({
   ready: true,
+  flags: {} as Record<string, boolean>,
   create: vi.fn(),
   record: vi.fn(),
   store: { setKitBrowserOpen: vi.fn() },
@@ -20,6 +21,9 @@ vi.mock("../../store.js", () => ({
 }));
 vi.mock("../../modules/agents/hooks/use-create-default-agent.js", () => ({
   useCreateDefaultAgent: () => ({ ready: fake.ready, create: fake.create }),
+}));
+vi.mock("../../modules/features/api/queries.js", () => ({
+  useFeatures: () => ({ data: fake.flags }),
 }));
 vi.mock("../../modules/usage/api/mutations.js", () => ({
   useRecordEntryPoint: () => ({ mutate: fake.record }),
@@ -43,6 +47,7 @@ function render() {
 
 beforeEach(() => {
   fake.ready = true;
+  fake.flags = {};
 });
 
 afterEach(() => {
@@ -122,6 +127,28 @@ it("disables General agent until a default agent can be created", async () => {
   expect(item("sidebar-create-from-kit").hasAttribute("data-disabled")).toBe(
     false,
   );
+});
+
+// TEST_SCENARIO: the user has the restricted-agents feature on and picks Restricted agent. Nothing is created until they confirm the summary; confirming creates the default agent as restricted and records a restricted sandbox.
+it("creates a restricted agent only after the summary is confirmed", async () => {
+  fake.flags = { "restricted-agents": true };
+  render();
+  openMenu();
+  await choose("sidebar-create-restricted-agent");
+  expect(fake.create).not.toHaveBeenCalled();
+  expect(
+    document.querySelector('[data-testid="create-restricted-agent-summary"]'),
+  ).not.toBeNull();
+  const confirm = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Create restricted agent",
+  )!;
+  act(() => confirm.click());
+  await settle();
+  expect(fake.create).toHaveBeenCalledExactlyOnceWith({ restricted: true });
+  expect(fake.record).toHaveBeenCalledExactlyOnceWith({
+    choice: "sandbox",
+    restricted: true,
+  });
 });
 
 function KitBrowser({ onClose }: { onClose: () => void }) {

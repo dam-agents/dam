@@ -173,6 +173,7 @@ export interface AgentView {
   requireConnectionAddress: boolean;
   whisper: boolean;
   webSearchControl: boolean;
+  restricted: boolean;
   grantedSecretIds: string[];
   grantedConnectionIds: string[];
   state: AgentState;

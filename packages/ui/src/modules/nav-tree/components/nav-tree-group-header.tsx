@@ -13,6 +13,7 @@ import {
   avatarMood,
 } from "../../agents/components/avatar/agent-avatar.js";
 import { OrderDropIndicator } from "../../agents/components/order-drop-indicator.js";
+import { RestrictedAgentIcon } from "../../agents/components/restricted-agent-icon.js";
 import { SharedAgentIcon } from "../../agents/components/shared-agent-icon.js";
 import { useOrderDrag } from "../../agents/hooks/use-order-drag.js";
 import {
@@ -166,6 +167,7 @@ export function NavTreeGroupHeader({
             {agent.name}
           </span>
         )}
+        {agent.restricted && <RestrictedAgentIcon />}
         {isOwnAgent(agent) && isSharedAgent(agent) && (
           <SharedAgentIcon
             editors={editorsOf(agent.access)}

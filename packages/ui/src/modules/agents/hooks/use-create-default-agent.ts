@@ -17,7 +17,7 @@ export function useCreateDefaultAgent() {
   return {
     ready:
       list !== undefined && templates !== undefined && !createAgent.isPending,
-    create: async ({ navigate = true } = {}): Promise<
+    create: async ({ navigate = true, restricted = false } = {}): Promise<
       AgentView | undefined
     > => {
       if (!list || !templates) return;
@@ -32,6 +32,7 @@ export function useCreateDefaultAgent() {
           egressPreset: "trusted",
           ...(templateId ? { templateId } : {}),
           avatar: defaultAvatar(name, unlocked, list),
+          ...(restricted ? { restricted: true } : {}),
         });
         if (navigate) {
           setKitBrowserOpen(false);
