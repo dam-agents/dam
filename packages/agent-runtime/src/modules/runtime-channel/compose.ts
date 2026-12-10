@@ -232,7 +232,9 @@ export async function composeRuntimeChannel(
   );
   registry.register(
     createConnectionCredentialChangedPlugin({
-      refresh: () => opts.catalog?.refresh() ?? Promise.resolve(),
+      refresh: (connectionId) =>
+        opts.catalog?.refreshForCredentialChange(connectionId) ??
+        Promise.resolve(),
     }),
   );
   registry.register(
