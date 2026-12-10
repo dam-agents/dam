@@ -22,17 +22,36 @@ Two checks of `mise run check` fail a pull request that adds a credential, and b
 A credential that a later commit removed still fails the check: it stays readable in the history, and removing the line does not revoke it.
 [`.gitleaks.toml`](../../.gitleaks.toml) holds the rules, and [`.gitleaksignore`](../../.gitleaksignore) the reviewed findings of commits already on `main`.
 
-`mise run check:secrets-baseline` runs IBM's fork of detect-secrets over every tracked file, and fails on a finding that [`.secrets.baseline`](../../.secrets.baseline) does not list.
-The baseline lists each known finding by file, type and hash, never the value.
-The check compares by those three, so a finding that moved to another line needs no update of the baseline.
+`mise run check:secrets-baseline` runs IBM Detect Secrets, the scanner IBM requires, the way its guide sets a pipeline up.
+It scans every tracked file against [`.secrets.baseline`](../../.secrets.baseline), then fails on three kinds of finding:
+
+- one without an audit, which is every finding the baseline does not list yet;
+- one a person marked as a real credential in the audit;
+- one that is live: the scan sends a token it finds to the service that issued it, and the service accepted it.
+
+The baseline lists each known finding by file, type and hash, never the value, with the answer of its audit.
+A finding keeps its audit when its line moves, so the baseline needs a commit only for a new finding.
+
+## The commit hook
+
+IBM's guide also asks for the scan before a commit, on each developer's machine.
+[`.pre-commit-config.yaml`](../../.pre-commit-config.yaml) holds the hook, and one command turns it on in a checkout:
+
+```sh
+pre-commit install
+```
+
+The hook scans the staged files and stops a commit that adds a finding.
+When only the line of a known finding moved, it updates the baseline and stops once: stage `.secrets.baseline` and commit again.
 
 ## A finding
 
 A real credential is revoked first, at the service that issued it, and then removed.
 Removing it from the code does not make it safe, because it stays in the history.
 
-A value that only looks like a credential (a test fixture, an example in a page) is marked instead:
+A value that only looks like a credential (a test fixture, an example in a page) is recorded as false, for the scanner that reported it:
 
-- for gitleaks, a `gitleaks:allow` comment on its line;
-- for detect-secrets, a `pragma: allowlist secret` comment on its line, or `mise run secrets:baseline`, which records every current finding in the baseline.
-  Read each new finding before running it.
+- gitleaks: a `gitleaks:allow` comment on its line.
+- Detect Secrets: `mise run secrets:baseline` adds the finding to the baseline, and `mise run secrets:audit` asks about each finding without an audit.
+  Answer for the value you read, then commit `.secrets.baseline`.
+  A `pragma: allowlist secret` comment on the line keeps the finding out of the baseline instead.

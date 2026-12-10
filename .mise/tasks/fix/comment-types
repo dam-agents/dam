@@ -41,8 +41,10 @@ const COMMENT_TYPES = ['TEST_OVERVIEW', 'TEST_SCENARIO', 'UNIT_BOUNDARY_DESCRIPT
 const TYPED_COMMENT = new RegExp(`^(?:\\/\\/|\\/\\*+)?\\s*(?:\\*\\s*)?(?:${COMMENT_TYPES.join('|')}):`, 'm');
 const TYPED_RUST_COMMENT = new RegExp(`^(?:\\/\\/[/!]?|\\/\\*[*!]?)?\\s*(?:\\*\\s*)?(?:${COMMENT_TYPES.join('|')}):`, 'm');
 
+const SECRET_SCAN_MARKER = /gitleaks:allow|pragma: ?allowlist[ -]secret/;
 const PRESERVE_TS = [
   TYPED_COMMENT,
+  SECRET_SCAN_MARKER,
   /^\/\/(MISE|USAGE)\b/,
   /^\/\/\/\s*<(reference|amd-)/,
   /@ts-(ignore|expect-error|nocheck|check)/,
@@ -61,6 +63,7 @@ const PRESERVE_TS = [
 ];
 const PRESERVE_GO = [
   TYPED_COMMENT,
+  SECRET_SCAN_MARKER,
   /^\/\/go:/,
   /^\/\/\s*\+/,
   /^\/\/line /,
@@ -72,7 +75,7 @@ const PRESERVE_GO = [
   /^\/\/revive:/,
   /^\/\/\s*Deprecated:/,
 ];
-const PRESERVE_RUST = [TYPED_RUST_COMMENT, /^\/[/*]\s*SAFETY:/];
+const PRESERVE_RUST = [TYPED_RUST_COMMENT, /^\/[/*]\s*SAFETY:/, SECRET_SCAN_MARKER];
 
 const GENERATED_MARKERS = [/Code generated .*DO NOT EDIT/i, /@generated/, /DO NOT EDIT/];
 

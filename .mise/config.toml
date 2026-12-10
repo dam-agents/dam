@@ -61,10 +61,10 @@ auto = true
 "go:sigs.k8s.io/controller-tools/cmd/controller-gen" = "0.23.0"
 "go:sigs.k8s.io/crdify" = "latest"
 "npm:json-schema-to-typescript" = "latest"
-# IBM's fork of detect-secrets, which check:secrets-baseline runs. It is
-# released neither to PyPI nor as a tag, so the version is a commit of its
-# master branch, which check:secrets would read as a key without the marker.
-"pipx:IBM/detect-secrets" = "f4b775c5c7adcebba29eb6d8bd3f641181ee4bfe" # gitleaks:allow
+# IBM's fork of detect-secrets, which check:secrets-baseline and the
+# pre-commit hook run. It is not released to PyPI, so the version is a tag of
+# its repository: the one .pre-commit-config.yaml names as `rev`.
+"pipx:IBM/detect-secrets" = "0.13.1+ibm.64.dss"
 crane = "latest"
 gh = "latest"
 gitleaks = "latest"
@@ -90,6 +90,9 @@ maven = "latest"
 "mr-boxington" = "latest"
 nodejs = "26"
 pinact = "latest"
+# Runs the hooks of .pre-commit-config.yaml on a developer's machine, after
+# `pre-commit install`.
+pre-commit = "latest"
 pnpm = "latest"
 rust = { version = "latest", components = "rustfmt,clippy" }
 # check:actions pipes every `run:` script through it; without it jactionlint
