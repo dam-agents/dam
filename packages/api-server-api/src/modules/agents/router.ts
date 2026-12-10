@@ -281,7 +281,7 @@ export const agentsRouter = t.router({
     throw new TRPCError({ code: "NOT_FOUND" });
   }),
 
-  // UNIT_BOUNDARY_DESCRIPTION: the one way a link between machines opens: an Agent asks, with its own key, for a ticket into the machine of an Agent it may open a terminal in. The decision is the terminal's, `terminal:manage` on the target. The dialing machine and the key in the ticket are the Agent and the key authentication proved for this call, never an input, so no caller can ask for a ticket another machine could use. A person's credential gets none: a person has no machine to dial from, and reaches an Agent's terminal through the api-server.
+  // UNIT_BOUNDARY_DESCRIPTION: the one way a link between machines opens: an Agent asks, with its own key, for a ticket into the machine of an Agent it may control. The decision is `terminal:manage` on the target. The dialing machine and the key in the ticket are the Agent and the key authentication proved for this call, never an input, so no caller can ask for a ticket another machine could use. A person's credential gets none: a person has no machine to dial from.
   linkTicket: onAgent({
     permission: "terminal:manage",
     input: agentLinkTicketInputSchema,

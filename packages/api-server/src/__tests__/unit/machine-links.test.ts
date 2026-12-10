@@ -201,7 +201,7 @@ describe("who gets a link ticket", () => {
   });
 
   // TEST_SCENARIO: an Agent's key that does not hold `terminal:manage` on its sub-agents gets no ticket, though the Agent is the parent.
-  it("refuses a parent whose key does not hold the terminal on its sub-agents", async () => {
+  it("refuses a parent whose key does not hold the machine on its sub-agents", async () => {
     const narrow = agentKeyCaller(PARENT, ["agents:read"], {
       subAgents: ["agents:read", "sessions:manage"],
       ownerSub: OWNER,
@@ -213,7 +213,7 @@ describe("who gets a link ticket", () => {
     expect(machineLinks.ticket).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: a person may open the terminal of their Agent, and still gets no ticket: a ticket is made out to a machine, and a person has none.
+  // TEST_SCENARIO: a person may control the machine of their Agent, and still gets no ticket: a ticket is made out to a machine, and a person has none.
   it("refuses a person, who has no machine to dial from", async () => {
     const { api, machineLinks } = setup(signedIn(OWNER));
     await expect(api.agents.linkTicket({ id: CHILD })).rejects.toMatchObject({
@@ -222,8 +222,8 @@ describe("who gets a link ticket", () => {
     expect(machineLinks.ticket).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: a person's own API key that holds the terminal is refused as the person is. So is the same key in an Agent's hands, as an Agent holds it that acts as its owner: the caller it proves is the person.
-  it("refuses a person's API key, also one that holds the terminal", async () => {
+  // TEST_SCENARIO: a person's own API key that holds the machine is refused as the person is. So is the same key in an Agent's hands, as an Agent holds it that acts as its owner: the caller it proves is the person.
+  it("refuses a person's API key, also one that holds the machine", async () => {
     const { api, machineLinks } = setup(
       userKeyCaller(["agents:read", "terminal:manage"], OWNER),
     );
@@ -342,7 +342,7 @@ describe("whether an open link may stay open", () => {
     };
   }
 
-  // TEST_SCENARIO: a link from a parent into its sub-agent, opened with the parent's live key, stays open: the decision is asked for the terminal on the target, for the dialing Agent, with the key the ticket named.
+  // TEST_SCENARIO: a link from a parent into its sub-agent, opened with the parent's live key, stays open: the decision is asked for the machine on the target, for the dialing Agent, with the key the ticket named.
   it("keeps a parent's link into its sub-agent", async () => {
     const { stillAllowed, decide, liveKey } = standing();
     await expect(stillAllowed(open)).resolves.toBe(true);
@@ -397,7 +397,7 @@ describe("whether an open link may stay open", () => {
     await expect(stillAllowed(open)).resolves.toBe(false);
   });
 
-  // TEST_SCENARIO: the real decision closes what it no longer allows: a target that is not the dialer's sub-agent, a target that is gone, and a key that no longer holds the terminal on sub-agents.
+  // TEST_SCENARIO: the real decision closes what it no longer allows: a target that is not the dialer's sub-agent, a target that is gone, and a key that no longer holds the machine on sub-agents.
   it("closes a link the decision no longer allows", async () => {
     const notItsChild = standing({ world: { parents: { [CHILD]: STRANGER } } });
     await expect(notItsChild.stillAllowed(open)).resolves.toBe(false);

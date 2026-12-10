@@ -13,7 +13,7 @@ scp, ssh -L and streaming an image in work as with any host:
 The link is one-way and opens only on the platform's word. For every
 connection this asks the platform, with this agent's own key, for a one-time
 link ticket (`dam agent link-ticket`), which the platform gives only for a
-machine this agent may open a terminal in. Your VM runner joins the two
+machine this agent may control. Your VM runner joins the two
 machines only on that ticket, and the platform closes the link when its answer
 changes. So an agent that does not hold the platform's Connection as itself
 enters no machine, and nothing in a sub-agent or an Environment can open a

@@ -35,7 +35,7 @@ The `agent` and `editor` roles include `agents:manage`, so an Agent and an edito
 No Agent renames or deletes itself, its parent, a sibling or an Agent of the account, because it has no role on what holds those.
 A list across Agents reaches, for an Agent, itself and its own sub-agents.
 
-Everything inside a sub-agent is decided on the sub-agent, through `parentAgent`: its sessions, files and terminal, starting, stopping and restarting it, and its schedules.
+Everything inside a sub-agent is decided on the sub-agent, through `parentAgent`: its sessions, files and machine, starting, stopping and restarting it, and its schedules.
 A sub-agent holds nothing its parent does not, so none of this reaches more than the parent holds.
 What the owner gives a sub-agent beyond that, its parent reaches too.
 What binds a parent there is what the platform enforces outside the machine: network rules and their approvals, Connections, spend and every platform call.

@@ -23,7 +23,7 @@ type LinkTicketDeps = {
  * `ssh env-<name>` inside an Agent's machine. It takes the Agent's id as it
  * is, with no lookup by name, since it runs once for every connection. The
  * platform gives a ticket only to an Agent's own key, for a machine that
- * Agent may open a terminal in; every other caller gets the platform's
+ * Agent may control; every other caller gets the platform's
  * refusal, printed as it came.
  */
 export function buildLinkTicketCommand(deps: LinkTicketDeps): Command {

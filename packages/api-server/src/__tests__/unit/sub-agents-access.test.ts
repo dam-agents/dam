@@ -184,7 +184,7 @@ describe("what a parent drives in its sub-agent", () => {
   ] as const;
 
   // TEST_SCENARIO: builder gives tester prompts, reads and writes its files, enters it, and starts, stops and restarts it.
-  it("is its sessions, files, terminal and lifecycle", async () => {
+  it("is its sessions, files, machine and lifecycle", async () => {
     for (const p of drives)
       expect(await answer(builder, p, on("tester")), p).toBe("allowed");
   });
@@ -253,7 +253,7 @@ describe("what people may do with sub-agents", () => {
       );
   });
 
-  // TEST_SCENARIO: Ben edits builder. He sees tester, makes a sub-agent under builder and deletes tester, as he does builder's other work. He cannot rename or delete builder itself, open a terminal in tester, or touch a sub-agent of an Agent he does not edit.
+  // TEST_SCENARIO: Ben edits builder. He sees tester, makes a sub-agent under builder and deletes tester, as he does builder's other work. He cannot rename or delete builder itself, control tester's machine, or touch a sub-agent of an Agent he does not edit.
   it("lets an editor of the parent work with its sub-agents, and no further", async () => {
     expect(await answer(ben, "agents:read", on("tester"))).toBe("allowed");
     expect(await answer(ben, "agents:manage", on("builder"))).toBe("allowed");
