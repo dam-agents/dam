@@ -1,10 +1,12 @@
 {{- if .Values.sentry.enabled }}
 {{- /*
-The onboarder watches the Agent resources of the agent namespace (read only)
-and keeps its own state in one ConfigMap of the release namespace, which the
-chart makes empty once and then carries whatever the onboarder last wrote, so
-an upgrade does not clear it and no Agent is onboarded again. It is kept on
-uninstall, so a reinstall decides nothing again.
+The onboarder reads the Agents through the api-server's internal Sentry API,
+whichever Agent store agentStore.authority puts in charge, so it holds no
+permission on the Agent resources. Its one permission is on its own state, one
+ConfigMap of the release namespace, which the chart makes empty once and then
+carries whatever the onboarder last wrote, so an upgrade does not clear it and
+no Agent is onboarded again. It is kept on uninstall, so a reinstall decides
+nothing again.
 */ -}}
 {{- $name := include "platform.sentry.fullname" . }}
 {{- $state := printf "%s-state" $name }}
@@ -16,36 +18,6 @@ metadata:
   labels:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: sentry
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ $name }}-agent-reader
-  namespace: {{ .Values.agentNamespace }}
-  labels:
-    {{- include "platform.labels" . | nindent 4 }}
-    app.kubernetes.io/component: sentry
-rules:
-  - apiGroups: ["agent-platform.ai"]
-    resources: ["agents"]
-    verbs: ["get", "list", "watch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ $name }}-agent-reader
-  namespace: {{ .Values.agentNamespace }}
-  labels:
-    {{- include "platform.labels" . | nindent 4 }}
-    app.kubernetes.io/component: sentry
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ $name }}-agent-reader
-subjects:
-  - kind: ServiceAccount
-    name: {{ $name }}
-    namespace: {{ .Release.Namespace }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

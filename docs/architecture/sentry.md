@@ -15,9 +15,12 @@ Both of Sentry's services run on sentry's core, each from its own image: the onb
 
 ### The onboarder
 
-The onboarder watches the Agent resources and works in a loop.
-For each Agent with Sentry on, it reads the Agent's MCP Connections through the api-server's internal Sentry API.
-It decides each tool from the Agent's description with an LLM, and writes the result as tool rules ([tool-access](tool-access.md#rules-from-the-description)).
+The onboarder works in a loop, and learns about Agents through the api-server's internal Sentry API.
+The api-server lists the Agents with Sentry on from whichever store `agentStore.authority` puts in charge, so Sentry works the same under `crd`, `postgres` and `contract`.
+A list the onboarder cannot read fails the loop: it is never taken as "no Agents", so no Agent is dropped from the onboarder's state.
+For each Agent with Sentry on, it reads the Agent's MCP Connections through the same API.
+The onboarder holds no permission on the Agent resources; its own state is one ConfigMap of the release namespace.
+It decides each tool from the Agent's description with an LLM, and writes the result as tool rules ([tool-rules-from-description](tool-rules-from-description.md)).
 
 It splits the company security policy, and each Agent's own policy, into two kinds of rules with one LLM pass per version.
 Rules about who may do what go to the api-server, which decides every call from them.

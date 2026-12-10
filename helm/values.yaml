@@ -2112,8 +2112,9 @@ apiServer:
 # the data rules on its loopback, with a small Postgres of its own for the
 # written data rules and the destination entries. The api-server is wired to
 # it (apiServer.sentry above): the switch, the service token, the data check's
-# address and its token. Off by default. Needs the Agent store on the custom
-# resources (agentStore.authority `crd`), which the onboarder watches.
+# address and its token. Off by default. The onboarder reads the Agents
+# through the api-server's internal Sentry API, so it works under every
+# agentStore.authority.
 sentry:
   enabled: false
   # A Secret in the release namespace with the LLM the onboarder decides

@@ -10,9 +10,6 @@ the data check reads both again every few seconds and asks the same OPA.
 {{- if not .Values.sentry.llm.existingSecret }}
 {{- fail "sentry.llm.existingSecret: name the Secret that holds the LLM Sentry's onboarder decides with" }}
 {{- end }}
-{{- if ne .Values.agentStore.authority "crd" }}
-{{- fail "sentry.enabled: Sentry's onboarder watches the Agent custom resources, so it needs agentStore.authority crd" }}
-{{- end }}
 {{- if and (not .Values.keycloak.enabled) (not .Values.sentry.keycloak.existingSecret) }}
 {{- fail "sentry.keycloak.existingSecret: with a Keycloak of your own, make Sentry's client there and name its secret's Secret" }}
 {{- end }}
@@ -97,8 +94,6 @@ spec:
               value: {{ $opa | quote }}
             - name: SENTRY_DESTINATION_TYPES
               value: {{ .Values.sentry.destinationTypes | toJson | quote }}
-            - name: SENTRY_AGENT_NAMESPACE
-              value: {{ .Values.agentNamespace | quote }}
             - name: SENTRY_STATE_NAMESPACE
               value: {{ .Release.Namespace | quote }}
             - name: SENTRY_STATE_CONFIGMAP
