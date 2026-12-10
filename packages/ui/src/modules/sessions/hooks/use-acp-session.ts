@@ -42,7 +42,7 @@ import { acpSessionsKeys } from "../api/keys.js";
 import { listedSessionRunning, setSessionRunning } from "../api/queries.js";
 import { agentHoldFailure } from "../lib/agent-hold.js";
 import { draftKey } from "../lib/draft-key.js";
-import { projectReturn } from "../lib/project-lines.js";
+import { projectReturn, turnOpenIn } from "../lib/project-lines.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
 import { sessionCache } from "../lib/session-cache.js";
@@ -130,6 +130,9 @@ export function useAcpSession(
   // UNIT_BOUNDARY_DESCRIPTION: a load counts only while its session is the one shown: a new session, another agent or a terminal opened while it runs never inherits its spinner and its blocked composer.
   const [load, setLoad] = useState<{ sid: string } | null>(null);
   const loadingSession = load !== null && load.sid === sessionId;
+  // UNIT_BOUNDARY_DESCRIPTION: the shown session's conversation is the browser's copy, drawn at once on a return, until its load's answer replaces it; the chat may not show the newest messages meanwhile.
+  const [drawnFromCopy, setDrawnFromCopy] = useState<string | null>(null);
+  const unconfirmed = drawnFromCopy !== null && drawnFromCopy === sessionId;
 
   const busy =
     sessionMode !== SessionMode.Terminal &&
@@ -227,6 +230,7 @@ export function useAcpSession(
     );
     useStore.getState().setRunStarts([]);
     useStore.getState().setLastOutputAt(null);
+    useStore.getState().setTurnRunning(false);
     useStore.getState().setAttribution(NO_ATTRIBUTION);
     useStore.getState().setContinuedFrom(null);
     useStore.getState().setSessionError(null);
@@ -245,13 +249,14 @@ export function useAcpSession(
         setLoad((current) => (current === started ? null : current));
       setLoad(started);
       const cached = sessionCache.read(selectedAgent, sid);
+      setDrawnFromCopy(cached ? sid : null);
+      const running =
+        listedSessionRunning(selectedAgent, sid) ||
+        (cached !== null && turnOpenIn(cached));
       setMessages(
-        cached
-          ? projectReturn(cached, {
-              listedRunning: listedSessionRunning(selectedAgent, sid),
-            })
-          : [],
+        cached ? projectReturn(cached, { listedRunning: running }) : [],
       );
+      useStore.getState().setTurnRunning(running);
       useStore
         .getState()
         .setQueuedPrompts(sessionCache.queueOf(selectedAgent, sid));
@@ -277,6 +282,7 @@ export function useAcpSession(
           .getState()
           .messages.filter((m) => m.unconfirmed !== undefined || m.queued);
         setMessages(local.length === 0 ? fresh : [...fresh, ...local]);
+        setDrawnFromCopy((current) => (current === sid ? null : current));
         for (const record of readUndelivered(draftKey(selectedAgent, sid)))
           if (record.reason === SENDING_REASON && !sendInFlight(record.id))
             resendRef.current(record);
@@ -296,6 +302,7 @@ export function useAcpSession(
           return;
         }
         setMessages([]);
+        useStore.getState().setTurnRunning(false);
         const held = agentHoldFailure(e);
         if (held !== null) {
           useStore.getState().setSessionError({
@@ -309,6 +316,7 @@ export function useAcpSession(
         if (useStore.getState().sessionId !== sid) return;
         useStore.getState().setSessionError({ sessionId: sid, kind });
       } finally {
+        setDrawnFromCopy((current) => (current === sid ? null : current));
         endLoad();
       }
     },
@@ -540,6 +548,7 @@ export function useAcpSession(
     configureSession,
     busy,
     loadingSession,
+    unconfirmed,
     connectionState,
     retryChannel,
   };

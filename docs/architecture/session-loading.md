@@ -71,6 +71,9 @@ A restart keeps the Replay Log: a clean stop writes what is still buffered, and 
 The chat keeps a copy of each Session it showed in this tab: the lines the runtime sent, with their Addresses, and the prompts that wait.
 A return draws that copy at once, then catches up by the Address of its last whole line.
 A copy whose last turn started and never ended, or a Session the list shows running, draws with the agent working, and the catch-up confirms or ends it.
+Until the catch-up answers, grey dots at the end say the conversation may not be the newest.
+They show only when the catch-up takes longer than most, so an unchanged conversation shows nothing.
+A reply working at the end is grey too until the catch-up confirms it.
 The copy never holds a reply still streaming as whole: that reply comes again with the catch-up, so nothing is drawn twice.
 A Session the tab has not shown waits for its load.
 The view stays on the message being read while older pages arrive or content above it grows.

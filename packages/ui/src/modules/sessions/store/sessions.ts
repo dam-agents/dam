@@ -85,6 +85,7 @@ export interface SessionsSlice {
   messages: Message[];
   runStarts: string[];
   lastOutputAt: string | null;
+  turnRunning: boolean;
   attribution: SessionAttribution;
   continuedFrom: PlatformContinuedFrom | null;
   queuedPrompts: QueuedPrompt[];
@@ -118,6 +119,7 @@ export interface SessionsSlice {
   setMessages: (updater: Message[] | ((prev: Message[]) => Message[])) => void;
   setRunStarts: (list: string[]) => void;
   setLastOutputAt: (at: string | null) => void;
+  setTurnRunning: (running: boolean) => void;
   setAttribution: (attribution: SessionAttribution) => void;
   addSender: (entry: PlatformSenderEntry) => void;
   addVerdict: (verdict: PlatformVerdict) => void;
@@ -214,6 +216,7 @@ export const createSessionsSlice: StateCreator<
     sessionId: null,
     runStarts: [],
     lastOutputAt: null,
+    turnRunning: false,
     attribution: NO_ATTRIBUTION,
     continuedFrom: null,
     queuedPrompts: [],
@@ -268,6 +271,7 @@ export const createSessionsSlice: StateCreator<
       })),
     setRunStarts: (list) => set({ runStarts: list }),
     setLastOutputAt: (at) => set({ lastOutputAt: at }),
+    setTurnRunning: (running) => set({ turnRunning: running }),
     setAttribution: (attribution) => set({ attribution }),
     addSender: (entry) =>
       set((s) => ({
@@ -397,6 +401,7 @@ export const createSessionsSlice: StateCreator<
         messages: [],
         runStarts: [],
         lastOutputAt: null,
+        turnRunning: false,
         attribution: NO_ATTRIBUTION,
         continuedFrom: null,
         queuedPrompts: [],
