@@ -21,7 +21,12 @@ const KEY = { id: "conn-key", name: "Anthropic", templateId: "anthropic" };
 const DOLLAR = 1_000_000;
 
 const state = vi.hoisted(() => ({
-  parent: null as { id: string; name: string } | null,
+  agents: [] as {
+    id: string;
+    name: string;
+    parentId: string | null;
+    spawnedBy: string | null;
+  }[],
   status: undefined as unknown,
 }));
 
@@ -35,8 +40,12 @@ vi.mock("../../store.js", () => ({
     }),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
+  useAgents: () => ({
+    data: { list: state.agents, shared: [] },
+    isPending: false,
+  }),
   useAgentDisplayName: (agentId: string) =>
-    agentId === "agent-tester" ? "tester" : "builder",
+    state.agents.find((agent) => agent.id === agentId)?.name ?? agentId,
   useAgent: () => undefined,
 }));
 vi.mock("../../modules/spend/api/mutations.js", () => ({
@@ -47,9 +56,6 @@ vi.mock("../../modules/agents/components/avatar/agent-avatar.js", () => ({
 }));
 vi.mock("../../modules/providers/components/card-icon.js", () => ({
   CardIcon: () => null,
-}));
-vi.mock("../../modules/agents/hooks/use-root-driver.js", () => ({
-  useRootDriver: () => state.parent,
 }));
 vi.mock("../../modules/sessions/api/session-pair.js", () => ({
   useProviderConnections: () => ({
@@ -128,8 +134,12 @@ const render = (agentId: string) =>
   );
 
 describe("the Daily limit card of a sub-agent", () => {
+  /* UNIT_BOUNDARY_DESCRIPTION: the agents the user sees, as the server lists them: tester's stored parent is builder. The card reads the parent from this list. */
   beforeEach(() => {
-    state.parent = { id: BUILDER, name: "builder" };
+    state.agents = [
+      { id: BUILDER, name: "builder", parentId: null, spawnedBy: null },
+      { id: TESTER, name: "tester", parentId: BUILDER, spawnedBy: null },
+    ];
     state.status = statusOfTester("with its own limits");
   });
 
@@ -144,9 +154,8 @@ describe("the Daily limit card of a sub-agent", () => {
     );
     expect(html).toContain("$2");
     expect(html).not.toContain("$10");
-    expect(html).toContain(">builder</button>");
-    expect(html).toContain(
-      "Its spend also counts toward the spend limits of that agent",
+    expect(html).toMatch(
+      /This agent is a sub-agent of <button[^>]*>builder<\/button>\. Its spend also counts toward the spend limits of that agent/,
     );
   });
 
@@ -164,7 +173,6 @@ describe("the Daily limit card of a sub-agent", () => {
 
   // TEST_SCENARIO: an agent with no parent keeps the card it had: its help says the limit counts its sub-agents too, and no note names another agent.
   it("names no other agent on the card of an agent with no parent", () => {
-    state.parent = null;
     state.status = {
       ...statusOfTester("with none"),
       limits: [limit({ kind: "agent", agentId: BUILDER }, 10, 7)],
@@ -172,6 +180,7 @@ describe("the Daily limit card of a sub-agent", () => {
     const html = render(BUILDER);
 
     expect(html).toContain(AGENT_LIMIT_HELP);
+    expect(html).not.toContain("sub-agent of");
     expect(html).not.toContain("also counts toward");
     expect(html).toContain(
       'aria-label="Change the daily spend limit for builder"',

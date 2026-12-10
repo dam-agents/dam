@@ -18,8 +18,8 @@ export function RootDriverSpendNote({
       >
         {root.name}
       </Button>
-      . Its spend also counts toward the spend limits of that agent, so it stops
-      at those limits too.
+      . Its spend counts toward the spend limits of that agent, so it stops at
+      those limits.
     </p>
   );
 }
