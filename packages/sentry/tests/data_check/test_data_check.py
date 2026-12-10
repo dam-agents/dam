@@ -19,11 +19,13 @@ import urllib.request
 import httpx
 import pytest
 from sentry.audit import AuditSender
+from sentry.classification import NullDetector
 from sentry.data_rules.opa import DEFAULT_DECISION_PATH, OpaClient, create_opa_client
+from sentry.decide import MAX_CLASSIFIABLE_TEXT, NO_CLASSIFIER
 from sentry.store import CachedCatalogue, MemoryDestinationStore, MemoryRuleStore, publish_stored, write_and_publish
 from sentry.util.secrets import Secret
 
-from platform_sentry.data_check.check import NO_POLICY, NO_SENTENCE, Checker, PolicyCache
+from platform_sentry.data_check.check import NO_SENTENCE, Checker
 from platform_sentry.data_check.server import serve
 
 HOST = "api.githubcopilot.com"
@@ -110,7 +112,6 @@ class World:
             publish_stored(self.rules, opa_url)
         self.detector = Findings()
         self.checker = Checker(
-            policy=PolicyCache(self.rules, ttl=0),
             catalogue=CachedCatalogue(self.destinations, ttl=0),
             detector=self.detector,
             opa=opa or create_opa_client(base_url=opa_url, max_retries=0),
@@ -232,10 +233,10 @@ def test_a_call_nobody_is_behind_meets_no_exception(world):
 @pytest.mark.parametrize(
     ("outcome", "asked"),
     [
-        ("mask", "the policy asks to mask it"),
-        ("redact", "the policy asks to redact it"),
-        ("require_approval", "the policy asks for an approval first"),
-        ("escalate", "the policy asks to escalate it"),
+        ("mask", "the policy asks to mask"),
+        ("redact", "the policy asks to redact"),
+        ("require_approval", "the policy asks to require approval"),
+        ("escalate", "the policy asks to escalate"),
     ],
 )
 def test_an_outcome_this_version_does_not_carry_out_is_refused_and_named(world, outcome, asked):
@@ -318,16 +319,57 @@ def test_a_classifier_that_fails_is_undecided(world, monkeypatch):
     assert world.check("add_issue_comment", SIGN_OFF)[1]["verdict"] == "undecided"
 
 
-def test_data_rules_that_cannot_be_read_are_undecided_and_the_last_read_stays(world, monkeypatch):
-    assert world.check("add_issue_comment", SIGN_OFF_WITH_EMAIL)[1]["verdict"] == "deny"
+def test_the_check_decides_by_what_opa_serves_and_reads_no_rule_store(world, monkeypatch):
+    """The fired rules' sentences are OPA's answer's: the rule store down changes no answer."""
     monkeypatch.setattr(world.rules, "composed", lambda: (_ for _ in ()).throw(ConnectionError("database down")))
+    monkeypatch.setattr(world.rules, "stored", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("database down")))
     assert world.check("add_issue_comment", SIGN_OFF_WITH_EMAIL)[1]["policy"] == [SENTENCE]
+    assert world.check("add_issue_comment", SIGN_OFF) == (200, {"verdict": "allow"})
 
-    fresh = PolicyCache(world.rules, ttl=0)
-    with pytest.raises(ConnectionError):
-        fresh.get()
-    world.checker.policy = fresh
-    assert world.check("add_issue_comment", SIGN_OFF) == (200, {"verdict": "undecided", "reason": NO_POLICY})
+
+def test_no_classifier_is_undecided_and_the_null_detector_finds_nothing(world):
+    world.checker.detector = None
+    assert world.check("add_issue_comment", SIGN_OFF_WITH_EMAIL) == (
+        200,
+        {"verdict": "undecided", "reason": NO_CLASSIFIER},
+    )
+    world.checker.detector = NullDetector()
+    assert world.check("add_issue_comment", SIGN_OFF_WITH_EMAIL) == (200, {"verdict": "allow"})
+
+
+def test_arguments_too_large_to_classify_are_undecided(world):
+    status, answer = world.check("add_issue_comment", {**ISSUE, "body": "a" * (MAX_CLASSIFIABLE_TEXT + 1)})
+    assert (status, answer["verdict"]) == (200, "undecided")
+    assert answer["reason"].startswith("the arguments are too large to classify")
+
+
+@pytest.mark.parametrize("escaped", [r"\ud800", r"x\ude00y"], ids=["high", "low"])
+def test_arguments_with_a_lone_surrogate_are_undecided(world, escaped):
+    """JSON may escape a surrogate code unit with no other half (an escaped pair reads as its one
+    character); the check refuses it, as not well-formed Unicode, and never classifies it."""
+    body = json.dumps(
+        {
+            "agent": {"id": AGENT_ID, "name": "qa-signoff"},
+            "connection": {"id": "c", "name": "github-mcp"},
+            "host": HOST,
+            "tool": "add_issue_comment",
+            "operations": [],
+            "people": [ALICE],
+            "arguments": {**ISSUE, "body": "PLACEHOLDER"},
+        }
+    ).replace("PLACEHOLDER", escaped)
+    req = urllib.request.Request(
+        world.base + "/v1/data-check",
+        method="POST",
+        data=body.encode(),
+        headers={"content-type": "application/json", "authorization": f"Bearer {CHECK_TOKEN}"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as response:
+        answer = json.load(response)
+    assert answer == {
+        "verdict": "undecided",
+        "reason": "the arguments are not well-formed Unicode (surrogate code units)",
+    }
 
 
 def test_the_token_guards_the_check(world):

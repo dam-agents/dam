@@ -27,7 +27,7 @@ ENFORCING = {"agent-w": {"name": "workbench"}, "agent-q": {"name": "qa-signoff"}
 def entry(host: str, *types: str) -> dict:
     return {
         "host_pattern": host,
-        "data_destination_types": list(types) or ["unknown"],
+        "data_destination_types": [*types, "unknown"],
         "data_destination_category": "external",
         "data_destination_trust_level": "UNTRUSTED_EXTERNAL",
         "source": "platform",
@@ -52,7 +52,7 @@ def test_one_untrusted_external_entry_for_each_host_a_connection_calls(stores, s
     assert stores.of("platform") == [entry("api.githubcopilot.com", "github"), entry("mcp.tracker.example")]
     # The data check resolves the host from the same store, as a GitHub destination.
     resolved = live_catalogue(stores.destinations).resolve("api.githubcopilot.com")
-    assert resolved.entry.source == "platform" and resolved.types == ("github",)
+    assert resolved.entry.source == "platform" and resolved.types == ("github", "unknown")
 
 
 def test_the_type_comes_from_the_template_first():

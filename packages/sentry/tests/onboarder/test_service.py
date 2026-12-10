@@ -126,5 +126,6 @@ def test_opa_down_stops_no_other_step(monkeypatch, dam, stores, caplog):
     svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]))
     stores.fake_opa.refuse = True
     assert svc.run_once()
-    assert '"data-rules-unpublished"' in caplog.text
+    (line,) = [json.loads(r.getMessage()) for r in caplog.records if '"data-rules-unpublished"' in r.getMessage()]
+    assert "error(s) occurred" in line["opa_detail"], "what OPA answered is logged, apart from the error"
     assert dam.policy["rulesVersion"] == 1 and svc.agents["agent-w"]["status"] == "decided"

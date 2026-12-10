@@ -14,6 +14,7 @@ from sentry.policy_split import DataRule, RoleRule, Unclear
 from sentry.policy_split.models import Draft, Quote
 
 from platform_sentry.onboarder import agent_policy as agent_module
+from platform_sentry.onboarder import data_rules
 from platform_sentry.onboarder.clients import SentryApi
 from platform_sentry.onboarder.log import LOGGER_NAME
 from tests.onboarder.fakes import (
@@ -450,3 +451,16 @@ def test_a_write_the_store_refuses_is_logged_and_the_earlier_rules_stay(world, d
     world["box"]["retry"] = 0.0
     world["step"]()
     assert stores.agent("agent-w")["policy"]["version"] == "2"
+
+
+def test_an_agent_id_the_store_cannot_read_by_is_a_refused_write(stores, caplog):
+    """The store refuses to read a scope that is no agent name, as it refuses to write one: no rules
+    are written for it, the refusal is logged once a retry period, and nothing raises for the loop."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    body = data_rules.write_body(data_rules.company_policy.Split(), 1, {}, agent_id="")
+    entry: dict = {}
+    for _ in range(2):
+        assert not data_rules.write_rules(stores.rules, stores.data.opa, body, entry, agent_id="")
+    (line,) = [json.loads(r.getMessage()) for r in caplog.records if '"data-rules-refused"' in r.getMessage()]
+    assert line["agent"] == "" and line["errors"]
+    assert stores.writes("") == [] and stores.fake_opa.puts == []

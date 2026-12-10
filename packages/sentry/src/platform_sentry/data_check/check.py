@@ -7,34 +7,32 @@
   - ``allow``: ``{"verdict": "allow"}``;
   - ``block`` with sentences: ``{"verdict": "deny", "policy": [sentence, ...], "carries": ...}``,
     each sentence once, in the order the rules fired;
-  - ``block`` with no sentence (the shipped rules, before the onboarder wrote the company
-    policy's): ``undecided``, because no policy sentence states the refusal;
-  - ``undecided``: ``undecided``, with the reason ``decide()`` gave.
+  - ``block`` with no sentence: ``undecided``, because no policy sentence states the refusal. The
+    sentences are OPA's answer's, from the policy it serves: the shipped rules, in force before
+    the onboarder first wrote the company policy's, state none;
+  - ``undecided``: ``undecided``, with the reason ``decide()`` gave, such as OPA's failure, "no
+    classifier configured", "the arguments are too large to classify (...)" or "the arguments
+    are not well-formed Unicode (surrogate code units)".
 
   The reason is for the log; the gate refuses an undecided call with a retry.
-- ``PolicyCache``: the composed data rules, read again from the rule store at most every TTL, so a
-  write of the onboarder reaches the check; the last policy read stays in force while the store
-  cannot be read.
-- ``Checker``: the stores, the detector, OPA and the audit, and ``check(question)``.
+- ``Checker``: the catalogue, the detector, OPA and the audit, and ``check(question)``. The data
+  rules are the ones OPA serves, as the onboarder publishes them: the check reads no rule store,
+  and a write of the onboarder reaches it once OPA serves it.
 """
 
 from __future__ import annotations
 
 import threading
-import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from sentry.audit import AuditSender
 from sentry.classification import Detector
 from sentry.data_rules.opa import OpaClient
-from sentry.data_rules.written import ComposedPolicy
 from sentry.decide import ALLOW, BLOCK, Decision, decide
-from sentry.store import CachedCatalogue, RuleStore
+from sentry.store import CachedCatalogue
 
 NO_SENTENCE = "refused by rules no policy sentence states: the policy's data rules are not in force yet"
-NO_POLICY = "the data rules could not be read"
 
 
 def valid_question(doc: Any) -> dict[str, Any] | None:
@@ -83,34 +81,6 @@ def answer_of(decision: Decision) -> dict[str, Any]:
     return {"verdict": "undecided", "reason": decision.reason or "no decision"}
 
 
-class PolicyCache:
-    """The rule store's composed policy, read again at most every ``ttl`` seconds."""
-
-    def __init__(self, store: RuleStore, ttl: float = 5.0, clock: Callable[[], float] = time.monotonic) -> None:
-        self._store = store
-        self._ttl = ttl
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._value: tuple[float, ComposedPolicy] | None = None
-
-    def get(self) -> ComposedPolicy:
-        """The policy; the last one read when the store cannot be read now. Raises when none was
-        ever read."""
-        with self._lock:
-            if self._value is not None and self._clock() - self._value[0] < self._ttl:
-                return self._value[1]
-        try:
-            policy = self._store.composed()
-        except Exception:
-            with self._lock:
-                if self._value is not None:
-                    return self._value[1]
-            raise
-        with self._lock:
-            self._value = (self._clock(), policy)
-        return policy
-
-
 class LockedDetector:
     """A detector one call at a time: the model is shared by every request thread."""
 
@@ -125,29 +95,24 @@ class LockedDetector:
 
 @dataclass
 class Checker:
-    """What a check needs: the composed policy, the catalogue, the detector, OPA and the audit."""
+    """What a check needs: the catalogue, the detector, OPA and the audit. With no detector
+    (``None``) every call is undecided ("no classifier configured"); a check that means to find
+    nothing is given ``sentry.classification.NullDetector``."""
 
-    policy: PolicyCache
     catalogue: CachedCatalogue
     detector: Detector | None
     opa: OpaClient
     audit: AuditSender | None = None
 
-    def check(self, question: dict[str, Any]) -> tuple[dict[str, Any], Decision | None]:
-        """The answer to a valid question, and the decision it comes from (None when the data rules
-        could not be read). The processing agent is the Agent's id, as the onboarder names it in
-        the data rules."""
-        try:
-            policy = self.policy.get()
-        except Exception:  # noqa: BLE001 - no data rules to decide by: undecided
-            return {"verdict": "undecided", "reason": NO_POLICY}, None
+    def check(self, question: dict[str, Any]) -> tuple[dict[str, Any], Decision]:
+        """The answer to a valid question, and the decision it comes from. The processing agent is
+        the Agent's id, as the onboarder names it in the data rules."""
         arguments = question.get("arguments")
         decision = decide(
             arguments if arguments is not None else {},
             host=question["host"],
             agent=question["agent"]["id"],
             people=people_of(question),
-            policy=policy,
             catalogue=self.catalogue,
             detector=self.detector,
             opa=self.opa,

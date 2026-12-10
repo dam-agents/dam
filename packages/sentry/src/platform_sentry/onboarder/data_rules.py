@@ -140,29 +140,36 @@ def write_rules(
     """Write the version's data rules to the store, and publish the policy they compose to OPA,
     unless the store holds them already. Returns whether the store holds them afterwards. A write
     the store refuses or OPA does not take is logged, leaves the rules as they were, and is not
-    tried again before ``retry_seconds`` (``entry["data_failed"]``, in memory only). Raises when
-    the store cannot be reached."""
+    tried again before ``retry_seconds`` (``entry["data_failed"]``, in memory only). A scope the
+    store refuses to read (an Agent id that is not a name) is such a refused write: no rules are
+    written for it. Raises when the store cannot be reached."""
     scope_kind, agent_name = (ORGANISATION, "") if agent_id is None else (AGENT, agent_id)
     scope = {} if agent_id is None else {"agent": agent_id}
-    held = store.stored(scope_kind, agent_name)
-    if held is not None and _canonical(held.stored_form()) == _canonical(body):
-        entry.pop("data_failed", None)
-        return True
     digest = hashlib.sha256(_canonical(body).encode()).hexdigest()[:16]
     failed = entry.get("data_failed") or {}
-    if failed.get("digest") == digest and time.time() - failed.get("at", 0) < retry_seconds:
-        return False
+    waiting = failed.get("digest") == digest and time.time() - failed.get("at", 0) < retry_seconds
     try:
+        held = store.stored(scope_kind, agent_name)
+        if held is not None and _canonical(held.stored_form()) == _canonical(body):
+            entry.pop("data_failed", None)
+            return True
+        if waiting:
+            return False
         write_and_publish(store, body, scope_kind=scope_kind, agent_name=agent_name, opa=opa.client)
     except (WriteRefused, PublishFailed) as err:
+        if waiting:
+            return False
         entry["data_failed"] = {"digest": digest, "at": time.time()}
         refused = isinstance(err, WriteRefused)
+        # A refusal of OPA's says why in its detail (a compile error, say): the policy's text,
+        # never a call's data.
         log(
             "data-rules-refused" if refused else "data-rules-not-published",
             **scope,
             version=body["policy"]["version"],
             rules=len(body["rules"]),
             errors=list(err.errors) if refused else [str(err)[:300]],
+            **({} if refused or not err.detail else {"detail": err.detail[:300]}),
         )
         return False
     entry.pop("data_failed", None)

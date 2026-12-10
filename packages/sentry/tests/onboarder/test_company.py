@@ -444,6 +444,8 @@ def test_a_write_the_store_refuses_or_opa_does_not_take_keeps_the_earlier_rules(
     assert dam.policy["rulesVersion"] == 2, "the platform's rules go on regardless"
     (line,) = [json.loads(r.getMessage()) for r in caplog.records if f'"{event}"' in r.getMessage()]
     assert line["version"] == "2" and line["errors"]
+    if event == "data-rules-not-published":
+        assert "error(s) occurred" in line["detail"], "what OPA answered is logged, apart from the error"
     # Not sent again before the retry period, then sent again.
     puts = len(stores.writes())
     company["step"]()

@@ -15,9 +15,12 @@ Each entry:
 - **type**: from the Connection's Template, by its id (``DestinationTypes.templates``: a GitHub
   Template gives ``github``). A custom MCP server Template names no service, so its type comes
   from the server's own host when that host is, or is under, a known service's domain
-  (``DestinationTypes.hosts``: GitHub's MCP server domain gives ``github``). Otherwise
-  ``unknown``: no type. Both tables are configuration (``SENTRY_DESTINATION_TYPES``, set by the
-  chart), never code: the onboarder names no host and no Template of its own.
+  (``DestinationTypes.hosts``: GitHub's MCP server domain gives ``github``). Otherwise none.
+  Both tables are configuration (``SENTRY_DESTINATION_TYPES``, set by the chart), never code: the
+  onboarder names no host and no Template of its own. The types always end in ``unknown`` too
+  (``["github", "unknown"]``), as the store keeps every written entry: a rule for ``unknown``
+  destinations still catches a host a Connection names. The sync writes them so, and so finds
+  the store's entries equal to its own.
 - **category**: ``external``. A host inside the cluster gets no entry: a written entry never makes
   a destination internal, and an in-cluster host keeps what the operator's catalogue says of it.
 - **trust**: ``UNTRUSTED_EXTERNAL``, always: a written entry never trusts a destination.
@@ -98,8 +101,7 @@ class DestinationTypes:
 
 def entries(connections: list[dict], types: DestinationTypes | None = None) -> list[dict]:
     """One entry for each host outside the cluster the Connections call, sorted by host. Two
-    Connections on one host give one entry, with the types either gives (``unknown`` only when
-    none gives another)."""
+    Connections on one host give one entry, with the types either gives, then ``unknown``."""
     types = types or DestinationTypes()
     by_host: dict[str, set[str]] = {}
     for conn in connections:
@@ -113,7 +115,7 @@ def entries(connections: list[dict], types: DestinationTypes | None = None) -> l
         out.append(
             {
                 "host_pattern": host,
-                "data_destination_types": known or [NO_TYPE],
+                "data_destination_types": [*known, NO_TYPE],
                 "data_destination_category": CATEGORY,
                 "data_destination_trust_level": TRUST_LEVEL,
             }

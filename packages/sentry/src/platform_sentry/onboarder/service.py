@@ -130,7 +130,14 @@ class Service:
             try:
                 data_rules.keep_published(self.data.store, self.data.opa)
             except Exception as err:  # noqa: BLE001 - the store or OPA down: tried again next loop
-                log("data-rules-unpublished", error=type(err).__name__, detail=str(err)[:300])
+                # OPA's own answer (a compile error, say) is the PublishFailed's detail, not its text.
+                opa_said = getattr(err, "detail", None)
+                log(
+                    "data-rules-unpublished",
+                    error=type(err).__name__,
+                    detail=str(err)[:300],
+                    **({"opa_detail": opa_said[:300]} if isinstance(opa_said, str) and opa_said else {}),
+                )
             try:
                 destinations.sync(
                     self.destinations,

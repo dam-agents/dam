@@ -87,9 +87,7 @@ def handler(checker: Checker, token: Secret) -> type[BaseHTTPRequestHandler]:
                 tool=question["tool"],
                 operations=question.get("operations", []),
                 people=[p.get("username") for p in question.get("people") or [] if isinstance(p, dict)],
-                decided=None
-                if decision is None
-                else {
+                decided={
                     "outcome": decision.outcome,
                     "enforcement_type": decision.enforcement_type,
                     "rules": list(decision.triggered_rules),

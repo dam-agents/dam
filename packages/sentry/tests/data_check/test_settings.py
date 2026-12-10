@@ -6,7 +6,6 @@ import json
 import logging
 
 from platform_sentry.data_check import __main__ as entry
-from platform_sentry.data_check.check import PolicyCache
 from platform_sentry.data_check.server import LOGGER_NAME
 from platform_sentry.data_check.settings import Settings
 
@@ -19,7 +18,6 @@ NAMES = [
     "SENTRY_DATABASE_URL_FILE",
     "SENTRY_OPA_URL",
     "SENTRY_OPA_TIMEOUT_SECONDS",
-    "SENTRY_POLICY_TTL_SECONDS",
     "SENTRY_DESTINATIONS_TTL_SECONDS",
     "SENTRY_INTERNAL_HOSTS",
     "SENTRY_CLASSIFIER",
@@ -37,7 +35,7 @@ def test_the_defaults(monkeypatch):
     clear(monkeypatch)
     s = Settings.from_env()
     assert (s.host, s.port, s.opa_url, s.opa_timeout_seconds) == ("0.0.0.0", 9191, "http://127.0.0.1:8181", 2.0)
-    assert (s.policy_ttl_seconds, s.destinations_ttl_seconds) == (5.0, 5.0)
+    assert s.destinations_ttl_seconds == 5.0
     assert s.internal_hosts == ("*.svc.cluster.local", "*.svc")
     assert (s.classifier, s.audit_url, s.audit_namespace) == ("model", "", "platform-agents")
     assert s.problems() == [
@@ -75,16 +73,35 @@ def test_the_entry_point_refuses_to_start_without_its_settings(monkeypatch, capl
     assert line["event"] == "config-invalid" and line["problems"]
 
 
-def test_the_policy_is_read_again_only_after_its_ttl():
-    class Store:
-        reads = 0
+def test_the_classifier_none_checks_with_the_null_detector(monkeypatch, caplog):
+    """``none`` classifies with no classifier, which finds nothing: decide() is undecided for no
+    detector at all, so the entry point gives it the null one."""
+    import sentry.store.postgres as postgres
+    from sentry.classification import NullDetector
 
-        def composed(self):
-            Store.reads += 1
-            return Store.reads
+    from platform_sentry.data_check import server
 
-    now = [0.0]
-    cache = PolicyCache(Store(), ttl=5, clock=lambda: now[0])
-    assert (cache.get(), cache.get()) == (1, 1)
-    now[0] = 5.0
-    assert cache.get() == 2
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    monkeypatch.setattr(entry, "_configure_logging", lambda: None)
+    clear(monkeypatch)
+    monkeypatch.setenv("SENTRY_DATA_CHECK_TOKEN", "check-token")
+    monkeypatch.setenv("SENTRY_DATABASE_URL", "postgresql://sentry@postgres/sentry")
+    monkeypatch.setenv("SENTRY_CLASSIFIER", "none")
+    monkeypatch.setattr(postgres, "migrate", lambda dsn: None)
+    monkeypatch.setattr(postgres, "create_pool", lambda dsn: object())
+    monkeypatch.setattr(postgres, "PostgresDestinationStore", lambda pool: object())
+    built = {}
+
+    class Server:
+        server_address = ("127.0.0.1", 9191)
+
+        def serve_forever(self) -> None:
+            pass
+
+    def serve(checker, token, host, port):
+        built["checker"] = checker
+        return Server()
+
+    monkeypatch.setattr(server, "serve", serve)
+    assert entry.main() == 0
+    assert isinstance(built["checker"].detector, NullDetector)
