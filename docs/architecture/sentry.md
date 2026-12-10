@@ -1,6 +1,6 @@
 # Sentry
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 **Sentry** is an optional extension that fills in the platform's access rules for an Agent and checks the data its tool calls carry.
 One chart value, `sentry.enabled`, installs it with the release.
@@ -29,6 +29,7 @@ OPA keeps its policy in memory only, so once a loop the onboarder publishes the 
 The onboarder also fills the destination catalogue that the data rules match on.
 It writes one entry for each outside host the Agents' Connections call, with the type that the Connection's Template or the host's domain gives (the chart's `sentry.destinationTypes`).
 A written entry is always external and untrusted, and never replaces an operator's.
+Its types always hold `unknown` too, so a rule for unknown destinations still catches the host it names.
 
 The onboarder keeps what it decided and split in a ConfigMap, so a restart decides and splits nothing again.
 
@@ -39,13 +40,15 @@ The data check decides in its own process, with no other service to wait for:
 
 1. It classifies the call's arguments with the model, which finds personal data such as names, email addresses and phone numbers.
 2. It builds the request as the data rules read it: the destination from the catalogue, the Agent, and the people the call is made for.
-   The people count as one, with the roles all of them hold.
+   Every person counts: a rule's exception for roles holds only when each of them holds one of its roles.
 3. It asks OPA, which serves the composed policy, for the decision.
-4. It maps the rules that fired to the policy sentences they came from.
+4. It maps the rules that fired to the policy sentences they came from, as OPA's answer states them.
 
 A refusal quotes those sentences and says what the call carries, such as "personal contact details".
 A refusal that no sentence states, from the rules sentry ships before the company policy's are written, is undecided, and so is any call it cannot decide.
-The data check reads the rule store and the catalogue again every few seconds, so a write of the onboarder reaches it without a restart.
+Arguments too large to classify, or that are not well-formed Unicode, are undecided too, and never classified in part.
+The data check decides by the policy OPA serves, so a write of the onboarder reaches it once published.
+It reads the catalogue again every few seconds.
 
 ### What the chart installs
 
