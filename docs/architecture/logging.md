@@ -1,6 +1,6 @@
 # Logging
 
-Last verified: 2026-12-02
+Last verified: 2026-12-10
 
 The `api-server`, the `controller` and the `gateway` each write structured logs, one JSON object per line.
 The `api-server`'s logs also carry the **security audit trail**: a record at every security decision, so an investigator can tell who did what, to what, and whether it was allowed.
@@ -78,6 +78,9 @@ The `gateway` runs Envoy, which cannot host an SDK.
 Its telemetry is set in the Envoy configuration that the `controller` renders for each gateway.
 When the install exports telemetry, a gateway sends traces, access logs and a fixed list of Envoy statistics to the collector.
 The access log goes to stdout as well.
+Each access log line then names why a connection to the upstream failed, as `upstream_transport_failure_reason`: a refused or timed-out connect, or the TLS error behind a failed handshake.
+The `UF` flag alone does not say which.
+This text can quote an upstream certificate's names, so the line written without an exporter leaves it out.
 
 An operator can turn on `controller.gatewayAccessLog` for an install without an exporter.
 Each gateway then writes one access log line per request to stdout, and exports nothing.

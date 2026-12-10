@@ -1514,6 +1514,8 @@ func dualAccessLog(p bootstrapParams, serviceName, agentID, fileChain, otlpChain
 	}
 }
 
+var upstreamTransportFailureReason = [2]string{"upstream_transport_failure_reason", "%UPSTREAM_TRANSPORT_FAILURE_REASON%"}
+
 func hcmAccessLog(p bootstrapParams, host, fileChain, otlpChain, statPrefix string) []any {
 	fields := [][2]string{
 		{"method", "%REQ(:METHOD)%"},
@@ -1527,7 +1529,7 @@ func hcmAccessLog(p bootstrapParams, host, fileChain, otlpChain, statPrefix stri
 		{"bytes_sent", "%BYTES_SENT%"},
 	}
 	if p.OTel.AccessLogs {
-		fields = append(fields, [2]string{"x_request_id", "%REQ(X-REQUEST-ID)%"})
+		fields = append(fields, [2]string{"x_request_id", "%REQ(X-REQUEST-ID)%"}, upstreamTransportFailureReason)
 		return dualAccessLog(p, gatewayOTelServiceName, p.InstanceID, fileChain, otlpChain, statPrefix, "%REQ(:METHOD)% %REQ_WITHOUT_QUERY(:PATH)% %RESPONSE_CODE%", fields, nil, true)
 	}
 	fileJSON := ev{
@@ -1568,6 +1570,7 @@ func collectorAccessLog(p bootstrapParams) []any {
 		{"path", "%REQ_WITHOUT_QUERY(:PATH)%"},
 		{"response_code", "%RESPONSE_CODE%"},
 		{"response_flags", "%RESPONSE_FLAGS%"},
+		upstreamTransportFailureReason,
 		{"duration_ms", "%DURATION%"},
 		{"upstream_host", "%UPSTREAM_HOST%"},
 	}
@@ -1579,6 +1582,7 @@ func l4AccessLog(p bootstrapParams) []any {
 		{"requested_server_name", "%REQUESTED_SERVER_NAME%"},
 		{"upstream_host", "%UPSTREAM_HOST%"},
 		{"response_flags", "%RESPONSE_FLAGS%"},
+		upstreamTransportFailureReason,
 		{"duration_ms", "%DURATION%"},
 		{"bytes_received", "%BYTES_RECEIVED%"},
 		{"bytes_sent", "%BYTES_SENT%"},
