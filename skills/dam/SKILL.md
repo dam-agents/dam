@@ -265,7 +265,7 @@ dam agent delete tester --yes
   Only the user continues past a limit.
 - A parent grants its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
   The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
-  The platform refuses a connection the parent does not hold, and any Slack connection; only the user, signed in, grants a sub-agent those.
+  The platform refuses a connection the parent does not hold; only the user, signed in, grants a sub-agent that.
   `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it, a model provider too.
   With an agent's key, a name is read among the connections the parent holds, which `dam connection list <agent>` shows.
 - A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
@@ -518,6 +518,9 @@ dam connection scope github --agent my-agent --json
 `dam connection grant <agent> --connection <sign-in or installation>` gives the agent everything it reaches: every account, repository and permission.
 `--full-access` with `--agent` does the same for an agent that holds it with a scope.
 Setting a scope needs the user signed in: from inside a DAM agent it is refused, so print the command for the user to run.
+Giving any agent a Slack connection needs the user signed in too, whatever key you hold, with `dam connection grant`, `--connection` at a create or a kit apply alike.
+Print the command for the user to run, or link the agent's **Connections** page.
+Taking one back with `dam connection revoke` needs nobody signed in.
 Use either only when the user asks for that, and tell them what it reaches.
 `dam connection list <agent>` marks such a grant `FULL ACCESS`.
 When you are an agent and ask for a GitHub App installation for yourself, name what you need with `--repositories` and `--permissions` on `dam connection connect github-app`: your owner sees it on the page where they enter the key, and you are given the installation with that scope.

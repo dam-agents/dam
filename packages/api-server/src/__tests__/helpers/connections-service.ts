@@ -263,17 +263,6 @@ export function serviceHarness(opts: {
         rows.delete(id);
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
       },
-      deleteUnlessChannelLimited: async (id, ownerId) => {
-        if (rows.get(id)?.ownerId !== ownerId) return false;
-        const limited = agentsOf(id).some(
-          (agentId) =>
-            (grantChannels.get(grantKey(id, agentId)) ?? null) !== null,
-        );
-        if (limited) return false;
-        rows.delete(id);
-        for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
-        return true;
-      },
       grant: async (c, a, toolAccess, own) => {
         if (opts.grantSetFails?.(c)) throw new Error("grant failed");
         grantOne(c, a, toolAccess, null, own);
@@ -350,19 +339,6 @@ export function serviceHarness(opts: {
               grantScopes.get(grantKey(connectionId, agentId))?.derivedKey ??
               null,
           })),
-      limitedGrantHolders: async (connectionIds) => {
-        const holders = new Map<string, Set<string>>();
-        for (const key of grants) {
-          const [connectionId, agentId] = key.split("|");
-          if (!connectionId || !agentId) continue;
-          if (!connectionIds.includes(connectionId)) continue;
-          if ((grantChannels.get(key) ?? null) === null) continue;
-          const set = holders.get(connectionId) ?? new Set<string>();
-          set.add(agentId);
-          holders.set(connectionId, set);
-        }
-        return holders;
-      },
       listGrantKeys: async (c) => [
         ...new Set(
           [...grantScopes]

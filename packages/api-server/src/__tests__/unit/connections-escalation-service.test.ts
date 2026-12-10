@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the Connections service holds every grant of Connections to what its granting principal holds, where the grants are written. An Agent that acts grants only a Connection it holds itself, with its own tool access, and brings only the hosts it reaches. A person's API key grants a sub-agent only what that sub-agent's parent holds. Only a person signed in grants without that boundary. An Agent takes any Connection back from its sub-agent, whoever granted it, a last model provider too.
+// TEST_OVERVIEW: the Connections service holds every grant of Connections to what its granting principal holds, where the grants are written. An Agent that acts grants only a Connection it holds itself, with its own tool access, and brings only the hosts it reaches. A person's API key grants a sub-agent only what that sub-agent's parent holds. Only a person signed in grants without that boundary, and only a person signed in gives any Agent a Slack Connection. An Agent takes any Connection back from its sub-agent, whoever granted it, a last model provider too, and any key takes back a grant that limits Slack channels.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -101,7 +101,8 @@ const slackBot = keyFor("slack-bot", "slack.com");
 const modelA = provider("model-a", "ibm-litellm");
 const modelB = provider("model-b", "curve-bender");
 
-type Who = "builder" | "ada's key" | "ada signed in";
+type Who =
+  "builder" | "builder, flagged signed in" | "ada's key" | "ada signed in";
 type Sync = Parameters<FanOutPort["syncEgressHosts"]>[0];
 
 /* TEST_OVERVIEW: one account: `builder` is an Agent of ada's, `tester` is builder's sub-agent, `scratch` is another Agent of ada's with no parent. The store is shared, so a request by one caller is read back by any other. */
@@ -133,10 +134,10 @@ function world(
       brandName: "Platform",
       ownerId: OWNER,
       store,
-      signedIn: who === "ada signed in",
+      signedIn: who === "ada signed in" || who === "builder, flagged signed in",
       parentOf: async (agentId) => parents[agentId] ?? null,
       grantCheck: grantCheckBy(
-        who === "builder"
+        who === "builder" || who === "builder, flagged signed in"
           ? { kind: "agent", id: BUILDER }
           : { kind: "user", id: OWNER },
       ),
@@ -206,51 +207,6 @@ describe("an Agent grants its sub-agent a Connection", () => {
 
     expect(w.heldBy(TESTER)).toEqual([]);
     expect(w.synced).toEqual([]);
-  });
-
-  // TEST_SCENARIO: builder holds a Slack Account, with a channel limit or with none; a Slack Connection is the owner's to grant, so nothing a parent holds on Slack reaches its sub-agent
-  it.each([
-    ["with no limit", {}],
-    ["limited to one channel", { channels: ["C1"] }],
-  ])("refuses a Slack Account builder holds %s", async (_, limit) => {
-    const w = world();
-    w.hold(BUILDER, "slack", limit);
-
-    await expect(
-      w
-        .as("builder")
-        .updateAgentConnections(TESTER, { grant: ["slack"], revoke: [] }),
-    ).rejects.toMatchObject({
-      code: "FORBIDDEN",
-      message:
-        'An agent never grants a Slack connection, "slack" included; only the owner, signed in, grants it.',
-    });
-
-    expect(w.heldBy(TESTER)).toEqual([]);
-  });
-
-  // TEST_SCENARIO: builder holds a header-only Slack bot token on another template beside its limited Slack Account; the token reaches the same Slack host, so passing it on would lift builder's channel limit for the sub-agent
-  it("refuses another Connection that sends a credential to Slack", async () => {
-    const w = world();
-    w.hold(BUILDER, "slack", { channels: ["C1"] });
-    w.hold(BUILDER, "slack-bot");
-
-    await expect(
-      w.as("builder").setAgentConnections(TESTER, ["slack-bot"]),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-
-    expect(w.heldBy(TESTER)).toEqual([]);
-  });
-
-  // TEST_SCENARIO: the owner, signed in, is bounded by nothing and grants the sub-agent a Slack Account
-  it("lets the owner, signed in, grant a sub-agent Slack", async () => {
-    const w = world();
-
-    await w
-      .as("ada signed in")
-      .updateAgentConnections(TESTER, { grant: ["slack"], revoke: [] });
-
-    expect(w.heldBy(TESTER)).toEqual(["slack"]);
   });
 
   // TEST_SCENARIO: builder's grant blocks tools that write, which is stricter than what a new grant starts with
@@ -519,6 +475,146 @@ describe("a person grants a sub-agent a Connection", () => {
       revoke: ["model-a", "news"],
     });
 
+    expect(w.heldBy(TESTER)).toEqual([]);
+  });
+});
+
+describe("who gives a Slack Connection", () => {
+  const SIGNED_IN_ONLY = (name: string) => ({
+    code: "FORBIDDEN",
+    message: `Only a person signed in gives a Slack connection, "${name}" included.`,
+  });
+
+  // TEST_SCENARIO: a person's API key, which a script or an Agent may hold, gives a Slack Account to an Agent with no parent, whether another grant of it carries a channel limit or none does
+  it.each([
+    ["with no limit anywhere", undefined],
+    ["while another grant limits it", ["C1"]],
+  ])("refuses a key giving a top-level Agent Slack %s", async (_, channels) => {
+    const w = world();
+    if (channels) w.hold(BUILDER, "slack", { channels });
+
+    await expect(
+      w
+        .as("ada's key")
+        .updateAgentConnections(SCRATCH, { grant: ["slack"], revoke: [] }),
+    ).rejects.toMatchObject(SIGNED_IN_ONLY("slack"));
+    await expect(
+      w.as("ada's key").setAgentConnections(SCRATCH, ["weather", "slack"]),
+    ).rejects.toMatchObject(SIGNED_IN_ONLY("slack"));
+
+    expect(w.heldBy(SCRATCH)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: builder holds a Slack Account, with a channel limit or with none, and gives it with its own key to its sub-agent or to another Agent; an Agent's key is never signed in, so a parent gives no Slack either
+  it.each([
+    ["with no limit, to its sub-agent", {}, TESTER],
+    ["limited to one channel, to its sub-agent", { channels: ["C1"] }, TESTER],
+    ["with no limit, to an Agent with no parent", {}, SCRATCH],
+  ])(
+    "refuses builder giving the Slack Account it holds %s",
+    async (_, limit, target) => {
+      const w = world();
+      w.hold(BUILDER, "slack", limit);
+
+      await expect(
+        w
+          .as("builder")
+          .updateAgentConnections(target, { grant: ["slack"], revoke: [] }),
+      ).rejects.toMatchObject(SIGNED_IN_ONLY("slack"));
+
+      expect(w.heldBy(target)).toEqual([]);
+    },
+  );
+
+  // TEST_SCENARIO: an Agent's request flagged signed in by mistake is still an Agent's, as the grant boundary reads it, so the flag gives it no Slack
+  it("refuses an Agent whose request is flagged signed in", async () => {
+    const w = world();
+    w.hold(BUILDER, "slack");
+
+    await expect(
+      w
+        .as("builder, flagged signed in")
+        .updateAgentConnections(TESTER, { grant: ["slack"], revoke: [] }),
+    ).rejects.toMatchObject(SIGNED_IN_ONLY("slack"));
+
+    expect(w.heldBy(TESTER)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a header-only bot token on another template reaches the same Slack host, so it is a Slack Connection too, from a key and from a parent alike
+  it("refuses another Connection that sends a credential to Slack", async () => {
+    const w = world();
+    w.hold(BUILDER, "slack-bot");
+
+    await expect(
+      w.as("ada's key").setAgentConnections(SCRATCH, ["slack-bot"]),
+    ).rejects.toMatchObject(SIGNED_IN_ONLY("slack-bot"));
+    await expect(
+      w.as("builder").setAgentConnections(TESTER, ["slack-bot"]),
+    ).rejects.toMatchObject(SIGNED_IN_ONLY("slack-bot"));
+
+    expect(w.heldBy(SCRATCH)).toEqual([]);
+    expect(w.heldBy(TESTER)).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the same key and the same parent still give a Connection that does not reach Slack
+  it("grants a key and a parent every other Connection", async () => {
+    const w = world();
+    w.hold(BUILDER, "weather");
+
+    await w
+      .as("ada's key")
+      .updateAgentConnections(SCRATCH, { grant: ["news"], revoke: [] });
+    await w
+      .as("builder")
+      .updateAgentConnections(TESTER, { grant: ["weather"], revoke: [] });
+
+    expect(w.heldBy(SCRATCH)).toEqual(["news"]);
+    expect(w.heldBy(TESTER)).toEqual(["weather"]);
+  });
+
+  // TEST_SCENARIO: the owner, signed in, gives the Slack Account and the bot token to a top-level Agent and to a sub-agent
+  it("lets the owner, signed in, give Slack to any Agent", async () => {
+    const w = world();
+
+    await w
+      .as("ada signed in")
+      .updateAgentConnections(SCRATCH, { grant: ["slack"], revoke: [] });
+    await w
+      .as("ada signed in")
+      .setAgentConnections(TESTER, ["slack", "slack-bot"]);
+
+    expect(w.heldBy(SCRATCH)).toEqual(["slack"]);
+    expect(w.heldBy(TESTER)).toEqual(["slack", "slack-bot"]);
+  });
+
+  // TEST_SCENARIO: a create names a Slack Account; the check of the set before the Agent exists refuses a key, so the create leaves nothing behind, and lets the owner signed in through
+  it("refuses a key before an Agent is made with Slack", async () => {
+    const w = world();
+
+    await expect(
+      w.as("ada's key").validateGrantSet(["weather", "slack"]),
+    ).rejects.toMatchObject(SIGNED_IN_ONLY("slack"));
+    await expect(
+      w.as("ada's key").validateGrantSet(["weather"]),
+    ).resolves.toBeUndefined();
+    await expect(
+      w.as("ada signed in").validateGrantSet(["slack"]),
+    ).resolves.toBeUndefined();
+  });
+
+  // TEST_SCENARIO: a key and a parent take back a grant that limits Slack channels: the limit cannot be lifted by giving the Slack Account again, so taking it is never refused
+  it("lets a key and a parent take back a channel-limited grant", async () => {
+    const w = world();
+    w.hold(SCRATCH, "slack", { channels: ["C1"] });
+    w.hold(SCRATCH, "weather");
+    w.hold(TESTER, "slack", { channels: ["C1"] });
+
+    await w.as("ada's key").setAgentConnections(SCRATCH, ["weather"]);
+    await w
+      .as("builder")
+      .updateAgentConnections(TESTER, { grant: [], revoke: ["slack"] });
+
+    expect(w.heldBy(SCRATCH)).toEqual(["weather"]);
     expect(w.heldBy(TESTER)).toEqual([]);
   });
 });

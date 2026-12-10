@@ -349,10 +349,10 @@ describe("dam connection revoke", () => {
     });
   });
 
-  // TEST_SCENARIO: the server refuses the revoke, because the grant limits the Slack channels the sub-agent reads; the user reads the server's sentence, and the command fails
+  // TEST_SCENARIO: the server refuses the revoke, because the sub-agent's grants changed while it was written; the user reads the server's sentence, and the command fails
   it("prints the server's sentence when the server refuses the revoke", async () => {
     const sentence =
-      "Only a person signed in can remove a grant that limits the Slack channels an agent reads.";
+      "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.";
     await run(
       buildRevokeCommand(
         deps(

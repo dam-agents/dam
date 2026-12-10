@@ -530,9 +530,6 @@ export interface ConnectionsService {
     channels: string[] | null;
   }): Promise<void>;
 
-  /** UNIT_BOUNDARY_DESCRIPTION: refuses a caller that is not a person signed in when the Agent holds a grant with a channel limit, since deleting the Agent takes the limit with it and a key could then grant the Slack Account without one. */
-  refuseKeyDeletingLimitHolder(agentId: string): Promise<void>;
-
   /** UNIT_BOUNDARY_DESCRIPTION: the Slack channels the owner of a Slack Account can pick a limit from, read with the Connection's own user token. */
   listSlackChannels(input: {
     connectionId: string;

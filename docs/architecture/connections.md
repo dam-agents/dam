@@ -127,7 +127,7 @@ Every request to that host is held to it: a channel read gets the grant's rule o
 It sends only `initialize`, `ping`, `tools/list`, `tools/call` and notifications, and refuses every other method.
 A credential there with no MCP entry reads nothing: the gateway sends no bodies to check.
 Only a person signed in sets or clears one.
-Only the owner grants a Slack Connection to a sub-agent ([granting](granting.md#a-connection)), and a key cannot delete the Agent that holds a limit.
+Only a person signed in grants a Slack Connection to any Agent ([granting](granting.md#a-slack-connection)), so taking a limited grant away needs nobody signed in.
 
 ## Guarantees
 

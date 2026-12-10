@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the Slack channels one Agent may read through its grant. Only the Connection's owner sets them, only on a Connection whose requests the gateway reads and whose Template names the tools reading one channel, and a set checks every id against the channels the account can read. A set keeps what it wrote: a later tool mode or tool access changes the rules but never lifts the limit. A grant reads its channels back with the Agent's Connections, a duplicate id is written once, private channels are picked like public ones, and null clears the limit. Setting a limit on an Agent that does not hold the Connection grants it with the limit in one write, while clearing one it does not hold is refused. Only a person signed in can take a limit away, by revoking the grant or deleting the Connection. The owner reads the channels to pick from with the Connection's own user token.
+// TEST_OVERVIEW: the Slack channels one Agent may read through its grant. Only the Connection's owner sets them, only on a Connection whose requests the gateway reads and whose Template names the tools reading one channel, and a set checks every id against the channels the account can read. A set keeps what it wrote: a later tool mode or tool access changes the rules but never lifts the limit. A grant reads its channels back with the Agent's Connections, a duplicate id is written once, private channels are picked like public ones, and null clears the limit. Setting a limit on an Agent that does not hold the Connection grants it with the limit in one write, while clearing one it does not hold is refused. Only a person signed in gives a Slack Account, so any key may take a limited grant away, by revoking the grant or deleting the Connection: nothing but a person signed in gives the Account again. The owner reads the channels to pick from with the Connection's own user token.
 import { describe, expect, it } from "vitest";
 import type { Connection } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -365,112 +365,72 @@ describe("setting the channels of one grant", () => {
 });
 
 describe("taking a limit away", () => {
-  // TEST_SCENARIO: an API key asks for the Agent's Connections, and the grant that limits its Slack channels is not in the set it names. A key must not lift a limit that way, so the write is refused before anything changes, and the same goes for deleting the Connection that carries it.
-  it("refuses a key that revokes the grant or deletes the Connection", async () => {
-    const h = harness({ signedIn: false });
-    const slack = await connectSlack(h);
-    await limitTo(h, "agent-1", slack, [GENERAL]);
+  // TEST_SCENARIO: an API key leaves the grant that limits an Agent's Slack channels out of the set it names, revokes it, or deletes the Connection that carries it. Each goes through: the key cannot give the Account again, so taking the grant lifts no limit.
+  it("lets a key revoke the grant or delete the Connection", async () => {
+    const owner = harness();
+    const key = harness({ signedIn: false, store: owner.store });
+    const first = await connectSlack(owner);
+    await limitTo(owner, "agent-1", first, [GENERAL]);
+    await key.svc.setAgentConnections("agent-1", []);
+    expect(owner.grants.has(`${first.id}|agent-1`)).toBe(false);
 
-    await expect(h.svc.setAgentConnections("agent-1", [])).rejects.toThrow(
-      /Only a person signed in/,
-    );
-    await expect(
-      h.svc.updateAgentConnections("agent-1", {
-        grant: [],
-        revoke: [slack.id],
-      }),
-    ).rejects.toThrow(/Only a person signed in/);
-    await expect(h.svc.deleteConnection(slack.id)).rejects.toThrow(
-      /Only a person signed in/,
-    );
+    const second = await connectSlack(owner, "my-other-slack");
+    await limitTo(owner, "agent-1", second, [GENERAL]);
+    await key.svc.updateAgentConnections("agent-1", {
+      grant: [],
+      revoke: [second.id],
+    });
+    expect(owner.grants.has(`${second.id}|agent-1`)).toBe(false);
 
-    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(true);
-    expect(h.grantChannels.get(`${slack.id}|agent-1`)).toEqual([GENERAL]);
-    expect(h.rows.has(slack.id)).toBe(true);
-    expect(h.secrets.has(slackSecretPath(slack))).toBe(true);
-  });
-
-  // TEST_SCENARIO: deleting the Agent would take its limited grant with it, after which a key could grant the Slack Account to anyone. A key is refused that delete; a person signed in, or a key deleting an Agent with no limited grant, goes through.
-  it("refuses a key that deletes the Agent holding the limit", async () => {
-    const h = harness({ signedIn: false });
-    const slack = await connectSlack(h);
-    await limitTo(h, "agent-1", slack, [GENERAL]);
-    await expect(h.svc.refuseKeyDeletingLimitHolder("agent-1")).rejects.toThrow(
-      /Only a person signed in can delete an agent/,
-    );
-    await expect(
-      h.svc.refuseKeyDeletingLimitHolder("agent-2"),
-    ).resolves.toBeUndefined();
-    const owner = harness({ signedIn: true, store: h.store });
-    await expect(
-      owner.svc.refuseKeyDeletingLimitHolder("agent-1"),
-    ).resolves.toBeUndefined();
-  });
-
-  // TEST_SCENARIO: a person signed in revokes the grant and deletes the Connection. Both go through, and a grant with no channel limit is no obstacle to either.
-  it("lets a person signed in do both", async () => {
-    const h = harness();
-    const slack = await connectSlack(h);
-    await limitTo(h, "agent-1", slack, [GENERAL]);
-    await h.svc.setAgentConnections("agent-1", []);
-    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
-
-    const other = await connectSlack(h, "my-other-slack");
-    await limitTo(h, "agent-1", other, [GENERAL]);
-    await h.svc.deleteConnection(other.id);
-    expect(h.rows.has(other.id)).toBe(false);
-
-    const plain = await connectSlack(h, "my-plain-slack");
-    await h.svc.setAgentConnections("agent-1", [plain.id]);
-    await h.svc.deleteConnection(plain.id);
-    expect(h.rows.has(plain.id)).toBe(false);
+    const third = await connectSlack(owner, "my-third-slack");
+    await limitTo(owner, "agent-1", third, [GENERAL]);
+    await key.svc.deleteConnection(third.id);
+    expect(owner.rows.has(third.id)).toBe(false);
+    expect(owner.secrets.has(slackSecretPath(third))).toBe(false);
   });
 });
 
-describe("granting a limited Slack Account with a key", () => {
-  // TEST_SCENARIO: an API key grants a Slack Account that a grant limits to some channels to an Agent nobody limited. A key must not be able to widen who reads the Account, so both ways of granting it are refused before anything is written.
-  it("refuses a key granting the limited Account to an unrelated Agent", async () => {
-    const h = harness({ signedIn: false });
-    const slack = await connectSlack(h);
-    giveToken(h, slack);
-    await h.svc.setAgentConnections("agent-0", [slack.id], {});
-    const owner = harness({ signedIn: true, store: h.store });
-    await owner.svc.setGrantChannels({
-      agentId: "agent-0",
-      connectionId: slack.id,
-      channels: [GENERAL],
-    });
+describe("granting a Slack Account with a key", () => {
+  // TEST_SCENARIO: an API key grants a Slack Account, one a grant limits to some channels and one nobody limited, to an Agent. Only a person signed in gives a Slack Account, so every way of granting it, setting a limit included, is refused before anything is written.
+  it("refuses a key granting any Slack Account", async () => {
+    const owner = harness();
+    const key = harness({ signedIn: false, store: owner.store });
+    const limited = await connectSlack(owner);
+    await limitTo(owner, "agent-0", limited, [GENERAL]);
+    const open = await connectSlack(owner, "my-open-slack");
 
+    for (const slack of [limited, open]) {
+      await expect(
+        key.svc.setAgentConnections("agent-1", [slack.id]),
+      ).rejects.toThrow(
+        `Only a person signed in gives a Slack connection, "${slack.name}" included.`,
+      );
+      await expect(
+        key.svc.updateAgentConnections("agent-1", {
+          grant: [slack.id],
+          revoke: [],
+        }),
+      ).rejects.toThrow(/Only a person signed in gives a Slack connection/);
+      expect(owner.grants.has(`${slack.id}|agent-1`)).toBe(false);
+    }
+    giveToken(owner, open);
     await expect(
-      h.svc.setAgentConnections("agent-1", [slack.id]),
-    ).rejects.toThrow(/Only a person signed in can grant a Slack Account/);
-    await expect(
-      h.svc.updateAgentConnections("agent-1", {
-        grant: [slack.id],
-        revoke: [],
+      key.svc.setGrantChannels({
+        agentId: "agent-1",
+        connectionId: open.id,
+        channels: [GENERAL],
       }),
-    ).rejects.toThrow(/Only a person signed in can grant a Slack Account/);
-    expect(h.grants.has(`${slack.id}|agent-1`)).toBe(false);
+    ).rejects.toThrow(/Only a person signed in gives a Slack connection/);
+    expect(owner.grants.has(`${open.id}|agent-1`)).toBe(false);
   });
 
-  // TEST_SCENARIO: a person signed in grants the limited Account to any Agent, as the owner decides, and a key still grants a Slack Account nobody limited.
-  it("lets a person grant it anywhere, and a key grant an unlimited one", async () => {
+  // TEST_SCENARIO: a person signed in grants the limited Account to any Agent, as the owner decides.
+  it("lets a person signed in grant it anywhere", async () => {
     const owner = harness();
     const limited = await connectSlack(owner);
-    giveToken(owner, limited);
-    await owner.svc.setAgentConnections("agent-0", [limited.id]);
-    await owner.svc.setGrantChannels({
-      agentId: "agent-0",
-      connectionId: limited.id,
-      channels: [GENERAL],
-    });
+    await limitTo(owner, "agent-0", limited, [GENERAL]);
     await owner.svc.setAgentConnections("agent-1", [limited.id]);
     expect(owner.grants.has(`${limited.id}|agent-1`)).toBe(true);
-
-    const open = await connectSlack(owner, "my-open-slack");
-    const key = harness({ signedIn: false, store: owner.store });
-    await key.svc.setAgentConnections("agent-2", [open.id]);
-    expect(key.grants.has(`${open.id}|agent-2`)).toBe(true);
   });
 });
 

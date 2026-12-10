@@ -168,6 +168,7 @@ import {
   type HeldGrant,
   type HostAllow,
 } from "../domain/grant-escalation.js";
+import { isSlackConnection } from "../domain/slack-connection.js";
 import type { OAuthFlowService } from "./oauth-flow.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
 import {
@@ -310,20 +311,6 @@ export interface ChildConversionResult {
   unconvertible: number;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's grant to any Agent carries a Slack channel limit, so deleting the Connection would take that limit away. */
-async function connectionLimitsChannels(
-  connectionId: string,
-  repo: ConnectionsRepository,
-): Promise<boolean> {
-  for (const agentId of await repo.listAgentsForConnection(connectionId)) {
-    const grant = (await repo.listAgentGrants(agentId)).find(
-      (held) => held.connectionId === connectionId,
-    );
-    if (grant && grant.channels !== null) return true;
-  }
-  return false;
-}
-
 export interface ManagedProviderConnections {
   reconcileManagedConnections(): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already is left as it is, with one exception: a child that took it from its parent with its owner's access, among these Agents and the Environments named, is narrowed to its own scope, because owner access never passes to a child. Each half runs once for the owner, marked apart: the grants, then the narrowing, so an owner whose Agents were given the Connection by an earlier release still has its children narrowed. Null when the install has no platform Connection or both halves ran before. Server-side only. */
@@ -342,7 +329,7 @@ export interface ManagedProviderConnections {
 
 export function createConnectionsService(deps: {
   ownerId: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they may take away a grant or a Connection that limits the Slack channels an agent reads, so no key, and so no Agent, lifts a limit by another route. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they give any Agent a Slack Connection, so no key, and so no Agent, gives the Slack Account again without the channel limit its owner set. */
   signedIn: boolean;
   templates: ConnectionTemplateRegistry;
   repo: ConnectionsRepository;
@@ -1735,11 +1722,35 @@ export function createConnectionsService(deps: {
         ...(boundary !== null ? { boundary } : {}),
       },
     });
-    const message = {
-      "not-held": `An agent grants only a connection it holds. ${boundary} does not hold "${name}"; only the owner, signed in, grants it.`,
-      slack: `An agent never grants a Slack connection, "${name}" included; only the owner, signed in, grants it.`,
-    }[refusal.reason];
-    return new TRPCError({ code: "FORBIDDEN", message });
+    return new TRPCError({
+      code: "FORBIDDEN",
+      message: `An agent grants only a connection it holds. ${boundary} does not hold "${name}"; only the owner, signed in, grants it.`,
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the one rule for a Slack Connection: only a person signed in gives one, to any Agent, whatever key the caller acts with. The platform cannot tell a key in a person's hands from the same key inside an Agent, and any text an Agent reads may steer it, so a channel limit holds only if no Agent can give the Slack Account again without it. An Agent is never read as signed in, as the grant boundary reads it. The refusal is logged with who really acted. */
+  function refuseSlackUnlessSignedIn(
+    agentId: string | null,
+    granted: readonly Connection[],
+  ): void {
+    if (deps.signedIn && deps.grantCheck.principal.kind === "user") return;
+    const slack = granted.find(isSlackConnection);
+    if (slack === undefined) return;
+    securityLog("warn", "connection.slack_grant_refused", {
+      category: "authz-list",
+      actor: deps.grantCheck.principal.id,
+      actorKind: deps.grantCheck.principal.kind,
+      agentId,
+      decision: "deny",
+      result: "failure",
+      reason: "not-signed-in",
+      target: slack.id,
+      detail: { surface: "connection.grants_set" },
+    });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a person signed in gives a Slack connection, "${slack.name}" included.`,
+    });
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its granting principal holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A set prepared for a scope the boundary Agent no longer has is stale. Nothing here refuses taking a Connection back: that only narrows what the Agent reaches. It answers the reach check of the boundary Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
@@ -1768,9 +1779,7 @@ export function createConnectionsService(deps: {
         g,
       ]),
     );
-    const refusal = grantEscalation(input.toGrant, holds, (id) =>
-      input.ownerById.get(id),
-    );
+    const refusal = grantEscalation(input.toGrant, holds);
     if (refusal !== null) throw refused(refusal);
     for (const id of input.toGrant) {
       const held = holds.get(id)!;
@@ -1836,48 +1845,11 @@ export function createConnectionsService(deps: {
     }
     const currentIds = new Set(current.map((c) => c.connectionId));
     const desiredIds = new Set(deduped);
-    if (
-      !deps.signedIn &&
-      current.some(
-        (held) => !desiredIds.has(held.connectionId) && held.channels !== null,
-      )
-    )
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "Only a person signed in can remove a grant that limits the Slack channels an agent reads.",
-      });
     const toGrant = deduped.filter((id) => !currentIds.has(id));
-    if (!deps.signedIn && toGrant.length > 0) {
-      /*
-       * UNIT_BOUNDARY_DESCRIPTION: while any grant of a Slack Account carries a channel limit, giving that Connection to an Agent needs a person signed in, since a key could otherwise hand a limited Account to an Agent nobody limited. Only the Connections being granted are asked about, so nothing else costs a read.
-       */
-      const limited = await deps.repo.limitedGrantHolders(toGrant);
-      if (limited.size > 0) {
-        const refused = toGrant.filter((connectionId) =>
-          limited.has(connectionId),
-        );
-        if (refused.length > 0) {
-          securityLog("warn", "connection.grant_channels_refused", {
-            category: "authz-list",
-            actor: deps.ownerId,
-            actorKind: "user",
-            agentId: input.agentId,
-            decision: "deny",
-            result: "failure",
-            detail: {
-              surface: "connection.grants_set",
-              connections: refused,
-            },
-          });
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "Only a person signed in can grant a Slack Account whose grant limits the channels an agent reads.",
-          });
-        }
-      }
-    }
+    refuseSlackUnlessSignedIn(
+      input.agentId,
+      toGrant.map((id) => ownerById.get(id)!),
+    );
     const toRevoke = current
       .map((c) => c.connectionId)
       .filter((id) => !desiredIds.has(id));
@@ -2028,7 +2000,7 @@ export function createConnectionsService(deps: {
     return toGrant;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A new grant may be written with a Slack channel limit, from `channels`. A grant the Agent already holds keeps what it has. Only a person signed in may take away a grant that carries a channel limit, so a key cannot lift a limit by revoking the grant: that is checked under the Agent's grant lock, `agent:connections:<agentId>`, where the revoke is written. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the set of Connections an Agent holds. A grant of the platform Connection that the set adds is held with the Agent's own scope, so the Agent calls the platform as itself, unless the caller names it in `asOwner`: only the platform's own provisioning of the assistant's Agent passes that, and it is ignored for an Agent that took its connections from another, so owner access never passes to a child. A plain grant therefore never gives an Agent its owner's access to the platform; the owner gives that, signed in, by clearing the grant's scope, which a child's grant refuses. A new grant may be written with a Slack channel limit, from `channels`. A grant the Agent already holds keeps what it has. Only a person signed in grants a Slack Connection, checked under the Agent's grant lock, `agent:connections:<agentId>`, where the set is written; taking any grant back is never refused. A revoked grant's row goes only after the gateway's reach is projected without it, so the grant's tool access holds the requests the gateway still carries its credential for. */
   async function applyGrants(
     agentId: string,
     desiredFrom: (current: string[]) => string[],
@@ -2071,7 +2043,6 @@ export function createConnectionsService(deps: {
       const refusal = grantEscalation(
         [...desired].filter((id) => !before.has(id) && ownedById.has(id)),
         new Map(boundaryGrants.map((g) => [g.connectionId, g])),
-        (id) => ownedById.get(id),
       );
       if (refusal !== null)
         throw escalationRefused({
@@ -2282,11 +2253,8 @@ export function createConnectionsService(deps: {
     await deps.repo.updateAuth(conn.id, next);
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. `deleteRow` is the statement that removes its row, run after the Secrets as the owner's delete always was; a caller that must not remove it under a condition answers false there and gets no gateway cleanup, though its Secrets are already gone. */
-  async function removeConnection(
-    conn: Connection,
-    opts: { deleteRow?: () => Promise<boolean> } = {},
-  ): Promise<boolean> {
+  /* UNIT_BOUNDARY_DESCRIPTION: removes a Connection and everything hanging off it — its Secret, its grants, its egress rules and its Agents' state. Its row goes after its Secrets. */
+  async function removeConnection(conn: Connection): Promise<void> {
     const children = conn.isParent ? await deps.repo.listChildren(conn.id) : [];
     const removed = [conn, ...children];
     const affectedAgents = [
@@ -2320,10 +2288,7 @@ export function createConnectionsService(deps: {
       await deps.secretStore.delete({ path });
     }
 
-    const deleted = opts.deleteRow
-      ? await opts.deleteRow()
-      : await deps.repo.delete(conn.id, deps.ownerId).then(() => true);
-    if (!deleted) return false;
+    await deps.repo.delete(conn.id, deps.ownerId);
 
     if (affectedAgents.length > 0) {
       const ownerConnsAfter = await deps.repo.listByOwner(deps.ownerId);
@@ -2364,7 +2329,6 @@ export function createConnectionsService(deps: {
         kind: template?.category === "mcp" ? "mcp" : "oauth_app",
       });
     }
-    return true;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: removes the Connection that drives this install, once every key it names and every key still queued under it is revoked — the delete and a rotation of one Connection take the same lock, so neither acts on a key the other replaced. A revocation that fails removes nothing, so no live key is left behind a row that is gone. */
@@ -3303,13 +3267,14 @@ export function createConnectionsService(deps: {
       return check;
     },
 
-    /* UNIT_BOUNDARY_DESCRIPTION: what a grant set must satisfy before anything is written for it — grantable and no unaddressable rival. It runs before the Agent exists, so a create it refuses leaves no Agent, no registry Secret and no grant behind. */
+    /* UNIT_BOUNDARY_DESCRIPTION: what a grant set must satisfy before anything is written for it — grantable, no unaddressable rival, and no Slack Connection unless a person signed in gives it. It runs before the Agent exists, so a create it refuses leaves no Agent, no registry Secret and no grant behind. The grant write checks the Slack rule again. */
     async validateGrantSet(connectionIds: string[]): Promise<void> {
       const wanted = new Set(connectionIds);
       const granted = (await deps.repo.listByOwner(deps.ownerId)).filter((c) =>
         wanted.has(c.id),
       );
       granted.forEach(assertGrantable);
+      refuseSlackUnlessSignedIn(null, granted);
       assertNoUnaddressableRival(granted, granted);
     },
 
@@ -3444,25 +3409,7 @@ export function createConnectionsService(deps: {
         );
         return;
       }
-      if (deps.signedIn) {
-        await removeConnection(conn);
-        return;
-      }
-      const limited = () =>
-        new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Only a person signed in can delete a Connection whose grant limits the Slack channels an agent reads.",
-        });
-      /*
-       * UNIT_BOUNDARY_DESCRIPTION: a key may not take a channel limit away by deleting the Connection. The read below refuses before anything changes. If a limit is written after it, the delete's own statement refuses last: the Connection's credential is already gone, so that limited grant reads nothing, which is safe.
-       */
-      if (await connectionLimitsChannels(conn.id, deps.repo)) throw limited();
-      const removed = await removeConnection(conn, {
-        deleteRow: () =>
-          deps.repo.deleteUnlessChannelLimited(conn.id, deps.ownerId),
-      });
-      if (!removed) throw limited();
+      await removeConnection(conn);
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
@@ -4313,17 +4260,6 @@ export function createConnectionsService(deps: {
           to: loggedAccess(access),
         },
       });
-    },
-
-    async refuseKeyDeletingLimitHolder(agentId) {
-      if (deps.signedIn) return;
-      const grants = await deps.repo.listAgentGrants(agentId);
-      if (grants.some((grant) => grant.channels !== null))
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Only a person signed in can delete an agent whose grant limits the Slack channels it reads.",
-        });
     },
 
     async setGrantChannels(input) {

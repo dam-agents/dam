@@ -22,8 +22,9 @@ The gateway enforces it itself, so it needs no derived credential ([connections]
 
 A **channel limit** narrows a grant in the same way, on a column of its own, so neither a scope change nor a tool access change lifts it.
 It names the Slack channels the Agent may read through a grant of a Slack Account ([connections](connections.md#channel-limit)).
-Only a person signed in sets a limit or takes one away.
-While any grant of a Slack Account carries a limit, only a person signed in grants it, since nothing would hold a sub-agent to that limit.
+Only a person signed in sets or changes a limit.
+Only a person signed in gives a Slack Connection at all ([granting](granting.md#a-slack-connection)).
+So any key may revoke a limited grant, or delete its Agent or its Connection: no key gives the Account again without the limit.
 
 ### At the gateway
 

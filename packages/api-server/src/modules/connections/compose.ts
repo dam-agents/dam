@@ -389,7 +389,7 @@ export function createConnectionNames(db: Db): {
 
 export function composeConnectionsForOwner(opts: {
   ownerId: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they may take away a grant or a Connection that limits the Slack channels an agent reads, so an API key cannot lift a limit by another route. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they give any Agent a Slack Connection, so no key gives the Slack Account again without the channel limit its owner set. */
   signedIn: boolean;
   db: Db;
   templates: ReturnType<typeof createConnectionTemplateRegistry>;

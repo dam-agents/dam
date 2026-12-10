@@ -220,10 +220,7 @@ export const agentsRouter = t.router({
     permission: "agents:manage",
     input: agentDeleteInputSchema,
     agent: (input) => input.id,
-  }).mutation(async ({ ctx, input }) => {
-    await ctx.connections.refuseKeyDeletingLimitHolder(input.id);
-    return ctx.agents.delete(input.id);
-  }),
+  }).mutation(({ ctx, input }) => ctx.agents.delete(input.id)),
 
   restart: onAgent({
     permission: "lifecycle:manage",

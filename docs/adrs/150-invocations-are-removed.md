@@ -5,7 +5,7 @@ status: accepted
 supersedes: [077, 094, 133, 135]
 subsystem: sub-agents
 tags: [sub-agents, invocations, environments, egress, connections, spend]
-summary: Every Invocation tool, route, SDK, table, permission and screen is removed in one change, and sub-agents are the one way an Agent has helpers; an Environment is a sub-agent of the Agent that makes it, with network rules and Connections of its own only; only the owner grants a sub-agent a Slack Connection; at deploy a kept child its Agent launched itself becomes that Agent's sub-agent and every other child is removed; a sub-agent's parent pays and nothing else redirects spend; stored chats and usage history stay readable.
+summary: Every Invocation tool, route, SDK, table, permission and screen is removed in one change, and sub-agents are the one way an Agent has helpers; an Environment is a sub-agent of the Agent that makes it, with network rules and Connections of its own only; only a person signed in gives any Agent a Slack Connection; at deploy a kept child its Agent launched itself becomes that Agent's sub-agent and every other child is removed; a sub-agent's parent pays and nothing else redirects spend; stored chats and usage history stay readable.
 ---
 
 # ADR-150: Invocations are removed: an Agent's only helpers are its sub-agents
@@ -46,9 +46,10 @@ Sub-agents (ADR-144, ADR-149) are the one way an Agent has helpers, and an Envir
   An Environment of an Agent that is no sub-agent becomes that Agent's sub-agent.
   One that followed its Agent's rules gets a copy of them; one that held rules its Agent worded loses those; one with its own copy keeps it.
   An Environment of a sub-agent is removed, since a sub-agent has no sub-agents.
-- **No Slack from a parent.**
-  A parent never grants a Slack Connection, limited to some channels or not; only the owner does.
-  A channel limit holds only the Agent whose grant carries it, and the launch record that held a child to its launcher's channels goes.
+- **Slack only from a person signed in.**
+  Only a person signed in gives a Slack Connection, limited to some channels or not, to any Agent, whatever key the caller uses; a parent never is.
+  The platform cannot tell a key in a person's hands from the same key inside an Agent, so a channel limit holds only if no key gives the Account again.
+  The launch record that held a child to its launcher's channels goes.
   At deploy every sub-agent loses the Slack Connections it holds, and the owner grants them again where wanted.
 - **A sub-agent's parent pays.**
   The payer of a sub-agent is its stored parent, and every other Agent pays for itself.
@@ -72,7 +73,7 @@ Sub-agents (ADR-144, ADR-149) are the one way an Agent has helpers, and an Envir
 - **Committed-to:** chats and sessions written before the removal keep reading without an error, though no screen is built for them.
 - **Harder:** an Environment no longer follows its Agent's network rules or Connections as they change; its parent copies a host or grants a Connection to it each time.
 - **Harder:** an Agent above its limit of ten sub-agents, its Environments counted, after deploy makes no new one until it is below.
-- **Harder:** a sub-agent that reads Slack gets its Slack Connection from the owner, at deploy and after, never from its parent.
+- **Harder:** an Agent that reads Slack gets its Slack Connection from a person signed in, never from a key, a script or its parent.
 - **Committed-to:** no Agent words a network rule for another, and no record of what one Agent takes from another stays.
 - **Committed-to:** a check of a result, a question to the owner or a wake on finish, if wanted again, is built on sub-agents and the access decision (ADR-144).
 

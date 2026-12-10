@@ -29,10 +29,10 @@
 --
 -- No sub-agent keeps a Slack Connection: the Slack Account, or any Connection
 -- that sends a credential to, signs for, or names an MCP server on slack.com
--- or a host under it. A parent never grants one, since a Slack channel limit
--- holds only the Agent whose grant carries it; a child that took one from its
--- launcher was held to the launcher's channels by the launch record that goes
--- here, and a sub-agent's parent could grant one before this rule. The owner
+-- or a host under it. Only a person signed in gives one, and a parent never
+-- is; a child that took one from its launcher was held to the launcher's
+-- channels by the launch record that goes here, and a sub-agent's parent
+-- could grant one before this rule. The owner
 -- grants it again where it is wanted. The rules each such grant brought go
 -- with it.
 --
