@@ -10,6 +10,7 @@ import type {
   spendLimitScopeSchema,
   spendLimitStateSchema,
   spendSessionsInputSchema,
+  spendSetAccountLimitInputSchema,
   spendSetLimitInputSchema,
   spendSubAgentsInputSchema,
   spendTurnsInputSchema,
@@ -29,6 +30,9 @@ export type SpendLimitState = z.infer<typeof spendLimitStateSchema>;
 export type SpendCeilingSource = z.infer<typeof spendCeilingSourceSchema>;
 export type SpendStatusInput = z.infer<typeof spendStatusInputSchema>;
 export type SpendSetLimitInput = z.infer<typeof spendSetLimitInputSchema>;
+export type SpendSetAccountLimitInput = z.infer<
+  typeof spendSetAccountLimitInputSchema
+>;
 export type SpendCeilingUser = z.infer<typeof spendCeilingUserSchema>;
 export type SpendCeilingSetInput = z.infer<typeof spendCeilingSetInputSchema>;
 
@@ -285,6 +289,7 @@ export interface SpendService {
   status(input: SpendStatusInput): Promise<SpendStatus>;
   stopped(): Promise<SpendStopped>;
   setLimit(input: SpendSetLimitInput): Promise<void>;
+  setAccountLimit(input: SpendSetAccountLimitInput): Promise<void>;
 }
 
 export interface SpendCeilingEntry {

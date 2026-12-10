@@ -246,6 +246,26 @@ export function createSpendService(deps: {
       )
       .exhaustive();
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the one write of a limit, for an Agent's limit and for a limit for all agents: it sets or clears the limit, closes the question that asked about it, and says that the limits changed. Each caller has decided before it whether the write is allowed. */
+  const writeLimit = async (
+    scope: SpendLimitScope,
+    amountMicros: number | null,
+  ): Promise<void> => {
+    const limitId =
+      amountMicros === null
+        ? await deps.limits.clear(deps.ownerSub, scope)
+        : await deps.limits.set({
+            ownerSub: deps.ownerSub,
+            scope,
+            unit: await limitUnit(scope),
+            amountMicros,
+          });
+    if (limitId !== null) {
+      await deps.questions.closePending({ ownerSub: deps.ownerSub, limitId });
+    }
+    emit({ type: EventType.SpendLimitsChanged, ownerSub: deps.ownerSub });
+  };
+
   const scopedAgents = (agentId: string | undefined) =>
     agentId ? [agentId] : deps.agentBinding === "*" ? null : deps.agentBinding;
 
@@ -552,29 +572,20 @@ export function createSpendService(deps: {
     },
 
     async setLimit({ scope, amountMicros }) {
-      if (scope.kind === "agent" || scope.kind === "connection") {
-        await requireOwned(scope.agentId);
-        await checkEscalation(scope, amountMicros);
-      } else if (deps.acting.principal.kind === "agent") {
+      await requireOwned(scope.agentId);
+      await checkEscalation(scope, amountMicros);
+      await writeLimit(scope, amountMicros);
+    },
+
+    async setAccountLimit({ scope, amountMicros }) {
+      if (deps.acting.principal.kind === "agent") {
         refused(
           deps.acting.principal.id,
           "all-agents",
           "A spend limit for all agents is the owner's to set.",
         );
       }
-      const limitId =
-        amountMicros === null
-          ? await deps.limits.clear(deps.ownerSub, scope)
-          : await deps.limits.set({
-              ownerSub: deps.ownerSub,
-              scope,
-              unit: await limitUnit(scope),
-              amountMicros,
-            });
-      if (limitId !== null) {
-        await deps.questions.closePending({ ownerSub: deps.ownerSub, limitId });
-      }
-      emit({ type: EventType.SpendLimitsChanged, ownerSub: deps.ownerSub });
+      await writeLimit(scope, amountMicros);
     },
   };
 }

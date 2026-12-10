@@ -3,7 +3,9 @@ import {
   connectionLimitRefusal,
   connectionLimitRule,
   formatSpendAmount,
+  isAccountLimitScope,
   spendLimitAmountTextSchema,
+  spendSetAccountLimitInputSchema,
   spendSetLimitInputSchema,
   type SpendLimitScope,
   type SpendUnit,
@@ -157,14 +159,27 @@ async function saveLimit(
   scope: SpendLimitScope,
   amountMicros: number | null,
 ): Promise<void> {
+  const spend = deps.buildTrpc(host).spend;
+  if (isAccountLimitScope(scope)) {
+    const input = spendSetAccountLimitInputSchema.safeParse({
+      scope,
+      amountMicros,
+    });
+    if (!input.success) {
+      fail(input.error.issues[0]?.message ?? "invalid limit");
+    }
+    exitOnServiceError(
+      await trpcCall(() => spend.setAccountLimit.mutate(input.data)),
+      host,
+    );
+    return;
+  }
   const input = spendSetLimitInputSchema.safeParse({ scope, amountMicros });
   if (!input.success) {
     fail(input.error.issues[0]?.message ?? "invalid limit");
   }
   exitOnServiceError(
-    await trpcCall(() =>
-      deps.buildTrpc(host).spend.setLimit.mutate(input.data),
-    ),
+    await trpcCall(() => spend.setLimit.mutate(input.data)),
     host,
   );
 }

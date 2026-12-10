@@ -170,19 +170,34 @@ export const spendTurnsInputSchema = z
     }
   });
 
-export const spendLimitScopeSchema = z.discriminatedUnion("kind", [
+export const spendAgentLimitScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), agentId: z.string().min(1) }),
-  z.object({ kind: z.literal("owner") }),
   z.object({
     kind: z.literal("connection"),
     agentId: z.string().min(1),
     connectionId: z.string().min(1),
   }),
+]);
+
+export const spendAccountLimitScopeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("owner") }),
   z.object({
     kind: z.literal("owner-connection"),
     connectionId: z.string().min(1),
   }),
 ]);
+
+export const spendLimitScopeSchema = z.discriminatedUnion("kind", [
+  ...spendAgentLimitScopeSchema.options,
+  ...spendAccountLimitScopeSchema.options,
+]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a limit is one for all agents of an account, which is set on the account and never on an Agent. */
+export function isAccountLimitScope(
+  scope: z.infer<typeof spendLimitScopeSchema>,
+): scope is z.infer<typeof spendAccountLimitScopeSchema> {
+  return scope.kind === "owner" || scope.kind === "owner-connection";
+}
 
 export const spendLimitAmountSchema = z
   .number()
@@ -229,7 +244,12 @@ export const spendStatusInputSchema = z
   .optional();
 
 export const spendSetLimitInputSchema = z.object({
-  scope: spendLimitScopeSchema,
+  scope: spendAgentLimitScopeSchema,
+  amountMicros: spendLimitAmountSchema.nullable(),
+});
+
+export const spendSetAccountLimitInputSchema = z.object({
+  scope: spendAccountLimitScopeSchema,
   amountMicros: spendLimitAmountSchema.nullable(),
 });
 

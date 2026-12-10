@@ -1,6 +1,6 @@
 // TEST_OVERVIEW: who sets a daily spend limit on an Agent. An Agent sets, changes and clears one on its own sub-agent only, no higher than its own limit of the same kind; a person's API key on a sub-agent is held to the same boundary. The owner, signed in, is held to nothing. What a sub-agent reads as its limits and its spend is its own, with the limits of its parent.
 import { TRPCError } from "@trpc/server";
-import type { SpendLimitScope } from "api-server-api";
+import { isAccountLimitScope, type SpendLimitScope } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import type { ActingPrincipal } from "../../core/escalation.js";
@@ -77,11 +77,12 @@ function world(testerAlsoHolds: Readonly<Record<string, string>> = {}) {
       signedIn: who === "ada signed in",
     });
   };
-  const sets = (who: Who, scope: SpendLimitScope, dollars: number | null) =>
-    as(who).setLimit({
-      scope,
-      amountMicros: dollars === null ? null : dollars * DOLLAR,
-    });
+  const sets = (who: Who, scope: SpendLimitScope, dollars: number | null) => {
+    const amountMicros = dollars === null ? null : dollars * DOLLAR;
+    return isAccountLimitScope(scope)
+      ? as(who).setAccountLimit({ scope, amountMicros })
+      : as(who).setLimit({ scope, amountMicros });
+  };
   return { ...base, as, sets };
 }
 

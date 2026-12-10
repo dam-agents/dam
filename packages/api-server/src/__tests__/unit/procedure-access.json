@@ -278,6 +278,7 @@
   "spend.daily": "query spend:read on agent",
   "spend.metering": "query spend:read on agents",
   "spend.sessions": "query spend:read on agent",
+  "spend.setAccountLimit": "mutation spendLimits:manage on account",
   "spend.setLimit": "mutation spendLimits:manage on agent",
   "spend.status": "query spend:read on agent",
   "spend.stopped": "query spend:read on agents",

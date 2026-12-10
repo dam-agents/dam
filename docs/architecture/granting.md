@@ -74,7 +74,8 @@ Every request they held back before is still held back.
 ### A spend limit
 
 A sub-agent's model calls count against every [spend limit](spend-limits.md) of its parent, so a limit on a sub-agent only stops it earlier.
-`spendLimits:manage` opens one call: an Agent sets and removes a daily limit on its own sub-agent, whoever set it before.
+`spendLimits:manage` opens one call on an Agent: it sets and removes a daily limit on the caller's own sub-agent, whoever set it before.
+A limit for all agents is a call on the account, where no Agent holds a role.
 An Agent with no limit of the same kind sets any amount.
 A person's API key is held to the same on a sub-agent.
 
@@ -82,8 +83,7 @@ A limit is refused, and nothing is written, when:
 
 - the Agent named is not the caller's own sub-agent;
 - the amount is higher than the parent's own limit of the same kind;
-- the sub-agent holds a model provider that its parent does not hold;
-- the limit is one for all agents.
+- the sub-agent holds a model provider that its parent does not hold.
 
 ### Revoking
 
@@ -91,13 +91,12 @@ An Agent revokes any Connection from its sub-agent, whoever granted it: revoking
 Nothing records who granted what.
 The one refusal is a sub-agent's last model provider.
 Only a person signed in removes a grant limited to some Slack channels, as on every Agent.
-A person's API key revokes any Connection, as before.
+A person's API key revokes any Connection.
 
 An Agent removes any allow rule from its sub-agent, whoever wrote it.
 It never removes a deny, and never the platform's own rule, since removing a deny widens what the sub-agent reaches.
 A person's API key is held to the same on a sub-agent; only the owner, signed in, removes those.
 
-What a sub-agent was granted is its own.
 A parent that later loses a Connection, a scope or a host does not take it from its sub-agents.
 
 ### With the CLI

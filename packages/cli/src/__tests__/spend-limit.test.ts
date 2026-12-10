@@ -43,6 +43,7 @@ function server(
   setLimit: (input: unknown) => Promise<void> = async () => {},
 ) {
   const mutate = vi.fn(setLimit);
+  const accountMutate = vi.fn(async (_input: unknown) => {});
   const getAgentConnections = vi.fn(
     async ({ agentId }: { agentId: string }) => ({
       connections:
@@ -51,6 +52,7 @@ function server(
   );
   return {
     mutate,
+    accountMutate,
     getAgentConnections,
     deps: {
       ...okPreflightDeps(),
@@ -66,7 +68,10 @@ function server(
             },
             getAgentConnections: { query: getAgentConnections },
           },
-          spend: { setLimit: { mutate } },
+          spend: {
+            setLimit: { mutate },
+            setAccountLimit: { mutate: accountMutate },
+          },
         }) as never,
     },
   };
@@ -164,6 +169,24 @@ describe("dam spend limit", () => {
     );
   });
 
+  // TEST_SCENARIO: a limit for all Agents is set on the account, so it goes to the account's own call and never to the call that names an Agent
+  it("sends a limit for all Agents to the account's call", async () => {
+    const s = server("the owner");
+    const out = await runCommand(buildLimitCommand(s.deps), [
+      "set",
+      "--me",
+      "--usd",
+      "50",
+    ]);
+
+    expect(s.accountMutate).toHaveBeenCalledWith({
+      scope: { kind: "owner" },
+      amountMicros: 50_000_000,
+    });
+    expect(s.mutate).not.toHaveBeenCalled();
+    expect(out).toContain("Your spend limit (all Agents) is now $50.00 a day.");
+  });
+
   // TEST_SCENARIO: an Agent's own key sets a limit for all Agents on a connection; there is no Agent whose connections stand in, so the server's refusal of the list is printed and nothing is sent
   it("prints the server's refusal of the list for a limit for all Agents", async () => {
     const s = server("an Agent's key");
@@ -174,6 +197,7 @@ describe("dam spend limit", () => {
     );
 
     expect(s.mutate).not.toHaveBeenCalled();
+    expect(s.accountMutate).not.toHaveBeenCalled();
     expect(commandOutput.stderr).toContain(LIST_REFUSED);
   });
 

@@ -211,6 +211,7 @@ export function composeSharedCurveBender(deps: {
   resolveProfileOn?: (executor: Db | DbTx) => ProfileResolver;
   boundary: RunBoundary;
   runtimeMutator: RuntimeMutator;
+  isSubAgent: (agentId: string) => Promise<boolean>;
   grant: (agentId: string) => Promise<boolean>;
   log: (msg: string) => void;
 }): { grant: (agentId: string) => Promise<void>; helloSaga: Subscription } {
@@ -233,6 +234,7 @@ export function composeSharedCurveBender(deps: {
     ownerCatalog: deps.ownerCatalog,
     grantedProviders: (agentId) => pairRepo.grantedProviders(agentId),
     chatDefault: (agentId) => pairRepo.read(agentId, "chat"),
+    isSubAgent: deps.isSubAgent,
     grant: deps.grant,
     publishDefaults,
     log: deps.log,

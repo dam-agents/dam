@@ -65,6 +65,7 @@ function hello(opts?: {
   granted?: GrantedProvider[];
   providers?: ProviderCatalogView[];
   chatDefault?: SessionPair;
+  subAgent?: boolean;
 }) {
   const granted = vi.fn(async () => true);
   const publishDefaults = vi.fn(async () => {});
@@ -79,6 +80,7 @@ function hello(opts?: {
     }),
     grantedProviders: async () => opts?.granted ?? [IBM],
     chatDefault: async () => opts?.chatDefault ?? null,
+    isSubAgent: async () => opts?.subAgent ?? false,
     grant: granted,
     publishDefaults,
     log: (msg) => messages.push(msg),
@@ -94,6 +96,15 @@ describe("the shared CurveBender an Agent gets at hello", () => {
     expect(h.granted).toHaveBeenCalledTimes(1);
     expect(h.publishDefaults).toHaveBeenCalledWith("agent-1");
     expect(h.messages).toEqual(["[shared-curvebender] agent-1: granted"]);
+  });
+
+  /** TEST_SCENARIO: a sub-agent that nothing can serve says hello. It holds only the provider its parent held when it was made, so the deployment's shared CurveBender is not granted to it, and nothing is published. */
+  it("grants nothing to a sub-agent, even one nothing can serve", async () => {
+    const h = hello({ subAgent: true });
+    await h.onHello("agent-1");
+    expect(h.granted).not.toHaveBeenCalled();
+    expect(h.publishDefaults).not.toHaveBeenCalled();
+    expect(h.messages).toEqual([]);
   });
 
   /** TEST_SCENARIO: an Agent holding a provider that lists a model for its harness already runs, so its hello grants nothing. */
@@ -171,6 +182,7 @@ describe("the shared CurveBender an Agent gets at hello", () => {
       ownerCatalog: async () => ({ providers: [] }),
       grantedProviders: async () => [IBM],
       chatDefault: async () => null,
+      isSubAgent: async () => false,
       grant: async () => {
         throw new Error("db down");
       },
@@ -238,6 +250,7 @@ describe("the defaults published after the shared CurveBender is granted", () =>
       getCapabilities: async () => ROUTED,
       specHarness: async () => undefined,
       ownerCatalog: async () => ({ providers: [] }),
+      isSubAgent: async () => false,
       resolveProfile: pooled,
       resolveProfileOn: (executor) => {
         seen.push(

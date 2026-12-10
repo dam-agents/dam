@@ -1687,12 +1687,12 @@ export async function bootstrap() {
     specHarness: async (agentId) =>
       (await agentsRepo.get(agentId))?.spec.harness,
     ownerCatalog: ownerCatalogOf,
+    isSubAgent: async (agentId) =>
+      (await storedParents([agentId])).has(agentId),
     /* UNIT_BOUNDARY_DESCRIPTION: the one call the UI's Try now makes, so a granted Agent holds the shared CurveBender as it holds any provider, and its owner's Connection is reconciled first in case it was never created. */
     grant: async (agentId) => {
       const owner = (await agentsRepo.get(agentId))?.owner;
       if (!owner) return false;
-      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent gets no provider by itself: it holds what its parent held when it was made, and what the owner grants it by name. */
-      if ((await storedParents([agentId])).has(agentId)) return false;
       const connections = connectionsServiceFor(owner);
       await connections.reconcileManagedConnections();
       const shared = (await connections.listConnections()).find(
