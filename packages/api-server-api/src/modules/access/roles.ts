@@ -23,22 +23,23 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agents:manage` on nothing that holds it, so it never renames or deletes
  * itself, its parent or a sibling.
  *
- * `parentAgent` also includes `connections:manage`: a parent gives its
+ * `parentAgent` also includes `connections:manage`: a parent grants its
  * sub-agent a Connection, and takes it back. `agent` does not, so no Agent
- * changes its own. The permission alone gives no reach: the service that
- * writes a grant holds every gift to what the giver itself holds at that
- * moment, under the grant lock, for every caller. An Agent takes any
- * Connection back from its sub-agent except its last model provider.
+ * changes its own. The permission alone grants no reach: the service that
+ * writes a grant holds every grant to what the granting principal itself
+ * holds at that moment, under the grant lock, for every caller. An Agent
+ * takes any Connection back from its sub-agent except its last model
+ * provider.
  *
  * `parentAgent` also includes `egressRules:manage`, for two calls only: a
- * parent gives its sub-agent a copy of its own network rules for one host,
- * and removes an allow rule from it, never a deny and never the platform's
+ * parent copies its own network rules for one host to its sub-agent, and
+ * removes an allow rule from it, never a deny and never the platform's
  * own rule. Every other call under that permission is the owner's: its
  * service refuses an Agent, and a person's API key on a sub-agent.
  *
  * `parentAgent` also includes `spendLimits:manage`: a parent sets, changes
  * and clears a daily spend limit on its sub-agent. `agent` does not, so no
- * Agent changes its own. The permission gives no Agent more money: a
+ * Agent changes its own. The permission grants no Agent more money: a
  * sub-agent's calls count against every limit of the parent that pays for
  * them, whatever limit the sub-agent itself has. The service also holds the
  * amount to the parent's own limit of the same kind, when it has one. Every
@@ -48,7 +49,7 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * them prompts, reads and writes their files, enters their machines, and
  * starts, stops and restarts them. A sub-agent holds nothing its parent did
  * not, so none of this reaches more than the parent holds; what the owner
- * gives a sub-agent beyond that, the parent reaches too. What binds a parent
+ * grants a sub-agent beyond that, the parent reaches too. What binds a parent
  * there is what the platform enforces outside the machine: network rules and
  * their approvals, Connections, spend and every platform call. A sub-agent's
  * tool approval is kept inside its machine, which the parent may change, so

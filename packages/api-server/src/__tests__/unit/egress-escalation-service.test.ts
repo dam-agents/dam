@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { PLATFORM_ENVIRONMENTS_SOURCE } from "api-server-api";
-import type { Giver } from "../../core/giving.js";
+import type { ActingPrincipal } from "../../core/escalation.js";
 import { hostCopy } from "../../modules/egress-rules/domain/host-copy.js";
 import type { EgressRuleRow } from "../../modules/egress-rules/domain/types.js";
 import type { EgressRulesRepository } from "../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEgressRulesService } from "../../modules/egress-rules/services/egress-rules-service.js";
 
-// TEST_OVERVIEW: the network rules service holds what an Agent does to its sub-agent's rules. It gives a copy of its own rules for one host, and removes an allow rule, never a deny and never the platform's own rule. Every other write is the owner's, refused for an Agent and for a person's API key on a sub-agent. A person signed in is held to nothing.
+// TEST_OVERVIEW: the network rules service holds what an Agent does to its sub-agent's rules. It copies its own rules for one host, and removes an allow rule, never a deny and never the platform's own rule. Every other write is the owner's, refused for an Agent and for a person's API key on a sub-agent. A person signed in is held to nothing.
 
 const OWNER = "ada";
 const BUILDER = "builder";
@@ -59,15 +59,15 @@ function world() {
     updateTakeOwnership: async () => null,
   } as unknown as EgressRulesRepository;
   const as = (who: Who) => {
-    const giver: Giver = {
-      by:
+    const acting: ActingPrincipal = {
+      principal:
         who === "builder"
           ? { kind: "agent", id: BUILDER }
           : { kind: "user", id: OWNER },
       parentOf: async (agentId) => parents[agentId] ?? null,
     };
     return createEgressRulesService({
-      giver,
+      acting,
       signedIn: who === "ada signed in",
       copyHost: async ({ parentId, agentId, host, decidedBy }) => {
         const copy = hostCopy(host, active(parentId), active(agentId));
@@ -126,7 +126,7 @@ function world() {
   return { as, hold, rulesOf };
 }
 
-describe("an Agent gives its sub-agent a copy of its rules for one host", () => {
+describe("an Agent copies its rules for one host to its sub-agent", () => {
   // TEST_SCENARIO: builder allows the host and denies one method there; it names the host for tester, which gets both rules, as copied from builder
   it("copies its rules for the host, the deny with the allow", async () => {
     const w = world();
@@ -134,10 +134,10 @@ describe("an Agent gives its sub-agent a copy of its rules for one host", () => 
     w.hold(BUILDER, { method: "DELETE", verdict: "deny" });
     w.hold(BUILDER, { host: "api.news.test" });
 
-    const gift = await w.as("builder").give(TESTER, "api.weather.test");
+    const copy = await w.as("builder").copy(TESTER, "api.weather.test");
 
-    expect(gift.host).toBe("api.weather.test");
-    expect(gift.written).toHaveLength(2);
+    expect(copy.host).toBe("api.weather.test");
+    expect(copy.written).toHaveLength(2);
     expect(w.rulesOf(TESTER)).toEqual([
       "allow * api.weather.test (inherited, builder)",
       "deny DELETE api.weather.test (inherited, builder)",
@@ -158,14 +158,14 @@ describe("an Agent gives its sub-agent a copy of its rules for one host", () => 
     w.hold(BUILDER);
     w.hold(BUILDER, { host: "*.weather.test" });
 
-    await expect(w.as("builder").give(TESTER, host)).rejects.toMatchObject({
+    await expect(w.as("builder").copy(TESTER, host)).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringMatching(message),
     });
     expect(w.rulesOf(TESTER)).toEqual([]);
   });
 
-  // TEST_SCENARIO: the host's rules hold the platform's own rule, which only the owner gives
+  // TEST_SCENARIO: the host's rules hold the platform's own rule, which only the owner grants
   it("refuses the host of the platform's own rule", async () => {
     const w = world();
     w.hold(BUILDER, {
@@ -174,7 +174,7 @@ describe("an Agent gives its sub-agent a copy of its rules for one host", () => 
     });
 
     await expect(
-      w.as("builder").give(TESTER, "envs.test"),
+      w.as("builder").copy(TESTER, "envs.test"),
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringMatching(/platform's own rule/),
@@ -188,7 +188,7 @@ describe("an Agent gives its sub-agent a copy of its rules for one host", () => 
     w.hold(TESTER, { method: "GET", verdict: "deny" });
 
     await expect(
-      w.as("builder").give(TESTER, "api.weather.test"),
+      w.as("builder").copy(TESTER, "api.weather.test"),
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringMatching(/holds a deny for api.weather.test/),
@@ -199,19 +199,19 @@ describe("an Agent gives its sub-agent a copy of its rules for one host", () => 
   });
 
   // TEST_SCENARIO: scratch has no parent, builder is no sub-agent, and reviewer is scratch's sub-agent, not builder's; builder has no role on any of them, and the service refuses each too, whatever let the call through
-  it("refuses an Agent that is no sub-agent, and one that is not the giver's", async () => {
+  it("refuses an Agent that is no sub-agent, and one that is not the copying Agent's", async () => {
     const w = world();
     w.hold(BUILDER);
 
     await expect(
-      w.as("builder").give(SCRATCH, "api.weather.test"),
+      w.as("builder").copy(SCRATCH, "api.weather.test"),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
-      w.as("builder").give(BUILDER, "api.weather.test"),
+      w.as("builder").copy(BUILDER, "api.weather.test"),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     w.hold(SCRATCH);
     await expect(
-      w.as("builder").give(OTHERS, "api.weather.test"),
+      w.as("builder").copy(OTHERS, "api.weather.test"),
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: expect.stringMatching(/only to its own sub-agent/),
@@ -219,14 +219,14 @@ describe("an Agent gives its sub-agent a copy of its rules for one host", () => 
     expect(w.rulesOf(OTHERS)).toEqual([]);
   });
 
-  // TEST_SCENARIO: a person gives a sub-agent a copy of its parent's rules, through an API key or signed in; the copy comes from the parent, never from the person
+  // TEST_SCENARIO: a person copies a sub-agent's parent's rules to it, through an API key or signed in; the copy comes from the parent, never from the person
   it.each(["ada's key", "ada signed in"] as const)(
     "copies from the parent when %s names the host",
     async (who) => {
       const w = world();
       w.hold(BUILDER, { method: "GET" });
 
-      await w.as(who).give(TESTER, "api.weather.test");
+      await w.as(who).copy(TESTER, "api.weather.test");
 
       expect(w.rulesOf(TESTER)).toEqual([
         "allow GET api.weather.test (inherited, ada)",

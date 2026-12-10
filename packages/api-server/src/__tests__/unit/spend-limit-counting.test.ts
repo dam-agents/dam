@@ -7,7 +7,7 @@ import {
 } from "../../modules/spend/domain/ledger.js";
 import {
   limitCounter,
-  limitGiftRefusal,
+  limitEscalation,
   limitsOnCall,
   providersBeyond,
   sameKindOn,
@@ -184,7 +184,7 @@ describe("a limit a parent sets for its sub-agent", () => {
   // TEST_SCENARIO: builder's own limit is $10. It may set tester $2 or exactly $10, not $10.000001.
   it("is no higher than the parent's own limit of the same kind", () => {
     const ask = (amountMicros: number) =>
-      limitGiftRefusal({ amountMicros, unit: "usd", own });
+      limitEscalation({ amountMicros, unit: "usd", own });
     expect(ask(2 * DOLLAR)).toBeNull();
     expect(ask(10 * DOLLAR)).toBeNull();
     expect(ask(10 * DOLLAR + 1)).toEqual({ reason: "higher", own });
@@ -193,7 +193,7 @@ describe("a limit a parent sets for its sub-agent", () => {
   // TEST_SCENARIO: the parent's limit was continued twice today, so it stops at $30 today. The bound is still the $10 the owner set: a continued day is no higher limit to hand on.
   it("is held to the amount the owner set, not to today's extensions", () => {
     expect(
-      limitGiftRefusal({
+      limitEscalation({
         amountMicros: 11 * DOLLAR,
         unit: "usd",
         own: { ...own, extensions: 2 },
@@ -203,15 +203,16 @@ describe("a limit a parent sets for its sub-agent", () => {
 
   // TEST_SCENARIO: a limit in another unit than the parent's own cannot be compared with it, so it is refused whatever the amount.
   it("is refused in another unit than the parent's own", () => {
-    expect(limitGiftRefusal({ amountMicros: 1, unit: "bobcoin", own })).toEqual(
-      { reason: "other-unit", own },
-    );
+    expect(limitEscalation({ amountMicros: 1, unit: "bobcoin", own })).toEqual({
+      reason: "other-unit",
+      own,
+    });
   });
 
   // TEST_SCENARIO: a parent with no limit of that kind is bounded by nothing here, so any amount may be set.
   it("is any amount when the parent has no limit of that kind", () => {
     expect(
-      limitGiftRefusal({
+      limitEscalation({
         amountMicros: 1_000_000 * DOLLAR,
         unit: "usd",
         own: null,

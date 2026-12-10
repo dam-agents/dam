@@ -92,10 +92,10 @@ export function buildGrantCommand(
         }
 
         const { host, agent, trpc, connections, among } =
-          await resolveAgentConnections(deps, ref, opts.server, "giver");
+          await resolveAgentConnections(deps, ref, opts.server, "granting");
         const connectionIds: string[] = [];
         const unknown: string[] = [];
-        /* UNIT_BOUNDARY_DESCRIPTION: a caller that reads only what the parent holds cannot tell a connection of its owner's from one that does not exist. An id it names is therefore sent as it is, and the server, which holds every gift to what the giver holds, answers; only a name that matches nothing is refused here. */
+        /* UNIT_BOUNDARY_DESCRIPTION: a caller that reads only what the parent holds cannot tell a connection of its owner's from one that does not exist. An id it names is therefore sent as it is, and the server, which holds every grant to what the granting principal holds, answers; only a name that matches nothing is refused here. */
         for (const r of requested) {
           const match = resolveConnectionRef(connections, r);
           if (match) connectionIds.push(match.id);
@@ -109,7 +109,7 @@ export function buildGrantCommand(
               ? `error: unknown connection id or name: ${unknown.join(", ")}\n` +
                   "hint: run `dam connection list` to see ids and names\n"
               : `error: no connection of that name among the ones the parent of ${agent.name} holds: ${unknown.join(", ")}\n` +
-                  `hint: this key cannot list the account's connections, so it gives ${agent.name} only a connection its parent holds; run \`dam connection list ${among.agentId}\` to see them\n`,
+                  `hint: this key cannot list the account's connections, so it grants ${agent.name} only a connection its parent holds; run \`dam connection list ${among.agentId}\` to see them\n`,
           );
           process.exit(EXIT_INVALID_INPUT);
         }

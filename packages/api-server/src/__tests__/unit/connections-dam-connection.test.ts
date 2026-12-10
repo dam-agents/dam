@@ -32,7 +32,7 @@ import { AGENT_NAME_ENV } from "../../modules/runtime-delivery/services/builtin-
 import { mcpServerOf } from "../../modules/connections/domain/tool-access.js";
 import { CONNECTION_TOKEN_PLACEHOLDER } from "../../modules/connections/domain/connection-sds.js";
 import type { XactLock } from "../../core/xact-lock.js";
-import type { Giving } from "../../modules/connections/domain/giving.js";
+import type { GrantCheck } from "../../modules/connections/domain/grant-escalation.js";
 import {
   newConnectionsStore,
   serviceHarness,
@@ -190,7 +190,7 @@ function harness(
     mirroredChildren?: (agentId: string) => Promise<string[]>;
     connectionChildren?: (agentId: string) => Promise<string[]>;
     parentOf?: (agentId: string) => Promise<string | null>;
-    giving?: Giving;
+    grantCheck?: GrantCheck;
     signedIn?: boolean;
     store?: ConnectionsStore;
     lock?: XactLock;
@@ -200,7 +200,7 @@ function harness(
   const keys = fakeKeys();
   const { svc, fannedOut } = serviceHarness({
     ...(opts.lock ? { lock: opts.lock } : {}),
-    ...(opts.giving ? { giving: opts.giving } : {}),
+    ...(opts.grantCheck ? { grantCheck: opts.grantCheck } : {}),
     ...(opts.signedIn !== undefined ? { signedIn: opts.signedIn } : {}),
     ...(opts.mirroredChildren
       ? { mirroredChildren: opts.mirroredChildren }
@@ -970,11 +970,11 @@ describe("the platform connection of Agents made before every Agent held it", ()
     expect(store.grants.has(`${id}|env-none`)).toBe(false);
   });
 
-  // TEST_SCENARIO: the owner took the platform Connection from an Agent, and that Agent has a sub-agent that never held it. The pass gives the Connection to an Agent of the account that lacks it, and gives the sub-agent nothing: a sub-agent holds it only when someone gives it by name.
-  it("gives a sub-agent nothing by default", async () => {
+  // TEST_SCENARIO: the owner took the platform Connection from an Agent, and that Agent has a sub-agent that never held it. The pass grants the Connection to an Agent of the account that lacks it, and grants the sub-agent nothing: a sub-agent holds it only when someone grants it by name.
+  it("grants a sub-agent nothing by default", async () => {
     const { svc, store } = harness(BASE_URL, {
-      giving: {
-        by: { kind: "user", id: "owner" },
+      grantCheck: {
+        principal: { kind: "user", id: "owner" },
         parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
         reaches: async () => () => true,
       },
@@ -1301,14 +1301,14 @@ describe("an agent's own scope on the platform connection", () => {
     expect(store.grantScopes.get(`${id}|child-1`)?.scope).toEqual(SCOPE);
   });
 
-  // TEST_SCENARIO: an Agent that acts as its owner on the platform gives its sub-agent the platform Connection with its own key. The gift is written as the sub-agent itself, with a key of the sub-agent's own, and the giver keeps what it had: acting as the owner is never passed on.
-  it("gives a sub-agent the platform connection as itself, whichever way its giver holds it", async () => {
+  // TEST_SCENARIO: an Agent that acts as its owner on the platform grants its sub-agent the platform Connection with its own key. The grant is written as the sub-agent itself, with a key of the sub-agent's own, and the granting Agent keeps what it had: acting as the owner is never passed on.
+  it("grants a sub-agent the platform connection as itself, whichever way its granting Agent holds it", async () => {
     const { store, id } = await optedIn();
     const asAgent = harness(BASE_URL, {
       store,
       signedIn: false,
-      giving: {
-        by: { kind: "agent", id: "agent-1" },
+      grantCheck: {
+        principal: { kind: "agent", id: "agent-1" },
         parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
         reaches: async () => () => true,
       },
@@ -1324,14 +1324,14 @@ describe("an agent's own scope on the platform connection", () => {
     expect(asAgent.keys.agentIssued).toEqual(["agent-key-sub-1-1"]);
   });
 
-  // TEST_SCENARIO: a set written through an API key of the owner's names the platform Connection for a sub-agent as held with the owner's access. A gift bounded by the sub-agent's parent never carries that mark, so the sub-agent holds the Connection as itself.
-  it("ignores a request for its owner's access on a gift bounded by a parent", async () => {
+  // TEST_SCENARIO: a set written through an API key of the owner's names the platform Connection for a sub-agent as held with the owner's access. A grant bounded by the sub-agent's parent never carries that mark, so the sub-agent holds the Connection as itself.
+  it("ignores a request for its owner's access on a grant bounded by a parent", async () => {
     const { store, id } = await optedIn();
     const withKey = harness(BASE_URL, {
       store,
       signedIn: false,
-      giving: {
-        by: { kind: "user", id: "owner" },
+      grantCheck: {
+        principal: { kind: "user", id: "owner" },
         parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
         reaches: async () => () => true,
       },

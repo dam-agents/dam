@@ -1,4 +1,4 @@
-import type { Giver } from "../../core/giving.js";
+import type { ActingPrincipal } from "../../core/escalation.js";
 import type { Meter } from "@opentelemetry/api";
 import type { Db } from "db";
 import type { Redis } from "ioredis";
@@ -108,7 +108,7 @@ export interface SpendSystem {
     ownerSub: string;
     agentBinding: readonly string[] | "*";
     isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
-    giver: Giver;
+    acting: ActingPrincipal;
     signedIn: boolean;
   }): SpendService;
   ceilingsForOperator: SpendCeilingsForOperator;

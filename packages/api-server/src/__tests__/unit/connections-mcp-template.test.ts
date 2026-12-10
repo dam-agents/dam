@@ -12,7 +12,7 @@ import {
   fakeMcpToolLister,
   noConnectionsParent,
   unused,
-  ownerGiving,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 function mintRef(purpose: string): SecretRef {
@@ -132,7 +132,7 @@ describe("MCP URL credential rejection and redaction", () => {
         slackChannelLister: unused(),
         harnesses: { default: "claude-code", harnesses: [] },
         ownerId: "owner",
-        giving: ownerGiving(),
+        grantCheck: ownerGrantCheck(),
         templates: createConnectionTemplateRegistry(buildCatalog()),
         repo: unused<ConnectionsRepository>({
           insert: async (c) => void rows.set(c.id, c),
@@ -295,7 +295,7 @@ describe("MCP URL credential rejection and redaction", () => {
       slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
-      giving: ownerGiving(),
+      grantCheck: ownerGrantCheck(),
       templates: createConnectionTemplateRegistry(buildCatalog()),
       repo: unused<ConnectionsRepository>({
         insert: async (c) => void rows.set(c.id, c),

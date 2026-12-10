@@ -240,8 +240,8 @@ export function createConnectionRulesSyncAdapter(db: Db): ConnectionRulesSync {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether one Agent's own network rules, as they are at this moment, let through every request an allow rule would. A gift to a sub-agent asks it for each host: a rule the giver does not fully reach is not given. An allow for a wildcard host is never reached, because the check reads one named host at a time; a person gives those. */
-export function composeGiverReach(
+/* UNIT_BOUNDARY_DESCRIPTION: whether one Agent's own network rules, as they are at this moment, let through every request an allow rule would. A grant to a sub-agent asks it for each host: a rule the granting principal does not fully reach is not granted. An allow for a wildcard host is never reached, because the check reads one named host at a time; a person grants those. */
+export function composeBoundaryReach(
   db: Db,
 ): (agentId: string) => Promise<(allow: ReachAsked) => boolean> {
   const repo = createEgressRulesRepository(db);

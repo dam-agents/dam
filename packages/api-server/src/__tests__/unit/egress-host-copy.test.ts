@@ -88,7 +88,7 @@ describe("what a copy for one host writes", () => {
     });
   });
 
-  // TEST_SCENARIO: a wildcard host or an empty one is never copied; a person gives those
+  // TEST_SCENARIO: a wildcard host or an empty one is never copied; a person grants those
   it.each(["*", "*.weather.test", " ", "api.*.test"])(
     "refuses the host %j",
     (host) => {

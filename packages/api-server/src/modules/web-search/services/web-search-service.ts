@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import type { OwnerOnly } from "../../../core/giving.js";
+import type { RefuseUndecidable } from "../../../core/escalation.js";
 import type {
   WebSearchRuleView,
   WebSearchService,
@@ -19,7 +19,7 @@ export interface CreateWebSearchServiceDeps {
   ownerSub: string;
   actor: string;
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
-  ownerOnly: OwnerOnly;
+  refuseUndecidable: RefuseUndecidable;
   resolveUserEmail(sub: string): Promise<string | null>;
 }
 
@@ -71,7 +71,7 @@ export function createWebSearchService(
 
     async setRule(agentId, verdict) {
       await assertOwned(agentId);
-      await deps.ownerOnly(agentId, "The web search rule");
+      await deps.refuseUndecidable(agentId, "The web search rule");
       if (verdict === null) await deps.repo.clearRule(agentId);
       else
         await deps.repo.writeRule({

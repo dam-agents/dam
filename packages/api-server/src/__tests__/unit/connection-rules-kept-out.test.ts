@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: a Connection's rule that is kept out of an Agent stays out, whoever changes the Agent's Connections afterwards. A rule is kept out when a person removed it, or when the Agent that gave the Connection did not reach its host. The platform forgets the rules it withdraws itself, so only a decision leaves a kept-out row behind.
+// TEST_OVERVIEW: a Connection's rule that is kept out of an Agent stays out, whoever changes the Agent's Connections afterwards. A rule is kept out when a person removed it, or when the Agent that granted the Connection did not reach its host. The platform forgets the rules it withdraws itself, so only a decision leaves a kept-out row behind.
 import { describe, expect, it } from "vitest";
 import type { EgressRuleRow } from "../../modules/egress-rules/domain/types.js";
 import type {
@@ -102,7 +102,7 @@ describe("a Connection's rule a person removed", () => {
     expect(w.active()).toEqual(["connection:news api.news.test"]);
   });
 
-  // TEST_SCENARIO: the owner removes the rule, the Connection is taken from the Agent and given again; taking and giving must not be a way around the removal
+  // TEST_SCENARIO: the owner removes the rule, the Connection is taken from the Agent and granted again; taking and granting must not be a way around the removal
   it("stays out when the Connection is taken away and given again", async () => {
     const w = world();
     await w.sync({ weather: WEATHER });
@@ -118,7 +118,7 @@ describe("a Connection's rule a person removed", () => {
 
 describe("a rule the platform withdraws itself", () => {
   // TEST_SCENARIO: a Connection is taken from the Agent and given again with nothing removed by a person in between
-  it("is forgotten, so giving the Connection again writes it", async () => {
+  it("is forgotten, so granting the Connection again writes it", async () => {
     const w = world();
     await w.sync({ weather: WEATHER });
 
@@ -130,17 +130,17 @@ describe("a rule the platform withdraws itself", () => {
   });
 });
 
-describe("a host the giver of a Connection does not reach", () => {
-  const giverLacksWeather: KeepOut = (connectionId, allow) =>
+describe("a host the granting principal of a Connection does not reach", () => {
+  const actingLacksWeather: KeepOut = (connectionId, allow) =>
     connectionId === "weather" && allow.host === "api.weather.test";
 
-  // TEST_SCENARIO: an Agent gives a Connection whose host its own rules do not let through
-  it("is recorded as kept out, for the giver, and not written", async () => {
+  // TEST_SCENARIO: an Agent grants a Connection whose host its own rules do not let through
+  it("is recorded as kept out, for the granting principal, and not written", async () => {
     const w = world();
 
     await w.sync(
       { weather: WEATHER },
-      { decidedBy: "builder", keepOut: giverLacksWeather },
+      { decidedBy: "builder", keepOut: actingLacksWeather },
     );
 
     expect(w.active()).toEqual([]);
@@ -157,10 +157,10 @@ describe("a host the giver of a Connection does not reach", () => {
     ]);
   });
 
-  // TEST_SCENARIO: after such a gift, a later sync runs with no giver at all, such as a rotated credential; it must not write the host the gift left out
+  // TEST_SCENARIO: after such a grant, a later sync runs with no granting principal at all, such as a rotated credential; it must not write the host the grant left out
   it("stays out at every later sync", async () => {
     const w = world();
-    await w.sync({ weather: WEATHER }, { keepOut: giverLacksWeather });
+    await w.sync({ weather: WEATHER }, { keepOut: actingLacksWeather });
 
     await w.sync({ weather: WEATHER });
     await w.sync({ weather: WEATHER, news: NEWS });
@@ -175,18 +175,18 @@ describe("a host the giver of a Connection does not reach", () => {
 
     await w.sync(
       { weather: WEATHER, news: NEWS },
-      { keepOut: giverLacksWeather },
+      { keepOut: actingLacksWeather },
     );
 
     expect(w.active()).toEqual(["connection:news api.news.test"]);
   });
 
-  // TEST_SCENARIO: the Agent already holds the rule from an earlier grant; a later gift's check decides new rules only
+  // TEST_SCENARIO: the Agent already holds the rule from an earlier grant; a later grant's check decides new rules only
   it("leaves a rule the Agent already holds", async () => {
     const w = world();
     await w.sync({ weather: WEATHER });
 
-    await w.sync({ weather: WEATHER }, { keepOut: giverLacksWeather });
+    await w.sync({ weather: WEATHER }, { keepOut: actingLacksWeather });
 
     expect(w.active()).toEqual(["connection:weather api.weather.test"]);
     expect(w.keptOut()).toEqual([]);

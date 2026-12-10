@@ -30,7 +30,7 @@ import { utcDay } from "../domain/ledger.js";
 import {
   ceilingCounter,
   limitCounter,
-  limitGiftRefusal,
+  limitEscalation,
   providersBeyond,
   readCeiling,
   readLimit,
@@ -39,7 +39,10 @@ import {
   type SpendCeiling,
   type SpendLimit,
 } from "../domain/limits.js";
-import { boundOf, type Giver } from "../../../core/giving.js";
+import {
+  grantBoundary,
+  type ActingPrincipal,
+} from "../../../core/escalation.js";
 import { securityLog } from "../../../core/security-log.js";
 import { foldTurns } from "../domain/turns.js";
 import type { SpendUnit } from "../domain/units.js";
@@ -103,7 +106,7 @@ export function createSpendService(deps: {
   ownerSub: string;
   agentBinding: readonly string[] | "*";
   /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, and whether a person signed in. A limit an Agent sets, or a person's API key sets on a sub-agent, is held to the limits of that sub-agent's parent. */
-  giver: Giver;
+  acting: ActingPrincipal;
   signedIn: boolean;
 }): SpendService {
   const requireOwned = async (agentId: string) => {
@@ -113,10 +116,10 @@ export function createSpendService(deps: {
   };
 
   function refused(agentId: string, reason: string, message: string): never {
-    securityLog("warn", "spend_limit.give_refused", {
+    securityLog("warn", "spend_limit.escalation_refused", {
       category: "authz-list",
-      actor: deps.giver.by.id,
-      actorKind: deps.giver.by.kind,
+      actor: deps.acting.principal.id,
+      actorKind: deps.acting.principal.kind,
       agentId,
       decision: "deny",
       reason,
@@ -124,15 +127,15 @@ export function createSpendService(deps: {
     throw new TRPCError({ code: "FORBIDDEN", message });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one place a limit on an Agent is held to its giver. A caller bounded by nothing, the owner signed in or a person's API key on an Agent with no parent, sets any limit. Any other caller, an Agent or a person's API key on a sub-agent, sets a limit only on a sub-agent of the bounding Agent, only while that sub-agent holds no model provider the bounding Agent lacks, and no higher than that Agent's own limit of the same kind. Removing a limit is not held to an amount: the sub-agent's spend counts against its parent's limits either way. */
-  const heldToItsGiver = async (
+  /* UNIT_BOUNDARY_DESCRIPTION: the one place a limit on an Agent is held to its granting principal. A caller bounded by nothing, the owner signed in or a person's API key on an Agent with no parent, sets any limit. Any other caller, an Agent or a person's API key on a sub-agent, sets a limit only on a sub-agent of the boundary Agent, only while that sub-agent holds no model provider the boundary Agent lacks, and no higher than that Agent's own limit of the same kind. Removing a limit is not held to an amount: the sub-agent's spend counts against its parent's limits either way. */
+  const checkEscalation = async (
     scope: Extract<SpendLimitScope, { kind: "agent" | "connection" }>,
     amountMicros: number | null,
   ) => {
     const { agentId } = scope;
-    const bound = await boundOf(deps.giver, deps.signedIn, agentId);
-    if (bound === null) return;
-    if ((await deps.giver.parentOf(agentId)) !== bound)
+    const boundary = await grantBoundary(deps.acting, deps.signedIn, agentId);
+    if (boundary === null) return;
+    if ((await deps.acting.parentOf(agentId)) !== boundary)
       refused(
         agentId,
         "not-its-parent",
@@ -140,24 +143,24 @@ export function createSpendService(deps: {
       );
     const [beyond] = providersBeyond(
       await deps.connections.grantedTo(agentId),
-      await deps.connections.grantedTo(bound),
+      await deps.connections.grantedTo(boundary),
     );
     if (beyond !== undefined)
       refused(
         agentId,
         "provider-beyond-its-parent",
-        `${agentId} holds a model provider that its parent ${bound} does not hold, so only the owner, signed in, sets its spend limits.`,
+        `${agentId} holds a model provider that its parent ${boundary} does not hold, so only the owner, signed in, sets its spend limits.`,
       );
     if (amountMicros === null) return;
-    const kind = sameKindOn(scope, bound);
+    const kind = sameKindOn(scope, boundary);
     const own =
       (
         await deps.limits.applying(
-          { agentIds: [bound], ownerSub: deps.ownerSub },
+          { agentIds: [boundary], ownerSub: deps.ownerSub },
           utcDay(new Date()),
         )
       ).find((limit) => sameScope(limit.scope, kind)) ?? null;
-    const refusal = limitGiftRefusal({
+    const refusal = limitEscalation({
       amountMicros,
       unit: await limitUnit(scope),
       own,
@@ -166,7 +169,7 @@ export function createSpendService(deps: {
       refused(
         agentId,
         refusal.reason,
-        `A sub-agent's spend limit is no higher than its parent's own limit of the same kind: ${bound} has ${formatSpendAmount(refusal.own.amountMicros, refusal.own.unit)} a day. The owner, signed in, sets a higher one.`,
+        `A sub-agent's spend limit is no higher than its parent's own limit of the same kind: ${boundary} has ${formatSpendAmount(refusal.own.amountMicros, refusal.own.unit)} a day. The owner, signed in, sets a higher one.`,
       );
   };
 
@@ -551,10 +554,10 @@ export function createSpendService(deps: {
     async setLimit({ scope, amountMicros }) {
       if (scope.kind === "agent" || scope.kind === "connection") {
         await requireOwned(scope.agentId);
-        await heldToItsGiver(scope, amountMicros);
-      } else if (deps.giver.by.kind === "agent") {
+        await checkEscalation(scope, amountMicros);
+      } else if (deps.acting.principal.kind === "agent") {
         refused(
-          deps.giver.by.id,
+          deps.acting.principal.id,
           "all-agents",
           "A spend limit for all agents is the owner's to set.",
         );

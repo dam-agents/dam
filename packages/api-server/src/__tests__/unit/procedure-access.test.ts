@@ -55,7 +55,7 @@ describe("the access every procedure declares", () => {
     });
   });
 
-  // TEST_SCENARIO: an Agent holds `connections:manage` on its sub-agents, so every procedure that asks for it is listed here. The two that write an Agent's set of Connections go through the one write that holds a gift to what its giver holds. The third only picks, among the Connections an Agent already holds, the one it uses first. A new procedure that asks for it fails here until a person has read what it would let an Agent give.
+  // TEST_SCENARIO: an Agent holds `connections:manage` on its sub-agents, so every procedure that asks for it is listed here. The two that write an Agent's set of Connections go through the one write that holds a grant to what its granting principal holds. The third only picks, among the Connections an Agent already holds, the one it uses first. A new procedure that asks for it fails here until a person has read what it would let an Agent grant.
   it("asks for connections:manage in three procedures only, each decided on the Agent it changes", () => {
     expect(
       Object.fromEntries(
@@ -72,9 +72,9 @@ describe("the access every procedure declares", () => {
     });
   });
 
-  // TEST_SCENARIO: an Agent holds `egressRules:manage` on its sub-agents, so every procedure that asks for it is listed here, each with who may call it. Two are an Agent's: giving a copy of its rules for one host, and removing an allow rule. Every other one refuses an Agent in its own service; a new procedure fails here until a person reads it and says which it is.
+  // TEST_SCENARIO: an Agent holds `egressRules:manage` on its sub-agents, so every procedure that asks for it is listed here, each with who may call it. Two are an Agent's: copying its rules for one host, and removing an allow rule. Every other one refuses an Agent in its own service; a new procedure fails here until a person reads it and says which it is.
   it("asks for egressRules:manage in ten procedures only, two of them an Agent's", () => {
-    const AGENTS = new Set(["egressRules.give", "egressRules.revoke"]);
+    const AGENTS = new Set(["egressRules.copy", "egressRules.revoke"]);
     expect(
       Object.fromEntries(
         procedures
@@ -91,7 +91,7 @@ describe("the access every procedure declares", () => {
       "approvals.approveForChildren": "agent, the owner's",
       "egressRules.applyPreset": "agent, the owner's",
       "egressRules.create": "agent, the owner's",
-      "egressRules.give": "agent, an Agent's",
+      "egressRules.copy": "agent, an Agent's",
       "egressRules.restorePlatformRule": "agent, the owner's",
       "egressRules.revoke": "agent, an Agent's",
       "egressRules.setChildEgress": "agent, the owner's",

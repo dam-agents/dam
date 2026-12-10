@@ -3,9 +3,9 @@
  * The unit suite pins the decisions against a fake; what only a real server
  * can show is what the rows are afterwards. A rule the platform withdraws is
  * gone. A rule a person removed stays as a row that keeps it out, and no
- * later sync writes it again. A host the giver of a Connection did not reach
- * is recorded as kept out. And one sync is one transaction: a sync that fails
- * halfway leaves no rule and no kept-out record behind.
+ * later sync writes it again. A host the principal that granted a Connection
+ * did not reach is recorded as kept out. And one sync is one transaction: a
+ * sync that fails halfway leaves no rule and no kept-out record behind.
  *
  * Run by `mise run //packages/api-server:test:connection-rules` against a
  * disposable database with this branch's migrations applied.
@@ -40,7 +40,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 
 const AGENT = "connection-rules-check";
 const OWNER = "sub-connection-rules-check";
-const GIVER = "connection-rules-check-parent";
+const ACTING = "connection-rules-check-parent";
 const WEATHER = { hosts: [{ host: "api.weather.test" }] };
 const NEWS = { hosts: [{ host: "api.news.test" }] };
 const OWNED = new Set(["weather", "news"]);
@@ -54,7 +54,7 @@ const rows = async (): Promise<string> =>
     .map((r) => r.row)
     .join("; ");
 
-const give = (
+const grant = (
   grants: Record<string, { hosts: { host: string }[] }>,
   keepOut?: (connectionId: string, allow: { host: string }) => boolean,
   decidedBy = OWNER,
@@ -70,24 +70,24 @@ const give = (
 async function main(): Promise<void> {
   await repo.deleteForAgent(AGENT);
 
-  await give({ weather: WEATHER });
+  await grant({ weather: WEATHER });
   check(
     "a Connection's host is written as an active rule",
     (await rows()) === `active connection:weather api.weather.test by ${OWNER}`,
     await rows(),
   );
 
-  await give({});
+  await grant({});
   check(
     "a rule the platform withdraws leaves no row",
     (await rows()) === "",
     await rows(),
   );
 
-  await give({ weather: WEATHER });
+  await grant({ weather: WEATHER });
   const [written] = await repo.listConnectionDerivedForAgent(AGENT);
   await repo.revoke(written!.id);
-  await give({ weather: WEATHER, news: NEWS });
+  await grant({ weather: WEATHER, news: NEWS });
   check(
     "a rule a person removed is not written again when Connections change",
     (await rows()) ===
@@ -95,38 +95,38 @@ async function main(): Promise<void> {
     await rows(),
   );
 
-  await give({ news: NEWS });
-  await give({ weather: WEATHER, news: NEWS });
+  await grant({ news: NEWS });
+  await grant({ weather: WEATHER, news: NEWS });
   check(
-    "it stays out when the Connection is taken away and given again",
+    "it stays out when the Connection is taken away and granted again",
     (await rows()) ===
       `active connection:news api.news.test by ${OWNER}; revoked connection:weather api.weather.test by ${OWNER}`,
     await rows(),
   );
 
   await repo.deleteForAgent(AGENT);
-  await give(
+  await grant(
     { weather: WEATHER, news: NEWS },
     (connectionId) => connectionId === "weather",
-    GIVER,
+    ACTING,
   );
   check(
-    "a host the giver does not reach is recorded as kept out, for the giver",
+    "a host the granting principal does not reach is recorded as kept out, for that principal",
     (await rows()) ===
-      `active connection:news api.news.test by ${GIVER}; revoked connection:weather api.weather.test by ${GIVER}`,
+      `active connection:news api.news.test by ${ACTING}; revoked connection:weather api.weather.test by ${ACTING}`,
     await rows(),
   );
 
-  await give({ weather: WEATHER, news: NEWS });
+  await grant({ weather: WEATHER, news: NEWS });
   check(
-    "a later sync with no giver leaves it out",
+    "a later sync with no granting principal leaves it out",
     (await rows()) ===
-      `active connection:news api.news.test by ${GIVER}; revoked connection:weather api.weather.test by ${GIVER}`,
+      `active connection:news api.news.test by ${ACTING}; revoked connection:weather api.weather.test by ${ACTING}`,
     await rows(),
   );
 
   await repo.deleteForAgent(AGENT);
-  const failed = await give(
+  const failed = await grant(
     { weather: WEATHER, news: NEWS },
     (connectionId) => {
       if (connectionId === "news")

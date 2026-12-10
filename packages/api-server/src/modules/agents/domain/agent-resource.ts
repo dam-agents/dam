@@ -15,14 +15,14 @@ export interface ParentFacts {
  * UNIT_BOUNDARY_DESCRIPTION: An Agent as the access decision reads it: the
  * account it is in, the user that account belongs to, its parent and its
  * editors. This is the one place a stored parent becomes the `parent` the
- * decision gives `parentAgent` on, so it is also where the parent is
+ * decision grants `parentAgent` on, so it is also where the parent is
  * checked: it counts only when it exists and is in the same account as the
  * Agent. A row that names an Agent of another account, or one that is gone,
  * makes nobody a parent. An editor of the parent is an editor of its
  * sub-agents, so a sub-agent's editors are its own and its parent's. An
  * Agent with no owner on record is no resource at all, and is read as not
  * found. An Environment's parent is the Agent it belongs to. The launch
- * records of the older sub-agent tools are not read here and give no Agent a
+ * records of the older sub-agent tools are not read here and grant no Agent a
  * role on another.
  */
 export function agentResource(

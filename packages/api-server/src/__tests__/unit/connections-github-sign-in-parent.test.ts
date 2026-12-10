@@ -36,7 +36,7 @@ import {
   noConnectionsParent,
   type StoredSecret,
   unused,
-  ownerGiving,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 /**
@@ -351,7 +351,7 @@ function makeService(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
-    giving: ownerGiving(OWNER),
+    grantCheck: ownerGrantCheck(OWNER),
     templates,
     repo,
     secretStore: secrets.store,

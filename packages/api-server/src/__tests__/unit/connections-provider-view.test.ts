@@ -17,7 +17,7 @@ import {
   fakeMcpToolLister,
   noConnectionsParent,
   unused,
-  ownerGiving,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 const harness = (
@@ -91,7 +91,7 @@ function makeService(
     harnesses: { default: defaultHarness, harnesses: CATALOG },
     isOwnedAgent: async () => true,
     ownerId: "owner",
-    giving: ownerGiving(),
+    grantCheck: ownerGrantCheck(),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo: unused<ConnectionsRepository>({
       get: async (id) => oldestFirst.find((c) => c.id === id) ?? null,

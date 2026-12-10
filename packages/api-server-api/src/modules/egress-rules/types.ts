@@ -85,11 +85,11 @@ export interface EgressRulesService {
   restorePlatformRule(agentId: string): Promise<EgressRuleView>;
   childEgress(agentId: string): Promise<ChildEgressState>;
   setChildEgress(agentId: string, on: boolean): Promise<ChildEgressState>;
-  give(agentId: string, host: string): Promise<EgressHostGift>;
+  copy(agentId: string, host: string): Promise<EgressHostCopy>;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: what a copy of a parent's rules for one host wrote on its sub-agent: the host, and the rules written, none when the sub-agent already held each of them. */
-export interface EgressHostGift {
+export interface EgressHostCopy {
   host: string;
   written: EgressRuleView[];
 }

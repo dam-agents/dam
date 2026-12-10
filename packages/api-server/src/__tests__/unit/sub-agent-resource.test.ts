@@ -104,7 +104,7 @@ describe("the model provider a new sub-agent starts with", () => {
     ).toBeNull();
   });
 
-  // TEST_SCENARIO: a parent with no provider, or none that runs the harness, gives its sub-agent none: nothing is taken from the owner's other providers.
+  // TEST_SCENARIO: a parent with no provider, or none that runs the harness, grants its sub-agent none: nothing is taken from the owner's other providers.
   it("is none when the parent holds none that fits", () => {
     expect(providerForSubAgent([], "claude-code", undefined)).toBeNull();
     expect(providerForSubAgent([openai], "claude-code", undefined)).toBeNull();

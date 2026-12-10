@@ -8,8 +8,8 @@ import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
 
-/** UNIT_BOUNDARY_DESCRIPTION: the commands that give an agent a connection, and take one from it, with the platform's CLI. Both name the agent and the connection by id, so the platform decides, and not a name the CLI could not find. */
-const gives = (connectionId: string, agentId: string) =>
+/** UNIT_BOUNDARY_DESCRIPTION: the commands that grant an agent a connection, and take one from it, with the platform's CLI. Both name the agent and the connection by id, so the platform decides, and not a name the CLI could not find. */
+const grants = (connectionId: string, agentId: string) =>
   onThePlatform(`connection grant ${agentId} --connection ${connectionId}`);
 const takes = (connectionId: string, agentId: string) =>
   onThePlatform(`connection revoke ${agentId} --connection ${connectionId}`);
@@ -24,30 +24,30 @@ async function providersOf(owner: Person, agentId: string): Promise<string[]> {
 }
 
 Given(
-  "{string} gives the connection {string} to {string} on the platform when it answers",
+  "{string} grants the connection {string} to {string} on the platform when it answers",
   async ({ setup, world }, agent: string, connection: string, other: string) =>
     setup.script(agent, (self) =>
-      gives(world.connection(connection).id, idOf(world, other, agent, self)),
+      grants(world.connection(connection).id, idOf(world, other, agent, self)),
     ),
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: the agent gave the connection itself, with its own key: the step scripts the command, has the agent's owner send it one message, and waits until the other agent holds the connection. An agent the platform refuses fails the step. */
+/* UNIT_BOUNDARY_DESCRIPTION: the agent granted the connection itself, with its own key: the step scripts the command, has the agent's owner send it one message, and waits until the other agent holds the connection. An agent the platform refuses fails the step. */
 Given(
-  "{string} has given the connection {string} to {string}",
+  "{string} has granted the connection {string} to {string}",
   async (
     { setup, person, world },
     agent: string,
     connection: string,
     other: string,
   ) => {
-    const giver = world.agent(agent);
-    const owner = await person(giver.owner);
+    const acting = world.agent(agent);
+    const owner = await person(acting.owner);
     const connectionId = world.connection(connection).id;
     const agentId = world.agent(other).id;
     await setup.script(agent, (self) =>
-      gives(connectionId, idOf(world, other, agent, self)),
+      grants(connectionId, idOf(world, other, agent, self)),
     );
-    await setup.session(giver.owner, agent, `give ${connection} to ${other}`);
+    await setup.session(acting.owner, agent, `grant ${connection} to ${other}`);
     await expect
       .poll(
         async () =>
@@ -56,7 +56,7 @@ Given(
           ).connections.map((grant) => grant.connectionId),
         {
           timeout: 60_000,
-          message: `${agent} never gave ${connection} to ${other}`,
+          message: `${agent} never granted ${connection} to ${other}`,
         },
       )
       .toContain(connectionId);
@@ -105,7 +105,7 @@ Then(
   },
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: the refusal says whose grants bounded the gift and which connection that agent lacks, so a call refused for any other reason, such as a key with no permission on the agent, fails the step. */
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal says whose grants bounded the request and which connection that agent lacks, so a call refused for any other reason, such as a key with no permission on the agent, fails the step. */
 Then(
   "{word} is told that {string} does not hold {string}",
   async ({ world }, _persona: Persona, agent: string, connection: string) => {
@@ -116,8 +116,8 @@ Then(
 );
 
 /** UNIT_BOUNDARY_DESCRIPTION: the commands that copy an agent's network rules for one host to another agent, write a rule in the agent's own words, and remove one rule. Each names the agents and rules by id, and passes --yes because no terminal answers the CLI's gateway restart question in a machine. */
-const givesRules = (host: string, agentId: string) =>
-  onThePlatform(`network give ${agentId} --host '${host}' --yes`);
+const copiesRules = (host: string, agentId: string) =>
+  onThePlatform(`network copy ${agentId} --host '${host}' --yes`);
 const writesRule = (method: string, host: string, agentId: string) =>
   onThePlatform(
     `network create ${agentId} --host '${host}' --method ${method} --yes`,
@@ -186,18 +186,18 @@ Given(
 );
 
 Given(
-  "{string} gives its network rules for {string} to {string} on the platform when it answers",
+  "{string} copies its network rules for {string} to {string} on the platform when it answers",
   async ({ setup, world }, agent: string, host: string, other: string) =>
     setup.script(agent, (self) =>
-      givesRules(host, idOf(world, other, agent, self)),
+      copiesRules(host, idOf(world, other, agent, self)),
     ),
 );
 
 Given(
-  "{string} gives its network rules for every host to {string} on the platform when it answers",
+  "{string} copies its network rules for every host to {string} on the platform when it answers",
   async ({ setup, world }, agent: string, other: string) =>
     setup.script(agent, (self) =>
-      givesRules(EVERY_HOST, idOf(world, other, agent, self)),
+      copiesRules(EVERY_HOST, idOf(world, other, agent, self)),
     ),
 );
 

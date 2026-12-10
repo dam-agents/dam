@@ -1,9 +1,9 @@
-// TEST_OVERVIEW: who sets a daily spend limit on an Agent. An Agent sets, changes and clears one on its own sub-agent only, no higher than its own limit of the same kind; a person's API key on a sub-agent is held to the same bound. The owner, signed in, is held to nothing. What a sub-agent reads as its limits and its spend is its own, with the limits of its parent.
+// TEST_OVERVIEW: who sets a daily spend limit on an Agent. An Agent sets, changes and clears one on its own sub-agent only, no higher than its own limit of the same kind; a person's API key on a sub-agent is held to the same boundary. The owner, signed in, is held to nothing. What a sub-agent reads as its limits and its spend is its own, with the limits of its parent.
 import { TRPCError } from "@trpc/server";
 import type { SpendLimitScope } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
-import type { Giver } from "../../core/giving.js";
+import type { ActingPrincipal } from "../../core/escalation.js";
 import { createSpendService } from "../../modules/spend/services/spend-service.js";
 import { DOLLAR, spendWorld } from "../helpers/spend-world.js";
 
@@ -48,8 +48,8 @@ function world(testerAlsoHolds: Readonly<Record<string, string>> = {}) {
   });
   const owned = new Set([BUILDER, TESTER, SCRATCH, REVIEWER]);
   const as = (who: Who, sees: readonly string[] | "*" = "*") => {
-    const giver: Giver = {
-      by:
+    const acting: ActingPrincipal = {
+      principal:
         who === "builder"
           ? { kind: "agent", id: BUILDER }
           : { kind: "user", id: OWNER },
@@ -73,7 +73,7 @@ function world(testerAlsoHolds: Readonly<Record<string, string>> = {}) {
       invocationTasks: async () => new Map(),
       ownerSub: OWNER,
       agentBinding: sees,
-      giver,
+      acting,
       signedIn: who === "ada signed in",
     });
   };
@@ -153,7 +153,7 @@ describe("an Agent sets a spend limit on its sub-agent", () => {
     expect(w.closedQuestions).toHaveLength(2);
   });
 
-  // TEST_SCENARIO: Ada gave tester a model provider that builder does not hold, and set tester $2 and $1 on that provider. builder has no limit of its own. It may not set, raise, lower or clear either limit: tester spends where builder was never let, so only the owner bounds it. Nothing is written.
+  // TEST_SCENARIO: Ada granted tester a model provider that builder does not hold, and set tester $2 and $1 on that provider. builder has no limit of its own. It may not set, raise, lower or clear either limit: tester spends where builder was never let, so only the owner bounds it. Nothing is written.
   it("is refused every limit while its sub-agent holds a provider it lacks", async () => {
     const w = world({ [PLAN]: "ibm-litellm" });
     const onPlan: SpendLimitScope = {

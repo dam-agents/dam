@@ -1,4 +1,4 @@
-import type { OwnerOnly } from "../../core/giving.js";
+import type { RefuseUndecidable } from "../../core/escalation.js";
 import {
   createChildEgressRequests,
   type ChildEgressRequests,
@@ -98,7 +98,7 @@ import {
 
 interface ComposeApprovalsServiceDeps {
   db: Db;
-  ownerOnly: OwnerOnly;
+  refuseUndecidable: RefuseUndecidable;
   ownerSub: string;
   actor: string;
   actorEmail: string | null;
@@ -121,7 +121,7 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
   const repo = createApprovalsRepository(deps.db);
   const service = createApprovalsService({
     repo,
-    ownerOnly: deps.ownerOnly,
+    refuseUndecidable: deps.refuseUndecidable,
     egressRuleWriter: deps.egressRuleWriter,
     webSearchRuleWriter: deps.webSearchRuleWriter,
     wrapperFrameSender: deps.wrapperFrameSender,

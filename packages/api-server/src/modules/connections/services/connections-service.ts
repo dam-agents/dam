@@ -160,16 +160,16 @@ import {
 import type { GitHubAppEngine } from "../infrastructure/github-app-engine.js";
 import { stripControlChars } from "../infrastructure/github-identity.js";
 import type { ContributionFanOut } from "./contribution-fanout.js";
-import { boundOf } from "../../../core/giving.js";
+import { grantBoundary } from "../../../core/escalation.js";
 import {
-  giftRefusal,
-  takeBackRefusal,
-  type GiftRefusal,
-  type Giving,
+  grantEscalation,
+  revokeRefusal,
+  type GrantEscalation,
+  type GrantCheck,
   type HeldGrant,
   type HostAllow,
-  type TakeBackRefusal,
-} from "../domain/giving.js";
+  type RevokeRefusal,
+} from "../domain/grant-escalation.js";
 import type { OAuthFlowService } from "./oauth-flow.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
 import {
@@ -392,8 +392,8 @@ export function createConnectionsService(deps: {
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, for the rule that a key may pass a channel-limited Connection down its launch chain: the gate already holds the child to its ancestors' limits. */
   launchParentOf: (agentId: string) => Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: who gives in this request, and what holds a gift to what its giver holds. Every set of grants is checked against it under the grant lock, whoever calls. */
-  giving: Giving;
+  /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. Every set of grants is checked against it under the grant lock, whoever calls. */
+  grantCheck: GrantCheck;
 }): ConnectionsService & ManagedProviderConnections {
   const maxSharedKbConnections =
     deps.maxSharedKbConnections ?? MAX_SHARED_KB_CONNECTIONS_PER_OWNER;
@@ -1700,17 +1700,17 @@ export function createConnectionsService(deps: {
     );
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A child that took its connections from a parent, mirrored or a subset, copies what the parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules. A gift bounded by what an Agent holds copies that Agent's access the same way. A Connection the parent does not hold, and every grant of an Agent with no such parent, takes the starting access. A parent's channel limit is not copied: the gateway holds a child to its ancestors' limits, so a change there cannot be missed. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A child that took its connections from a parent, mirrored or a subset, copies what the parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules. A grant bounded by what an Agent holds copies that Agent's access the same way. A Connection the parent does not hold, and every grant of an Agent with no such parent, takes the starting access. A parent's channel limit is not copied: the gateway holds a child to its ancestors' limits, so a change there cannot be missed. */
   async function initialAccessFor(
     owned: readonly Connection[],
     agentId: string,
-    boundGrants: readonly HeldGrant[] | null,
+    boundaryGrants: readonly HeldGrant[] | null,
   ): Promise<Map<string, GrantToolAccess | null>> {
     const initial = new Map<string, GrantToolAccess | null>(
       startingAccessFor(owned.filter(isGrantable)),
     );
-    if (boundGrants !== null) {
-      for (const grant of boundGrants)
+    if (boundaryGrants !== null) {
+      for (const grant of boundaryGrants)
         initial.set(grant.connectionId, grant.toolAccess);
       return initial;
     }
@@ -1736,18 +1736,18 @@ export function createConnectionsService(deps: {
     return ancestors;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a gift or a take-back, logged with who really acted, and worded so the caller reads what the giver lacks and who can give it instead. */
-  function giftRefused(input: {
+  /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a grant or a revoke, logged with who really acted, and worded so the caller reads what the boundary Agent lacks and who can grant it instead. */
+  function escalationRefused(input: {
     agentId: string;
-    bound: string | null;
-    refusal: GiftRefusal | TakeBackRefusal;
+    boundary: string | null;
+    refusal: GrantEscalation | RevokeRefusal;
     name: string;
   }): TRPCError {
-    const { refusal, name, bound } = input;
-    securityLog("warn", "connection.gift_refused", {
+    const { refusal, name, boundary } = input;
+    securityLog("warn", "connection.escalation_refused", {
       category: "authz-list",
-      actor: deps.giving.by.id,
-      actorKind: deps.giving.by.kind,
+      actor: deps.grantCheck.principal.id,
+      actorKind: deps.grantCheck.principal.kind,
       agentId: input.agentId,
       decision: "deny",
       result: "failure",
@@ -1755,21 +1755,21 @@ export function createConnectionsService(deps: {
       target: refusal.connectionId,
       detail: {
         surface: "connection.grants_set",
-        ...(bound !== null ? { boundBy: bound } : {}),
+        ...(boundary !== null ? { boundary } : {}),
       },
     });
     const message = {
-      "not-held": `An agent gives only a connection it holds. ${bound} does not hold "${name}"; only the owner, signed in, gives it.`,
-      "channel-limited": `"${name}" is limited to some Slack channels for ${bound}. Only the owner, signed in, gives a connection with such a limit.`,
+      "not-held": `An agent grants only a connection it holds. ${boundary} does not hold "${name}"; only the owner, signed in, grants it.`,
+      "channel-limited": `"${name}" is limited to some Slack channels for ${boundary}. Only the owner, signed in, grants a connection with such a limit.`,
       "last-provider": `"${name}" is this agent's only model provider. An agent does not remove the last one; the owner does.`,
     }[refusal.reason];
     return new TRPCError({ code: "FORBIDDEN", message });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its giver holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A set prepared for a scope the bounding Agent no longer has is stale. An Agent that acts takes any Connection back, except a last model provider. It answers the reach check of the bounding Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
-  async function heldToItsGiver(input: {
+  /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its granting principal holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A set prepared for a scope the boundary Agent no longer has is stale. An Agent that acts takes any Connection back, except a last model provider. It answers the reach check of the boundary Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
+  async function checkEscalation(input: {
     agentId: string;
-    bound: string | null;
+    boundary: string | null;
     toGrant: readonly string[];
     toRevoke: readonly string[];
     desiredIds: ReadonlySet<string>;
@@ -1778,17 +1778,20 @@ export function createConnectionsService(deps: {
     starting: Map<string, GrantToolAccess | null>;
     stale: () => TRPCError;
   }): Promise<((allow: HostAllow) => boolean) | null> {
-    const refused = (refusal: GiftRefusal | TakeBackRefusal) =>
-      giftRefused({
+    const refused = (refusal: GrantEscalation | RevokeRefusal) =>
+      escalationRefused({
         agentId: input.agentId,
-        bound: input.bound,
+        boundary: input.boundary,
         refusal,
         name:
           input.ownerById.get(refusal.connectionId)?.name ??
           refusal.connectionId,
       });
-    if (deps.giving.by.kind === "agent" && input.toRevoke.length > 0) {
-      const refusal = takeBackRefusal({
+    if (
+      deps.grantCheck.principal.kind === "agent" &&
+      input.toRevoke.length > 0
+    ) {
+      const refusal = revokeRefusal({
         toRevoke: input.toRevoke,
         isProvider: (id) => {
           const conn = input.ownerById.get(id);
@@ -1801,14 +1804,14 @@ export function createConnectionsService(deps: {
       });
       if (refusal !== null) throw refused(refusal);
     }
-    if (input.bound === null) return null;
+    if (input.boundary === null) return null;
     const holds = new Map(
-      (await deps.repo.listAgentGrants(input.bound)).map((g) => [
+      (await deps.repo.listAgentGrants(input.boundary)).map((g) => [
         g.connectionId,
         g,
       ]),
     );
-    const refusal = giftRefusal(input.toGrant, holds);
+    const refusal = grantEscalation(input.toGrant, holds);
     if (refusal !== null) throw refused(refusal);
     for (const id of input.toGrant) {
       const held = holds.get(id)!;
@@ -1822,7 +1825,9 @@ export function createConnectionsService(deps: {
         throw input.stale();
       input.starting.set(id, held.toolAccess);
     }
-    return input.toGrant.length > 0 ? deps.giving.reaches(input.bound) : null;
+    return input.toGrant.length > 0
+      ? deps.grantCheck.reaches(input.boundary)
+      : null;
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: writes one set of an Agent's grants under the caller's `agent:connections:<agentId>` lock, and answers the Connections it granted. It is the part of `applyGrants` that must not take a lock of its own, so a caller that already holds that lock, such as `setGrantChannels`, writes through it rather than nesting. */
@@ -1835,7 +1840,7 @@ export function createConnectionsService(deps: {
     touched: Set<string>;
     starting: Map<string, GrantToolAccess | null>;
     channels: ReadonlyMap<string, readonly string[]> | undefined;
-    bound: string | null;
+    boundary: string | null;
   }): Promise<string[]> {
     const staleSet = () =>
       new TRPCError({
@@ -1922,9 +1927,9 @@ export function createConnectionsService(deps: {
     const toRevoke = current
       .map((c) => c.connectionId)
       .filter((id) => !desiredIds.has(id));
-    const reaches = await heldToItsGiver({
+    const reaches = await checkEscalation({
       agentId: input.agentId,
-      bound: input.bound,
+      boundary: input.boundary,
       toGrant,
       toRevoke,
       desiredIds,
@@ -1975,7 +1980,7 @@ export function createConnectionsService(deps: {
       if (sameScope(scope, held.scope)) return [];
       return [{ held, scope, derivedKey }];
     });
-    if (input.bound !== null && rescopes.length > 0) throw staleSet();
+    if (input.boundary !== null && rescopes.length > 0) throw staleSet();
     const given = new Set(toGrant);
     const fanOutInput = {
       agentId: input.agentId,
@@ -1984,8 +1989,8 @@ export function createConnectionsService(deps: {
       allOwnerConnectionIds: new Set(ownerRows.map((c) => c.id)),
       ...(reaches
         ? {
-            gift: {
-              by: deps.giving.by.id,
+            grant: {
+              by: deps.grantCheck.principal.id,
               keepOut: (
                 connectionId: string,
                 allow: Parameters<typeof reaches>[0],
@@ -2004,7 +2009,9 @@ export function createConnectionsService(deps: {
             connectionId: id,
             toolAccess: input.starting.get(id) ?? null,
             channels:
-              input.bound === null ? (input.channels?.get(id) ?? null) : null,
+              input.boundary === null
+                ? (input.channels?.get(id) ?? null)
+                : null,
             ...(derivedKey
               ? { own: { scope: scope ?? null, derivedKey } }
               : {}),
@@ -2053,14 +2060,14 @@ export function createConnectionsService(deps: {
     if (toGrant.length > 0 || toRevoke.length > 0) {
       securityLog("info", "connection.grants_set", {
         category: "authz-list",
-        actor: deps.giving.by.id,
-        actorKind: deps.giving.by.kind,
+        actor: deps.grantCheck.principal.id,
+        actorKind: deps.grantCheck.principal.kind,
         agentId: input.agentId,
         result: "success",
         detail: {
           granted: toGrant,
           revoked: toRevoke,
-          ...(input.bound !== null ? { boundBy: input.bound } : {}),
+          ...(input.boundary !== null ? { boundary: input.boundary } : {}),
         },
       });
     }
@@ -2097,31 +2104,37 @@ export function createConnectionsService(deps: {
     const beforeGrants = await deps.repo.listAgentGrants(agentId);
     const before = new Set(beforeGrants.map((g) => g.connectionId));
     const desired = new Set(desiredFrom([...before]));
-    const bound = await boundOf(deps.giving, deps.signedIn, agentId);
-    const boundGrants =
-      bound === null ? null : await deps.repo.listAgentGrants(bound);
+    const boundary = await grantBoundary(
+      deps.grantCheck,
+      deps.signedIn,
+      agentId,
+    );
+    const boundaryGrants =
+      boundary === null ? null : await deps.repo.listAgentGrants(boundary);
     const scopes = new Map<string, GrantScope>();
-    if (boundGrants === null)
+    if (boundaryGrants === null)
       for (const [id, scope] of opts.scopes ?? []) scopes.set(id, scope);
     else {
-      /* UNIT_BOUNDARY_DESCRIPTION: a gift the bounding Agent does not hold is refused here already, before any credential is issued for it. This read is only the early answer: the set is checked again under the grant lock, where it is written. */
-      const refusal = giftRefusal(
+      /* UNIT_BOUNDARY_DESCRIPTION: a grant the boundary Agent does not hold is refused here already, before any credential is issued for it. This read is only the early answer: the set is checked again under the grant lock, where it is written. */
+      const refusal = grantEscalation(
         [...desired].filter((id) => !before.has(id) && ownedById.has(id)),
-        new Map(boundGrants.map((g) => [g.connectionId, g])),
+        new Map(boundaryGrants.map((g) => [g.connectionId, g])),
       );
       if (refusal !== null)
-        throw giftRefused({
+        throw escalationRefused({
           agentId,
-          bound,
+          boundary,
           refusal,
           name:
             ownedById.get(refusal.connectionId)?.name ?? refusal.connectionId,
         });
-      for (const [id, scope] of await scopesForChild(boundGrants))
+      for (const [id, scope] of await scopesForChild(boundaryGrants))
         if (!before.has(id)) scopes.set(id, scope);
     }
     const asOwner =
-      opts.asOwner && bound === null && (await deps.parentOf(agentId)) === null
+      opts.asOwner &&
+      boundary === null &&
+      (await deps.parentOf(agentId)) === null
         ? opts.asOwner
         : undefined;
     for (const id of desired) {
@@ -2132,7 +2145,7 @@ export function createConnectionsService(deps: {
     }
     const issued = new Map<string, string>();
     const touched = new Set<string>();
-    const starting = await initialAccessFor(owned, agentId, boundGrants);
+    const starting = await initialAccessFor(owned, agentId, boundaryGrants);
     const restamped = new Set<string>();
     for (const id of desiredFrom([...before])) {
       const access = starting.get(id);
@@ -2166,7 +2179,7 @@ export function createConnectionsService(deps: {
             touched,
             starting,
             channels: opts.channels,
-            bound,
+            boundary,
           }),
       );
     } catch (err) {
@@ -3653,8 +3666,8 @@ export function createConnectionsService(deps: {
         await deps.repo.setPreferred(agentId, connectionId, siblings);
         securityLog("info", "connection.preferred_set", {
           category: "authz-list",
-          actor: deps.giving.by.id,
-          actorKind: deps.giving.by.kind,
+          actor: deps.grantCheck.principal.id,
+          actorKind: deps.grantCheck.principal.kind,
           agentId,
           target: connectionId,
           result: "success",
@@ -4481,7 +4494,11 @@ export function createConnectionsService(deps: {
               input.agentId,
               null,
             );
-      const bound = await boundOf(deps.giving, deps.signedIn, input.agentId);
+      const boundary = await grantBoundary(
+        deps.grantCheck,
+        deps.signedIn,
+        input.agentId,
+      );
       let created = false;
       await deps.connectionLock(
         `agent:connections:${input.agentId}`,
@@ -4500,7 +4517,7 @@ export function createConnectionsService(deps: {
               touched: new Set(),
               starting,
               channels: new Map([[conn.id, channels!]]),
-              bound,
+              boundary,
             });
             created = true;
           }
@@ -4849,8 +4866,8 @@ export function createConnectionsService(deps: {
             continue;
           }
           if (!grant || environments.has(agentId)) continue;
-          /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent gets no platform Connection by default: it holds one only when its parent did when it was made, or when someone gave it one by name. */
-          if ((await deps.giving.parentOf(agentId)) !== null) continue;
+          /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent gets no platform Connection by default: it holds one only when its parent did when it was made, or when someone granted it one by name. */
+          if ((await deps.grantCheck.parentOf(agentId)) !== null) continue;
           await applyGrants(agentId, (current) => [...current, conn.id]);
           granted += 1;
         } catch (err) {

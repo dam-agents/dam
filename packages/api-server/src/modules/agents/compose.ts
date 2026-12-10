@@ -1,5 +1,5 @@
 import { getLogger } from "../../core/logger.js";
-import type { OwnerOnly } from "../../core/giving.js";
+import type { RefuseUndecidable } from "../../core/escalation.js";
 import {
   PROVIDER_TEMPLATE_IDS,
   providerTypeForTemplateId,
@@ -129,7 +129,7 @@ export function composeAgentsModule(deps: {
   copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
   viewer: Authenticated | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
-  ownerOnly: OwnerOnly;
+  refuseUndecidable: RefuseUndecidable;
   actor?: string;
   actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
@@ -151,7 +151,7 @@ export function composeAgentsModule(deps: {
   return {
     agents: createAgentsService({
       repo,
-      ownerOnly: deps.ownerOnly,
+      refuseUndecidable: deps.refuseUndecidable,
       agentEnvRepo,
       agentIdleTimeoutMinutes: deps.agentIdleTimeoutMinutes,
       agentDefaultLimits: deps.agentDefaultLimits,
@@ -552,7 +552,7 @@ export function composeParentRowsCleanup(db: Db): {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent. A path that gives an Agent something by itself, such as a provider just connected, asks it first and gives a sub-agent nothing: a sub-agent holds only what its parent held when it was made, and what the owner gives it by name. */
+/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent. A path that grants an Agent something by itself, such as a provider just connected, asks it first and grants a sub-agent nothing: a sub-agent holds only what its parent held when it was made, and what the owner grants it by name. */
 export function composeStoredParents(
   db: Db,
 ): (agentIds: readonly string[]) => Promise<ReadonlySet<string>> {
@@ -587,7 +587,7 @@ export function connectionsParentOf(
     (await repo.connectionsParentOf(agentId)) ?? (await storedParent(agentId));
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A gift to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row gives nothing. */
+/* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A grant to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row grants nothing. */
 export function storedParentOf(
   db: Db,
 ): (agentId: string) => Promise<string | null> {

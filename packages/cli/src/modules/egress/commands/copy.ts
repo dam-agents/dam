@@ -12,14 +12,14 @@ import {
 } from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
 
-export function buildGiveCommand(
+export function buildCopyCommand(
   deps: TrpcCommandDeps & {
     createAgentService: (host: string) => AgentService;
   },
 ): Command {
-  return new Command("give")
+  return new Command("copy")
     .description(
-      "Give a sub-agent a copy of its parent's network rules for one host, the denies with the allows",
+      "Copy a sub-agent's parent's network rules for one host to the sub-agent, the denies with the allows",
     )
     .argument("<agent>", "the sub-agent — name or 'agent-…' ID")
     .requiredOption(
@@ -36,8 +36,8 @@ export function buildGiveCommand(
       "after",
       "\nThe sub-agent's own rules stay as they are. A copy that would change one of them, or lift a deny there, is refused.\n" +
         "\nExamples:\n" +
-        "  dam network give tester --host api.example.com\n" +
-        "  dam network give tester --host api.example.com --yes\n",
+        "  dam network copy tester --host api.example.com\n" +
+        "  dam network copy tester --host api.example.com --yes\n",
     )
     .action(
       async (
@@ -85,7 +85,7 @@ export function buildGiveCommand(
         }
 
         const result = await trpcCall(() =>
-          trpc.egressRules.give.mutate({ agentId: agent.id, host: opts.host }),
+          trpc.egressRules.copy.mutate({ agentId: agent.id, host: opts.host }),
         );
         exitOnServiceError(result, host);
 
@@ -97,7 +97,7 @@ export function buildGiveCommand(
           );
         } else {
           process.stdout.write(
-            `✓ Gave ${ref} ${result.value.written.length} rule(s) for ${result.value.host}. Run \`dam network list ${ref}\` to see them.\n`,
+            `✓ Copied ${result.value.written.length} rule(s) for ${result.value.host} to ${ref}. Run \`dam network list ${ref}\` to see them.\n`,
           );
         }
         process.exit(EXIT_SUCCESS);

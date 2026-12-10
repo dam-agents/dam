@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { noHostCopy, signedInOwner } from "../helpers/giving.js";
+import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
 import { load as parseYaml } from "js-yaml";
 import { describe, it, expect } from "vitest";
 import { createEgressRulesService } from "../../modules/egress-rules/services/egress-rules-service.js";

@@ -96,7 +96,7 @@ describe("dam connection grant", () => {
     });
   });
 
-  // TEST_SCENARIO: an Agent's own key gives its sub-agent a connection by name; the name is read among the connections the parent holds, since the key may not list the account's
+  // TEST_SCENARIO: an Agent's own key grants its sub-agent a connection by name; the name is read among the connections the parent holds, since the key may not list the account's
   it("reads a name among the parent's connections when the caller may not list the account's", async () => {
     const updateAgentConnections = vi.fn(async () => ok(undefined));
     const agentGrants = vi.fn(async (agentId: string) =>
@@ -144,7 +144,7 @@ describe("dam connection grant", () => {
   // TEST_SCENARIO: an Agent's own key names, by id, a connection its parent does not hold; the command cannot tell it from one that does not exist, so the id reaches the server, whose refusal the user reads
   it("sends an id the parent does not hold to the server, and prints its refusal", async () => {
     const sentence =
-      'An agent gives only a connection it holds. agent-00000000000000b1 does not hold "news"; only the owner, signed in, gives it.';
+      'An agent grants only a connection it holds. agent-00000000000000b1 does not hold "news"; only the owner, signed in, grants it.';
     const updateAgentConnections = vi.fn(async () => {
       throw refusal(sentence);
     });
@@ -225,10 +225,10 @@ describe("dam connection grant", () => {
     expect(output.stderr).toContain("connection reset");
   });
 
-  // TEST_SCENARIO: the server refuses the gift itself, here because the parent no longer holds the connection when the grant is written; the user reads the server's sentence, and the command fails
-  it("prints the server's sentence when the server refuses the gift", async () => {
+  // TEST_SCENARIO: the server refuses the grant itself, here because the parent no longer holds the connection when the grant is written; the user reads the server's sentence, and the command fails
+  it("prints the server's sentence when the server refuses the grant", async () => {
     const sentence =
-      'An agent gives only a connection it holds. agent-00000000000000b1 does not hold "weather"; only the owner, signed in, gives it.';
+      'An agent grants only a connection it holds. agent-00000000000000b1 does not hold "weather"; only the owner, signed in, grants it.';
     await run(
       buildGrantCommand(
         deps(
@@ -349,8 +349,8 @@ describe("dam connection revoke", () => {
     });
   });
 
-  // TEST_SCENARIO: the server refuses the take-back, because the Connection is the sub-agent's last model provider; the user reads the server's sentence, and the command fails
-  it("prints the server's sentence when the server refuses the take-back", async () => {
+  // TEST_SCENARIO: the server refuses the revoke, because the Connection is the sub-agent's last model provider; the user reads the server's sentence, and the command fails
+  it("prints the server's sentence when the server refuses the revoke", async () => {
     const sentence =
       '"weather" is this agent\'s only model provider. An agent does not remove the last one; the owner does.';
     await run(

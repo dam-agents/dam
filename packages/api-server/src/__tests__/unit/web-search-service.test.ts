@@ -1,6 +1,9 @@
 // TEST_OVERVIEW: what an owner reads and sets about an agent's web search. The state is whether control is on and the agent's one web search rule, with who set it. Setting the rule to allow or deny replaces it, clearing it makes every search ask again, and none of it reaches an agent its caller does not own.
-import { ownerOnlyForSignedInOwner } from "../helpers/giving.js";
-import { ownerOnly, type OwnerOnly } from "../../core/giving.js";
+import { refuseUndecidableForSignedInOwner } from "../helpers/escalation.js";
+import {
+  refuseUndecidable,
+  type RefuseUndecidable,
+} from "../../core/escalation.js";
 import { describe, expect, it } from "vitest";
 import type { WebSearchRepository } from "../../modules/web-search/infrastructure/web-search-repository.js";
 import { createWebSearchService } from "../../modules/web-search/services/web-search-service.js";
@@ -8,7 +11,7 @@ import type { WebSearchRuleRow } from "../../modules/web-search/domain/types.js"
 
 function makeService(
   owned = true,
-  check: OwnerOnly = ownerOnlyForSignedInOwner(),
+  check: RefuseUndecidable = refuseUndecidableForSignedInOwner(),
 ) {
   const rules = new Map<string, WebSearchRuleRow>();
   const repo: WebSearchRepository = {
@@ -21,7 +24,7 @@ function makeService(
     clearRule: async (agentId) => void rules.delete(agentId),
   };
   return createWebSearchService({
-    ownerOnly: check,
+    refuseUndecidable: check,
     repo,
     controlOf: async (agentId) => agentId === "agent-1",
     platformSearch: false,
@@ -37,9 +40,9 @@ describe("an agent's web search rule is the owner's", () => {
   it("refuses an Agent, and writes nothing", async () => {
     const service = makeService(
       true,
-      ownerOnly(
+      refuseUndecidable(
         {
-          by: { kind: "agent", id: "builder" },
+          principal: { kind: "agent", id: "builder" },
           parentOf: async () => "builder",
         },
         false,

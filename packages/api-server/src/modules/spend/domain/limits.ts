@@ -177,16 +177,16 @@ export function providersBeyond(
     .map(({ connectionId }) => connectionId);
 }
 
-export type LimitGiftRefusal =
+export type LimitEscalation =
   | { readonly reason: "higher"; readonly own: SpendLimit }
   | { readonly reason: "other-unit"; readonly own: SpendLimit };
 
-/* UNIT_BOUNDARY_DESCRIPTION: why a limit set for a sub-agent is refused, or null when it may be set. It is held to the bounding Agent's own limit of the same kind, as the owner set it and without today's extensions: no higher, and in the same unit. An Agent with no limit of that kind is bounded by nothing here, so any amount may be set. The sub-agent's spend counts against every limit of its parent whatever is set, so this bound keeps a sub-agent's limit true to its parent's, and no safety rests on it. */
-export function limitGiftRefusal(input: {
+/* UNIT_BOUNDARY_DESCRIPTION: why a limit set for a sub-agent is refused, or null when it may be set. It is held to the boundary Agent's own limit of the same kind, as the owner set it and without today's extensions: no higher, and in the same unit. An Agent with no limit of that kind is bounded by nothing here, so any amount may be set. The sub-agent's spend counts against every limit of its parent whatever is set, so this bound keeps a sub-agent's limit true to its parent's, and no safety rests on it. */
+export function limitEscalation(input: {
   amountMicros: number;
   unit: SpendUnit;
   own: SpendLimit | null;
-}): LimitGiftRefusal | null {
+}): LimitEscalation | null {
   const { amountMicros, unit, own } = input;
   if (own === null) return null;
   if (own.unit !== unit) return { reason: "other-unit", own };

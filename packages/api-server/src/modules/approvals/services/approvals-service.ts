@@ -6,7 +6,7 @@ import type {
   EgressRuleSource,
   SlackPostPayload,
 } from "api-server-api";
-import type { OwnerOnly } from "../../../core/giving.js";
+import type { RefuseUndecidable } from "../../../core/escalation.js";
 import { TRPCError } from "@trpc/server";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
@@ -92,7 +92,7 @@ export interface ApprovedPostSender {
 interface CreateApprovalsServiceDeps {
   repo: ApprovalsRepository;
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
-  ownerOnly: OwnerOnly;
+  refuseUndecidable: RefuseUndecidable;
   approvedPostSender?: ApprovedPostSender;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
@@ -377,7 +377,7 @@ export function createApprovalsService(
             "letting an agent's sub-agents and Environments have network access of their own changes the agent at the root of the launch chain, so it requires an unrestricted (wildcard) principal; agent-bound API keys are refused.",
         });
       }
-      await deps.ownerOnly(row.agentId, "An approval for children");
+      await deps.refuseUndecidable(row.agentId, "An approval for children");
       const { host, port, method, path, forAgentId } = row.payload;
       const outcome = await writeRuleAndResolve(
         deps,

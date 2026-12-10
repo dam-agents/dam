@@ -47,7 +47,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 
 const PARENT = "network-copy-check-parent";
 const SUB = "network-copy-check-sub";
-const GIVER = "network-copy-check-giver";
+const ACTING = "network-copy-check-acting";
 const HOST = "api.weather.test";
 
 interface Rule {
@@ -90,7 +90,7 @@ const rows = async (agentId: string): Promise<string> =>
     .join("; ");
 
 const copy = (host = HOST) =>
-  copyHost({ parentId: PARENT, agentId: SUB, host, decidedBy: GIVER });
+  copyHost({ parentId: PARENT, agentId: SUB, host, decidedBy: ACTING });
 
 /* TEST_SCENARIO: every request the checks put to the gate: hosts the named host, a sibling under its wildcard, and another host; ports the passthrough one, plain HTTP and another; methods and paths that differ in letter case. */
 const REQUESTS = ["api.weather.test", "x.weather.test", "api.news.test"]
@@ -154,14 +154,14 @@ async function main(): Promise<void> {
   await reset(PARENT_RULES, []);
   const first = await copy();
   check(
-    "a copy writes every rule of the parent for exactly the named host, the deny first, as inherited and by its giver",
+    "a copy writes every rule of the parent for exactly the named host, the deny first, as inherited and by the principal that copied them",
     first.copy.ok &&
       first.written.map((r) => r.verdict).join(",") === "deny,allow,allow" &&
       (await rows(SUB)) ===
         [
-          `allow inherited API.weather.test:8443 GET /v1/* by ${GIVER}`,
-          `allow inherited ${HOST}:- * * by ${GIVER}`,
-          `deny inherited ${HOST}:- DELETE /v1/* by ${GIVER}`,
+          `allow inherited API.weather.test:8443 GET /v1/* by ${ACTING}`,
+          `allow inherited ${HOST}:- * * by ${ACTING}`,
+          `deny inherited ${HOST}:- DELETE /v1/* by ${ACTING}`,
         ].join("; "),
     await rows(SUB),
   );

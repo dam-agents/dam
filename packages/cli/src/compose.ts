@@ -36,7 +36,7 @@ import { buildToolsCommand as buildConnectionToolsCommand } from "./modules/conn
 import { buildUpdateCommand as buildConnectionUpdateCommand } from "./modules/connection/commands/update.js";
 import { buildApplyPresetCommand as buildEgressApplyPresetCommand } from "./modules/egress/commands/apply-preset.js";
 import { buildCreateCommand as buildEgressCreateCommand } from "./modules/egress/commands/create.js";
-import { buildGiveCommand as buildEgressGiveCommand } from "./modules/egress/commands/give.js";
+import { buildCopyCommand as buildEgressCopyCommand } from "./modules/egress/commands/copy.js";
 import { buildListCommand as buildEgressListCommand } from "./modules/egress/commands/list.js";
 import { buildPresetCommand as buildEgressPresetCommand } from "./modules/egress/commands/preset.js";
 import { buildRevokeCommand as buildEgressRevokeCommand } from "./modules/egress/commands/revoke.js";
@@ -173,7 +173,7 @@ export function compose(): Command {
         buildEgressCreateCommand(base),
         buildEgressUpdateCommand(base),
         buildEgressRevokeCommand(base),
-        buildEgressGiveCommand(base),
+        buildEgressCopyCommand(base),
         buildEgressPresetCommand(base),
         buildEgressApplyPresetCommand(base),
         buildEgressTrustedHostsCommand(base),

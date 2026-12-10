@@ -12,7 +12,7 @@ export interface ConnectionRulesSync {
   }): Promise<void>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's rule must stay out of the Agent from the start: the caller that gives the Connection says so for a host its giver does not reach. The rule is then recorded as kept out, and no later sync writes it. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether a Connection's rule must stay out of the Agent from the start: the caller that grants the Connection says so for a host its granting principal does not reach. The rule is then recorded as kept out, and no later sync writes it. */
 export type KeepOut = (
   connectionId: string,
   allow: { host: string; port?: number; method: string; pathPattern: string },
@@ -47,7 +47,7 @@ const tripleOf = (row: {
       )
     : null;
 
-/* UNIT_BOUNDARY_DESCRIPTION: keeps an Agent's network rules in step with the Connections it holds: a rule for each host of each Connection, and none for a Connection it no longer holds. It never writes a rule that is kept out: one a person removed from this Agent, or one the giver of the Connection did not reach. Such a rule comes back only when a person adds it. A rule it withdraws itself is forgotten, so only a decision leaves a kept-out row behind. */
+/* UNIT_BOUNDARY_DESCRIPTION: keeps an Agent's network rules in step with the Connections it holds: a rule for each host of each Connection, and none for a Connection it no longer holds. It never writes a rule that is kept out: one a person removed from this Agent, or one the principal that granted the Connection did not reach. Such a rule comes back only when a person adds it. A rule it withdraws itself is forgotten, so only a decision leaves a kept-out row behind. */
 export function createConnectionRulesSync(deps: {
   repo: EgressRulesRepository;
 }): ConnectionRulesSync {

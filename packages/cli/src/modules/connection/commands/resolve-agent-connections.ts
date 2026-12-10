@@ -51,12 +51,12 @@ export function refusedByServer(
   return error.kind === "transport" && error.serverCode === "FORBIDDEN";
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: what grant and revoke need before they read the refs they were given — the host, the Agent, the tRPC client and the connections a ref may name — resolved and exited on the same way in both, so each differs only in how it reads a ref and what it sends. A ref is read among every connection of the account. A caller the server refuses that list, such as an Agent's own key, reads it among the connections one Agent holds instead: for `giver`, the parent of the sub-agent named, which is the only Agent that may give it one; for `holder`, the Agent named. A refused caller with no such Agent to read gets the server's refusal. */
+/** UNIT_BOUNDARY_DESCRIPTION: what grant and revoke need before they read the refs they were given — the host, the Agent, the tRPC client and the connections a ref may name — resolved and exited on the same way in both, so each differs only in how it reads a ref and what it sends. A ref is read among every connection of the account. A caller the server refuses that list, such as an Agent's own key, reads it among the connections one Agent holds instead: for `granting`, the parent of the sub-agent named, which is the only Agent that may grant it one; for `holder`, the Agent named. A refused caller with no such Agent to read gets the server's refusal. */
 export async function resolveAgentConnections(
   deps: ConnectionCommandDeps,
   ref: string,
   server: string | undefined,
-  standIn: "giver" | "holder",
+  standIn: "granting" | "holder",
 ): Promise<{
   host: string;
   agent: AgentView;
@@ -74,7 +74,7 @@ export async function resolveAgentConnections(
   const readable = await readableConnections(
     trpc,
     host,
-    standIn === "giver" ? (agent.parentId ?? null) : agent.id,
+    standIn === "granting" ? (agent.parentId ?? null) : agent.id,
   );
   return { host, agent, trpc, ...readable };
 }

@@ -190,7 +190,7 @@ Your shell has no terminal attached, and the CLI behaves accordingly:
 
 - These commands need `--yes`, because the CLI would otherwise ask at a prompt you cannot answer:
   `dam agent delete`, `dam connection disconnect`, `dam schedule delete`, `dam import`, `dam skill source remove` and `dam satellite rm`;
-  `dam network create`, `dam network update`, `dam network revoke` and `dam network give` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
+  `dam network create`, `dam network update`, `dam network revoke` and `dam network copy` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
   The deletes and disconnects among them also wait for the answer hard rule 3 makes you ask; the rest run when the user asks.
   `dam terms accept` needs `--yes` too, and only after the user accepts (hard rule 4).
 - `dam chat <agent>` opens a chat with the agent in the user's own terminal; it needs one, so offer the command to the user instead.
@@ -251,7 +251,7 @@ dam agent delete tester --yes
 - With `--parent`, the create takes `--description`, the avatar flags, `--harness`, `--model`, `--wait`, `--timeout` and `--json`, and refuses every other flag.
   The sub-agent runs on its parent's template.
   It starts with one model provider its parent holds, and with DAM's own connection when its parent holds it.
-  It holds no other connection of its parent's and no network rule; its parent gives it connections and network rules the parent holds, and only the user gives it anything else.
+  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds, and only the user grants it anything else.
 - Sub-agents are one level deep: a sub-agent makes none.
   An agent holds at most ten, unless the operator changed the limit; the refusal says so.
 - `dam agent list` shows a PARENT column when one of the agents listed is a sub-agent.
@@ -263,12 +263,12 @@ dam agent delete tester --yes
   A parent sets a daily limit on its sub-agent, no higher than its own: `dam spend limit set tester --usd 2`, and `dam spend limit clear tester` removes it.
   The platform refuses a limit on any other agent, a higher one, and any limit while the sub-agent holds a model provider its parent does not; the user, signed in, sets those.
   Only the user continues past a limit.
-- A parent gives its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
+- A parent grants its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
   The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
-  The platform refuses a connection the parent does not hold; only the user, signed in, gives a sub-agent that.
+  The platform refuses a connection the parent does not hold; only the user, signed in, grants a sub-agent that.
   `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it; the platform refuses only the sub-agent's last model provider.
   With an agent's key, a name is read among the connections the parent holds, which `dam connection list <agent>` shows.
-- A parent gives its sub-agent a copy of its own network rules for one host, the denies with the allows: `dam network give tester --host api.example.com`.
+- A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
   The platform refuses a host the parent has no rule for, a wildcard host, and a copy that would lift a deny the sub-agent holds or change one of its rules.
   A parent writes no network rule in its own words, on a sub-agent or on itself; `dam network revoke <rule-id>` removes an allow rule from its sub-agent, never a deny and never the platform's own rule.
 - A parent drives its sub-agent's work as its own: `dam run tester -p "Run the tests"` hands it a prompt and prints its answer, `dam session list tester` and `dam session show tester <session-id>` read what it answered anyone, `dam file get` and `dam file put` read and write its files, and `dam agent sleep`, `wake` and `restart` stop and start it.

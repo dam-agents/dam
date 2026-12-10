@@ -1,9 +1,9 @@
-// TEST_OVERVIEW: `dam network give` asks the server to copy a sub-agent's parent's network rules for one host. It sends the sub-agent and the host and nothing else, so what is copied is decided by the server. Before it sends, it reads the rules of both Agents to warn when the copy restarts the sub-agent's network gateway, as `dam network create` does. A refusal of the server is printed in the server's words.
+// TEST_OVERVIEW: `dam network copy` asks the server to copy a sub-agent's parent's network rules for one host. It sends the sub-agent and the host and nothing else, so what is copied is decided by the server. Before it sends, it reads the rules of both Agents to warn when the copy restarts the sub-agent's network gateway, as `dam network create` does. A refusal of the server is printed in the server's words.
 import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentService } from "../modules/agent/index.js";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
-import { buildGiveCommand } from "../modules/egress/commands/give.js";
+import { buildCopyCommand } from "../modules/egress/commands/copy.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
@@ -45,12 +45,12 @@ const rule = (
 
 function server(
   rules: Record<string, ReturnType<typeof rule>[]>,
-  give: (input: { agentId: string; host: string }) => Promise<unknown>,
+  copy: (input: { agentId: string; host: string }) => Promise<unknown>,
 ) {
   const listForAgent = vi.fn(async ({ agentId }: { agentId: string }) => [
     ...(rules[agentId] ?? []),
   ]);
-  const mutate = vi.fn(give);
+  const mutate = vi.fn(copy);
   return {
     listForAgent,
     mutate,
@@ -61,7 +61,7 @@ function server(
         ({
           egressRules: {
             listForAgent: { query: listForAgent },
-            give: { mutate },
+            copy: { mutate },
           },
         }) as never,
     },
@@ -74,14 +74,14 @@ function refusal(message: string): Error {
   } as never);
 }
 
-describe("dam network give", () => {
+describe("dam network copy", () => {
   // TEST_SCENARIO: the sub-agent is named by name; the call carries its id and the host as typed, and the count printed is what the server wrote
   it("sends the sub-agent and the host, and prints what the server wrote", async () => {
     const s = server({}, async ({ host }) => ({
       host,
       written: [rule(TESTER, host, { verdict: "deny", method: "DELETE" })],
     }));
-    const out = await runCommand(buildGiveCommand(s.deps), [
+    const out = await runCommand(buildCopyCommand(s.deps), [
       "tester",
       "--host",
       "api.weather.test",
@@ -94,13 +94,13 @@ describe("dam network give", () => {
       host: "api.weather.test",
     });
     expect(s.listForAgent).not.toHaveBeenCalled();
-    expect(out).toContain("✓ Gave tester 1 rule(s) for api.weather.test.");
+    expect(out).toContain("✓ Copied 1 rule(s) for api.weather.test to tester.");
   });
 
   // TEST_SCENARIO: the server writes nothing because the sub-agent already holds every rule of its parent for the host; the command says so instead of a count of zero
   it("says when the sub-agent already holds the rules", async () => {
     const s = server({}, async ({ host }) => ({ host, written: [] }));
-    const out = await runCommand(buildGiveCommand(s.deps), [
+    const out = await runCommand(buildCopyCommand(s.deps), [
       "tester",
       "--host",
       "api.weather.test",
@@ -126,7 +126,7 @@ describe("dam network give", () => {
       },
     );
     await runCommand(
-      buildGiveCommand(s.deps),
+      buildCopyCommand(s.deps),
       ["tester", "--host", "api.weather.test"],
       EXIT_INVALID_INPUT,
     );
@@ -153,7 +153,7 @@ describe("dam network give", () => {
       },
       async ({ host }) => ({ host, written: [rule(TESTER, host)] }),
     );
-    await runCommand(buildGiveCommand(s.deps), [
+    await runCommand(buildCopyCommand(s.deps), [
       "tester",
       "--host",
       "api.weather.test",
@@ -170,7 +170,7 @@ describe("dam network give", () => {
       throw refusal(sentence);
     });
     await runCommand(
-      buildGiveCommand(s.deps),
+      buildCopyCommand(s.deps),
       ["tester", "--host", "api.weather.test", "--yes"],
       EXIT_RUNTIME_FAILURE,
     );

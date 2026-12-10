@@ -1,12 +1,12 @@
-// TEST_OVERVIEW: the Connections service holds every gift of Connections to what its giver holds, where the grants are written. An Agent that acts gives only a Connection it holds itself, with its own tool access, and brings only the hosts it reaches. A person's API key gives a sub-agent only what that sub-agent's parent holds. Only a person signed in gives without that bound. An Agent takes any Connection back from its sub-agent, whoever gave it, except a last model provider.
+// TEST_OVERVIEW: the Connections service holds every grant of Connections to what its granting principal holds, where the grants are written. An Agent that acts grants only a Connection it holds itself, with its own tool access, and brings only the hosts it reaches. A person's API key grants a sub-agent only what that sub-agent's parent holds. Only a person signed in grants without that boundary. An Agent takes any Connection back from its sub-agent, whoever granted it, except a last model provider.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import type {
-  Giving,
+  GrantCheck,
   HostAllow,
-} from "../../modules/connections/domain/giving.js";
+} from "../../modules/connections/domain/grant-escalation.js";
 import type { FanOutPort } from "../../modules/connections/services/contribution-fanout.js";
 import type { XactLock } from "../../core/xact-lock.js";
 import {
@@ -120,8 +120,8 @@ function world(
   });
   const synced: Sync[] = [];
   const parents: Record<string, string> = { [TESTER]: BUILDER };
-  const givingBy = (by: Giving["by"]): Giving => ({
-    by,
+  const grantCheckBy = (principal: GrantCheck["principal"]): GrantCheck => ({
+    principal,
     parentOf: async (agentId) => parents[agentId] ?? null,
     reaches: async (agentId) => (allow) =>
       opts.reaches?.(agentId, allow) ?? true,
@@ -134,7 +134,7 @@ function world(
       store,
       signedIn: who === "ada signed in",
       parentOf: async (agentId) => parents[agentId] ?? null,
-      giving: givingBy(
+      grantCheck: grantCheckBy(
         who === "builder"
           ? { kind: "agent", id: BUILDER }
           : { kind: "user", id: OWNER },
@@ -163,9 +163,9 @@ function world(
   return { store, as, hold, heldBy, synced };
 }
 
-describe("an Agent gives its sub-agent a Connection", () => {
-  // TEST_SCENARIO: builder holds the Connection and gives it to its sub-agent
-  it("gives one it holds", async () => {
+describe("an Agent grants its sub-agent a Connection", () => {
+  // TEST_SCENARIO: builder holds the Connection and grants it to its sub-agent
+  it("grants one it holds", async () => {
     const w = world();
     w.hold(BUILDER, "weather");
 
@@ -177,7 +177,7 @@ describe("an Agent gives its sub-agent a Connection", () => {
   });
 
   // TEST_SCENARIO: the owner owns the Connection, but builder does not hold it
-  it("refuses one it does not hold, and says who can give it", async () => {
+  it("refuses one it does not hold, and says who can grant it", async () => {
     const w = world();
     w.hold(BUILDER, "weather");
 
@@ -188,14 +188,14 @@ describe("an Agent gives its sub-agent a Connection", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message:
-        'An agent gives only a connection it holds. builder does not hold "news"; only the owner, signed in, gives it.',
+        'An agent grants only a connection it holds. builder does not hold "news"; only the owner, signed in, grants it.',
     });
 
     expect(w.heldBy(TESTER)).toEqual([]);
   });
 
   // TEST_SCENARIO: a set names one Connection builder holds and one it does not; a set is written whole or not at all
-  it("gives nothing of a set when one Connection in it is not held", async () => {
+  it("grants nothing of a set when one Connection in it is not held", async () => {
     const w = world();
     w.hold(BUILDER, "weather");
 
@@ -219,14 +219,14 @@ describe("an Agent gives its sub-agent a Connection", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message:
-        '"slack" is limited to some Slack channels for builder. Only the owner, signed in, gives a connection with such a limit.',
+        '"slack" is limited to some Slack channels for builder. Only the owner, signed in, grants a connection with such a limit.',
     });
 
     expect(w.heldBy(TESTER)).toEqual([]);
   });
 
   // TEST_SCENARIO: builder's grant blocks tools that write, which is stricter than what a new grant starts with
-  it("gives it with the tool access of its own grant", async () => {
+  it("grants it with the tool access of its own grant", async () => {
     const w = world();
     w.hold(BUILDER, "notes", { toolAccess: READ_ONLY });
 
@@ -237,8 +237,8 @@ describe("an Agent gives its sub-agent a Connection", () => {
     expect(w.store.grantAccess.get(`notes|${TESTER}`)).toEqual(READ_ONLY);
   });
 
-  // TEST_SCENARIO: the owner tightens builder's grant after the gift was prepared and before it is written; the access written is the one read under the grant lock
-  it("writes the tool access its grant has when the gift is written", async () => {
+  // TEST_SCENARIO: the owner tightens builder's grant after the grant was prepared and before it is written; the access written is the one read under the grant lock
+  it("writes the tool access its grant has when the grant is written", async () => {
     const tighten: { now: (() => void) | null } = { now: null };
     const lock: XactLock = async (key, fn) => {
       if (key === `agent:connections:${TESTER}`) tighten.now?.();
@@ -255,8 +255,8 @@ describe("an Agent gives its sub-agent a Connection", () => {
     expect(w.store.grantAccess.get(`notes|${TESTER}`)).toEqual(READ_ONLY);
   });
 
-  // TEST_SCENARIO: the owner takes the Connection from builder after the gift passed its first check and before it is written
-  it("refuses a gift its giver lost before it was written", async () => {
+  // TEST_SCENARIO: the owner takes the Connection from builder after the grant passed its first check and before it is written
+  it("refuses a Connection its granting principal lost before it was written", async () => {
     const lose: { now: (() => void) | null } = { now: null };
     const lock: XactLock = async (key, fn) => {
       if (key === `agent:connections:${TESTER}`) lose.now?.();
@@ -275,8 +275,8 @@ describe("an Agent gives its sub-agent a Connection", () => {
     expect(w.heldBy(TESTER)).toEqual([]);
   });
 
-  // TEST_SCENARIO: builder gives to an Agent that is not its sub-agent; the access check refuses that before the service, and the service still holds the gift to what builder holds
-  it("is held to what it holds whoever it gives to", async () => {
+  // TEST_SCENARIO: builder grants to an Agent that is not its sub-agent; the access check refuses that before the service, and the service still holds the grant to what builder holds
+  it("is held to what it holds whoever it grants to", async () => {
     const w = world();
     w.hold(BUILDER, "weather");
 
@@ -297,8 +297,8 @@ describe("the hosts a given Connection brings", () => {
     pathPattern: "*",
   });
 
-  // TEST_SCENARIO: builder's own network rules do not let the weather host through; the gift's rules are recorded as builder's and that host is kept out
-  it("keeps out a host the giver does not reach", async () => {
+  // TEST_SCENARIO: builder's own network rules do not let the weather host through; the grant's rules are recorded as builder's and that host is kept out
+  it("keeps out a host the granting principal does not reach", async () => {
     const w = world({
       reaches: (agentId, allow) =>
         !(agentId === BUILDER && allow.host === "api.weather.test"),
@@ -314,8 +314,8 @@ describe("the hosts a given Connection brings", () => {
     expect(sync.keepOut?.("news", allowOf("api.news.test"))).toBe(false);
   });
 
-  // TEST_SCENARIO: the sub-agent already holds a Connection from the owner when builder gives another; the check speaks only for what this gift adds
-  it("decides only the Connections this gift adds", async () => {
+  // TEST_SCENARIO: the sub-agent already holds a Connection from the owner when builder grants another; the check speaks only for what this grant adds
+  it("decides only the Connections this grant adds", async () => {
     const w = world({ reaches: () => false });
     w.hold(TESTER, "news");
     w.hold(BUILDER, "weather");
@@ -329,8 +329,8 @@ describe("the hosts a given Connection brings", () => {
     expect(sync.keepOut?.("news", allowOf("api.news.test"))).toBe(false);
   });
 
-  // TEST_SCENARIO: the reach asked is the giver's, never the sub-agent's own
-  it("asks the reach of the giver", async () => {
+  // TEST_SCENARIO: the reach asked is the granting principal's, never the sub-agent's own
+  it("asks the reach of the granting principal", async () => {
     const asked: string[] = [];
     const w = world({
       reaches: (agentId) => {
@@ -348,8 +348,8 @@ describe("the hosts a given Connection brings", () => {
     expect(asked).toEqual([BUILDER]);
   });
 
-  // TEST_SCENARIO: the owner, signed in, gives a Connection; nothing bounds the hosts it brings, and the rules are the owner's
-  it("is every host when the owner gives, signed in", async () => {
+  // TEST_SCENARIO: the owner, signed in, grants a Connection; nothing bounds the hosts it brings, and the rules are the owner's
+  it("is every host when the owner grants, signed in", async () => {
     const w = world({ reaches: () => false });
 
     await w
@@ -363,8 +363,8 @@ describe("the hosts a given Connection brings", () => {
 });
 
 describe("an Agent takes a Connection back from its sub-agent", () => {
-  // TEST_SCENARIO: the sub-agent holds a Connection builder does not hold and never gave, as when the owner gave it; builder takes it all the same, since taking only narrows what the sub-agent reaches
-  it("takes any Connection, whoever gave it", async () => {
+  // TEST_SCENARIO: the sub-agent holds a Connection builder does not hold and never granted, as when the owner granted it; builder takes it all the same, since taking only narrows what the sub-agent reaches
+  it("takes any Connection, whoever granted it", async () => {
     const w = world();
     w.hold(TESTER, "model-a");
     w.hold(TESTER, "news");
@@ -387,7 +387,7 @@ describe("an Agent takes a Connection back from its sub-agent", () => {
     expect(w.heldBy(TESTER)).toEqual(["weather"]);
   });
 
-  // TEST_SCENARIO: a whole set that keeps a Connection the sub-agent already holds gives nothing new, so builder need not hold that Connection
+  // TEST_SCENARIO: a whole set that keeps a Connection the sub-agent already holds grants nothing new, so builder need not hold that Connection
   it("keeps what the sub-agent holds without holding it itself", async () => {
     const w = world();
     w.hold(TESTER, "model-a");
@@ -444,7 +444,7 @@ describe("an Agent takes a Connection back from its sub-agent", () => {
   });
 });
 
-describe("a person gives a sub-agent a Connection", () => {
+describe("a person grants a sub-agent a Connection", () => {
   // TEST_SCENARIO: an API key of the owner's, which a script or an Agent may hold, names a Connection the sub-agent's parent does not hold
   it("is held to the parent's Connections when acting through an API key", async () => {
     const w = world();
@@ -457,7 +457,7 @@ describe("a person gives a sub-agent a Connection", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message:
-        'An agent gives only a connection it holds. builder does not hold "news"; only the owner, signed in, gives it.',
+        'An agent grants only a connection it holds. builder does not hold "news"; only the owner, signed in, grants it.',
     });
     await w
       .as("ada's key")
@@ -466,7 +466,7 @@ describe("a person gives a sub-agent a Connection", () => {
     expect(w.heldBy(TESTER)).toEqual(["weather"]);
   });
 
-  // TEST_SCENARIO: the same API key on an Agent with no parent gives what the owner owns, as it always has
+  // TEST_SCENARIO: the same API key on an Agent with no parent grants what the owner owns, as it always has
   it("is held to nothing on an Agent with no parent", async () => {
     const w = world();
 
@@ -477,8 +477,8 @@ describe("a person gives a sub-agent a Connection", () => {
     expect(w.heldBy(SCRATCH)).toEqual(["news"]);
   });
 
-  // TEST_SCENARIO: the owner, signed in, gives the sub-agent a Connection its parent does not hold
-  it("gives a sub-agent more than its parent holds when signed in", async () => {
+  // TEST_SCENARIO: the owner, signed in, grants the sub-agent a Connection its parent does not hold
+  it("grants a sub-agent more than its parent holds when signed in", async () => {
     const w = world();
 
     await w

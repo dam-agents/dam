@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { noHostCopy, signedInOwner } from "../helpers/giving.js";
+import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
 import {
   childEgressSchema,
   egressRuleCreateInputSchema,

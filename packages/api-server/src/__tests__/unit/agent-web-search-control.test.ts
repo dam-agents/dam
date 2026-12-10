@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createBuiltinContributions } from "../../modules/runtime-delivery/services/builtin-contributions.js";
 import { createWebSearchGatePorts } from "../../modules/web-search/compose.js";
 import { stubAgentsService } from "../helpers/agents-service-stub.js";
-import { ownerOnly } from "../../core/giving.js";
+import { refuseUndecidable } from "../../core/escalation.js";
 
 const create = { name: "test-agent", image: "example.com/agent:latest" };
 
@@ -33,9 +33,9 @@ describe("an agent's web search control", () => {
       const { agents, patchSpec, pushRuntimeState } = stubAgentsService(
         () => ({}),
         {
-          ownerOnly: ownerOnly(
+          refuseUndecidable: refuseUndecidable(
             {
-              by: { kind: "agent", id: "builder" },
+              principal: { kind: "agent", id: "builder" },
               parentOf: async () => "builder",
             },
             false,

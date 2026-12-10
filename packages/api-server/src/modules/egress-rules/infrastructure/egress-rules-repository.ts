@@ -25,7 +25,7 @@ export interface EgressRulesRepository {
   ): Promise<EgressRuleRow | null>;
   listUserRulesForHost(agentId: string, host: string): Promise<EgressRuleRow[]>;
   listConnectionDerivedForAgent(agentId: string): Promise<EgressRuleRow[]>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the rules of an Agent's Connections that are kept out: a person removed the rule, or the Agent that gave the Connection did not reach the host. Each is a revoked row that still names its Connection. The platform never writes such a rule again on its own; it deletes the rows it withdraws itself, so every row here is someone's decision. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the rules of an Agent's Connections that are kept out: a person removed the rule, or the Agent that granted the Connection did not reach the host. Each is a revoked row that still names its Connection. The platform never writes such a rule again on its own; it deletes the rows it withdraws itself, so every row here is someone's decision. */
   listConnectionKeptOutForAgent(agentId: string): Promise<EgressRuleRow[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: records that a Connection's rule is kept out of an Agent from the start, as a revoked row, so no later change of the Agent's Connections writes it. */
   insertKeptOut(row: NewEgressRule): Promise<void>;

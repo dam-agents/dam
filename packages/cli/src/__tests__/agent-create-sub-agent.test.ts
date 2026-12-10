@@ -123,7 +123,7 @@ describe("dam agent create --parent", () => {
     expect(JSON.parse(out)).toEqual(tester);
   });
 
-  /** TEST_SCENARIO: each flag that would give the sub-agent something of the
+  /** TEST_SCENARIO: each flag that would grant the sub-agent something of the
    * caller's own choosing. The command names the flag and makes no call. */
   it.each([
     ["--template", "claude-code"],

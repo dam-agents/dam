@@ -19,7 +19,7 @@ import {
   noConnectionsParent,
   type StoredSecret,
   unused,
-  ownerGiving,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 /**
@@ -52,7 +52,7 @@ function makeService(initial: CredentialProbeOutcome) {
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: "owner",
-    giving: ownerGiving(),
+    grantCheck: ownerGrantCheck(),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo: unused<ConnectionsRepository>({
       insert: async (c) => void rows.set(c.id, c),
