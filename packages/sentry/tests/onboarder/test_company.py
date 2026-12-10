@@ -21,8 +21,8 @@ from tests.onboarder.fakes import (
     TOKEN,
     FakeApi,
     FakeCatalogue,
-    FakeKube,
     FakeRealmRoles,
+    FakeState,
     github,
     mcp_tool,
 )
@@ -85,7 +85,7 @@ def company(monkeypatch, dam, stores):
         )
 
     monkeypatch.setattr(company_policy, "split", split)
-    kube = FakeKube([])
+    store = FakeState()
     roles = FakeRealmRoles(["developer", "qa-lead", "tester"])
     catalogue = FakeCatalogue()
     enforcing = {"agent-q": {"name": "qa-signoff", "description": "Final QA review."}}
@@ -94,7 +94,7 @@ def company(monkeypatch, dam, stores):
 
     def step() -> None:
         box["state"] = company_module.company_step(
-            kube,
+            store,
             roles,
             catalogue,
             box["state"],
@@ -107,7 +107,7 @@ def company(monkeypatch, dam, stores):
 
     return {
         "splits": splits,
-        "kube": kube,
+        "store": store,
         "step": step,
         "connections": connections,
         "operations": seen_ops,

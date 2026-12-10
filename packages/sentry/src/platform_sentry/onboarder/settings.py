@@ -19,7 +19,6 @@ Sentry's stores and its OPA, which the data check reads too:
 
 Kubernetes:
 
-- ``SENTRY_AGENT_NAMESPACE``: the namespace of the Agent resources. Default ``platform-agents``.
 - ``SENTRY_STATE_NAMESPACE``: the namespace of the state ConfigMap. Default the pod's own
   namespace (its ServiceAccount's), else ``default``.
 - ``SENTRY_STATE_CONFIGMAP``: the ConfigMap that keeps the decisions and the last splits.
@@ -96,7 +95,6 @@ class Settings:
     service_token: Secret
     database_url: Secret
     opa_url: str
-    agent_namespace: str
     state_namespace: str
     state_configmap: str
     poll_seconds: float
@@ -120,7 +118,6 @@ class Settings:
             service_token=secret_from_env("SENTRY_SERVICE_TOKEN"),
             database_url=secret_from_env("SENTRY_DATABASE_URL"),
             opa_url=_env("SENTRY_OPA_URL", "http://127.0.0.1:8181").rstrip("/"),
-            agent_namespace=_env("SENTRY_AGENT_NAMESPACE", "platform-agents"),
             state_namespace=_env("SENTRY_STATE_NAMESPACE", "") or _own_namespace(sa_namespace),
             state_configmap=_env("SENTRY_STATE_CONFIGMAP", "sentry-state"),
             poll_seconds=env_num("SENTRY_POLL_SECONDS", 5.0, float, minimum=0.0, exclusive=True),
@@ -170,7 +167,6 @@ class Settings:
             "service_token": self.service_token.source,
             "database_url": self.database_url.source,
             "opa_url": self.opa_url,
-            "agent_namespace": self.agent_namespace,
             "state": f"{self.state_namespace}/{self.state_configmap}",
             "poll_seconds": self.poll_seconds,
             "retry_seconds": self.retry_seconds,

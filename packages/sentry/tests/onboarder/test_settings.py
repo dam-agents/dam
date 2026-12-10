@@ -9,7 +9,6 @@ NAMES = list(ENV) + [
     "SENTRY_SERVICE_TOKEN_FILE",
     "SENTRY_DATABASE_URL_FILE",
     "SENTRY_OPA_URL",
-    "SENTRY_AGENT_NAMESPACE",
     "SENTRY_STATE_NAMESPACE",
     "SENTRY_STATE_CONFIGMAP",
     "SENTRY_POLL_SECONDS",
@@ -34,7 +33,7 @@ def clear(monkeypatch) -> None:
 def test_the_defaults(monkeypatch, tmp_path):
     clear(monkeypatch)
     s = Settings.from_env(sa_namespace=tmp_path / "none")
-    assert (s.agent_namespace, s.state_namespace, s.state_configmap) == ("platform-agents", "default", "sentry-state")
+    assert (s.state_namespace, s.state_configmap) == ("default", "sentry-state")
     assert s.destination_types == ""
     assert (s.poll_seconds, s.retry_seconds, s.health_host, s.health_port, s.unreachable_loops) == (
         5.0,

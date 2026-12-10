@@ -4,7 +4,8 @@ JSON with a bearer token. A non-2xx answer raises ``ApiError`` with its status; 
 answer at all (the api-server down, a refused connection, a timeout) raises the transport error.
 The client counts both, so the loop can tell an API that answers from one that is unreachable
 (``succeeded``, ``answered`` and ``unreachable``, reset by the loop). The token is read from its
-``Secret`` on each call and never logged.
+``Secret`` on each call and never logged. A 2xx answer whose body is not what the call promises
+raises ``MalformedAnswer``, so a caller never reads a broken answer as an empty one.
 """
 
 from __future__ import annotations
@@ -24,6 +25,13 @@ class ApiError(Exception):
     def __init__(self, method: str, path: str, status: int, error: str = "", message: str = "") -> None:
         super().__init__(f"{method} {path}: {status} {error} {message}".strip())
         self.status, self.error, self.message = status, error, message
+
+
+class MalformedAnswer(ValueError):
+    """The API answered a call with a 2xx whose body is not what the call promises."""
+
+    def __init__(self, method: str, path: str, why: str) -> None:
+        super().__init__(f"{method} {path}: {why}")
 
 
 class JsonApi:
@@ -75,8 +83,27 @@ class JsonApi:
 
 
 class SentryApi(JsonApi):
-    """The internal Sentry API: an agent's MCP Connections and their tool rules, the company
-    security policy and the company rules, and each Agent's policy and its rules."""
+    """The internal Sentry API: the Agents with Sentry on, an agent's MCP Connections and their tool
+    rules, the company security policy and the company rules, and each Agent's policy and its rules."""
+
+    def agents(self) -> list[dict]:
+        """The Agents with Sentry on, as the platform's Agent store holds them, whichever store
+        ``agentStore.authority`` puts in charge: each ``{id, name, description}``. Raises
+        ``MalformedAnswer`` for a body with no ``agents`` list or an item without a string id, and
+        ``ApiError`` or the transport error when it is not answered with a 2xx: never an empty list
+        for an answer it could not read."""
+        path = "/internal/sentry/agents"
+        answer = self._call("GET", path)
+        items = answer.get("agents") if isinstance(answer, dict) else None
+        if not isinstance(items, list):
+            raise MalformedAnswer("GET", path, "the answer has no agents list")
+        for i, item in enumerate(items):
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+                raise MalformedAnswer("GET", path, f"agent {i} has no string id")
+            for key in ("name", "description"):
+                if item.get(key) is not None and not isinstance(item[key], str):
+                    raise MalformedAnswer("GET", path, f"agent {item['id']}'s {key} is not a string")
+        return items
 
     def connections(self, agent_id: str) -> list[dict]:
         """The agent's MCP Connections, each with its host, the tools the platform read from the
@@ -114,3 +141,24 @@ class SentryApi(JsonApi):
         written}. 409 (stale-version) when the Agent's policy has a newer version."""
         path = f"/internal/sentry/agents/{urllib.parse.quote(agent_id, safe='')}/policy-rules"
         return self._call("PUT", path, {"version": version, "rules": rules})
+
+
+class SentryAgents:
+    """The Agents with Sentry on, through the internal Sentry API, in the shape ``onboarding.step``
+    reads: one Agent resource each, ``{metadata: {name: id}, spec: {name, description, sentry: true}}``.
+    ``onboarding.load_agent_cr`` then gives the same facts it gave for the Agent's own resource (the
+    name falls back to the id, the description is trimmed), so the fingerprint is the same, and the
+    text of ``onboarding.py``, which is part of every fingerprint, does not change. ``agents()``
+    raises whatever ``SentryApi.agents`` raises: a list it could not read is never empty."""
+
+    def __init__(self, api: SentryApi) -> None:
+        self.api = api
+
+    def agents(self) -> list[dict]:
+        return [
+            {
+                "metadata": {"name": item["id"]},
+                "spec": {"name": item.get("name"), "description": item.get("description"), "sentry": True},
+            }
+            for item in self.api.agents()
+        ]

@@ -8,7 +8,7 @@ import logging
 
 from platform_sentry.onboarder import __main__ as entry
 from platform_sentry.onboarder.log import LOGGER_NAME
-from tests.onboarder.fakes import FakeKube, cr, github
+from tests.onboarder.fakes import FakeState, cr, github
 from tests.onboarder.helpers import ENV, service
 
 COMPANY = "Only testers close an issue."
@@ -17,8 +17,9 @@ COMPANY = "Only testers close an issue."
 def test_a_loop_onboards_then_keeps_the_company_rules(monkeypatch, dam, stores, stub_prb):
     dam.connections["agent-w"] = [github(tools=["issue_read", "issue_write"])]
     dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
-    kube = FakeKube([cr("agent-w", sentry=True)])
-    svc = service(monkeypatch, dam, stores, kube)
+    dam.holding(cr("agent-w", sentry=True))
+    store = FakeState()
+    svc = service(monkeypatch, dam, stores, store)
     assert svc.run_once()
     assert [p["path"] for p in dam.puts()] == [
         "/internal/sentry/agents/agent-w/connections/conn-1/tool-rules",
@@ -29,7 +30,7 @@ def test_a_loop_onboards_then_keeps_the_company_rules(monkeypatch, dam, stores, 
     assert svc.roles.calls == 1
 
     # A restart: the state comes back from the store; nothing is decided or split again.
-    again = service(monkeypatch, dam, stores, kube)
+    again = service(monkeypatch, dam, stores, store)
     again.load()
     assert again.run_once()
     assert len(stub_prb) == 1 and again.splits == []
@@ -40,7 +41,7 @@ def test_the_company_step_failing_does_not_stop_the_onboarding(monkeypatch, dam,
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
     dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
-    svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]))
+    svc = service(monkeypatch, dam.holding(cr("agent-w", sentry=True)), stores, FakeState())
 
     def down():
         raise OSError("keycloak down")
@@ -51,17 +52,26 @@ def test_the_company_step_failing_does_not_stop_the_onboarding(monkeypatch, dam,
     assert "company-policy-unavailable" in caplog.text and "keycloak down" in caplog.text
 
 
-def test_the_kubernetes_api_failing_is_a_loop_error(monkeypatch, dam, stores, caplog):
+def test_the_list_of_agents_failing_is_a_loop_error_that_keeps_the_state(monkeypatch, dam, stores, caplog, stub_prb):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
-    kube = FakeKube([])
-
-    def down():
-        raise OSError("apiserver down")
-
-    kube.agents = down
-    svc = service(monkeypatch, dam, stores, kube)
+    dam.connections["agent-w"] = [github(tools=["issue_read"])]
+    dam.agents_status = 500
+    svc = service(monkeypatch, dam.holding(cr("agent-w", sentry=True)), stores, FakeState())
     assert svc.run_once() is False
     assert "loop-error" in caplog.text
+    assert svc.health.readiness() == (False, svc.health.readiness()[1])
+    assert svc.health.last_success is None, "readiness is not set"
+
+    dam.agents_status = 200
+    assert svc.run_once()
+    assert svc.agents["agent-w"]["status"] == "decided"
+    succeeded = svc.health.last_success
+
+    dam.agents_body = {"agents": [{"name": "agent-w"}]}
+    assert svc.run_once() is False
+    assert svc.agents["agent-w"]["status"] == "decided", "a malformed list drops no agent"
+    assert svc.health.last_success == succeeded
+    assert "dropped" not in caplog.text
 
 
 def test_the_entry_point_refuses_to_start_without_its_settings(monkeypatch, caplog):
@@ -106,7 +116,7 @@ def test_opa_serves_the_stored_rules_again_after_it_restarts(monkeypatch, dam, s
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
     dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
-    svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]))
+    svc = service(monkeypatch, dam.holding(cr("agent-w", sentry=True)), stores, FakeState())
     assert svc.run_once()
     served = stores.fake_opa.policies["data_governance"]
     assert served == stores.rules.composed().rego
@@ -123,7 +133,7 @@ def test_opa_down_stops_no_other_step(monkeypatch, dam, stores, caplog):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
     dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
-    svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]))
+    svc = service(monkeypatch, dam.holding(cr("agent-w", sentry=True)), stores, FakeState())
     stores.fake_opa.refuse = True
     assert svc.run_once()
     (line,) = [json.loads(r.getMessage()) for r in caplog.records if '"data-rules-unpublished"' in r.getMessage()]

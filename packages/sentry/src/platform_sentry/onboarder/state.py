@@ -1,8 +1,10 @@
-"""The Kubernetes side of the onboarder: the Agent resources, and the onboarder's state.
+"""The Kubernetes side of the onboarder: its state, in one ConfigMap.
 
 ``Kube`` makes the few Kubernetes API calls the integration needs, with the pod's ServiceAccount
-token (read again on each call, as the kubelet rotates it): list the Agent resources of one
-namespace, and get and merge-patch one ConfigMap. ``ConfigMapState`` keeps the state in that
+token (read again on each call, as the kubelet rotates it): get and merge-patch one ConfigMap. The
+Agents come from the platform's internal Sentry API (``clients.SentryApi.agents``), never from the
+Kubernetes API, so the state does not depend on which Agent store ``agentStore.authority`` puts in
+charge. ``ConfigMapState`` keeps the state in that
 ConfigMap, so a restart neither onboards again nor splits the same policies again:
 
 - ``data.json``: ``{"api": {"agents": {...}}}``, each agent that was decided, with its fingerprint,
@@ -30,6 +32,9 @@ API = "https://kubernetes.default.svc"
 
 
 class Agents(Protocol):
+    """The Agents the onboarding reads, in the shape of an Agent resource (``metadata.name``,
+    ``spec.name``, ``spec.description``, ``spec.sentry``): ``clients.SentryAgents``."""
+
     def agents(self) -> list[dict]: ...
 
 
@@ -44,8 +49,7 @@ class StateStore(Protocol):
 class Kube:
     """The Kubernetes API calls the integration makes, with the pod's ServiceAccount."""
 
-    def __init__(self, agent_namespace: str, api: str = API, sa_dir: Path = SA_DIR) -> None:
-        self.agent_namespace = agent_namespace
+    def __init__(self, api: str = API, sa_dir: Path = SA_DIR) -> None:
         self.api = api
         self.sa_dir = sa_dir
         self._ctx: ssl.SSLContext | None = None
@@ -65,10 +69,6 @@ class Kube:
         )
         with urllib.request.urlopen(request, context=self._context(), timeout=15) as response:
             return json.load(response)
-
-    def agents(self) -> list[dict]:
-        ns = urllib.parse.quote(self.agent_namespace, safe="")
-        return self.call("GET", f"/apis/agent-platform.ai/v1/namespaces/{ns}/agents")["items"]
 
 
 class ConfigMapState:

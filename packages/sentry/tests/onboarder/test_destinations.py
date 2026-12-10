@@ -14,7 +14,7 @@ from sentry.store import live_catalogue
 from platform_sentry.onboarder import destinations
 from platform_sentry.onboarder.destinations import DestinationTypes
 from platform_sentry.onboarder.log import LOGGER_NAME
-from tests.onboarder.fakes import FakeKube, Stores, cr, github
+from tests.onboarder.fakes import FakeState, Stores, cr, github
 from tests.onboarder.helpers import service
 
 # As Sentry's chart configures them for the demo.
@@ -149,9 +149,9 @@ def test_the_loop_fills_the_catalogue_and_survives_the_store_down(monkeypatch, d
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
     svc = service(
         monkeypatch,
-        dam,
+        dam.holding(cr("agent-w", sentry=True)),
         stores,
-        FakeKube([cr("agent-w", sentry=True)]),
+        FakeState(),
         SENTRY_DESTINATION_TYPES='{"hosts": {"githubcopilot.com": "github"}}',
     )
     assert svc.run_once()

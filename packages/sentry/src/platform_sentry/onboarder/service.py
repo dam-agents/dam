@@ -1,11 +1,12 @@
 """The onboarder's loop: onboarding, then OPA, then the destinations, then the company step, then the
 agent policy step, every poll period.
 
-Each loop lists the Agent resources, onboards each agent with Sentry on whose fingerprint changed
-(``onboarding.step``), makes sure Sentry's OPA serves the data rules the store holds
-(``data_rules.keep_published``), then keeps the destination catalogue current with the hosts of the
-Connections those agents hold (``destinations.sync``), then the company policy's rules
-(``company.company_step``) against those Connections, then each of those agents' own policy's
+Each loop lists the Agents with Sentry on through the internal Sentry API (``clients.SentryAgents``,
+from whichever Agent store ``agentStore.authority`` puts in charge), onboards each agent with Sentry
+on whose fingerprint changed (``onboarding.step``), makes sure Sentry's OPA serves the data rules
+the store holds (``data_rules.keep_published``), then keeps the destination catalogue current with
+the hosts of the Connections those agents hold (``destinations.sync``), then the company policy's
+rules (``company.company_step``) against those Connections, then each of those agents' own policy's
 rules (``agent_policy.agent_policy_step``). A failure of OPA, of the destinations or of the company
 step is logged (``data-rules-unpublished``, ``destinations-unavailable``,
 ``company-policy-unavailable``) and stops none of the other steps; the agent policy step isolates
@@ -26,7 +27,7 @@ from sentry.idp import RealmRoles
 from sentry.store import DestinationStore
 
 from . import agent_policy, company, data_rules, destinations, onboarding
-from .clients import SentryApi
+from .clients import SentryAgents, SentryApi
 from .company import ShippedCatalogue
 from .health import Health
 from .log import log
@@ -61,7 +62,7 @@ class Service:
     """The onboarder's collaborators and its in-memory state."""
 
     settings: Settings
-    kube: Agents
+    listing: Agents
     store: StateStore
     api: SentryApi
     data: data_rules.DataRules
@@ -82,13 +83,13 @@ class Service:
         dsn = settings.database_url.value()
         migrate(dsn)
         pool = create_pool(dsn)
-        kube = Kube(settings.agent_namespace)
-        store = ConfigMapState(kube, settings.state_namespace, settings.state_configmap)
+        store = ConfigMapState(Kube(), settings.state_namespace, settings.state_configmap)
+        api = SentryApi(settings.api_url, settings.service_token)
         return cls(
             settings=settings,
-            kube=kube,
+            listing=SentryAgents(api),
             store=store,
-            api=SentryApi(settings.api_url, settings.service_token),
+            api=api,
             data=data_rules.DataRules(PostgresRuleStore(pool), data_rules.Opa(settings.opa_url)),
             destinations=PostgresDestinationStore(pool),
             roles=settings.realm_roles(),
@@ -108,15 +109,16 @@ class Service:
         return organisation_policy(self.settings.org_policy, self.settings.org_policy_file)
 
     def run_once(self) -> bool:
-        """One loop. Returns whether it succeeded: the Agent resources were listed and the API
-        answered at least one call with a 2xx. The API counts as unreachable for the loop when a
-        call to it got no answer and none got one. Records the outcome in ``health``."""
+        """One loop. Returns whether it succeeded: the API listed the Agents with Sentry on and
+        answered at least one call with a 2xx. A list it did not answer, or answered malformed, fails
+        the loop (``loop-error``) before any agent is dropped. The API counts as unreachable for the
+        loop when a call to it got no answer and none got one. Records the outcome in ``health``."""
         self.api.reset_counts()
         listed = False
         llm = self.settings.llm
         try:
             enforcing = onboarding.step(
-                self.kube,
+                self.listing,
                 self.store,
                 self.api,
                 self.agents,

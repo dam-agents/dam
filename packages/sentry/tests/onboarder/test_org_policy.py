@@ -5,7 +5,7 @@ the split, not to the Rules Builder, so a change to it splits again and onboards
 from __future__ import annotations
 
 from platform_sentry.onboarder.org_policy import DESCRIPTION_POLICY, organisation_policy
-from tests.onboarder.fakes import FakeKube, cr, github
+from tests.onboarder.fakes import FakeState, cr, github
 from tests.onboarder.helpers import service
 
 COMPANY = "Only testers close an issue. Personal data must not be sent to an untrusted external destination."
@@ -28,9 +28,9 @@ def test_the_rules_builder_is_given_the_policy_in_process_and_reads_no_file(
     dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
     svc = service(
         monkeypatch,
-        dam,
+        dam.holding(cr("agent-w", sentry=True)),
         stores,
-        FakeKube([cr("agent-w", sentry=True)]),
+        FakeState(),
         SENTRY_ORG_POLICY="Agents are reviewed every quarter.",
     )
     assert svc.run_once()
@@ -44,7 +44,7 @@ def test_the_rules_builder_is_given_the_policy_in_process_and_reads_no_file(
 def test_a_company_policy_change_splits_again_and_onboards_nobody_again(monkeypatch, dam, stores, stub_prb):
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
     dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
-    svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]))
+    svc = service(monkeypatch, dam.holding(cr("agent-w", sentry=True)), stores, FakeState())
     svc.run_once()
     dam.policy = {**dam.policy, "text": COMPANY + " Developers may comment.", "version": 2}
     svc.run_once()
@@ -56,7 +56,8 @@ def test_a_change_to_the_install_text_onboards_again(monkeypatch, tmp_path, dam,
     extra = tmp_path / "org.md"
     extra.write_text("Agents are reviewed every quarter.")
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
-    svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]), SENTRY_ORG_POLICY_FILE=str(extra))
+    dam.holding(cr("agent-w", sentry=True))
+    svc = service(monkeypatch, dam, stores, FakeState(), SENTRY_ORG_POLICY_FILE=str(extra))
     svc.run_once()
     svc.run_once()
     assert len(stub_prb) == 1

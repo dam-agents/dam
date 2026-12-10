@@ -2,7 +2,7 @@
 
 - ``GET /healthz``: 200 while the process serves (liveness). It does not depend on the platform: a restart
   does not bring an unreachable API back.
-- ``GET /readyz``: 200 once a loop has succeeded (the Agent resources were listed and the platform answered),
+- ``GET /readyz``: 200 once a loop has succeeded (the platform listed the Agents with Sentry on and answered),
   and for as long as the platform has not been unreachable for ``unreachable_loops`` loops running; 503
   otherwise. Each answer is a small JSON object: ``ready``, ``loops``, ``unreachable_loops``,
   ``last_success`` (epoch seconds) and ``reason`` when not ready.

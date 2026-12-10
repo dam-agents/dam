@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sentry.policy_split as company_policy
 
-from platform_sentry.onboarder.clients import SentryApi
+from platform_sentry.onboarder.clients import SentryAgents, SentryApi
 from platform_sentry.onboarder.health import Health
 from platform_sentry.onboarder.service import Service
 from platform_sentry.onboarder.settings import Settings
@@ -12,8 +12,8 @@ from tests.onboarder.fakes import (
     TOKEN,
     FakeApi,
     FakeCatalogue,
-    FakeKube,
     FakeRealmRoles,
+    FakeState,
     Stores,
 )
 
@@ -40,7 +40,7 @@ def service(
     monkeypatch,
     dam: FakeApi,
     stores: Stores,
-    kube: FakeKube,
+    state: FakeState,
     unreachable_loops: int = 3,
     dam_url: str | None = None,
     **env: str,
@@ -51,11 +51,12 @@ def service(
     splits: list[str] = []
     monkeypatch.setattr(company_policy, "split", lambda text, *a, **k: splits.append(text) or company_policy.Split())
     settings = Settings.from_env()
+    api = SentryApi(dam_url or dam.url, TOKEN)
     svc = Service(
         settings=settings,
-        kube=kube,
-        store=kube,
-        api=SentryApi(dam_url or dam.url, TOKEN),
+        listing=SentryAgents(api),
+        store=state,
+        api=api,
         data=stores.data,
         destinations=stores.destinations,
         roles=FakeRealmRoles(),

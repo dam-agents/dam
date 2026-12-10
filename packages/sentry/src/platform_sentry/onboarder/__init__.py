@@ -1,7 +1,8 @@
 """Sentry's onboarder: Sentry inside the platform, as a service.
 
-It watches the Agent resources through the Kubernetes API. For every agent with Sentry on
-(``spec.sentry: true``) it decides each tool of each of the agent's MCP Connections (each operation,
+It lists the Agents with Sentry on (``spec.sentry: true``) through the platform's internal Sentry
+API, which reads them from whichever Agent store ``agentStore.authority`` puts in charge. For every
+such agent it decides each tool of each of the agent's MCP Connections (each operation,
 for a tool the platform decides per operation) from the agent's own description, with sentry's
 Policy Rules Builder, and writes the decisions to the platform as that Connection's tool rules
 (``onboarding``). It splits the company security policy an Operator writes, and each Agent's own

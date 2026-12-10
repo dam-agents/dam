@@ -4,14 +4,13 @@ unreachable for N loops running; served on /healthz and /readyz."""
 from __future__ import annotations
 
 import json
-import socket
 import urllib.error
 import urllib.request
 
 import pytest
 
 from platform_sentry.onboarder.health import Health, serve
-from tests.onboarder.fakes import FakeKube, cr, github
+from tests.onboarder.fakes import FakeState, closed_port, cr, github
 from tests.onboarder.helpers import service
 
 
@@ -54,15 +53,9 @@ def test_the_endpoint_answers_liveness_and_readiness(served):
     assert get(url + "/nothing")[0] == 404
 
 
-def _closed_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def test_the_loop_reports_its_outcome(monkeypatch, dam, stores):
     dam.connections["agent-w"] = [github(tools=["issue_read"])]
-    svc = service(monkeypatch, dam, stores, FakeKube([cr("agent-w", sentry=True)]))
+    svc = service(monkeypatch, dam.holding(cr("agent-w", sentry=True)), stores, FakeState())
     assert not svc.health.readiness()[0]
     assert svc.run_once() is True
     assert svc.health.readiness()[0]
@@ -71,11 +64,11 @@ def test_the_loop_reports_its_outcome(monkeypatch, dam, stores):
 def test_an_unreachable_dam_fails_readiness_after_n_loops(monkeypatch, dam, stores):
     svc = service(
         monkeypatch,
-        dam,
+        dam.holding(cr("agent-w", sentry=True)),
         stores,
-        FakeKube([cr("agent-w", sentry=True)]),
+        FakeState(),
         unreachable_loops=2,
-        dam_url=f"http://127.0.0.1:{_closed_port()}",
+        dam_url=f"http://127.0.0.1:{closed_port()}",
     )
     assert svc.run_once() is False
     assert svc.health.readiness()[1]["reason"] == "no loop has succeeded yet"
@@ -91,7 +84,7 @@ def test_an_unreachable_dam_fails_readiness_after_n_loops(monkeypatch, dam, stor
 
 
 def test_a_dam_that_refuses_is_reachable_but_not_a_success(monkeypatch, dam, stores):
-    svc = service(monkeypatch, dam, stores, FakeKube([]))
+    svc = service(monkeypatch, dam, stores, FakeState())
     svc.api._token = type(svc.api._token)(env="x", _literal="wrong-token")
     assert svc.run_once() is False
     assert svc.health.unreachable_running == 0

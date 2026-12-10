@@ -1,12 +1,12 @@
 """Fakes for the onboarder's unit tests: the internal Sentry API (an HTTP server on 127.0.0.1),
-Sentry's stores in memory and its OPA at its HTTP boundary, the Kubernetes side (Agent resources and
-the state store), the realm roles and the rule catalogue, and the platform's MCP Connections as its
-API lists them."""
+Sentry's stores in memory and its OPA at its HTTP boundary, the state store, the realm roles and the
+rule catalogue, and the platform's MCP Connections as its API lists them."""
 
 from __future__ import annotations
 
 import json
 import re
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -79,9 +79,15 @@ class _Served:
 
 
 class FakeApi(_Served):
-    """the internal Sentry API: answers from ``connections`` and records every request."""
+    """the internal Sentry API: answers from ``agents`` and ``connections`` and records every request.
+    ``agents`` are the Agent resources the install holds (``cr``); ``GET /internal/sentry/agents``
+    answers those with Sentry on, as the api-server does. ``agents_status`` answers that GET with an
+    error, ``agents_body`` with a body of its own."""
 
     def __init__(self) -> None:
+        self.agents: list[dict] = []
+        self.agents_status = 200
+        self.agents_body: object = None
         self.connections: dict[str, list[dict]] = {}
         self.requests: list[dict] = []
         self.get_status = 200
@@ -116,6 +122,12 @@ class FakeApi(_Served):
                 self._record()
                 if not self._authorized():
                     return
+                if self.path == "/internal/sentry/agents":
+                    if fake.agents_status != 200:
+                        return _answer(self, fake.agents_status, {"error": "internal", "message": "store down"})
+                    if fake.agents_body is not None:
+                        return _answer(self, 200, fake.agents_body)
+                    return _answer(self, 200, {"agents": fake.sentry_agents()})
                 if self.path == "/internal/sentry/company-policy":
                     return _answer(self, 200, fake.policy)
                 m = re.fullmatch(r"/internal/sentry/agents/([^/]+)/policy", self.path)
@@ -181,6 +193,27 @@ class FakeApi(_Served):
                 pass
 
         self.start(Handler)
+
+    def holding(self, *crs: dict) -> FakeApi:
+        """The install holds these Agent resources, and no other."""
+        self.agents = list(crs)
+        return self
+
+    def sentry_agents(self) -> list[dict]:
+        """The Agents with Sentry on, as the api-server lists them."""
+        return [
+            {
+                "id": a["metadata"]["name"],
+                "name": a["spec"].get("name") or a["metadata"]["name"],
+                "description": (a["spec"].get("description") or "").strip(),
+            }
+            for a in self.agents
+            if a.get("spec", {}).get("sentry") is True
+        ]
+
+    def agent_requests(self) -> list[dict]:
+        """The requests other than the list of Agents each loop starts with."""
+        return [r for r in self.requests if r["path"] != "/internal/sentry/agents"]
 
     def agent_policy(self, agent_id: str) -> dict:
         return self.agent_policies.get(agent_id) or {"text": "", "version": 0, "rulesVersion": None, "rules": []}
@@ -288,17 +321,13 @@ class Stores:
         return [e.as_dict() for e in self.destinations.written_entries() if e.source == source]
 
 
-class FakeKube:
-    """The Agent resources, and the state store, in memory."""
+class FakeState:
+    """The state store, in memory."""
 
-    def __init__(self, crs: list[dict]) -> None:
-        self.crs = crs
+    def __init__(self) -> None:
         self.saved: list[dict] = []
         self.companies: list[dict] = []
         self.agent_policies: list[dict] = []
-
-    def agents(self) -> list[dict]:
-        return self.crs
 
     def save_data(self, agents: dict) -> None:
         self.saved.append(json.loads(json.dumps(agents)))
@@ -352,6 +381,13 @@ class FakeCatalogue:
         if self.vocabulary_error is not None:
             raise self.vocabulary_error
         return self._vocabulary
+
+
+def closed_port() -> int:
+    """A port on 127.0.0.1 nothing listens on: a call to it gets no answer."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def cr(agent_id: str, description: str = WORKBENCH, **spec) -> dict:
