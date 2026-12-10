@@ -38,6 +38,9 @@ export interface AgentsDriver {
   expectOwnedBy(person: Person, name: string, owner: Person): Promise<void>;
   describe(person: Person, name: string, description: string): Promise<void>;
   restart(person: Person, name: string): Promise<void>;
+  makeRestricted(person: Person, alias: string): Promise<void>;
+  expectRestricted(person: Person, name: string): Promise<void>;
+  expectNoRestrictedOffer(person: Person): Promise<void>;
 }
 
 export interface EditorsDriver {

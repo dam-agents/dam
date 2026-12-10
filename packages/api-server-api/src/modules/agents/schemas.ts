@@ -109,6 +109,8 @@ export const agentCreateInputSchema = z.object({
   storage: storageQuantitySchema.optional(),
   sweepable: z.boolean().optional(),
   lifetimeMs: z.number().int().min(0).optional(),
+  // UNIT_BOUNDARY_DESCRIPTION: the new Agent is a Restricted Agent. Only its creation can say so: no later call sets or clears it.
+  restricted: z.boolean().optional(),
 });
 /**
  * UNIT_BOUNDARY_DESCRIPTION: What making a sub-agent takes, for every caller:

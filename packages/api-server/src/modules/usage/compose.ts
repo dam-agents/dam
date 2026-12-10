@@ -90,8 +90,13 @@ export function composeUsageForOwner(
   uiTelemetry: UiTelemetry,
 ): UsageService {
   return {
-    entryPointChosen: (choice) => {
-      emit({ type: EventType.EntryPointChosen, actorSub: ownerSub, choice });
+    entryPointChosen: (choice, restricted) => {
+      emit({
+        type: EventType.EntryPointChosen,
+        actorSub: ownerSub,
+        choice,
+        ...(restricted ? { restricted: true } : {}),
+      });
     },
     uiTelemetry: () => uiTelemetry.settings,
     uiEvents: (input) => uiTelemetry.ingest(ownerSub, input),

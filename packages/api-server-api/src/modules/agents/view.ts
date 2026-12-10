@@ -62,6 +62,7 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
     workspaceFailures: agent.workspaceFailures,
     channels: agent.channels,
     kind: agent.kind,
+    restricted: agent.restricted,
     kbTemplateId: agent.kbTemplateId ?? null,
     ...(agent.kbShareRoots ? { kbShareRoots: agent.kbShareRoots } : {}),
     starterKit: agent.starterKit ?? null,

@@ -574,6 +574,7 @@ export type EntryPointChosen = {
   type: EventType.EntryPointChosen;
   actorSub: string;
   choice: EntryPointChoice;
+  restricted?: boolean;
 };
 
 export type KbSharePublished = {

@@ -129,7 +129,11 @@ interface Setup {
     verdict: "allow" | "deny",
   ): Promise<void>;
   hold(agent: string, url: string, times: number): Promise<void>;
-  flag(persona: Persona, feature: "chat-network-approvals"): Promise<void>;
+  flag(
+    persona: Persona,
+    feature: "chat-network-approvals" | "restricted-agents",
+    enabled?: boolean,
+  ): Promise<void>;
   grant(persona: Persona, connection: string, agent: string): Promise<void>;
   agent(persona: Persona, name: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: a sub-agent its owner makes under an agent of the example, through the one call that makes sub-agents. A running one is waited for, since an example that scripts it or writes to it needs its machine up. */
@@ -813,12 +817,13 @@ export const test = base.extend<
             await owner.api.approvals.dismiss.mutate({ id: a.id });
         });
       },
-      flag: async (persona, feature) => {
+      flag: async (persona, feature, enabled = true) => {
         const owner = await cast.person(persona);
-        await owner.api.features.setFlag.mutate({ feature, enabled: true });
-        world.undo.push(() =>
-          owner.api.features.setFlag.mutate({ feature, enabled: false }),
-        );
+        await owner.api.features.setFlag.mutate({ feature, enabled });
+        if (enabled)
+          world.undo.push(() =>
+            owner.api.features.setFlag.mutate({ feature, enabled: false }),
+          );
       },
       runningAgent: async (
         persona,

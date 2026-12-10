@@ -22,7 +22,7 @@ export interface UiTelemetrySettings {
 }
 
 export interface UsageService {
-  entryPointChosen(choice: EntryPointChoice): void;
+  entryPointChosen(choice: EntryPointChoice, restricted?: boolean): void;
   uiTelemetry(): UiTelemetrySettings;
   uiEvents(input: UiEventsInput): Promise<void>;
 }

@@ -23,6 +23,7 @@ export const DISABLED_BY_KEY = "agent-platform.ai/disabled-by";
 export const RECLAIMED_AT_KEY = "agent-platform.ai/reclaimed-at";
 
 export const ANN_SWEEPABLE = "agent-platform.ai/sweepable";
+export const ANN_RESTRICTED = "agent-platform.ai/restricted";
 export const ANN_LIFETIME_MS = "agent-platform.ai/lifetime-ms";
 
 export const ANN_AGENT_KIND = "agent-platform.ai/agent-kind";

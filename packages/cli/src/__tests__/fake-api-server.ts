@@ -50,6 +50,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     workspaceFailures: [],
     unsupportedContributionKinds: [],
     channels: [],
+    restricted: false,
     ...overrides,
   };
 }

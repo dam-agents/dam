@@ -6,7 +6,7 @@ export const usageRouter = t.router({
   entryPointChosen: onAccount({ permission: "preferences:manage" })
     .input(entryPointChosenInputSchema)
     .mutation(({ ctx, input }) => {
-      ctx.usage.entryPointChosen(input.choice);
+      ctx.usage.entryPointChosen(input.choice, input.restricted);
     }),
   uiTelemetry: onAccount({ permission: "preferences:read" }).query(({ ctx }) =>
     ctx.usage.uiTelemetry(),

@@ -78,6 +78,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
   The journeys and helpers test the default nav, so a test leaves the switch off unless the tree is what it checks.
   The browser keeps the last value it read for each user and uses it until the flags load, so the first page load after a change can show the old nav for a moment.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
+- **Restricted agent**: the internal feature `restricted-agents`, off by default, labelled *Restricted agents* on the Internal features page.
+  On, the **+** of the Agents section offers a third choice, *Restricted agent*, and a starter kit's page shows a *Security* section with a *Restricted agent* checkbox, disabled for a kit that needs full web access.
+  Either path opens *Create a restricted agent?* first; *Create restricted agent* makes the agent, and it then shows a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav, for everyone who can open it and whatever their own switch says.
+  It is a mock: nothing is enforced yet, and no setting turns the mark on or off after the create.
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
   On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.

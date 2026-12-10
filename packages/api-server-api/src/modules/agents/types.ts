@@ -212,6 +212,7 @@ export interface Agent {
   workspaceFailures: WorkspaceFailure[];
   channels: ChannelConfig[];
   kind?: AgentKind;
+  restricted: boolean;
   kbTemplateId?: string;
   kbShareRoots?: string[];
   starterKit?: string;

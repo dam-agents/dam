@@ -63,6 +63,7 @@ export const controlAgents = control.table(
       .notNull()
       .default([]),
     sweepable: boolean("sweepable").notNull().default(false),
+    restricted: boolean("restricted").notNull().default(false),
     lifetimeMs: bigint("lifetime_ms", { mode: "number" }),
     kind: text("kind"),
     kbTemplateId: text("kb_template_id"),
