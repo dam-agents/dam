@@ -20,8 +20,8 @@ Everyone who can open the Agent sees the mark beside its name in its chat and in
 
 ### Who is offered one
 
-The internal `restricted-agents` [feature](features.md) decides whether a person is offered a Restricted Agent.
-A create that asks for one without the feature is refused.
+The internal `restricted-agents` [feature](features.md) decides whether the web UI offers a person a Restricted Agent.
+It hides the offer and refuses nothing: a create through the API takes the mark with or without it.
 The feature never decides whether an Agent is restricted: an Agent keeps its mark when its owner turns the feature off.
 
 ### Usage
@@ -32,7 +32,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 
 - Only the calls that make an Agent take the mark.
 - The mark of an Agent never changes.
-- A person without the feature never makes a Restricted Agent.
+- The web UI offers a Restricted Agent only to a person with the feature on.
 
 ## Known limits
 

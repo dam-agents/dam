@@ -137,14 +137,6 @@ export const agentsRouter = t.router({
   create: onAccount({ permission: "agents:manage" })
     .input(agentCreateInputSchema)
     .mutation(async ({ ctx, input }) => {
-      if (
-        input.restricted &&
-        !(await ctx.features.flags())["restricted-agents"]
-      )
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Restricted agents are not offered to this account.",
-        });
       const agent = await ctx.agents.create(input);
       return {
         ...toListedAgentView({
