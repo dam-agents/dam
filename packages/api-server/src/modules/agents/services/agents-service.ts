@@ -2502,8 +2502,7 @@ export function createAgentsService(deps: {
       if (owner === undefined || provisioner === undefined)
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message:
-            "making an App requires an owner and its connections",
+          message: "making an App requires an owner and its connections",
         });
       /* UNIT_BOUNDARY_DESCRIPTION: an Environment is a sub-agent: its parent is read as an Agent of this request's account, and an Environment, a sub-agent or an Agent another Agent launched holds none. */
       const parent = await deps.repo.get(input.parentId, owner);

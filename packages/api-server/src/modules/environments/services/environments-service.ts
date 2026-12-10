@@ -327,8 +327,7 @@ export function createEnvironmentsService(
   async function owningAgent(id: string): Promise<Agent> {
     const agent = await deps.agents.get(id);
     if (!agent) refuse("no such agent", "NOT_FOUND");
-    if (agent.spec.environmentOf)
-      refuse("an App cannot own Apps");
+    if (agent.spec.environmentOf) refuse("an App cannot own Apps");
     return agent;
   }
 
