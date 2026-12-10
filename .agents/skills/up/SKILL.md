@@ -81,6 +81,8 @@ Never ask which dependencies to update: handle all.
   - Nous: both `version`s in `packages/agents/nous/image.toml` and the release archive's `checksum`.
   - Quality Inspector profile: its `kvm-device-plugin.yaml` digest follows `helm/extra/kvm-device-plugin.yaml`, and the versions in `profile.json` follow the cluster add-ons (`.quality-inspector/qi-profile-dam/README.md`).
   - ZAP: the Chromium revision in `meta/zap/scan.sh` follows Playwright.
+  - IBM Detect Secrets: mise `pipx:IBM/detect-secrets` and `rev` in `.pre-commit-config.yaml` name the same release tag; `check:secrets-baseline` fails when they differ.
+    Its newest tag: `git ls-remote --tags https://github.com/IBM/detect-secrets`.
   - k3s and Gateway API: `GATEWAY_API_VERSION` in `.mise/tasks/cluster/install` is exactly the bundle k3s's `gateway-api-crd` chart ships for `INSTALL_K3S_VERSION`, never newer (the comment above the pin says why).
 - **Always through mise**: `mise run` for tasks, `mise x -- <tool>` for a one-off command.
 - **Never skip or disable a test** to make a bump pass.
